@@ -1,0 +1,176 @@
+import { useEffect, useState } from 'react';
+import { ArrowLeft } from 'lucide-react';
+import { api } from './lib/api';
+import { applyBootstrap, closeModal, store, unreadCount, useApp } from './lib/store';
+import { startSocket, stopSocket } from './lib/socket';
+import { loadMessages } from './lib/chat';
+import { AuthScreen } from './components/AuthScreen';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { ChannelSidebar, GuildRail, MemberSidebar, VoiceDock } from './components/panels';
+import { ChatView } from './components/chat';
+import { Modals } from './components/modals';
+import { Palette } from './components/Palette';
+import { Toasts } from './components/Toasts';
+import { Logo } from './components/ui';
+
+const INVITE_PATH = /^\/invite\/([a-zA-Z0-9]+)\/?$/;
+
+async function boot() {
+  void api
+    .config()
+    .then((config) => {
+      store.set({
+        turnstileSiteKey: config.turnstileSiteKey ?? '',
+        siteOrigin: config.siteOrigin ?? null,
+      });
+    })
+    .catch(() => undefined);
+
+  try {
+    const data = await api.bootstrap();
+    applyBootstrap(data);
+
+    const firstGuild = data.guilds[0] ?? null;
+    const firstText = firstGuild?.channels.find((channel) => channel.type === 'text') ?? null;
+    store.set({
+      activeGuildId: firstGuild ? firstGuild.id : null,
+      activeChannelId: firstText ? firstText.id : null,
+    });
+    if (firstText) void loadMessages(firstText.id);
+
+    startSocket();
+
+    const invite = INVITE_PATH.exec(window.location.pathname);
+    if (invite) store.set({ modal: { kind: 'join-invite', code: invite[1] } });
+  } catch {
+    store.set({ phase: 'anon' });
+  }
+}
+
+export default function App() {
+  const phase = useApp((state) => state.phase);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const unreadChannels = useApp((state) =>
+    state.guilds.reduce(
+      (total, guild) =>
+        total +
+        guild.channels.filter(
+          (channel) => channel.type === 'text' && unreadCount(state, channel.id) > 0,
+        ).length,
+      0,
+    ),
+  );
+
+  useEffect(() => {
+    document.title = unreadChannels > 0 ? `(${unreadChannels}) Cove` : 'Cove — voice that keeps up';
+  }, [unreadChannels]);
+
+  useEffect(() => {
+    if (phase === 'loading') void boot();
+  }, [phase]);
+
+  useEffect(() => () => stopSocket(), []);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+        return;
+      }
+      if (event.key === 'Escape') {
+        if (paletteOpen) setPaletteOpen(false);
+        else if (!typing) closeModal();
+      }
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [paletteOpen]);
+
+  if (phase === 'loading') return <Splash />;
+  if (phase === 'anon') return <AuthScreen onDone={() => void boot()} />;
+
+  return (
+    <>
+      <Workspace />
+      <Modals />
+      <Toasts />
+      {paletteOpen ? <Palette onClose={() => setPaletteOpen(false)} /> : null}
+    </>
+  );
+}
+
+function Splash() {
+  return (
+    <div className="flex h-[100dvh] w-full flex-col items-center justify-center gap-5 bg-ink-900">
+      <div className="animate-pulse">
+        <Logo size={64} />
+      </div>
+      <p className="font-display text-sm tracking-[0.2em] text-slate-600">COVE</p>
+    </div>
+  );
+}
+
+function Workspace() {
+  const mobile = useApp((state) => state.mobile);
+  const voiceChannel = useApp((state) => state.voice.channelId);
+  const socketState = useApp((state) => state.socketState);
+
+  return (
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-ink-900 text-slate-200">
+      <div
+        className={`${mobile === 'chat' ? 'hidden md:flex' : 'flex'} h-full w-full shrink-0 md:w-auto`}
+      >
+        <GuildRail />
+        <ChannelSidebar />
+      </div>
+
+      <div
+        className={`${mobile === 'chat' ? 'flex' : 'hidden md:flex'} min-w-0 flex-1 flex-col`}
+      >
+        <ErrorBoundary compact>
+          <ChatView />
+        </ErrorBoundary>
+      </div>
+
+      <MemberSidebar />
+
+      {mobile === 'members' ? (
+        <div className="fixed inset-0 z-40 flex flex-col bg-ink-850 md:hidden">
+          <div className="flex h-12 items-center gap-2 border-b border-ink-800 px-3">
+            <button
+              type="button"
+              onClick={() => store.set({ mobile: 'chat' })}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-ink-700 hover:text-white"
+              aria-label="Back"
+            >
+              <ArrowLeft size={18} />
+            </button>
+            <span className="text-sm font-semibold text-white">Members</span>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <MemberSidebar mobile />
+          </div>
+        </div>
+      ) : null}
+
+      {socketState === 'closed' ? (
+        <div className="pointer-events-none fixed left-1/2 top-3 z-[55] -translate-x-1/2 rounded-full border border-amber-400/30 bg-ink-800/95 px-3 py-1.5 text-xs font-medium text-amber-200 shadow-panel">
+          Live updates paused. Reconnecting…
+        </div>
+      ) : null}
+
+      {voiceChannel ? (
+        <div className="pointer-events-none fixed bottom-0 left-0 right-0 z-30 flex justify-center pb-2 md:hidden">
+          <div className="pointer-events-auto w-full max-w-sm px-3">
+            <VoiceDock />
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

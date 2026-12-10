@@ -1,0 +1,394 @@
+import { api } from './api';
+import { applyBootstrap, store, toast } from './store';
+import { replaceMessage, removeGuild, removeMessage, setPresence, upsertGuild } from './chat';
+import {
+  handleSignal,
+  initVoice,
+  joinVoice,
+  leaveVoice,
+  onRemoteJoined,
+  onRemoteLeft,
+  onServerJoined,
+} from './voice';
+import type { Bootstrap, Channel, Guild, GuildMember, Message, User, VoicePeer } from './types';
+
+let socket: WebSocket | null = null;
+let attempts = 0;
+let started = false;
+let timer: number | null = null;
+let pingTimer: number | null = null;
+let pingSentAt = 0;
+
+export function send(payload: Record<string, unknown>) {
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify(payload));
+  }
+}
+
+function url() {
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  return `${scheme}://${location.host}/ws`;
+}
+
+async function resync() {
+  try {
+    const data: Bootstrap = await api.bootstrap();
+    applyBootstrap(data);
+    const active = store.get().activeChannelId;
+    if (active) {
+      const { loadMessages } = await import('./chat');
+      await loadMessages(active);
+    }
+  } catch {
+    /* the next socket open retries */
+  }
+}
+
+export function startSocket() {
+  if (started) return;
+  started = true;
+  initVoice(send);
+  connect();
+}
+
+export function stopSocket() {
+  started = false;
+  if (timer) window.clearTimeout(timer);
+  timer = null;
+  if (socket) {
+    socket.onclose = null;
+    socket.close();
+    socket = null;
+  }
+  leaveVoice(false);
+}
+
+function connect() {
+  if (!started) return;
+  store.set({ socketState: 'connecting' });
+  socket = new WebSocket(url());
+
+  socket.onopen = () => {
+    const wasOffline = attempts > 0;
+    attempts = 0;
+    store.set({ socketState: 'open' });
+    const user = store.get().user;
+    if (user) send({ type: 'status', status: user.status });
+    if (wasOffline) void resync();
+    if (pingTimer) window.clearInterval(pingTimer);
+    pingTimer = window.setInterval(() => {
+      pingSentAt = performance.now();
+      send({ type: 'ping' });
+    }, 8000);
+  };
+
+  socket.onmessage = (event) => {
+    let payload: Record<string, unknown>;
+    try {
+      payload = JSON.parse(String(event.data));
+    } catch {
+      return;
+    }
+    dispatch(payload);
+  };
+
+  socket.onclose = () => {
+    store.set({ socketState: 'closed', ping: null });
+    if (pingTimer) window.clearInterval(pingTimer);
+    pingTimer = null;
+    if (!started) return;
+    leaveVoice(false);
+    attempts += 1;
+    const delay = Math.min(1000 * 2 ** Math.min(attempts, 5), 15_000);
+    timer = window.setTimeout(connect, delay);
+  };
+
+  socket.onerror = () => {
+    /* handled by onclose */
+  };
+}
+
+function dispatch(payload: Record<string, unknown>) {
+  const type = String(payload.type ?? '');
+  switch (type) {
+    case 'pong': {
+      if (pingSentAt) store.set({ ping: Math.round(performance.now() - pingSentAt) });
+      return;
+    }
+
+    case 'ready': {
+      const presences = (payload.presences as { userId: string; status: string }[]) ?? [];
+      for (const entry of presences) {
+        if (entry.status !== 'offline') setPresence(entry.userId, entry.status);
+      }
+      const rooms: Record<string, VoicePeer[]> = {};
+      for (const entry of (payload.voice as { channelId: string; userId: string; muted: boolean; deafened: boolean }[]) ?? []) {
+        rooms[entry.channelId] = [
+          ...(rooms[entry.channelId] ?? []),
+          { userId: entry.userId, muted: entry.muted, deafened: entry.deafened },
+        ];
+      }
+      store.set({ voiceRooms: rooms });
+      return;
+    }
+
+    case 'presence': {
+      setPresence(String(payload.userId), String(payload.status));
+      return;
+    }
+
+    case 'user:update': {
+      const user = payload.user as User;
+      store.set((state) => ({
+        guilds: state.guilds.map((guild) => ({
+          ...guild,
+          members: guild.members.map((member) =>
+            member.id === user.id ? { ...member, ...user, role: member.role } : member,
+          ),
+        })),
+      }));
+      return;
+    }
+
+    case 'typing': {
+      const channelId = String(payload.channelId);
+      const userId = String(payload.userId);
+      const displayName = String(payload.displayName ?? 'Someone');
+      const state = store.get();
+      if (state.activeChannelId !== channelId) return;
+      const existing = (state.typing[channelId] ?? []).filter((entry) => entry.userId !== userId);
+      store.set({
+        typing: {
+          ...state.typing,
+          [channelId]: [...existing, { userId, displayName, until: Date.now() + 6000 }],
+        },
+      });
+      return;
+    }
+
+    case 'message:create': {
+      const message = payload.message as Message;
+      const author = payload.author as User | undefined;
+      const state = store.get();
+      const list = state.messages[message.channelId];
+      const channelMeta = {
+        ...state.channelMeta,
+        [message.channelId]: Math.max(state.channelMeta[message.channelId] ?? 0, message.createdAt),
+      };
+      if (!list) {
+        store.set({ channelMeta });
+        return;
+      }
+      if (list.some((m) => m.id === message.id)) {
+        replaceMessage(message);
+        store.set({ channelMeta });
+        return;
+      }
+      replaceMessage(message);
+      store.set((snapshot) => ({
+        channelMeta,
+        typing: {
+          ...snapshot.typing,
+          [message.channelId]: (snapshot.typing[message.channelId] ?? []).filter(
+            (entry) => entry.userId !== message.authorId,
+          ),
+        },
+      }));
+      if (author && state.activeChannelId === message.channelId) {
+        const read = store.get().readState[message.channelId] ?? 0;
+        const own = state.user?.id === message.authorId;
+        if (read < message.createdAt && (own || document.hasFocus())) {
+          store.set((snapshot) => ({
+            readState: { ...snapshot.readState, [message.channelId]: message.createdAt },
+          }));
+          void api.markRead(message.channelId, message.createdAt).catch(() => undefined);
+        }
+      }
+      return;
+    }
+
+    case 'message:update': {
+      replaceMessage(payload.message as Message);
+      return;
+    }
+
+    case 'message:delete': {
+      removeMessage(String(payload.channelId), String(payload.messageId));
+      return;
+    }
+
+    case 'guild:update':
+    case 'guild:join': {
+      const guild = payload.guild as Guild;
+      if (!guild) return;
+      if (payload.type === 'guild:join') {
+        void resync();
+        toast(`You joined ${guild.name}.`, 'success');
+        return;
+      }
+      store.set((state) => ({
+        guilds: state.guilds.map((g) => (g.id === guild.id ? { ...guild, role: g.role } : g)),
+      }));
+      return;
+    }
+
+    case 'guild:members':
+    case 'guild:removed':
+    case 'guild:delete': {
+      const guildId = String(payload.guildId);
+      const state = store.get();
+      if (payload.type === 'guild:members' && state.guilds.some((g) => g.id === guildId)) {
+        void refreshGuild(guildId);
+        return;
+      }
+      if (payload.type === 'guild:delete' || payload.type === 'guild:removed') {
+        removeGuild(guildId);
+        if (payload.type === 'guild:delete') toast('That server was deleted.', 'info');
+      }
+      return;
+    }
+
+    case 'channel:create': {
+      const guildId = String(payload.guildId);
+      const channel = payload.channel as Channel;
+      store.set((state) => ({
+        guilds: state.guilds.map((guild) =>
+          guild.id === guildId ? { ...guild, channels: [...guild.channels, channel] } : guild,
+        ),
+      }));
+      return;
+    }
+
+    case 'channel:update': {
+      const guildId = String(payload.guildId);
+      const channel = payload.channel as Channel;
+      store.set((state) => ({
+        guilds: state.guilds.map((guild) =>
+          guild.id === guildId
+            ? { ...guild, channels: guild.channels.map((c) => (c.id === channel.id ? channel : c)) }
+            : guild,
+        ),
+      }));
+      return;
+    }
+
+    case 'channel:delete': {
+      const guildId = String(payload.guildId);
+      const channelId = String(payload.channelId);
+      const state = store.get();
+      leaveChannelVoice(channelId);
+      store.set({
+        guilds: state.guilds.map((guild) =>
+          guild.id === guildId
+            ? { ...guild, channels: guild.channels.filter((c) => c.id !== channelId) }
+            : guild,
+        ),
+      });
+      if (state.activeChannelId === channelId) {
+        const guild = state.guilds.find((g) => g.id === guildId);
+        const next = guild?.channels.find((c) => c.type === 'text' && c.id !== channelId);
+        if (next) {
+          store.set({ activeChannelId: next.id });
+          void import('./chat').then((mod) => mod.loadMessages(next.id));
+        } else {
+          store.set({ activeChannelId: null });
+        }
+      }
+      return;
+    }
+
+    case 'voice:join': {
+      const channelId = String(payload.channelId);
+      const userId = String(payload.userId);
+      const muted = Boolean(payload.muted);
+      const deafened = Boolean(payload.deafened);
+      store.set((state) => {
+        const room = (state.voiceRooms[channelId] ?? []).filter((p) => p.userId !== userId);
+        return {
+          voiceRooms: { ...state.voiceRooms, [channelId]: [...room, { userId, muted, deafened }] },
+        };
+      });
+      if (store.get().voice.channelId === channelId) onRemoteJoined(userId);
+      return;
+    }
+
+    case 'voice:leave': {
+      const channelId = String(payload.channelId);
+      const userId = String(payload.userId);
+      store.set((state) => ({
+        voiceRooms: {
+          ...state.voiceRooms,
+          [channelId]: (state.voiceRooms[channelId] ?? []).filter((p) => p.userId !== userId),
+        },
+      }));
+      onRemoteLeft(userId);
+      return;
+    }
+
+    case 'voice:state': {
+      const channelId = String(payload.channelId);
+      const userId = String(payload.userId);
+      store.set((state) => ({
+        voiceRooms: {
+          ...state.voiceRooms,
+          [channelId]: (state.voiceRooms[channelId] ?? []).map((p) =>
+            p.userId === userId
+              ? {
+                  ...p,
+                  muted: typeof payload.muted === 'boolean' ? payload.muted : p.muted,
+                  deafened: typeof payload.deafened === 'boolean' ? payload.deafened : p.deafened,
+                }
+              : p,
+          ),
+        },
+      }));
+      return;
+    }
+
+    case 'voice:joined': {
+      const peers = (payload.peers as string[]) ?? [];
+      onServerJoined(peers);
+      return;
+    }
+
+    case 'voice:error': {
+      leaveVoice(false);
+      toast(String(payload.message ?? 'Voice failed.'), 'error');
+      return;
+    }
+
+    case 'rtc': {
+      handleSignal(String(payload.from), payload.data as never);
+      return;
+    }
+
+    default:
+      return;
+  }
+}
+
+function leaveChannelVoice(channelId: string) {
+  if (store.get().voice.channelId === channelId) leaveVoice();
+}
+
+async function refreshGuild(guildId: string) {
+  try {
+    const data = await api.bootstrap();
+    const guild = data.guilds.find((g) => g.id === guildId);
+    if (!guild) {
+      removeGuild(guildId);
+      return;
+    }
+    store.set((state) => ({
+      guilds: state.guilds.map((g) => (g.id === guildId ? guild : g)),
+      presence: {
+        ...state.presence,
+        ...Object.fromEntries(guild.members.map((m: GuildMember) => [m.id, m.status])),
+      },
+    }));
+  } catch {
+    /* keep the current view */
+  }
+}
+
+export { upsertGuild, joinVoice, leaveVoice };

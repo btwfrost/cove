@@ -1,0 +1,104 @@
+import { all, one } from './db.mjs';
+
+const MAX_PARTICIPANTS = 8;
+
+/** @type {Map<string, Map<string, { muted: boolean, deafened: boolean, joinedAt: number }>>} */
+export const voiceRooms = new Map();
+
+export function roomSnapshot() {
+  const out = [];
+  for (const [channelId, users] of voiceRooms) {
+    for (const [userId, state] of users) {
+      out.push({ channelId, userId, muted: state.muted, deafened: state.deafened });
+    }
+  }
+  return out;
+}
+
+export function roomMembers(channelId) {
+  const room = voiceRooms.get(channelId);
+  if (!room) return [];
+  return [...room.keys()];
+}
+
+export function leaveAllRooms(userId) {
+  const left = [];
+  for (const [channelId, users] of voiceRooms) {
+    if (users.delete(userId)) {
+      left.push(channelId);
+      if (users.size === 0) voiceRooms.delete(channelId);
+    }
+  }
+  return left;
+}
+
+export function joinRoom(channelId, userId, state = {}) {
+  let room = voiceRooms.get(channelId);
+  if (!room) {
+    room = new Map();
+    voiceRooms.set(channelId, room);
+  }
+  room.set(userId, {
+    muted: Boolean(state.muted),
+    deafened: Boolean(state.deafened),
+    joinedAt: Date.now(),
+  });
+  return room;
+}
+
+export function updateRoomState(channelId, userId, patch) {
+  const room = voiceRooms.get(channelId);
+  if (!room) return;
+  const current = room.get(userId);
+  if (!current) return;
+  room.set(userId, { ...current, ...patch });
+}
+
+export function leaveRoom(channelId, userId) {
+  const room = voiceRooms.get(channelId);
+  if (!room) return;
+  room.delete(userId);
+  if (room.size === 0) voiceRooms.delete(channelId);
+}
+
+const userGuildCache = new Map();
+const guildMemberCache = new Map();
+
+export async function guildIdsForUser(userId) {
+  const cached = userGuildCache.get(userId);
+  if (cached) return cached;
+  const rows = await all('SELECT guild_id FROM guild_members WHERE user_id = $1', [userId]);
+  const ids = rows.map((r) => r.guild_id);
+  userGuildCache.set(userId, ids);
+  return ids;
+}
+
+export function invalidateGuildCache(userId) {
+  if (userId) {
+    userGuildCache.delete(userId);
+    guildMemberCache.clear();
+  } else {
+    userGuildCache.clear();
+    guildMemberCache.clear();
+  }
+}
+
+export async function guildMemberIds(guildId) {
+  const cached = guildMemberCache.get(guildId);
+  if (cached) return cached;
+  const rows = await all('SELECT user_id FROM guild_members WHERE guild_id = $1', [guildId]);
+  const ids = rows.map((r) => r.user_id);
+  guildMemberCache.set(guildId, ids);
+  return ids;
+}
+
+export async function guildIdForChannel(channelId) {
+  const row = await one('SELECT guild_id FROM channels WHERE id = $1', [channelId]);
+  return row ? row.guild_id : null;
+}
+
+export async function channelExists(channelId) {
+  return Boolean(await one('SELECT 1 AS ok FROM channels WHERE id = $1', [channelId]));
+}
+
+export { MAX_PARTICIPANTS };

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Cove">
+  <defs>
+    <linearGradient id="g" x1="10" y1="12" x2="54" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7ff0d4"/>
+      <stop offset="0.55" stop-color="#3ee0bb"/>
+      <stop offset="1" stop-color="#0aa181"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="17" fill="#0d1119"/>
+  <rect x="2" y="2" width="60" height="60" rx="17" fill="none" stroke="url(#g)" stroke-opacity="0.35" stroke-width="1.5"/>
+  <g fill="url(#g)" transform="translate(32 32) scale(0.072) translate(-256 -256)">
+    <rect x="84" y="171" width="56" height="170" rx="28"/>
+    <rect x="180" y="131" width="56" height="250" rx="28"/>
+    <rect x="276" y="106" width="56" height="300" rx="28"/>
+    <rect x="372" y="151" width="56" height="210" rx="28"/>
+  </g>
+</svg>

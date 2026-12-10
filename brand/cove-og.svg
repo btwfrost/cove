@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630">
+  <defs>
+    <linearGradient id="og-bg" x1="0" y1="0" x2="1200" y2="630" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#0d1119"/>
+      <stop offset="1" stop-color="#080b11"/>
+    </linearGradient>
+    <radialGradient id="og-glow" cx="0.15" cy="0.1" r="0.9">
+      <stop offset="0" stop-color="#3ee0bb" stop-opacity="0.26"/>
+      <stop offset="0.55" stop-color="#3ee0bb" stop-opacity="0.04"/>
+      <stop offset="1" stop-color="#3ee0bb" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="og-glow2" cx="0.9" cy="0.95" r="0.7">
+      <stop offset="0" stop-color="#7c9cff" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#7c9cff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="og-tide" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7ff0d4"/>
+      <stop offset="0.55" stop-color="#3ee0bb"/>
+      <stop offset="1" stop-color="#0aa181"/>
+    </linearGradient>
+  </defs>
+  <rect width="1200" height="630" fill="url(#og-bg)"/>
+  <rect width="1200" height="630" fill="url(#og-glow)"/>
+  <rect width="1200" height="630" fill="url(#og-glow2)"/>
+  <g transform="translate(88 84)">
+    <rect width="96" height="96" rx="28" fill="#0a0d14" stroke="#3ee0bb" stroke-opacity="0.35"/>
+    <g transform="translate(18 18) scale(0.117188)" fill="url(#og-tide)">
+      <rect x="84" y="171" width="56" height="170" rx="28"/>
+      <rect x="180" y="131" width="56" height="250" rx="28"/>
+      <rect x="276" y="106" width="56" height="300" rx="28"/>
+      <rect x="372" y="151" width="56" height="210" rx="28"/>
+    </g>
+  </g>
+  <text x="88" y="330" font-family="'Space Grotesk','Segoe UI',Arial,sans-serif" font-size="96" font-weight="700" fill="#f8fafc">Cove</text>
+  <text x="88" y="392" font-family="Inter,'Segoe UI',Arial,sans-serif" font-size="34" fill="#9fb0c4">Voice that keeps up. Rooms that stay calm.</text>
+  <text x="88" y="518" font-family="Inter,'Segoe UI',Arial,sans-serif" font-size="24" fill="#5f7186">Servers · channels · peer voice · no per-minute cost</text>
+  <circle cx="1094" cy="492" r="86" fill="none" stroke="#3ee0bb" stroke-opacity="0.18" stroke-width="2"/>
+  <circle cx="1094" cy="492" r="52" fill="none" stroke="#3ee0bb" stroke-opacity="0.28" stroke-width="2"/>
+  <circle cx="1094" cy="492" r="18" fill="#3ee0bb" fill-opacity="0.7"/>
+</svg>

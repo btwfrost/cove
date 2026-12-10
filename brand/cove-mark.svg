@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Cove mark">
+  <defs>
+    <linearGradient id="cove-tide" x1="84" y1="106" x2="428" y2="406" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#7ff0d4"/>
+      <stop offset="0.55" stop-color="#3ee0bb"/>
+      <stop offset="1" stop-color="#0aa181"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#cove-tide)">
+    <rect x="84" y="171" width="56" height="170" rx="28"/>
+    <rect x="180" y="131" width="56" height="250" rx="28"/>
+    <rect x="276" y="106" width="56" height="300" rx="28"/>
+    <rect x="372" y="151" width="56" height="210" rx="28"/>
+  </g>
+</svg>

@@ -1,0 +1,120 @@
+import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
+import { one, pickColor, run } from './db.mjs';
+
+export const COOKIE_NAME = 'cove_session';
+const SESSION_DAYS = 30;
+const SESSION_MS = SESSION_DAYS * 24 * 60 * 60 * 1000;
+const BCRYPT_ROUNDS = 12;
+
+/** A real hash used to spend the same time on unknown usernames. */
+export const DUMMY_HASH = bcrypt.hashSync('cove-timing-equaliser', BCRYPT_ROUNDS);
+
+export function hashPassword(plain) {
+  return bcrypt.hashSync(plain, BCRYPT_ROUNDS);
+}
+
+export function verifyPassword(plain, hash) {
+  try {
+    return bcrypt.compareSync(plain, hash);
+  } catch {
+    return false;
+  }
+}
+
+export async function createSession(userId) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  await run('INSERT INTO sessions (token, user_id, created_at) VALUES ($1, $2, $3)', [
+    token,
+    userId,
+    Date.now(),
+  ]);
+  return token;
+}
+
+export async function destroySession(token) {
+  if (!token) return;
+  await run('DELETE FROM sessions WHERE token = $1', [token]);
+}
+
+export async function purgeSessions() {
+  try {
+    await run('DELETE FROM sessions WHERE created_at < $1', [Date.now() - SESSION_MS]);
+  } catch {
+    /* the table may not exist yet on a fresh boot */
+  }
+}
+
+export function readToken(req) {
+  const raw = req.headers.cookie;
+  if (!raw) return null;
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === COOKIE_NAME) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return null;
+}
+
+export async function userByToken(token) {
+  if (!token) return null;
+  const row = await one(
+    `SELECT u.id, u.username, u.display_name, u.avatar_color, u.status, u.tag
+       FROM sessions s JOIN users u ON u.id = s.user_id
+      WHERE s.token = $1 AND s.created_at > $2`,
+    [token, Date.now() - SESSION_MS],
+  );
+  if (!row) return null;
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name,
+    avatarColor: row.avatar_color,
+    status: row.status,
+    tag: row.tag,
+  };
+}
+
+export function setSessionCookie(req, res, token) {
+  // req.secure honours X-Forwarded-Proto when trust proxy is enabled.
+  const secure = req.secure;
+  const parts = [
+    `${COOKIE_NAME}=${token}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${SESSION_DAYS * 24 * 60 * 60}`,
+  ];
+  if (secure) parts.push('Secure');
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+export function clearSessionCookie(res) {
+  res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+}
+
+export async function createUser({ username, displayName, password }) {
+  const id = crypto.randomUUID();
+  const color = pickColor(username);
+  const tag = String(Math.floor(1000 + Math.random() * 9000));
+  await run(
+    `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, 'online', $7)`,
+    [id, username, displayName, hashPassword(password), color, tag, Date.now()],
+  );
+  return { id, username, displayName, avatarColor: color, tag, status: 'online' };
+}
+
+export async function requireAuth(req, res, next) {
+  const token = readToken(req);
+  const user = await userByToken(token).catch(() => null);
+  if (!user) {
+    res.status(401).json({ error: 'You are signed out.' });
+    return;
+  }
+  req.user = user;
+  req.sessionToken = token;
+  next();
+}

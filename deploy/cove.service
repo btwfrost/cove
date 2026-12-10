@@ -1,0 +1,29 @@
+[Unit]
+Description=Cove chat and voice
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cove
+Group=cove
+WorkingDirectory=/opt/cove
+EnvironmentFile=/opt/cove/.env
+ExecStart=/usr/bin/node server/index.mjs
+Restart=always
+RestartSec=2
+# Hardening: Cove only needs to read its own folder and write its database.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/var/lib/cove
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

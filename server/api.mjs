@@ -1,0 +1,721 @@
+import crypto from 'node:crypto';
+import { all, one, pickColor, run, tx } from './db.mjs';
+import {
+  DUMMY_HASH,
+  createSession,
+  createUser,
+  destroySession,
+  readToken,
+  requireAuth,
+  setSessionCookie,
+  clearSessionCookie,
+  userByToken,
+  verifyPassword,
+} from './auth.mjs';
+import { broadcastGuild, sendToPeers, sendToUser } from './hub.mjs';
+import { invalidateGuildCache } from './rooms.mjs';
+import { cachedIceServers } from './rtc.mjs';
+import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from './turnstile.mjs';
+
+const now = () => Date.now();
+const MAX_MESSAGE = 4000;
+
+function fail(res, status, error) {
+  res.status(status).json({ error });
+}
+
+function clean(text, max) {
+  if (typeof text !== 'string') return '';
+  return text
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max);
+}
+
+function channelSlug(text) {
+  return clean(text, 40)
+    .toLowerCase()
+    .replace(/[^a-z0-9 _-]/g, '')
+    .replace(/[\s_]+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 24);
+}
+
+function membership(guildId, userId) {
+  return one('SELECT role FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
+    guildId,
+    userId,
+  ]);
+}
+
+function channelFor(channelId, userId) {
+  return one(
+    `SELECT c.* FROM channels c
+       JOIN guild_members m ON m.guild_id = c.guild_id
+      WHERE c.id = $1 AND m.user_id = $2`,
+    [channelId, userId],
+  );
+}
+
+function publicUser(row) {
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name,
+    avatarColor: row.avatar_color,
+    status: row.status,
+    tag: row.tag,
+  };
+}
+
+async function reactionsFor(messageIds) {
+  const map = new Map();
+  if (messageIds.length === 0) return map;
+  const rows = await all(
+    'SELECT message_id, user_id, emoji FROM reactions WHERE message_id = ANY($1::text[])',
+    [messageIds],
+  );
+  for (const row of rows) {
+    const list = map.get(row.message_id) ?? [];
+    list.push({ emoji: row.emoji, userId: row.user_id });
+    map.set(row.message_id, list);
+  }
+  return map;
+}
+
+function shapeMessage(row, reactions) {
+  const grouped = {};
+  for (const r of reactions ?? []) {
+    grouped[r.emoji] = grouped[r.emoji] ? [...grouped[r.emoji], r.userId] : [r.userId];
+  }
+  return {
+    id: row.id,
+    channelId: row.channel_id,
+    authorId: row.author_id,
+    content: row.content,
+    createdAt: row.created_at,
+    editedAt: row.edited_at ?? null,
+    reactions: grouped,
+  };
+}
+
+async function guildPayload(guildId, userId) {
+  const guild = await one('SELECT * FROM guilds WHERE id = $1', [guildId]);
+  if (!guild) return null;
+  const mine = await membership(guildId, userId);
+  if (!mine) return null;
+  const channels = (
+    await all('SELECT * FROM channels WHERE guild_id = $1 ORDER BY position, created_at', [guildId])
+  ).map((c) => ({ id: c.id, name: c.name, type: c.type, topic: c.topic ?? '' }));
+  const members = (
+    await all(
+      `SELECT u.*, m.role FROM guild_members m JOIN users u ON u.id = m.user_id
+        WHERE m.guild_id = $1 ORDER BY m.joined_at`,
+      [guildId],
+    )
+  ).map((row) => ({ ...publicUser(row), role: row.role }));
+  const invite = await one(
+    'SELECT code FROM invites WHERE guild_id = $1 ORDER BY created_at LIMIT 1',
+    [guildId],
+  );
+  return {
+    id: guild.id,
+    name: guild.name,
+    iconColor: guild.icon_color,
+    ownerId: guild.owner_id,
+    role: mine.role,
+    channels,
+    members,
+    inviteCode: invite ? invite.code : null,
+  };
+}
+
+async function newInvite(guildId, userId) {
+  const code = crypto.randomBytes(4).toString('hex');
+  await run('INSERT INTO invites (code, guild_id, created_by, created_at) VALUES ($1, $2, $3, $4)', [
+    code,
+    guildId,
+    userId,
+    now(),
+  ]);
+  return code;
+}
+
+async function createGuildFor(userId, name, iconColor) {
+  const id = crypto.randomUUID();
+  const time = now();
+  await tx(async (client) => {
+    await client.query(
+      'INSERT INTO guilds (id, name, icon_color, owner_id, created_at) VALUES ($1, $2, $3, $4, $5)',
+      [id, name, iconColor, userId, time],
+    );
+    await client.query(
+      "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'owner', $3)",
+      [id, userId, time],
+    );
+    await client.query(
+      "INSERT INTO channels (id, guild_id, name, type, topic, position, created_at) VALUES ($1, $2, 'general', 'text', '', 0, $3)",
+      [crypto.randomUUID(), id, time],
+    );
+    await client.query(
+      "INSERT INTO channels (id, guild_id, name, type, topic, position, created_at) VALUES ($1, $2, 'Lounge', 'voice', '', 1, $3)",
+      [crypto.randomUUID(), id, time],
+    );
+    await client.query(
+      'INSERT INTO invites (code, guild_id, created_by, created_at) VALUES ($1, $2, $3, $4)',
+      [crypto.randomBytes(4).toString('hex'), id, userId, time],
+    );
+  });
+  invalidateGuildCache(userId);
+  return id;
+}
+
+/* ---------------------------------------------------------------- rate limits */
+
+const buckets = new Map();
+
+function rateLimit(key, max, windowMs) {
+  const time = now();
+  const entry = buckets.get(key);
+  if (!entry || time > entry.reset) {
+    buckets.set(key, { count: 1, reset: time + windowMs });
+    return true;
+  }
+  entry.count += 1;
+  return entry.count <= max;
+}
+
+setInterval(() => {
+  const time = now();
+  for (const [key, entry] of buckets) if (time > entry.reset) buckets.delete(key);
+}, 60_000).unref();
+
+/* ---------------------------------------------------------------------- router */
+
+export function createApi(express) {
+  const router = express.Router();
+
+  router.get('/health', (_req, res) => res.json({ ok: true, at: now() }));
+
+  /* ------------------------------------------------------------------ auth */
+
+  router.post('/auth/register', async (req, res) => {
+    const ip = req.ip ?? 'unknown';
+    if (!rateLimit(`reg:${ip}`, 10, 60 * 60_000))
+      return fail(res, 429, 'Too many accounts from here. Try later.');
+    if (process.env.ALLOW_SIGNUP === 'false')
+      return fail(res, 403, 'Sign-ups are closed on this Cove.');
+
+    const bot = await verifyTurnstile(String(req.body?.turnstileToken ?? ''), ip);
+    if (!bot.ok) return fail(res, 400, 'Please finish the bot check and try again.');
+
+    const username = String(req.body?.username ?? '').trim().toLowerCase();
+    const displayName = clean(req.body?.displayName, 32) || username;
+    const password = String(req.body?.password ?? '');
+
+    if (!/^[a-z0-9_.]{3,20}$/.test(username)) {
+      return fail(res, 400, 'Username must be 3–20 letters, numbers, dots or underscores.');
+    }
+    if (password.length < 8) return fail(res, 400, 'Password must be at least 8 characters.');
+    if (password.length > 200) return fail(res, 400, 'Password is too long.');
+
+    const exists = await one('SELECT 1 AS taken FROM users WHERE username = $1', [username]);
+    if (exists) return fail(res, 409, 'That username is taken.');
+
+    const user = await createUser({ username, displayName, password });
+    await createGuildFor(user.id, `${displayName}'s Cove`, pickColor(user.id));
+
+    const token = await createSession(user.id);
+    setSessionCookie(req, res, token);
+    res.status(201).json({ user });
+  });
+
+  router.post('/auth/login', async (req, res) => {
+    const ip = req.ip ?? 'unknown';
+    if (!rateLimit(`login:${ip}`, 25, 10 * 60_000))
+      return fail(res, 429, 'Too many attempts. Wait a few minutes.');
+
+    const username = String(req.body?.username ?? '').trim().toLowerCase();
+    const password = String(req.body?.password ?? '');
+    const row = await one('SELECT * FROM users WHERE username = $1', [username]);
+
+    // Always run a bcrypt compare, even for unknown usernames, so the response
+    // time does not tell an attacker which usernames exist.
+    const valid = verifyPassword(password.slice(0, 200), row ? row.password_hash : DUMMY_HASH);
+    if (!row || !valid) {
+      return fail(res, 401, 'Wrong username or password.');
+    }
+
+    const token = await createSession(row.id);
+    setSessionCookie(req, res, token);
+    res.json({ user: publicUser(row) });
+  });
+
+  router.post('/auth/logout', async (req, res) => {
+    await destroySession(readToken(req));
+    clearSessionCookie(res);
+    res.json({ ok: true });
+  });
+
+  router.get('/me', async (req, res) => {
+    const user = await userByToken(readToken(req));
+    if (!user) return fail(res, 401, 'You are signed out.');
+    res.json({ user });
+  });
+
+  router.get('/config', (_req, res) => {
+    res.json({
+      turnstileSiteKey: turnstileEnabled() ? turnstileSiteKey() : '',
+      siteOrigin: process.env.SITE_ORIGIN || null,
+    });
+  });
+
+  router.get('/rtc-config', requireAuth, async (_req, res) => {
+    try {
+      res.json(await cachedIceServers());
+    } catch (error) {
+      console.error('[rtc]', error);
+      res.json({ iceServers: [], provider: 'none' });
+    }
+  });
+
+  /* -------------------------------------------------------------- bootstrap */
+
+  router.get('/bootstrap', requireAuth, async (req, res) => {
+    const userId = req.user.id;
+    const guildRows = await all(
+      'SELECT guild_id FROM guild_members WHERE user_id = $1 ORDER BY joined_at',
+      [userId],
+    );
+    const guilds = [];
+    for (const row of guildRows) {
+      const guild = await guildPayload(row.guild_id, userId);
+      if (guild) guilds.push(guild);
+    }
+
+    const readRows = await all('SELECT channel_id, last_read_at FROM reads WHERE user_id = $1', [
+      userId,
+    ]);
+    const readState = {};
+    for (const row of readRows) readState[row.channel_id] = row.last_read_at;
+
+    const channelIds = guilds.flatMap((guild) => guild.channels.map((channel) => channel.id));
+    const channelMeta = {};
+    if (channelIds.length) {
+      const rows = await all(
+        `SELECT channel_id, MAX(created_at) AS last FROM messages
+          WHERE channel_id = ANY($1::text[]) GROUP BY channel_id`,
+        [channelIds],
+      );
+      for (const row of rows) channelMeta[row.channel_id] = row.last;
+    }
+
+    res.json({
+      user: req.user,
+      guilds,
+      readState,
+      channelMeta,
+      siteOrigin: process.env.SITE_ORIGIN || null,
+    });
+  });
+
+  /* ------------------------------------------------------------------ users */
+
+  router.patch('/me', requireAuth, async (req, res) => {
+    const displayName = clean(req.body?.displayName, 32);
+    const status = String(req.body?.status ?? '');
+    if (displayName) {
+      await run('UPDATE users SET display_name = $1 WHERE id = $2', [displayName, req.user.id]);
+    }
+    if (['online', 'idle', 'dnd', 'invisible'].includes(status)) {
+      await run('UPDATE users SET status = $1 WHERE id = $2', [status, req.user.id]);
+    }
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    const user = publicUser(row);
+    await sendToPeers(req.user.id, { type: 'user:update', user });
+    sendToUser(req.user.id, { type: 'user:update', user });
+    res.json({ user });
+  });
+
+  /* ----------------------------------------------------------------- guilds */
+
+  router.post('/guilds', requireAuth, async (req, res) => {
+    const name = clean(req.body?.name, 32);
+    if (name.length < 2) return fail(res, 400, 'Give the server a name (2 letters or more).');
+    const iconColor = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.iconColor))
+      ? String(req.body.iconColor)
+      : pickColor(name);
+    const id = await createGuildFor(req.user.id, name, iconColor);
+    const guild = await guildPayload(id, req.user.id);
+    res.status(201).json({ guild });
+  });
+
+  router.patch('/guilds/:guildId', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const role = await membership(guildId, req.user.id);
+    if (!role) return fail(res, 404, 'Server not found.');
+    if (role.role !== 'owner' && role.role !== 'admin')
+      return fail(res, 403, 'Only admins can do that.');
+
+    const name = clean(req.body?.name, 32);
+    const iconColor = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.iconColor))
+      ? String(req.body.iconColor)
+      : null;
+    if (name) await run('UPDATE guilds SET name = $1 WHERE id = $2', [name, guildId]);
+    if (iconColor)
+      await run('UPDATE guilds SET icon_color = $1 WHERE id = $2', [iconColor, guildId]);
+
+    const guild = await guildPayload(guildId, req.user.id);
+    await broadcastGuild(guildId, { type: 'guild:update', guild });
+    res.json({ guild });
+  });
+
+  router.delete('/guilds/:guildId', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const guild = await one('SELECT * FROM guilds WHERE id = $1', [guildId]);
+    if (!guild) return fail(res, 404, 'Server not found.');
+    if (guild.owner_id !== req.user.id)
+      return fail(res, 403, 'Only the owner can delete this server.');
+
+    await broadcastGuild(guildId, { type: 'guild:delete', guildId });
+    await run('DELETE FROM guilds WHERE id = $1', [guildId]);
+    invalidateGuildCache();
+    res.json({ ok: true });
+  });
+
+  router.post('/guilds/:guildId/leave', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const mine = await membership(guildId, req.user.id);
+    if (!mine) return fail(res, 404, 'Server not found.');
+
+    const members = await all(
+      'SELECT user_id FROM guild_members WHERE guild_id = $1 ORDER BY joined_at',
+      [guildId],
+    );
+
+    if (members.length <= 1) {
+      await broadcastGuild(guildId, { type: 'guild:delete', guildId });
+      await run('DELETE FROM guilds WHERE id = $1', [guildId]);
+    } else {
+      await run('DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
+        guildId,
+        req.user.id,
+      ]);
+      if (mine.role === 'owner') {
+        const next = members.find((m) => m.user_id !== req.user.id);
+        await run(
+          "UPDATE guild_members SET role = 'owner' WHERE guild_id = $1 AND user_id = $2",
+          [guildId, next.user_id],
+        );
+        await run('UPDATE guilds SET owner_id = $1 WHERE id = $2', [next.user_id, guildId]);
+      }
+      await broadcastGuild(guildId, { type: 'guild:members', guildId });
+      sendToUser(req.user.id, { type: 'guild:removed', guildId });
+    }
+    invalidateGuildCache();
+    res.json({ ok: true });
+  });
+
+  router.post('/guilds/:guildId/invite', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    if (!(await membership(guildId, req.user.id))) return fail(res, 404, 'Server not found.');
+    const existing = await one(
+      'SELECT code FROM invites WHERE guild_id = $1 ORDER BY created_at LIMIT 1',
+      [guildId],
+    );
+    const code = existing ? existing.code : await newInvite(guildId, req.user.id);
+    res.json({ code });
+  });
+
+  router.post('/invites/:code', requireAuth, async (req, res) => {
+    const invite = await one('SELECT * FROM invites WHERE code = $1', [
+      req.params.code.toLowerCase(),
+    ]);
+    if (!invite) return fail(res, 404, 'That invite is not valid.');
+
+    if (!(await membership(invite.guild_id, req.user.id))) {
+      await run(
+        "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3)",
+        [invite.guild_id, req.user.id, now()],
+      );
+      invalidateGuildCache(req.user.id);
+      const joined = await guildPayload(invite.guild_id, req.user.id);
+      await broadcastGuild(invite.guild_id, { type: 'guild:members', guildId: invite.guild_id });
+      sendToUser(req.user.id, { type: 'guild:join', guild: joined });
+      await sendToPeers(req.user.id, {
+        type: 'presence',
+        userId: req.user.id,
+        status: req.user.status,
+      });
+    }
+
+    const guild = await guildPayload(invite.guild_id, req.user.id);
+    res.json({ guild });
+  });
+
+  /* --------------------------------------------------------------- channels */
+
+  router.post('/guilds/:guildId/channels', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const mine = await membership(guildId, req.user.id);
+    if (!mine) return fail(res, 404, 'Server not found.');
+    if (mine.role !== 'owner' && mine.role !== 'admin')
+      return fail(res, 403, 'Only admins can add channels.');
+
+    const type = req.body?.type === 'voice' ? 'voice' : 'text';
+    const name = type === 'voice' ? clean(req.body?.name, 32) || 'Voice' : channelSlug(req.body?.name);
+    if (!name) return fail(res, 400, 'Channel needs a name.');
+
+    const position = (
+      await one(
+        'SELECT COALESCE(MAX(position), 0) + 1 AS p FROM channels WHERE guild_id = $1',
+        [guildId],
+      )
+    ).p;
+    const channel = { id: crypto.randomUUID(), name, type, topic: '' };
+    await run(
+      'INSERT INTO channels (id, guild_id, name, type, topic, position, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [channel.id, guildId, name, type, '', position, now()],
+    );
+
+    await broadcastGuild(guildId, { type: 'channel:create', guildId, channel });
+    res.status(201).json({ channel });
+  });
+
+  router.patch('/channels/:channelId', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const mine = await membership(channel.guild_id, req.user.id);
+    if (!mine || (mine.role !== 'owner' && mine.role !== 'admin')) {
+      return fail(res, 403, 'Only admins can rename channels.');
+    }
+
+    const name = channel.type === 'voice' ? clean(req.body?.name, 32) : channelSlug(req.body?.name);
+    const topic = clean(req.body?.topic, 200);
+    if (name) await run('UPDATE channels SET name = $1 WHERE id = $2', [name, channel.id]);
+    if (typeof req.body?.topic === 'string') {
+      await run('UPDATE channels SET topic = $1 WHERE id = $2', [topic, channel.id]);
+    }
+
+    const updated = await one('SELECT * FROM channels WHERE id = $1', [channel.id]);
+    const payload = {
+      id: updated.id,
+      name: updated.name,
+      type: updated.type,
+      topic: updated.topic ?? '',
+    };
+    await broadcastGuild(channel.guild_id, {
+      type: 'channel:update',
+      guildId: channel.guild_id,
+      channel: payload,
+    });
+    res.json({ channel: payload });
+  });
+
+  router.delete('/channels/:channelId', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const mine = await membership(channel.guild_id, req.user.id);
+    if (!mine || (mine.role !== 'owner' && mine.role !== 'admin')) {
+      return fail(res, 403, 'Only admins can remove channels.');
+    }
+    if (channel.type === 'text') {
+      const texts = await one(
+        "SELECT COUNT(*) AS n FROM channels WHERE guild_id = $1 AND type = 'text'",
+        [channel.guild_id],
+      );
+      if (texts.n <= 1) return fail(res, 400, 'Keep at least one text channel.');
+    }
+
+    await broadcastGuild(channel.guild_id, {
+      type: 'channel:delete',
+      guildId: channel.guild_id,
+      channelId: channel.id,
+    });
+    await run('DELETE FROM channels WHERE id = $1', [channel.id]);
+    res.json({ ok: true });
+  });
+
+  /* --------------------------------------------------------------- messages */
+
+  router.get('/channels/:channelId/messages', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const before = Number(req.query.before);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+
+    const rows =
+      Number.isFinite(before) && before > 0
+        ? await all(
+            'SELECT * FROM messages WHERE channel_id = $1 AND created_at < $2 ORDER BY created_at DESC LIMIT $3',
+            [channel.id, before, limit],
+          )
+        : await all(
+            'SELECT * FROM messages WHERE channel_id = $1 ORDER BY created_at DESC LIMIT $2',
+            [channel.id, limit],
+          );
+
+    rows.reverse();
+    const reactions = await reactionsFor(rows.map((r) => r.id));
+    res.json({
+      messages: rows.map((row) => shapeMessage(row, reactions.get(row.id))),
+      hasMore: rows.length === limit,
+    });
+  });
+
+  router.post('/channels/:channelId/messages', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    if (channel.type !== 'text') return fail(res, 400, 'You can only write in text channels.');
+
+    const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
+    if (!content) return fail(res, 400, 'Message is empty.');
+    if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
+
+    if (!rateLimit(`msg:${req.user.id}`, 12, 10_000)) {
+      return fail(res, 429, 'Slow down a moment.');
+    }
+
+    const requested = String(req.body?.id ?? '');
+    const id = /^[a-zA-Z0-9-]{8,64}$/.test(requested) ? requested : crypto.randomUUID();
+    if (await one('SELECT 1 AS sent FROM messages WHERE id = $1', [id])) {
+      return fail(res, 409, 'Message already sent.');
+    }
+
+    const time = now();
+    await run(
+      'INSERT INTO messages (id, channel_id, author_id, content, created_at) VALUES ($1, $2, $3, $4, $5)',
+      [id, channel.id, req.user.id, content, time],
+    );
+    const message = shapeMessage(
+      {
+        id,
+        channel_id: channel.id,
+        author_id: req.user.id,
+        content,
+        created_at: time,
+        edited_at: null,
+      },
+      [],
+    );
+    await broadcastGuild(channel.guild_id, {
+      type: 'message:create',
+      message,
+      author: req.user,
+    });
+    res.status(201).json({ message });
+  });
+
+  router.patch('/messages/:messageId', requireAuth, async (req, res) => {
+    const row = await one('SELECT * FROM messages WHERE id = $1', [req.params.messageId]);
+    if (!row) return fail(res, 404, 'Message not found.');
+    if (row.author_id !== req.user.id)
+      return fail(res, 403, 'You can only edit your own messages.');
+
+    const channel = await channelFor(row.channel_id, req.user.id);
+    if (!channel) return fail(res, 404, 'Message not found.');
+
+    const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
+    if (!content) return fail(res, 400, 'Message is empty.');
+    if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
+
+    const edited = now();
+    await run('UPDATE messages SET content = $1, edited_at = $2 WHERE id = $3', [
+      content,
+      edited,
+      row.id,
+    ]);
+    const reactions = await reactionsFor([row.id]);
+    const message = shapeMessage({ ...row, content, edited_at: edited }, reactions.get(row.id));
+    await broadcastGuild(channel.guild_id, { type: 'message:update', message });
+    res.json({ message });
+  });
+
+  router.delete('/messages/:messageId', requireAuth, async (req, res) => {
+    const row = await one('SELECT * FROM messages WHERE id = $1', [req.params.messageId]);
+    if (!row) return fail(res, 404, 'Message not found.');
+    const channel = await channelFor(row.channel_id, req.user.id);
+    if (!channel) return fail(res, 404, 'Message not found.');
+    const mine = await membership(channel.guild_id, req.user.id);
+    const canDelete =
+      row.author_id === req.user.id || (mine && (mine.role === 'owner' || mine.role === 'admin'));
+    if (!canDelete) return fail(res, 403, 'You cannot delete this message.');
+
+    await run('DELETE FROM messages WHERE id = $1', [row.id]);
+    await broadcastGuild(channel.guild_id, {
+      type: 'message:delete',
+      messageId: row.id,
+      channelId: row.channel_id,
+    });
+    res.json({ ok: true });
+  });
+
+  router.post('/messages/:messageId/reactions', requireAuth, async (req, res) => {
+    if (!rateLimit(`react:${req.user.id}`, 60, 60_000)) return fail(res, 429, 'Slow down a moment.');
+    const row = await one('SELECT * FROM messages WHERE id = $1', [req.params.messageId]);
+    if (!row) return fail(res, 404, 'Message not found.');
+    const channel = await channelFor(row.channel_id, req.user.id);
+    if (!channel) return fail(res, 404, 'Message not found.');
+
+    const emoji = String(req.body?.emoji ?? '').slice(0, 8);
+    if (!emoji) return fail(res, 400, 'Pick an emoji.');
+
+    const existing = await one(
+      'SELECT 1 AS mine FROM reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3',
+      [row.id, req.user.id, emoji],
+    );
+    if (existing) {
+      await run('DELETE FROM reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3', [
+        row.id,
+        req.user.id,
+        emoji,
+      ]);
+    } else {
+      await run(
+        'INSERT INTO reactions (message_id, user_id, emoji, created_at) VALUES ($1, $2, $3, $4)',
+        [row.id, req.user.id, emoji, now()],
+      );
+    }
+
+    const reactions = await reactionsFor([row.id]);
+    const message = shapeMessage(row, reactions.get(row.id));
+    await broadcastGuild(channel.guild_id, { type: 'message:update', message });
+    res.json({ message });
+  });
+
+  router.post('/channels/:channelId/read', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const at = Number(req.body?.at) || now();
+    await run(
+      `INSERT INTO reads (user_id, channel_id, last_read_at) VALUES ($1, $2, $3)
+       ON CONFLICT (user_id, channel_id) DO UPDATE SET last_read_at = excluded.last_read_at`,
+      [req.user.id, channel.id, at],
+    );
+    res.json({ ok: true });
+  });
+
+  router.post('/channels/:channelId/typing', requireAuth, async (req, res) => {
+    if (!rateLimit(`typing:${req.user.id}`, 90, 60_000))
+      return fail(res, 429, 'Slow down a moment.');
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    await broadcastGuild(
+      channel.guild_id,
+      {
+        type: 'typing',
+        channelId: channel.id,
+        userId: req.user.id,
+        displayName: req.user.displayName,
+      },
+      req.user.id,
+    );
+    res.json({ ok: true });
+  });
+
+  router.use((_req, res) => fail(res, 404, 'Not found.'));
+
+  return router;
+}
