@@ -12,7 +12,7 @@ EnvironmentFile=/opt/cove/.env
 ExecStart=/usr/bin/node server/index.mjs
 Restart=always
 RestartSec=2
-# Hardening: Cove only needs to read its own folder and write its database.
+# Hardening: Cove only reads its own folder; the database lives on Neon.
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
@@ -22,7 +22,6 @@ ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-ReadWritePaths=/var/lib/cove
 LimitNOFILE=65535
 
 [Install]

@@ -18,7 +18,8 @@ Confirm with your registrar before you pay. Then set `SITE_ORIGIN=https://covevo
 ```bash
 cd cove
 npm install
-npm run seed     # optional demo: demo1 / demo2, password cove-demo-123
+cp .env.example .env    # then paste DATABASE_URL from your Neon project
+npm run seed            # optional demo: demo1 / demo2, password cove-demo-123
 npm run dev
 ```
 
@@ -107,13 +108,13 @@ Create `/opt/cove/.env` from `.env.example` and set at least:
 ```ini
 COVE_PORT=8787
 HOST=127.0.0.1
-DB_PATH=/var/lib/cove/cove.db
 ALLOW_SIGNUP=true
 TRUST_PROXY=true
 SITE_ORIGIN=https://covevoice.com
+DATABASE_URL=postgresql://user:pass@ep-xxxx-pooler.eu-west-2.aws.neon.tech/cove?sslmode=verify-full
 ```
 
-`DB_PATH` points at `/var/lib/cove` because the systemd unit makes the rest of the disk read-only for the service.
+`DATABASE_URL` comes from the Neon dashboard (**Connect** → copy the **pooled** string). Cove creates its tables on first boot, so there is no migration step. Use the pooled host for the server: it keeps the connection count low when the compute wakes up.
 
 Copy `deploy/cove.service` to `/etc/systemd/system/`, then:
 
@@ -209,13 +210,13 @@ Leave both keys empty and the check is skipped, which is what local development 
 
 ### 6. Backups
 
-Everything lives in one SQLite file. Copy it nightly:
+Neon keeps a 6-hour restore window on the free plan, so a bad deploy is one click away from being undone (dashboard → **Branches** → **Restore**). For a copy you own, dump the database weekly:
 
 ```bash
-sudo -u cove sqlite3 /var/lib/cove/cove.db ".backup '/var/lib/cove/cove-$(date +%F).db'"
+pg_dump "$DATABASE_URL" -Fc -f cove-$(date +%F).dump
 ```
 
-Or simply `sudo cp /var/lib/cove/cove.db* /your-backup/` while the service is stopped.
+`pg_restore -d "$DATABASE_URL" --clean cove-2026-12-10.dump` puts it back. Keep a few dumps off the server.
 
 ### 7. Updating
 
@@ -223,6 +224,38 @@ Or simply `sudo cp /var/lib/cove/cove.db* /your-backup/` while the service is st
 cd /opt/cove && sudo -u cove git pull && sudo -u cove npm ci && sudo -u cove npm run build
 sudo systemctl restart cove
 ```
+
+## Deploy: Cloudflare Pages + Neon + one small server
+
+Cloudflare Pages serves static files only, so Cove splits in two. The browser still sees one origin, because a tiny Pages worker forwards `/api` and `/ws` to the Node server.
+
+| Piece | Where | Cost |
+| --- | --- | --- |
+| Site (React build) | Cloudflare Pages | **$0** |
+| API, WebSocket, voice signalling | the small server from step 2 | ~$4–5 / month |
+| Database | Neon Postgres, free plan | **$0** up to 0.5 GB |
+| Bot check, TURN relay | Cloudflare free tier | **$0** |
+| Domain | Cloudflare Registrar | ~$10 / year |
+
+1. Build the site and add the proxy:
+
+```bash
+npm ci && npm run build
+cp deploy/pages/_worker.js dist/_worker.js
+```
+
+2. Create the Pages project once and deploy:
+
+```bash
+npx wrangler pages project create cove --production-branch main
+npx wrangler pages deploy dist --project-name cove
+```
+
+3. In the Pages project set `API_ORIGIN` (for example `https://api.covevoice.com`) under **Settings → Environment variables**, and add the domain `covevoice.com` under **Custom domains**.
+
+4. On the server, set `SITE_ORIGIN=https://covevoice.com` so cookies, CSRF checks and invite links match the Pages domain.
+
+Without `API_ORIGIN` the site still loads and API calls answer a clear 503, so a preview deploy never fails silently.
 
 ## Security
 
@@ -254,7 +287,7 @@ MIT — see [LICENSE](LICENSE). Use it, change it, host it, sell hosting for it.
 ## Layout
 
 ```
-server/     express API, WebSocket hub, SQLite, voice rooms
+server/     express API, WebSocket hub, Postgres, voice rooms
 src/lib/    api client, store, socket, WebRTC engine, message rendering
 src/components/  auth, rail, sidebar, chat, voice stage, modals, error boundary
 brand/      logo, app icon and social card sources (SVG)
