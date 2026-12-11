@@ -31,6 +31,26 @@ const PEERS = String(process.env.COVE_PEERS ?? '')
 
 export const BUS_ON = SECRET.length >= 16 && PEERS.length > 0;
 
+/**
+ * A failed peer call is not an error for the user, but it must leave a trace.
+ * One line per peer and call type per minute keeps a dead region from filling
+ * the log with the same sentence.
+ */
+const peerWarnedAt = new Map();
+let peerFailureCount = 0;
+function notePeerFailure(call, peer, reason) {
+  peerFailureCount += 1;
+  const key = `${call} ${peer}`;
+  const now = Date.now();
+  if (now - (peerWarnedAt.get(key) ?? 0) < 60_000) return;
+  peerWarnedAt.set(key, now);
+  console.warn(`[bus] ${call} from ${peer} failed: ${reason}`);
+}
+
+function failureReason(err) {
+  return err?.name === 'TimeoutError' ? 'no answer in time' : String(err?.message ?? 'failed');
+}
+
 const EVENT_CHUNK = 1_000;
 // Must stay under the 96 KB request body limit of the app.
 const MAX_BODY = 90_000;
@@ -135,13 +155,17 @@ export async function remoteOnlineIds() {
           headers: { 'x-cove-bus': SECRET },
           signal: AbortSignal.timeout(450),
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          notePeerFailure('online', peer, `status ${res.status}`);
+          return;
+        }
         const data = await res.json();
         for (const id of data?.userIds ?? []) {
           if (typeof id === 'string') ids.add(id);
         }
-      } catch {
+      } catch (err) {
         // A sleeping or broken peer looks empty, never fatal.
+        notePeerFailure('online', peer, failureReason(err));
       }
     }),
   );
@@ -177,15 +201,19 @@ export async function remoteVoiceMembers() {
           // people, so this waits as long as a forwarded chat event.
           signal: AbortSignal.timeout(700),
         });
-        if (!res.ok) return;
+        if (!res.ok) {
+          notePeerFailure('voice', peer, `status ${res.status}`);
+          return;
+        }
         const data = await res.json();
         for (const entry of data?.members ?? []) {
           if (entry && typeof entry.channelId === 'string' && typeof entry.userId === 'string') {
             members.push(entry);
           }
         }
-      } catch {
+      } catch (err) {
         // A peer that is down contributes no members, never an error.
+        notePeerFailure('voice', peer, failureReason(err));
       }
     }),
   );
@@ -221,10 +249,14 @@ export async function peerHealth() {
           headers: { 'x-cove-bus': SECRET },
           signal: AbortSignal.timeout(1_500),
         });
-        if (!res.ok) return { ok: false, region: '', ms: Date.now() - started };
+        if (!res.ok) {
+          notePeerFailure('health', peer, `status ${res.status}`);
+          return { ok: false, region: '', ms: Date.now() - started };
+        }
         const data = await res.json();
         return { ok: true, region: String(data?.region ?? ''), ms: Date.now() - started };
-      } catch {
+      } catch (err) {
+        notePeerFailure('health', peer, failureReason(err));
         return { ok: false, region: '', ms: Date.now() - started };
       }
     }),
@@ -249,5 +281,6 @@ export function busStats() {
     sent,
     failed,
     dropped,
+    peerFailures: peerFailureCount,
   };
 }
