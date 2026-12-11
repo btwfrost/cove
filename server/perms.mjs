@@ -198,27 +198,30 @@ export async function channelBits(channelId, guildId, userId) {
   const mine = await permissionsFor(guildId, userId);
   if (!mine) return null;
 
-  const rows = await all(
-    'SELECT role_id, allow, deny FROM channel_overrides WHERE channel_id = $1',
-    [channelId],
-  );
-
-  const made = await all(
-    'SELECT role_id FROM guild_member_roles WHERE guild_id = $1 AND user_id = $2',
-    [guildId, userId],
-  );
-  const mineRoles = new Set(made.map((row) => row.role_id));
-
-  let bits = mine.bits;
   // The owner and admins keep every right on every channel. A deny is for
   // plain members and made roles, never a way to trap the people in charge.
   const untouchable = mine.role === ROLE_OWNER || mine.role === ROLE_ADMIN;
-  for (const row of rows) {
-    const applies = row.role_id === mine.role || mineRoles.has(row.role_id);
-    if (!applies) continue;
-    bits |= row.allow;
-    if (!untouchable) bits &= ~row.deny;
-  }
+  let bits = mine.bits;
+  if (untouchable) return { role: mine.role, bits, permissions: namesFromBits(bits) };
+
+  // The base role first, then each made role from low to high. A role may
+  // allow what @everyone denies, and a deny on a role beats an allow on it.
+  const baseRow = await one(
+    'SELECT allow, deny FROM channel_overrides WHERE channel_id = $1 AND role_id = $2',
+    [channelId, mine.role],
+  );
+  if (baseRow) bits = (bits | baseRow.allow) & ~baseRow.deny;
+
+  const roleRows = await all(
+    `SELECT o.allow, o.deny
+       FROM guild_member_roles mr
+       JOIN guild_roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+       JOIN channel_overrides o ON o.channel_id = $3 AND o.role_id = mr.role_id
+      WHERE mr.guild_id = $1 AND mr.user_id = $2
+      ORDER BY r.position ASC, r.created_at ASC`,
+    [guildId, userId, channelId],
+  );
+  for (const row of roleRows) bits = (bits | row.allow) & ~row.deny;
 
   return { role: mine.role, bits, permissions: namesFromBits(bits) };
 }

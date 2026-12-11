@@ -1,4 +1,5 @@
 import { guildIdsForUser, guildMemberIds } from './rooms.mjs';
+import { channelAccess } from './perms.mjs';
 
 /** @type {Map<string, Set<import('ws').WebSocket>>} */
 const sockets = new Map();
@@ -78,6 +79,19 @@ export async function sendToPeers(userId, payload) {
 export async function broadcastGuild(guildId, payload, exceptUserId) {
   const ids = (await guildMemberIds(guildId)).filter((id) => id !== exceptUserId);
   sendToUsers(ids, payload);
+}
+
+/**
+ * Sends an event about one channel only to the people who may see it. A
+ * hidden channel never leaks a message, a reaction or a typing line.
+ */
+export async function broadcastChannel(channelId, guildId, payload, exceptUserId) {
+  const ids = await guildMemberIds(guildId);
+  for (const id of ids) {
+    if (id === exceptUserId) continue;
+    const access = await channelAccess(channelId, guildId, id, 'viewChannel');
+    if (access.ok) sendToUser(id, payload);
+  }
 }
 
 export function socketCount() {

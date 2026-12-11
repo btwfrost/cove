@@ -12,7 +12,7 @@ import {
   userByToken,
   verifyPassword,
 } from '../auth.mjs';
-import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
+import { broadcastChannel, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
 import { notifyUser } from '../push.mjs';
 import { invalidateGuildCache } from '../rooms.mjs';
 import { cachedIceServers } from '../rtc.mjs';
@@ -249,7 +249,7 @@ export function addMessageRoutes(router, deps) {
       [],
       { replyTo, replyCount: 0 },
     );
-    await broadcastGuild(channel.guild_id, {
+    await broadcastChannel(channel.id, channel.guild_id, {
       type: 'message:create',
       message,
       author: req.user,
@@ -311,7 +311,7 @@ export function addMessageRoutes(router, deps) {
     await withMedia([row]);
     const reactions = await reactionsFor([row.id]);
     const message = shapeMessage({ ...row, content, edited_at: edited }, reactions.get(row.id));
-    await broadcastGuild(channel.guild_id, { type: 'message:update', message });
+    await broadcastChannel(channel.id, channel.guild_id, { type: 'message:update', message });
     res.json({ message });
   });
 
@@ -332,7 +332,7 @@ export function addMessageRoutes(router, deps) {
       'SELECT COALESCE(max(created_at), 0) AS at FROM messages WHERE channel_id = $1',
       [row.channel_id],
     );
-    await broadcastGuild(channel.guild_id, {
+    await broadcastChannel(row.channel_id, channel.guild_id, {
       type: 'message:delete',
       messageId: row.id,
       channelId: row.channel_id,
@@ -373,7 +373,7 @@ export function addMessageRoutes(router, deps) {
 
     const reactions = await reactionsFor([row.id]);
     const message = shapeMessage(row, reactions.get(row.id));
-    await broadcastGuild(channel.guild_id, { type: 'message:update', message });
+    await broadcastChannel(channel.id, channel.guild_id, { type: 'message:update', message });
     res.json({ message });
   });
 
@@ -394,7 +394,8 @@ export function addMessageRoutes(router, deps) {
       return fail(res, 429, 'Slow down a moment.');
     const channel = await channelVisible(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
-    await broadcastGuild(
+    await broadcastChannel(
+      channel.id,
       channel.guild_id,
       {
         type: 'typing',
@@ -494,8 +495,17 @@ export function addMessageRoutes(router, deps) {
       [req.user.id, pattern, since],
     );
 
+    // A word search never names a channel the caller cannot open.
+    const allowedChannels = new Set();
+    for (const row of guildRows) {
+      if (allowedChannels.has(row.channel_id)) continue;
+      const access = await channelAccess(row.channel_id, row.guild_id, req.user.id, 'viewChannel');
+      if (access.ok) allowedChannels.add(row.channel_id);
+    }
+    const visibleGuildRows = guildRows.filter((row) => allowedChannels.has(row.channel_id));
+
     const results = [
-      ...guildRows.map((row) => ({
+      ...visibleGuildRows.map((row) => ({
         id: row.id,
         channelId: row.channel_id,
         channelName: row.channel_name,

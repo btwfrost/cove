@@ -339,6 +339,16 @@ function dispatch(payload: Record<string, unknown>) {
       return;
     }
 
+    case 'channel:permissions': {
+      // Permissions changed: fetch the guild again so a hidden channel leaves
+      // the sidebar and a newly opened one appears, without a reload.
+      void api
+        .bootstrap()
+        .then((data) => applyBootstrap(data))
+        .catch(() => undefined);
+      return;
+    }
+
     case 'channel:delete': {
       const guildId = String(payload.guildId);
       const channelId = String(payload.channelId);

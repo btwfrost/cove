@@ -6,11 +6,13 @@ import {
   broadcastGuild,
   getPresence,
   hasSockets,
+  broadcastChannel,
   removeSocket,
   sendToPeers,
   sendToUser,
   setPresence,
 } from './hub.mjs';
+import { channelAccess } from './perms.mjs';
 import { dmById, dmForUser, otherMember } from './dm.mjs';
 import { visitorAddressOf } from './client-ip.mjs';
 import { notifyUser } from './push.mjs';
@@ -96,6 +98,9 @@ async function roomContext(roomId, userId) {
   const guildId = await guildIdForChannel(roomId);
   if (!guildId) return null;
   if (!(await guildIdsForUser(userId)).includes(guildId)) return null;
+  // A voice room in a hidden channel is as private as the channel itself.
+  const seen = await channelAccess(roomId, guildId, userId, 'viewChannel');
+  if (!seen.ok) return null;
   return { guildId };
 }
 
@@ -191,7 +196,10 @@ export function attachRealtime(server) {
       const rows = await all("SELECT id FROM channels WHERE guild_id = $1 AND type = 'voice'", [
         guildId,
       ]);
-      for (const row of rows) visibleChannels.add(row.id);
+      for (const row of rows) {
+        const seen = await channelAccess(row.id, guildId, userId, 'viewChannel');
+        if (seen.ok) visibleChannels.add(row.id);
+      }
     }
 
     ws.send(
@@ -268,7 +276,8 @@ export function attachRealtime(server) {
             const guildId = await guildIdForChannel(channelId);
             if (!guildId) return;
             if (!(await guildIdsForUser(userId)).includes(guildId)) return;
-            await broadcastGuild(
+            await broadcastChannel(
+              channelId,
               guildId,
               { type: 'typing', channelId, userId, displayName: user.displayName },
               userId,
