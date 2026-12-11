@@ -8,7 +8,9 @@ import {
   Pencil,
   Flag,
   PhoneOff,
+  Reply,
   Send,
+  X,
   SmilePlus,
   Trash2,
   UserPlus,
@@ -25,9 +27,11 @@ import {
   editMessage,
   loadMessages,
   loadOlder,
+  loadReplies,
   markRead,
   reactTo,
   sendMessage,
+  type ReplyTarget,
 } from '../lib/chat';
 import { joinVoice, leaveVoice } from '../lib/socket';
 import { setDeafened, setMuted } from '../lib/voice';
@@ -47,6 +51,14 @@ export function ChatView() {
   const channel = useApp((state) => channelById(state, state.activeChannelId)?.channel ?? null);
   const guild = useApp((state) => guildById(state, state.activeGuildId));
   const guildId = useApp((state) => state.activeGuildId);
+  const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
+  const [threadId, setThreadId] = useState<string | null>(null);
+
+  // A reply target and an open thread belong to one channel only.
+  useEffect(() => {
+    setReplyTo(null);
+    setThreadId(null);
+  }, [channel?.id]);
 
   useEffect(() => {
     if (channel && channel.type === 'text') {
@@ -125,8 +137,24 @@ export function ChatView() {
         <VoiceStage channelId={channel.id} name={channel.name} topic={channel.topic} />
       ) : (
         <>
-          <MessageList channelId={channel.id} />
-          <Composer channelId={channel.id} channelName={channel.name} />
+          <MessageList
+            channelId={channel.id}
+            onReply={setReplyTo}
+            onOpenThread={(message) => setThreadId(message.id)}
+          />
+          <Composer
+            channelId={channel.id}
+            channelName={channel.name}
+            replyTo={replyTo}
+            onCancelReply={() => setReplyTo(null)}
+          />
+          {threadId ? (
+            <ThreadPanel
+              messageId={threadId}
+              channelId={channel.id}
+              onClose={() => setThreadId(null)}
+            />
+          ) : null}
         </>
       )}
     </div>
@@ -135,7 +163,15 @@ export function ChatView() {
 
 /* ------------------------------------------------------------- messages */
 
-function MessageList({ channelId }: { channelId: string }) {
+function MessageList({
+  channelId,
+  onReply,
+  onOpenThread,
+}: {
+  channelId: string;
+  onReply: (target: ReplyTarget) => void;
+  onOpenThread: (message: Message) => void;
+}) {
   const messages = useApp((state) => state.messages[channelId] ?? NO_MESSAGES);
   const hasMore = useApp((state) => state.hasMore[channelId] ?? false);
   const members = useApp((state) => guildById(state, state.activeGuildId)?.members ?? NO_MEMBERS);
@@ -231,6 +267,14 @@ function MessageList({ channelId }: { channelId: string }) {
                   editing={editingId === message.id}
                   onStartEdit={() => setEditingId(message.id)}
                   onStopEdit={() => setEditingId(null)}
+                  onReply={() =>
+                    onReply({
+                      id: message.id,
+                      authorName: member?.displayName ?? 'someone',
+                      content: message.content.slice(0, 80),
+                    })
+                  }
+                  onOpenThread={() => onOpenThread(message)}
                 />
               </div>
             );
@@ -269,9 +313,13 @@ export function MessageRow({
   editing,
   onStartEdit,
   onStopEdit,
+  onReply,
+  onOpenThread,
 }: {
   message: Message;
   member: GuildMember | null;
+  onReply?: () => void;
+  onOpenThread?: () => void;
   grouped: boolean;
   isOwn: boolean;
   canDelete: boolean;
@@ -391,12 +439,32 @@ export function MessageRow({
             </div>
           ) : (
             <div className={grouped ? 'mt-0' : 'mt-0.5'}>
+              {message.replyTo ? (
+                <div className="mb-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-slate-500">
+                  <Reply size={11} className="shrink-0" />
+                  <span className="shrink-0 font-medium text-slate-400">
+                    {message.replyTo.authorName}
+                  </span>
+                  <span className="truncate">{message.replyTo.content}</span>
+                </div>
+              ) : null}
               <MessageText content={message.content} />
               {message.editedAt ? (
                 <span className="ml-1.5 text-[10px] text-slate-600">(edited)</span>
               ) : null}
             </div>
           )}
+
+          {message.replyCount && message.replyCount > 0 && onOpenThread ? (
+            <button
+              type="button"
+              onClick={onOpenThread}
+              className="mt-1 flex items-center gap-1 text-[11px] font-medium text-tide-300 transition hover:text-tide-200"
+            >
+              <Reply size={11} />
+              {message.replyCount} {message.replyCount === 1 ? 'reply' : 'replies'}
+            </button>
+          ) : null}
 
           {reactions.length > 0 ? (
             <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -452,6 +520,11 @@ export function MessageRow({
           ) : null}
         </div>
         )}
+        {!message.dmId && !editing && !message.pending && onReply ? (
+          <ToolButton title="Reply" onClick={onReply}>
+            <Reply size={14} />
+          </ToolButton>
+        ) : null}
         {isOwn && !editing ? (
           <ToolButton title="Edit" onClick={onStartEdit}>
             <Pencil size={14} />
@@ -523,7 +596,17 @@ function ToolButton({
 
 /* ------------------------------------------------------------- composer */
 
-function Composer({ channelId, channelName }: { channelId: string; channelName: string }) {
+function Composer({
+  channelId,
+  channelName,
+  replyTo,
+  onCancelReply,
+}: {
+  channelId: string;
+  channelName: string;
+  replyTo: ReplyTarget | null;
+  onCancelReply: () => void;
+}) {
   const [value, setValue] = useState('');
   const [sending, setSending] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -533,6 +616,10 @@ function Composer({ channelId, channelName }: { channelId: string; channelName: 
     setValue('');
     textareaRef.current?.focus();
   }, [channelId]);
+
+  useEffect(() => {
+    if (replyTo) textareaRef.current?.focus();
+  }, [replyTo]);
 
   function autoGrow() {
     const node = textareaRef.current;
@@ -547,7 +634,9 @@ function Composer({ channelId, channelName }: { channelId: string; channelName: 
     setSending(true);
     setValue('');
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
-    await sendMessage(channelId, content);
+    const target = replyTo;
+    onCancelReply();
+    await sendMessage(channelId, content, target ?? undefined);
     setSending(false);
     textareaRef.current?.focus();
   }
@@ -555,6 +644,22 @@ function Composer({ channelId, channelName }: { channelId: string; channelName: 
   return (
     <div className="shrink-0 px-3 pb-4 pt-1 sm:px-5">
       <TypingIndicator channelId={channelId} />
+      {replyTo ? (
+        <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-ink-650 bg-ink-750/80 px-2.5 py-1.5 text-[11px] text-slate-400">
+          <Reply size={12} className="shrink-0 text-slate-500" />
+          <span className="shrink-0 font-medium text-slate-300">Replying to {replyTo.authorName}</span>
+          <span className="truncate">{replyTo.content}</span>
+          <button
+            type="button"
+            onClick={onCancelReply}
+            title="Cancel reply"
+            aria-label="Cancel reply"
+            className="ml-auto shrink-0 rounded p-0.5 text-slate-500 transition hover:bg-ink-650 hover:text-white"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      ) : null}
       <div className="flex items-end gap-2 rounded-2xl border border-ink-650 bg-ink-750/80 px-3 py-2 transition focus-within:border-tide-500/40">
         <textarea
           ref={textareaRef}
@@ -595,6 +700,173 @@ function Composer({ channelId, channelName }: { channelId: string; channelName: 
         {value.length > 3600 ? <span>{value.length} / 4000</span> : null}
       </div>
     </div>
+  );
+}
+
+/* ---------------------------------------------------------------- thread */
+
+function ThreadPanel({
+  messageId,
+  channelId,
+  onClose,
+}: {
+  messageId: string;
+  channelId: string;
+  onClose: () => void;
+}) {
+  const members = useApp((state) => guildById(state, state.activeGuildId)?.members ?? NO_MEMBERS);
+  const currentUserId = useApp((state) => state.user?.id ?? null);
+  const [thread, setThread] = useState<{ parent: Message; replies: Message[] } | null>(null);
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [missing, setMissing] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  async function load() {
+    const data = await loadReplies(messageId);
+    if (!data) {
+      setMissing(true);
+      return;
+    }
+    setMissing(false);
+    setThread(data);
+  }
+
+  useEffect(() => {
+    setThread(null);
+    setMissing(false);
+    setDraft('');
+    void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messageId]);
+
+  useEffect(() => {
+    if (thread) endRef.current?.scrollIntoView({ block: 'end' });
+  }, [thread?.replies.length]);
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key === 'Escape') onClose();
+    }
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  async function send() {
+    const content = draft.trim();
+    if (!content || sending || !thread) return;
+    setSending(true);
+    setDraft('');
+    const parent = thread.parent;
+    await sendMessage(channelId, content, {
+      id: parent.id,
+      authorName: members.find((one) => one.id === parent.authorId)?.displayName ?? 'Someone',
+      content: parent.content.slice(0, 80),
+    });
+    await load();
+    setSending(false);
+  }
+
+  function nameFor(message: Message) {
+    if (message.authorId === currentUserId) return 'You';
+    return members.find((one) => one.id === message.authorId)?.displayName ?? 'Former member';
+  }
+
+  return (
+    <>
+      <div className="fixed inset-0 z-30 bg-ink-950/60 lg:hidden" onClick={onClose} />
+      <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[360px] flex-col border-l border-ink-700 bg-ink-800 lg:relative lg:z-0 lg:w-[340px] lg:shrink-0">
+        <header className="flex h-12 shrink-0 items-center gap-2 border-b border-ink-700/80 px-3">
+          <Reply size={15} className="text-slate-400" />
+          <h2 className="text-sm font-semibold text-white">Thread</h2>
+          <button
+            type="button"
+            onClick={onClose}
+            title="Close thread"
+            aria-label="Close thread"
+            className="ml-auto rounded-lg p-1.5 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+          >
+            <X size={16} />
+          </button>
+        </header>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+          {missing ? (
+            <p className="text-sm text-slate-500">This message is gone.</p>
+          ) : !thread ? (
+            <p className="text-sm text-slate-500">Loading…</p>
+          ) : (
+            <>
+              <div className="rounded-xl border border-ink-700 bg-ink-850 p-2.5">
+                <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                  <span className="font-semibold text-slate-300">{nameFor(thread.parent)}</span>
+                  <span>{fullStamp(thread.parent.createdAt)}</span>
+                </div>
+                <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-200">
+                  {thread.parent.content}
+                </p>
+              </div>
+
+              <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                {thread.replies.length} {thread.replies.length === 1 ? 'reply' : 'replies'}
+              </p>
+
+              <ul className="mt-1.5 space-y-2.5">
+                {thread.replies.map((reply) => (
+                  <li key={reply.id} className="flex gap-2">
+                    <Avatar
+                      name={nameFor(reply)}
+                      color={members.find((one) => one.id === reply.authorId)?.avatarColor ?? '#64748b'}
+                      size={26}
+                      src={members.find((one) => one.id === reply.authorId)?.avatarUrl}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                        <span className="font-semibold text-slate-300">{nameFor(reply)}</span>
+                        <span>{timeOfDay(reply.createdAt)}</span>
+                      </div>
+                      <p className="whitespace-pre-wrap break-words text-[0.9rem] text-slate-200">
+                        {reply.content}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              <div ref={endRef} />
+            </>
+          )}
+        </div>
+
+        <div className="shrink-0 border-t border-ink-700/80 p-2.5">
+          <div className="flex items-end gap-2 rounded-xl border border-ink-650 bg-ink-750/80 px-2.5 py-1.5 transition focus-within:border-tide-500/40">
+            <textarea
+              value={draft}
+              rows={1}
+              onChange={(event) => setDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.shiftKey) {
+                  event.preventDefault();
+                  void send();
+                }
+              }}
+              placeholder="Reply in thread"
+              maxLength={4000}
+              className="max-h-32 min-h-[24px] flex-1 resize-none bg-transparent py-1 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => void send()}
+              disabled={!draft.trim() || sending || !thread}
+              title="Send reply"
+              className="mb-0.5 rounded-lg p-1.5 text-ink-900 transition disabled:cursor-not-allowed disabled:bg-ink-600 disabled:text-slate-500"
+              style={{ background: 'var(--accent)' }}
+            >
+              <Send size={14} />
+            </button>
+          </div>
+        </div>
+      </aside>
+    </>
   );
 }
 

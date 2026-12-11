@@ -75,6 +75,10 @@ export type Message = {
   pending?: boolean;
   /** Set when the message belongs to a direct message thread. */
   dmId?: string;
+  /** The message this one answers, for the quoted line above the text. */
+  replyTo?: { id: string; authorName: string; content: string } | null;
+  /** How many replies hang under this message. */
+  replyCount?: number;
 };
 
 export type Bootstrap = {

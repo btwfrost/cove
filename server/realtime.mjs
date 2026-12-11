@@ -13,6 +13,7 @@ import {
 } from './hub.mjs';
 import { dmById, dmForUser, otherMember } from './dm.mjs';
 import { visitorAddressOf } from './client-ip.mjs';
+import { notifyUser } from './push.mjs';
 import {
   MAX_PARTICIPANTS,
   guildIdForChannel,
@@ -349,6 +350,13 @@ export function attachRealtime(server) {
                     avatarColor: user.avatarColor,
                   },
                   at: Date.now(),
+                });
+                // A closed tab or a phone in a pocket still rings.
+                void notifyUser(peerId, {
+                  title: 'Incoming call',
+                  body: `${user.displayName} is calling you`,
+                  url: `/dm/${access.dm.id}`,
+                  tag: `call-${access.dm.id}`,
                 });
               }
             }

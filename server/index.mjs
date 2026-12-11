@@ -8,6 +8,8 @@ import { attachRealtime } from './realtime.mjs';
 import { purgeSessions } from './auth.mjs';
 import { statusHandler, updatesHandler } from './status.mjs';
 import { visitorAddress } from './client-ip.mjs';
+import { createPolicy, initPolicy } from './policy.mjs';
+import { createPush } from './push.mjs';
 
 // COVE_PORT wins so a host that injects its own PORT cannot move the API away
 // from the port the web dev server proxies to.
@@ -206,6 +208,10 @@ app.use('/api', (_req, res, next) => {
 app.get('/api/status', statusHandler);
 app.get('/api/updates', updatesHandler);
 
+// Slow mode sits in front of the message route, and its two settings routes
+// need to answer before the main API router does.
+app.use('/api', createPolicy(express));
+app.use('/api', createPush(express));
 app.use('/api', createApi(express));
 
 const dist = path.join(root, 'dist');
@@ -276,6 +282,7 @@ await initDb().catch((error) => {
 });
 
 purgeSessions().catch(() => undefined);
+await initPolicy().catch(() => undefined);
 setInterval(() => void purgeSessions().catch(() => undefined), 60 * 60_000).unref();
 
 const server = http.createServer(app);

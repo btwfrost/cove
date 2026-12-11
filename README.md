@@ -77,6 +77,10 @@ What is on by default:
 - CSRF: state-changing API calls must come from the site's own origin; anything else gets `403`.
 - WebSocket handshake checks `Origin`, so another site cannot open a socket with your cookie.
 - CSP, HSTS (behind TLS), `X-Frame-Options: DENY`, `nosniff`, restrictive `Permissions-Policy`, no `X-Powered-By`.
+- Replies and threads: hover a message and press Reply, or click `N replies` to open a 340 px thread panel with its own composer.
+- Screen share in a voice room, a noise gate, and a voice quality picker (24, 32 or 48 kbps).
+- Slow mode per text channel (off, 5, 10, 30 or 60 seconds) and an old-message limit per server (off, 30, 90 or 365 days).
+- Notices when Cove is closed, through the browser push service; the server reads `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` and stays quiet when they are missing.
 - Message search in the quick palette (Ctrl K): words from the last year in the channels you can read and your own direct messages, 30 results, 30 searches a minute.
 - Desktop notices for an incoming call, a direct message and a mention while the window is hidden or unfocused, with a switch in User settings → Account.
 - One account can own five servers; delete one to make another.

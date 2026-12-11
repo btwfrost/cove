@@ -56,6 +56,49 @@ async function shellFirst(request) {
   return (await refresh) || Response.error();
 }
 
+// A notice that arrives while Cove is closed. The app subscribes through
+// /api/push/subscribe and the server sends these.
+self.addEventListener('push', (event) => {
+  let payload = { title: 'Cove', body: 'You have a new message.', url: '/', tag: 'cove' };
+  try {
+    if (event.data) payload = { ...payload, ...event.data.json() };
+  } catch {
+    if (event.data) payload.body = event.data.text();
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title || 'Cove', {
+      body: payload.body || '',
+      tag: payload.tag || 'cove',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      data: { url: payload.url || '/' },
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || '/';
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of windows) {
+        if (new URL(client.url).origin !== self.location.origin) continue;
+        await client.focus();
+        if ('navigate' in client) {
+          try {
+            await client.navigate(target);
+          } catch {
+            // Focus is enough when navigation is refused.
+          }
+        }
+        return;
+      }
+      await self.clients.openWindow(target);
+    })(),
+  );
+});
+
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   if (request.method !== 'GET') return;

@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import {
   Compass,
   Crown,
@@ -7,8 +7,10 @@ import {
   LogOut,
   Mic,
   MicOff,
+  MonitorUp,
   PhoneOff,
   Plus,
+  Search,
   Settings,
   Shield,
   Volume2,
@@ -33,7 +35,16 @@ import {
 } from '../lib/store';
 import { api } from '../lib/api';
 import { joinVoice, leaveVoice } from '../lib/socket';
-import { setDeafened, setMuted } from '../lib/voice';
+import {
+  isScreenSharing,
+  screenShares,
+  screensVersion,
+  setDeafened,
+  setMuted,
+  startScreenShare,
+  stopScreenShare,
+  subscribeScreens,
+} from '../lib/voice';
 import { memberRoleColor } from '../lib/roles';
 import { toast } from '../lib/store';
 import type { Guild, GuildMember, PresenceStatus } from '../lib/types';
@@ -505,6 +516,7 @@ const EMPTY: never[] = [];
 
 export function VoiceDock() {
   const voice = useApp((state) => state.voice);
+  useSyncExternalStore(subscribeScreens, screensVersion, () => 0);
   const ping = useApp((state) => state.ping);
   const channel = useApp((state) =>
     state.voice.channelId ? channelById(state, state.voice.channelId)?.channel ?? null : null,
@@ -548,12 +560,73 @@ export function VoiceDock() {
           >
             {voice.deafened ? <VolumeX size={15} /> : <Headphones size={15} />}
           </IconButton>
+          {voice.channelId ? (
+            <IconButton
+              active={isScreenSharing()}
+              onClick={() => {
+                if (isScreenSharing()) void stopScreenShare();
+                else void startScreenShare();
+              }}
+              title={isScreenSharing() ? 'Stop sharing' : 'Share screen'}
+            >
+              <MonitorUp size={15} />
+            </IconButton>
+          ) : null}
           <IconButton onClick={() => leaveVoice()} title="Disconnect" danger>
             <PhoneOff size={15} />
           </IconButton>
         </div>
       </div>
+      <ScreenShareLayer />
     </div>
+  );
+}
+
+/** The small picture window that shows every shared screen. */
+function ScreenShareLayer() {
+  const shares = screenShares();
+  const me = useApp((state) => state.user);
+  const guild = useApp((state) => guildById(state, state.activeGuildId));
+
+  if (shares.length === 0) return null;
+
+  function nameOf(userId: string) {
+    const member = guild?.members.find((one) => one.id === userId);
+    return member?.displayName ?? (me?.id === userId ? me.displayName : 'Someone');
+  }
+
+  return (
+    <div className="fixed bottom-4 right-4 z-30 flex max-h-[70vh] w-[min(420px,80vw)] flex-col gap-2 overflow-y-auto">
+      {shares.map((share) => (
+        <div
+          key={share.userId}
+          className="overflow-hidden rounded-xl border border-ink-600 bg-ink-950 shadow-panel"
+        >
+          <div className="flex items-center gap-1.5 px-2 py-1.5 text-[11px] text-slate-300">
+            <MonitorUp size={12} className="text-tide-300" />
+            <span className="truncate">{nameOf(share.userId)}</span>
+            {share.local ? <span className="text-slate-500">· your screen</span> : null}
+          </div>
+          <ScreenVideo stream={share.stream} muted={share.local} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ScreenVideo({ stream, muted }: { stream: MediaStream; muted: boolean }) {
+  return (
+    <video
+      autoPlay
+      playsInline
+      muted={muted}
+      className="max-h-[46vh] w-full bg-ink-950 object-contain"
+      ref={(element) => {
+        if (!element) return;
+        if (element.srcObject !== stream) element.srcObject = stream;
+        void element.play().catch(() => undefined);
+      }}
+    />
   );
 }
 
@@ -710,6 +783,8 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
   const presence = useApp((state) => state.presence);
   const me = useApp((state) => state.user);
   const [openFor, setOpenFor] = useState<GuildMember | null>(null);
+  const [query, setQuery] = useState('');
+  const bigServer = (guild?.members.length ?? 0) > 8;
 
   async function changeRole(member: GuildMember, role: 'admin' | 'member') {
     if (!guild) return;
@@ -751,9 +826,16 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
 
   const groups = useMemo(() => {
     if (!guild) return [];
+    const wanted = query.trim().toLowerCase();
     const online: typeof guild.members = [];
     const offline: typeof guild.members = [];
     for (const member of guild.members) {
+      if (wanted) {
+        const matches =
+          member.displayName.toLowerCase().includes(wanted) ||
+          member.username.toLowerCase().includes(wanted);
+        if (!matches) continue;
+      }
       const status = presence[member.id] ?? 'offline';
       if (status === 'offline') offline.push(member);
       else online.push(member);
@@ -762,7 +844,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
       { label: `Online — ${online.length}`, members: online },
       { label: `Offline — ${offline.length}`, members: offline },
     ].filter((group) => group.members.length > 0);
-  }, [guild, presence]);
+  }, [guild, presence, query]);
 
   if (!guild) return null;
 
@@ -774,6 +856,29 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
           : 'hidden h-full w-[236px] shrink-0 flex-col overflow-y-auto border-l border-ink-800 bg-ink-850 px-3 py-4 xl:flex'
       }
     >
+      {bigServer ? (
+        <div className="relative mb-3">
+          <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                event.stopPropagation();
+                setQuery('');
+              }
+            }}
+            placeholder="Find a member"
+            aria-label="Find a member"
+            className="w-full rounded-lg border border-ink-700 bg-ink-900/60 py-1.5 pl-7 pr-2 text-xs text-slate-200 outline-none transition placeholder:text-slate-600 focus:border-tide-500/60"
+          />
+        </div>
+      ) : null}
+
+      {groups.length === 0 && query.trim() ? (
+        <p className="px-1 text-xs text-slate-500">No one matches “{query.trim()}”.</p>
+      ) : null}
+
       {groups.map((group) => (
         <div key={group.label} className="mb-4">
           <p className="mb-2 px-1 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-slate-500">

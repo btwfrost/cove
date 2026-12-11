@@ -216,7 +216,7 @@ async function reactionsFor(messageIds) {
   return map;
 }
 
-function shapeMessage(row, reactions) {
+function shapeMessage(row, reactions, extra = {}) {
   const grouped = {};
   for (const r of reactions ?? []) {
     grouped[r.emoji] = grouped[r.emoji] ? [...grouped[r.emoji], r.userId] : [r.userId];
@@ -229,7 +229,46 @@ function shapeMessage(row, reactions) {
     createdAt: row.created_at,
     editedAt: row.edited_at ?? null,
     reactions: grouped,
+    replyTo: extra.replyTo ?? null,
+    replyCount: extra.replyCount ?? 0,
   };
+}
+
+/** The quoted parent and the reply count for a page of messages, in two queries. */
+async function replyInfoFor(rows) {
+  const parents = new Map();
+  const counts = new Map();
+  const ids = rows.map((row) => row.id);
+  const parentIds = [...new Set(rows.map((row) => row.parent_id).filter(Boolean))];
+
+  if (parentIds.length) {
+    const found = await all(
+      `SELECT m.id, m.content, u.display_name FROM messages m
+         JOIN users u ON u.id = m.author_id
+        WHERE m.id = ANY($1::text[])`,
+      [parentIds],
+    );
+    for (const parent of found) {
+      parents.set(parent.id, {
+        id: parent.id,
+        authorName: parent.display_name,
+        content: String(parent.content).slice(0, 80),
+      });
+    }
+  }
+
+  if (ids.length) {
+    const grouped = await all(
+      'SELECT parent_id, COUNT(*)::int AS n FROM messages WHERE parent_id = ANY($1::text[]) GROUP BY parent_id',
+      [ids],
+    );
+    for (const entry of grouped) counts.set(entry.parent_id, entry.n);
+  }
+
+  return (row) => ({
+    replyTo: row.parent_id ? parents.get(row.parent_id) ?? null : null,
+    replyCount: counts.get(row.id) ?? 0,
+  });
 }
 
 async function guildPayload(guildId, userId) {
@@ -1260,9 +1299,30 @@ export function createApi(express) {
 
     rows.reverse();
     const reactions = await reactionsFor(rows.map((r) => r.id));
+    const info = await replyInfoFor(rows);
     res.json({
-      messages: rows.map((row) => shapeMessage(row, reactions.get(row.id))),
+      messages: rows.map((row) => shapeMessage(row, reactions.get(row.id), info(row))),
       hasMore: rows.length === limit,
+    });
+  });
+
+  // One thread: the parent and its replies, oldest first.
+  router.get('/messages/:messageId/replies', requireAuth, async (req, res) => {
+    const row = await one('SELECT * FROM messages WHERE id = $1', [req.params.messageId]);
+    if (!row) return fail(res, 404, 'Message not found.');
+    const channel = await channelFor(row.channel_id, req.user.id);
+    if (!channel) return fail(res, 404, 'Message not found.');
+
+    const replies = await all(
+      'SELECT * FROM messages WHERE parent_id = $1 ORDER BY created_at ASC LIMIT 100',
+      [row.id],
+    );
+    const allRows = [row, ...replies];
+    const reactions = await reactionsFor(allRows.map((entry) => entry.id));
+    const info = await replyInfoFor(allRows);
+    res.json({
+      parent: shapeMessage(row, reactions.get(row.id), info(row)),
+      replies: replies.map((entry) => shapeMessage(entry, reactions.get(entry.id), info(entry))),
     });
   });
 
@@ -1292,10 +1352,30 @@ export function createApi(express) {
       return fail(res, 409, 'Message already sent.');
     }
 
+    // A reply sticks to a message in the same channel, and only to that.
+    let parentId = null;
+    let replyTo = null;
+    const replyToRequested = String(req.body?.replyTo ?? '').trim();
+    if (replyToRequested) {
+      const parent = await one('SELECT id, channel_id, content, author_id FROM messages WHERE id = $1', [
+        replyToRequested,
+      ]);
+      if (!parent || parent.channel_id !== channel.id) {
+        return fail(res, 400, 'You can only reply to a message in this channel.');
+      }
+      const parentAuthor = await one('SELECT display_name FROM users WHERE id = $1', [parent.author_id]);
+      parentId = parent.id;
+      replyTo = {
+        id: parent.id,
+        authorName: parentAuthor?.display_name ?? 'Someone',
+        content: String(parent.content).slice(0, 80),
+      };
+    }
+
     const time = now();
     await run(
-      'INSERT INTO messages (id, channel_id, author_id, content, created_at) VALUES ($1, $2, $3, $4, $5)',
-      [id, channel.id, req.user.id, content, time],
+      'INSERT INTO messages (id, channel_id, author_id, content, parent_id, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+      [id, channel.id, req.user.id, content, parentId, time],
     );
     const message = shapeMessage(
       {
@@ -1303,10 +1383,12 @@ export function createApi(express) {
         channel_id: channel.id,
         author_id: req.user.id,
         content,
+        parent_id: parentId,
         created_at: time,
         edited_at: null,
       },
       [],
+      { replyTo, replyCount: 0 },
     );
     await broadcastGuild(channel.guild_id, {
       type: 'message:create',

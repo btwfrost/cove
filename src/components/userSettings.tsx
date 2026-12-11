@@ -9,6 +9,8 @@ import { Avatar, Banner, Button, Field, STATUS_LABEL, StatusDot, inputClass } fr
 import { PicturePicker } from './picture';
 import { TwoFactorPanel } from './twofactor';
 import { LimitsCard } from './limits';
+import { VoiceControls } from './voiceControls';
+import { PushToggle } from './pushToggle';
 
 type Tab = 'profile' | 'account' | 'security' | 'legal';
 
@@ -385,6 +387,8 @@ function Account() {
         </span>
       </button>
 
+      <PushToggle />
+      <VoiceControls />
       <LimitsCard />
       <UpdateCard />
     </div>

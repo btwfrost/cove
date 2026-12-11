@@ -57,7 +57,7 @@ export function markRead(channelId: string) {
   readTimers.set(channelId, timer);
 }
 
-export async function sendMessage(channelId: string, content: string) {
+export async function sendMessage(channelId: string, content: string, replyTo?: ReplyTarget) {
   const state = store.get();
   const user = state.user;
   if (!user || !content.trim()) return;
@@ -72,13 +72,28 @@ export async function sendMessage(channelId: string, content: string) {
     editedAt: null,
     reactions: {},
     pending: true,
+    ...(replyTo ? { replyTo: { ...replyTo }, replyCount: 0 } : {}),
   };
-  store.set((snapshot) => ({
-    messages: { ...snapshot.messages, [channelId]: [...(snapshot.messages[channelId] ?? []), optimistic] },
-  }));
+  store.set((snapshot) => {
+    const list = [...(snapshot.messages[channelId] ?? []), optimistic];
+    return {
+      messages: {
+        ...snapshot.messages,
+        [channelId]: replyTo
+          ? list.map((m) =>
+              m.id === replyTo.id ? { ...m, replyCount: (m.replyCount ?? 0) + 1 } : m,
+            )
+          : list,
+      },
+    };
+  });
 
   try {
-    const { message } = await api.sendMessage(channelId, { content: content.trim(), id });
+    const body = { content: content.trim(), id, ...(replyTo ? { replyTo: replyTo.id } : {}) };
+    const { message } = await api.sendMessage(
+      channelId,
+      body as { content: string; id: string },
+    );
     replaceMessage(message);
   } catch (error) {
     store.set((snapshot) => ({
@@ -91,17 +106,43 @@ export async function sendMessage(channelId: string, content: string) {
   }
 }
 
+export type ReplyTarget = { id: string; authorName: string; content: string };
+
+/** The parent and its replies, for the side panel. */
+export async function loadReplies(messageId: string): Promise<{
+  parent: Message;
+  replies: Message[];
+} | null> {
+  try {
+    const response = await fetch(`/api/messages/${messageId}/replies`, {
+      credentials: 'same-origin',
+    });
+    if (!response.ok) return null;
+    return (await response.json()) as { parent: Message; replies: Message[] };
+  } catch {
+    return null;
+  }
+}
+
 export function replaceMessage(message: Message) {
   store.set((snapshot) => {
     const list = snapshot.messages[message.channelId];
     if (!list) return {};
     const exists = list.some((m) => m.id === message.id);
+    const next = exists
+      ? list.map((m) => (m.id === message.id ? { ...message, pending: false } : m))
+      : [...list, message];
+    // A new reply makes the parent say one more reply, without a reload.
+    const parentId = message.replyTo?.id;
     return {
       messages: {
         ...snapshot.messages,
-        [message.channelId]: exists
-          ? list.map((m) => (m.id === message.id ? { ...message, pending: false } : m))
-          : [...list, message],
+        [message.channelId]:
+          !exists && parentId
+            ? next.map((m) =>
+                m.id === parentId ? { ...m, replyCount: (m.replyCount ?? 0) + 1 } : m,
+              )
+            : next,
       },
     };
   });

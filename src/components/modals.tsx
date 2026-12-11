@@ -333,6 +333,20 @@ function ChannelSettings({ channelId }: { channelId: string }) {
   const [name, setName] = useState(channel?.name ?? '');
   const [topic, setTopic] = useState(channel?.topic ?? '');
   const [busy, setBusy] = useState(false);
+  const [slow, setSlow] = useState<number>(0);
+
+  useEffect(() => {
+    let alive = true;
+    fetch(`/api/channels/${channelId}/slowmode`, { credentials: 'same-origin' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (alive && data) setSlow(Number(data.slowmodeSeconds ?? 0));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [channelId]);
 
   if (!guild || !channel) return null;
 
@@ -357,6 +371,14 @@ function ChannelSettings({ channelId }: { channelId: string }) {
             : entry,
         ),
       }));
+      if (channel!.type === 'text') {
+        await fetch(`/api/channels/${channel!.id}/slowmode`, {
+          method: 'PATCH',
+          credentials: 'same-origin',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ seconds: slow }),
+        });
+      }
       toast('Channel updated.', 'success');
       closeModal();
     } catch (error) {
@@ -394,6 +416,21 @@ function ChannelSettings({ channelId }: { channelId: string }) {
             required
           />
         </Field>
+        {channel.type === 'text' ? (
+          <Field label="Slow mode" hint="one message per person">
+            <select
+              className={inputClass}
+              value={slow}
+              onChange={(event) => setSlow(Number(event.target.value))}
+            >
+              <option value={0}>Off</option>
+              <option value={5}>5 seconds</option>
+              <option value={10}>10 seconds</option>
+              <option value={30}>30 seconds</option>
+              <option value={60}>1 minute</option>
+            </select>
+          </Field>
+        ) : null}
         {channel.type === 'text' ? (
           <Field label="Topic" hint="optional">
             <input

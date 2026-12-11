@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Replies and threads: a reply shows its quoted parent, and `N replies` opens a side panel with its own composer.
+- Screen share in a voice room, with a picture window for every shared screen.
+- Noise gate and a voice quality picker (24, 32 or 48 kbps) in Account.
+- Slow mode per text channel: off, 5, 10, 30 or 60 seconds.
+- Old message limit per server: off, 30, 90 or 365 days.
+- Member search in a server with more than eight people.
+- Notices when Cove is closed, through the browser push service.
+- Keyboard control of the message results in Ctrl K: arrows, Home, End, Page Up and Down, Enter.
+- The service worker lives at `/service-worker`, so an old shell cannot stay after a deploy.
+
 ## 1.0.2
 
 - Voice calls in a direct message, with a ring, a call strip, a timer and mute.
@@ -10,6 +22,7 @@
 - Call and mention notices on the desktop app, and in the browser tab.
 - Service worker: a repeat visit paints from disk.
 - Per-visitor rate limits that ignore faked forwarding headers.
+- Nightly database backup through a GitHub workflow (`COVE_DATABASE_URL` secret).
 - Smaller first load: stylesheet first, fonts after paint.
 - Real links for a channel and a direct message, so a reload opens the same spot.
 

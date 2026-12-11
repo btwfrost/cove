@@ -33,6 +33,7 @@ async function loadIceServers() {
 
 let send: Send = () => undefined;
 let localStream: MediaStream | null = null;
+let rawStream: MediaStream | null = null;
 let channelId: string | null = null;
 let muted = false;
 let deafened = false;
@@ -44,6 +45,271 @@ const audioElements = new Map<string, HTMLAudioElement>();
 const audioContextRef: { ctx: AudioContext | null } = { ctx: null };
 const analysers = new Map<string, AnalyserNode>();
 const speakingState = new Map<string, boolean>();
+
+/* ------------------------------------------------------- settings and sound */
+
+const NOISE_GATE_KEY = 'cove.noisegate';
+const BITRATE_KEY = 'cove.bitrate';
+export const BITRATE_CHOICES = [24, 32, 48] as const;
+
+/** Noise gate is on unless someone turned it off. */
+export function noiseGateEnabled(): boolean {
+  try {
+    return localStorage.getItem(NOISE_GATE_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+function readBitrate(): number {
+  try {
+    const value = Number(localStorage.getItem(BITRATE_KEY));
+    return (BITRATE_CHOICES as readonly number[]).includes(value) ? value : 32;
+  } catch {
+    return 32;
+  }
+}
+
+let bitrateKbps = readBitrate();
+
+export function voiceBitrate(): number {
+  return bitrateKbps;
+}
+
+/** Changes the ceiling on what we send. No audio restart. */
+export function setVoiceBitrate(kbps: number) {
+  const next = (BITRATE_CHOICES as readonly number[]).includes(kbps) ? kbps : 32;
+  bitrateKbps = next;
+  try {
+    localStorage.setItem(BITRATE_KEY, String(next));
+  } catch {
+    /* private mode is fine */
+  }
+  for (const pc of peers.values()) {
+    for (const sender of pc.getSenders()) {
+      if (sender.track?.kind !== 'audio') continue;
+      void applyBitrate(sender);
+    }
+  }
+}
+
+async function applyBitrate(sender: RTCRtpSender) {
+  try {
+    const params = sender.getParameters();
+    if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
+    params.encodings[0].maxBitrate = bitrateKbps * 1000;
+    await sender.setParameters(params);
+  } catch {
+    /* the browser keeps its default bitrate */
+  }
+}
+
+/* ------------------------------------------------------------- screen share */
+
+let screenStream: MediaStream | null = null;
+const remoteScreens = new Map<string, MediaStream>();
+const screenListeners = new Set<() => void>();
+let screenVersion = 0;
+
+function changedScreens() {
+  screenVersion += 1;
+  for (const listener of screenListeners) listener();
+}
+
+export function subscribeScreens(listener: () => void) {
+  screenListeners.add(listener);
+  return () => {
+    screenListeners.delete(listener);
+  };
+}
+
+export function screensVersion() {
+  return screenVersion;
+}
+
+export type ScreenShare = { userId: string; stream: MediaStream; local: boolean };
+
+/** Every screen on show in the current call. */
+export function screenShares(): ScreenShare[] {
+  const list: ScreenShare[] = [];
+  const selfId = store.get().user?.id;
+  if (screenStream && selfId) list.push({ userId: selfId, stream: screenStream, local: true });
+  for (const [userId, stream] of remoteScreens) {
+    if (userId === selfId) continue;
+    list.push({ userId, stream, local: false });
+  }
+  return list;
+}
+
+export function isScreenSharing() {
+  return Boolean(screenStream);
+}
+
+async function addScreenToPeers() {
+  if (!screenStream) return;
+  const track = screenStream.getVideoTracks()[0];
+  if (!track) return;
+  for (const [remoteId, pc] of peers) {
+    try {
+      pc.addTrack(track, screenStream);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      if (!channelId) return;
+      send({ type: 'rtc', to: remoteId, channelId, data: { kind: 'offer', sdp: pc.localDescription } });
+    } catch {
+      /* one peer keeps working without the picture */
+    }
+  }
+}
+
+async function removeScreenFromPeers() {
+  for (const [remoteId, pc] of peers) {
+    try {
+      const senders = pc.getSenders().filter((sender) => sender.track?.kind === 'video');
+      if (senders.length === 0) continue;
+      for (const sender of senders) pc.removeTrack(sender);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      if (!channelId) return;
+      send({ type: 'rtc', to: remoteId, channelId, data: { kind: 'offer', sdp: pc.localDescription } });
+    } catch {
+      /* the peer drops the video on the next call anyway */
+    }
+  }
+}
+
+/** Starts sharing. Returns false when the person said no or the browser cannot. */
+export async function startScreenShare(): Promise<boolean> {
+  if (screenStream) return true;
+  if (!channelId) {
+    toast('Join a voice room before you share your screen.', 'error');
+    return false;
+  }
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    toast('This browser cannot share a screen. Try a desktop browser.', 'error');
+    return false;
+  }
+  try {
+    screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+  } catch (error) {
+    const name = error instanceof Error ? error.name : '';
+    toast(
+      name === 'NotAllowedError' ? 'Screen sharing was cancelled.' : 'Could not start screen sharing.',
+      'error',
+    );
+    return false;
+  }
+  const track = screenStream.getVideoTracks()[0];
+  if (track) track.onended = () => stopScreenShare();
+  changedScreens();
+  await addScreenToPeers();
+  return true;
+}
+
+export async function stopScreenShare() {
+  if (!screenStream) return;
+  for (const track of screenStream.getTracks()) track.stop();
+  screenStream = null;
+  changedScreens();
+  await removeScreenFromPeers();
+}
+
+/* ---------------------------------------------------------------- mic chain */
+
+/**
+ * The microphone with a noise gate in front of it: a high pass filter, a gentle
+ * compressor and a gain that drops to near silence between words.
+ */
+function buildGatedStream(source: MediaStream): MediaStream | null {
+  try {
+    const Ctor =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    const ctx = new Ctor();
+    const input = ctx.createMediaStreamSource(source);
+    const highpass = ctx.createBiquadFilter();
+    highpass.type = 'highpass';
+    highpass.frequency.value = 85;
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.value = -28;
+    compressor.knee.value = 12;
+    compressor.ratio.value = 3;
+    compressor.attack.value = 0.01;
+    compressor.release.value = 0.18;
+    const gain = ctx.createGain();
+    const meter = ctx.createAnalyser();
+    meter.fftSize = 512;
+    meter.smoothingTimeConstant = 0.5;
+
+    input.connect(highpass);
+    highpass.connect(compressor);
+    compressor.connect(gain);
+    // Only the stream destination is connected: sending the microphone to the
+    // speakers as well would echo the speaker back into the call.
+    compressor.connect(meter);
+
+    const destination = ctx.createMediaStreamDestination();
+    gain.connect(destination);
+
+    const buffer = new Uint8Array(512);
+    const timer = window.setInterval(() => {
+      meter.getByteTimeDomainData(buffer);
+      let sum = 0;
+      for (let i = 0; i < buffer.length; i += 1) {
+        const value = (buffer[i] - 128) / 128;
+        sum += value * value;
+      }
+      const loud = Math.sqrt(sum / buffer.length) > 0.02;
+      const now = ctx.currentTime;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setTargetAtTime(loud ? 1 : 0.15, now, 0.04);
+    }, 60);
+
+    gateRef = { ctx, timer };
+    return destination.stream;
+  } catch {
+    return null;
+  }
+}
+
+let gateRef: { ctx: AudioContext; timer: number } | null = null;
+
+function stopGate() {
+  if (!gateRef) return;
+  window.clearInterval(gateRef.timer);
+  void gateRef.ctx.close().catch(() => undefined);
+  gateRef = null;
+}
+
+/** Turns the gate on or off in the running call, without a new microphone. */
+export function setNoiseGate(on: boolean) {
+  try {
+    localStorage.setItem(NOISE_GATE_KEY, on ? 'on' : 'off');
+  } catch {
+    /* private mode is fine */
+  }
+  if (!rawStream || !channelId) return;
+  if (!on) {
+    stopGate();
+    swapMicTracks(rawStream.getAudioTracks()[0]);
+    return;
+  }
+  const gated = buildGatedStream(rawStream);
+  const track = gated?.getAudioTracks()[0];
+  if (track) swapMicTracks(track);
+}
+
+function swapMicTracks(track: MediaStreamTrack | undefined) {
+  if (!track) return;
+  track.enabled = !muted && !deafened;
+  for (const pc of peers.values()) {
+    for (const sender of pc.getSenders()) {
+      if (sender.track?.kind === 'audio') void sender.replaceTrack(track).catch(() => undefined);
+    }
+  }
+  localStream = new MediaStream([track]);
+  attachAnalyser('self', localStream);
+}
 
 export function initVoice(sendFn: Send) {
   send = sendFn;
@@ -133,7 +399,11 @@ function createPeer(remoteId: string, initiator: boolean) {
   peers.set(remoteId, pc);
 
   if (localStream) {
-    for (const track of localStream.getTracks()) pc.addTrack(track, localStream);
+    for (const track of localStream.getAudioTracks()) pc.addTrack(track, localStream);
+  }
+  if (screenStream) {
+    const picture = screenStream.getVideoTracks()[0];
+    if (picture) pc.addTrack(picture, screenStream);
   }
 
   pc.onicecandidate = (event) => {
@@ -149,6 +419,15 @@ function createPeer(remoteId: string, initiator: boolean) {
   pc.ontrack = (event) => {
     const [stream] = event.streams;
     if (!stream) return;
+    if (event.track.kind === 'video') {
+      remoteScreens.set(remoteId, stream);
+      event.track.onended = () => {
+        remoteScreens.delete(remoteId);
+        changedScreens();
+      };
+      changedScreens();
+      return;
+    }
     makeAudio(remoteId, stream);
     attachAnalyser(remoteId, stream);
     startSpeakingLoop();
@@ -231,13 +510,16 @@ export async function joinVoice(targetChannelId: string) {
     return;
   }
 
-  localStream = stream;
+  rawStream = stream;
+  const gated = noiseGateEnabled() ? buildGatedStream(stream) : null;
+  const micStream = gated ?? stream;
+  localStream = micStream;
   channelId = targetChannelId;
   muted = false;
   deafened = false;
-  const track = stream.getAudioTracks()[0];
+  const track = micStream.getAudioTracks()[0];
   if (track) track.enabled = !muted;
-  attachAnalyser('self', stream);
+  attachAnalyser('self', micStream);
   startSpeakingLoop();
 
   send({ type: 'voice:join', channelId, muted, deafened });
@@ -288,6 +570,7 @@ export function onRemoteLeft(remoteId: string) {
   }
   analysers.delete(remoteId);
   speakingState.delete(remoteId);
+  if (remoteScreens.delete(remoteId)) changedScreens();
 }
 
 export function handleSignal(from: string, data: Signal) {
@@ -353,8 +636,9 @@ export function handleSignal(from: string, data: Signal) {
 
 export function setMuted(value: boolean) {
   muted = value;
-  if (localStream) {
-    for (const track of localStream.getAudioTracks()) track.enabled = !value && !deafened;
+  for (const stream of [localStream, rawStream]) {
+    if (!stream) continue;
+    for (const track of stream.getAudioTracks()) track.enabled = !value && !deafened;
   }
   setVoiceState({ muted: value });
   syncOwnEntry(value, deafened);
@@ -364,8 +648,9 @@ export function setMuted(value: boolean) {
 export function setDeafened(value: boolean) {
   deafened = value;
   for (const element of audioElements.values()) element.muted = value;
-  if (localStream) {
-    for (const track of localStream.getAudioTracks()) track.enabled = !value && !muted;
+  for (const stream of [localStream, rawStream]) {
+    if (!stream) continue;
+    for (const track of stream.getAudioTracks()) track.enabled = !value && !muted;
   }
   setVoiceState({ deafened: value });
   syncOwnEntry(value || muted, value);
@@ -376,6 +661,16 @@ export function leaveVoice(notifyServer = true) {
   if (channelId) playSound('leave');
   if (channelId && notifyServer) send({ type: 'voice:leave', channelId });
   for (const remoteId of [...peers.keys()]) onRemoteLeft(remoteId);
+  if (screenStream) {
+    for (const track of screenStream.getTracks()) track.stop();
+    screenStream = null;
+    changedScreens();
+  }
+  stopGate();
+  if (rawStream) {
+    for (const track of rawStream.getTracks()) track.stop();
+    rawStream = null;
+  }
   if (localStream) {
     for (const track of localStream.getTracks()) track.stop();
     localStream = null;
