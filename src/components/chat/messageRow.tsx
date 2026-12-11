@@ -162,7 +162,22 @@ export function MessageRow({
                   <span className="truncate">{message.replyTo.content}</span>
                 </div>
               ) : null}
-              <MessageText content={message.content} />
+              {message.content ? <MessageText content={message.content} /> : null}
+              {message.mediaUrl ? (
+                <button
+                  type="button"
+                  onClick={() => window.open(message.mediaUrl ?? '', '_blank', 'noopener')}
+                  title="Open the picture"
+                  className="mt-1.5 block max-w-[320px] overflow-hidden rounded-xl border border-ink-700 bg-ink-900"
+                >
+                  <img
+                    src={message.mediaUrl}
+                    alt="Picture in the message"
+                    loading="lazy"
+                    className="max-h-[260px] w-auto max-w-full object-contain"
+                  />
+                </button>
+              ) : null}
               {message.editedAt ? (
                 <span className="ml-1.5 text-[10px] text-slate-600">(edited)</span>
               ) : null}

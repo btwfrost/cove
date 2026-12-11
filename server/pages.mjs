@@ -170,6 +170,69 @@ const ABOUT = `
       </div>
 `;
 
+const DOWNLOAD = `
+      <h1>Cove for Windows</h1>
+      <p class="lede">
+        One installer. The app updates itself after that, so you never download a second file.
+      </p>
+
+      <div class="card">
+        <p>
+          <a href="https://github.com/btwfrost/cove/raw/main/desktop/builds/Cove-1.0.3-setup.exe">
+            Download Cove for Windows
+          </a>
+        </p>
+        <p>About 78 MB. Windows 10 or 11, 64-bit.</p>
+      </div>
+
+      <h2>What the app is</h2>
+      <p>
+        The Windows app is the same Cove you know from the browser, in its own window. It keeps you
+        signed in, gives voice calls and screen share a stable home, and shows a notice when
+        someone calls you or sends a direct message while the window is closed.
+      </p>
+
+      <h2>Before you run it</h2>
+      <p>
+        The build is not signed with a paid certificate, so Windows SmartScreen shows a warning on
+        the first install. Choose <strong>More info</strong>, then <strong>Run anyway</strong>. This
+        happens once. The app comes from the project's own repository, and the source is public.
+      </p>
+
+      <h2>Updates come from inside the app</h2>
+      <p>
+        Ten seconds after it starts, and every six hours after that, the app asks whether a newer
+        build exists. If one does, it downloads it in the background and asks you to restart. The
+        Cove menu has <strong>Check for updates</strong> if you want to look now. You never fetch an
+        installer by hand, and nothing else has to be installed first.
+      </p>
+
+      <h2>Questions</h2>
+      <h2>Do I need an account?</h2>
+      <p>
+        Yes. Make one in the app or on the site with a username and a password. It is free, and the
+        same account works in both places.
+      </p>
+      <h2>Is there a Mac or Linux version?</h2>
+      <p>
+        Not yet. The web app works in any modern browser on those systems, and it has the same
+        channels, voice rooms and screen share. Only the window and the closed-app notices are
+        missing.
+      </p>
+      <h2>Is it free?</h2>
+      <p>
+        Yes. The app is free, the site is free, and there is no paid tier. The code is open source
+        under the MIT licence, so you can read what it does.
+      </p>
+      <div class="card">
+        <p>
+          Prefer the browser? <a href="/">Open Cove</a>. More about the project is on the
+          <a href="/about">about page</a>, and the <a href="/faq">questions page</a> answers
+          the rest.
+        </p>
+      </div>
+`;
+
 const FAQ_ITEMS = [
   {
     q: 'Is Cove free to use?',
@@ -271,6 +334,16 @@ export function contentPages() {
         description:
           'What Cove is, who runs it, why peer-to-peer voice stays cheap, what the MIT licence allows, what Cove does not do, and how to report a problem.',
         body: ABOUT,
+      }),
+    },
+    {
+      path: '/download',
+      html: page({
+        path: '/download',
+        title: 'Cove for Windows — one installer that updates itself',
+        description:
+          'Download Cove for Windows 10 or 11, 64-bit, about 78 MB. One installer, then the app updates itself in the background. Free and open source.',
+        body: DOWNLOAD,
       }),
     },
     {

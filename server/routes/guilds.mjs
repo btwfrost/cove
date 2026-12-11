@@ -100,6 +100,20 @@ export function addGuildRoutes(router, deps) {
     REPORT_REASONS,
   } = deps;
 
+
+  /**
+   * When the owner has turned the rule on, an admin without two-factor may not
+   * kick people or delete channels. The owner is never blocked, and a plain
+   * member's own permission error stays exactly as it was.
+   */
+  async function adminNeedsTwoFactor(guildId, access, user) {
+    if (access.role !== ROLE_ADMIN) return null;
+    if (user?.twoFactorEnabled) return null;
+    const row = await one('SELECT require_admin_2fa FROM guilds WHERE id = $1', [guildId]);
+    if (!row?.require_admin_2fa) return null;
+    return 'This server asks admins to turn on two-factor sign-in first. Account, then Security.';
+  }
+
   /* ----------------------------------------------------------------- guilds */
 
   router.post('/guilds', requireAuth, async (req, res) => {
@@ -136,6 +150,16 @@ export function addGuildRoutes(router, deps) {
     const iconColor = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.iconColor))
       ? String(req.body.iconColor)
       : null;
+    if (req.body && 'requireAdmin2fa' in req.body) {
+      if (access.role !== ROLE_OWNER) {
+        return fail(res, 403, 'Only the owner can change this rule.');
+      }
+      await run('UPDATE guilds SET require_admin_2fa = $1 WHERE id = $2', [
+        Boolean(req.body.requireAdmin2fa),
+        guildId,
+      ]);
+    }
+
     if (name) await run('UPDATE guilds SET name = $1 WHERE id = $2', [name, guildId]);
     if (iconColor)
       await run('UPDATE guilds SET icon_color = $1 WHERE id = $2', [iconColor, guildId]);
@@ -154,6 +178,28 @@ export function addGuildRoutes(router, deps) {
     const guild = await guildPayload(guildId, req.user.id);
     await broadcastGuild(guildId, { type: 'guild:update', guild });
     res.json({ guild });
+  });
+
+  router.get('/guilds/:guildId/admin-2fa', requireAuth, async (req, res) => {
+    const access = await guildAccess(req.params.guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const row = await one('SELECT require_admin_2fa FROM guilds WHERE id = $1', [req.params.guildId]);
+    res.json({ requireAdmin2fa: Boolean(row?.require_admin_2fa) });
+  });
+
+  router.patch('/guilds/:guildId/admin-2fa', requireAuth, async (req, res) => {
+    const access = await guildAccess(req.params.guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+    if (access.role !== ROLE_OWNER) {
+      return fail(res, 403, 'Only the owner can change this rule.');
+    }
+    await run('UPDATE guilds SET require_admin_2fa = $1 WHERE id = $2', [
+      Boolean(req.body?.require),
+      req.params.guildId,
+    ]);
+    const guild = await guildPayload(req.params.guildId, req.user.id);
+    await broadcastGuild(req.params.guildId, { type: 'guild:update', guild });
+    res.json({ ok: true, requireAdmin2fa: Boolean(req.body?.require) });
   });
 
   router.delete('/guilds/:guildId', requireAuth, async (req, res) => {
@@ -318,6 +364,9 @@ export function addGuildRoutes(router, deps) {
     const { guildId, userId } = req.params;
     const access = await guildAccess(guildId, req.user.id, 'kickMembers');
     if (!access.ok) return fail(res, access.status, access.error);
+
+    const blocked = await adminNeedsTwoFactor(guildId, access, req.user);
+    if (blocked) return fail(res, 403, blocked);
 
     const target = await membership(guildId, userId);
     if (!target) return fail(res, 404, 'That person is not in this server.');
@@ -587,6 +636,8 @@ export function addGuildRoutes(router, deps) {
     if (!channel) return fail(res, 404, 'Channel not found.');
     const access = await guildAccess(channel.guild_id, req.user.id, 'manageChannels');
     if (!access.ok) return fail(res, access.status, access.error);
+    const blocked = await adminNeedsTwoFactor(channel.guild_id, access, req.user);
+    if (blocked) return fail(res, 403, blocked);
     if (channel.type === 'text') {
       const texts = await one(
         "SELECT COUNT(*) AS n FROM channels WHERE guild_id = $1 AND type = 'text'",

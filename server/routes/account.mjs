@@ -241,7 +241,7 @@ export function addAccountRoutes(express, router, deps) {
         return fail(res, 429, 'Too many image uploads. Try again later.');
       }
       const kind = String(req.query.kind ?? '');
-      if (!IMAGE_KINDS.has(kind)) return fail(res, 400, 'Pick avatar, banner or icon.');
+      if (!IMAGE_KINDS.has(kind)) return fail(res, 400, 'Pick avatar, banner, icon or message.');
 
       const body = Buffer.isBuffer(req.body) ? req.body : null;
       if (!body || body.length === 0) return fail(res, 400, 'Send an image file.');
@@ -255,12 +255,15 @@ export function addAccountRoutes(express, router, deps) {
         'INSERT INTO media (id, owner_id, kind, mime, bytes, size, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
         [id, req.user.id, kind, mime, body, body.length, now()],
       );
-      // One live image per person per kind: drop the ones this replaces.
-      await run('DELETE FROM media WHERE owner_id = $1 AND kind = $2 AND id <> $3', [
-        req.user.id,
-        kind,
-        id,
-      ]);
+      // One live image per person per kind: drop the ones this replaces. A
+      // picture in a chat is different — the older ones stay readable.
+      if (kind !== 'message') {
+        await run('DELETE FROM media WHERE owner_id = $1 AND kind = $2 AND id <> $3', [
+          req.user.id,
+          kind,
+          id,
+        ]);
+      }
       res.status(201).json({ media: { id, url: `/api/media/${id}` } });
     },
   );

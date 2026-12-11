@@ -6,7 +6,7 @@ import { createApi } from './api.mjs';
 import { initDb } from './db.mjs';
 import { attachRealtime } from './realtime.mjs';
 import { purgeSessions } from './auth.mjs';
-import { statusHandler, updatesHandler } from './status.mjs';
+import { statusHandler } from './status.mjs';
 import { visitorAddress } from './client-ip.mjs';
 import { createPolicy, initPolicy } from './policy.mjs';
 import { createPush } from './push.mjs';
@@ -83,6 +83,7 @@ const SITEMAP_PATHS = [
   '/',
   '/about',
   '/faq',
+  '/download',
   '/rules',
   '/terms',
   '/privacy',
@@ -243,7 +244,6 @@ app.use('/api', (_req, res, next) => {
 });
 
 app.get('/api/status', statusHandler);
-app.get('/api/updates', updatesHandler);
 
 // Slow mode sits in front of the message route, and its two settings routes
 // need to answer before the main API router does.

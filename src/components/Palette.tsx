@@ -38,8 +38,17 @@ function cut(text: string, length: number) {
   return flat.length > length ? `${flat.slice(0, length - 1)}…` : flat;
 }
 
-export function Palette({ onClose }: { onClose: () => void }) {
+export function Palette({
+  onClose,
+  scope,
+}: {
+  onClose: () => void;
+  scope?: { id: string; name: string };
+}) {
   const guilds = useApp((state) => state.guilds);
+  // A channel search starts narrow and can be widened to the whole account.
+  const [narrow, setNarrow] = useState(Boolean(scope));
+  const only = narrow ? scope : undefined;
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const [hits, setHits] = useState<Hit[]>([]);
@@ -84,6 +93,8 @@ export function Palette({ onClose }: { onClose: () => void }) {
   }, [guilds]);
 
   const filtered = useMemo(() => {
+    // Inside one channel there is no jump list, only messages.
+    if (only) return [];
     const needle = query.trim().toLowerCase();
     if (!needle) {
       return items.filter((item) => item.kind === 'channel').slice(0, 8);
@@ -94,7 +105,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
           item.label.toLowerCase().includes(needle) || item.hint.toLowerCase().includes(needle),
       )
       .slice(0, 9);
-  }, [items, query]);
+  }, [items, query, only]);
 
   useEffect(() => {
     setIndex(0);
@@ -138,7 +149,8 @@ export function Palette({ onClose }: { onClose: () => void }) {
     setSearching(true);
 
     const timer = window.setTimeout(() => {
-      fetch(`/api/search/messages?q=${encodeURIComponent(needle)}`, {
+      const channelQuery = only ? `&channelId=${encodeURIComponent(only.id)}` : '';
+      fetch(`/api/search/messages?q=${encodeURIComponent(needle)}${channelQuery}`, {
         credentials: 'same-origin',
       })
         .then(async (response) => {
@@ -158,7 +170,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
     }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [query]);
+  }, [query, only]);
 
   function choose(item: Item | undefined) {
     if (!item) return;
@@ -225,7 +237,9 @@ export function Palette({ onClose }: { onClose: () => void }) {
                 openAt(index);
               }
             }}
-            placeholder="Jump to a channel or person, or find a message…"
+            placeholder={
+              only ? `Search in #${only.name}…` : 'Jump to a channel or person, or find a message…'
+            }
             className="w-full bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
           />
           <kbd className="rounded border border-ink-600 px-1.5 py-0.5 text-[10px] text-slate-500">
@@ -274,8 +288,17 @@ export function Palette({ onClose }: { onClose: () => void }) {
           {asked ? (
             <div className="mt-1 border-t border-ink-700 pt-1">
               <p className="flex items-center justify-between px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                Messages
-                <span className="normal-case tracking-normal text-slate-600">
+                  {only ? `Messages in #${only.name}` : 'Messages'}
+                <span className="flex items-center gap-2 normal-case tracking-normal text-slate-600">
+                  {only ? (
+                    <button
+                      type="button"
+                      onClick={() => setNarrow(false)}
+                      className="rounded border border-ink-600 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-ink-500 hover:text-white"
+                    >
+                      Search all
+                    </button>
+                  ) : null}
                   {searching ? 'Searching…' : `${hits.length} found`}
                 </span>
               </p>

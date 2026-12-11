@@ -69,7 +69,9 @@ const now = () => Date.now();
 const MAX_MESSAGE = 4000;
 const MAX_IMAGE = 2 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const IMAGE_KINDS = new Set(['avatar', 'banner', 'icon']);
+// `message` is a picture inside a chat, not a profile image, so it is kept
+// instead of being replaced by the next upload.
+const IMAGE_KINDS = new Set(['avatar', 'banner', 'icon', 'message']);
 const CONTACT_TOPICS = new Set(['privacy', 'terms', 'rules', 'security', 'other']);
 const MAX_NOTE = 500;
 /** The only reasons a report can carry. */

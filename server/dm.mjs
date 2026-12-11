@@ -1,7 +1,7 @@
 /** One to one messages between friends. */
 import crypto from 'node:crypto';
 import { all, one, run } from './db.mjs';
-import { publicUser } from './public.mjs';
+import { mediaUrl, publicUser } from './public.mjs';
 
 /** user_a is always the smaller id, so a pair can only exist once. */
 function ordered(a, b) {
@@ -50,6 +50,7 @@ export function shapeDmMessage(row) {
     content: row.content,
     createdAt: row.created_at,
     editedAt: row.edited_at ?? null,
+    mediaUrl: mediaUrl(row.media_id),
   };
 }
 

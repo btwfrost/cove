@@ -124,7 +124,7 @@ export const api = {
   }) => request<{ user: User }>('/me', { method: 'PATCH', body: json(body) }),
 
   /** Sends the raw image bytes. The server checks the type and the size. */
-  uploadImage: async (file: Blob, kind: 'avatar' | 'banner' | 'icon') => {
+  uploadImage: async (file: Blob, kind: 'avatar' | 'banner' | 'icon' | 'message') => {
     const response = await fetch(`/api/media?kind=${kind}`, {
       method: 'POST',
       credentials: 'same-origin',
@@ -178,15 +178,6 @@ export const api = {
       voiceRooms: number;
       checkedAt: number;
     }>('/status'),
-  updates: () =>
-    request<{
-      version: string | null;
-      name?: string;
-      url?: string;
-      publishedAt?: string;
-      notes?: string;
-      installerUrl?: string;
-    }>('/updates'),
 
   /** Private message to the operator. Never shown to other users. */
   contact: (body: { topic: string; message: string }) =>
@@ -212,7 +203,7 @@ export const api = {
   dms: () => request<{ dms: DmSummary[] }>('/dms'),
   dmMessages: (dmId: string) =>
     request<{ messages: Message[] }>(`/dms/${dmId}/messages`),
-  sendDm: (dmId: string, body: { content: string; id: string }) =>
+  sendDm: (dmId: string, body: { content: string; id: string; mediaId?: string | null }) =>
     request<{ message: Message }>(`/dms/${dmId}/messages`, { method: 'POST', body: json(body) }),
   editDm: (dmId: string, messageId: string, content: string) =>
     request<{ message: Message }>(`/dms/${dmId}/messages/${messageId}`, {

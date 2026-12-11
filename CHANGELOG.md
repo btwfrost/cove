@@ -6,6 +6,27 @@
 - The mention action in the member menu now puts `@name` into the message box.
 - The server API is split into `server/routes/` (account, guilds, messages, direct messages, moderation) and the client into `components/chat/` and `components/layout/`; no file is above about 600 lines.
 - A headless test of the updater lives in `desktop/test-update/`.
+- A mention in a channel sends a push to a person with no tab open.
+- The magnifier in a channel header searches only that channel.
+- The phone thread panel closes on a right swipe as well as the X.
+- Pictures in direct messages and screen share inside a direct-message call.
+- Server setting: require two-factor for admins.
+- A `/download` page, written by the server.
+- The operator can download the people list as CSV from `/admin`.
+- `db.mjs` owns every table and column; the routers add none.
+- The dead `/api/updates` route, its client call and its GitHub code are gone.
+- CI runs typecheck, build, a first-load budget, the smoke checks, a desktop parse check and a README link check.
+- IndexNow key file and `scripts/indexnow.mjs`.
+
+- Replies and threads: a reply shows its quoted parent, and `N replies` opens a side panel with its own composer.
+- Screen share in a voice room, with a picture window for every shared screen.
+- Noise gate and a voice quality picker (24, 32 or 48 kbps) in Account.
+- Slow mode per text channel: off, 5, 10, 30 or 60 seconds.
+- Old message limit per server: off, 30, 90 or 365 days.
+- Member search in a server with more than eight people.
+- Notices when Cove is closed, through the browser push service.
+- Keyboard control of the message results in Ctrl K: arrows, Home, End, Page Up and Down, Enter.
+- The service worker lives at `/service-worker`, so an old shell cannot stay after a deploy.
 
 ## 1.0.3
 
@@ -17,18 +38,6 @@
 - The Windows app updates itself from `desktop/builds` through `electron-updater`; one installer, no second download.
 - Rate budgets: 600 reads and 120 writes a minute, 300 shell reads, 900 pictures.
 - Each legal page has its own title, description and canonical address.
-
-## Unreleased
-
-- Replies and threads: a reply shows its quoted parent, and `N replies` opens a side panel with its own composer.
-- Screen share in a voice room, with a picture window for every shared screen.
-- Noise gate and a voice quality picker (24, 32 or 48 kbps) in Account.
-- Slow mode per text channel: off, 5, 10, 30 or 60 seconds.
-- Old message limit per server: off, 30, 90 or 365 days.
-- Member search in a server with more than eight people.
-- Notices when Cove is closed, through the browser push service.
-- Keyboard control of the message results in Ctrl K: arrows, Home, End, Page Up and Down, Enter.
-- The service worker lives at `/service-worker`, so an old shell cannot stay after a deploy.
 
 ## 1.0.2
 

@@ -305,4 +305,39 @@ export function addModerationRoutes(router, deps) {
       })),
     });
   });
+
+  // The operator can take the people list as a spreadsheet file. It is the
+  // same data the operator inbox already shows, in one download.
+  router.get('/admin/users.csv', requireAuth, async (req, res) => {
+    const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    if (req.user.username !== operator) return fail(res, 403, 'Not yours to read.');
+    const rows = await all(
+      `SELECT u.username, u.display_name, u.created_at, u.totp_enabled,
+              (SELECT count(*) FROM guild_members m WHERE m.user_id = u.id) AS guilds,
+              (SELECT count(*) FROM messages m WHERE m.author_id = u.id) AS messages
+         FROM users u
+        ORDER BY u.created_at ASC`,
+    );
+    const cell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    const lines = ['username,display_name,joined_at,guilds,messages,two_factor'];
+    for (const row of rows) {
+      lines.push(
+        [
+          row.username,
+          row.display_name,
+          new Date(Number(row.created_at)).toISOString(),
+          Number(row.guilds ?? 0),
+          Number(row.messages ?? 0),
+          row.totp_enabled ? 'yes' : 'no',
+        ]
+          .map(cell)
+          .join(','),
+      );
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="cove-users.csv"');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(lines.join('\n'));
+  });
+
 }

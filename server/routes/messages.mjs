@@ -217,6 +217,38 @@ export function addMessageRoutes(router, deps) {
       message,
       author: req.user,
     });
+
+    // `@name` reaches a person who has no tab open. One push per person per
+    // message, never to the author, and `@everyone` is not a person.
+    const handles = [
+      ...new Set(
+        [...content.matchAll(/@([a-zA-Z0-9_.-]{2,32})/g)]
+          .map((match) => match[1].toLowerCase())
+          .filter((name) => name !== 'everyone' && name !== 'here'),
+      ),
+    ];
+    if (handles.length > 0) {
+      const people = await all(
+        `SELECT u.id
+           FROM guild_members gm
+           JOIN users u ON u.id = gm.user_id
+          WHERE gm.guild_id = $1
+            AND lower(u.username) = ANY($2)
+            AND u.id <> $3`,
+        [channel.guild_id, handles, req.user.id],
+      );
+      for (const person of people) {
+        if (hasSockets(person.id)) continue;
+        // One line per mention, so an operator can see the push was tried.
+        void notifyUser(person.id, {
+          title: req.user.displayName || req.user.username,
+          body: content.slice(0, 80),
+          url: `/g/${channel.guild_id}/${channel.id}`,
+          tag: `mention-${id}`,
+        }).then((sent) => console.log(`[mention] ${person.id} push sent to ${sent}`));
+      }
+    }
+
     res.status(201).json({ message });
   });
 
@@ -338,6 +370,52 @@ export function addMessageRoutes(router, deps) {
 
     const pattern = `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
     const since = Date.now() - 365 * 24 * 60 * 60 * 1000;
+
+    // A search inside one channel only reads that channel, and only when the
+    // caller may read it at all.
+    let onlyChannel = null;
+    const askedChannel = String(req.query.channelId ?? '').trim();
+    if (askedChannel) {
+      onlyChannel = await channelFor(askedChannel, req.user.id);
+      if (!onlyChannel) return fail(res, 404, 'Channel not found.');
+    }
+
+    if (onlyChannel) {
+      const rows = await all(
+        `SELECT m.id, m.content, m.created_at, m.channel_id,
+                c.name AS channel_name, g.id AS guild_id, g.name AS guild_name,
+                u.id AS author_id, u.username, u.display_name, u.avatar_color, u.avatar_media_id
+           FROM messages m
+           JOIN channels c ON c.id = m.channel_id
+           JOIN guilds g ON g.id = c.guild_id
+           JOIN users u ON u.id = m.author_id
+          WHERE m.channel_id = $1
+            AND m.content ILIKE $2 ESCAPE '\\'
+            AND m.created_at > $3
+          ORDER BY m.created_at DESC
+          LIMIT 30`,
+        [onlyChannel.id, pattern, since],
+      );
+      const found = rows.map((row) => ({
+        id: row.id,
+        channelId: row.channel_id,
+        channelName: row.channel_name,
+        guildId: row.guild_id,
+        guildName: row.guild_name,
+        dmId: null,
+        content: row.content,
+        createdAt: row.created_at,
+        author: {
+          id: row.author_id,
+          username: row.username,
+          displayName: row.display_name,
+          avatarColor: row.avatar_color,
+          avatarUrl: mediaUrl(row.avatar_media_id),
+        },
+      }));
+      res.json({ results: found, channelId: onlyChannel.id });
+      return;
+    }
 
     const guildRows = await all(
       `SELECT m.id, m.content, m.created_at, m.channel_id,

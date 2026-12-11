@@ -43,11 +43,15 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 CREATE TABLE IF NOT EXISTS guilds (
-  id         TEXT PRIMARY KEY,
-  name       TEXT NOT NULL,
-  icon_color TEXT NOT NULL,
-  owner_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  created_at BIGINT NOT NULL
+  id              TEXT PRIMARY KEY,
+  name            TEXT NOT NULL,
+  icon_color      TEXT NOT NULL,
+  owner_id        TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  -- Days to keep messages, or NULL for ever. Set in server settings.
+  retention_days  INTEGER,
+  -- Ask admins to turn on two-factor before they act. Set by the owner.
+  require_admin_2fa BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at      BIGINT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS guild_members (
@@ -59,13 +63,15 @@ CREATE TABLE IF NOT EXISTS guild_members (
 );
 
 CREATE TABLE IF NOT EXISTS channels (
-  id         TEXT PRIMARY KEY,
-  guild_id   TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-  name       TEXT NOT NULL,
-  type       TEXT NOT NULL,
-  topic      TEXT,
-  position   INTEGER NOT NULL DEFAULT 0,
-  created_at BIGINT NOT NULL
+  id                TEXT PRIMARY KEY,
+  guild_id          TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  name              TEXT NOT NULL,
+  type              TEXT NOT NULL,
+  topic             TEXT,
+  position          INTEGER NOT NULL DEFAULT 0,
+  -- Seconds between messages, or 0 for off. Set in channel settings.
+  slowmode_seconds  INTEGER NOT NULL DEFAULT 0,
+  created_at        BIGINT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -122,7 +128,8 @@ CREATE TABLE IF NOT EXISTS dm_messages (
   author_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   content    TEXT NOT NULL,
   created_at BIGINT NOT NULL,
-  edited_at  BIGINT
+  edited_at  BIGINT,
+  media_id   TEXT
 );
 
 CREATE TABLE IF NOT EXISTS dm_reads (
@@ -202,6 +209,16 @@ CREATE TABLE IF NOT EXISTS guild_member_roles (
   PRIMARY KEY (guild_id, user_id, role_id)
 );
 
+-- One row per browser or phone that agreed to notices from this site.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  endpoint   TEXT NOT NULL UNIQUE,
+  p256dh     TEXT NOT NULL,
+  auth       TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+
 -- Profile fields and two-factor state for accounts that already exist.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS accent TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT;
@@ -211,7 +228,11 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_codes TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_media_id TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS banner_media_id TEXT;
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS icon_media_id TEXT;
+ALTER TABLE guilds ADD COLUMN IF NOT EXISTS require_admin_2fa BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE dm_messages ADD COLUMN IF NOT EXISTS media_id TEXT;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS handled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE guilds ADD COLUMN IF NOT EXISTS retention_days INTEGER;
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS slowmode_seconds INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS parent_id TEXT REFERENCES messages(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS idx_messages_parent ON messages(parent_id, created_at);
 
@@ -235,6 +256,7 @@ CREATE INDEX IF NOT EXISTS idx_member_roles_user ON guild_member_roles(guild_id,
 CREATE INDEX IF NOT EXISTS idx_messages_author ON messages(author_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_dm_messages_author ON dm_messages(author_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_media_created ON media(created_at);
+CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
 
 -- Message search asks for a part of a word, so it needs a trigram index. The
 -- extension is not on every host; if it is missing, search still works and

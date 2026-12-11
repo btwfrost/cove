@@ -276,9 +276,13 @@ export function markDmRead(dmId: string) {
   dmReadTimers.set(dmId, timer);
 }
 
-export async function sendDmMessage(dmId: string, content: string): Promise<boolean> {
+export async function sendDmMessage(
+  dmId: string,
+  content: string,
+  mediaId?: string | null,
+): Promise<boolean> {
   const user = store.get().user;
-  if (!user || !content.trim()) return false;
+  if (!user || (!content.trim() && !mediaId)) return false;
   const id = crypto.randomUUID();
   const optimistic: Message = {
     id,
@@ -290,12 +294,17 @@ export async function sendDmMessage(dmId: string, content: string): Promise<bool
     editedAt: null,
     reactions: {},
     pending: true,
+    mediaUrl: mediaId ? `/api/media/${mediaId}` : null,
   };
   store.set((snapshot) => ({
     dmMessages: { ...snapshot.dmMessages, [dmId]: [...(snapshot.dmMessages[dmId] ?? []), optimistic] },
   }));
   try {
-    const { message } = await api.sendDm(dmId, { content: content.trim(), id });
+    const { message } = await api.sendDm(dmId, {
+      content: content.trim(),
+      id,
+      mediaId: mediaId ?? null,
+    });
     replaceDmMessage(dmId, { ...message, dmId });
     void refreshDms();
     return true;

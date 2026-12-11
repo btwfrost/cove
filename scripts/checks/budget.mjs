@@ -1,0 +1,47 @@
+/**
+ * Keep the first load small. Run after a build: node scripts/checks/budget.mjs
+ * It measures what the browser must download, gzipped, and fails when a change
+ * makes the app heavier without anyone noticing.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+
+const DIST = path.join(process.cwd(), 'dist', 'assets');
+const LIMITS = {
+  totalKb: 260,
+  fileKb: 150,
+};
+
+const files = fs.existsSync(DIST)
+  ? fs.readdirSync(DIST).filter((name) => /\.(js|css)$/.test(name))
+  : [];
+if (!files.length) {
+  console.error('No built assets. Run npm run build first.');
+  process.exit(1);
+}
+
+let total = 0;
+const rows = [];
+for (const name of files) {
+  const body = fs.readFileSync(path.join(DIST, name));
+  const gzip = zlib.gzipSync(body, { level: 9 }).length;
+  total += gzip;
+  rows.push({ name, gzip });
+}
+
+rows.sort((a, b) => b.gzip - a.gzip);
+for (const row of rows) {
+  console.log(`${(row.gzip / 1024).toFixed(1)} KB  ${row.name}`);
+}
+console.log(`${(total / 1024).toFixed(1)} KB  all scripts and styles, gzipped`);
+
+const overFile = rows.find((row) => row.gzip > LIMITS.fileKb * 1024);
+if (overFile) {
+  console.error(`${overFile.name} is over ${LIMITS.fileKb} KB gzipped.`);
+  process.exit(1);
+}
+if (total > LIMITS.totalKb * 1024) {
+  console.error(`The first load is over ${LIMITS.totalKb} KB gzipped.`);
+  process.exit(1);
+}

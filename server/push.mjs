@@ -37,25 +37,7 @@ function allowed(ip) {
   return entry.count <= SUBSCRIBE_MAX_PER_HOUR;
 }
 
-let tableReady = null;
-function ensureTable() {
-  if (!tableReady) {
-    tableReady = run(
-      `CREATE TABLE IF NOT EXISTS push_subscriptions (
-         id TEXT PRIMARY KEY,
-         user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-         endpoint TEXT NOT NULL UNIQUE,
-         p256dh TEXT NOT NULL,
-         auth TEXT NOT NULL,
-         created_at BIGINT NOT NULL
-       )`,
-    ).catch((error) => {
-      tableReady = null;
-      throw error;
-    });
-  }
-  return tableReady;
-}
+// push_subscriptions is part of the schema in db.mjs, which runs at boot.
 
 function text(value, limit) {
   return typeof value === 'string' ? value.slice(0, limit) : '';
@@ -66,7 +48,6 @@ export async function notifyUser(userId, payload) {
   if (!ENABLED || !userId) return 0;
   let rows = [];
   try {
-    await ensureTable();
     rows = await all('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1', [
       userId,
     ]);
@@ -138,7 +119,6 @@ export function createPush(express) {
     }
 
     try {
-      await ensureTable();
       const mine = await one(
         'SELECT count(*)::int AS n FROM push_subscriptions WHERE user_id = $1 AND endpoint <> $2',
         [req.user.id, endpoint],
@@ -167,7 +147,6 @@ export function createPush(express) {
       return;
     }
     try {
-      await ensureTable();
       await run('DELETE FROM push_subscriptions WHERE user_id = $1 AND endpoint = $2', [
         req.user.id,
         endpoint,

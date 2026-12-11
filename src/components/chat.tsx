@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Hash, UserPlus, Users, Volume2 } from 'lucide-react';
+import { ArrowLeft, Hash, Search, UserPlus, Users, Volume2 } from 'lucide-react';
 import { channelById, guildById, openModal, store, useApp } from '../lib/store';
 import {
   loadMessages,
@@ -14,6 +14,7 @@ import { DayDivider, sameDay } from './chat/dayDivider';
 import { Composer } from './chat/composer';
 import { ThreadPanel } from './chat/threadPanel';
 import { VoiceStage } from './chat/voiceStage';
+import { Palette } from './Palette';
 
 export { sameDay } from './chat/dayDivider';
 export { MessageRow } from './chat/messageRow';
@@ -32,11 +33,13 @@ export function ChatView() {
   const guildId = useApp((state) => state.activeGuildId);
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
+  const [findInChannel, setFindInChannel] = useState(false);
 
-  // A reply target and an open thread belong to one channel only.
+  // A reply target, an open thread and a channel search belong to one channel only.
   useEffect(() => {
     setReplyTo(null);
     setThreadId(null);
+    setFindInChannel(false);
   }, [channel?.id]);
 
   useEffect(() => {
@@ -82,6 +85,17 @@ export function ChatView() {
           </>
         ) : null}
         <div className="ml-auto flex items-center gap-1">
+          {channel.type === 'text' ? (
+            <button
+              type="button"
+              onClick={() => setFindInChannel(true)}
+              className="rounded-lg p-2 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+              title={`Search in #${channel.name}`}
+              aria-label={`Search in #${channel.name}`}
+            >
+              <Search size={16} />
+            </button>
+          ) : null}
           <button
             type="button"
             onClick={() =>
@@ -138,6 +152,12 @@ export function ChatView() {
           ) : null}
         </div>
       )}
+      {findInChannel && channel ? (
+        <Palette
+          scope={{ id: channel.id, name: channel.name }}
+          onClose={() => setFindInChannel(false)}
+        />
+      ) : null}
     </div>
   );
 }

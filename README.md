@@ -38,7 +38,11 @@ The live app is run by the project owner. The source is public, and the same cod
 - Replies and threads: reply to any message, see the quoted line, and open `N replies` in a 340 px panel on the right with its own composer. Reply counts update live.
 - Slow mode per text channel (off, 5, 10, 30 or 60 seconds) and an old-message limit per server (off, 30, 90 or 365 days).
 - Right-click a channel for open, mark as read, copy link, rename, slow mode, edit and delete; right-click a person for message, mention, copy username and report. Long-press does the same on a touch screen.
-- Message search in Ctrl K over a year of messages you can read, with arrow keys and Enter.
+- Message search in Ctrl K over a year of messages you can read, with arrow keys and Enter; the magnifier in a channel header searches only that channel.
+- A push when someone says `@yourname` in a channel and you have no tab open. Direct messages, pictures, calls and mentions all wake a closed app.
+- Pictures in direct messages, and screen share inside a direct-message call, with the same picker as a voice room.
+- Server setting: **Require two-factor for admins**. The owner turns it on; an admin without two-factor is refused on kick, channel delete and role change until they turn it on.
+- A downloadable people list for the operator: `/api/admin/users.csv`, linked on the operator inbox.
 - Notices when Cove is closed, through the browser push service.
 - Call sounds: a chime when you join or someone drops into your room, and a soft tick for new messages. Made in the browser, no files to download, and you can switch them off in Account.
 - Presence: online, away, do not disturb, invisible.
@@ -50,7 +54,7 @@ The live app is run by the project owner. The source is public, and the same cod
 - Made roles colour the name of their holder in the member list and in messages.
 - Private contact page for a data request, a rules question or a security report. Only the operator can read it. Mail to support@, reports@, abuse@, privacy@, security@ and legal@ at covevoice.com reaches the operator through Cloudflare Email Routing. Other addresses at the domain are currently dropped by the catch-all rule.
 - Made roles: the owner can make up to 20 roles with chosen colours and permissions (send messages, react, invite, manage channels, mention everyone) and give them to members, on top of the fixed owner/admin/member roles.
-- Written pages at `/about` (what Cove is, who runs it, why voice is cheap) and `/faq` (nine questions on cost, privacy, voice and the Windows app). The server sends them as plain HTML with their own title, description and question-and-answer data, so a search engine reads them without running the app.
+- Written pages at `/about` (what Cove is, who runs it, why voice is cheap), `/faq` (nine questions on cost, privacy, voice and the Windows app) and `/download` (the one Windows installer, the size, the SmartScreen note and three questions). The server sends them as plain HTML with their own title, description and question-and-answer data, so a search engine reads them without running the app.
 - Status page at `/status`: app, database, open connections and voice rooms, refreshed every 30 seconds.
 - Operator inbox at `/admin`: every report with the reporter, the target, the reason, the note and a handled button, plus the private contact messages. Only the operator account can open it; everyone else gets 403.
 - Updates inside the Windows app: it checks on start and every six hours, downloads the new build in the background and offers **Restart now**. The Cove menu has **Check for updates**. No second installer download.
@@ -60,6 +64,10 @@ The live app is run by the project owner. The source is public, and the same cod
   - The app is **unsigned**, so the first install asks SmartScreen for **More info → Run anyway**. Later updates come from this repository, not from a store.
   - A new release means: raise the version in `desktop/package.json`, run `npm run dist`, and copy the new exe, its `.blockmap` and `latest.yml` into `desktop/builds/`.
 - Error boundaries: a broken view shows a retry card instead of a blank page.
+
+## Checks on every push
+
+`.github/workflows/ci.yml` runs on each push and pull request to `main`: typecheck, build, a first-load budget (scripts and styles must stay under 260 KB gzipped, one file under 150 KB), the 178 smoke checks against a Postgres service, a parse check of the desktop files, and a check that every local link in this README points at a real file. `scripts/indexnow.mjs` asks Bing and its partners to read the site now; Google is asked through the submitted sitemap.
 
 ## What it costs
 

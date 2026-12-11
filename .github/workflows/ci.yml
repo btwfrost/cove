@@ -43,6 +43,9 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: First-load budget
+        run: node scripts/checks/budget.mjs
+
       - name: Smoke test
         run: npm run smoke
 

@@ -187,6 +187,7 @@ export function addDmRoutes(router, deps) {
   });
 
 
+
   /* ------------------------------------------------------------- direct messages */
 
   router.post('/dms', requireAuth, async (req, res) => {
@@ -230,8 +231,17 @@ export function addDmRoutes(router, deps) {
     if (!rateLimit(`dm:${req.user.id}`, 12, 10_000)) return fail(res, 429, 'Slow down a moment.');
 
     const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
-    if (!content) return fail(res, 400, 'Message is empty.');
+    const mediaIn = String(req.body?.mediaId ?? '');
+    let mediaId = null;
+    if (mediaIn) {
+      if (!UUID.test(mediaIn)) return fail(res, 400, 'That picture is not valid.');
+      if (!(await ownsMedia(mediaIn, req.user.id))) return fail(res, 400, 'That picture is not yours.');
+      mediaId = mediaIn;
+    }
+    if (!content && !mediaId) return fail(res, 400, 'Message is empty.');
     if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
+    // The insert names the picture column, so the column must exist even for a
+    // message with no picture.
 
     // The browser makes the id up before it sends, so an optimistic bubble and
     // the pushed copy are the same message.
@@ -248,10 +258,11 @@ export function addDmRoutes(router, deps) {
       content,
       created_at: now(),
       edited_at: null,
+      media_id: mediaId,
     };
     await run(
-      'INSERT INTO dm_messages (id, dm_id, author_id, content, created_at) VALUES ($1, $2, $3, $4, $5)',
-      [row.id, dm.id, req.user.id, content, row.created_at],
+      'INSERT INTO dm_messages (id, dm_id, author_id, content, created_at, media_id) VALUES ($1, $2, $3, $4, $5, $6)',
+      [row.id, dm.id, req.user.id, content, row.created_at, mediaId],
     );
 
     const message = shapeDmMessage(row);
@@ -260,10 +271,10 @@ export function addDmRoutes(router, deps) {
     const peerId = otherMember(dm, req.user.id);
     sendToUser(peerId, payload);
     // A closed tab or a sleeping phone still hears about a new message.
-    if (!hasSockets(peerId) && content) {
+    if (!hasSockets(peerId)) {
       void notifyUser(peerId, {
         title: req.user.displayName || req.user.username,
-        body: content.slice(0, 80),
+        body: content ? content.slice(0, 80) : 'Sent a picture.',
         url: `/dm/${dm.id}`,
         tag: `dm-${dm.id}`,
       });

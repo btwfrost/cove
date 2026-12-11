@@ -42,12 +42,8 @@ async function prune() {
 }
 
 export async function initPolicy() {
-  try {
-    await run('ALTER TABLE channels ADD COLUMN IF NOT EXISTS slowmode_seconds INTEGER NOT NULL DEFAULT 0');
-    await run('ALTER TABLE guilds ADD COLUMN IF NOT EXISTS retention_days INTEGER');
-  } catch {
-    // Leave it to the schema file if this host refuses the change.
-  }
+  // The columns this module reads (channels.slowmode_seconds and
+  // guilds.retention_days) belong to the schema in db.mjs, which runs first.
   setInterval(() => void prune(), 60 * 60 * 1000).unref();
   void prune();
 }

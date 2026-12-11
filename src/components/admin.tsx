@@ -77,6 +77,13 @@ export function AdminPage() {
           Reports and private messages sent to you. Only this account can read them.
         </p>
 
+        <a
+          href="/api/admin/users.csv"
+          className="mt-4 inline-flex items-center gap-2 rounded-xl border border-ink-600 px-3 py-2 text-sm text-slate-200 transition hover:border-ink-500 hover:text-white"
+        >
+          Download the people list (CSV)
+        </a>
+
         {error ? (
           <div className="mt-6 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-200">
             {error}

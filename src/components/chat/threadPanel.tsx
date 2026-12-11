@@ -37,6 +37,7 @@ export function ThreadPanel({
   const [sending, setSending] = useState(false);
   const [missing, setMissing] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const swipe = useRef<{ x: number; y: number; at: number } | null>(null);
 
   async function load() {
     const data = await loadReplies(messageId);
@@ -92,12 +93,29 @@ export function ThreadPanel({
 
   const replies = thread ? mergeReplies(thread.replies, liveReplies) : liveReplies;
 
+  // A right swipe closes the panel on a phone. A mostly vertical move is a
+  // scroll of the replies, so it is left alone.
   return (
     <>
       <div className="fixed inset-0 z-30 bg-ink-950/60 lg:hidden" onClick={onClose} />
       <aside
         data-thread-panel
         aria-label="Thread"
+        onTouchStart={(event) => {
+          const touch = event.touches[0];
+          if (!touch) return;
+          swipe.current = { x: touch.clientX, y: touch.clientY, at: Date.now() };
+        }}
+        onTouchEnd={(event) => {
+          const start = swipe.current;
+          swipe.current = null;
+          const touch = event.changedTouches[0];
+          if (!start || !touch) return;
+          if (!window.matchMedia('(max-width: 1023px)').matches) return;
+          const dx = touch.clientX - start.x;
+          const dy = Math.abs(touch.clientY - start.y);
+          if (dx >= 60 && dx > dy * 1.6 && Date.now() - start.at < 900) onClose();
+        }}
         className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-ink-700 bg-ink-800 lg:relative lg:z-0 lg:w-[340px] lg:shrink-0"
       >
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-ink-700/80 px-3">
