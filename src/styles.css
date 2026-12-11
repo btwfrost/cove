@@ -19,6 +19,13 @@
     -webkit-text-size-adjust: 100%;
   }
 
+  /* Balance a heading so a short last word never sits alone on a phone. */
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
   body {
     margin: 0;
     background-color: #0a0d14;

@@ -317,17 +317,6 @@ function Workspace() {
 
   return (
     <div className="flex h-[100dvh] w-full overflow-hidden bg-ink-900 pt-[env(safe-area-inset-top)] text-slate-200">
-      {/* Desktop keeps the list on screen. A phone gets it as a drawer, so the
-          conversation stays behind and the swipe back to it feels natural. */}
-      <div className="hidden h-full shrink-0 md:flex">
-        <GuildRail />
-        {view === 'guild' ? <ChannelSidebar /> : <DmSidebar />}
-      </div>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <ErrorBoundary compact>{view === 'guild' ? <ChatView /> : <DmView />}</ErrorBoundary>
-      </div>
-
       <div
         onClick={() => store.set({ mobile: 'chat' })}
         aria-hidden="true"
@@ -335,15 +324,22 @@ function Workspace() {
           mobile === 'channels' ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
       />
+
+      {/* One menu, two places. On a phone it slides over the chat; on a wide
+          screen the same element sits in the flow. */}
       <div
-        className={`fixed inset-y-0 left-0 z-40 flex w-[86%] max-w-[330px] overflow-hidden rounded-r-2xl bg-ink-850 shadow-panel transition-transform duration-200 ease-out md:hidden ${
+        className={`fixed inset-y-0 left-0 z-40 flex h-full w-[86%] max-w-[330px] shrink-0 overflow-hidden rounded-r-2xl bg-ink-850 shadow-panel transition-transform duration-200 ease-out md:static md:z-auto md:w-auto md:max-w-none md:translate-x-0 md:rounded-none md:bg-transparent md:shadow-none ${
           mobile === 'channels' ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         <GuildRail />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-none">
           {view === 'guild' ? <ChannelSidebar /> : <DmSidebar />}
         </div>
+      </div>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <ErrorBoundary compact>{view === 'guild' ? <ChatView /> : <DmView />}</ErrorBoundary>
       </div>
 
       {view === 'guild' ? <MemberSidebar /> : null}

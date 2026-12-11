@@ -47,17 +47,30 @@ const STYLE = `
         color: #e2e8f0;
         font: 16px/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       }
-      a { color: #5eead4; }
+      a { color: #5eead4; text-decoration: none; }
       a:hover { color: #99f6e4; }
-      header, main, footer { width: min(46rem, 100% - 2.5rem); margin: 0 auto; }
+      header, main, footer { width: min(64rem, 100% - 2.5rem); margin: 0 auto; }
       header {
-        display: flex; align-items: center; gap: 0.75rem;
-        padding: 1.25rem 0; border-bottom: 1px solid #1b2433;
+        display: flex; align-items: center; gap: 0.65rem;
+        padding: 1.1rem 0; border-bottom: 1px solid rgba(255,255,255,0.06);
       }
-      header img { width: 32px; height: 32px; }
-      header .name { font-weight: 700; letter-spacing: 0.02em; color: #f8fafc; }
-      header nav { margin-left: auto; font-size: 0.9rem; display: flex; gap: 1rem; }
+      header img { width: 30px; height: 30px; }
+      header .name {
+        font-weight: 650; letter-spacing: -0.01em; color: #f8fafc;
+        font-size: 1.02rem; line-height: 1;
+      }
+      header nav { margin-left: auto; font-size: 0.9rem; display: flex; align-items: center; gap: 0.25rem; }
+      header nav a {
+        color: #9fb0c6; text-decoration: none; padding: 0.5rem 0.7rem; border-radius: 999px;
+      }
+      header nav a:hover { color: #f8fafc; background: rgba(255,255,255,0.05); }
+      header nav a.app { color: #05221b; background: #3ee0bb; font-weight: 600; padding: 0.55rem 1rem; }
+      header nav a.app:hover { background: #6ceacb; color: #05221b; }
       main { padding: 2.5rem 0 3rem; }
+      @media (max-width: 520px) {
+        header nav { gap: 0; }
+        header nav a.hide-phone { display: none; }
+      }
       h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); line-height: 1.15; margin: 0 0 1rem; color: #f8fafc; }
       h2 { font-size: 1.2rem; margin: 2rem 0 0.5rem; color: #f8fafc; }
       p, li { color: #c7d2e0; }
@@ -71,6 +84,7 @@ const STYLE = `
         font-size: 0.9rem; color: #94a3b8;
       }
       footer a { color: #94a3b8; text-decoration: none; }
+      footer a:hover { color: #5eead4; }
       footer a:hover { color: #5eead4; }
       footer ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
     `;
@@ -117,9 +131,9 @@ export function page({ title, description, path, body, jsonLd, image = '/og.png'
       <img src="/logo.svg" alt="Cove logo" width="32" height="32" />
       <a class="name" href="/">Cove</a>
       <nav>
-        <a href="/about">About</a>
-        <a href="/faq">Questions</a>
-        <a href="/app">Open the app</a>
+        <a href="/about" class="hide-phone">About</a>
+        <a href="/faq" class="hide-phone">Questions</a>
+        <a href="/app" class="app">Open Cove</a>
       </nav>
     </header>
     <main>

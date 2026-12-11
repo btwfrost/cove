@@ -36,23 +36,19 @@ async function fromCacheFirst(request, cacheName) {
   return response;
 }
 
-async function shellFirst(request) {
+// Pages come from the network first. A cached page can point at a script that
+// a later deploy removed, which looked like a button that needed a refresh.
+// The cache is only a fallback for when the network is gone.
+async function pageFromNetwork(request) {
   const cache = await caches.open(SHELL_CACHE);
-  const cached = await cache.match(SHELL);
-  const refresh = fetch(request)
-    .then((response) => {
-      if (response.ok) cache.put(SHELL, response.clone());
-      return response;
-    })
-    .catch(() => null);
-
-  if (cached) {
-    // The stored shell goes up at once; the network reply replaces it for the
-    // next visit. A new build is one load behind, never blocking.
-    void refresh;
-    return cached;
+  try {
+    const response = await fetch(request);
+    if (response.ok) void cache.put(SHELL, response.clone());
+    return response;
+  } catch {
+    const cached = await cache.match(SHELL);
+    return cached || Response.error();
   }
-  return (await refresh) || Response.error();
 }
 
 // A notice that arrives while Cove is closed. The app subscribes through
@@ -111,6 +107,6 @@ self.addEventListener('fetch', (event) => {
   }
 
   if (request.mode === 'navigate') {
-    event.respondWith(shellFirst(request));
+    event.respondWith(pageFromNetwork(request));
   }
 });

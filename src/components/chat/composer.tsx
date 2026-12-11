@@ -181,7 +181,7 @@ export function Composer({
           </button>
         </div>
       ) : null}
-      <div className="flex items-end gap-2 rounded-2xl border border-white/[0.06] bg-ink-750/70 px-2 py-2 transition focus-within:border-white/[0.12] focus-within:bg-ink-750">
+      <div className="flex items-end gap-2 rounded-2xl border border-white/[0.055] bg-ink-750/70 px-2 py-2 transition focus-within:bg-ink-750">
         <input
           ref={fileRef}
           type="file"
