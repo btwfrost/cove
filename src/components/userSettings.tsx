@@ -21,7 +21,8 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'legal', label: 'Legal and about' },
 ];
 
-const LOCAL_VERSION = '1.0.2';
+// The version comes from package.json at build time.
+const LOCAL_VERSION = __COVE_VERSION__;
 
 const TAB_SLUGS: Record<Tab, string> = {
   profile: '/settings',
@@ -484,65 +485,13 @@ function Legal() {
 }
 
 function UpdateCard() {
-  const [info, setInfo] = useState<{
-    version: string | null;
-    url?: string;
-    installerUrl?: string;
-    name?: string;
-    notes?: string;
-  } | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    api
-      .updates()
-      .then((next) => alive && setInfo(next))
-      .catch(() => alive && setInfo({ version: null }));
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const newer = Boolean(info?.version && info.version !== LOCAL_VERSION);
-
   return (
     <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-sm font-medium text-slate-200">Cove {LOCAL_VERSION}</p>
-          <p className="mt-0.5 text-xs text-slate-500">
-            {info === null
-              ? 'Checking for updates…'
-              : newer
-                ? `Version ${info.version} is ready. You can update now.`
-                : info.version
-                  ? 'You have the newest version.'
-                  : 'Could not reach GitHub just now. Try again later.'}
-          </p>
-        </div>
-        {newer && info?.installerUrl ? (
-          <a
-            href={info.installerUrl}
-            className="shrink-0 rounded-lg bg-tide-400 px-3 py-1.5 text-xs font-semibold text-ink-900 transition hover:bg-tide-300"
-          >
-            Update
-          </a>
-        ) : null}
-      </div>
-
-      {newer && info?.notes ? (
-        <details className="mt-2 text-xs text-slate-400">
-          <summary className="cursor-pointer text-slate-300">What is new in {info.version}</summary>
-          <p className="mt-1 max-h-40 overflow-y-auto whitespace-pre-line leading-relaxed">
-            {info.notes.slice(0, 1200)}
-          </p>
-          {info.url ? (
-            <a href={info.url} className="mt-2 inline-block text-tide-300 hover:text-tide-200">
-              Full release notes
-            </a>
-          ) : null}
-        </details>
-      ) : null}
+      <p className="text-sm font-medium text-slate-200">Cove {LOCAL_VERSION}</p>
+      <p className="mt-0.5 text-xs text-slate-500">
+        The Windows app updates itself. It checks on start and every six hours, downloads the new
+        build in the background, and asks you to restart. There is nothing to download here.
+      </p>
     </div>
   );
 }

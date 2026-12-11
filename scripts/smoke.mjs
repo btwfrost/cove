@@ -24,7 +24,9 @@ const testUrl = (() => {
 
 async function resetTestDatabase() {
   const { default: pg } = await import('pg');
-  const ssl = { rejectUnauthorized: false };
+  // Neon needs TLS; a CI Postgres container does not.
+  const local = /127.0.0.1|localhost/.test(String(process.env.DATABASE_URL));
+  const ssl = local ? false : { rejectUnauthorized: false };
   const admin = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl });
   await admin.connect();
   const exists = await admin.query('SELECT 1 AS ok FROM pg_database WHERE datname = $1', [

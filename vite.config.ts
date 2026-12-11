@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
+import pkg from './package.json' with { type: 'json' };
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '');
@@ -8,6 +9,9 @@ export default defineConfig(({ mode }) => {
 
   return {
     plugins: [react()],
+    // The version is written into the build, so the account page and the
+    // status line always name the version that is running.
+    define: { __COVE_VERSION__: JSON.stringify(pkg.version) },
     server: {
       host: '127.0.0.1',
       port: 5199,
