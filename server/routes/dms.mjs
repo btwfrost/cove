@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { saveGif } from '../gifMedia.mjs';
+import { messageText, plainText } from '../text.mjs';
 import { AVATAR_COLORS, all, one, pickColor, run, tx } from '../db.mjs';
 import {
   DUMMY_HASH,
@@ -170,7 +171,7 @@ export function addDmRoutes(router, deps) {
   router.get('/users/search', requireAuth, async (req, res) => {
     if (!rateLimit(`search:${req.user.id}`, 90, 60_000))
       return fail(res, 429, 'Slow down a moment.');
-    const q = String(req.query.q ?? '').trim().slice(0, 40);
+    const q = plainText(req.query.q, 40);
     if (q.length < 2) return res.json({ users: [] });
     const pattern = `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
     const rows = await all(
@@ -231,7 +232,7 @@ export function addDmRoutes(router, deps) {
     if (!dm) return fail(res, 404, 'Conversation not found.');
     if (!rateLimit(`dm:${req.user.id}`, 12, 10_000)) return fail(res, 429, 'Slow down a moment.');
 
-    const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
+    const content = messageText(req.body?.content);
     const mediaIn = String(req.body?.mediaId ?? '');
     const gifIn = String(req.body?.gif ?? '').trim();
     let mediaId = null;
@@ -305,7 +306,7 @@ export function addDmRoutes(router, deps) {
     if (existing.author_id !== req.user.id)
       return fail(res, 403, 'You can only edit your own messages.');
 
-    const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
+    const content = messageText(req.body?.content);
     if (!content) return fail(res, 400, 'Message is empty.');
     if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
 

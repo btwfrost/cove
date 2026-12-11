@@ -2,6 +2,7 @@
 // answers are cached for ten minutes, and one visitor may ask twenty times a
 // minute.
 import { take } from './rate.mjs';
+import { plainText } from './text.mjs';
 
 const TTL_MS = 10 * 60 * 1000;
 const cache = new Map();
@@ -87,7 +88,7 @@ export function createGifRouter(express) {
   });
 
   router.get('/gifs', async (req, res) => {
-    const query = String(req.query.q ?? '').trim().slice(0, 60);
+    const query = plainText(req.query.q, 60);
     if (query.length < 2) return res.status(400).json({ error: 'Type at least two letters.' });
     await ask('search', `q:${query.toLowerCase()}`, { q: query }, res, `gif:${who(req)}`);
   });

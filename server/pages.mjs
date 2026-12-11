@@ -17,7 +17,7 @@ export function installer() {
     const dir = path.join(process.cwd(), 'desktop', 'builds');
     const files = fs
       .readdirSync(dir)
-      .map((name) => ({ name, match: /^Cove-(d+(?:.d+)*)-setup.exe$/.exec(name) }))
+      .map((name) => ({ name, match: /^Cove-(\d+(?:\.\d+)*)-setup\.exe$/.exec(name) }))
       .filter((entry) => entry.match)
       .map((entry) => ({ name: entry.name, version: entry.match[1] }))
       .sort((a, b) => {

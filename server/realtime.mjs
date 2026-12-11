@@ -37,7 +37,8 @@ function cookieToken(request) {
     if (idx === -1) continue;
     if (part.slice(0, idx).trim() === 'cove_session') {
       try {
-        return decodeURIComponent(part.slice(idx + 1).trim());
+        const token = decodeURIComponent(part.slice(idx + 1).trim());
+        return /^[A-Za-z0-9._~-]{1,200}$/.test(token) ? token : null;
       } catch {
         return null;
       }

@@ -103,7 +103,7 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
           ) : null}
         </div>
       ) : null}
-      <div className="flex items-end gap-2 rounded-2xl border border-white/[0.055] bg-ink-750/70 px-3 py-2">
+      <div className="flex items-end gap-2 rounded-2xl border border-white/[0.045] bg-ink-800/50 px-3 py-2">
         <input
           ref={fileRef}
           type="file"

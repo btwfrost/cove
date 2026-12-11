@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { saveGif } from '../gifMedia.mjs';
+import { messageText, plainText } from '../text.mjs';
 import { AVATAR_COLORS, all, one, pickColor, run, tx } from '../db.mjs';
 import {
   DUMMY_HASH,
@@ -173,7 +174,7 @@ export function addMessageRoutes(router, deps) {
     if (!channel) return fail(res, 404, 'Channel not found.');
     if (channel.type !== 'text') return fail(res, 400, 'You can only write in text channels.');
 
-    const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
+    const content = messageText(req.body?.content);
     if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
 
     // A picture or a clip may go on its own, with no words.
@@ -317,7 +318,7 @@ export function addMessageRoutes(router, deps) {
     const canSend = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
     if (!canSend.ok) return fail(res, 403, 'You cannot send messages here.');
 
-    const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
+    const content = messageText(req.body?.content);
     if (!content) return fail(res, 400, 'Message is empty.');
     if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
 
@@ -430,7 +431,7 @@ export function addMessageRoutes(router, deps) {
   router.get('/search/messages', requireAuth, async (req, res) => {
     if (!rateLimit(`messagesearch:${req.user.id}`, 30, 60_000))
       return fail(res, 429, 'Slow down a moment.');
-    const q = String(req.query.q ?? '').trim().slice(0, 80);
+    const q = plainText(req.query.q, 80);
     if (q.length < 2) return fail(res, 400, 'Type at least two letters.');
 
     const pattern = `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;

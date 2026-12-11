@@ -15,6 +15,13 @@ import { createPush } from './push.mjs';
 import { contentPages } from './pages.mjs';
 import { landingPage } from './landing.mjs';
 
+// A failed request must never end the whole service. Express 4 does not catch a
+// rejected handler, so this is the last line of defence: log it and keep going.
+process.on('unhandledRejection', (reason) => {
+  const message = reason instanceof Error ? reason.message : String(reason);
+  console.error('[unhandled]', message);
+});
+
 // COVE_PORT wins so a host that injects its own PORT cannot move the API away
 // from the port the web dev server proxies to.
 const PORT = Number(process.env.COVE_PORT || process.env.PORT) || 8787;

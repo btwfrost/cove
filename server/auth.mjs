@@ -45,6 +45,8 @@ export async function purgeSessions() {
   }
 }
 
+const TOKEN_SHAPE = /^[A-Za-z0-9._~-]{1,200}$/;
+
 export function readToken(req) {
   const raw = req.headers.cookie;
   if (!raw) return null;
@@ -55,7 +57,10 @@ export function readToken(req) {
       // A broken cookie value must read as "signed out", never throw. A throw
       // here used to stop the whole server for anyone who sent `%`.
       try {
-        return decodeURIComponent(part.slice(idx + 1).trim());
+        const token = decodeURIComponent(part.slice(idx + 1).trim());
+        // A session token is a random string. Anything else is junk, and a
+        // control byte would reach Postgres as an invalid UTF-8 value.
+        return TOKEN_SHAPE.test(token) ? token : null;
       } catch {
         return null;
       }
