@@ -50,7 +50,7 @@ Voice is **peer to peer over WebRTC**. The server only passes small setup messag
 | Item | Cost |
 | --- | --- |
 | Voice minutes | **$0** — no provider, no meter |
-| One small server for chat + voice setup (2 vCPU, 4 GB) | **~$4–5 / month** |
+| One small server for chat and voice setup (Fly.io at 512 MB, or a $5 VPS) | **~$3–5 / month** |
 | Domain | ~$10–12 / year |
 | **Total** | **under $10 / month** |
 
