@@ -151,7 +151,7 @@ function createMainWindow() {
     mainWindow = null;
   });
 
-  void mainWindow.loadURL(`/app`);
+  void mainWindow.loadURL(`${SITE}/app`);
 
   // If the page never finishes loading, do not leave the user on the splash
   // forever: show the window so the browser error page is visible.
