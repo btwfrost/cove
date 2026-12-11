@@ -1159,6 +1159,79 @@ try {
   });
   check('a server stops at 20 made roles', tooMany.status === 400, JSON.stringify(tooMany.data));
 
+  /* ---------------------------------------------------------- name rules */
+
+  const policy = await fetch(`${base}/api/names/policy`);
+  const policyBody = await policy.json();
+  check(
+    'the name policy is published',
+    policyBody.usernameMin === 3 && policyBody.usernameMax === 20 && policyBody.displayMax === 32,
+    JSON.stringify(policyBody),
+  );
+
+  const shortName = new Client('shortname');
+  const shortReg = await shortName.request('POST', '/auth/register', {
+    username: 'ab',
+    displayName: 'Two',
+    password: 'cove-test-123',
+    turnstileToken: 'good-token',
+  });
+  check('a 2-character username is refused', shortReg.status === 400, JSON.stringify(shortReg.data));
+
+  const adminName = new Client('adminname');
+  const adminReg = await adminName.request('POST', '/auth/register', {
+    username: 'Admin',
+    displayName: 'The Admin',
+    password: 'cove-test-123',
+    turnstileToken: 'good-token',
+  });
+  check('a reserved username is refused', adminReg.status === 400, JSON.stringify(adminReg.data));
+
+  const hateName = new Client('hatename');
+  const hateReg = await hateName.request('POST', '/auth/register', {
+    username: 'n4zi_fan',
+    displayName: 'Fan',
+    password: 'cove-test-123',
+    turnstileToken: 'good-token',
+  });
+  check('a blocked username is refused', hateReg.status === 400, JSON.stringify(hateReg.data));
+
+  const cleanName = new Client('cleanuser');
+  const cleanReg = await cleanName.request('POST', '/auth/register', {
+    username: 'carol_2',
+    displayName: 'Carol Two',
+    password: 'cove-test-123',
+    turnstileToken: 'good-token',
+  });
+  check('a clean name still registers', cleanReg.status === 201, JSON.stringify(cleanReg.data));
+
+  const rudeDisplay = await alice.request('PATCH', '/me', { displayName: 'f.u.c.k' });
+  check('a blocked display name is refused', rudeDisplay.status === 400, JSON.stringify(rudeDisplay.data));
+
+  const rudeGuild = await alice.request('POST', '/guilds', { name: 'Support' });
+  check('a reserved server name is refused', rudeGuild.status === 400, JSON.stringify(rudeGuild.data));
+
+  const rudeChannel = await alice.request('POST', `/guilds/${guild.id}/channels`, {
+    name: 'cp',
+    type: 'text',
+  });
+  check('a blocked channel name is refused', rudeChannel.status === 400, JSON.stringify(rudeChannel.data));
+
+  const rudeRole = await alice.request('POST', `/guilds/${guild.id}/roles`, {
+    name: 'moderator',
+    permissions: [],
+  });
+  check('a reserved role name is refused', rudeRole.status === 400, JSON.stringify(rudeRole.data));
+
+  const stillWorks = await alice.request('POST', `/channels/${textChannel.id}/messages`, {
+    content: 'still here after a refused rename',
+  });
+  check(
+    'a refused rename does not block the account',
+    stillWorks.status === 201,
+    JSON.stringify(stillWorks.data),
+  );
+
   bobWs.close();
   aliceWs.close();
   const offline = await alice.wait('presence').catch(() => null);

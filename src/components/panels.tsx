@@ -34,6 +34,7 @@ import {
 import { api } from '../lib/api';
 import { joinVoice, leaveVoice } from '../lib/socket';
 import { setDeafened, setMuted } from '../lib/voice';
+import { memberRoleColor } from '../lib/roles';
 import { toast } from '../lib/store';
 import type { Guild, GuildMember, PresenceStatus } from '../lib/types';
 import { Avatar, Banner, Button, Logo, STATUS_LABEL, StatusDot } from './ui';
@@ -775,6 +776,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
           <div className="space-y-0.5">
             {group.members.map((member) => {
               const status = presence[member.id] ?? 'offline';
+              const roleColor = memberRoleColor(guild, member);
               return (
                 <button
                   key={member.id}
@@ -792,8 +794,9 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                   <div className="min-w-0 flex-1">
                     <p
                       className={`truncate text-[0.82rem] font-medium ${
-                        status === 'offline' ? 'text-slate-500' : 'text-slate-200'
+                        status === 'offline' ? 'text-slate-500' : roleColor ? '' : 'text-slate-200'
                       }`}
+                      style={roleColor && status !== 'offline' ? { color: roleColor } : undefined}
                     >
                       {member.displayName}
                     </p>

@@ -34,6 +34,15 @@ import {
 } from './dm.mjs';
 import { publicUser } from './public.mjs';
 import {
+  NAME_POLICY,
+  cleanChannelName,
+  cleanDisplayName,
+  cleanGuildName,
+  cleanRoleName,
+  cleanUsername,
+  cleanVoiceName,
+} from './names.mjs';
+import {
   BITS,
   CUSTOM_PERMISSIONS,
   ROLE_ADMIN,
@@ -148,16 +157,6 @@ function clean(text, max) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, max);
-}
-
-function channelSlug(text) {
-  return clean(text, 40)
-    .toLowerCase()
-    .replace(/[^a-z0-9 _-]/g, '')
-    .replace(/[\s_]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-|-$/g, '')
-    .slice(0, 24);
 }
 
 function membership(guildId, userId) {
@@ -387,13 +386,15 @@ export function createApi(express) {
     const bot = await verifyTurnstile(String(req.body?.turnstileToken ?? ''), ip);
     if (!bot.ok) return fail(res, 400, 'Please finish the bot check and try again.');
 
-    const username = String(req.body?.username ?? '').trim().toLowerCase();
-    const displayName = clean(req.body?.displayName, 32) || username;
+    const checkedUsername = cleanUsername(req.body?.username);
+    if (!checkedUsername.ok) return fail(res, 400, checkedUsername.error);
+    const username = checkedUsername.value;
+    const wanted = String(req.body?.displayName ?? '').trim();
+    const checkedDisplay = wanted ? cleanDisplayName(wanted) : { ok: true, value: username };
+    if (!checkedDisplay.ok) return fail(res, 400, checkedDisplay.error);
+    const displayName = checkedDisplay.value;
     const password = String(req.body?.password ?? '');
 
-    if (!/^[a-z0-9_.]{3,20}$/.test(username)) {
-      return fail(res, 400, 'Username must be 3–20 letters, numbers, dots or underscores.');
-    }
     if (password.length < 8) return fail(res, 400, 'Password must be at least 8 characters.');
     if (password.length > 200) return fail(res, 400, 'Password is too long.');
 
@@ -487,6 +488,9 @@ export function createApi(express) {
       siteOrigin: process.env.SITE_ORIGIN || null,
     });
   });
+
+  // The same limits the server enforces, so the client can show them.
+  router.get('/names/policy', (_req, res) => res.json(NAME_POLICY));
 
   router.get('/rtc-config', requireAuth, async (_req, res) => {
     try {
@@ -590,10 +594,11 @@ export function createApi(express) {
   /* ------------------------------------------------------------------ users */
 
   router.patch('/me', requireAuth, async (req, res) => {
-    const displayName = clean(req.body?.displayName, 32);
     const status = String(req.body?.status ?? '');
-    if (displayName) {
-      await run('UPDATE users SET display_name = $1 WHERE id = $2', [displayName, req.user.id]);
+    if (String(req.body?.displayName ?? '').trim() !== '') {
+      const checked = cleanDisplayName(req.body.displayName);
+      if (!checked.ok) return fail(res, 400, checked.error);
+      await run('UPDATE users SET display_name = $1 WHERE id = $2', [checked.value, req.user.id]);
     }
     if (['online', 'idle', 'dnd', 'invisible'].includes(status)) {
       await run('UPDATE users SET status = $1 WHERE id = $2', [status, req.user.id]);
@@ -631,8 +636,9 @@ export function createApi(express) {
   /* ----------------------------------------------------------------- guilds */
 
   router.post('/guilds', requireAuth, async (req, res) => {
-    const name = clean(req.body?.name, 32);
-    if (name.length < 2) return fail(res, 400, 'Give the server a name (2 letters or more).');
+    const checked = cleanGuildName(req.body?.name);
+    if (!checked.ok) return fail(res, 400, checked.error);
+    const name = checked.value;
     const iconColor = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.iconColor))
       ? String(req.body.iconColor)
       : pickColor(name);
@@ -646,7 +652,12 @@ export function createApi(express) {
     const access = await guildAccess(guildId, req.user.id, 'manageGuild');
     if (!access.ok) return fail(res, access.status, access.error);
 
-    const name = clean(req.body?.name, 32);
+    let name = null;
+    if (String(req.body?.name ?? '').trim() !== '') {
+      const checked = cleanGuildName(req.body.name);
+      if (!checked.ok) return fail(res, 400, checked.error);
+      name = checked.value;
+    }
     const iconColor = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.iconColor))
       ? String(req.body.iconColor)
       : null;
@@ -941,8 +952,9 @@ export function createApi(express) {
     const access = await guildAccess(guildId, req.user.id, 'manageRoles');
     if (!access.ok) return fail(res, access.status, access.error);
 
-    const name = clean(req.body?.name, 24);
-    if (!name) return fail(res, 400, 'Give the role a name.');
+    const checkedRole = cleanRoleName(req.body?.name);
+    if (!checkedRole.ok) return fail(res, 400, checkedRole.error);
+    const name = checkedRole.value;
     const parsed = parsePermissions(req.body?.permissions);
     if (!parsed.ok) return fail(res, 400, `A made role cannot have ${parsed.bad}.`);
 
@@ -972,8 +984,12 @@ export function createApi(express) {
     const row = await one('SELECT * FROM guild_roles WHERE id = $1 AND guild_id = $2', [roleId, guildId]);
     if (!row) return fail(res, 404, 'That role is not in this server.');
 
-    const name = req.body?.name === undefined ? row.name : clean(req.body.name, 24);
-    if (!name) return fail(res, 400, 'Give the role a name.');
+    let name = row.name;
+    if (req.body?.name !== undefined) {
+      const checkedRole = cleanRoleName(req.body.name);
+      if (!checkedRole.ok) return fail(res, 400, checkedRole.error);
+      name = checkedRole.value;
+    }
     const parsed =
       req.body?.permissions === undefined
         ? { ok: true, names: namesFromBits(row.permissions) }
@@ -1086,8 +1102,9 @@ export function createApi(express) {
     if (!access.ok) return fail(res, access.status, access.error);
 
     const type = req.body?.type === 'voice' ? 'voice' : 'text';
-    const name = type === 'voice' ? clean(req.body?.name, 32) || 'Voice' : channelSlug(req.body?.name);
-    if (!name) return fail(res, 400, 'Channel needs a name.');
+    const checkedName = type === 'voice' ? cleanVoiceName(req.body?.name) : cleanChannelName(req.body?.name);
+    if (!checkedName.ok) return fail(res, 400, checkedName.error);
+    const name = checkedName.value;
 
     const position = (
       await one(
@@ -1111,9 +1128,13 @@ export function createApi(express) {
     const access = await guildAccess(channel.guild_id, req.user.id, 'manageChannels');
     if (!access.ok) return fail(res, access.status, access.error);
 
-    const name = channel.type === 'voice' ? clean(req.body?.name, 32) : channelSlug(req.body?.name);
     const topic = clean(req.body?.topic, 200);
-    if (name) await run('UPDATE channels SET name = $1 WHERE id = $2', [name, channel.id]);
+    if (String(req.body?.name ?? '').trim() !== '') {
+      const checkedName =
+        channel.type === 'voice' ? cleanVoiceName(req.body.name) : cleanChannelName(req.body.name);
+      if (!checkedName.ok) return fail(res, 400, checkedName.error);
+      await run('UPDATE channels SET name = $1 WHERE id = $2', [checkedName.value, channel.id]);
+    }
     if (typeof req.body?.topic === 'string') {
       await run('UPDATE channels SET topic = $1 WHERE id = $2', [topic, channel.id]);
     }

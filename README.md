@@ -38,7 +38,9 @@ The live app is run by the project owner. The source is public, and the same cod
 - Two-factor sign-in: any authenticator app, six digits, plus eight one-time recovery codes.
 - Profile pictures and banners, plus a server icon: PNG, JPEG, WebP or GIF, so animated avatars work. Pictures are cropped and shrunk in the browser before they are sent.
 - Customisation: accent colour and a short bio, saved to your account.
-- Server settings with tabs: overview (name, icon, colour), roles and what each one may do, a member list where the owner changes roles or hands the server over, invite codes with join counts, revoke and rotate, and a danger zone.
+- User settings as a full page with tabs: Profile (picture, banner, name, status, bio), Account (accent colour, call sounds, updates), Security (two-factor, sign out) and Legal and about (where the data sits, links).
+- Server settings as a full page with tabs: overview (name, icon, colour), roles and what each one may do, a member list where the owner changes roles or hands the server over, invite codes with join counts, revoke and rotate, and a danger zone.
+- Made roles colour the name of their holder in the member list and in messages.
 - Private contact page for a data request, a rules question or a security report. Only the operator can read it. Mail to support@, reports@, abuse@, privacy@, security@ and legal@ at covevoice.com reaches the operator, and the rest of the domain is caught by Cloudflare Email Routing.
 - Made roles: the owner can make up to 20 roles with chosen colours and permissions (send messages, react, invite, manage channels, mention everyone) and give them to members, on top of the fixed owner/admin/member roles.
 - Status page at `/status`: app, database, open connections and voice rooms, refreshed every 30 seconds.
@@ -78,6 +80,8 @@ What is on by default:
 - Every SQL statement is parameterised; message bodies are capped at 4,000 characters and request bodies at 96 KB (2.5 MB on the picture route only); errors return a short message with no stack trace.
 - Pictures: the real type is read from the file bytes, only PNG, JPEG, WebP and GIF are accepted, SVG is refused, the size is capped, and the bytes are served back with `nosniff` and a long cache. Image ids are random and long, so a picture cannot be found by guessing.
 - Servers are invite-only. Voice audio is never recorded, and the server does not relay it unless the operator adds TURN, which passes encrypted media through without storing it.
+- Names: usernames are 3–20 characters of `a-z 0-9 . _ -`, display and server names 2–32, channels and roles 1–24. Reserved words (admin, owner, support, staff, cove and others) and a short list of slurs are refused, even when padded with dots, dashes or leetspeak.
+- Passwords are never logged. The database stores a bcrypt hash per account; nothing else keeps a copy of what you typed.
 
 ## Rules, terms and privacy
 

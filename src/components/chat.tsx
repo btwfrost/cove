@@ -32,6 +32,7 @@ import {
 import { joinVoice, leaveVoice } from '../lib/socket';
 import { setDeafened, setMuted } from '../lib/voice';
 import { dayLabel, fullStamp, timeOfDay } from '../lib/time';
+import { memberRoleColor } from '../lib/roles';
 import { MessageText } from '../lib/text';
 import type { GuildMember, Message } from '../lib/types';
 import { Avatar, EmptyState, Logo, StatusDot } from './ui';
@@ -297,6 +298,8 @@ export function MessageRow({
 
   const name = member?.displayName ?? 'Former member';
   const color = member?.avatarColor ?? '#64748b';
+  const guild = useApp((state) => state.guilds.find((g) => g.id === state.activeGuildId) ?? null);
+  const roleColor = memberRoleColor(guild, member);
   const offline = (presences[message.authorId] ?? 'offline') === 'offline';
   const reactions = Object.entries(message.reactions ?? {});
 
@@ -336,7 +339,12 @@ export function MessageRow({
         <div className="min-w-0 flex-1 pb-0.5">
           {grouped ? null : (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[0.9rem] font-semibold text-slate-100">{name}</span>
+              <span
+                className="text-[0.9rem] font-semibold text-slate-100"
+                style={roleColor ? { color: roleColor } : undefined}
+              >
+                {name}
+              </span>
               {isOwn ? (
                 <span className="rounded bg-ink-650 px-1 py-[1px] text-[9px] font-bold uppercase tracking-wide text-slate-400">
                   you

@@ -16,7 +16,7 @@ import { api } from '../lib/api';
 import { removeGuild } from '../lib/chat';
 import { closeModal, openModal, store, toast, useApp } from '../lib/store';
 import type { Guild, GuildMember, GuildRole, PermissionName, Role } from '../lib/types';
-import { Avatar, Banner, Button, Field, Modal, inputClass } from './ui';
+import { Avatar, Banner, Button, Field, inputClass } from './ui';
 import { PicturePicker } from './picture';
 
 const COLORS = ['#3ee0bb', '#7c9cff', '#f7a3ff', '#ffb86b', '#ff7a8a', '#9fe870', '#8cd6ff', '#c6a4ff'];
@@ -80,14 +80,25 @@ export function GuildSettings() {
   if (!guild) return null;
 
   return (
-    <Modal
-      title="Server settings"
-      subtitle={guild.name}
-      onClose={closeModal}
-      width="max-w-3xl"
-    >
-      <div className="flex flex-col gap-4 sm:flex-row">
-        <nav className="flex shrink-0 gap-1 overflow-x-auto sm:w-40 sm:flex-col">
+    <div className="fixed inset-0 z-50 flex flex-col bg-ink-900">
+      <header className="flex shrink-0 items-center gap-3 border-b border-ink-700 px-4 py-3 sm:px-6">
+        <div className="min-w-0 flex-1">
+          <p className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-slate-500">
+            Server settings
+          </p>
+          <p className="truncate font-display text-lg font-semibold text-white">{guild.name}</p>
+        </div>
+        <button
+          type="button"
+          onClick={closeModal}
+          className="rounded-xl border border-ink-600 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-ink-500 hover:text-white"
+        >
+          Done
+        </button>
+      </header>
+
+      <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
+        <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-ink-800 p-2 sm:w-56 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:border-r sm:p-3">
           {TABS.map((entry) => (
             <button
               key={entry.id}
@@ -106,15 +117,17 @@ export function GuildSettings() {
           ))}
         </nav>
 
-        <div className="min-w-0 flex-1">
-          {tab === 'overview' ? <Overview guild={guild} /> : null}
-          {tab === 'roles' ? <Roles guild={guild} /> : null}
-          {tab === 'members' ? <Members guild={guild} /> : null}
-          {tab === 'invites' ? <Invites guild={guild} /> : null}
-          {tab === 'danger' ? <Danger guild={guild} /> : null}
+        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
+          <div className="mx-auto w-full max-w-2xl">
+            {tab === 'overview' ? <Overview guild={guild} /> : null}
+            {tab === 'roles' ? <Roles guild={guild} /> : null}
+            {tab === 'members' ? <Members guild={guild} /> : null}
+            {tab === 'invites' ? <Invites guild={guild} /> : null}
+            {tab === 'danger' ? <Danger guild={guild} /> : null}
+          </div>
         </div>
       </div>
-    </Modal>
+    </div>
   );
 }
 
