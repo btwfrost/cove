@@ -56,11 +56,13 @@ const EVENT_CHUNK = 1_000;
 const MAX_BODY = 90_000;
 const MAX_QUEUE = 400;
 const MAX_INFLIGHT = 4;
-// First try plus three more, spread over about six seconds. A region that
-// pauses for a moment then recovers still gets the event, so an open tab does
-// not miss a message. The receiver drops a copy it already saw by event id.
-const MAX_TRIES = 4;
-const RETRY_MS = [500, 1_500, 3_000];
+// First try plus five more, spread over about 25 seconds. A region that
+// pauses, or a machine that restarts, still gets the event, so an open tab
+// does not miss a message. The receiver drops a copy it already saw by event
+// id, and a late message is placed by its time. A 14 s freeze of a live
+// machine still lost one event with the shorter plan.
+const MAX_TRIES = 6;
+const RETRY_MS = [500, 1_500, 3_000, 5_000, 8_000];
 
 /** @type {{ url: string, body: string, tries: number }[]} */
 const queue = [];
