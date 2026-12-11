@@ -7,6 +7,7 @@ import { initDb } from './db.mjs';
 import { attachRealtime } from './realtime.mjs';
 import { purgeSessions } from './auth.mjs';
 import { statusHandler, updatesHandler } from './status.mjs';
+import { visitorAddress } from './client-ip.mjs';
 
 // COVE_PORT wins so a host that injects its own PORT cannot move the API away
 // from the port the web dev server proxies to.
@@ -22,6 +23,14 @@ app.disable('x-powered-by');
 // its own hop after it. Trusting only one hop made req.ip the Cloudflare edge
 // address, so every visitor behind that edge shared one rate-limit bucket.
 if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', true);
+
+// Who is asking, for limits only. A forwarded address is used only when the
+// request really came through Cloudflare; a direct hit on the Fly address gets
+// its own socket address, so a faked header cannot buy a fresh bucket.
+app.use((req, _res, next) => {
+  req.clientIp = visitorAddress(req.headers, req.socket.remoteAddress);
+  next();
+});
 
 const CSP = [
   "default-src 'self'",
@@ -120,7 +129,7 @@ app.use('/api', (req, res, next) => {
   // logout, so they do not count.
   if (req.method === 'GET' && (req.path === '/bootstrap' || req.path === '/config')) return next();
 
-  const key = req.ip || req.socket.remoteAddress || 'unknown';
+  const key = req.clientIp || req.socket.remoteAddress || 'unknown';
   const now = Date.now();
   const writing = req.method !== 'GET' && req.method !== 'HEAD';
   let entry = hits.get(key);
@@ -211,6 +220,7 @@ if (fs.existsSync(indexFile)) {
     express.static(dist, {
       index: false,
       setHeaders(res, filePath) {
+        if (filePath.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache');
         if (filePath.endsWith('index.html')) {
           // The page shell changes only at deploy time, so the edge may keep it
           // for a minute. Assets are hashed and cached for a year.

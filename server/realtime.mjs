@@ -12,6 +12,7 @@ import {
   setPresence,
 } from './hub.mjs';
 import { dmById, dmForUser, otherMember } from './dm.mjs';
+import { visitorAddressOf } from './client-ip.mjs';
 import {
   MAX_PARTICIPANTS,
   guildIdForChannel,
@@ -119,12 +120,9 @@ async function endCallIfEmpty(roomId) {
 }
 
 function clientIp(request) {
-  const trust = process.env.TRUST_PROXY === 'true';
-  const forwarded = request.headers['x-forwarded-for'];
-  if (trust && typeof forwarded === 'string' && forwarded.length > 0) {
-    return forwarded.split(',')[0].trim();
-  }
-  return request.socket.remoteAddress ?? 'unknown';
+  // Same rule as the HTTP side: a forwarded address counts only when the
+  // request really came through Cloudflare.
+  return visitorAddressOf(request);
 }
 
 export function attachRealtime(server) {

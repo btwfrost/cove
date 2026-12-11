@@ -377,7 +377,7 @@ export function createApi(express) {
   /* ------------------------------------------------------------------ auth */
 
   router.post('/auth/register', async (req, res) => {
-    const ip = req.ip ?? 'unknown';
+    const ip = req.clientIp ?? 'unknown';
     if (!rateLimit(`reg:${ip}`, 10, 60 * 60_000))
       return fail(res, 429, 'Too many accounts from here. Try later.');
     if (process.env.ALLOW_SIGNUP === 'false')
@@ -410,7 +410,7 @@ export function createApi(express) {
   });
 
   router.post('/auth/login', async (req, res) => {
-    const ip = req.ip ?? 'unknown';
+    const ip = req.clientIp ?? 'unknown';
     if (!rateLimit(`login:${ip}`, 25, 10 * 60_000))
       return fail(res, 429, 'Too many attempts. Wait a few minutes.');
 
@@ -445,7 +445,7 @@ export function createApi(express) {
   });
 
   router.post('/auth/2fa', async (req, res) => {
-    const ip = req.ip ?? 'unknown';
+    const ip = req.clientIp ?? 'unknown';
     if (!rateLimit(`twofa:${ip}`, 15, 10 * 60_000))
       return fail(res, 429, 'Too many attempts. Wait a few minutes.');
 
@@ -805,7 +805,7 @@ export function createApi(express) {
 
   // A private note to the operator. Nothing here is ever public.
   router.post('/contact', requireAuth, async (req, res) => {
-    const ip = req.ip ?? 'unknown';
+    const ip = req.clientIp ?? 'unknown';
     if (!rateLimit(`contact:${req.user.id}`, 3, 24 * 60 * 60_000)) {
       return fail(res, 429, 'You have sent enough messages today. Try again tomorrow.');
     }
@@ -1661,7 +1661,7 @@ export function createApi(express) {
   router.post('/reports', requireAuth, async (req, res) => {
     if (!rateLimit(`report:user:${req.user.id}`, 5, 60 * 60_000))
       return fail(res, 429, 'You have sent enough reports for now.');
-    if (!rateLimit(`report:ip:${req.ip ?? 'unknown'}`, 20, 60 * 60_000))
+    if (!rateLimit(`report:ip:${req.clientIp ?? 'unknown'}`, 20, 60 * 60_000))
       return fail(res, 429, 'You have sent enough reports for now.');
 
     const reason = String(req.body?.reason ?? '').trim().toLowerCase();
