@@ -119,7 +119,7 @@ export function page({ title, description, path, body, jsonLd, image = '/og.png'
       <nav>
         <a href="/about">About</a>
         <a href="/faq">Questions</a>
-        <a href="/">Open the app</a>
+        <a href="/app">Open the app</a>
       </nav>
     </header>
     <main>
