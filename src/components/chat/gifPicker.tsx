@@ -12,6 +12,9 @@ export function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; 
   const [query, setQuery] = useState('');
   const [items, setItems] = useState<Gif[] | null>(null);
   const [mode, setMode] = useState<'trending' | 'results'>('trending');
+  // The word the pictures on screen belong to, so Enter knows whether to
+  // search again or to pick the one already chosen.
+  const [searched, setSearched] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [trendError, setTrendError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -21,7 +24,7 @@ export function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; 
   useEffect(() => {
     input.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
+        if (event.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -73,6 +76,7 @@ export function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; 
       }
       setItems(data?.results ?? []);
       setMode('results');
+      setSearched(term.trim());
       setActive(0);
     } catch {
       setItems([]);
@@ -95,10 +99,12 @@ export function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; 
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault();
-              if (items && items.length && query.trim().length >= 2) {
+              const word = query.trim();
+              // Only pick a picture when the grid already shows this word.
+              if (mode === 'results' && word === searched && items && items.length) {
                 onPick(items[active]?.url ?? items[0].url);
               } else {
-                void search(query);
+                void search(word);
               }
             }
             if (event.key === 'ArrowRight') setActive((one) => Math.min(one + 1, (items?.length ?? 1) - 1));
@@ -108,6 +114,16 @@ export function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; 
           aria-label="Search GIFs"
           className="min-w-0 flex-1 rounded-lg border border-ink-650 bg-ink-900 px-2 py-1.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-tide-500/50"
         />
+        <button
+          type="button"
+          onClick={() => void search(query)}
+          disabled={query.trim().length < 2 || busy}
+          title="Search GIFs"
+          aria-label="Search GIFs"
+          className="rounded-lg bg-tide-500/15 px-2 py-1.5 text-[11px] font-semibold text-tide-200 transition hover:bg-tide-500/25 disabled:opacity-40"
+        >
+          Search
+        </button>
         <button
           type="button"
           onClick={onClose}

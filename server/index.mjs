@@ -13,6 +13,7 @@ import { visitorAddress } from './client-ip.mjs';
 import { createPolicy, initPolicy } from './policy.mjs';
 import { createPush } from './push.mjs';
 import { contentPages } from './pages.mjs';
+import { landingPage } from './landing.mjs';
 
 // COVE_PORT wins so a host that injects its own PORT cannot move the API away
 // from the port the web dev server proxies to.
@@ -129,7 +130,7 @@ app.get('/robots.txt', (_req, res) => {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
   res.send(
-            `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\nDisallow: /g/\nDisallow: /dm/\nDisallow: /admin\n\nSitemap: ${PUBLIC_ORIGIN}/sitemap.xml\n`,
+            `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\nDisallow: /g/\nDisallow: /dm/\nDisallow: /app\nDisallow: /admin\n\nSitemap: ${PUBLIC_ORIGIN}/sitemap.xml\n`,
   );
 });
 
@@ -333,6 +334,21 @@ if (fs.existsSync(indexFile)) {
       },
     }),
   );
+
+  // `/` is the public home page for a visitor, and the app for someone who is
+  // already signed in. `/app` always opens the app, so the sign-in screen is
+  // one click away from the home page.
+  app.get('/app', (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+    res.sendFile(indexFile);
+  });
+
+  app.get('/', (req, res, next) => {
+    if (String(req.headers.cookie ?? '').includes('cove_session=')) return next();
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600');
+    res.send(landingPage());
+  });
 
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();

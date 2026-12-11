@@ -11,7 +11,7 @@ const ORIGIN = 'https://covevoice.com';
  * The newest Windows build that really sits in this checkout. A new release
  * needs no edit here: the page reads the file name and its size.
  */
-function installer() {
+export function installer() {
   const fallback = { file: 'Cove-1.0.3-setup.exe', version: '1.0.3', mb: 78 };
   try {
     const dir = path.join(process.cwd(), 'desktop', 'builds');
@@ -91,7 +91,7 @@ const FOOTER = `
         <p>Cove is open source under the MIT licence.</p>
       </footer>`;
 
-function page({ title, description, path, body, jsonLd, image = '/og.png' }) {
+export function page({ title, description, path, body, jsonLd, image = '/og.png', css = '' }) {
   const url = `${ORIGIN}${path}`;
   return `<!doctype html>
 <html lang="en" class="dark">
@@ -110,7 +110,7 @@ function page({ title, description, path, body, jsonLd, image = '/og.png' }) {
     <meta property="og:description" content="${description}" />
     <meta property="og:image" content="${ORIGIN}${image}" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
-    <style>${STYLE}</style>${jsonLd ? `\n    <script type="application/ld+json">\n${jsonLd}\n    </script>` : ''}
+    <style>${STYLE}${css}</style>${jsonLd ? `\n    <script type="application/ld+json">\n${jsonLd}\n    </script>` : ''}
   </head>
   <body>
     <header>
