@@ -181,7 +181,9 @@ export function MessageRow({
                   <span className="truncate">{message.replyTo.content}</span>
                 </div>
               ) : null}
-              {message.content ? <MessageText content={message.content} /> : null}
+              {message.content && !gifLink(message.content) ? (
+                <MessageText content={message.content} />
+              ) : null}
               {message.mediaUrl && message.mediaType === 'video' ? (
                 <video
                   src={message.mediaUrl}

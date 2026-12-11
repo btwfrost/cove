@@ -106,6 +106,14 @@ function xmlEscape(value) {
     .replace(/'/g, '&apos;');
 }
 
+// Google asks for a square icon over 48 px. Keep /favicon.ico so old
+// crawlers and browsers get a real picture, not a 404.
+app.get('/favicon.ico', (_req, res) => {
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Cache-Control', 'public, max-age=604800');
+  res.sendFile(path.join(dist, 'icon-192.png'));
+});
+
 app.get('/sitemap.xml', (_req, res) => {
   const origin = xmlEscape(PUBLIC_ORIGIN);
   const urls = SITEMAP_PATHS.map(
