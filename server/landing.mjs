@@ -200,6 +200,24 @@ const CSS = `
   }
   .l-strip span { font-size: 0.82rem; color: #8b9cb2; }
 
+  /* ---------------------------------------------------------------- places */
+  .l-places { margin-top: 1.6rem; display: grid; gap: 0.6rem; }
+  @media (min-width: 720px) { .l-places { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .l-place {
+    border: 1px solid var(--line); border-radius: 14px; padding: 1.1rem 1.15rem;
+    background: linear-gradient(180deg, rgba(255,255,255,0.035), rgba(255,255,255,0.012));
+  }
+  .l-place b { display: block; color: #f2f8ff; font-size: 1.02rem; letter-spacing: -0.01em; }
+  .l-place span { display: block; margin-top: 0.3rem; color: var(--muted); font-size: 0.88rem; }
+  .l-place em {
+    display: inline-block; margin-top: 0.7rem; font-style: normal; font-size: 0.7rem;
+    letter-spacing: 0.08em; text-transform: uppercase; color: #7ee9d2;
+    border: 1px solid rgba(62,224,187,0.28); background: rgba(62,224,187,0.1);
+    border-radius: 999px; padding: 0.18rem 0.5rem;
+  }
+  .l-place-foot { margin: 0.9rem 0 0; color: #8b9cb2; font-size: 0.86rem; }
+  .l-place-foot a { color: #9df8e2; border-bottom: 1px solid rgba(157,248,226,0.35); }
+
   /* --------------------------------------------------------------- sections */
   .l-sec { padding: clamp(2.75rem, 5vw, 4rem) 0; }
   .l-label {
@@ -424,6 +442,24 @@ const BODY = `
           <li><b>2 MB · 8 MB</b><span>pictures and short clips</span></li>
           <li><b>MIT</b><span>all of the code, no paid tier</span></li>
         </ul>
+      </section>
+
+      <section class="l-sec" id="servers" aria-labelledby="servers-title">
+        <p class="l-label">Servers</p>
+        <h2 class="l-h2" id="servers-title">Three places. One room.</h2>
+        <p class="l-sub">
+          Cove runs in London, Virginia and Singapore. The closest one answers you, so a
+          message does not cross the world twice. Everyone still shares the same servers,
+          channels and voice rooms.
+        </p>
+        <div class="l-places">
+          <div class="l-place"><b>London</b><span>Europe, the Middle East and Africa</span><em>lhr</em></div>
+          <div class="l-place"><b>Virginia</b><span>North and South America</span><em>iad</em></div>
+          <div class="l-place"><b>Singapore</b><span>Asia and Oceania</span><em>sin</em></div>
+        </div>
+        <p class="l-place-foot">
+          Each place is a 256 MB machine with the same code. <a href="/status">See them live</a>.
+        </p>
       </section>
 
       <section class="l-sec" id="why" aria-labelledby="why-title">
@@ -698,6 +734,7 @@ export function landingPage() {
       'Cove is a free, open source chat and voice app for friends and small teams. Voice in one click, roles and per-channel permissions, a phone-friendly page, and one small server to run it all.',
     body: BODY.replace(/__EXE__/g, build.file).replace(/__MB__/g, String(build.mb)),
     jsonLd: JSON_LD,
+    preload: '/landing-app.webp',
     css: CSS,
     chrome: 'landing',
   });

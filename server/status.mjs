@@ -3,6 +3,7 @@ import path from 'node:path';
 import { all, one } from './db.mjs';
 import { voiceRooms } from './rooms.mjs';
 import { connectionCount } from './realtime.mjs';
+import { ownRegion, regionList, regionName } from './regions.mjs';
 
 /** Read once at boot: package.json does not change while the server runs. */
 const version = (() => {
@@ -70,6 +71,10 @@ export async function statusHandler(_req, res) {
   res.status(200).json({
     ok: database === 'up',
     version,
+    // Which machine answered, and every place this deployment covers.
+    region: ownRegion(),
+    regionName: regionName(ownRegion()),
+    servers: regionList(),
     uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
     database,
     data: data ?? empty,

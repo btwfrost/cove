@@ -114,6 +114,7 @@ const LANDING_HEADER = `
         </a>
         <nav class="l-nav" aria-label="Main">
           <a href="#why">Why Cove</a>
+          <a href="#servers">Servers</a>
           <a href="#features">Features</a>
           <a href="#compare">Compare</a>
           <a href="#questions">Questions</a>
@@ -201,6 +202,7 @@ export function page({
   body,
   jsonLd,
   image = '/og.png',
+  preload = '',
   css = '',
   chrome = 'default',
 }) {
@@ -223,7 +225,7 @@ export function page({
     <meta property="og:title" content="${title}" />
     <meta property="og:description" content="${description}" />
     <meta property="og:image" content="${ORIGIN}${image}" />
-    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />${preload ? `\n    <link rel="preload" as="image" href="${preload}" fetchpriority="high" />` : ''}
     <style>${STYLE}${css}</style>${jsonLd ? `\n    <script type="application/ld+json">\n${jsonLd}\n    </script>` : ''}
   </head>
   <body>

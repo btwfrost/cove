@@ -5,7 +5,7 @@ import { Logo } from './ui';
 
 type Status = Awaited<ReturnType<typeof api.status>>;
 
-const POLL_MS = 30_000;
+const POLL_MS = 60_000;
 
 export function StatusPage() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -49,7 +49,7 @@ export function StatusPage() {
 
         <h1 className="mt-8 font-display text-3xl font-semibold tracking-tight text-white">Status</h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-400">
-          Live health of the app, its database and voice rooms. This page refreshes every 30 seconds.
+          Live health of the app, its database and voice rooms. This page refreshes every minute.
         </p>
 
         <div
@@ -81,6 +81,36 @@ export function StatusPage() {
             </p>
           </div>
         </div>
+
+        {status && status.servers.length > 0 ? (
+          <section
+            aria-labelledby="servers-title"
+            className="mt-4 rounded-2xl border border-ink-700 bg-ink-850 p-4"
+          >
+            <h2 id="servers-title" className="text-sm font-semibold text-slate-100">
+              Where Cove runs
+            </h2>
+            <p className="mt-1 text-xs text-slate-400">
+              {status.regionName
+                ? `This answer came from ${status.regionName}. The closest machine answers each visitor.`
+                : 'The closest machine answers each visitor.'}
+            </p>
+            <ul className="mt-3 grid gap-2 sm:grid-cols-3">
+              {status.servers.map((server) => (
+                <li
+                  key={server.code}
+                  className="flex items-center gap-2 rounded-xl border border-ink-700 bg-ink-900 px-3 py-2"
+                >
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-tide-400" />
+                  <span className="flex-1 text-sm text-slate-200">{server.name}</span>
+                  <span className="text-[11px] uppercase tracking-wide text-slate-500">
+                    {server.here ? 'you are here' : 'ready'}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ) : null}
 
         <div className="mt-4 grid gap-2 sm:grid-cols-2">
           <Row

@@ -339,6 +339,11 @@ if (fs.existsSync(indexFile)) {
       index: false,
       setHeaders(res, filePath) {
         if (filePath.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache');
+        // Pictures change only at deploy time, so a day of caching saves the
+        // same 30 KB download on every visit.
+        if (/\.(webp|png|jpe?g|svg|woff2?)$/i.test(filePath)) {
+          res.setHeader('Cache-Control', 'public, max-age=86400');
+        }
         if (filePath.endsWith('index.html')) {
           // The page shell changes only at deploy time, so the edge may keep it
           // for a minute. Assets are hashed and cached for a year.

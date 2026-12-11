@@ -173,6 +173,9 @@ export const api = {
     request<{
       ok: boolean;
       version: string;
+      region: string;
+      regionName: string;
+      servers: { code: string; name: string; here: boolean }[];
       uptimeSeconds: number;
       database: 'up' | 'down';
       data: { users: number; guilds: number; messages: number };
