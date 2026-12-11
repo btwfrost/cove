@@ -6,3 +6,6 @@ data
 !.env.example
 .DS_Store
 *.log
+
+# Local-only notes (install and deploy steps for the owner)
+private/
