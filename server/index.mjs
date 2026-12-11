@@ -211,6 +211,20 @@ app.use('/api', createApi(express));
 const dist = path.join(root, 'dist');
 const indexFile = path.join(dist, 'index.html');
 
+// Cloudflare gives .js files a four-hour browser cache, which kept an old
+// service worker alive after a deploy. This path has no extension, so nothing
+// rewrites its no-store header.
+app.get('/service-worker', (_req, res) => {
+  const worker = path.join(dist, 'sw.js');
+  if (!fs.existsSync(worker)) {
+    res.status(404).type('text/plain').send('No worker in this build.');
+    return;
+  }
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store, must-revalidate');
+  res.send(fs.readFileSync(worker, 'utf8'));
+});
+
 if (fs.existsSync(indexFile)) {
   app.use(
     '/assets',

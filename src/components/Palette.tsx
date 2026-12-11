@@ -45,6 +45,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
   const [hits, setHits] = useState<Hit[]>([]);
   const [searching, setSearching] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const requestSeq = useRef(0);
 
   useEffect(() => {
@@ -98,6 +99,28 @@ export function Palette({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     setIndex(0);
   }, [query]);
+
+  // Channels and people come first, then the message hits, in the order they
+  // are drawn. One index walks that one flat list.
+  const total = filtered.length + hits.length;
+
+  useEffect(() => {
+    setIndex((current) => Math.min(current, Math.max(total - 1, 0)));
+  }, [total]);
+
+  useEffect(() => {
+    const node = listRef.current?.querySelector<HTMLElement>(`[data-row="${index}"]`);
+    node?.scrollIntoView({ block: 'nearest' });
+  }, [index]);
+
+  function openAt(position: number) {
+    if (position < filtered.length) {
+      choose(filtered[position]);
+      return;
+    }
+    const hit = hits[position - filtered.length];
+    if (hit) openHit(hit);
+  }
 
   // Ask the server for messages 250 ms after the last letter, and only keep the
   // newest answer so a slow reply cannot replace a newer one.
@@ -172,18 +195,34 @@ export function Palette({ onClose }: { onClose: () => void }) {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Escape') onClose();
+              if (event.key === 'Escape') {
+                onClose();
+                return;
+              }
+              // With nothing to pick, the arrows keep moving the caret.
+              if (total === 0) return;
+              const last = total - 1;
               if (event.key === 'ArrowDown') {
                 event.preventDefault();
-                setIndex((current) => Math.min(current + 1, filtered.length - 1));
-              }
-              if (event.key === 'ArrowUp') {
+                setIndex((current) => Math.min(current + 1, last));
+              } else if (event.key === 'ArrowUp') {
                 event.preventDefault();
                 setIndex((current) => Math.max(current - 1, 0));
-              }
-              if (event.key === 'Enter') {
+              } else if (event.key === 'Home') {
                 event.preventDefault();
-                choose(filtered[index]);
+                setIndex(0);
+              } else if (event.key === 'End') {
+                event.preventDefault();
+                setIndex(last);
+              } else if (event.key === 'PageDown') {
+                event.preventDefault();
+                setIndex((current) => Math.min(current + 5, last));
+              } else if (event.key === 'PageUp') {
+                event.preventDefault();
+                setIndex((current) => Math.max(current - 5, 0));
+              } else if (event.key === 'Enter') {
+                event.preventDefault();
+                openAt(index);
               }
             }}
             placeholder="Jump to a channel or person, or find a message…"
@@ -194,7 +233,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
           </kbd>
         </div>
 
-        <div className="max-h-80 overflow-y-auto p-2">
+        <div ref={listRef} className="max-h-80 overflow-y-auto p-2">
           {filtered.length === 0 ? (
             asked ? null : (
               <p className="px-3 py-6 text-center text-sm text-slate-500">Nothing matched that.</p>
@@ -204,6 +243,8 @@ export function Palette({ onClose }: { onClose: () => void }) {
               <button
                 key={item.key}
                 type="button"
+                data-row={itemIndex}
+                aria-current={itemIndex === index ? 'true' : undefined}
                 onMouseEnter={() => setIndex(itemIndex)}
                 onClick={() => choose(item)}
                 className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${
@@ -238,12 +279,19 @@ export function Palette({ onClose }: { onClose: () => void }) {
                   {searching ? 'Searching…' : `${hits.length} found`}
                 </span>
               </p>
-              {hits.map((hit) => (
+              {hits.map((hit, hitIndex) => {
+                const row = filtered.length + hitIndex;
+                return (
                 <button
                   key={hit.id}
                   type="button"
+                  data-row={row}
+                  aria-current={row === index ? 'true' : undefined}
+                  onMouseEnter={() => setIndex(row)}
                   onClick={() => openHit(hit)}
-                  className="flex w-full items-start gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-ink-700/60"
+                  className={`flex w-full items-start gap-3 rounded-xl px-3 py-2 text-left transition ${
+                    row === index ? 'bg-ink-650' : 'hover:bg-ink-700/60'
+                  }`}
                 >
                   <MessageSquare size={15} className="mt-0.5 shrink-0 text-slate-500" />
                   <span className="min-w-0 flex-1">
@@ -263,13 +311,22 @@ export function Palette({ onClose }: { onClose: () => void }) {
                     </span>
                   </span>
                 </button>
-              ))}
+                );
+              })}
               {!searching && hits.length === 0 ? (
                 <p className="px-3 py-2 text-xs text-slate-500">No messages matched.</p>
               ) : null}
             </div>
           ) : null}
         </div>
+
+        <p className="flex items-center gap-1.5 border-t border-ink-700 px-4 py-1.5 text-[10px] text-slate-600">
+          <span>↑↓ move</span>
+          <span aria-hidden="true">·</span>
+          <span>Enter open</span>
+          <span aria-hidden="true">·</span>
+          <span>Esc close</span>
+        </p>
       </div>
     </div>
   );

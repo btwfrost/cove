@@ -25,5 +25,20 @@ html = html
   .replace(/\n\s*<link rel="modulepreload"[^>]*>/g, '')
   .replace(scriptTag[0], `\n${[...preloadTags, ...styleTags, scriptTag[0]].join('')}`);
 
+// The entry file name carries the build id. The page and the service worker
+// both need it, so a new deploy never serves an old shell from an old cache.
+const buildId = (scriptTag[0].match(/index-([A-Za-z0-9_-]+)\.js/) ?? [])[1] ?? 'dev';
+if (!html.includes('name="cove-build"')) {
+  html = html.replace('</head>', `    <meta name="cove-build" content="${buildId}" />\n  </head>`);
+}
+
+const swFile = path.join(process.cwd(), 'dist', 'sw.js');
+if (fs.existsSync(swFile)) {
+  const sw = fs.readFileSync(swFile, 'utf8').replace(/__COVE_BUILD__/g, buildId);
+  fs.writeFileSync(swFile, sw);
+}
+
 fs.writeFileSync(file, html);
-console.log(`fix-head: moved ${styleTags.length} stylesheet and ${preloadTags.length} preloads above the script`);
+console.log(
+  `fix-head: moved ${styleTags.length} stylesheet and ${preloadTags.length} preloads above the script, build ${buildId}`,
+);

@@ -1,7 +1,10 @@
 // Repeat visits paint from the cache, then quietly check for a new build.
 // Only the static shell and the hashed assets are stored; API answers are not.
-const SHELL_CACHE = 'cove-shell-v1';
-const ASSET_CACHE = 'cove-assets-v1';
+// The build id comes from the file names at build time, so a new deploy is a
+// new set of caches and the old shell can never be served for ever.
+const BUILD = '__COVE_BUILD__';
+const SHELL_CACHE = `cove-shell-${BUILD}`;
+const ASSET_CACHE = `cove-assets-${BUILD}`;
 const SHELL = '/';
 
 self.addEventListener('install', () => {
@@ -18,6 +21,9 @@ self.addEventListener('activate', (event) => {
           .map((name) => caches.delete(name)),
       );
       await self.clients.claim();
+      // Tell open tabs that a newer build took over, so they can refresh once.
+      const windows = await self.clients.matchAll({ type: 'window' });
+      for (const client of windows) client.postMessage({ type: 'cove:build', build: BUILD });
     })(),
   );
 });

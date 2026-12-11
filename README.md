@@ -80,7 +80,8 @@ What is on by default:
 - Message search in the quick palette (Ctrl K): words from the last year in the channels you can read and your own direct messages, 30 results, 30 searches a minute.
 - Desktop notices for an incoming call, a direct message and a mention while the window is hidden or unfocused, with a switch in User settings → Account.
 - One account can own five servers; delete one to make another.
-- Backups: `node --env-file=.env scripts/backup.mjs` writes one gzipped file per table into `backups/`.
+- Backups: `node --env-file=.env scripts/backup.mjs` writes every table into one gzipped line-per-row file in `backups/`, and `scripts/backup-rotate.mjs` keeps the newest seven. A nightly GitHub Actions job (03:15 UTC) runs the pair and keeps the file as a build artifact for 7 days.
+- The nightly job needs one repository secret, `COVE_DATABASE_URL`, which is the Postgres connection string. Nothing else is needed: the same file works by hand from `cove/.env`.
 - Links carry the place: `/g/<server>/<channel>`, `/dm/<id>`, `/settings/account`, `/settings/server/roles`. A reload opens the same spot.
 - Usage gauges in User settings → Account show messages, reports, pictures and contact messages used against their limits (`GET /api/limits`).
 - Rate limits: 300 API requests per minute per visitor IP (60 of them writes). A forwarded address counts only when the proxy address is one of Cloudflare's own published ranges; a direct hit on the Fly address is counted from its socket, so a faked header buys no fresh bucket (`server/client-ip.mjs`, checked by `scripts/checks/ip-limit.mjs`), 25 logins per IP per 10 minutes, 10 sign-ups per IP per hour, 12 messages per 10 seconds, 30 friend requests per hour, 90 user searches per minute, 20 picture uploads per hour, 3 contact messages per day, plus typing and reaction limits.

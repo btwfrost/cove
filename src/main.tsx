@@ -8,10 +8,46 @@ if (!container) throw new Error('Root element missing.');
 
 // Repeat visits paint from the cache, then refresh. See public/sw.js.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  // A new deploy installs a new worker. When it takes over, refresh this tab
+  // once so nobody keeps an old shell, unless the person is in the middle of
+  // writing something.
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    const field = document.activeElement;
+    const writing =
+      field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement
+        ? field.value.trim().length > 0
+        : false;
+    if (writing) return;
+    const key = 'cove.build.refresh';
+    if (sessionStorage.getItem(key) === '1') return;
+    sessionStorage.setItem(key, '1');
+    window.setTimeout(() => window.location.reload(), 900);
+  });
+
   window.addEventListener('load', () => {
-    // updateViaCache: none makes the browser check sw.js itself, so a new
-    // build is picked up even though Cloudflare gives .js a long browser TTL.
-    void navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).catch(() => undefined);
+    void (async () => {
+      // Cloudflare caches .js for four hours, so the worker is served from a
+      // path without an extension. The old /sw.js is retired for good here.
+      try {
+        const existing = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(
+          existing
+            .filter((one) => one.active?.scriptURL.endsWith('/sw.js'))
+            .map((one) => one.unregister()),
+        );
+      } catch {
+        // A failed cleanup is not worth a broken page.
+      }
+      try {
+        const registration = await navigator.serviceWorker.register('/service-worker', {
+          updateViaCache: 'none',
+          scope: '/',
+        });
+        await registration.update();
+      } catch {
+        // Offline or blocked: the page still works without a worker.
+      }
+    })();
   });
 }
 
