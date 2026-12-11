@@ -12,7 +12,8 @@ import {
   userByToken,
   verifyPassword,
 } from './auth.mjs';
-import { broadcastGuild, sendToPeers, sendToUser } from './hub.mjs';
+import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from './hub.mjs';
+import { notifyUser } from './push.mjs';
 import { invalidateGuildCache } from './rooms.mjs';
 import { cachedIceServers } from './rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from './turnstile.mjs';
@@ -1748,7 +1749,17 @@ export function createApi(express) {
     const message = shapeDmMessage(row);
     const payload = { type: 'dm:create', dmId: dm.id, message, author: req.user };
     sendToUser(req.user.id, payload);
-    sendToUser(otherMember(dm, req.user.id), payload);
+    const peerId = otherMember(dm, req.user.id);
+    sendToUser(peerId, payload);
+    // A closed tab or a sleeping phone still hears about a new message.
+    if (!hasSockets(peerId) && content) {
+      void notifyUser(peerId, {
+        title: req.user.displayName || req.user.username,
+        body: content.slice(0, 80),
+        url: `/dm/${dm.id}`,
+        tag: `dm-${dm.id}`,
+      });
+    }
     res.status(201).json({ message });
   });
 

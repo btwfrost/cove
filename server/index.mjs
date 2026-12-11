@@ -123,15 +123,39 @@ const RATE_ENABLED = process.env.NODE_ENV === 'production' || process.env.COVE_R
 /** @type {Map<string, { count: number, writes: number, startedAt: number }>} */
 const hits = new Map();
 
+/** A second budget for the heavy reads: a page shell and the pictures in it. */
+const heavy = new Map();
+
 app.use('/api', (req, res, next) => {
   if (!RATE_ENABLED) return next();
-  const mediaRead = req.method === 'GET' && req.path.startsWith('/media/');
-  if (mediaRead || req.path === '/status') return next();
-  // One page load reads these straight away. A 429 here used to look like a
-  // logout, so they do not count.
-  if (req.method === 'GET' && (req.path === '/bootstrap' || req.path === '/config')) return next();
+  if (req.path === '/status') return next();
 
   const key = req.clientIp || req.socket.remoteAddress || 'unknown';
+  const mediaRead = req.method === 'GET' && req.path.startsWith('/media/');
+  // The shell read and the pictures used to skip the limiter completely, which
+  // left the two heaviest reads unwatched. They get their own, larger budget.
+  if (mediaRead || (req.method === 'GET' && (req.path === '/bootstrap' || req.path === '/config'))) {
+    const limit = mediaRead ? 600 : 240;
+    const now = Date.now();
+    let read = heavy.get(key);
+    if (!read || now - read.startedAt >= RATE_WINDOW_MS) {
+      read = { count: 0, startedAt: now };
+      heavy.set(key, read);
+    }
+    read.count += 1;
+    if (read.count > limit) {
+      const wait = Math.max(1, Math.ceil((RATE_WINDOW_MS - (now - read.startedAt)) / 1000));
+      res.setHeader('Retry-After', String(wait));
+      res.setHeader('X-RateLimit-Limit', String(limit));
+      res.setHeader('X-RateLimit-Remaining', '0');
+      res.status(429).json({ error: 'Too many requests. Slow down.' });
+      return;
+    }
+    res.setHeader('X-RateLimit-Limit', String(limit));
+    res.setHeader('X-RateLimit-Remaining', String(Math.max(0, limit - read.count)));
+    return next();
+  }
+
   const now = Date.now();
   const writing = req.method !== 'GET' && req.method !== 'HEAD';
   let entry = hits.get(key);

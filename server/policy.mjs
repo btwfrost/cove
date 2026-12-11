@@ -27,11 +27,23 @@ async function prune() {
     for (const guild of guilds) {
       const days = Number(guild.retention_days);
       if (!Number.isFinite(days) || days < 1) continue;
+      const cutoff = Date.now() - days * DAY_MS;
+      // A fresh reply under an old parent must survive: unhook it first, so the
+      // cascade does not take a young message with its old parent.
+      await run(
+        `UPDATE messages SET parent_id = NULL
+          WHERE parent_id IN (
+            SELECT id FROM messages
+             WHERE created_at < $1
+               AND channel_id IN (SELECT id FROM channels WHERE guild_id = $2)
+          )`,
+        [cutoff, guild.id],
+      );
       await run(
         `DELETE FROM messages
           WHERE created_at < $1
             AND channel_id IN (SELECT id FROM channels WHERE guild_id = $2)`,
-        [Date.now() - days * DAY_MS, guild.id],
+        [cutoff, guild.id],
       );
     }
   } catch {
@@ -80,10 +92,18 @@ export function createPolicy(express) {
   });
 
   router.get('/channels/:channelId/slowmode', async (req, res) => {
-    const row = await one('SELECT slowmode_seconds FROM channels WHERE id = $1', [
+    const user = await userByToken(readToken(req));
+    if (!user) return res.status(401).json({ error: 'Sign in first.' });
+    const row = await one('SELECT id, guild_id, slowmode_seconds FROM channels WHERE id = $1', [
       req.params.channelId,
     ]);
-    res.json({ slowmodeSeconds: Number(row?.slowmode_seconds ?? 0) });
+    if (!row) return res.status(404).json({ error: 'No such channel.' });
+    const member = await one('SELECT 1 FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
+      row.guild_id,
+      user.id,
+    ]);
+    if (!member) return res.status(403).json({ error: 'Not your server.' });
+    res.json({ slowmodeSeconds: Number(row.slowmode_seconds ?? 0) });
   });
 
   router.patch('/channels/:channelId/slowmode', async (req, res) => {
@@ -104,8 +124,16 @@ export function createPolicy(express) {
   });
 
   router.get('/guilds/:guildId/retention', async (req, res) => {
+    const user = await userByToken(readToken(req));
+    if (!user) return res.status(401).json({ error: 'Sign in first.' });
+    const member = await one('SELECT 1 FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
+      req.params.guildId,
+      user.id,
+    ]);
+    if (!member) return res.status(403).json({ error: 'Not your server.' });
     const row = await one('SELECT retention_days FROM guilds WHERE id = $1', [req.params.guildId]);
-    res.json({ retentionDays: row?.retention_days === null || row?.retention_days === undefined ? 0 : Number(row.retention_days) });
+    const days = row?.retention_days ?? 0;
+    res.json({ retentionDays: Number(days) || 0 });
   });
 
   router.patch('/guilds/:guildId/retention', async (req, res) => {

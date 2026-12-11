@@ -372,12 +372,16 @@ function ChannelSettings({ channelId }: { channelId: string }) {
         ),
       }));
       if (channel!.type === 'text') {
-        await fetch(`/api/channels/${channel!.id}/slowmode`, {
+        const res = await fetch(`/api/channels/${channel!.id}/slowmode`, {
           method: 'PATCH',
           credentials: 'same-origin',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ seconds: slow }),
         });
+        if (!res.ok) {
+          const data = (await res.json().catch(() => null)) as { error?: string } | null;
+          throw new Error(data?.error ?? 'Slow mode was not saved.');
+        }
       }
       toast('Channel updated.', 'success');
       closeModal();
