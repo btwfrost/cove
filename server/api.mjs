@@ -32,7 +32,7 @@ import {
   recentDmMessages,
   shapeDmMessage,
 } from './dm.mjs';
-import { publicUser } from './public.mjs';
+import { mediaUrl, publicUser } from './public.mjs';
 import {
   NAME_POLICY,
   cleanChannelName,
@@ -643,6 +643,14 @@ export function createApi(express) {
     const iconColor = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.iconColor))
       ? String(req.body.iconColor)
       : pickColor(name);
+    // Five servers per person is plenty for a small host and keeps one account
+    // from filling the database.
+    const owned = await one('SELECT count(*)::int AS n FROM guilds WHERE owner_id = $1', [
+      req.user.id,
+    ]);
+    if ((owned?.n ?? 0) >= 5) {
+      return fail(res, 400, 'You run five servers already. Delete one to make another.');
+    }
     const id = await createGuildFor(req.user.id, name, iconColor);
     const guild = await guildPayload(id, req.user.id);
     res.status(201).json({ guild });
@@ -1502,6 +1510,90 @@ export function createApi(express) {
       users.push({ ...publicUser(row), relation: await relationFor(req.user.id, row.id) });
     }
     res.json({ users });
+  });
+
+  // Message search across the channels this person can read and their own DMs.
+  router.get('/search/messages', requireAuth, async (req, res) => {
+    if (!rateLimit(`messagesearch:${req.user.id}`, 30, 60_000))
+      return fail(res, 429, 'Slow down a moment.');
+    const q = String(req.query.q ?? '').trim().slice(0, 80);
+    if (q.length < 2) return fail(res, 400, 'Type at least two letters.');
+
+    const pattern = `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+    const since = Date.now() - 365 * 24 * 60 * 60 * 1000;
+
+    const guildRows = await all(
+      `SELECT m.id, m.content, m.created_at, m.channel_id,
+              c.name AS channel_name, g.id AS guild_id, g.name AS guild_name,
+              u.id AS author_id, u.username, u.display_name, u.avatar_color, u.avatar_media_id
+         FROM messages m
+         JOIN channels c ON c.id = m.channel_id
+         JOIN guilds g ON g.id = c.guild_id
+         JOIN guild_members gm ON gm.guild_id = g.id AND gm.user_id = $1
+         JOIN users u ON u.id = m.author_id
+        WHERE m.content ILIKE $2 ESCAPE '\\'
+          AND m.created_at > $3
+        ORDER BY m.created_at DESC
+        LIMIT 30`,
+      [req.user.id, pattern, since],
+    );
+
+    const dmRows = await all(
+      `SELECT m.id, m.content, m.created_at, m.dm_id,
+              p.username AS peer_username, p.display_name AS peer_name,
+              u.id AS author_id, u.username, u.display_name, u.avatar_color, u.avatar_media_id
+         FROM dm_messages m
+         JOIN dms d ON d.id = m.dm_id
+         JOIN users p ON p.id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END
+         JOIN users u ON u.id = m.author_id
+        WHERE (d.user_a = $1 OR d.user_b = $1)
+          AND m.content ILIKE $2 ESCAPE '\\'
+          AND m.created_at > $3
+        ORDER BY m.created_at DESC
+        LIMIT 30`,
+      [req.user.id, pattern, since],
+    );
+
+    const results = [
+      ...guildRows.map((row) => ({
+        id: row.id,
+        channelId: row.channel_id,
+        channelName: row.channel_name,
+        guildId: row.guild_id,
+        guildName: row.guild_name,
+        dmId: null,
+        content: row.content,
+        createdAt: row.created_at,
+        author: {
+          id: row.author_id,
+          username: row.username,
+          displayName: row.display_name,
+          avatarColor: row.avatar_color,
+          avatarUrl: mediaUrl(row.avatar_media_id),
+        },
+      })),
+      ...dmRows.map((row) => ({
+        id: row.id,
+        channelId: null,
+        channelName: row.peer_name,
+        guildId: null,
+        guildName: null,
+        dmId: row.dm_id,
+        content: row.content,
+        createdAt: row.created_at,
+        author: {
+          id: row.author_id,
+          username: row.username,
+          displayName: row.display_name,
+          avatarColor: row.avatar_color,
+          avatarUrl: mediaUrl(row.avatar_media_id),
+        },
+      })),
+    ]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 30);
+
+    res.json({ results });
   });
 
   /* ------------------------------------------------------------- direct messages */

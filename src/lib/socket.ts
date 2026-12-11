@@ -1,10 +1,13 @@
 import { api } from './api';
 import { playSound } from './sounds';
+import { short, showNotice } from './notify';
 import {
   applyBootstrap,
   dismissDmCall,
   markDmLocal,
   refreshDms,
+  setActiveChannel,
+  setActiveDm,
   refreshFriends,
   store,
   toast,
@@ -236,6 +239,18 @@ function dispatch(payload: Record<string, unknown>) {
         const watching = !document.hidden && state.activeChannelId === message.channelId;
         if (mentioned) playSound('mention');
         else if (!watching) playSound('message');
+        if (mentioned && !watching) {
+          const place = state.guilds
+            .map((guild) => ({ guild, channel: guild.channels.find((one) => one.id === message.channelId) }))
+            .find((entry) => entry.channel);
+          if (place?.channel) {
+            showNotice(
+              `#${place.channel.name}`,
+              `${author.displayName}: ${short(message.content)}`,
+              () => setActiveChannel(place.guild.id, message.channelId),
+            );
+          }
+        }
       }
       if (author && state.activeChannelId === message.channelId) {
         const read = store.get().readState[message.channelId] ?? 0;
@@ -420,6 +435,7 @@ function dispatch(payload: Record<string, unknown>) {
       if (state.activeDmId !== dmId) {
         toast(`${from.displayName} is calling.`, 'info');
       }
+      showNotice('Incoming call', `${from.displayName} is calling you`, () => setActiveDm(dmId));
       playSound('mention');
       return;
     }
@@ -456,6 +472,9 @@ function dispatch(payload: Record<string, unknown>) {
         const state = store.get();
         if (author && author.id !== state.user?.id && (!document.hasFocus() || state.activeDmId !== dmId)) {
           playSound('message');
+        }
+        if (author && author.id !== state.user?.id && state.activeDmId !== dmId) {
+          showNotice(author.displayName, short(message.content), () => setActiveDm(dmId));
         }
         const loaded = Boolean(state.dmMessages[dmId]);
         if (loaded) replaceDmMessage(dmId, { ...message, dmId });

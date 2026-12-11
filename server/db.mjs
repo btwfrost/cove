@@ -230,6 +230,21 @@ CREATE INDEX IF NOT EXISTS idx_invite_uses_code ON invite_uses(code);
 CREATE INDEX IF NOT EXISTS idx_contact_created ON contact_messages(created_at);
 CREATE INDEX IF NOT EXISTS idx_guild_roles_guild ON guild_roles(guild_id, position);
 CREATE INDEX IF NOT EXISTS idx_member_roles_user ON guild_member_roles(guild_id, user_id);
+CREATE INDEX IF NOT EXISTS idx_messages_author ON messages(author_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_dm_messages_author ON dm_messages(author_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_media_created ON media(created_at);
+
+-- Message search asks for a part of a word, so it needs a trigram index. The
+-- extension is not on every host; if it is missing, search still works and
+-- only walks the recent rows.
+DO $$
+BEGIN
+  CREATE EXTENSION IF NOT EXISTS pg_trgm;
+  CREATE INDEX IF NOT EXISTS idx_messages_content_trgm ON messages USING gin (content gin_trgm_ops);
+  CREATE INDEX IF NOT EXISTS idx_dm_messages_content_trgm ON dm_messages USING gin (content gin_trgm_ops);
+EXCEPTION WHEN others THEN
+  RAISE NOTICE 'message search index skipped';
+END $$;
 `;
 
 /** Creates the tables. Safe to run on every boot. */

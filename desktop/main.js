@@ -149,7 +149,7 @@ function createMainWindow() {
   }, 20_000);
 }
 
-// Microphone for Cove, nothing else.
+// Microphone and notices for Cove, nothing else.
 function lockPermissions() {
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const origin = (() => {
@@ -160,12 +160,14 @@ function lockPermissions() {
       }
     })();
     const cove = origin === SITE_ORIGIN || origin === 'https://www.covevoice.com';
-    callback(permission === 'media' && cove);
+    // 'media' is the microphone; 'notifications' lets a call or a mention show
+    // a Windows notice while the window is behind another one.
+    callback(cove && (permission === 'media' || permission === 'notifications'));
   });
 
   session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
     const cove = requestingOrigin === SITE_ORIGIN || requestingOrigin === 'https://www.covevoice.com';
-    return permission === 'media' && cove;
+    return cove && (permission === 'media' || permission === 'notifications');
   });
 }
 

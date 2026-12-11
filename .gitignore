@@ -9,3 +9,6 @@ data
 
 # Local-only notes (install and deploy steps for the owner)
 private/
+
+# Local database copies made by scripts/backup.mjs
+backups/

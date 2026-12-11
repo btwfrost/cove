@@ -83,9 +83,47 @@ export async function statusHandler(_req, res) {
 
 let updatesCache = { at: 0, body: { version: null } };
 
+const BUILD_DIR = path.join(process.cwd(), 'desktop', 'builds');
+
+/** Installer files that are really in this checkout. */
+function builtVersions() {
+  try {
+    return fs
+      .readdirSync(BUILD_DIR)
+      .map((file) => /^Cove-(\d+(?:\.\d+)*)-setup\.exe$/.exec(file)?.[1])
+      .filter(Boolean)
+      .sort((a, b) => {
+        const left = a.split('.').map(Number);
+        const right = b.split('.').map(Number);
+        for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+          const diff = (left[i] ?? 0) - (right[i] ?? 0);
+          if (diff !== 0) return diff;
+        }
+        return 0;
+      });
+  } catch {
+    return [];
+  }
+}
+
+function newerThan(left, right) {
+  const a = String(left).split('.').map(Number);
+  const b = String(right).split('.').map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+    if (diff !== 0) return diff > 0;
+  }
+  return false;
+}
+
 function installerUrl(version) {
   if (!version) return 'https://github.com/btwfrost/cove/releases/latest';
-  return `https://github.com/btwfrost/cove/raw/main/desktop/builds/Cove-${version}-setup.exe`;
+  // A release can go out before its Windows build is uploaded. The link then
+  // points at the newest installer that exists, so nobody gets a 404.
+  const built = builtVersions();
+  const use = built.includes(version) ? version : built[built.length - 1];
+  if (!use) return 'https://github.com/btwfrost/cove/releases/latest';
+  return `https://github.com/btwfrost/cove/raw/main/desktop/builds/Cove-${use}-setup.exe`;
 }
 
 /** The newest GitHub release, trimmed to what the app shows. Cached 10 minutes. */
@@ -107,13 +145,19 @@ export async function updatesHandler(_req, res) {
       const release = await response.json();
       const tag = String(release?.tag_name ?? '').replace(/^v/, '');
       if (tag) {
+        // A release can lag the code. Never tell an app that it is newer than
+        // the version this server runs.
+        const newest = newerThan(tag, version) ? tag : version;
+        const fresh = newest === tag;
         body = {
-          version: tag,
-          name: String(release.name ?? `Cove ${tag}`).slice(0, 120),
-          url: String(release.html_url ?? 'https://github.com/btwfrost/cove/releases'),
+          version: newest,
+          name: (fresh ? String(release.name ?? `Cove ${newest}`) : `Cove ${newest}`).slice(0, 120),
+          url: fresh
+            ? String(release.html_url ?? 'https://github.com/btwfrost/cove/releases')
+            : 'https://github.com/btwfrost/cove/releases',
           publishedAt: String(release.published_at ?? ''),
           notes: String(release.body ?? '').slice(0, 4000),
-          installerUrl: installerUrl(tag),
+          installerUrl: installerUrl(newest),
         };
       }
     }

@@ -10,7 +10,7 @@
 | Rules · Terms · Privacy | [/rules](https://covevoice.com/rules) · [/terms](https://covevoice.com/terms) · [/privacy](https://covevoice.com/privacy) |
 | Private message to the operator | <https://covevoice.com/contact> or support@covevoice.com |
 | Status | <https://covevoice.com/status> |
-| Windows app | [Download the 1.0.1 installer](https://github.com/btwfrost/cove/raw/main/desktop/builds/Cove-1.0.1-setup.exe) (78 MB, x64) |
+| Windows app | [Download the Windows installer](https://github.com/btwfrost/cove/releases/latest) (x64). The newest build in `desktop/builds/` is the one to install. |
 
 The live app is run by the project owner. The source is public, and the same code runs what you see.
 
@@ -77,6 +77,10 @@ What is on by default:
 - CSRF: state-changing API calls must come from the site's own origin; anything else gets `403`.
 - WebSocket handshake checks `Origin`, so another site cannot open a socket with your cookie.
 - CSP, HSTS (behind TLS), `X-Frame-Options: DENY`, `nosniff`, restrictive `Permissions-Policy`, no `X-Powered-By`.
+- Message search in the quick palette (Ctrl K): words from the last year in the channels you can read and your own direct messages, 30 results, 30 searches a minute.
+- Desktop notices for an incoming call, a direct message and a mention while the window is hidden or unfocused, with a switch in User settings → Account.
+- One account can own five servers; delete one to make another.
+- Backups: `node --env-file=.env scripts/backup.mjs` writes one gzipped file per table into `backups/`.
 - Links carry the place: `/g/<server>/<channel>`, `/dm/<id>`, `/settings/account`, `/settings/server/roles`. A reload opens the same spot.
 - Usage gauges in User settings → Account show messages, reports, pictures and contact messages used against their limits (`GET /api/limits`).
 - Rate limits: 300 API requests per minute per visitor IP (60 of them writes). A forwarded address counts only when the proxy address is one of Cloudflare's own published ranges; a direct hit on the Fly address is counted from its socket, so a faked header buys no fresh bucket (`server/client-ip.mjs`, checked by `scripts/checks/ip-limit.mjs`), 25 logins per IP per 10 minutes, 10 sign-ups per IP per hour, 12 messages per 10 seconds, 30 friend requests per hour, 90 user searches per minute, 20 picture uploads per hour, 3 contact messages per day, plus typing and reaction limits.

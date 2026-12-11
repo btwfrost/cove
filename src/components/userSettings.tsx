@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, LogOut, ShieldCheck, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { setSoundsEnabled, soundsEnabled } from '../lib/sounds';
+import { askNotifyPermission, notifyEnabled, setNotifyEnabled } from '../lib/notify';
 import { ACCENTS, applyAccent, closeModal, store, toast, useApp } from '../lib/store';
 import type { PresenceStatus } from '../lib/types';
 import { Avatar, Banner, Button, Field, STATUS_LABEL, StatusDot, inputClass } from './ui';
@@ -18,7 +19,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'legal', label: 'Legal and about' },
 ];
 
-const LOCAL_VERSION = '1.0.1';
+const LOCAL_VERSION = '1.0.2';
 
 const TAB_SLUGS: Record<Tab, string> = {
   profile: '/settings',
@@ -284,6 +285,7 @@ function Account() {
   const user = useApp((state) => state.user)!;
   const [accent, setAccent] = useState(user.accent ?? ACCENTS[0]);
   const [soundOn, setSoundOn] = useState(soundsEnabled());
+  const [noticesOn, setNoticesOn] = useState(notifyEnabled());
   const [busy, setBusy] = useState(false);
 
   async function saveAccent(value: string) {
@@ -347,6 +349,37 @@ function Account() {
           <span
             className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-ink-900 transition-transform duration-200 ease-out ${
               soundOn ? 'translate-x-[16px]' : 'translate-x-0'
+            }`}
+          />
+        </span>
+      </button>
+
+      <button
+        type="button"
+        aria-pressed={noticesOn}
+        onClick={() => {
+          const next = !noticesOn;
+          setNotifyEnabled(next);
+          setNoticesOn(next);
+          if (next) askNotifyPermission();
+          toast(next ? 'Desktop notices on.' : 'Desktop notices off.', 'info');
+        }}
+        className="flex w-full items-center justify-between rounded-2xl border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-left transition hover:border-ink-500"
+      >
+        <span>
+          <span className="block text-sm font-medium text-slate-200">Desktop notices</span>
+          <span className="mt-0.5 block text-xs text-slate-500">
+            A popup for a call, a mention or a new direct message while Cove is behind another window.
+          </span>
+        </span>
+        <span
+          className={`relative h-6 w-10 shrink-0 rounded-full transition-colors duration-200 ${
+            noticesOn ? 'bg-tide-400' : 'bg-ink-600'
+          }`}
+        >
+          <span
+            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-ink-900 transition-transform duration-200 ease-out ${
+              noticesOn ? 'translate-x-[16px]' : 'translate-x-0'
             }`}
           />
         </span>

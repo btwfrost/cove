@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Hash, Search, Volume2 } from 'lucide-react';
-import { setActiveChannel, useApp } from '../lib/store';
+import { Hash, MessageSquare, Search, Volume2 } from 'lucide-react';
+import { setActiveChannel, setActiveDm, useApp } from '../lib/store';
 import { Avatar } from './ui';
 
 type Item = {
@@ -15,11 +15,37 @@ type Item = {
   avatarUrl?: string | null;
 };
 
+type Hit = {
+  id: string;
+  channelId: string | null;
+  channelName: string;
+  guildId: string | null;
+  guildName: string | null;
+  dmId: string | null;
+  content: string;
+  createdAt: number;
+  author: {
+    id: string;
+    username: string;
+    displayName: string;
+    avatarColor: string;
+    avatarUrl: string | null;
+  };
+};
+
+function cut(text: string, length: number) {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  return flat.length > length ? `${flat.slice(0, length - 1)}…` : flat;
+}
+
 export function Palette({ onClose }: { onClose: () => void }) {
   const guilds = useApp((state) => state.guilds);
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
+  const [hits, setHits] = useState<Hit[]>([]);
+  const [searching, setSearching] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const requestSeq = useRef(0);
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -73,6 +99,44 @@ export function Palette({ onClose }: { onClose: () => void }) {
     setIndex(0);
   }, [query]);
 
+  // Ask the server for messages 250 ms after the last letter, and only keep the
+  // newest answer so a slow reply cannot replace a newer one.
+  useEffect(() => {
+    const needle = query.trim();
+    if (needle.length < 2) {
+      requestSeq.current += 1;
+      setHits([]);
+      setSearching(false);
+      return;
+    }
+
+    const seq = requestSeq.current + 1;
+    requestSeq.current = seq;
+    setSearching(true);
+
+    const timer = window.setTimeout(() => {
+      fetch(`/api/search/messages?q=${encodeURIComponent(needle)}`, {
+        credentials: 'same-origin',
+      })
+        .then(async (response) => {
+          if (!response.ok) return { results: [] as Hit[] };
+          return (await response.json()) as { results?: Hit[] };
+        })
+        .then((data) => {
+          if (seq !== requestSeq.current) return;
+          setHits(data.results ?? []);
+          setSearching(false);
+        })
+        .catch(() => {
+          if (seq !== requestSeq.current) return;
+          setHits([]);
+          setSearching(false);
+        });
+    }, 250);
+
+    return () => window.clearTimeout(timer);
+  }, [query]);
+
   function choose(item: Item | undefined) {
     if (!item) return;
     if (item.kind === 'channel' && item.channelId) {
@@ -84,6 +148,14 @@ export function Palette({ onClose }: { onClose: () => void }) {
     }
     onClose();
   }
+
+  function openHit(hit: Hit) {
+    if (hit.guildId && hit.channelId) setActiveChannel(hit.guildId, hit.channelId);
+    else if (hit.dmId) setActiveDm(hit.dmId);
+    onClose();
+  }
+
+  const asked = query.trim().length >= 2;
 
   return (
     <div
@@ -114,7 +186,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
                 choose(filtered[index]);
               }
             }}
-            placeholder="Jump to a channel or person…"
+            placeholder="Jump to a channel or person, or find a message…"
             className="w-full bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
           />
           <kbd className="rounded border border-ink-600 px-1.5 py-0.5 text-[10px] text-slate-500">
@@ -124,7 +196,9 @@ export function Palette({ onClose }: { onClose: () => void }) {
 
         <div className="max-h-80 overflow-y-auto p-2">
           {filtered.length === 0 ? (
-            <p className="px-3 py-6 text-center text-sm text-slate-500">Nothing matched that.</p>
+            asked ? null : (
+              <p className="px-3 py-6 text-center text-sm text-slate-500">Nothing matched that.</p>
+            )
           ) : (
             filtered.map((item, itemIndex) => (
               <button
@@ -155,6 +229,46 @@ export function Palette({ onClose }: { onClose: () => void }) {
               </button>
             ))
           )}
+
+          {asked ? (
+            <div className="mt-1 border-t border-ink-700 pt-1">
+              <p className="flex items-center justify-between px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                Messages
+                <span className="normal-case tracking-normal text-slate-600">
+                  {searching ? 'Searching…' : `${hits.length} found`}
+                </span>
+              </p>
+              {hits.map((hit) => (
+                <button
+                  key={hit.id}
+                  type="button"
+                  onClick={() => openHit(hit)}
+                  className="flex w-full items-start gap-3 rounded-xl px-3 py-2 text-left transition hover:bg-ink-700/60"
+                >
+                  <MessageSquare size={15} className="mt-0.5 shrink-0 text-slate-500" />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-baseline gap-1.5 text-xs">
+                      <span className="truncate font-medium text-slate-200">
+                        {hit.author.displayName}
+                      </span>
+                      <span className="truncate text-slate-500">
+                        {hit.guildName ? `#${hit.channelName}` : hit.channelName}
+                      </span>
+                      <span className="ml-auto shrink-0 text-[10px] text-slate-600">
+                        {new Date(hit.createdAt).toLocaleDateString()}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 block truncate text-xs text-slate-400">
+                      {cut(hit.content, 90)}
+                    </span>
+                  </span>
+                </button>
+              ))}
+              {!searching && hits.length === 0 ? (
+                <p className="px-3 py-2 text-xs text-slate-500">No messages matched.</p>
+              ) : null}
+            </div>
+          ) : null}
         </div>
       </div>
     </div>
