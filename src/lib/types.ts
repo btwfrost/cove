@@ -7,6 +7,9 @@ export type User = {
   avatarColor: string;
   status: PresenceStatus;
   tag: string;
+  accent?: string;
+  bio?: string;
+  twoFactorEnabled?: boolean;
 };
 
 export type Role = 'owner' | 'admin' | 'member';
@@ -40,6 +43,8 @@ export type Message = {
   editedAt: number | null;
   reactions: Record<string, string[]>;
   pending?: boolean;
+  /** Set when the message belongs to a direct message thread. */
+  dmId?: string;
 };
 
 export type Bootstrap = {
@@ -62,6 +67,26 @@ export type Toast = {
   tone: 'info' | 'error' | 'success';
 };
 
+/* ------------------------------------------------------------------ friends */
+
+export type FriendLink = { user: User; at: number };
+
+export type Friends = {
+  friends: User[];
+  incoming: FriendLink[];
+  outgoing: FriendLink[];
+};
+
+export type Relation = 'self' | 'friend' | 'incoming' | 'outgoing' | 'none';
+
+export type SearchUser = User & { relation: Relation };
+
+/* ---------------------------------------------------------------------- dms */
+
+export type DirectMessage = { id: string; peer: User };
+
+export type DmSummary = { dm: DirectMessage; unread: number };
+
 export type ModalState =
   | { kind: 'none' }
   | { kind: 'create-guild' }
@@ -70,4 +95,5 @@ export type ModalState =
   | { kind: 'create-channel'; type: 'text' | 'voice' }
   | { kind: 'channel-settings'; channelId: string }
   | { kind: 'user-settings' }
-  | { kind: 'join-invite'; code?: string };
+  | { kind: 'join-invite'; code?: string }
+  | { kind: 'new-dm' };

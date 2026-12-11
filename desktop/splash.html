@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cove</title>
+    <style>
+      :root {
+        --tide-a: #3ee0bb;
+        --tide-b: #7c9cff;
+        --tide-c: #8cd9ff;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: transparent;
+        overflow: hidden;
+        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-app-region: drag;
+      }
+
+      .card {
+        position: relative;
+        height: 100%;
+        border-radius: 18px;
+        background:
+          radial-gradient(120% 140% at 20% 0%, rgba(62, 224, 187, 0.22), transparent 55%),
+          radial-gradient(120% 140% at 90% 100%, rgba(124, 156, 255, 0.26), transparent 60%),
+          linear-gradient(160deg, #0b1220 0%, #0d1628 55%, #0a101c 100%);
+        border: 1px solid rgba(255, 255, 255, 0.08);
+        box-shadow:
+          0 26px 70px rgba(0, 0, 0, 0.55),
+          inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 22px;
+        overflow: hidden;
+      }
+
+      .card::after {
+        content: '';
+        position: absolute;
+        inset: -40% -10% auto -10%;
+        height: 60%;
+        background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+        transform: translateY(-60%);
+        animation: sheen 2.8s ease-in-out infinite;
+      }
+
+      @keyframes sheen {
+        0% {
+          transform: translateY(-70%);
+        }
+        60%,
+        100% {
+          transform: translateY(320%);
+        }
+      }
+
+      .mark {
+        display: flex;
+        align-items: flex-end;
+        gap: 7px;
+        height: 62px;
+      }
+
+      .bar {
+        width: 11px;
+        border-radius: 6px;
+        background: linear-gradient(180deg, var(--tide-c), var(--tide-a) 55%, var(--tide-b));
+        box-shadow: 0 0 18px rgba(62, 224, 187, 0.35);
+        transform-origin: bottom center;
+        animation: tide 1.15s ease-in-out infinite;
+      }
+
+      .bar:nth-child(1) {
+        height: 26px;
+        animation-delay: 0s;
+      }
+      .bar:nth-child(2) {
+        height: 44px;
+        animation-delay: 0.12s;
+      }
+      .bar:nth-child(3) {
+        height: 62px;
+        animation-delay: 0.24s;
+      }
+      .bar:nth-child(4) {
+        height: 34px;
+        animation-delay: 0.36s;
+      }
+
+      @keyframes tide {
+        0%,
+        100% {
+          transform: scaleY(0.55);
+          opacity: 0.75;
+        }
+        45% {
+          transform: scaleY(1);
+          opacity: 1;
+        }
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 30px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        font-weight: 600;
+        color: #eaf2ff;
+        text-shadow: 0 2px 18px rgba(120, 200, 255, 0.25);
+      }
+
+      p {
+        margin: 0;
+        font-size: 12.5px;
+        letter-spacing: 0.06em;
+        color: rgba(214, 228, 248, 0.6);
+        animation: breathe 2s ease-in-out infinite;
+      }
+
+      @keyframes breathe {
+        0%,
+        100% {
+          opacity: 0.5;
+        }
+        50% {
+          opacity: 1;
+        }
+      }
+
+      .track {
+        width: 132px;
+        height: 3px;
+        border-radius: 3px;
+        background: rgba(255, 255, 255, 0.1);
+        overflow: hidden;
+      }
+
+      .track span {
+        display: block;
+        width: 40%;
+        height: 100%;
+        border-radius: 3px;
+        background: linear-gradient(90deg, var(--tide-a), var(--tide-b));
+        animation: slide 1.5s ease-in-out infinite;
+      }
+
+      @keyframes slide {
+        0% {
+          transform: translateX(-110%);
+        }
+        100% {
+          transform: translateX(360%);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .bar,
+        .track span,
+        p,
+        .card::after {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="mark" aria-hidden="true">
+        <span class="bar"></span>
+        <span class="bar"></span>
+        <span class="bar"></span>
+        <span class="bar"></span>
+      </div>
+      <h1>Cove</h1>
+      <div class="track" aria-hidden="true"><span></span></div>
+      <p>Connecting…</p>
+    </div>
+  </body>
+</html>

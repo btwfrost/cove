@@ -1,5 +1,5 @@
 import { api } from './api';
-import { store, toast } from './store';
+import { refreshDms, store, toast } from './store';
 import type { Guild, Message, User } from './types';
 
 export async function loadMessages(channelId: string) {
@@ -187,6 +187,120 @@ export function addMemberToGuild(guildId: string, user: User & { role: Guild['ro
         : guild,
     ),
   }));
+}
+
+/* --------------------------------------------------------------------- dms */
+
+export async function loadDmMessages(dmId: string) {
+  if (store.get().dmMessages[dmId]) {
+    markDmRead(dmId);
+    return;
+  }
+  try {
+    const { messages } = await api.dmMessages(dmId);
+    store.set((state) => ({
+      dmMessages: { ...state.dmMessages, [dmId]: messages.map((m) => ({ ...m, dmId })) },
+    }));
+    markDmRead(dmId);
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not load this conversation.', 'error');
+  }
+}
+
+const dmReadTimers = new Map<string, number>();
+
+export function markDmRead(dmId: string) {
+  const state = store.get();
+  const list = state.dmMessages[dmId] ?? [];
+  const newest = list.length ? list[list.length - 1].createdAt : Date.now();
+  if ((state.dmRead[dmId] ?? 0) >= newest && state.dmRead[dmId]) return;
+  store.set((snapshot) => ({
+    dmRead: { ...snapshot.dmRead, [dmId]: Math.max(snapshot.dmRead[dmId] ?? 0, newest) },
+    dms: snapshot.dms.map((entry) =>
+      entry.dm.id === dmId ? { ...entry, unread: 0 } : entry,
+    ),
+  }));
+  const existing = dmReadTimers.get(dmId);
+  if (existing) window.clearTimeout(existing);
+  const timer = window.setTimeout(() => {
+    dmReadTimers.delete(dmId);
+    void api.markDmRead(dmId, newest).catch(() => undefined);
+  }, 700);
+  dmReadTimers.set(dmId, timer);
+}
+
+export async function sendDmMessage(dmId: string, content: string) {
+  const user = store.get().user;
+  if (!user || !content.trim()) return;
+  const id = crypto.randomUUID();
+  const optimistic: Message = {
+    id,
+    channelId: dmId,
+    dmId,
+    authorId: user.id,
+    content: content.trim(),
+    createdAt: Date.now(),
+    editedAt: null,
+    reactions: {},
+    pending: true,
+  };
+  store.set((snapshot) => ({
+    dmMessages: { ...snapshot.dmMessages, [dmId]: [...(snapshot.dmMessages[dmId] ?? []), optimistic] },
+  }));
+  try {
+    const { message } = await api.sendDm(dmId, { content: content.trim(), id });
+    replaceDmMessage(dmId, { ...message, dmId });
+    void refreshDms();
+  } catch (error) {
+    store.set((snapshot) => ({
+      dmMessages: {
+        ...snapshot.dmMessages,
+        [dmId]: (snapshot.dmMessages[dmId] ?? []).filter((m) => m.id !== id),
+      },
+    }));
+    toast(error instanceof Error ? error.message : 'Message failed to send.', 'error');
+  }
+}
+
+export function replaceDmMessage(dmId: string, message: Message) {
+  store.set((snapshot) => {
+    const list = snapshot.dmMessages[dmId];
+    if (!list) return {};
+    const exists = list.some((m) => m.id === message.id);
+    return {
+      dmMessages: {
+        ...snapshot.dmMessages,
+        [dmId]: exists
+          ? list.map((m) => (m.id === message.id ? { ...message, dmId, pending: false } : m))
+          : [...list, { ...message, dmId }],
+      },
+    };
+  });
+}
+
+export async function editDmMessage(dmId: string, messageId: string, content: string) {
+  try {
+    const { message } = await api.editDm(dmId, messageId, content);
+    replaceDmMessage(dmId, message);
+    return message;
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not edit the message.', 'error');
+    return null;
+  }
+}
+
+export async function deleteDmMessage(dmId: string, messageId: string) {
+  store.set((snapshot) => ({
+    dmMessages: {
+      ...snapshot.dmMessages,
+      [dmId]: (snapshot.dmMessages[dmId] ?? []).filter((m) => m.id !== messageId),
+    },
+  }));
+  try {
+    await api.deleteDm(dmId, messageId);
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not delete the message.', 'error');
+  }
 }
 
 export function setPresence(userId: string, status: string) {

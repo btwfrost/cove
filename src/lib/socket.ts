@@ -1,6 +1,21 @@
 import { api } from './api';
-import { applyBootstrap, store, toast } from './store';
-import { replaceMessage, removeGuild, removeMessage, setPresence, upsertGuild } from './chat';
+import {
+  applyBootstrap,
+  markDmLocal,
+  refreshDms,
+  refreshFriends,
+  store,
+  toast,
+} from './store';
+import {
+  markDmRead,
+  replaceDmMessage,
+  replaceMessage,
+  removeGuild,
+  removeMessage,
+  setPresence,
+  upsertGuild,
+} from './chat';
 import {
   handleSignal,
   initVoice,
@@ -354,6 +369,95 @@ function dispatch(payload: Record<string, unknown>) {
     case 'voice:error': {
       leaveVoice(false);
       toast(String(payload.message ?? 'Voice failed.'), 'error');
+      return;
+    }
+
+    case 'friend:request':
+    case 'friend:accept':
+    case 'friend:remove': {
+      void refreshFriends();
+      const peer = payload.peer as User | undefined;
+      if (peer) {
+        if (type === 'friend:request') toast(`${peer.displayName} sent a friend request.`, 'info');
+        if (type === 'friend:accept') toast(`${peer.displayName} is now on your list.`, 'success');
+      }
+      return;
+    }
+
+    case 'dm:create': {
+      const dmId = String(payload.dmId);
+      const message = payload.message as Message | undefined;
+      const author = payload.author as User | undefined;
+      if (dmId && message) {
+        const state = store.get();
+        const loaded = Boolean(state.dmMessages[dmId]);
+        if (loaded) replaceDmMessage(dmId, { ...message, dmId });
+        if (state.activeDmId === dmId && (author?.id !== state.user?.id)) {
+          markDmRead(dmId);
+        }
+        if (!state.dms.some((entry) => entry.dm.id === dmId) && author) {
+          store.set((snapshot) => ({
+            dms: [
+              {
+                dm: { id: dmId, peer: author },
+                unread: snapshot.activeDmId === dmId ? 0 : 1,
+              },
+              ...snapshot.dms,
+            ],
+          }));
+        } else if (!author) {
+          void refreshDms();
+        } else {
+          store.set((snapshot) => ({
+            dms: snapshot.dms.map((entry) =>
+              entry.dm.id === dmId && snapshot.activeDmId !== dmId
+                ? { ...entry, unread: entry.unread + 1 }
+                : entry,
+            ),
+          }));
+          void refreshDms();
+        }
+      }
+      return;
+    }
+
+    case 'dm:update': {
+      const dmId = String(payload.dmId);
+      const message = payload.message as Message | undefined;
+      if (dmId && message) replaceDmMessage(dmId, { ...message, dmId });
+      return;
+    }
+
+    case 'dm:delete': {
+      const dmId = String(payload.dmId);
+      const messageId = String(payload.messageId ?? payload.id ?? '');
+      store.set((snapshot) => ({
+        dmMessages: {
+          ...snapshot.dmMessages,
+          [dmId]: (snapshot.dmMessages[dmId] ?? []).filter((m) => m.id !== messageId),
+        },
+      }));
+      return;
+    }
+
+    case 'dm:read': {
+      markDmLocal(String(payload.dmId));
+      return;
+    }
+
+    case 'dm:typing': {
+      const dmId = String(payload.dmId);
+      const userId = String(payload.userId ?? '');
+      const displayName = String(payload.displayName ?? 'Someone');
+      const state = store.get();
+      if (state.activeDmId !== dmId || !userId) return;
+      const existing = (state.typing[dmId] ?? []).filter((entry) => entry.userId !== userId);
+      store.set({
+        typing: {
+          ...state.typing,
+          [dmId]: [...existing, { userId, displayName, until: Date.now() + 6000 }],
+        },
+      });
       return;
     }
 

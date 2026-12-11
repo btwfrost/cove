@@ -1,13 +1,24 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { api } from './lib/api';
-import { applyBootstrap, closeModal, store, unreadCount, useApp } from './lib/store';
+import {
+  applyBootstrap,
+  closeModal,
+  dmUnread,
+  incomingRequests,
+  refreshDms,
+  refreshFriends,
+  store,
+  unreadCount,
+  useApp,
+} from './lib/store';
 import { startSocket, stopSocket } from './lib/socket';
 import { loadMessages } from './lib/chat';
 import { AuthScreen } from './components/AuthScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ChannelSidebar, GuildRail, MemberSidebar, VoiceDock } from './components/panels';
 import { ChatView } from './components/chat';
+import { DmSidebar, DmView } from './components/direct';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
 import { Toasts } from './components/Toasts';
@@ -39,6 +50,8 @@ async function boot() {
     if (firstText) void loadMessages(firstText.id);
 
     startSocket();
+    void refreshDms();
+    void refreshFriends();
 
     const invite = INVITE_PATH.exec(window.location.pathname);
     if (invite) store.set({ modal: { kind: 'join-invite', code: invite[1] } });
@@ -60,10 +73,12 @@ export default function App() {
       0,
     ),
   );
+  const unreadDirect = useApp((state) => dmUnread(state) + incomingRequests(state));
+  const unread = unreadChannels + unreadDirect;
 
   useEffect(() => {
-    document.title = unreadChannels > 0 ? `(${unreadChannels}) Cove` : 'Cove — voice that keeps up';
-  }, [unreadChannels]);
+    document.title = unread > 0 ? `(${unread}) Cove` : 'Cove — voice that keeps up';
+  }, [unread]);
 
   useEffect(() => {
     if (phase === 'loading') void boot();
@@ -119,6 +134,7 @@ function Workspace() {
   const mobile = useApp((state) => state.mobile);
   const voiceChannel = useApp((state) => state.voice.channelId);
   const socketState = useApp((state) => state.socketState);
+  const view = useApp((state) => state.view);
 
   return (
     <div className="flex h-[100dvh] w-full overflow-hidden bg-ink-900 text-slate-200">
@@ -126,18 +142,16 @@ function Workspace() {
         className={`${mobile === 'chat' ? 'hidden md:flex' : 'flex'} h-full w-full shrink-0 md:w-auto`}
       >
         <GuildRail />
-        <ChannelSidebar />
+        {view === 'guild' ? <ChannelSidebar /> : <DmSidebar />}
       </div>
 
       <div
         className={`${mobile === 'chat' ? 'flex' : 'hidden md:flex'} min-w-0 flex-1 flex-col`}
       >
-        <ErrorBoundary compact>
-          <ChatView />
-        </ErrorBoundary>
+        <ErrorBoundary compact>{view === 'guild' ? <ChatView /> : <DmView />}</ErrorBoundary>
       </div>
 
-      <MemberSidebar />
+      {view === 'guild' ? <MemberSidebar /> : null}
 
       {mobile === 'members' ? (
         <div className="fixed inset-0 z-40 flex flex-col bg-ink-850 md:hidden">

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { all, one, pickColor, run, tx } from './db.mjs';
+import { AVATAR_COLORS, all, one, pickColor, run, tx } from './db.mjs';
 import {
   DUMMY_HASH,
   createSession,
@@ -16,6 +16,31 @@ import { broadcastGuild, sendToPeers, sendToUser } from './hub.mjs';
 import { invalidateGuildCache } from './rooms.mjs';
 import { cachedIceServers } from './rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from './turnstile.mjs';
+import {
+  areFriends,
+  friendList,
+  friendshipBetween,
+  relationFor,
+  requestsFor,
+} from './friends.mjs';
+import {
+  dmForUser,
+  dmList,
+  dmPayload,
+  openDm,
+  otherMember,
+  recentDmMessages,
+  shapeDmMessage,
+} from './dm.mjs';
+import { publicUser } from './public.mjs';
+import {
+  generateSecret,
+  hashRecovery,
+  otpauthUrl,
+  recoveryCodes,
+  takeRecovery,
+  verifyTotp,
+} from './totp.mjs';
 
 const now = () => Date.now();
 const MAX_MESSAGE = 4000;
@@ -59,15 +84,13 @@ function channelFor(channelId, userId) {
   );
 }
 
-function publicUser(row) {
-  return {
-    id: row.id,
-    username: row.username,
-    displayName: row.display_name,
-    avatarColor: row.avatar_color,
-    status: row.status,
-    tag: row.tag,
-  };
+/** A TOTP code, or a single-use recovery code (which is then removed). */
+async function acceptSecondFactor(row, code) {
+  if (verifyTotp(row.totp_secret, code)) return true;
+  const used = takeRecovery(row.recovery_codes, code);
+  if (!used.ok) return false;
+  await run('UPDATE users SET recovery_codes = $1 WHERE id = $2', [used.rest, row.id]);
+  return true;
 }
 
 async function reactionsFor(messageIds) {
@@ -248,6 +271,46 @@ export function createApi(express) {
       return fail(res, 401, 'Wrong username or password.');
     }
 
+    // A second factor means no cookie yet: the browser gets a short challenge
+    // and has to send a code to /auth/2fa before the session is created.
+    if (row.totp_enabled) {
+      await run('DELETE FROM login_challenges WHERE expires_at < $1', [now()]);
+      const challenge = crypto.randomBytes(32).toString('base64url');
+      await run('INSERT INTO login_challenges (token, user_id, expires_at) VALUES ($1, $2, $3)', [
+        challenge,
+        row.id,
+        now() + 5 * 60_000,
+      ]);
+      res.json({ twoFactor: true, challenge });
+      return;
+    }
+
+    const token = await createSession(row.id);
+    setSessionCookie(req, res, token);
+    res.json({ user: publicUser(row) });
+  });
+
+  router.post('/auth/2fa', async (req, res) => {
+    const ip = req.ip ?? 'unknown';
+    if (!rateLimit(`twofa:${ip}`, 15, 10 * 60_000))
+      return fail(res, 429, 'Too many attempts. Wait a few minutes.');
+
+    const challenge = String(req.body?.challenge ?? '');
+    const code = String(req.body?.code ?? '');
+    const pending = challenge
+      ? await one('SELECT * FROM login_challenges WHERE token = $1 AND expires_at > $2', [
+          challenge,
+          now(),
+        ])
+      : null;
+    if (!pending) return fail(res, 401, 'That sign-in expired. Try again.');
+
+    const row = await one('SELECT * FROM users WHERE id = $1', [pending.user_id]);
+    if (!row || !(await acceptSecondFactor(row, code))) {
+      return fail(res, 401, 'Wrong code.');
+    }
+
+    await run('DELETE FROM login_challenges WHERE token = $1', [challenge]);
     const token = await createSession(row.id);
     setSessionCookie(req, res, token);
     res.json({ user: publicUser(row) });
@@ -331,6 +394,13 @@ export function createApi(express) {
     }
     if (['online', 'idle', 'dnd', 'invisible'].includes(status)) {
       await run('UPDATE users SET status = $1 WHERE id = $2', [status, req.user.id]);
+    }
+    const accent = String(req.body?.accent ?? '');
+    if (AVATAR_COLORS.includes(accent)) {
+      await run('UPDATE users SET accent = $1 WHERE id = $2', [accent, req.user.id]);
+    }
+    if (typeof req.body?.bio === 'string') {
+      await run('UPDATE users SET bio = $1 WHERE id = $2', [clean(req.body.bio, 190) || null, req.user.id]);
     }
     const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
     const user = publicUser(row);
@@ -713,6 +783,298 @@ export function createApi(express) {
       req.user.id,
     );
     res.json({ ok: true });
+  });
+
+  /* ----------------------------------------------------------------- friends */
+
+  router.get('/friends', requireAuth, async (req, res) => {
+    const { incoming, outgoing } = await requestsFor(req.user.id);
+    res.json({ friends: await friendList(req.user.id), incoming, outgoing });
+  });
+
+  router.post('/friends/request', requireAuth, async (req, res) => {
+    if (!rateLimit(`friend:${req.user.id}`, 30, 60 * 60_000))
+      return fail(res, 429, 'Too many requests. Try again later.');
+    const username = String(req.body?.username ?? '').trim().toLowerCase();
+    if (!username) return fail(res, 400, 'Type a username.');
+    const target = await one('SELECT * FROM users WHERE username = $1', [username]);
+    if (!target) return fail(res, 404, 'No one has that username.');
+    if (target.id === req.user.id) return fail(res, 400, 'That is you.');
+
+    const existing = await friendshipBetween(req.user.id, target.id);
+    if (existing) {
+      if (existing.status === 'accepted') return fail(res, 409, 'You are already friends.');
+      if (existing.requester_id === req.user.id) return fail(res, 409, 'You already asked.');
+      return fail(res, 409, 'They asked you first. Accept it in your friend list.');
+    }
+
+    await run(
+      "INSERT INTO friendships (id, requester_id, addressee_id, status, created_at) VALUES ($1, $2, $3, 'pending', $4)",
+      [crypto.randomUUID(), req.user.id, target.id, now()],
+    );
+    sendToUser(target.id, { type: 'friend:request', user: req.user, peer: req.user });
+    res.status(201).json({ user: publicUser(target), request: { user: publicUser(target) } });
+  });
+
+  router.post('/friends/accept', requireAuth, async (req, res) => {
+    const userId = String(req.body?.userId ?? '');
+    const row = await one(
+      "SELECT * FROM friendships WHERE requester_id = $1 AND addressee_id = $2 AND status = 'pending'",
+      [userId, req.user.id],
+    );
+    if (!row) return fail(res, 404, 'That request is gone.');
+    await run("UPDATE friendships SET status = 'accepted' WHERE id = $1", [row.id]);
+    const other = await one('SELECT * FROM users WHERE id = $1', [userId]);
+    const friend = other ? publicUser(other) : null;
+    if (friend) sendToUser(userId, { type: 'friend:accept', user: friend, peer: req.user });
+    res.json({ ok: true, friend });
+  });
+
+  router.post('/friends/decline', requireAuth, async (req, res) => {
+    const userId = String(req.body?.userId ?? '');
+    const removed = await run(
+      "DELETE FROM friendships WHERE requester_id = $1 AND addressee_id = $2 AND status = 'pending'",
+      [userId, req.user.id],
+    );
+    if (!removed) return fail(res, 404, 'That request is gone.');
+    res.json({ ok: true });
+  });
+
+  router.delete('/friends/:userId', requireAuth, async (req, res) => {
+    const userId = String(req.params.userId ?? '');
+    const removed = await run(
+      'DELETE FROM friendships WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)',
+      [req.user.id, userId],
+    );
+    if (!removed) return fail(res, 404, 'You are not friends.');
+    sendToUser(userId, { type: 'friend:remove', user: req.user, peer: req.user });
+    res.json({ ok: true });
+  });
+
+  router.get('/users/search', requireAuth, async (req, res) => {
+    if (!rateLimit(`search:${req.user.id}`, 90, 60_000))
+      return fail(res, 429, 'Slow down a moment.');
+    const q = String(req.query.q ?? '').trim().slice(0, 40);
+    if (q.length < 2) return res.json({ users: [] });
+    const pattern = `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+    const rows = await all(
+      `SELECT * FROM users
+        WHERE username ILIKE $1 ESCAPE '\\' OR display_name ILIKE $1 ESCAPE '\\'
+        ORDER BY username
+        LIMIT 10`,
+      [pattern],
+    );
+    const users = [];
+    for (const row of rows) {
+      users.push({ ...publicUser(row), relation: await relationFor(req.user.id, row.id) });
+    }
+    res.json({ users });
+  });
+
+  /* ------------------------------------------------------------- direct messages */
+
+  router.post('/dms', requireAuth, async (req, res) => {
+    const peerId = String(req.body?.userId ?? '');
+    if (!peerId) return fail(res, 400, 'Pick someone.');
+    if (peerId === req.user.id) return fail(res, 400, 'You cannot message yourself.');
+    const peer = await one('SELECT * FROM users WHERE id = $1', [peerId]);
+    if (!peer) return fail(res, 404, 'No such person.');
+    if (!(await areFriends(req.user.id, peerId)))
+      return fail(res, 403, 'You can only message friends.');
+
+    const dm = await openDm(req.user.id, peerId);
+    const mine = await dmPayload(dm, req.user.id);
+    const theirs = await dmPayload(dm, peerId);
+    sendToUser(peerId, {
+      type: 'dm:create',
+      dmId: dm.id,
+      dm: theirs.dm,
+      unread: theirs.unread,
+      peer: req.user,
+    });
+    res.status(201).json(mine);
+  });
+
+  router.get('/dms', requireAuth, async (req, res) => {
+    res.json({ dms: await dmList(req.user.id) });
+  });
+
+  router.get('/dms/:dmId/messages', requireAuth, async (req, res) => {
+    const dm = await dmForUser(req.params.dmId, req.user.id);
+    if (!dm) return fail(res, 404, 'Conversation not found.');
+    const before = Number(req.query.before);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+    const messages = await recentDmMessages(dm.id, before, limit);
+    res.json({ messages, hasMore: messages.length === limit });
+  });
+
+  router.post('/dms/:dmId/messages', requireAuth, async (req, res) => {
+    const dm = await dmForUser(req.params.dmId, req.user.id);
+    if (!dm) return fail(res, 404, 'Conversation not found.');
+    if (!rateLimit(`dm:${req.user.id}`, 12, 10_000)) return fail(res, 429, 'Slow down a moment.');
+
+    const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
+    if (!content) return fail(res, 400, 'Message is empty.');
+    if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
+
+    // The browser makes the id up before it sends, so an optimistic bubble and
+    // the pushed copy are the same message.
+    const requested = String(req.body?.id ?? '');
+    const id = /^[a-zA-Z0-9-]{8,64}$/.test(requested) ? requested : crypto.randomUUID();
+    if (await one('SELECT 1 AS sent FROM dm_messages WHERE id = $1', [id])) {
+      return fail(res, 409, 'Message already sent.');
+    }
+
+    const row = {
+      id,
+      dm_id: dm.id,
+      author_id: req.user.id,
+      content,
+      created_at: now(),
+      edited_at: null,
+    };
+    await run(
+      'INSERT INTO dm_messages (id, dm_id, author_id, content, created_at) VALUES ($1, $2, $3, $4, $5)',
+      [row.id, dm.id, req.user.id, content, row.created_at],
+    );
+
+    const message = shapeDmMessage(row);
+    const payload = { type: 'dm:create', dmId: dm.id, message, author: req.user };
+    sendToUser(req.user.id, payload);
+    sendToUser(otherMember(dm, req.user.id), payload);
+    res.status(201).json({ message });
+  });
+
+  router.patch('/dms/:dmId/messages/:messageId', requireAuth, async (req, res) => {
+    const dm = await dmForUser(req.params.dmId, req.user.id);
+    if (!dm) return fail(res, 404, 'Conversation not found.');
+    const existing = await one('SELECT * FROM dm_messages WHERE id = $1 AND dm_id = $2', [
+      req.params.messageId,
+      dm.id,
+    ]);
+    if (!existing) return fail(res, 404, 'Message not found.');
+    if (existing.author_id !== req.user.id)
+      return fail(res, 403, 'You can only edit your own messages.');
+
+    const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
+    if (!content) return fail(res, 400, 'Message is empty.');
+    if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
+
+    const edited = now();
+    await run('UPDATE dm_messages SET content = $1, edited_at = $2 WHERE id = $3', [
+      content,
+      edited,
+      existing.id,
+    ]);
+    const message = shapeDmMessage({ ...existing, content, edited_at: edited });
+    const payload = { type: 'dm:update', dmId: dm.id, message };
+    sendToUser(req.user.id, payload);
+    sendToUser(otherMember(dm, req.user.id), payload);
+    res.json({ message });
+  });
+
+  router.delete('/dms/:dmId/messages/:messageId', requireAuth, async (req, res) => {
+    const dm = await dmForUser(req.params.dmId, req.user.id);
+    if (!dm) return fail(res, 404, 'Conversation not found.');
+    const existing = await one('SELECT * FROM dm_messages WHERE id = $1 AND dm_id = $2', [
+      req.params.messageId,
+      dm.id,
+    ]);
+    if (!existing) return fail(res, 404, 'Message not found.');
+    if (existing.author_id !== req.user.id)
+      return fail(res, 403, 'You can only delete your own messages.');
+
+    await run('DELETE FROM dm_messages WHERE id = $1', [existing.id]);
+    const payload = { type: 'dm:delete', dmId: dm.id, messageId: existing.id };
+    sendToUser(req.user.id, payload);
+    sendToUser(otherMember(dm, req.user.id), payload);
+    res.json({ ok: true });
+  });
+
+  router.post('/dms/:dmId/read', requireAuth, async (req, res) => {
+    const dm = await dmForUser(req.params.dmId, req.user.id);
+    if (!dm) return fail(res, 404, 'Conversation not found.');
+    const at = Number(req.body?.at) || now();
+    await run(
+      `INSERT INTO dm_reads (dm_id, user_id, last_read_at) VALUES ($1, $2, $3)
+       ON CONFLICT (dm_id, user_id) DO UPDATE SET last_read_at = excluded.last_read_at`,
+      [dm.id, req.user.id, at],
+    );
+    sendToUser(otherMember(dm, req.user.id), {
+      type: 'dm:read',
+      dmId: dm.id,
+      userId: req.user.id,
+      at,
+    });
+    res.json({ ok: true });
+  });
+
+  router.post('/dms/:dmId/typing', requireAuth, async (req, res) => {
+    if (!rateLimit(`dm-typing:${req.user.id}`, 90, 60_000))
+      return fail(res, 429, 'Slow down a moment.');
+    const dm = await dmForUser(req.params.dmId, req.user.id);
+    if (!dm) return fail(res, 404, 'Conversation not found.');
+    sendToUser(otherMember(dm, req.user.id), {
+      type: 'dm:typing',
+      dmId: dm.id,
+      userId: req.user.id,
+      displayName: req.user.displayName,
+    });
+    res.json({ ok: true });
+  });
+
+  /* ------------------------------------------------------------ two factor auth */
+
+  router.post('/2fa/setup', requireAuth, async (req, res) => {
+    if (!rateLimit(`2fa-setup:${req.user.id}`, 10, 15 * 60_000))
+      return fail(res, 429, 'Too many attempts. Wait a while.');
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    const password = String(req.body?.password ?? '');
+    if (!row || !verifyPassword(password.slice(0, 200), row.password_hash)) {
+      return fail(res, 401, 'Wrong password.');
+    }
+    if (row.totp_enabled) return fail(res, 409, 'Two-factor is already on.');
+
+    const secret = generateSecret();
+    const codes = recoveryCodes();
+    await run('UPDATE users SET totp_secret = $1, totp_enabled = false, recovery_codes = $2 WHERE id = $3', [
+      secret,
+      JSON.stringify(codes.map(hashRecovery)),
+      row.id,
+    ]);
+    res.json({
+      secret,
+      otpauthUrl: otpauthUrl({ secret, account: row.username }),
+      recoveryCodes: codes,
+    });
+  });
+
+  router.post('/2fa/enable', requireAuth, async (req, res) => {
+    if (!rateLimit(`2fa-enable:${req.user.id}`, 15, 15 * 60_000))
+      return fail(res, 429, 'Too many attempts. Wait a while.');
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    if (!row?.totp_secret) return fail(res, 400, 'Start the setup again.');
+    if (!verifyTotp(row.totp_secret, String(req.body?.code ?? '')))
+      return fail(res, 400, 'That code is wrong.');
+    await run('UPDATE users SET totp_enabled = true WHERE id = $1', [row.id]);
+    res.json({ ok: true, twoFactorEnabled: true });
+  });
+
+  router.post('/2fa/disable', requireAuth, async (req, res) => {
+    if (!rateLimit(`2fa-disable:${req.user.id}`, 15, 15 * 60_000))
+      return fail(res, 429, 'Too many attempts. Wait a while.');
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    if (!row) return fail(res, 401, 'You are signed out.');
+    const password = String(req.body?.password ?? '');
+    if (!verifyPassword(password.slice(0, 200), row.password_hash))
+      return fail(res, 401, 'Wrong password.');
+    if (!(await acceptSecondFactor(row, String(req.body?.code ?? ''))))
+      return fail(res, 400, 'That code is wrong.');
+    await run(
+      'UPDATE users SET totp_enabled = false, totp_secret = NULL, recovery_codes = NULL WHERE id = $1',
+      [row.id],
+    );
+    res.json({ ok: true, twoFactorEnabled: false });
   });
 
   router.use((_req, res) => fail(res, 404, 'Not found.'));

@@ -1,0 +1,56 @@
+{
+  "name": "cove-desktop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Cove for Windows: the chat and voice app in its own window.",
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win --publish never",
+    "smoke": "electron . --smoke"
+  },
+  "devDependencies": {
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.cove.desktop",
+    "productName": "Cove",
+    "copyright": "Cove",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "splash.html",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "Cove-${version}-setup.${ext}"
+    },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://covevoice.com/desktop"
+      }
+    ],
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Cove"
+    }
+  }
+}

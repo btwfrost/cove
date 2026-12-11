@@ -1,4 +1,14 @@
-import type { Bootstrap, Channel, Guild, Message, User } from './types';
+import type {
+  Bootstrap,
+  Channel,
+  DirectMessage,
+  DmSummary,
+  Friends,
+  Guild,
+  Message,
+  SearchUser,
+  User,
+} from './types';
 
 export class ApiError extends Error {
   status: number;
@@ -47,11 +57,64 @@ export const api = {
     turnstileToken?: string;
   }) => request<{ user: User }>('/auth/register', { method: 'POST', body: json(body) }),
   login: (body: { username: string; password: string }) =>
-    request<{ user: User }>('/auth/login', { method: 'POST', body: json(body) }),
+    request<{ user?: User; twoFactor?: boolean; challenge?: string }>('/auth/login', {
+      method: 'POST',
+      body: json(body),
+    }),
+  loginTwoFactor: (body: { challenge: string; code: string }) =>
+    request<{ user: User }>('/auth/2fa', { method: 'POST', body: json(body) }),
   logout: () => request<{ ok: true }>('/auth/logout', { method: 'POST' }),
 
-  updateMe: (body: { displayName?: string; status?: string }) =>
-    request<{ user: User }>('/me', { method: 'PATCH', body: json(body) }),
+  updateMe: (body: {
+    displayName?: string;
+    status?: string;
+    accent?: string;
+    bio?: string;
+  }) => request<{ user: User }>('/me', { method: 'PATCH', body: json(body) }),
+
+  friends: () => request<Friends>('/friends'),
+  requestFriend: (username: string) =>
+    request<{ request: { user: User } }>('/friends/request', {
+      method: 'POST',
+      body: json({ username }),
+    }),
+  acceptFriend: (userId: string) =>
+    request<{ ok: true }>('/friends/accept', { method: 'POST', body: json({ userId }) }),
+  declineFriend: (userId: string) =>
+    request<{ ok: true }>('/friends/decline', { method: 'POST', body: json({ userId }) }),
+  removeFriend: (userId: string) =>
+    request<{ ok: true }>(`/friends/${userId}`, { method: 'DELETE' }),
+  searchUsers: (q: string) =>
+    request<{ users: SearchUser[] }>(`/users/search?q=${encodeURIComponent(q)}`),
+
+  openDm: (userId: string) =>
+    request<{ dm: DirectMessage }>('/dms', { method: 'POST', body: json({ userId }) }),
+  dms: () => request<{ dms: DmSummary[] }>('/dms'),
+  dmMessages: (dmId: string) =>
+    request<{ messages: Message[] }>(`/dms/${dmId}/messages`),
+  sendDm: (dmId: string, body: { content: string; id: string }) =>
+    request<{ message: Message }>(`/dms/${dmId}/messages`, { method: 'POST', body: json(body) }),
+  editDm: (dmId: string, messageId: string, content: string) =>
+    request<{ message: Message }>(`/dms/${dmId}/messages/${messageId}`, {
+      method: 'PATCH',
+      body: json({ content }),
+    }),
+  deleteDm: (dmId: string, messageId: string) =>
+    request<{ ok: true }>(`/dms/${dmId}/messages/${messageId}`, { method: 'DELETE' }),
+  markDmRead: (dmId: string, at: number) =>
+    request<{ ok: true }>(`/dms/${dmId}/read`, { method: 'POST', body: json({ at }) }),
+  dmTyping: (dmId: string) =>
+    request<{ ok: true }>(`/dms/${dmId}/typing`, { method: 'POST' }),
+
+  twoFactorSetup: (password: string) =>
+    request<{ secret: string; otpauthUrl: string; recoveryCodes: string[] }>('/2fa/setup', {
+      method: 'POST',
+      body: json({ password }),
+    }),
+  twoFactorEnable: (code: string) =>
+    request<{ ok: true }>('/2fa/enable', { method: 'POST', body: json({ code }) }),
+  twoFactorDisable: (body: { password: string; code: string }) =>
+    request<{ ok: true }>('/2fa/disable', { method: 'POST', body: json(body) }),
 
   createGuild: (body: { name: string; iconColor?: string }) =>
     request<{ guild: Guild }>('/guilds', { method: 'POST', body: json(body) }),
@@ -93,4 +156,7 @@ export const api = {
     request<{ ok: true }>(`/channels/${channelId}/read`, { method: 'POST', body: json({ at }) }),
   typing: (channelId: string) =>
     request<{ ok: true }>(`/channels/${channelId}/typing`, { method: 'POST' }),
+  /** True when the server wants a 6-digit code before it sets the cookie. */
+  needsTwoFactor: (result: { user?: User; twoFactor?: boolean }) =>
+    Boolean(result.twoFactor && !result.user),
 };

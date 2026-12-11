@@ -99,10 +99,61 @@ CREATE TABLE IF NOT EXISTS invites (
   created_at BIGINT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS friendships (
+  id           TEXT PRIMARY KEY,
+  requester_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  addressee_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status       TEXT NOT NULL DEFAULT 'pending',
+  created_at   BIGINT NOT NULL,
+  UNIQUE (requester_id, addressee_id)
+);
+
+CREATE TABLE IF NOT EXISTS dms (
+  id         TEXT PRIMARY KEY,
+  user_a     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_b     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at BIGINT NOT NULL,
+  UNIQUE (user_a, user_b)
+);
+
+CREATE TABLE IF NOT EXISTS dm_messages (
+  id         TEXT PRIMARY KEY,
+  dm_id      TEXT NOT NULL REFERENCES dms(id) ON DELETE CASCADE,
+  author_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  content    TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  edited_at  BIGINT
+);
+
+CREATE TABLE IF NOT EXISTS dm_reads (
+  dm_id        TEXT NOT NULL REFERENCES dms(id) ON DELETE CASCADE,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  last_read_at BIGINT NOT NULL,
+  PRIMARY KEY (dm_id, user_id)
+);
+
+CREATE TABLE IF NOT EXISTS login_challenges (
+  token      TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  expires_at BIGINT NOT NULL
+);
+
+-- Profile fields and two-factor state for accounts that already exist.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS accent TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_codes TEXT;
+
 CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_members_user ON guild_members(user_id);
 CREATE INDEX IF NOT EXISTS idx_channels_guild ON channels(guild_id, position);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_friendships_addressee ON friendships(addressee_id, status);
+CREATE INDEX IF NOT EXISTS idx_friendships_requester ON friendships(requester_id, status);
+CREATE INDEX IF NOT EXISTS idx_dm_messages_dm ON dm_messages(dm_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_dms_users ON dms(user_a, user_b);
+CREATE INDEX IF NOT EXISTS idx_login_challenges_expiry ON login_challenges(expires_at);
 `;
 
 /** Creates the tables. Safe to run on every boot. */

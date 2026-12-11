@@ -19,9 +19,13 @@ Live instance: **<https://covevoice.com>** — run by the project owner.
 
 - Servers with invite codes, owner/admin roles, rename, colour, delete.
 - Text channels: live messages, edit, delete, reactions, unread badges, typing indicator, markdown, links, `@name`, `#channel`.
+- Direct messages and friends: find people by username, send a friend request, accept it, then talk one to one with delivery, edit, delete and unread counts.
 - Voice rooms: one click to join, mute, deafen, leave, live speaking rings, participant list, 8 people per room.
 - Presence: online, away, do not disturb, invisible.
+- Two-factor sign-in: any authenticator app, six digits, plus eight one-time recovery codes.
+- Customisation: accent colour and a short bio, saved to your account.
 - Ctrl K quick switch, member list, phone and small-screen layout.
+- Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone access for voice only.
 - Error boundaries: a broken view shows a retry card instead of a blank page.
 
 ## How voice stays cheap
@@ -39,7 +43,8 @@ What is on by default:
 - CSRF: state-changing API calls must come from the site's own origin; anything else gets `403`.
 - WebSocket handshake checks `Origin`, so another site cannot open a socket with your cookie.
 - CSP, HSTS (behind TLS), `X-Frame-Options: DENY`, `nosniff`, restrictive `Permissions-Policy`, no `X-Powered-By`.
-- Rate limits: 25 logins per IP per 10 minutes, 10 sign-ups per IP per hour, 12 messages per 10 seconds, plus typing and reaction limits.
+- Rate limits: 25 logins per IP per 10 minutes, 10 sign-ups per IP per hour, 12 messages per 10 seconds, 30 friend requests per hour, 90 user searches per minute, plus typing and reaction limits.
+- Two-factor sign-in: TOTP checked on the server with a one-step clock window; the password alone returns a five-minute challenge, never a session. Recovery codes are stored as SHA-256 hashes and each one works once.
 - Sign-up can require a Cloudflare Turnstile token; the server checks it with the secret key, and the token check cannot be pointed at another host.
 - Every SQL statement is parameterised; message bodies are capped at 4,000 characters and request bodies at 96 KB; errors return a short message with no stack trace.
 - Servers are invite-only. Voice audio is never recorded, and the server does not relay it unless the operator adds TURN, which passes encrypted media through without storing it.

@@ -2,6 +2,11 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  /* Accent used by buttons and highlights. Users can change it in settings. */
+  --accent: #3ee0bb;
+}
+
 @layer base {
   html,
   body,

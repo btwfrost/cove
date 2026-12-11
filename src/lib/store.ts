@@ -1,6 +1,9 @@
 import { useRef, useSyncExternalStore } from 'react';
+import { api } from './api';
 import type {
   Bootstrap,
+  DmSummary,
+  Friends,
   Guild,
   Message,
   ModalState,
@@ -9,6 +12,8 @@ import type {
   User,
   VoicePeer,
 } from './types';
+
+export type View = 'guild' | 'dms' | 'friends';
 
 export type State = {
   phase: 'loading' | 'anon' | 'ready';
@@ -25,6 +30,12 @@ export type State = {
   presence: Record<string, PresenceStatus>;
   voiceRooms: Record<string, VoicePeer[]>;
   typing: Record<string, { userId: string; displayName: string; until: number }[]>;
+  view: View;
+  friends: Friends | null;
+  dms: DmSummary[];
+  activeDmId: string | null;
+  dmMessages: Record<string, Message[]>;
+  dmRead: Record<string, number>;
   voice: {
     channelId: string | null;
     connecting: boolean;
@@ -56,6 +67,12 @@ export const initialState: State = {
   presence: {},
   voiceRooms: {},
   typing: {},
+  view: 'guild',
+  friends: null,
+  dms: [],
+  activeDmId: null,
+  dmMessages: {},
+  dmRead: {},
   voice: {
     channelId: null,
     connecting: false,
@@ -161,6 +178,83 @@ export function applyBootstrap(data: Bootstrap) {
     siteOrigin: data.siteOrigin ?? null,
     presence,
   });
+  applyAccent(data.user.accent);
+}
+
+/** Paints the chosen accent as a CSS variable; the default lives in styles.css. */
+export function applyAccent(accent?: string | null) {
+  const root = document.documentElement;
+  if (accent && /^#[0-9a-f]{6}$/i.test(accent)) root.style.setProperty('--accent', accent);
+  else root.style.removeProperty('--accent');
+}
+
+export const ACCENTS = [
+  '#3ee0bb',
+  '#7c9cff',
+  '#f7a3ff',
+  '#ffb86b',
+  '#ff7a8a',
+  '#9fe870',
+  '#8cd6ff',
+  '#c6a4ff',
+];
+
+export function incomingRequests(state: State) {
+  return state.friends?.incoming.length ?? 0;
+}
+
+export function dmUnread(state: State) {
+  return state.dms.reduce((total, entry) => total + Math.max(0, entry.unread), 0);
+}
+
+export function dmById(state: State, id: string | null) {
+  if (!id) return null;
+  return state.dms.find((entry) => entry.dm.id === id)?.dm ?? null;
+}
+
+export function openDms() {
+  store.set({ view: 'dms', mobile: 'channels' });
+  void refreshFriends();
+  void refreshDms();
+}
+
+export function openFriends() {
+  store.set({ view: 'friends', activeDmId: null, mobile: 'channels' });
+  void refreshFriends();
+}
+
+export function openGuild(guildId: string) {
+  store.set({ view: 'guild', activeDmId: null });
+  setActiveGuild(guildId);
+}
+
+export async function refreshFriends() {
+  try {
+    const data = await api.friends();
+    store.set({ friends: data });
+  } catch {
+    /* the socket event will retry */
+  }
+}
+
+export async function refreshDms() {
+  try {
+    const { dms } = await api.dms();
+    store.set({ dms });
+  } catch {
+    /* the socket event will retry */
+  }
+}
+
+export function setActiveDm(dmId: string) {
+  store.set({ view: 'dms', activeDmId: dmId, mobile: 'chat' });
+}
+
+/** Clears the unread badge for a thread the user is looking at. */
+export function markDmLocal(dmId: string) {
+  store.set((state) => ({
+    dms: state.dms.map((entry) => (entry.dm.id === dmId ? { ...entry, unread: 0 } : entry)),
+  }));
 }
 
 export function toast(text: string, tone: Toast['tone'] = 'info') {
@@ -180,7 +274,13 @@ export function closeModal() {
 }
 
 export function setActiveChannel(guildId: string, channelId: string) {
-  store.set({ activeGuildId: guildId, activeChannelId: channelId, mobile: 'chat' });
+  store.set({
+    view: 'guild',
+    activeGuildId: guildId,
+    activeChannelId: channelId,
+    activeDmId: null,
+    mobile: 'chat',
+  });
   void import('./chat').then((mod) => mod.loadMessages(channelId));
 }
 
@@ -191,6 +291,7 @@ export function setActiveGuild(guildId: string) {
   const current = guild.channels.find((c) => c.id === state.activeChannelId);
   const text = current && current.type === 'text' ? current : guild.channels.find((c) => c.type === 'text');
   store.set({
+    view: 'guild',
     activeGuildId: guildId,
     activeChannelId: text ? text.id : state.activeChannelId,
   });

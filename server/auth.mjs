@@ -61,7 +61,8 @@ export function readToken(req) {
 export async function userByToken(token) {
   if (!token) return null;
   const row = await one(
-    `SELECT u.id, u.username, u.display_name, u.avatar_color, u.status, u.tag
+    `SELECT u.id, u.username, u.display_name, u.avatar_color, u.status, u.tag,
+            u.accent, u.bio, u.totp_enabled
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = $1 AND s.created_at > $2`,
     [token, Date.now() - SESSION_MS],
@@ -74,6 +75,9 @@ export async function userByToken(token) {
     avatarColor: row.avatar_color,
     status: row.status,
     tag: row.tag,
+    accent: row.accent ?? null,
+    bio: row.bio ?? null,
+    twoFactorEnabled: Boolean(row.totp_enabled),
   };
 }
 

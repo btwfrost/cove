@@ -21,6 +21,16 @@ export default defineConfig(({ mode }) => {
       outDir: 'dist',
       sourcemap: false,
       target: 'es2020',
+      // React rarely changes; keep it in its own file so an app update does not
+      // make returning visitors download it again.
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            react: ['react', 'react-dom'],
+            icons: ['lucide-react'],
+          },
+        },
+      },
     },
   };
 });

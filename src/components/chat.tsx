@@ -18,7 +18,9 @@ import {
 import { api } from '../lib/api';
 import { channelById, guildById, openModal, store, useApp } from '../lib/store';
 import {
+  deleteDmMessage,
   deleteMessage,
+  editDmMessage,
   editMessage,
   loadMessages,
   loadOlder,
@@ -250,11 +252,11 @@ function MessageList({ channelId }: { channelId: string }) {
   );
 }
 
-function sameDay(a: number, b: number) {
+export function sameDay(a: number, b: number) {
   return new Date(a).toDateString() === new Date(b).toDateString();
 }
 
-function MessageRow({
+export function MessageRow({
   message,
   member,
   grouped,
@@ -303,8 +305,14 @@ function MessageRow({
       onStopEdit();
       return;
     }
-    await editMessage(message.id, next);
+    if (message.dmId) await editDmMessage(message.dmId, message.id, next);
+    else await editMessage(message.id, next);
     onStopEdit();
+  }
+
+  function removeThis() {
+    if (message.dmId) void deleteDmMessage(message.dmId, message.id);
+    else void deleteMessage(message.channelId, message.id);
   }
 
   return (
@@ -408,6 +416,7 @@ function MessageRow({
       </div>
 
       <div className="absolute -top-3 right-2 hidden items-center gap-0.5 rounded-lg border border-ink-600 bg-ink-750 p-0.5 shadow-panel group-hover:flex">
+        {message.dmId ? null : (
         <div className="relative">
           <ToolButton title="Add a reaction" onClick={() => setPickerOpen((open) => !open)}>
             <SmilePlus size={14} />
@@ -433,6 +442,7 @@ function MessageRow({
             </>
           ) : null}
         </div>
+        )}
         {isOwn && !editing ? (
           <ToolButton title="Edit" onClick={onStartEdit}>
             <Pencil size={14} />
@@ -443,7 +453,7 @@ function MessageRow({
             title={confirming ? 'Click again to delete' : 'Delete'}
             onClick={() => {
               if (confirming) {
-                void deleteMessage(message.channelId, message.id);
+                removeThis();
                 setConfirming(false);
               } else {
                 setConfirming(true);
@@ -549,7 +559,8 @@ function Composer({ channelId, channelName }: { channelId: string; channelName: 
           type="button"
           onClick={() => void submit()}
           disabled={!value.trim() || sending}
-          className="mb-0.5 rounded-xl bg-tide-400 p-2 text-ink-900 transition hover:bg-tide-300 disabled:bg-ink-600 disabled:text-slate-500"
+          className="mb-0.5 rounded-xl p-2 text-ink-900 transition disabled:cursor-not-allowed disabled:bg-ink-600 disabled:text-slate-500"
+          style={{ background: 'var(--accent)' }}
           title="Send"
         >
           <Send size={16} />

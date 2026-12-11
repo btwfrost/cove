@@ -1,10 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Copy, LogOut, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
-import { closeModal, openModal, store, toast, useApp } from '../lib/store';
+import { ACCENTS, applyAccent, closeModal, openModal, store, toast, useApp } from '../lib/store';
 import { removeGuild, upsertGuild } from '../lib/chat';
 import type { Guild, PresenceStatus } from '../lib/types';
 import { Avatar, Button, Field, Modal, STATUS_LABEL, StatusDot, inputClass } from './ui';
+import { NewDmModal } from './direct';
+import { TwoFactorPanel } from './twofactor';
 
 const COLORS = ['#3ee0bb', '#7c9cff', '#f7a3ff', '#ffb86b', '#ff7a8a', '#9fe870', '#8cd6ff', '#c6a4ff'];
 
@@ -26,6 +28,8 @@ export function Modals() {
       return <UserSettings />;
     case 'join-invite':
       return <JoinInvite initialCode={modal.code ?? ''} />;
+    case 'new-dm':
+      return <NewDmModal />;
     default:
       return null;
   }
@@ -104,7 +108,7 @@ function CreateGuild() {
 
 function revealGuild(guild: Guild) {
   upsertGuild(guild);
-  store.set({ activeGuildId: guild.id, mobile: 'chat' });
+  store.set({ view: 'guild', activeGuildId: guild.id, activeDmId: null, mobile: 'chat' });
   const text = guild.channels.find((channel) => channel.type === 'text');
   if (text) {
     store.set({ activeChannelId: text.id });
@@ -557,6 +561,8 @@ function UserSettings() {
   const user = useApp((state) => state.user);
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
   const [status, setStatus] = useState<PresenceStatus>(user?.status ?? 'online');
+  const [accent, setAccent] = useState(user?.accent ?? ACCENTS[0]);
+  const [bio, setBio] = useState(user?.bio ?? '');
   const [busy, setBusy] = useState(false);
 
   if (!user) return null;
@@ -566,7 +572,12 @@ function UserSettings() {
     if (busy) return;
     setBusy(true);
     try {
-      const { user: updated } = await api.updateMe({ displayName: displayName.trim(), status });
+      const { user: updated } = await api.updateMe({
+        displayName: displayName.trim(),
+        status,
+        accent,
+        bio: bio.trim(),
+      });
       store.set((state) => ({
         user: updated,
         guilds: state.guilds.map((guild) => ({
@@ -577,6 +588,7 @@ function UserSettings() {
         })),
         presence: { ...state.presence, [updated.id]: status },
       }));
+      applyAccent(updated.accent ?? accent);
       const { send } = await import('../lib/socket');
       send({ type: 'status', status });
       toast('Saved.', 'success');
@@ -596,7 +608,7 @@ function UserSettings() {
             <p className="truncate text-sm font-semibold text-slate-100">
               {displayName || user.displayName}
             </p>
-            <p className="text-xs text-slate-500">Member since today</p>
+            <p className="truncate text-xs text-slate-500">@{user.username}</p>
           </div>
         </div>
 
@@ -630,6 +642,37 @@ function UserSettings() {
           </div>
         </Field>
 
+        <Field label="Accent colour" hint="buttons and highlights">
+          <div className="flex flex-wrap gap-2">
+            {ACCENTS.map((value) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => {
+                  setAccent(value);
+                  applyAccent(value);
+                }}
+                className={`h-8 w-8 rounded-xl transition ${
+                  accent === value ? 'ring-2 ring-white ring-offset-2 ring-offset-ink-800' : ''
+                }`}
+                style={{ background: value }}
+                aria-label={`Accent ${value}`}
+              />
+            ))}
+          </div>
+        </Field>
+
+        <Field label="Bio" hint={`${bio.length} / 190`}>
+          <textarea
+            className={`${inputClass} min-h-[70px] resize-none`}
+            value={bio}
+            onChange={(event) => setBio(event.target.value.slice(0, 190))}
+            placeholder="A line about you. Friends see it on your profile."
+            maxLength={190}
+            rows={3}
+          />
+        </Field>
+
         <div className="flex items-center justify-between gap-2">
           <Button
             type="button"
@@ -643,6 +686,11 @@ function UserSettings() {
           </Button>
         </div>
       </form>
+
+      {/* Outside the form: the panel has its own fields and buttons. */}
+      <div className="mt-4">
+        <TwoFactorPanel />
+      </div>
     </Modal>
   );
 }

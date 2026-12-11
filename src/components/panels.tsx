@@ -14,15 +14,19 @@ import {
   Volume2,
   VolumeX,
   ChevronDown,
+  MessageSquare,
   PanelRight,
 } from 'lucide-react';
 import {
   channelById,
+  dmUnread,
   guildById,
+  incomingRequests,
+  openDms,
+  openGuild,
   openModal,
   presenceOf,
   setActiveChannel,
-  setActiveGuild,
   store,
   unreadCount,
   useApp,
@@ -40,6 +44,8 @@ export function GuildRail() {
   const guilds = useApp((state) => state.guilds);
   const activeGuildId = useApp((state) => state.activeGuildId);
   const voiceChannelId = useApp((state) => state.voice.channelId);
+  const view = useApp((state) => state.view);
+  const dmBadge = useApp((state) => dmUnread(state) + incomingRequests(state));
 
   return (
     <nav className="flex h-full w-[68px] shrink-0 flex-col items-center gap-2 border-r border-ink-800 bg-ink-900 py-3">
@@ -55,6 +61,24 @@ export function GuildRail() {
         <Logo size={30} />
       </button>
 
+      <button
+        type="button"
+        onClick={openDms}
+        className={`relative flex h-11 w-11 items-center justify-center rounded-2xl transition ${
+          view === 'dms' || view === 'friends'
+            ? 'rounded-xl bg-tide-500/15 text-tide-300'
+            : 'bg-ink-800 text-slate-300 hover:rounded-xl hover:bg-ink-700 hover:text-white'
+        }`}
+        title="Direct messages"
+      >
+        <MessageSquare size={19} />
+        {dmBadge > 0 ? (
+          <span className="absolute -right-0.5 -top-0.5 min-w-[16px] rounded-full bg-tide-400 px-1 text-center text-[9px] font-bold leading-4 text-ink-900">
+            {dmBadge > 9 ? '9+' : dmBadge}
+          </span>
+        ) : null}
+      </button>
+
       <div className="my-1 h-px w-8 bg-ink-700" />
 
       <div className="flex w-full flex-1 flex-col items-center gap-2 overflow-y-auto pb-2">
@@ -62,11 +86,11 @@ export function GuildRail() {
           <GuildIcon
             key={guild.id}
             guild={guild}
-            active={guild.id === activeGuildId}
+            active={view === 'guild' && guild.id === activeGuildId}
             hasVoice={Boolean(
               voiceChannelId && guild.channels.some((c) => c.id === voiceChannelId),
             )}
-            onClick={() => setActiveGuild(guild.id)}
+            onClick={() => openGuild(guild.id)}
           />
         ))}
 

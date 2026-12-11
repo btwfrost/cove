@@ -16,6 +16,8 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
   const [botToken, setBotToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [challenge, setChallenge] = useState<string | null>(null);
+  const [code, setCode] = useState('');
 
   const botChecked = siteKey ? Boolean(botToken) : true;
   const onToken = useCallback((token: string) => {
@@ -41,8 +43,15 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
           password,
           turnstileToken: botToken || undefined,
         });
-      } else {
-        await api.login({ username: username.trim(), password });
+        onDone();
+        return;
+      }
+
+      const result = await api.login({ username: username.trim(), password });
+      if (api.needsTwoFactor(result) && result.challenge) {
+        setChallenge(result.challenge);
+        setBusy(false);
+        return;
       }
       onDone();
     } catch (err) {
@@ -51,10 +60,26 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
     }
   }
 
+  async function submitCode(event: React.FormEvent) {
+    event.preventDefault();
+    if (!challenge || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.loginTwoFactor({ challenge, code: code.trim() });
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'That code did not work.');
+      setBusy(false);
+    }
+  }
+
   function switchMode(next: Mode) {
     setMode(next);
     setError(null);
     setBotToken('');
+    setChallenge(null);
+    setCode('');
   }
 
   return (
@@ -116,6 +141,49 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
             ))}
           </div>
 
+          {challenge ? (
+            <form onSubmit={submitCode} className="space-y-4">
+              <p className="rounded-xl border border-ink-700 bg-ink-900/60 px-3 py-2 text-xs leading-relaxed text-slate-400">
+                Two-factor is on for this account. Open your authenticator app and type the
+                6-digit code. A recovery code works too.
+              </p>
+              <Field label="Authentication code">
+                <input
+                  className={`${inputClass} tracking-[0.3em]`}
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                  inputMode="text"
+                  autoComplete="one-time-code"
+                  placeholder="123456"
+                  maxLength={11}
+                  autoFocus
+                  required
+                />
+              </Field>
+
+              {error ? (
+                <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+                  {error}
+                </p>
+              ) : null}
+
+              <Button type="submit" className="w-full" disabled={busy || code.trim().length < 6}>
+                {busy ? 'Checking…' : 'Continue'}
+              </Button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setChallenge(null);
+                  setCode('');
+                  setError(null);
+                }}
+                className="w-full text-center text-xs text-slate-500 transition hover:text-slate-300"
+              >
+                Use a different account
+              </button>
+            </form>
+          ) : (
           <form onSubmit={submit} className="space-y-4">
             <Field label="Username" hint="letters, numbers, . or _">
               <input
@@ -182,6 +250,7 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
                     : 'Finish the bot check'}
             </Button>
           </form>
+          )}
 
           <p className="mt-5 text-center text-xs leading-relaxed text-slate-500">
             New accounts start with their own server, a <span className="text-slate-400">#general</span>{' '}
