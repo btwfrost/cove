@@ -20,10 +20,9 @@ self.addEventListener('activate', (event) => {
           .filter((name) => name !== SHELL_CACHE && name !== ASSET_CACHE)
           .map((name) => caches.delete(name)),
       );
+      // Open tabs hear about the new worker through the page's own
+      // controllerchange listener, so no message is posted here.
       await self.clients.claim();
-      // Tell open tabs that a newer build took over, so they can refresh once.
-      const windows = await self.clients.matchAll({ type: 'window' });
-      for (const client of windows) client.postMessage({ type: 'cove:build', build: BUILD });
     })(),
   );
 });

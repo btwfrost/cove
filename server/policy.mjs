@@ -67,6 +67,10 @@ export function createPolicy(express) {
       );
       const seconds = Number(channel?.slowmode_seconds ?? 0);
       if (!channel || seconds <= 0) return next();
+      // A request the message route will reject anyway must not start the
+      // clock, or one failed send blocks the next good one.
+      const text = req.body?.content;
+      if (typeof text !== 'string' || text.trim().length === 0) return next();
       const key = `${user.id}:${channel.id}`;
       const last = lastPost.get(key) ?? 0;
       const wait = seconds * 1000 - (Date.now() - last);

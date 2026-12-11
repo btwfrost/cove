@@ -10,7 +10,7 @@
 | Rules · Terms · Privacy | [/rules](https://covevoice.com/rules) · [/terms](https://covevoice.com/terms) · [/privacy](https://covevoice.com/privacy) |
 | Private message to the operator | <https://covevoice.com/contact> or support@covevoice.com |
 | Status | <https://covevoice.com/status> |
-| Windows app | [Download the Windows installer](https://github.com/btwfrost/cove/releases/latest) (x64, 79 MB). Install it once; after that the app updates itself. |
+| Windows app | [Download the Windows installer](https://github.com/btwfrost/cove/raw/main/desktop/builds/Cove-1.0.3-setup.exe) (x64, 78 MB). Install it once; after that the app updates itself. |
 
 The live app is run by the project owner. The source is public, and the same code runs what you see.
 

@@ -255,6 +255,57 @@ app.get('/service-worker', (_req, res) => {
   res.send(fs.readFileSync(worker, 'utf8'));
 });
 
+// The legal pages are one client-side app, so every address got the home
+// page's title. Search engines see a duplicate; these lines make each page its
+// own title, description and canonical address.
+const PAGE_META = {
+  '/rules': {
+    title: 'Cove community rules — keep it kind',
+    description:
+      'The short rules for Cove: no harassment, no spam, no illegal content, no scraping. How to report a message or a person to the operator.',
+  },
+  '/terms': {
+    title: 'Cove terms of use',
+    description:
+      'What you agree to when you use Cove: your account, your content, fair use, the MIT licence for the code, and how the service can change.',
+  },
+  '/privacy': {
+    title: 'Cove privacy notice',
+    description:
+      'What Cove stores, where it sits, how long it stays, and how to ask for a copy or for deletion: messages, pictures, sign-in and technical logs.',
+  },
+  '/contact': {
+    title: 'Contact the Cove operator',
+    description:
+      'Send a data request, a rules question or a security report to the person who runs Cove. Only the operator can read it.',
+  },
+  '/status': {
+    title: 'Cove status — app, database, voice and connections',
+    description:
+      'Live health of Cove: the app, the database, open connections and voice rooms, refreshed every 30 seconds.',
+  },
+};
+
+let shellHtml = null;
+try {
+  shellHtml = fs.readFileSync(indexFile, 'utf8');
+} catch {
+  // No build on disk; express.static below serves what exists.
+}
+
+function pageHtml(pathname) {
+  const meta = PAGE_META[pathname];
+  if (!meta || !shellHtml) return null;
+  const url = `https://covevoice.com${pathname}`;
+  return shellHtml
+    .replace(/<title>[^<]*<\/title>/, `<title>${meta.title}</title>`)
+    .replace(/(<meta\s+name="description"[^>]*content=")[^"]*(")/, `$1${meta.description}$2`)
+    .replace(/(<meta property="og:title" content=")[^"]*(")/, `$1${meta.title}$2`)
+    .replace(/(<meta property="og:description" content=")[^"]*(")/, `$1${meta.description}$2`)
+    .replace(/(<meta property="og:url" content=")[^"]*(")/, `$1${url}$2`)
+    .replace(/(<link rel="canonical" href=")[^"]*(")/, `$1${url}$2`);
+}
+
 if (fs.existsSync(indexFile)) {
   app.use(
     '/assets',
@@ -277,6 +328,11 @@ if (fs.existsSync(indexFile)) {
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
     res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+    const html = pageHtml(req.path);
+    if (html) {
+      res.type('html').send(html);
+      return;
+    }
     res.sendFile(indexFile);
   });
 } else {

@@ -1,8 +1,8 @@
-version: 1.0.2
+version: 1.0.3
 files:
-  - url: Cove-1.0.2-setup.exe
-    sha512: +x/kfoT0p1JHgbsRHrJnLMk6fQpPowBSxgcZupOrBPPk2AGFP3f57qfRjRJRPQGorO3FvCQyoDhUMKhw8J1ztg==
-    size: 82218004
-path: Cove-1.0.2-setup.exe
-sha512: +x/kfoT0p1JHgbsRHrJnLMk6fQpPowBSxgcZupOrBPPk2AGFP3f57qfRjRJRPQGorO3FvCQyoDhUMKhw8J1ztg==
-releaseDate: '2026-12-11T05:31:05.892Z'
+  - url: Cove-1.0.3-setup.exe
+    sha512: 2OsuIXWVfqmqwNuXT8xggHQxufpZzMPTdPTsa0gfI2g4eCwnpTvfrab8Kw8c8nYj0i1pztuJeIyLXX6gtfTZeQ==
+    size: 82217878
+path: Cove-1.0.3-setup.exe
+sha512: 2OsuIXWVfqmqwNuXT8xggHQxufpZzMPTdPTsa0gfI2g4eCwnpTvfrab8Kw8c8nYj0i1pztuJeIyLXX6gtfTZeQ==
+releaseDate: '2026-12-11T05:49:18.922Z'

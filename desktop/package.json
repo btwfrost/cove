@@ -1,6 +1,6 @@
 {
   "name": "cove-desktop",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "description": "Cove for Windows: the chat and voice app in its own window.",
   "author": {
@@ -62,8 +62,5 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Cove"
     }
-  },
-  "dependencies": {
-    "electron-updater": "^6.8.11"
   }
 }

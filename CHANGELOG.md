@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.3
+
+- Right-click a channel for open, mark as read, copy link, rename, slow mode, edit and delete; right-click a person for profile, message, mention, copy and report. Long-press does the same on a touch screen.
+- The thread panel sits in a right-hand column on a wide screen and shows new replies at once; reply counts update for everyone.
+- A send that fails keeps the text in the box.
+- Slow mode and retention use the same permission rule as the rest of the server: `manageChannels` and `manageGuild`.
+- Settings pages keep the back arrow only.
+- The Windows app updates itself from `desktop/builds` through `electron-updater`; one installer, no second download.
+- Rate budgets: 600 reads and 120 writes a minute, 300 shell reads, 900 pictures.
+- Each legal page has its own title, description and canonical address.
+
 ## Unreleased
 
 - Replies and threads: a reply shows its quoted parent, and `N replies` opens a side panel with its own composer.

@@ -351,8 +351,10 @@ export function attachRealtime(server) {
                   },
                   at: Date.now(),
                 });
-                // A closed tab or a phone in a pocket still rings.
-                void notifyUser(peerId, {
+                // A closed tab or a phone in a pocket still rings. A calm tab
+                // already shows the call card, so it does not get a second alert.
+                if (!hasSockets(peerId))
+                  void notifyUser(peerId, {
                   title: 'Incoming call',
                   body: `${user.displayName} is calling you`,
                   url: `/dm/${access.dm.id}`,
