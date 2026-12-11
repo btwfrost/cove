@@ -273,6 +273,10 @@ export function dismissDmCall(dmId: string) {
 }
 
 export function toast(text: string, tone: Toast['tone'] = 'info') {
+  // A busy moment can make the same call fail three times at once. One note is
+  // enough; the second and third would only cover the screen.
+  const shown = store.get().toasts;
+  if (shown.some((one) => one.text === text)) return;
   const item: Toast = { id: crypto.randomUUID(), text, tone };
   store.set((state) => ({ toasts: [...state.toasts, item] }));
   setTimeout(() => {

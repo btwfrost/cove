@@ -91,19 +91,22 @@ app.get('/robots.txt', (_req, res) => {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
   res.send(
-    `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\n\nSitemap: ${PUBLIC_ORIGIN}/sitemap.xml\n`,
+            `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\nDisallow: /g/\nDisallow: /dm/\nDisallow: /admin\n\nSitemap: ${PUBLIC_ORIGIN}/sitemap.xml\n`,
   );
 });
 
 // One cheap limiter for the whole API. Pictures and the status route are
 // skipped, because a page loads many pictures at once and monitors poll status.
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX = 900;
+// Reads and writes have separate ceilings. A page that loads many pictures and
+// one bootstrap read is cheap; a script that posts is not.
+const RATE_MAX = 300;
+const RATE_WRITE_MAX = 60;
 // The smoke suite and local development fire hundreds of requests from one
 // address. The limiter is on in production (Fly sets NODE_ENV), and can be
 // forced anywhere with COVE_RATE_LIMIT=on.
 const RATE_ENABLED = process.env.NODE_ENV === 'production' || process.env.COVE_RATE_LIMIT === 'on';
-/** @type {Map<string, { count: number, startedAt: number }>} */
+/** @type {Map<string, { count: number, writes: number, startedAt: number }>} */
 const hits = new Map();
 
 app.use('/api', (req, res, next) => {
@@ -116,18 +119,30 @@ app.use('/api', (req, res, next) => {
 
   const key = req.ip || req.socket.remoteAddress || 'unknown';
   const now = Date.now();
-  const entry = hits.get(key);
+  const writing = req.method !== 'GET' && req.method !== 'HEAD';
+  let entry = hits.get(key);
   if (!entry || now - entry.startedAt >= RATE_WINDOW_MS) {
-    hits.set(key, { count: 1, startedAt: now });
-    return next();
+    entry = { count: 0, writes: 0, startedAt: now };
+    hits.set(key, entry);
   }
   entry.count += 1;
-  if (entry.count > RATE_MAX) {
+  if (writing) entry.writes += 1;
+
+  const over = entry.count > RATE_MAX || (writing && entry.writes > RATE_WRITE_MAX);
+  const limit = writing ? RATE_WRITE_MAX : RATE_MAX;
+  if (over) {
     const wait = Math.max(1, Math.ceil((RATE_WINDOW_MS - (now - entry.startedAt)) / 1000));
     res.setHeader('Retry-After', String(wait));
+    res.setHeader('X-RateLimit-Limit', String(limit));
+    res.setHeader('X-RateLimit-Remaining', '0');
     res.status(429).json({ error: 'Too many requests. Slow down.' });
     return;
   }
+  res.setHeader('X-RateLimit-Limit', String(limit));
+  res.setHeader(
+    'X-RateLimit-Remaining',
+    String(Math.max(0, limit - (writing ? entry.writes : entry.count))),
+  );
   next();
 });
 

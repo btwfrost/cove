@@ -5,6 +5,7 @@ import {
   applyBootstrap,
   closeModal,
   dmUnread,
+  setActiveDm,
   incomingRequests,
   refreshDms,
   refreshFriends,
@@ -29,6 +30,8 @@ import { Toasts } from './components/Toasts';
 import { Logo } from './components/ui';
 
 const INVITE_PATH = /^\/invite\/([a-zA-Z0-9]+)\/?$/;
+const GUILD_PATH = /^\/g\/([0-9a-fA-F-]{36})\/([0-9a-fA-F-]{36})\/?$/;
+const DM_PATH = /^\/dm\/([0-9a-fA-F-]{36})\/?$/;
 
 async function boot() {
   void api
@@ -59,6 +62,26 @@ async function boot() {
 
     const invite = INVITE_PATH.exec(window.location.pathname);
     if (invite) store.set({ modal: { kind: 'join-invite', code: invite[1] } });
+
+    // A link to a channel or a direct message opens exactly that place.
+    const guildHit = GUILD_PATH.exec(window.location.pathname);
+    const dmHit = DM_PATH.exec(window.location.pathname);
+    const wanted = guildHit ? data.guilds.find((guild) => guild.id === guildHit[1]) : null;
+    const wantedChannel = wanted?.channels.find((channel) => channel.id === guildHit?.[2]);
+    if (wanted && wantedChannel) {
+      store.set({
+        view: 'guild',
+        activeGuildId: wanted.id,
+        activeChannelId: wantedChannel.id,
+        activeDmId: null,
+      });
+      void loadMessages(wantedChannel.id);
+    } else if (dmHit) {
+      const dmId = dmHit[1];
+      void refreshDms().then(() => {
+        if (store.get().dms.some((dm) => dm.dm.id === dmId)) setActiveDm(dmId);
+      });
+    }
 
     const path = window.location.pathname.replace(/\/+$/, '/').toLowerCase();
     if (path.startsWith('/settings/server')) store.set({ modal: { kind: 'guild-settings' } });
@@ -124,6 +147,24 @@ export default function App() {
   }, [phase]);
 
   useEffect(() => () => stopSocket(), []);
+
+  // Keep the address bar honest: /g/<server>/<channel> and /dm/<id> follow you.
+  const view = useApp((state) => state.view);
+  const activeGuildId = useApp((state) => state.activeGuildId);
+  const activeChannelId = useApp((state) => state.activeChannelId);
+  const activeDmId = useApp((state) => state.activeDmId);
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    const here = window.location.pathname;
+    if (/^\/(settings|terms|privacy|rules|contact|status|admin|invite)/.test(here)) return;
+    let next = '/';
+    if (activeDmId) next = `/dm/${activeDmId}`;
+    else if (view === 'friends') next = '/friends';
+    else if (view === 'guild' && activeGuildId && activeChannelId) {
+      next = `/g/${activeGuildId}/${activeChannelId}`;
+    } else if (view === 'dms') next = '/dms';
+    if (next !== here) window.history.replaceState({}, '', next);
+  }, [phase, view, activeGuildId, activeChannelId, activeDmId]);
 
   // Browser Back from /settings returns to the app, not to a blank shell.
   useEffect(() => {
