@@ -42,8 +42,7 @@ export function createBusRouter(express) {
       return res.status(400).json({ error: 'bad event' });
     }
     const clean = ids.filter((id) => typeof id === 'string').slice(0, 5_000);
-    // A peer name can also resolve to this machine, so the same event may
-    // arrive twice. Deliver each event id once.
+    // A retry can carry the same event twice. Deliver each event id once.
     // A peer name can also resolve to this machine, or a retry can carry the
     // same event again. The sender already delivered to its own sockets, so a
     // post from this machine is dropped rather than shown twice.

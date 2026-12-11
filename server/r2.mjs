@@ -155,7 +155,10 @@ export async function getObject(key, { range } = {}) {
 
   const host = endpoint(config);
   const path = objectPath(config, key);
-  const headers = {};
+  // A GET has no body to hash, and R2 rejects a request that hashes an empty
+  // body here: it answers 400 "Missing x-amz-content-sha256". The value below
+  // says "not hashed" and must match in the header and in the signature.
+  const headers = { 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' };
   if (range) headers.range = range;
 
   const signed = signRequest({
@@ -163,6 +166,7 @@ export async function getObject(key, { range } = {}) {
     host,
     path,
     headers,
+    payloadHash: 'UNSIGNED-PAYLOAD',
     accessKeyId: config.accessKeyId,
     secretAccessKey: config.secretAccessKey,
   });

@@ -23,12 +23,6 @@ const SPLASH_MIN_MS = 600;
 const UPDATE_FEED = 'https://github.com/btwfrost/cove/raw/main/desktop/builds/';
 const UPDATE_CHECK_MS = 6 * 60 * 60 * 1000;
 const COOKIE_NAME = 'cove_session';
-// `--smoke-login=name:password` lets a build machine exercise the real sign-in
-// path against a local server. The password never reaches a log.
-const SMOKE_LOGIN = (process.argv.find((arg) => arg.startsWith('--smoke-login=')) || '').slice(
-  '--smoke-login='.length,
-);
-
 let mainWindow = null;
 let loginWindow = null;
 let splashWindow = null;
@@ -336,20 +330,9 @@ function createLoginWindow() {
     const url = loginWindow.webContents.getURL();
     const title = loginWindow.webContents.getTitle();
     console.log(`ready url=${url} title=${title}`);
-    const probe = async () => {
-      if (!SMOKE_LOGIN) return;
-      const cut = SMOKE_LOGIN.indexOf(':');
-      const name = cut === -1 ? SMOKE_LOGIN : SMOKE_LOGIN.slice(0, cut);
-      const pass = cut === -1 ? '' : SMOKE_LOGIN.slice(cut + 1);
-      const result = await signInWithPassword(name, pass).catch(() => ({ error: 'unreachable' }));
-      const shown = result.ok ? 'ok' : result.twoFactor ? 'two-factor' : `error:${result.error}`;
-      console.log(`probe ${shown}`);
-      if (result.ok) {
-        const kept = await hasLiveSession();
-        console.log(`session=${kept ? 'stored' : 'missing'}`);
-      }
-    };
-    void probe().finally(() => setTimeout(() => app.quit(), 1200));
+    // A smoke run prints where the window landed and then closes. No password
+    // ever comes in through the command line.
+    setTimeout(() => app.quit(), 1200);
   });
 
   loginWindow.webContents.on('did-fail-load', (_event, code, description) => {

@@ -31,7 +31,7 @@ const PEERS = String(process.env.COVE_PEERS ?? '')
 
 export const BUS_ON = SECRET.length >= 16 && PEERS.length > 0;
 
-const MAX_IDS = 5_000;
+const EVENT_CHUNK = 1_000;
 // Must stay under the 96 KB request body limit of the app.
 const MAX_BODY = 90_000;
 const MAX_QUEUE = 400;
@@ -92,12 +92,22 @@ function post(path, body) {
 export function forwardEvent(userIds, payload) {
   if (!BUS_ON) return;
   const ids = Array.from(new Set(userIds)).filter((id) => typeof id === 'string' && id.length > 0);
-  if (ids.length === 0 || ids.length > MAX_IDS) return;
-  // An id per event lets a receiver drop an event it already saw. The peer
-  // address can be a shared name that also resolves to this machine, so the
-  // same post may come back here; without the id, every message would show
-  // twice.
-  post('/internal/bus', { eventId: randomUUID(), from: MACHINE_ID, userIds: ids, payload });
+  if (ids.length === 0) return;
+  // A big server would put every id in one body and cross the size limit, so
+  // its members would silently stop getting events. Send the audience in
+  // chunks instead: 1,000 ids stay near 40 KB with the payload.
+  for (let start = 0; start < ids.length; start += EVENT_CHUNK) {
+    // An id per event lets a receiver drop an event it already saw. The peer
+    // address can be a shared name that also resolves to this machine, so the
+    // same post may come back here; without the id, every message would show
+    // twice.
+    post('/internal/bus', {
+      eventId: randomUUID(),
+      from: MACHINE_ID,
+      userIds: ids.slice(start, start + EVENT_CHUNK),
+      payload,
+    });
+  }
 }
 
 /** Tells every other machine that cached permissions are stale. */

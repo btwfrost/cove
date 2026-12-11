@@ -420,7 +420,7 @@ const BODY = `
       <section class="l-strip" aria-label="Cove at a glance">
         <ul>
           <li><b>8 seats</b><span>per voice room, peer to peer</span></li>
-          <li><b>1 machine</b><span>runs the site and the database</span></li>
+          <li><b>1 small app</b><span>serves the site, chat and voice signalling</span></li>
           <li><b>2 MB · 8 MB</b><span>pictures and short clips</span></li>
           <li><b>MIT</b><span>all of the code, no paid tier</span></li>
         </ul>
