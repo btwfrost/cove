@@ -38,6 +38,10 @@
       "main.js",
       "preload.js",
       "splash.html",
+      "login.html",
+      "login.css",
+      "login.js",
+      "login-preload.js",
       "package.json"
     ],
     "win": {

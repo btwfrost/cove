@@ -1,0 +1,152 @@
+// A tiny bus between machines, with no extra service.
+//
+// One Fly app can run the same image in several regions. Each machine holds
+// only its own sockets, so an event must also reach the other machines. This
+// module posts the event to each peer over the private network (6PN), and the
+// peer hands it to its own sockets. With COVE_PEERS empty the bus is off and
+// every call here returns at once, so one machine pays nothing.
+//
+// Rules that keep it safe:
+//   - A forwarded event is never forwarded again (the receiver only delivers).
+//   - The request never waits for a peer: jobs go on a small queue with a
+//     short timeout, and a full queue drops events with one log line.
+//   - A peer that is down costs at most a timeout, and never an error path.
+import { timingSafeEqual } from 'node:crypto';
+
+const SECRET = String(process.env.COVE_BUS_SECRET ?? '').trim();
+
+/** Peer base URLs, for example http://cove-process.flycast:8787. */
+const PEERS = String(process.env.COVE_PEERS ?? '')
+  .split(',')
+  .map((one) => one.trim().replace(/\/+$/, ''))
+  .filter((one) => /^https?:\/\/[^\s]+$/.test(one));
+
+export const BUS_ON = SECRET.length >= 16 && PEERS.length > 0;
+
+const MAX_IDS = 5_000;
+// Must stay under the 96 KB request body limit of the app.
+const MAX_BODY = 90_000;
+const MAX_QUEUE = 400;
+const MAX_INFLIGHT = 4;
+
+/** @type {{ url: string, body: string }[]} */
+const queue = [];
+let inflight = 0;
+let dropped = 0;
+let sent = 0;
+let failed = 0;
+
+function pump() {
+  while (inflight < MAX_INFLIGHT && queue.length > 0) {
+    const job = queue.shift();
+    inflight += 1;
+    fetch(job.url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-cove-bus': SECRET },
+      body: job.body,
+      // A peer must never hold a chat message hostage. 700 ms is longer than a
+      // cross-region round trip and shorter than a user's patience.
+      signal: AbortSignal.timeout(700),
+    })
+      .then((res) => {
+        if (res.ok) sent += 1;
+        else failed += 1;
+        return res.body?.cancel();
+      })
+      .catch(() => {
+        failed += 1;
+      })
+      .finally(() => {
+        inflight -= 1;
+        pump();
+      });
+  }
+}
+
+function post(path, body) {
+  if (!BUS_ON) return;
+  const text = JSON.stringify(body);
+  if (text.length > MAX_BODY) {
+    dropped += 1;
+    if (dropped % 100 === 1) console.warn('[bus] event too large, dropped');
+    return;
+  }
+  if (queue.length + PEERS.length > MAX_QUEUE) {
+    dropped += 1;
+    if (dropped % 100 === 1) console.warn('[bus] queue full, dropped an event');
+    return;
+  }
+  for (const peer of PEERS) queue.push({ url: `${peer}${path}`, body: text });
+  pump();
+}
+
+/** Sends one event to the given users on every other machine. */
+export function forwardEvent(userIds, payload) {
+  if (!BUS_ON) return;
+  const ids = Array.from(new Set(userIds)).filter((id) => typeof id === 'string' && id.length > 0);
+  if (ids.length === 0 || ids.length > MAX_IDS) return;
+  post('/internal/bus', { userIds: ids, payload });
+}
+
+/** Tells every other machine that cached permissions are stale. */
+let lastForget = 0;
+export function forwardForget() {
+  const now = Date.now();
+  // One change can finish two response events; one post is enough.
+  if (now - lastForget < 50) return;
+  lastForget = now;
+  post('/internal/forget', { at: now });
+}
+
+/** Ids that hold a socket on another machine, cached for five seconds. */
+let onlineCache = { at: 0, ids: new Set() };
+const ONLINE_MS = 5_000;
+
+export async function remoteOnlineIds() {
+  if (!BUS_ON) return new Set();
+  if (Date.now() - onlineCache.at < ONLINE_MS) return onlineCache.ids;
+  const ids = new Set();
+  await Promise.all(
+    PEERS.map(async (peer) => {
+      try {
+        const res = await fetch(`${peer}/internal/online`, {
+          headers: { 'x-cove-bus': SECRET },
+          signal: AbortSignal.timeout(450),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        for (const id of data?.userIds ?? []) {
+          if (typeof id === 'string') ids.add(id);
+        }
+      } catch {
+        // A sleeping or broken peer looks empty, never fatal.
+      }
+    }),
+  );
+  onlineCache = { at: Date.now(), ids };
+  return ids;
+}
+
+/** Drops the cached peer presence, for tests and for a fast reconnect. */
+export function forgetRemoteOnline() {
+  onlineCache = { at: 0, ids: new Set() };
+}
+
+/** Compares the shared secret without leaking its length or timing. */
+export function busSecretMatches(value) {
+  const given = Buffer.from(String(value ?? ''), 'utf8');
+  const want = Buffer.from(SECRET, 'utf8');
+  if (given.length !== want.length || want.length === 0) return false;
+  return timingSafeEqual(given, want);
+}
+
+export function busStats() {
+  return {
+    on: BUS_ON,
+    peers: PEERS.length,
+    queued: queue.length,
+    sent,
+    failed,
+    dropped,
+  };
+}

@@ -10,7 +10,9 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, BrowserWindow, Menu, dialog, session, shell } = require('electron');
+const http = require('node:http');
+const https = require('node:https');
+const { app, BrowserWindow, Menu, dialog, session, shell, ipcMain } = require('electron');
 
 const SITE = (process.env.COVE_URL || 'https://covevoice.com').replace(/\/$/, '');
 const SITE_ORIGIN = new URL(SITE).origin;
@@ -20,12 +22,22 @@ const SPLASH_MIN_MS = 600;
 // and the blockmap next to the installer, and the app reads them from here.
 const UPDATE_FEED = 'https://github.com/btwfrost/cove/raw/main/desktop/builds/';
 const UPDATE_CHECK_MS = 6 * 60 * 60 * 1000;
+const COOKIE_NAME = 'cove_session';
+// `--smoke-login=name:password` lets a build machine exercise the real sign-in
+// path against a local server. The password never reaches a log.
+const SMOKE_LOGIN = (process.argv.find((arg) => arg.startsWith('--smoke-login=')) || '').slice(
+  '--smoke-login='.length,
+);
 
 let mainWindow = null;
+let loginWindow = null;
 let splashWindow = null;
 let splashOpenedAt = 0;
 let updater = null;
 let manualCheck = false;
+// True while the login window hands over to the app, so closing it is not
+// mistaken for the user quitting.
+let switchingToApp = false;
 
 /** A small log next to the app's own data, never in the project folder. */
 function logUpdate(message) {
@@ -49,6 +61,327 @@ function isCoveUrl(target) {
 
 function openExternal(target) {
   if (/^https?:\/\//i.test(target)) void shell.openExternal(target);
+}
+
+/* ------------------------------------------------------------------ sign-in */
+
+/**
+ * One JSON request to Cove from the main process. This keeps the password out
+ * of the page and out of the browser's CORS rules, and it lets the reply's
+ * session cookie land in the app's own cookie jar.
+ */
+function requestJson(route, { method = 'POST', body, token, timeout = 20_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const url = new URL(`${SITE}${route}`);
+    const payload = body ? Buffer.from(JSON.stringify(body)) : null;
+    const transport = url.protocol === 'https:' ? https : http;
+    const headers = {
+      accept: 'application/json',
+      origin: SITE_ORIGIN,
+      referer: `${SITE}/app`,
+      'user-agent': `CoveDesktop/${app.getVersion()}`,
+    };
+    if (payload) {
+      headers['content-type'] = 'application/json';
+      headers['content-length'] = String(payload.length);
+    }
+    if (token) headers.cookie = `${COOKIE_NAME}=${token}`;
+
+    const request = transport.request(
+      {
+        protocol: url.protocol,
+        hostname: url.hostname,
+        port: url.port || (url.protocol === 'https:' ? 443 : 80),
+        path: `${url.pathname}${url.search}`,
+        method,
+        headers,
+      },
+      (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8');
+          let json = null;
+          try {
+            json = text ? JSON.parse(text) : null;
+          } catch {
+            json = null;
+          }
+          resolve({
+            status: response.statusCode || 0,
+            json,
+            setCookie: response.headers['set-cookie'] || [],
+          });
+        });
+      },
+    );
+    request.setTimeout(timeout, () => request.destroy(new Error('timeout')));
+    request.on('error', reject);
+    if (payload) request.write(payload);
+    request.end();
+  });
+}
+
+/**
+ * Copies the session cookie from a reply into the app's cookie jar. The expiry
+ * is copied too: a cookie without one is dropped when the app closes, so the
+ * user would sign in again on every launch.
+ */
+async function storeSessionCookie(setCookie) {
+  for (const raw of setCookie) {
+    const parts = String(raw).split(';');
+    const pair = parts.shift() || '';
+    const split = pair.indexOf('=');
+    if (split === -1) continue;
+    const name = pair.slice(0, split).trim();
+    const value = pair.slice(split + 1).trim();
+    if (name !== COOKIE_NAME || !value) continue;
+
+    let expires = 0;
+    let secure = SITE_ORIGIN.startsWith('https:');
+    let sameSite = 'lax';
+    let httpOnly = true;
+    for (const attribute of parts) {
+      const [key, ...rest] = attribute.split('=');
+      const lower = key.trim().toLowerCase();
+      const text = rest.join('=').trim();
+      if (lower === 'max-age') {
+        const seconds = Number(text);
+        if (Number.isFinite(seconds) && seconds > 0) expires = Date.now() + seconds * 1000;
+      } else if (lower === 'expires' && !expires) {
+        const at = Date.parse(text);
+        if (Number.isFinite(at) && at > Date.now()) expires = at;
+      } else if (lower === 'secure') {
+        secure = true;
+      } else if (lower === 'httponly') {
+        httpOnly = true;
+      } else if (lower === 'samesite') {
+        const wanted = text.toLowerCase();
+        if (wanted === 'strict' || wanted === 'lax' || wanted === 'none') sameSite = wanted;
+      }
+    }
+    if (!expires) expires = Date.now() + 30 * 24 * 60 * 60 * 1000;
+
+    await session.defaultSession.cookies.set({
+      url: `${SITE_ORIGIN}/`,
+      name,
+      value,
+      path: '/',
+      httpOnly,
+      secure,
+      sameSite,
+      expirationDate: Math.floor(expires / 1000),
+    });
+  }
+}
+
+async function storedSessionToken() {
+  try {
+    const list = await session.defaultSession.cookies.get({ name: COOKIE_NAME, url: SITE_ORIGIN });
+    return list[0]?.value ?? '';
+  } catch {
+    return '';
+  }
+}
+
+/** A cookie can outlive a session. Ask the server once before skipping login. */
+async function hasLiveSession() {
+  const token = await storedSessionToken();
+  if (!token) return false;
+  try {
+    const reply = await requestJson('/api/me', { method: 'GET', token, timeout: 8000 });
+    if (reply.status === 200) return true;
+    if (reply.status === 401) {
+      await session.defaultSession.cookies
+        .remove(`${SITE_ORIGIN}/`, COOKIE_NAME)
+        .catch(() => undefined);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function failureMessage(reply) {
+  if (reply.status === 429) {
+    return reply.json?.error || 'Too many attempts. Wait a few minutes and try again.';
+  }
+  if (reply.status === 403) return reply.json?.error || 'The request was blocked. Try again.';
+  return reply.json?.error || 'Could not sign in. Try again.';
+}
+
+/** The password goes to the server once and is not kept anywhere. */
+async function signInWithPassword(username, password) {
+  const name = String(username ?? '').trim();
+  const secret = String(password ?? '');
+  if (!name) return { error: 'Type your username.' };
+  if (!secret) return { error: 'Type your password.' };
+  if (name.length > 64 || secret.length > 200) return { error: 'That is too long.' };
+
+  const reply = await requestJson('/api/auth/login', { body: { username: name, password: secret } });
+  if (reply.status === 200 && reply.json?.user) {
+    await storeSessionCookie(reply.setCookie);
+    return { ok: true };
+  }
+  if (reply.status === 200 && reply.json?.twoFactor && reply.json?.challenge) {
+    return { twoFactor: true, challenge: String(reply.json.challenge) };
+  }
+  return { error: failureMessage(reply) };
+}
+
+async function signInWithCode(challenge, code) {
+  const token = String(challenge ?? '');
+  const value = String(code ?? '').trim();
+  if (!token) return { expired: true, error: 'That sign-in expired. Sign in again.' };
+  if (value.length < 6) return { error: 'Type the 6-digit code, or a recovery code.' };
+  if (value.length > 40) return { error: 'That code is too long.' };
+
+  const reply = await requestJson('/api/auth/2fa', { body: { challenge: token, code: value } });
+  if (reply.status === 200 && reply.json?.user) {
+    await storeSessionCookie(reply.setCookie);
+    return { ok: true };
+  }
+  const message = failureMessage(reply);
+  if (reply.status === 401 && /expired/i.test(message)) return { expired: true, error: message };
+  return { error: message };
+}
+
+/**
+ * Sign-in is done: open the app window and keep the sign-in window until the
+ * app has painted, so the user never looks at an empty desktop. A timer closes
+ * it anyway if the app is very slow, so the window cannot trap the user.
+ */
+function finishSignIn() {
+  if (switchingToApp) return;
+  switchingToApp = true;
+  createMainWindow();
+  setTimeout(() => {
+    if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close();
+    switchingToApp = false;
+  }, 12_000);
+}
+
+function registerLoginBridge() {
+  ipcMain.handle('cove:sign-in', async (_event, payload) => {
+    try {
+      const result = await signInWithPassword(payload?.username, payload?.password);
+      if (result.ok) finishSignIn();
+      return result;
+    } catch (error) {
+      logUpdate(`sign-in failed: ${error.message}`);
+      return { error: 'The app could not reach Cove. Check your connection.' };
+    }
+  });
+
+  ipcMain.handle('cove:two-factor', async (_event, payload) => {
+    try {
+      const result = await signInWithCode(payload?.challenge, payload?.code);
+      if (result.ok) finishSignIn();
+      return result;
+    } catch (error) {
+      logUpdate(`two-factor failed: ${error.message}`);
+      return { error: 'The app could not reach Cove. Check your connection.' };
+    }
+  });
+
+  ipcMain.handle('cove:open', (_event, which) => {
+    // Sign-up needs the bot check, so it always opens in the normal browser.
+    openExternal(which === 'create' ? `${SITE}/app` : SITE);
+    return true;
+  });
+}
+
+/**
+ * The window the app opens with: a local sign-in page, not the website. It
+ * needs no network to draw, so it appears at once even on a slow line.
+ */
+function createLoginWindow() {
+  if (loginWindow && !loginWindow.isDestroyed()) {
+    loginWindow.focus();
+    return;
+  }
+
+  loginWindow = new BrowserWindow({
+    width: 980,
+    height: 740,
+    minWidth: 420,
+    minHeight: 560,
+    show: false,
+    title: 'Cove',
+    backgroundColor: '#0b1220',
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, 'login-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: false,
+      devTools: !app.isPackaged,
+    },
+  });
+
+  loginWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) openExternal(url);
+    return { action: 'deny' };
+  });
+
+  // The local page never navigates. Any http link goes to the real browser.
+  loginWindow.webContents.on('will-navigate', (event, target) => {
+    event.preventDefault();
+    if (/^https?:\/\//i.test(target)) openExternal(target);
+  });
+
+  loginWindow.webContents.on('did-finish-load', () => {
+    if (!SMOKE) return;
+    const url = loginWindow.webContents.getURL();
+    const title = loginWindow.webContents.getTitle();
+    console.log(`ready url=${url} title=${title}`);
+    const probe = async () => {
+      if (!SMOKE_LOGIN) return;
+      const cut = SMOKE_LOGIN.indexOf(':');
+      const name = cut === -1 ? SMOKE_LOGIN : SMOKE_LOGIN.slice(0, cut);
+      const pass = cut === -1 ? '' : SMOKE_LOGIN.slice(cut + 1);
+      const result = await signInWithPassword(name, pass).catch(() => ({ error: 'unreachable' }));
+      const shown = result.ok ? 'ok' : result.twoFactor ? 'two-factor' : `error:${result.error}`;
+      console.log(`probe ${shown}`);
+      if (result.ok) {
+        const kept = await hasLiveSession();
+        console.log(`session=${kept ? 'stored' : 'missing'}`);
+      }
+    };
+    void probe().finally(() => setTimeout(() => app.quit(), 1200));
+  });
+
+  loginWindow.webContents.on('did-fail-load', (_event, code, description) => {
+    console.error(`[cove] sign-in page failed to load (${code} ${description})`);
+    if (SMOKE) app.exit(1);
+  });
+
+  loginWindow.once('ready-to-show', () => {
+    const wait = Math.max(0, splashOpenedAt ? SPLASH_MIN_MS - (Date.now() - splashOpenedAt) : 0);
+    setTimeout(() => {
+      if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
+      if (!SMOKE && loginWindow && !loginWindow.isDestroyed()) {
+        loginWindow.show();
+        loginWindow.focus();
+      }
+    }, wait);
+  });
+
+  loginWindow.on('closed', () => {
+    loginWindow = null;
+    if (!switchingToApp && !mainWindow && !SMOKE) app.quit();
+  });
+
+  void loginWindow.loadFile(path.join(__dirname, 'login.html'));
+
+  setTimeout(() => {
+    if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
+    if (!SMOKE && loginWindow && !loginWindow.isVisible()) {
+      loginWindow.show();
+      loginWindow.focus();
+    }
+  }, 5000);
 }
 
 function createSplash() {
@@ -83,6 +416,10 @@ function createSplash() {
 }
 
 function createMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.focus();
+    return;
+  }
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 832,
@@ -144,6 +481,9 @@ function createMainWindow() {
         mainWindow.show();
         mainWindow.focus();
       }
+      // The app is visible, so the sign-in window has done its job.
+      if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close();
+      switchingToApp = false;
     }, wait);
   });
 
@@ -152,6 +492,8 @@ function createMainWindow() {
   });
 
   void mainWindow.loadURL(`${SITE}/app`);
+
+  // A signed-in user goes straight to the app and the sign-in window is gone.
 
   // If the page never finishes loading, do not leave the user on the splash
   // forever: show the window so the browser error page is visible.
@@ -305,14 +647,26 @@ function buildMenu() {
   );
 }
 
+/**
+ * Signed in already? Then the app. Otherwise the local sign-in page. A fresh
+ * build machine has no cookie, so a smoke run still lands on the sign-in page.
+ */
+async function openFirstWindow() {
+  const live = await hasLiveSession();
+  if (live) createMainWindow();
+  else createLoginWindow();
+}
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (!mainWindow) return;
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
+    // The window may still be the sign-in page, so focus whichever is open.
+    const window = mainWindow || loginWindow;
+    if (!window || window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    window.focus();
   });
 
   app.whenReady().then(() => {
@@ -320,9 +674,10 @@ if (!gotLock) {
     updater = setupUpdater();
     app.setAppUserModelId('com.cove.desktop');
     lockPermissions();
+    registerLoginBridge();
 
     if (!SMOKE) createSplash();
-    createMainWindow();
+    void openFirstWindow();
 
     if (!SMOKE) {
       // Quiet check on start, then every six hours while the app stays open.
@@ -339,7 +694,7 @@ if (!gotLock) {
     }
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createMainWindow();
+      if (BrowserWindow.getAllWindows().length === 0) void openFirstWindow();
     });
   });
 

@@ -12,6 +12,7 @@ import { take, waitSeconds, remaining } from './rate.mjs';
 import { visitorAddress } from './client-ip.mjs';
 import { createPolicy, initPolicy } from './policy.mjs';
 import { createPush } from './push.mjs';
+import { createBusRouter } from './internal.mjs';
 import { contentPages } from './pages.mjs';
 import { landingPage } from './landing.mjs';
 import { startMediaPrune } from './mediaPrune.mjs';
@@ -201,6 +202,10 @@ app.use('/api', (req, res, next) => {
 });
 
 app.use(express.json({ limit: '96kb', strict: true }));
+
+// Events from the other machines of this app. Off unless COVE_PEERS and
+// COVE_BUS_SECRET are set, and refused for anything that came via the proxy.
+app.use(createBusRouter(express));
 
 // Cross-site request guard: a state-changing call must come from this origin.
 // Browsers send Origin on every non-GET fetch, so a hostile page is refused

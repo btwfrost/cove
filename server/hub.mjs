@@ -1,5 +1,6 @@
 import { guildIdsForUser, guildMemberIds } from './rooms.mjs';
 import { channelAccess } from './perms.mjs';
+import { BUS_ON, forwardEvent, remoteOnlineIds } from './bus.mjs';
 
 /** @type {Map<string, Set<import('ws').WebSocket>>} */
 const sockets = new Map();
@@ -50,20 +51,50 @@ export function presenceSnapshot(userIds) {
     .map((id) => ({ userId: id, status: getPresence(id) }));
 }
 
+/**
+ * The same list, plus everyone who holds a socket on another machine. A peer
+ * cannot report a custom status here, so those people show as online.
+ */
+export async function onlineSnapshot(userIds) {
+  const local = new Map(presenceSnapshot(userIds).map((one) => [one.userId, one.status]));
+  if (!BUS_ON) return [...local.entries()].map(([userId, status]) => ({ userId, status }));
+  const remote = await remoteOnlineIds();
+  for (const id of userIds) {
+    if (!local.has(id) && remote.has(id)) local.set(id, 'online');
+  }
+  return [...local.entries()].map(([userId, status]) => ({ userId, status }));
+}
+
+/** Everyone with a socket on this machine. */
+export function localOnlineIds() {
+  return [...sockets.keys()];
+}
+
 function send(ws, payload) {
   if (ws.readyState === 1) {
     ws.send(JSON.stringify(payload));
   }
 }
 
+/** Local delivery only. A forwarded event goes through this and stops here. */
+export function deliverLocal(userIds, payload) {
+  for (const id of new Set(userIds)) {
+    const set = sockets.get(id);
+    if (!set) continue;
+    for (const ws of set) send(ws, payload);
+  }
+}
+
 export function sendToUser(userId, payload) {
   const set = sockets.get(userId);
-  if (!set) return;
-  for (const ws of set) send(ws, payload);
+  if (set) for (const ws of set) send(ws, payload);
+  forwardEvent([userId], payload);
 }
 
 export function sendToUsers(userIds, payload) {
-  for (const id of new Set(userIds)) sendToUser(id, payload);
+  const ids = [...new Set(userIds)];
+  deliverLocal(ids, payload);
+  forwardEvent(ids, payload);
 }
 
 /** Everyone who shares at least one guild with the user. */
@@ -87,11 +118,14 @@ export async function broadcastGuild(guildId, payload, exceptUserId) {
  */
 export async function broadcastChannel(channelId, guildId, payload, exceptUserId) {
   const ids = await guildMemberIds(guildId);
+  const allowed = [];
   for (const id of ids) {
     if (id === exceptUserId) continue;
     const access = await channelAccess(channelId, guildId, id, 'viewChannel');
-    if (access.ok) sendToUser(id, payload);
+    if (access.ok) allowed.push(id);
   }
+  // One event for the whole audience, and one bus post, not one per member.
+  sendToUsers(allowed, payload);
 }
 
 export function socketCount() {

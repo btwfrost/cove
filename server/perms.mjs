@@ -148,6 +148,8 @@ export function rank(role) {
  * channels or members clears them, so a new deny is never far behind.
  * COVE_PERM_CACHE_MS=0 turns the cache off, which the perf script uses.
  */
+import { forwardForget } from './bus.mjs';
+
 const CACHE_MS = Number(process.env.COVE_PERM_CACHE_MS ?? 15_000);
 const CACHE_MAX = 20_000;
 const cache = new Map();
@@ -156,6 +158,13 @@ const cache = new Map();
 let epoch = 0;
 
 export function forgetPermissions() {
+  forgetLocalPermissions();
+  // Another machine may hold an old answer for this member too.
+  forwardForget();
+}
+
+/** Same, on this machine only. A forwarded forget uses this one. */
+export function forgetLocalPermissions() {
   epoch += 1;
   cache.clear();
 }

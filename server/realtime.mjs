@@ -5,6 +5,7 @@ import {
   addSocket,
   broadcastGuild,
   getPresence,
+  onlineSnapshot,
   hasSockets,
   broadcastChannel,
   removeSocket,
@@ -57,8 +58,10 @@ async function peersOf(userId) {
 }
 
 // Abuse guards. A user can open a handful of tabs; a script gets refused.
-const MAX_SOCKETS_PER_USER = 10;
-const MAX_SOCKETS_PER_IP = 30;
+// An office, a school or a mobile network can put many real people behind
+// one address, so the address gets a roomier cap than one person.
+const MAX_SOCKETS_PER_USER = 20;
+const MAX_SOCKETS_PER_IP = 100;
 const MAX_MESSAGES_PER_WINDOW = 40;
 const MESSAGE_WINDOW_MS = 10_000;
 
@@ -200,9 +203,9 @@ export function attachRealtime(server) {
     if (first) setPresence(userId, user.status);
 
     const peers = await peersOf(userId);
-    const online = peers
-      .filter((id) => getPresence(id) !== 'offline')
-      .map((id) => ({ userId: id, status: getPresence(id) }));
+    // Includes members whose socket is on another machine, so nobody looks
+    // offline just because they were routed to a different region.
+    const online = await onlineSnapshot(peers);
 
     const visibleChannels = new Set();
     for (const guildId of await guildIdsForUser(userId)) {

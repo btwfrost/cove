@@ -8,6 +8,7 @@ import http from 'node:http';
 import path from 'node:path';
 import WebSocket from 'ws';
 import { buildIceServers } from '../server/rtc.mjs';
+import { bitsFromNames } from '../server/perms.mjs';
 import { codeFor } from '../server/totp.mjs';
 import { verifyTurnstile } from '../server/turnstile.mjs';
 
@@ -1170,6 +1171,129 @@ try {
     permissions: [],
   });
   check('a server stops at 20 made roles', tooMany.status === 400, JSON.stringify(tooMany.data));
+
+  /* ------------------------------------- access cache and chat writes */
+
+  // Chat messages use the same router as role and member changes. A blanket
+  // cache clear after every write therefore ran after every message and made
+  // the next read rebuild the access of the whole server. These checks lock
+  // both halves of the rule: chat keeps the cache, an access change drops it.
+  const cacheRoom = await alice.request('POST', `/guilds/${guild.id}/channels`, {
+    name: 'cache-room',
+    type: 'text',
+  });
+  const cacheRoomId = cacheRoom.data.channel?.id;
+  check(
+    'the owner makes a room to test the access cache',
+    cacheRoom.status === 201 && Boolean(cacheRoomId),
+    JSON.stringify(cacheRoom.data),
+  );
+
+  async function fastestRead(client, channelId, tries = 3) {
+    let best = Number.POSITIVE_INFINITY;
+    let status = 0;
+    for (let index = 0; index < tries; index += 1) {
+      const started = Date.now();
+      const answer = await client.request('GET', `/channels/${channelId}/messages`);
+      const ms = Date.now() - started;
+      status = answer.status;
+      if (ms < best) best = ms;
+    }
+    return { ms: best, status };
+  }
+
+  const firstRead = await dave.request('GET', `/channels/${cacheRoomId}/messages`);
+  check('a member reads the new room', firstRead.status === 200, `${firstRead.status}`);
+
+  const chatProbe = await dave.request('POST', `/channels/${cacheRoomId}/messages`, {
+    content: 'cache probe',
+  });
+  check('a member writes in the room', chatProbe.status === 201, `${chatProbe.status}`);
+
+  const warmRead = await fastestRead(dave, cacheRoomId);
+  check('a member reads the room after a message', warmRead.status === 200, `${warmRead.status}`);
+
+  // Deterministic half: a change made behind the API cannot be seen while the
+  // cache is warm. If a chat write cleared the cache, the next read would go
+  // cold, see the row below and return 404.
+  const { default: pgModule } = await import('pg');
+  const directSsl = /127.0.0.1|localhost/.test(String(process.env.DATABASE_URL))
+    ? false
+    : { rejectUnauthorized: false };
+  const direct = new pgModule.Client({ connectionString: testUrl, ssl: directSsl });
+  await direct.connect();
+  await direct.query(
+    `INSERT INTO channel_overrides (channel_id, role_id, allow, deny)
+     VALUES ($1, 'member', 0, $2)
+     ON CONFLICT (channel_id, role_id) DO UPDATE SET deny = $2`,
+    [cacheRoomId, bitsFromNames(['viewChannel'])],
+  );
+  const hiddenBehindCache = await dave.request('GET', `/channels/${cacheRoomId}/messages`);
+  check(
+    'a warm answer survives an out-of-band row',
+    hiddenBehindCache.status === 200,
+    `${hiddenBehindCache.status}`,
+  );
+
+  await dave.request('POST', `/channels/${cacheRoomId}/messages`, { content: 'second probe' });
+  const stillWarm = await dave.request('GET', `/channels/${cacheRoomId}/messages`);
+  check(
+    'a chat write does not drop the cache on the next read',
+    stillWarm.status === 200,
+    `${stillWarm.status}`,
+  );
+
+  const denyView = await alice.request('PUT', `/channels/${cacheRoomId}/permissions`, {
+    roleId: 'member',
+    allow: [],
+    deny: ['viewChannel'],
+  });
+  check('the owner denies seeing the room', denyView.status === 200, `${denyView.status}`);
+
+  const hiddenAtOnce = await dave.request('GET', `/channels/${cacheRoomId}/messages`);
+  check(
+    'a deny applies to the very next read',
+    hiddenAtOnce.status === 404,
+    `${hiddenAtOnce.status}`,
+  );
+  const sendDenied = await dave.request('POST', `/channels/${cacheRoomId}/messages`, {
+    content: 'should not land',
+  });
+  check(
+    'a deny applies to the very next message',
+    sendDenied.status === 404,
+    `${sendDenied.status}`,
+  );
+
+  await alice.request('PUT', `/channels/${cacheRoomId}/permissions`, {
+    roleId: 'member',
+    allow: [],
+    deny: [],
+  });
+  const openAgain = await dave.request('GET', `/channels/${cacheRoomId}/messages`);
+  check('removing the deny opens the room at once', openAgain.status === 200, `${openAgain.status}`);
+
+  // A kick is a membership change. A failure after the row is gone must not
+  // leave the removed member with a cached allow.
+  await direct.query('DELETE FROM channel_overrides WHERE channel_id = $1', [cacheRoomId]);
+  await direct.end();
+  const beforeKick = await dave.request('GET', `/channels/${cacheRoomId}/messages`);
+  check('the member can read the room before the kick', beforeKick.status === 200, `${beforeKick.status}`);
+
+  const kicked = await alice.request('DELETE', `/guilds/${guild.id}/members/${daveId}`);
+  check('the owner kicks the member', kicked.status === 200, `${kicked.status}`);
+
+  const hiddenAfterKick = await dave.request('GET', `/channels/${cacheRoomId}/messages`);
+  check(
+    'a kick removes access on the very next read',
+    hiddenAfterKick.status === 404,
+    `${hiddenAfterKick.status}`,
+  );
+
+  const rejoined = await dave.request('POST', `/invites/${rotated.data.code}`);
+  check('the member joins again with the live code', rejoined.status === 200, `${rejoined.status}`);
+  const backAgain = await dave.request('GET', `/channels/${cacheRoomId}/messages`);
+  check('joining again restores access at once', backAgain.status === 200, `${backAgain.status}`);
 
   /* ---------------------------------------------------------- name rules */
 

@@ -89,6 +89,95 @@ const STYLE = `
       footer ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
     `;
 
+const HEADER = `
+    <header>
+      <img src="/logo.svg" alt="Cove logo" width="32" height="32" />
+      <a class="name" href="/">Cove</a>
+      <nav>
+        <a href="/about" class="hide-phone">About</a>
+        <a href="/faq" class="hide-phone">Questions</a>
+        <a href="/app" class="app">Open Cove</a>
+      </nav>
+    </header>`;
+
+/*
+ * The home page carries its own header and footer. It has one job: show the
+ * product and offer two ways in. The signed-in app and the legal pages keep the
+ * smaller chrome above, so nothing here changes them.
+ */
+const LANDING_HEADER = `
+    <header class="l-bar">
+      <div class="l-bar-in">
+        <a class="l-brand" href="/" aria-label="Cove home">
+          <img src="/logo.svg" alt="" width="30" height="30" />
+          <span>Cove</span>
+        </a>
+        <nav class="l-nav" aria-label="Main">
+          <a href="#why">Why Cove</a>
+          <a href="#features">Features</a>
+          <a href="#compare">Compare</a>
+          <a href="#questions">Questions</a>
+        </nav>
+        <div class="l-bar-cta">
+          <a class="l-signin" href="/app">Sign in</a>
+          <a class="l-btn l-btn-primary l-btn-sm" href="/app">Create your server</a>
+        </div>
+      </div>
+    </header>`;
+
+const LANDING_FOOTER = `
+    <footer class="l-foot" id="footer">
+      <div class="l-foot-top">
+        <div class="l-foot-brand">
+          <a class="l-brand" href="/">
+            <img src="/logo.svg" alt="" width="30" height="30" />
+            <span>Cove</span>
+          </a>
+          <p>Chat and voice for friends, clubs and small teams. Free, open source
+          and light enough to run on one small machine.</p>
+        </div>
+        <nav class="l-foot-cols" aria-label="Footer">
+          <div>
+            <h2>Product</h2>
+            <ul>
+              <li><a href="/app">Create a server</a></li>
+              <li><a href="/download">Download for Windows</a></li>
+              <li><a href="#features">Features</a></li>
+              <li><a href="#compare">Compare</a></li>
+            </ul>
+          </div>
+          <div>
+            <h2>Company</h2>
+            <ul>
+              <li><a href="/about">About</a></li>
+              <li><a href="/contact">Contact</a></li>
+              <li><a href="https://github.com/btwfrost/cove">Source code</a></li>
+              <li><a href="/faq">Questions</a></li>
+            </ul>
+          </div>
+          <div>
+            <h2>Legal</h2>
+            <ul>
+              <li><a href="/terms">Terms</a></li>
+              <li><a href="/privacy">Privacy</a></li>
+              <li><a href="/rules">Rules</a></li>
+            </ul>
+          </div>
+          <div>
+            <h2>Status</h2>
+            <ul>
+              <li><a href="/status">Service status</a></li>
+            </ul>
+            <p class="l-foot-note">Live health of the app, the database and voice.</p>
+          </div>
+        </nav>
+      </div>
+      <div class="l-foot-bottom">
+        <p>© 2026 Cove. Code under the MIT licence.</p>
+        <p class="l-foot-made">Made for small communities.</p>
+      </div>
+    </footer>`;
+
 const FOOTER = `
       <footer>
         <ul>
@@ -105,8 +194,19 @@ const FOOTER = `
         <p>Cove is open source under the MIT licence.</p>
       </footer>`;
 
-export function page({ title, description, path, body, jsonLd, image = '/og.png', css = '' }) {
+export function page({
+  title,
+  description,
+  path,
+  body,
+  jsonLd,
+  image = '/og.png',
+  css = '',
+  chrome = 'default',
+}) {
   const url = `${ORIGIN}${path}`;
+  const header = chrome === 'landing' ? LANDING_HEADER : HEADER;
+  const footer = chrome === 'landing' ? LANDING_FOOTER : FOOTER;
   return `<!doctype html>
 <html lang="en" class="dark">
   <head>
@@ -127,18 +227,10 @@ export function page({ title, description, path, body, jsonLd, image = '/og.png'
     <style>${STYLE}${css}</style>${jsonLd ? `\n    <script type="application/ld+json">\n${jsonLd}\n    </script>` : ''}
   </head>
   <body>
-    <header>
-      <img src="/logo.svg" alt="Cove logo" width="32" height="32" />
-      <a class="name" href="/">Cove</a>
-      <nav>
-        <a href="/about" class="hide-phone">About</a>
-        <a href="/faq" class="hide-phone">Questions</a>
-        <a href="/app" class="app">Open Cove</a>
-      </nav>
-    </header>
+${header}
     <main>
 ${body}
-    </main>${FOOTER}
+    </main>${footer}
   </body>
 </html>
 `;

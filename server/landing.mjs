@@ -1,285 +1,658 @@
 // The public home page. It is written on the server so a search engine and a
 // slow phone both get the full text without running the app.
+//
+// Design notes, kept here so the next edit does not undo them:
+// - one promise in the first screen, two actions, one real screenshot;
+// - the rows below argue in plain sentences, not slogans;
+// - every number on this page is a real limit from the server or the README;
+// - no web font, no analytics, no script: the whole page is HTML and one inline
+//   stylesheet, so it paints in one round trip.
 import { installer, page } from './pages.mjs';
 
 const CSS = `
+  /* ---------------------------------------------------------------- palette */
+  main {
+    --ink: #070a10;
+    --panel: #0c1119;
+    --panel-2: #0f1622;
+    --line: rgba(255, 255, 255, 0.075);
+    --line-strong: rgba(255, 255, 255, 0.13);
+    --text: #e8eef7;
+    --muted: #a3b2c7;
+    --mint: #3ee0bb;
+    --mint-hi: #7ef3d6;
+    --mint-ink: #04241d;
+    padding: 0 0 1rem;
+    width: min(72rem, 100% - 2.5rem);
+    margin: 0 auto;
+  }
+  body { background: #070a10; }
   a { text-decoration: none; }
-  main { padding-top: 0; }
-  .hero {
-    display: grid; gap: 2.5rem; padding: 1.5rem 0 3rem;
-    grid-template-columns: 1fr;
+  img { max-width: 100%; }
+  .l-skip {
+    position: absolute; left: -9999px; top: 0; z-index: 100;
+    background: var(--mint); color: var(--mint-ink); padding: 0.75rem 1rem;
+    border-radius: 0 0 10px 0; font-weight: 650;
   }
-  @media (min-width: 900px) {
-    .hero { grid-template-columns: 1.1fr 0.9fr; align-items: center; gap: 4rem; padding: 2.5rem 0 4rem; }
+  .l-skip:focus { left: 0; }
+  main a:focus-visible, main summary:focus-visible, .l-bar a:focus-visible,
+  .l-foot a:focus-visible {
+    outline: 2px solid #8ff8de; outline-offset: 3px; border-radius: 8px;
   }
-  .eyebrow {
-    display: inline-flex; align-items: center; gap: 0.5rem;
-    font-size: 0.78rem; letter-spacing: 0.08em; text-transform: uppercase;
-    color: #5eead4; margin: 0 0 1rem;
+
+  /* ------------------------------------------------------------------ bar */
+  header.l-bar {
+    width: 100%; margin: 0; padding: 0; display: block;
+    position: sticky; top: 0; z-index: 40;
+    background: rgba(7, 10, 16, 0.82);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    border-bottom: 1px solid var(--line, rgba(255,255,255,0.075));
   }
-  .eyebrow::before { content: ''; width: 18px; height: 1px; background: #2dd4bf; opacity: 0.7; }
-  .hero h1 {
-    margin: 0; font-size: clamp(2.3rem, 5.4vw, 3.6rem); line-height: 1.06;
-    letter-spacing: -0.03em; max-width: 18ch; color: #f8fafc;
+  .l-bar-in {
+    width: min(72rem, 100% - 2.5rem); margin: 0 auto;
+    display: flex; align-items: center; gap: 1rem; min-height: 68px;
   }
-  .hero h1 em { font-style: normal; color: #5eead4; }
-  .hero .lede { margin: 1.25rem 0 0; max-width: 46ch; font-size: 1.08rem; line-height: 1.65; color: #9fb0c6; }
-  .cta { display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem; margin: 2rem 0 0; }
-  .btn {
+  .l-brand {
+    display: inline-flex; align-items: center; gap: 0.6rem;
+    color: #f8fafc; font-weight: 700; letter-spacing: -0.015em; font-size: 1.05rem;
+    min-height: 44px;
+  }
+  .l-brand img { width: 30px; height: 30px; display: block; }
+  .l-nav { display: flex; align-items: center; gap: 0.15rem; margin-left: 1.25rem; }
+  /* No script on this page, so the small screen keeps the two ways in and
+     drops the section links, which are reachable by scrolling anyway. */
+  @media (max-width: 960px) { .l-nav { display: none; } }
+  @media (max-width: 380px) { .l-signin { display: none; } }
+  .l-nav a {
+    color: #a9b8cc; padding: 0.55rem 0.7rem; border-radius: 8px;
+    font-size: 0.92rem; min-height: 40px; display: inline-flex; align-items: center;
+  }
+  .l-nav a:hover { color: #f2f7fd; background: rgba(255,255,255,0.05); }
+  .l-bar-cta { margin-left: auto; display: flex; align-items: center; gap: 0.4rem; }
+  .l-signin {
+    color: #cfdaea; font-size: 0.92rem; padding: 0.6rem 0.6rem;
+    min-height: 44px; display: inline-flex; align-items: center; border-radius: 8px;
+  }
+  .l-signin:hover { color: #fff; background: rgba(255,255,255,0.05); }
+
+  /* --------------------------------------------------------------- buttons */
+  .l-btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
-    min-height: 48px; padding: 0 1.35rem; border-radius: 999px;
-    font-size: 0.95rem; font-weight: 600; text-decoration: none; white-space: nowrap;
-    border: 1px solid transparent; transition: background 0.15s, border-color 0.15s, color 0.15s;
+    min-height: 50px; padding: 0 1.4rem; border-radius: 12px;
+    font-size: 0.98rem; font-weight: 650; letter-spacing: -0.005em;
+    white-space: nowrap; max-width: 100%;
+    border: 1px solid transparent; color: var(--text);
+    transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
   }
-  .btn.primary { background: #3ee0bb; color: #05221b; }
-  .btn.primary:hover { background: #6ceacb; }
-  .btn.ghost { border-color: rgba(255,255,255,0.14); color: #e2e8f0; }
-  .btn.ghost:hover { border-color: rgba(255,255,255,0.28); background: rgba(255,255,255,0.04); }
-  .btn.soon { color: #6f8199; padding: 0 0.25rem; min-height: 40px; cursor: default; }
+  .l-btn:active { transform: translateY(1px); }
+  .l-btn-primary { background: var(--mint); color: var(--mint-ink); }
+  .l-btn-primary:hover { background: var(--mint-hi); }
+  .l-btn-ghost { border-color: var(--line-strong); background: rgba(255,255,255,0.02); }
+  .l-btn-ghost:hover { border-color: rgba(255,255,255,0.3); background: rgba(255,255,255,0.05); }
+  .l-btn-sm { min-height: 44px; padding: 0 1.05rem; font-size: 0.9rem; border-radius: 10px; }
   @media (max-width: 420px) {
-    .btn { min-height: 46px; font-size: 0.92rem; padding: 0 1.15rem; }
+    .l-btn-sm { padding: 0 0.85rem; font-size: 0.85rem; }
+    .l-bar-in { width: min(72rem, 100% - 1.5rem); }
   }
-  .hint { margin: 0.9rem 0 0; font-size: 0.85rem; color: #6f8199; }
-  .hint a { color: #8ea3bb; text-decoration: none; border-bottom: 1px solid rgba(255,255,255,0.12); }
-  .hint a:hover { color: #5eead4; border-color: #2dd4bf; }
 
-  /* A quiet preview instead of a box: three lines of a chat and a voice row. */
-  .preview { display: grid; gap: 0.55rem; }
-  .line { display: flex; gap: 0.7rem; align-items: flex-start; }
-  .dot {
-    width: 30px; height: 30px; flex: 0 0 30px; border-radius: 50%;
-    background: rgba(94,234,212,0.16); color: #5eead4;
-    display: grid; place-items: center; font-size: 0.72rem; font-weight: 700;
+  /* ------------------------------------------------------------------ hero */
+  main > section { border-top: 1px solid var(--line); }
+  .l-hero {
+    border-top: 0 !important;
+    display: grid; gap: 2.25rem;
+    padding: clamp(2rem, 5vw, 3.75rem) 0 clamp(2rem, 5vw, 3rem);
   }
-  .line .who { font-size: 0.8rem; color: #cbd5e1; font-weight: 600; }
-  .line .said { font-size: 0.9rem; color: #8b9cb2; line-height: 1.45; }
-  .voice {
-    display: flex; align-items: center; gap: 0.55rem; margin-top: 1.1rem;
-    padding-top: 1.1rem; border-top: 1px solid rgba(255,255,255,0.06);
-    font-size: 0.85rem; color: #9fb0c6;
+  @media (min-width: 960px) {
+    .l-hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1.02fr); gap: 3.5rem; align-items: center; }
   }
-  .pulse { width: 8px; height: 8px; border-radius: 50%; background: #3ee0bb; box-shadow: 0 0 0 4px rgba(62,224,187,0.16); }
-
-  section { padding: 3rem 0; border-top: 1px solid rgba(255,255,255,0.055); }
-  @media (min-width: 900px) { section { padding: 4rem 0; } }
-  .section-head { max-width: 60ch; }
-  .section-head h2 { margin: 0; font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -0.02em; color: #f8fafc; }
-  .section-head p { margin: 0.6rem 0 0; color: #8b9cb2; }
-
-  .facts { display: grid; gap: 0; margin-top: 2rem; grid-template-columns: 1fr; }
-  @media (min-width: 720px) { .facts { grid-template-columns: 1fr 1fr; column-gap: 3rem; } }
-  .fact { padding: 1.1rem 0; border-top: 1px solid rgba(255,255,255,0.055); }
-  .fact h3 { margin: 0 0 0.3rem; font-size: 0.98rem; color: #f1f5f9; font-weight: 600; }
-  .fact p { margin: 0; font-size: 0.92rem; line-height: 1.55; color: #8b9cb2; }
-
-  .table-wrap { margin: 2rem 0 0; overflow-x: auto; }
-  table { width: 100%; border-collapse: collapse; font-size: 0.93rem; min-width: 36rem; }
-  th, td { text-align: left; padding: 0.85rem 0.75rem; border-bottom: 1px solid rgba(255,255,255,0.055); }
-  th { font-size: 0.78rem; letter-spacing: 0.06em; text-transform: uppercase; color: #6f8199; font-weight: 600; }
-  th:first-child, td:first-child { padding-left: 0.25rem; }
-  td:first-child { color: #b6c4d6; }
-  td.yes { color: #5eead4; }
-  td.no { color: #8494a8; }
-  .fine { margin: 0.9rem 0 0; font-size: 0.8rem; color: #6f8199; }
-
-  .download {
-    display: grid; gap: 1.5rem; align-items: center; padding: 3rem 0;
-    border-top: 1px solid rgba(255,255,255,0.055);
+  .l-eyebrow {
+    display: inline-flex; align-items: center; gap: 0.5rem; margin: 0 0 1.15rem;
+    font-size: 0.78rem; letter-spacing: 0.1em; text-transform: uppercase;
+    color: #8fe9d3; font-weight: 600;
   }
-  @media (min-width: 900px) { .download { grid-template-columns: 1.2fr 1fr; gap: 3rem; } }
-  .download h2 { margin: 0; font-size: clamp(1.5rem, 3vw, 2rem); letter-spacing: -0.02em; color: #f8fafc; }
-  .download p { margin: 0.6rem 0 0; color: #8b9cb2; max-width: 46ch; }
+  .l-pip {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--mint);
+    box-shadow: 0 0 0 4px rgba(62, 224, 187, 0.14);
+  }
+  .l-h1, .hero h1 {
+    margin: 0; color: #f8fbff;
+    font-size: clamp(2.15rem, 5.6vw, 3.85rem); line-height: 1.04;
+    letter-spacing: -0.035em; font-weight: 720; max-width: 15ch;
+    text-wrap: balance;
+  }
+  .l-h1 em, .hero h1 em { font-style: normal; color: var(--mint); }
+  .l-lede {
+    margin: 1.15rem 0 0; max-width: 44ch; color: var(--muted);
+    font-size: clamp(1rem, 1.6vw, 1.1rem); line-height: 1.62;
+  }
+  .l-cta { display: flex; flex-wrap: wrap; gap: 0.6rem; margin: 1.9rem 0 0; }
+  .l-cta .l-btn { flex: 1 1 auto; }
+  @media (min-width: 480px) { .l-cta .l-btn { flex: 0 0 auto; } }
+  .l-trust {
+    list-style: none; padding: 0; margin: 1.35rem 0 0;
+    display: flex; flex-wrap: wrap; gap: 0.4rem 1.1rem;
+    font-size: 0.87rem; color: #8b9cb2;
+  }
+  .l-trust li { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .l-trust li::before {
+    content: "✓"; width: 15px; height: 15px; border-radius: 50%;
+    background: rgba(62,224,187,0.16); color: #9df8e2;
+    box-shadow: inset 0 0 0 1px rgba(62,224,187,0.4);
+    display: inline-grid; place-items: center; flex: 0 0 auto;
+    font-size: 0.58rem; line-height: 1;
+  }
 
-  details { border-top: 1px solid rgba(255,255,255,0.055); padding: 1rem 0; }
-  details:last-of-type { border-bottom: 1px solid rgba(255,255,255,0.055); }
-  summary {
-    cursor: pointer; font-weight: 600; color: #eef2f7; list-style: none;
+  /* -------------------------------------------------------------- the shot */
+  .l-shot { margin: 0; display: grid; gap: 0.7rem; }
+  .l-frame {
+    position: relative; border-radius: 16px; overflow: hidden;
+    border: 1px solid var(--line-strong); background: var(--panel);
+    box-shadow: 0 30px 80px -40px rgba(0,0,0,0.9), 0 0 0 1px rgba(0,0,0,0.35);
+  }
+  .l-frame::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    border-radius: 16px; box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
+  }
+  .l-shot-bar {
+    display: flex; align-items: center; gap: 0.55rem;
+    padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--line);
+    background: linear-gradient(180deg, #111a27, #0d141e);
+    font-size: 0.78rem; color: #93a3b8;
+  }
+  .l-shot-guild { color: #e6eef8; font-weight: 650; }
+  .l-shot-chan { color: #94a6bc; }
+  .l-shot-voice {
+    margin-left: auto; display: inline-flex; align-items: center; gap: 0.4rem;
+    color: #b7c6d8; background: rgba(62,224,187,0.09);
+    border: 1px solid rgba(62,224,187,0.22); border-radius: 999px;
+    padding: 0.2rem 0.6rem; font-size: 0.72rem; white-space: nowrap;
+  }
+  .l-live { width: 6px; height: 6px; border-radius: 50%; background: var(--mint); }
+  .l-frame img { display: block; width: 100%; height: auto; }
+  .l-shot figcaption { font-size: 0.8rem; color: #7f90a6; padding-left: 0.15rem; }
+  /* On a phone the picture is the phone itself: no fake window bar, a rounded
+     edge, and a width that keeps it shorter than two screens. */
+  @media (max-width: 700px) {
+    .l-frame { max-width: 21rem; margin: 0 auto; border-radius: 26px; }
+    .l-frame::after { border-radius: 26px; }
+    .l-shot-bar { display: none; }
+    .l-shot figcaption { text-align: center; }
+  }
+
+  /* -------------------------------------------------------------- the strip */
+  .l-strip { padding: 0 !important; border-top: 1px solid var(--line) !important; }
+  .l-strip ul {
+    list-style: none; margin: 0; padding: 0;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  @media (min-width: 820px) { .l-strip ul { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  @media (max-width: 819px) {
+    .l-strip li:nth-child(odd) { border-left: 0; padding-left: 0; }
+    .l-strip li:nth-child(n + 3) { border-top: 1px solid var(--line); }
+  }
+  .l-strip li {
+    padding: 1.1rem 0.9rem 1.15rem; border-left: 1px solid var(--line);
+  }
+  .l-strip li:first-child { border-left: 0; padding-left: 0; }
+  .l-strip b {
+    display: block; color: #f1f7ff; font-size: 1.12rem; letter-spacing: -0.015em;
+    margin-bottom: 0.15rem;
+  }
+  .l-strip span { font-size: 0.82rem; color: #8b9cb2; }
+
+  /* --------------------------------------------------------------- sections */
+  .l-sec { padding: clamp(2.75rem, 5vw, 4rem) 0; }
+  .l-label {
+    margin: 0 0 0.85rem; font-size: 0.74rem; letter-spacing: 0.11em;
+    text-transform: uppercase; color: #7d90a8; font-weight: 650;
+  }
+  .l-h2 {
+    margin: 0; color: #f6faff; font-size: clamp(1.55rem, 3.2vw, 2.35rem);
+    line-height: 1.14; letter-spacing: -0.028em; font-weight: 700; max-width: 28ch;
+    text-wrap: balance;
+  }
+  .l-sub { margin: 0.75rem 0 0; color: var(--muted); max-width: 54ch; font-size: 1rem; line-height: 1.65; }
+
+  .l-ledger { margin-top: 2rem; border-top: 1px solid var(--line); }
+  .l-row {
+    display: grid; gap: 0.5rem; padding: 1.6rem 0;
+    border-bottom: 1px solid var(--line);
+  }
+  @media (min-width: 860px) {
+    .l-row { grid-template-columns: 8.5rem minmax(0, 1fr) minmax(0, 1.15fr); gap: 2.25rem; align-items: start; }
+  }
+  .l-row h3 { margin: 0; font-size: 1.18rem; letter-spacing: -0.015em; color: #f3f8ff; font-weight: 650; }
+  .l-row p { margin: 0; color: var(--muted); line-height: 1.66; font-size: 0.96rem; }
+  .l-row .l-label { margin: 0.2rem 0 0; }
+  .l-row ul { margin: 0.85rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.4rem; }
+  .l-row ul li {
+    color: #c0cee0; font-size: 0.9rem; display: flex; gap: 0.55rem; align-items: flex-start;
+  }
+  .l-row ul li::before {
+    content: "✓"; flex: 0 0 auto; width: 16px; height: 16px; margin-top: 0.14rem;
+    border-radius: 4px; border: 1px solid rgba(62,224,187,0.45);
+    background: rgba(62,224,187,0.14); color: #9df8e2;
+    display: grid; place-items: center; font-size: 0.62rem; line-height: 1;
+  }
+
+  /* --------------------------------------------------------------- features */
+  .l-grid {
+    margin-top: 1.9rem; display: grid; gap: 0.55rem;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr));
+  }
+  .l-card {
+    border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
+    padding: 0.95rem 1rem; display: flex; gap: 0.7rem; align-items: flex-start;
+  }
+  .l-card b { display: block; font-size: 0.94rem; color: #eaf2fc; font-weight: 620; }
+  .l-card span { font-size: 0.84rem; color: #8fa1b8; display: block; margin-top: 0.15rem; }
+  .l-tick {
+    flex: 0 0 auto; width: 18px; height: 18px; margin-top: 0.12rem; border-radius: 50%;
+    background: rgba(62,224,187,0.16); box-shadow: inset 0 0 0 1px rgba(62,224,187,0.4);
+    display: grid; place-items: center; color: #9df8e2; font-size: 0.62rem; line-height: 1;
+  }
+  .l-tick::after { content: "✓"; }
+
+  /* ---------------------------------------------------------------- compare */
+  .l-table-wrap { margin-top: 1.75rem; overflow-x: auto; border-radius: 12px; border: 1px solid var(--line); }
+  .l-table { width: 100%; border-collapse: collapse; font-size: 0.89rem; min-width: 34rem; }
+  .l-table th, .l-table td { text-align: left; padding: 0.8rem 0.85rem; border-bottom: 1px solid var(--line); }
+  .l-table tr:last-child td { border-bottom: 0; }
+  .l-table thead th {
+    font-size: 0.72rem; letter-spacing: 0.09em; text-transform: uppercase;
+    color: #8698b0; font-weight: 650; background: #0b111a; position: sticky; top: 0;
+  }
+  .l-table tbody th { font-weight: 500; color: #c7d5e6; }
+  .l-table td { color: #a9b8cc; }
+  .l-table .is-cove { background: rgba(62,224,187,0.055); color: #bff6e8; font-weight: 600; }
+  .l-table thead .is-cove { color: #8fe9d3; }
+  .l-fine { margin: 0.75rem 0 0; font-size: 0.79rem; color: #7d8fa6; }
+  .l-swipe { display: none; margin: 1rem 0 0; font-size: 0.78rem; color: #7d8fa6; }
+  @media (max-width: 640px) { .l-swipe { display: block; } }
+
+  /* ------------------------------------------------------------------- free */
+  .l-free {
+    margin-top: 0; display: grid; gap: 1.5rem;
+    border: 1px solid rgba(62,224,187,0.22); border-radius: 16px;
+    background:
+      radial-gradient(120% 140% at 0% 0%, rgba(62,224,187,0.10), transparent 55%),
+      var(--panel);
+    padding: clamp(1.4rem, 3vw, 2.2rem);
+  }
+  @media (min-width: 900px) { .l-free { grid-template-columns: 1.15fr 1fr; gap: 2.5rem; align-items: center; } }
+  .l-free h2 { margin: 0; font-size: clamp(1.4rem, 2.8vw, 1.95rem); letter-spacing: -0.02em; color: #f8fcff; }
+  .l-free p { margin: 0.7rem 0 0; color: #b6c5d8; line-height: 1.65; max-width: 46ch; }
+  .l-free ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
+  .l-free li { display: flex; gap: 0.55rem; color: #d3e0ef; font-size: 0.92rem; }
+  .l-free li::before {
+    content: "✓"; flex: 0 0 auto; width: 17px; height: 17px; margin-top: 0.16rem;
+    border-radius: 50%; background: rgba(62,224,187,0.18); color: #9df8e2;
+    box-shadow: inset 0 0 0 1px rgba(62,224,187,0.45);
+    display: grid; place-items: center; font-size: 0.6rem; line-height: 1;
+  }
+
+  /* --------------------------------------------------------------- download */
+  .l-dl {
+    display: grid; gap: 1.5rem; align-items: center;
+    border: 1px solid var(--line); border-radius: 16px; background: var(--panel-2);
+    padding: clamp(1.4rem, 3vw, 2.2rem);
+  }
+  @media (min-width: 900px) { .l-dl { grid-template-columns: 1.3fr 1fr; gap: 2.5rem; } }
+  .l-dl h2 { margin: 0; font-size: clamp(1.4rem, 2.8vw, 1.95rem); letter-spacing: -0.02em; color: #f8fcff; }
+  .l-dl p { margin: 0.7rem 0 0; color: var(--muted); line-height: 1.65; max-width: 46ch; }
+  .l-dl-actions { display: grid; gap: 0.55rem; }
+  .l-dl-actions .l-btn { width: 100%; }
+  .l-note { font-size: 0.79rem; color: #7d8fa6; margin: 0; }
+
+  /* -------------------------------------------------------------------- faq */
+  .l-faq { margin-top: 1.5rem; border-top: 1px solid var(--line); }
+  .l-faq details { border-bottom: 1px solid var(--line); padding: 0; }
+  .l-faq summary {
+    cursor: pointer; list-style: none; min-height: 56px;
     display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+    padding: 1rem 0; font-weight: 620; color: #edf4fd; font-size: 1rem;
   }
-  summary::-webkit-details-marker { display: none; }
-  summary::after { content: '+'; color: #5eead4; font-weight: 400; font-size: 1.1rem; }
-  details[open] summary::after { content: '−'; }
-  details p { margin: 0.7rem 0 0; color: #8b9cb2; max-width: 68ch; line-height: 1.65; }
+  .l-faq summary::-webkit-details-marker { display: none; }
+  .l-faq summary::after {
+    content: "+"; color: var(--mint); font-weight: 400; font-size: 1.25rem; line-height: 1;
+  }
+  .l-faq details[open] summary::after { content: "−"; }
+  .l-faq p { margin: 0 0 1.15rem; color: var(--muted); max-width: 68ch; line-height: 1.68; font-size: 0.95rem; }
 
-  .help { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 1.5rem; }
-  .help a {
-    display: inline-flex; align-items: center; min-height: 42px; padding: 0 1rem;
-    border-radius: 999px; border: 1px solid rgba(255,255,255,0.12);
-    color: #dbe4ee; font-size: 0.9rem; text-decoration: none;
+  /* ------------------------------------------------------------------- end */
+  .l-end { padding: clamp(2.5rem, 6vw, 4rem) 0 clamp(3rem, 7vw, 5rem); }
+  .l-end-in {
+    border: 1px solid var(--line-strong); border-radius: 18px;
+    background:
+      radial-gradient(90% 130% at 100% 0%, rgba(94,234,212,0.12), transparent 60%),
+      linear-gradient(180deg, #0e1622, #0a0f17);
+    padding: clamp(1.6rem, 4vw, 3rem);
+    display: grid; gap: 1.3rem;
   }
-  .help a:hover { border-color: #2dd4bf; color: #5eead4; }
-  .close-note { margin: 2rem 0 0; font-size: 0.83rem; color: #6b7c92; max-width: 70ch; line-height: 1.6; }
-  .close-note a { color: #8ea3bb; text-decoration: none; border-bottom: 1px solid rgba(255,255,255,0.12); }
+  @media (min-width: 820px) { .l-end-in { grid-template-columns: 1fr auto; align-items: center; } }
+  .l-end h2 { margin: 0; font-size: clamp(1.5rem, 3.2vw, 2.15rem); letter-spacing: -0.025em; color: #f8fcff; }
+  .l-end p { margin: 0.6rem 0 0; color: #a9b9cd; max-width: 44ch; }
+  .l-end .l-cta { margin: 0; }
+
+  /* ----------------------------------------------------------------- footer */
+  footer.l-foot {
+    width: 100%; margin: 0 auto; padding: 2.5rem 0 2rem;
+    border-top: 1px solid var(--line, rgba(255,255,255,0.075));
+    background: #060910;
+  }
+  .l-foot-top, .l-foot-bottom {
+    width: min(72rem, 100% - 2.5rem); margin: 0 auto;
+  }
+  .l-foot-top { display: grid; gap: 2rem; }
+  @media (min-width: 860px) { .l-foot-top { grid-template-columns: 1.1fr 2fr; gap: 3rem; } }
+  .l-foot-brand p {
+    margin: 0.85rem 0 0; color: #8698b0; font-size: 0.87rem; line-height: 1.6; max-width: 34ch;
+  }
+  .l-foot-cols { display: grid; gap: 1.75rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  @media (min-width: 620px) { .l-foot-cols { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  .l-foot h2 {
+    margin: 0 0 0.75rem; font-size: 0.74rem; letter-spacing: 0.11em;
+    text-transform: uppercase; color: #7d90a8; font-weight: 650;
+  }
+  .l-foot ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.1rem; }
+  .l-foot a {
+    color: #a9b8cc; font-size: 0.89rem; min-height: 36px;
+    display: inline-flex; align-items: center; text-decoration: none;
+  }
+  .l-foot a:hover { color: var(--mint-hi, #7ef3d6); }
+  .l-foot-note { margin: 0.4rem 0 0; font-size: 0.78rem; color: #74869c; line-height: 1.5; }
+  .l-foot-bottom {
+    margin-top: 2.25rem; padding-top: 1.15rem; border-top: 1px solid var(--line, rgba(255,255,255,0.075));
+    display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; justify-content: space-between;
+  }
+  .l-foot-bottom p { margin: 0; font-size: 0.81rem; color: #74869c; }
+  .l-foot-made { color: #93a4b8 !important; }
+
+  @media (prefers-reduced-motion: reduce) {
+    * { scroll-behavior: auto !important; transition: none !important; }
+  }
 `;
 
 const BODY = `
-      <main>
-        <section class="hero" style="border-top:0;">
-          <div>
-            <p class="eyebrow">Free and open source</p>
-            <h1>Voice and chat that <em>feels light</em>.</h1>
-            <p class="lede">
-              A small room for friends and teams. It opens in a browser, works on a
-              phone, and runs on one cheap server. No Nitro, no ID checks, no heavy
-              client.
-            </p>
-            <div class="cta">
-              <a class="btn primary" href="/app">Open Cove</a>
-              <a class="btn ghost" href="https://github.com/btwfrost/cove/raw/main/desktop/builds/__EXE__">Download for Windows</a>
-              <span class="btn soon" aria-disabled="true">macOS soon</span>
-            </div>
-            <p class="hint">
-              Free for everyone. The code is on <a href="https://github.com/btwfrost/cove">GitHub</a> under the MIT licence.
-            </p>
-          </div>
-          <div class="preview" aria-hidden="true">
-            <div class="line">
-              <span class="dot">AI</span>
-              <span>
-                <span class="who">alex</span><br />
-                <span class="said">Call in five? I made a room.</span>
-              </span>
-            </div>
-            <div class="line">
-              <span class="dot">RM</span>
-              <span>
-                <span class="who">rin</span><br />
-                <span class="said">Joining. The audio started before I let go of the mouse.</span>
-              </span>
-            </div>
-            <div class="voice"><span class="pulse"></span> 3 in Lounge · peer to peer</div>
-          </div>
-        </section>
+      <a class="l-skip" href="#content">Skip to content</a>
 
-        <section>
-          <div class="section-head">
-            <h2>Built for small groups</h2>
-            <p>The parts people use every day, without the parts that cost money.</p>
-          </div>
-          <div class="facts">
-            <div class="fact">
-              <h3>Voice in one click</h3>
-              <p>Audio goes straight between browsers. No bot, no waiting room, no
-              per-minute bill. Screen share and calls in direct messages work too.</p>
-            </div>
-            <div class="fact">
-              <h3>One app to host</h3>
-              <p>One Node process and one Postgres database. Fluxer needs about 25
-              services and Stoat about 15. Cove runs on a single small machine.</p>
-            </div>
-            <div class="fact">
-              <h3>Private by default</h3>
-              <p>No phone number, no ID scan, no ad tracking. Pictures and clips live
-              in your own database, and you can delete your account in the app.</p>
-            </div>
-            <div class="fact">
-              <h3>Real server tools</h3>
-              <p>Roles, per-channel permissions, folders, invites, slow mode, threads,
-              message search, reports and an audit trail for the owner.</p>
-            </div>
-            <div class="fact">
-              <h3>Made for a phone</h3>
-              <p>The same app fits a 390 px screen: large tap targets, 16 px fields so
-              the page does not zoom, and a message box clear of the home bar.</p>
-            </div>
-            <div class="fact">
-              <h3>GIFs, pictures and clips</h3>
-              <p>Search Giphy or pick a trending GIF. It sends as a picture, not a
-              link. Pictures and short MP4 or WebM clips send the same way.</p>
-            </div>
-          </div>
-        </section>
-
-        <section>
-          <div class="section-head">
-            <h2>Cove next to the others</h2>
-            <p>Checked by hand in December 2026. Tell us if a line is wrong.</p>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr><th>What matters</th><th>Cove</th><th>Discord</th><th>Fluxer</th><th>Stoat</th></tr>
-              </thead>
-              <tbody>
-                <tr><td>Free core features</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-                <tr><td>Open source</td><td class="yes">MIT</td><td class="no">No</td><td class="yes">AGPL</td><td class="yes">Yes</td></tr>
-                <tr><td>Self-host on one small server</td><td class="yes">Yes</td><td class="no">No</td><td class="no">~25 services</td><td class="no">~15 services</td></tr>
-                <tr><td>No phone number or ID</td><td class="yes">Yes</td><td class="no">Sometimes asks</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-                <tr><td>Voice without a media server bill</td><td class="yes">Peer to peer</td><td class="no">Their servers</td><td class="no">LiveKit</td><td class="no">LiveKit</td></tr>
-                <tr><td>Works in a phone browser</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-                <tr><td>Windows app that updates itself</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-                <tr><td>Per-channel role permissions</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td><td class="yes">Yes</td></tr>
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        <section class="download" id="download" style="border-bottom:0;">
-          <div>
-            <h2>Get the Windows app</h2>
-            <p>Windows 10 or 11, 64-bit, about __MB__ MB. One installer, then the app
-            updates itself, so you never download a second file.</p>
-          </div>
-          <div>
-            <div class="cta" style="margin-top:0;">
-              <a class="btn primary" href="https://github.com/btwfrost/cove/raw/main/desktop/builds/__EXE__">Download</a>
-              <a class="btn ghost" href="/download">Install notes</a>
-            </div>
-            <p class="hint">macOS comes next. Until it is signed and tested, use Cove in
-            Safari or Chrome on a Mac.</p>
-          </div>
-        </section>
-
-        <section>
-          <div class="section-head"><h2>Questions people ask</h2></div>
-          <div style="margin-top:1rem;">
-            <details>
-              <summary>Is Cove really free?</summary>
-              <p>Yes. There is no paid tier and no Nitro. Voice is peer to peer, so a call
-              costs the server almost nothing. The code is MIT, so you can run your own copy.</p>
-            </details>
-            <details>
-              <summary>How is this different from Discord?</summary>
-              <p>Discord is a big company product with ads and Nitro. Cove is one small open
-              source app: no phone number, no tracking, no heavy client, and you can host it
-              yourself.</p>
-            </details>
-            <details>
-              <summary>How is it different from Fluxer and Stoat?</summary>
-              <p>Both are good projects with far more services to run. Cove aims at the same
-              chat and voice basics with one app and one database, so a small group can host
-              it on a cheap machine and keep it fast.</p>
-            </details>
-            <details>
-              <summary>Do you record calls?</summary>
-              <p>No. Audio goes between the browsers. The server only helps the two sides find
-              each other.</p>
-            </details>
-            <details>
-              <summary>Can I delete my account?</summary>
-              <p>Yes, in Account settings. Your messages and pictures go with it.</p>
-            </details>
-          </div>
-        </section>
-
-        <section>
-          <div class="section-head">
-            <h2>Help and reports</h2>
-            <p>Something broken, or someone to report? Use one of these.</p>
-          </div>
-          <div class="help">
-            <a href="/contact">Support</a>
-            <a href="/contact">Report a problem</a>
-            <a href="/faq">Questions and answers</a>
-            <a href="/status">Status</a>
-            <a href="https://github.com/btwfrost/cove">GitHub</a>
-          </div>
-          <p class="close-note">
-            Read the <a href="/rules">rules</a>, <a href="/terms">terms</a> and
-            <a href="/privacy">privacy note</a> before you join.
+      <section class="l-hero" id="content" tabindex="-1" aria-labelledby="hero-title">
+        <div>
+          <p class="l-eyebrow"><span class="l-pip"></span>Free · Open source · MIT</p>
+          <h1 class="l-h1" id="hero-title">Chat and voice, <em>without the weight</em>.</h1>
+          <p class="l-lede">
+            A small room for friends, clubs and teams. Voice starts in one click, the
+            page opens in a second, and one cheap machine runs the whole thing.
           </p>
-        </section>
-      </main>`;
+          <div class="l-cta">
+            <a class="l-btn l-btn-primary" href="/app">Create your server</a>
+            <a class="l-btn l-btn-ghost" href="/app">Sign in</a>
+          </div>
+          <ul class="l-trust">
+            <li>No phone number</li>
+            <li>No ads</li>
+            <li>No Nitro</li>
+          </ul>
+        </div>
+
+        <figure class="l-shot">
+          <div class="l-frame">
+            <div class="l-shot-bar">
+              <span class="l-shot-guild">Pinewood</span>
+              <span class="l-shot-chan"># general</span>
+              <span class="l-shot-voice"><span class="l-live"></span> Lounge is open</span>
+            </div>
+            <picture>
+              <source media="(max-width: 700px)" srcset="/landing-app-phone.webp" width="760" height="1559" />
+              <img
+                src="/landing-app.webp"
+                srcset="/landing-app-small.webp 760w, /landing-app.webp 1440w"
+                sizes="(max-width: 959px) 92vw, 640px"
+                width="1440" height="900" fetchpriority="high" decoding="async"
+                alt="The Cove app on a desktop: a server called Pinewood with text channels and a voice room, a conversation between four friends in #general, and the list of members online on the right."
+              />
+            </picture>
+          </div>
+          <figcaption>A real Cove server: channels, a voice room and four people online.</figcaption>
+        </figure>
+      </section>
+
+      <section class="l-strip" aria-label="Cove at a glance">
+        <ul>
+          <li><b>8 seats</b><span>per voice room, peer to peer</span></li>
+          <li><b>1 machine</b><span>runs the site and the database</span></li>
+          <li><b>2 MB · 8 MB</b><span>pictures and short clips</span></li>
+          <li><b>MIT</b><span>all of the code, no paid tier</span></li>
+        </ul>
+      </section>
+
+      <section class="l-sec" id="why" aria-labelledby="why-title">
+        <p class="l-label">Why Cove</p>
+        <h2 class="l-h2" id="why-title">Small on purpose.</h2>
+        <p class="l-sub">
+          A big client carries features most people never open. Cove keeps the parts a
+          group actually uses, and makes them quick on a phone and a cheap server.
+        </p>
+
+        <div class="l-ledger">
+          <div class="l-row">
+            <p class="l-label">Voice</p>
+            <h3>Click a room and you are in.</h3>
+            <div>
+              <p>
+                Audio goes straight between browsers. There is no bot to invite, no
+                waiting room and no per-minute bill. Share a screen in a channel, or
+                call one friend from a direct message.
+              </p>
+              <ul>
+                <li>Eight people per room, with a speaking ring on each name</li>
+                <li>Screen share with a window for every shared screen</li>
+                <li>When a network blocks the direct path, a Cloudflare relay steps in</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="l-row">
+            <p class="l-label">Control</p>
+            <h3>Small enough to know everyone.</h3>
+            <div>
+              <p>
+                Give a role the rights it needs and nothing more. Set a channel so one
+                role can read it and another cannot. Slow mode keeps a busy channel
+                readable, and the audit log shows who changed what.
+              </p>
+              <ul>
+                <li>Roles, per-channel permissions and folders</li>
+                <li>Threads, message search and an old-message limit per server</li>
+                <li>Reports reach the owner, in a private inbox</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="l-row">
+            <p class="l-label">Speed</p>
+            <h3>Light on the phone, light on the server.</h3>
+            <div>
+              <p>
+                There is no heavy desktop client and no tracker that follows you to
+                other sites. The app keeps its shell on your disk, so the second visit
+                opens before a big site would have finished loading its scripts.
+              </p>
+              <ul>
+                <li>One Node process and one Postgres database</li>
+                <li>Pictures and clips live in your own storage</li>
+                <li>Works in a phone browser without an app store</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="l-sec" id="features" aria-labelledby="features-title">
+        <p class="l-label">In the box</p>
+        <h2 class="l-h2" id="features-title">Everything a small group needs, and little else.</h2>
+        <p class="l-sub">No add-ons, no locked row in a settings page. This is the whole list.</p>
+        <div class="l-grid">
+          <div class="l-card"><span class="l-tick"></span><span><b>Text channels</b><span>Topics, categories and pins</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Voice rooms</b><span>One click, eight seats, screen share</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Direct messages</b><span>Friends, calls and quiet one-to-one chats</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Roles and rights</b><span>Per-channel access for each role</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Threads</b><span>Move a side talk out of the main room</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Search</b><span>Find an old message by word or by person</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Pictures, GIFs, clips</b><span>Send a picture, a GIF or a short clip</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Notifications</b><span>Desktop push, even with the app closed</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Two-factor sign-in</b><span>Any authenticator app, plus recovery codes</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Invites</b><span>A code for the door, and you can revoke it</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Moderation</b><span>Slow mode, timeouts, reports and an audit log</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Windows app</b><span>The same Cove in its own window, self-updating</span></span></div>
+        </div>
+      </section>
+
+      <section class="l-sec" id="compare" aria-labelledby="compare-title">
+        <p class="l-label">Compare</p>
+        <h2 class="l-h2" id="compare-title">Cove next to the big rooms.</h2>
+        <p class="l-sub">
+          Different tools for different groups. This table compares the things people
+          ask about before they move.
+        </p>
+        <p class="l-swipe">Swipe the table sideways to see every column.</p>
+        <div class="l-table-wrap">
+          <table class="l-table">
+            <thead>
+              <tr>
+                <th scope="col">What matters</th>
+                <th scope="col" class="is-cove">Cove</th>
+                <th scope="col">Discord</th>
+                <th scope="col">Fluxer</th>
+                <th scope="col">Stoat</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><th scope="row">Free core features</th><td class="is-cove">Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+              <tr><th scope="row">Open source</th><td class="is-cove">MIT</td><td>No</td><td>AGPL</td><td>Yes</td></tr>
+              <tr><th scope="row">Self-host on one small server</th><td class="is-cove">Yes</td><td>No</td><td>About 25 services</td><td>About 15 services</td></tr>
+              <tr><th scope="row">No phone number or ID</th><td class="is-cove">Yes</td><td>Sometimes asks</td><td>Yes</td><td>Yes</td></tr>
+              <tr><th scope="row">Voice without a media server bill</th><td class="is-cove">Peer to peer</td><td>Their servers</td><td>LiveKit</td><td>LiveKit</td></tr>
+              <tr><th scope="row">Works in a phone browser</th><td class="is-cove">Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+              <tr><th scope="row">Windows app that updates itself</th><td class="is-cove">Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+              <tr><th scope="row">Per-channel role permissions</th><td class="is-cove">Yes</td><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="l-fine">Checked by hand in December 2026. Tell us if a line is wrong.</p>
+      </section>
+
+      <section class="l-sec" aria-labelledby="free-title">
+        <div class="l-free">
+          <div>
+            <p class="l-label">The deal</p>
+            <h2 id="free-title">Free. Not free for now.</h2>
+            <p>
+              There is no paid tier, no Nitro and no message limit you can buy your way
+              out of. Voice is peer to peer, so a long call does not add to the bill,
+              and pictures live in storage we already pay for.
+            </p>
+          </div>
+          <ul>
+            <li>Every feature on this page, for everyone</li>
+            <li>No ads, no tracker, no data sold</li>
+            <li>Read the code, change it, run your own copy</li>
+            <li>Limits are technical, not a paywall</li>
+          </ul>
+        </div>
+        <p class="l-fine">
+          The real limits: eight people per voice room, pictures up to 2 MB, clips up to
+          8 MB, and rate limits that stop floods and scrapers. Details on the
+          <a href="/faq">questions page</a>.
+        </p>
+      </section>
+
+      <section class="l-sec" id="download" aria-labelledby="download-title">
+        <div class="l-dl">
+          <div>
+            <p class="l-label">Windows</p>
+            <h2 id="download-title">The same Cove, in its own window.</h2>
+            <p>
+              Windows 10 or 11, 64-bit, about __MB__ MB. Install it once and it updates
+              itself. Calls and direct messages reach you even when the window is
+              closed. The browser works just as well if you would rather not install.
+            </p>
+          </div>
+          <div class="l-dl-actions">
+            <a class="l-btn l-btn-primary" href="https://github.com/btwfrost/cove/raw/main/desktop/builds/__EXE__">Download for Windows</a>
+            <a class="l-btn l-btn-ghost" href="/download">Install notes</a>
+            <p class="l-note">Not signed with a paid certificate yet, so Windows shows one SmartScreen warning on the first install.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="l-sec" id="questions" aria-labelledby="questions-title">
+        <p class="l-label">Questions</p>
+        <h2 class="l-h2" id="questions-title">The things people ask first.</h2>
+        <div class="l-faq">
+          <details>
+            <summary>Is Cove really free?</summary>
+            <p>
+              Yes. There is no paid tier and no Nitro. Voice goes straight between
+              browsers, so a call costs the server almost nothing, and the site runs on
+              one small machine. The code is MIT, so you can run your own copy too.
+            </p>
+          </details>
+          <details>
+            <summary>How is this different from Discord?</summary>
+            <p>
+              Discord is a large company product with ads and a paid tier. Cove is one
+              small open source app: no phone number, no tracking, no heavy client, and
+              you can host it yourself. It has fewer features, and it says so.
+            </p>
+          </details>
+          <details>
+            <summary>Why choose Cove over Fluxer or Stoat?</summary>
+            <p>
+              Both are good projects, and both need far more services to run. Cove aims
+              at the same chat and voice basics with one app and one database, so a small
+              group can host it on a cheap machine and keep it quick. If you want a large
+              public network, they are the better fit.
+            </p>
+          </details>
+          <details>
+            <summary>Do you record calls?</summary>
+            <p>
+              No. Audio passes between the browsers. The server only helps the two sides
+              find each other and never carries the sound.
+            </p>
+          </details>
+          <details>
+            <summary>Can I delete my account?</summary>
+            <p>
+              Yes, in Account settings. Your messages and pictures go with it. A server
+              owner can also set an old-message limit of 30, 90 or 365 days.
+            </p>
+          </details>
+          <details>
+            <summary>Can I run my own Cove?</summary>
+            <p>
+              The MIT licence lets you. The repository does not include a full install
+              guide and the operator does not support other deployments, so you work it
+              out from the code and the deploy files. You need Node, PostgreSQL and a
+              host that keeps a WebSocket open.
+            </p>
+          </details>
+        </div>
+      </section>
+
+      <section class="l-end" aria-labelledby="end-title">
+        <div class="l-end-in">
+          <div>
+            <h2 id="end-title">Start with one small server.</h2>
+            <p>Make an account, name your server, send the invite. It takes a minute.</p>
+          </div>
+          <div class="l-cta">
+            <a class="l-btn l-btn-primary" href="/app">Create your server</a>
+            <a class="l-btn l-btn-ghost" href="/app">Sign in</a>
+          </div>
+        </div>
+      </section>`;
 
 const JSON_LD = JSON.stringify(
   {
@@ -320,11 +693,12 @@ export function landingPage() {
   const build = installer();
   return page({
     path: '/',
-    title: 'Cove — free voice and chat, open source and light',
+    title: 'Cove — free chat and voice for small groups',
     description:
-      'Cove is a free, open source chat and voice app. One small server, no phone number, no Nitro, voice in one click, and a Windows app that updates itself.',
+      'Cove is a free, open source chat and voice app for friends and small teams. Voice in one click, roles and per-channel permissions, a phone-friendly page, and one small server to run it all.',
     body: BODY.replace(/__EXE__/g, build.file).replace(/__MB__/g, String(build.mb)),
     jsonLd: JSON_LD,
     css: CSS,
+    chrome: 'landing',
   });
 }

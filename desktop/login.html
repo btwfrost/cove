@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- Strict: no inline script or style, no network from this page. Sign-in
+         happens in the main process, which owns the cookie jar. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Cove</title>
+    <link rel="stylesheet" href="login.css" />
+  </head>
+  <body>
+    <div class="orb orb-a" aria-hidden="true"></div>
+    <div class="orb orb-b" aria-hidden="true"></div>
+
+    <main class="shell">
+      <div class="brand">
+        <span class="mark" aria-hidden="true">
+          <span class="bar"></span>
+          <span class="bar"></span>
+          <span class="bar"></span>
+          <span class="bar"></span>
+        </span>
+        <span class="wordmark">Cove</span>
+      </div>
+
+      <section class="card" aria-labelledby="heading">
+        <h1 id="heading">Sign in to Cove</h1>
+        <p class="sub">Your account, the same as on the website. Calls and messages stay in sync.</p>
+
+        <form id="login-form" novalidate>
+          <label class="field">
+            <span class="label">Username</span>
+            <input
+              id="username"
+              name="username"
+              type="text"
+              autocomplete="username"
+              autocapitalize="none"
+              autocorrect="off"
+              spellcheck="false"
+              maxlength="64"
+              required
+              autofocus
+            />
+          </label>
+
+          <label class="field">
+            <span class="label">Password</span>
+            <input
+              id="password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              maxlength="200"
+              required
+            />
+          </label>
+
+          <p class="error" id="error" role="alert" hidden></p>
+
+          <button class="primary" id="submit" type="submit">
+            <span id="submit-label">Sign in</span>
+            <span class="spinner" id="spinner" aria-hidden="true" hidden></span>
+          </button>
+        </form>
+
+        <form id="code-form" hidden novalidate>
+          <p class="hint">
+            Two-factor is on for this account. Type the 6-digit code from your authenticator app,
+            or one of your recovery codes.
+          </p>
+          <label class="field">
+            <span class="label">Authentication code</span>
+            <input
+              id="code"
+              name="code"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="11"
+              required
+            />
+          </label>
+
+          <p class="error" id="code-error" role="alert" hidden></p>
+
+          <button class="primary" id="code-submit" type="submit">
+            <span id="code-label">Continue</span>
+            <span class="spinner" id="code-spinner" aria-hidden="true" hidden></span>
+          </button>
+          <button class="link back" id="back" type="button">Use another account</button>
+        </form>
+
+        <div class="divider" role="presentation"></div>
+
+        <div class="alt">
+          <button class="link" id="create" type="button">Create an account</button>
+          <span class="dot" aria-hidden="true">·</span>
+          <button class="link" id="browser" type="button">Continue in browser</button>
+        </div>
+      </section>
+
+      <p class="footer">Cove for Windows <span id="version"></span></p>
+    </main>
+
+    <script src="login.js"></script>
+  </body>
+</html>
