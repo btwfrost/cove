@@ -72,9 +72,10 @@ function pump() {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-cove-bus': SECRET },
       body: job.body,
-      // A peer must never hold a chat message hostage. 700 ms is longer than a
-      // cross-region round trip and shorter than a user's patience.
-      signal: AbortSignal.timeout(700),
+      // A peer must never hold a chat message hostage. A warm round trip to
+      // Singapore is about 240 ms, but a cold one measured 1.2 s, so anything
+      // shorter loses the event.
+      signal: AbortSignal.timeout(1_500),
     })
       .then((res) => {
         if (res.ok) sent += 1;
@@ -153,7 +154,9 @@ export async function remoteOnlineIds() {
       try {
         const res = await fetch(`${peer}/internal/online`, {
           headers: { 'x-cove-bus': SECRET },
-          signal: AbortSignal.timeout(450),
+          // Cold calls to a far machine measured 1.2 s; a short limit hid its
+          // people from every new socket until the route warmed up.
+          signal: AbortSignal.timeout(1_500),
         });
         if (!res.ok) {
           notePeerFailure('online', peer, `status ${res.status}`);
@@ -198,8 +201,8 @@ export async function remoteVoiceMembers() {
           headers: { 'x-cove-bus': SECRET },
           // A live London call took longer than 400 ms once and the room
           // looked empty to a new socket. One slow region must not hide its
-          // people, so this waits as long as a forwarded chat event.
-          signal: AbortSignal.timeout(700),
+          // people, so this waits as long as the other bus calls.
+          signal: AbortSignal.timeout(1_500),
         });
         if (!res.ok) {
           notePeerFailure('voice', peer, `status ${res.status}`);
