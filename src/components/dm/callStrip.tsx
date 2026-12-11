@@ -1,0 +1,150 @@
+import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { Mic, MicOff, MonitorUp, PhoneOff } from 'lucide-react';
+import {
+  screenShares,
+  screensVersion,
+  subscribeScreens,
+} from '../../lib/voice';
+import type { User } from '../../lib/types';
+import { Avatar } from '../ui';
+
+export type IncomingCallInfo = {
+  userId: string;
+  displayName: string;
+  avatarUrl?: string | null;
+  avatarColor: string;
+  at: number;
+};
+
+/** The ring at the top of the thread when the other person calls. */
+export function IncomingCall({
+  call,
+  onJoin,
+  onIgnore,
+}: {
+  call: IncomingCallInfo;
+  onJoin: () => void;
+  onIgnore: () => void;
+}) {
+  return (
+    <div className="mx-3 mt-3 flex items-center gap-3 rounded-2xl border border-tide-500/40 bg-tide-500/10 px-3 py-2.5 sm:mx-5">
+      <Avatar name={call.displayName} color={call.avatarColor} size={34} src={call.avatarUrl} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-semibold text-tide-100">{call.displayName} is calling</p>
+        <p className="text-[11px] text-tide-200/70">One to one voice call</p>
+      </div>
+      <button
+        type="button"
+        onClick={onJoin}
+        className="rounded-lg bg-tide-400 px-3 py-1.5 text-xs font-semibold text-ink-900 transition hover:bg-tide-300"
+      >
+        Join
+      </button>
+      <button
+        type="button"
+        onClick={onIgnore}
+        className="rounded-lg border border-ink-600 px-3 py-1.5 text-xs text-slate-300 transition hover:text-white"
+      >
+        Ignore
+      </button>
+    </div>
+  );
+}
+
+/** The bar that shows a live call: time, mute, share screen, hang up. */
+export function CallBar({
+  peer,
+  muted,
+  sharing,
+  seconds,
+  onMute,
+  onShare,
+  onLeave,
+}: {
+  peer: User;
+  muted: boolean;
+  sharing: boolean;
+  seconds: string;
+  onMute: () => void;
+  onShare: () => void;
+  onLeave: () => void;
+}) {
+  return (
+    <div className="mx-3 mb-1 flex items-center gap-2 rounded-xl border border-tide-500/30 bg-tide-500/[0.07] px-3 py-2 sm:mx-5">
+      <Avatar name={peer.displayName} color={peer.avatarColor} size={26} src={peer.avatarUrl} />
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-xs font-semibold text-tide-100">In a call with {peer.displayName}</p>
+        <p className="text-[10px] text-slate-400">{seconds}</p>
+      </div>
+      <button
+        type="button"
+        onClick={onMute}
+        title={muted ? 'Unmute' : 'Mute'}
+        className={`rounded-lg p-1.5 transition ${
+          muted ? 'text-amber-300 hover:bg-ink-700' : 'text-slate-400 hover:bg-ink-700'
+        }`}
+      >
+        {muted ? <MicOff size={15} /> : <Mic size={15} />}
+      </button>
+      <button
+        type="button"
+        onClick={onShare}
+        title={sharing ? 'Stop sharing' : 'Share screen'}
+        aria-label={sharing ? 'Stop sharing' : 'Share screen'}
+        aria-pressed={sharing}
+        className={`rounded-lg p-1.5 transition ${
+          sharing ? 'bg-tide-500/20 text-tide-200' : 'text-slate-400 hover:bg-ink-700'
+        }`}
+      >
+        <MonitorUp size={15} />
+      </button>
+      <button
+        type="button"
+        onClick={onLeave}
+        title="Leave call"
+        className="rounded-lg bg-rose-500/90 p-1.5 text-white transition hover:bg-rose-500"
+      >
+        <PhoneOff size={15} />
+      </button>
+    </div>
+  );
+}
+
+/** Every screen on show in this one to one call, with a window for each. */
+export function DmScreens() {
+  const version = useSyncExternalStore(subscribeScreens, screensVersion, () => 0);
+  void version;
+  const shares = screenShares();
+  if (!shares.length) return null;
+  return (
+    <div className="mx-3 mb-1 space-y-2 sm:mx-5">
+      {shares.map((share) => (
+        <div key={share.userId} className="overflow-hidden rounded-xl border border-ink-700 bg-black">
+          <p className="px-2 py-1 text-[11px] text-slate-400">
+            {share.local ? 'You are sharing your screen' : 'Their screen'}
+          </p>
+          <ScreenVideo stream={share.stream} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ScreenVideo({ stream }: { stream: MediaStream }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    node.srcObject = stream;
+    void node.play().catch(() => undefined);
+  }, [stream]);
+  return (
+    <video
+      ref={ref}
+      autoPlay
+      playsInline
+      muted
+      className="max-h-[320px] w-full bg-black object-contain"
+    />
+  );
+}

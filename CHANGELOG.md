@@ -11,6 +11,11 @@
 - A chat picture or clip needs a signed-in member of that channel or conversation.
 - The tab count drops when the newest unread message is deleted.
 - `npm run check:security`, 21 cases, now runs in CI.
+- GIF search beside the message box, ready for a Giphy key.
+- A moving microphone level in a voice room, and a microphone test in Account.
+- The download page reads the newest installer and its size by itself.
+- One rate-limit helper for the whole server.
+- Server settings and direct messages split into folders of small files.
 - The magnifier in a channel header searches only that channel.
 - The phone thread panel closes on a right swipe as well as the X.
 - Pictures in direct messages and screen share inside a direct-message call.

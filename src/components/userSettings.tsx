@@ -10,6 +10,7 @@ import { PicturePicker } from './picture';
 import { TwoFactorPanel } from './twofactor';
 import { LimitsCard } from './limits';
 import { VoiceControls } from './voiceControls';
+import { MicTest } from './micMeter';
 import { PushToggle } from './pushToggle';
 
 type Tab = 'profile' | 'account' | 'security' | 'legal';
@@ -383,6 +384,7 @@ function Account() {
 
       <PushToggle />
       <VoiceControls />
+      <MicTest />
       <LimitsCard />
       <UpdateCard />
     </div>

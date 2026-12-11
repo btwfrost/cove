@@ -46,6 +46,28 @@ const audioContextRef: { ctx: AudioContext | null } = { ctx: null };
 const analysers = new Map<string, AnalyserNode>();
 const speakingState = new Map<string, boolean>();
 
+/* The owner's own level, for the dock bar and the moving ring on their avatar. */
+let selfLevel = 0;
+let selfLevelSmooth = 0;
+const selfLevelListeners = new Set<() => void>();
+
+export function subscribeSelfLevel(listener: () => void) {
+  selfLevelListeners.add(listener);
+  return () => {
+    selfLevelListeners.delete(listener);
+  };
+}
+
+export function selfLevelValue() {
+  return selfLevel;
+}
+
+function publishSelfLevel(next: number) {
+  if (Math.abs(next - selfLevel) < 0.008) return;
+  selfLevel = next;
+  for (const listener of selfLevelListeners) listener();
+}
+
 /* ------------------------------------------------------- settings and sound */
 
 const NOISE_GATE_KEY = 'cove.noisegate';
@@ -349,6 +371,9 @@ function startSpeakingLoop() {
   const buffer = new Uint8Array(512);
   analyserTimer = window.setInterval(() => {
     let changed = false;
+    const selfId = store.get().user?.id ?? null;
+    const silent = muted || deafened;
+    let own = 0;
     for (const [key, analyser] of analysers) {
       analyser.getByteTimeDomainData(buffer);
       let sum = 0;
@@ -357,12 +382,31 @@ function startSpeakingLoop() {
         sum += value * value;
       }
       const rms = Math.sqrt(sum / buffer.length);
+
+      // The microphone is stored under 'self', but every ring on screen is
+      // looked up by user id, so the owner's key is their own id.
+      if (key === 'self') {
+        if (selfId) {
+          own = silent ? 0 : Math.min(1, Math.pow(rms / 0.22, 0.65));
+          const loud = !silent && rms > 0.035;
+          if (speakingState.get(selfId) !== loud) {
+            speakingState.set(selfId, loud);
+            changed = true;
+          }
+        }
+        continue;
+      }
+
       const loud = rms > 0.035;
       if (speakingState.get(key) !== loud) {
         speakingState.set(key, loud);
         changed = true;
       }
     }
+
+    selfLevelSmooth = own > selfLevelSmooth ? own : selfLevelSmooth * 0.8 + own * 0.2;
+    publishSelfLevel(silent ? 0 : selfLevelSmooth);
+
     if (changed) {
       const map: Record<string, boolean> = {};
       for (const [key, value] of speakingState) if (value) map[key] = true;
@@ -641,6 +685,11 @@ export function setMuted(value: boolean) {
     for (const track of stream.getAudioTracks()) track.enabled = !value && !deafened;
   }
   setVoiceState({ muted: value });
+  if (value) {
+    // Drop the bar and the ring at once, without waiting for the next tick.
+    selfLevelSmooth = 0;
+    publishSelfLevel(0);
+  }
   syncOwnEntry(value, deafened);
   if (channelId) send({ type: 'voice:state', channelId, muted: value, deafened });
 }
@@ -653,6 +702,10 @@ export function setDeafened(value: boolean) {
     for (const track of stream.getAudioTracks()) track.enabled = !value && !muted;
   }
   setVoiceState({ deafened: value });
+  if (value) {
+    selfLevelSmooth = 0;
+    publishSelfLevel(0);
+  }
   syncOwnEntry(value || muted, value);
   if (channelId) send({ type: 'voice:state', channelId, muted: value || muted, deafened: value });
 }
@@ -678,6 +731,8 @@ export function leaveVoice(notifyServer = true) {
   analysers.clear();
   speakingState.clear();
   stopSpeakingLoop();
+  selfLevelSmooth = 0;
+  publishSelfLevel(0);
   if (audioContextRef.ctx && audioContextRef.ctx.state !== 'closed') {
     void audioContextRef.ctx.close().catch(() => undefined);
     audioContextRef.ctx = null;

@@ -4,6 +4,7 @@ import { api } from '../../lib/api';
 import { toast, useApp } from '../../lib/store';
 import { sendMessage, type ReplyTarget } from '../../lib/chat';
 import { EmojiPicker } from './emojiPicker';
+import { GifPicker } from './gifPicker';
 
 const NO_TYPERS: { userId: string; displayName: string; until: number }[] = [];
 const MAX_IMAGE = 2 * 1024 * 1024;
@@ -30,6 +31,7 @@ export function Composer({
   const [media, setMedia] = useState<Attached | null>(null);
   const [uploading, setUploading] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [gifOpen, setGifOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const typingAt = useRef(0);
@@ -197,6 +199,30 @@ export function Composer({
         >
           <ImagePlus size={17} />
         </button>
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setGifOpen((open) => !open);
+              setEmojiOpen(false);
+            }}
+            title="Search for a GIF"
+            aria-label="Search for a GIF"
+            aria-expanded={gifOpen}
+            className="mb-0.5 rounded-lg px-1 py-1.5 text-[10px] font-bold tracking-wide text-slate-400 transition hover:bg-ink-700 hover:text-white"
+          >
+            GIF
+          </button>
+          {gifOpen ? (
+            <GifPicker
+              onPick={(url) => {
+                insert(url);
+                setGifOpen(false);
+              }}
+              onClose={() => setGifOpen(false)}
+            />
+          ) : null}
+        </div>
         <div className="relative shrink-0">
           <button
             type="button"

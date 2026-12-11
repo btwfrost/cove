@@ -34,6 +34,7 @@ import {
   shapeDmMessage,
 } from './dm.mjs';
 import { mediaUrl, publicUser } from './public.mjs';
+import { take } from './rate.mjs';
 import {
   NAME_POLICY,
   cleanChannelName,
@@ -421,23 +422,11 @@ async function createGuildFor(userId, name, iconColor) {
 
 /* ---------------------------------------------------------------- rate limits */
 
-const buckets = new Map();
-
+// Every action limit lives in server/rate.mjs. This wrapper keeps the name and
+// shape the routers already use.
 function rateLimit(key, max, windowMs) {
-  const time = now();
-  const entry = buckets.get(key);
-  if (!entry || time > entry.reset) {
-    buckets.set(key, { count: 1, reset: time + windowMs });
-    return true;
-  }
-  entry.count += 1;
-  return entry.count <= max;
+  return take(key, max, windowMs);
 }
-
-setInterval(() => {
-  const time = now();
-  for (const [key, entry] of buckets) if (time > entry.reset) buckets.delete(key);
-}, 60_000).unref();
 
 /* ---------------------------------------------------------------------- router */
 

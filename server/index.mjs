@@ -7,6 +7,8 @@ import { initDb } from './db.mjs';
 import { attachRealtime } from './realtime.mjs';
 import { purgeSessions } from './auth.mjs';
 import { statusHandler } from './status.mjs';
+import { createGifRouter } from './gif.mjs';
+import { take, waitSeconds, remaining } from './rate.mjs';
 import { visitorAddress } from './client-ip.mjs';
 import { createPolicy, initPolicy } from './policy.mjs';
 import { createPush } from './push.mjs';
@@ -134,11 +136,6 @@ const RATE_WRITE_MAX = 120;
 // address. The limiter is on in production (Fly sets NODE_ENV), and can be
 // forced anywhere with COVE_RATE_LIMIT=on.
 const RATE_ENABLED = process.env.NODE_ENV === 'production' || process.env.COVE_RATE_LIMIT === 'on';
-/** @type {Map<string, { count: number, writes: number, startedAt: number }>} */
-const hits = new Map();
-
-/** A second budget for the heavy reads: a page shell and the pictures in it. */
-const heavy = new Map();
 
 app.use('/api', (req, res, next) => {
   if (!RATE_ENABLED) return next();
@@ -150,41 +147,29 @@ app.use('/api', (req, res, next) => {
   // left the two heaviest reads unwatched. They get their own, larger budget.
   if (mediaRead || (req.method === 'GET' && (req.path === '/bootstrap' || req.path === '/config'))) {
     const limit = mediaRead ? 900 : 300;
-    const now = Date.now();
-    let read = heavy.get(key);
-    if (!read || now - read.startedAt >= RATE_WINDOW_MS) {
-      read = { count: 0, startedAt: now };
-      heavy.set(key, read);
-    }
-    read.count += 1;
-    if (read.count > limit) {
-      const wait = Math.max(1, Math.ceil((RATE_WINDOW_MS - (now - read.startedAt)) / 1000));
-      res.setHeader('Retry-After', String(wait));
+    const budget = `heavy:${key}`;
+    if (!take(budget, limit, RATE_WINDOW_MS)) {
+      res.setHeader('Retry-After', String(waitSeconds(budget)));
       res.setHeader('X-RateLimit-Limit', String(limit));
       res.setHeader('X-RateLimit-Remaining', '0');
       res.status(429).json({ error: 'Too many requests. Slow down.' });
       return;
     }
     res.setHeader('X-RateLimit-Limit', String(limit));
-    res.setHeader('X-RateLimit-Remaining', String(Math.max(0, limit - read.count)));
+    res.setHeader('X-RateLimit-Remaining', String(remaining(budget, limit)));
     return next();
   }
 
-  const now = Date.now();
   const writing = req.method !== 'GET' && req.method !== 'HEAD';
-  let entry = hits.get(key);
-  if (!entry || now - entry.startedAt >= RATE_WINDOW_MS) {
-    entry = { count: 0, writes: 0, startedAt: now };
-    hits.set(key, entry);
-  }
-  entry.count += 1;
-  if (writing) entry.writes += 1;
-
-  const over = entry.count > RATE_MAX || (writing && entry.writes > RATE_WRITE_MAX);
+  const reads = `api:${key}`;
+  const writes = `write:${key}`;
   const limit = writing ? RATE_WRITE_MAX : RATE_MAX;
-  if (over) {
-    const wait = Math.max(1, Math.ceil((RATE_WINDOW_MS - (now - entry.startedAt)) / 1000));
-    res.setHeader('Retry-After', String(wait));
+  // A read is counted once. A write is counted in the general budget and in
+  // the write budget, as before.
+  const underReads = take(reads, RATE_MAX, RATE_WINDOW_MS);
+  const underWrites = writing ? take(writes, RATE_WRITE_MAX, RATE_WINDOW_MS) : true;
+  if (!underReads || !underWrites) {
+    res.setHeader('Retry-After', String(waitSeconds(writing ? writes : reads)));
     res.setHeader('X-RateLimit-Limit', String(limit));
     res.setHeader('X-RateLimit-Remaining', '0');
     res.status(429).json({ error: 'Too many requests. Slow down.' });
@@ -193,17 +178,10 @@ app.use('/api', (req, res, next) => {
   res.setHeader('X-RateLimit-Limit', String(limit));
   res.setHeader(
     'X-RateLimit-Remaining',
-    String(Math.max(0, limit - (writing ? entry.writes : entry.count))),
+    String(writing ? remaining(writes, RATE_WRITE_MAX) : remaining(reads, RATE_MAX)),
   );
   next();
 });
-
-setInterval(() => {
-  const now = Date.now();
-  for (const [key, entry] of hits) {
-    if (now - entry.startedAt >= RATE_WINDOW_MS) hits.delete(key);
-  }
-}, 5 * 60_000).unref();
 
 app.use(express.json({ limit: '96kb', strict: true }));
 
@@ -247,6 +225,7 @@ app.get('/api/status', statusHandler);
 
 // Slow mode sits in front of the message route, and its two settings routes
 // need to answer before the main API router does.
+app.use('/api', createGifRouter(express));
 app.use('/api', createPolicy(express));
 app.use('/api', createPush(express));
 app.use('/api', createApi(express));

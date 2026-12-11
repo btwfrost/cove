@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import * as webpushModule from 'web-push';
 import { all, one, run } from './db.mjs';
 import { requireAuth } from './auth.mjs';
+import { take } from './rate.mjs';
 
 // web-push is CommonJS, so the default may sit on `.default` or on the namespace.
 const webpush = webpushModule.default ?? webpushModule;
@@ -22,19 +23,10 @@ if (ENABLED) {
 
 const MAX_PER_ACCOUNT = 10;
 const SUBSCRIBE_MAX_PER_HOUR = 20;
-
-/** @type {Map<string, { count: number, startedAt: number }>} */
-const attempts = new Map();
+const SUBSCRIBE_WINDOW_MS = 60 * 60_000;
 
 function allowed(ip) {
-  const now = Date.now();
-  const entry = attempts.get(ip);
-  if (!entry || now - entry.startedAt > 60 * 60_000) {
-    attempts.set(ip, { count: 1, startedAt: now });
-    return true;
-  }
-  entry.count += 1;
-  return entry.count <= SUBSCRIBE_MAX_PER_HOUR;
+  return take(`push:${ip}`, SUBSCRIBE_MAX_PER_HOUR, SUBSCRIBE_WINDOW_MS);
 }
 
 // push_subscriptions is part of the schema in db.mjs, which runs at boot.

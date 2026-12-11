@@ -1,0 +1,74 @@
+import { ArrowLeft, Flag, Phone, PhoneOff } from 'lucide-react';
+import { openFriends, openModal, store } from '../../lib/store';
+import type { User } from '../../lib/types';
+import { Avatar } from '../ui';
+
+type Props = {
+  peer: User;
+  status: User['status'];
+  inCall: boolean;
+  onToggleCall: () => void;
+};
+
+/** Name, presence and the call, friends and report buttons. */
+export function DmHeader({ peer, status, inCall, onToggleCall }: Props) {
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-ink-700/80 px-3 sm:px-4">
+      <button
+        type="button"
+        onClick={() => store.set({ mobile: 'channels' })}
+        className="-ml-1 rounded-lg p-1.5 text-slate-400 transition hover:bg-ink-700 hover:text-white md:hidden"
+        aria-label="Back"
+      >
+        <ArrowLeft size={18} />
+      </button>
+      <Avatar
+        name={peer.displayName}
+        color={peer.avatarColor}
+        size={24}
+        status={status}
+        src={peer.avatarUrl}
+      />
+      <div className="min-w-0">
+        <h1 className="truncate text-[0.95rem] font-semibold text-white">{peer.displayName}</h1>
+        <p className="truncate text-[11px] text-slate-500">@{peer.username}</p>
+      </div>
+      <div className="ml-auto flex items-center gap-1">
+        <button
+          type="button"
+          onClick={openFriends}
+          className="rounded-lg px-2 py-1.5 text-xs text-slate-500 transition hover:bg-ink-700 hover:text-slate-200"
+        >
+          Friends
+        </button>
+        <button
+          type="button"
+          onClick={onToggleCall}
+          title={inCall ? 'Leave call' : 'Call'}
+          aria-label={inCall ? 'Leave call' : 'Call'}
+          className={`rounded-lg p-1.5 transition ${
+            inCall
+              ? 'text-tide-300 hover:bg-tide-500/10'
+              : 'text-slate-500 hover:bg-ink-700 hover:text-slate-200'
+          }`}
+        >
+          {inCall ? <PhoneOff size={14} /> : <Phone size={14} />}
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            openModal({
+              kind: 'report',
+              target: { userId: peer.id, label: `@${peer.username}` },
+            })
+          }
+          className="rounded-lg p-1.5 text-slate-500 transition hover:bg-ink-700 hover:text-slate-200"
+          aria-label="Report this person"
+          title="Report this person"
+        >
+          <Flag size={14} />
+        </button>
+      </div>
+    </header>
+  );
+}

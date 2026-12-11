@@ -5,11 +5,13 @@ import {
   isScreenSharing,
   screenShares,
   screensVersion,
+  selfLevelValue,
   setDeafened,
   setMuted,
   startScreenShare,
   stopScreenShare,
   subscribeScreens,
+  subscribeSelfLevel,
 } from '../../lib/voice';
 import { leaveVoice } from '../../lib/socket';
 import { IconButton } from './iconButton';
@@ -19,6 +21,9 @@ import { IconButton } from './iconButton';
 export function VoiceDock() {
   const voice = useApp((state) => state.voice);
   useSyncExternalStore(subscribeScreens, screensVersion, () => 0);
+  // The owner's own microphone level, so the bar moves while they talk.
+  const level = useSyncExternalStore(subscribeSelfLevel, selfLevelValue, () => 0);
+  const silent = voice.muted || voice.deafened;
   const ping = useApp((state) => state.ping);
   const channel = useApp((state) =>
     state.voice.channelId ? channelById(state, state.voice.channelId)?.channel ?? null : null,
@@ -78,6 +83,21 @@ export function VoiceDock() {
             <PhoneOff size={15} />
           </IconButton>
         </div>
+      </div>
+      <div
+        className="mt-2 h-1 overflow-hidden rounded-full bg-ink-700/70"
+        role="meter"
+        aria-label="Your microphone level"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={Math.round(level * 100)}
+      >
+        <div
+          className={`h-full rounded-full transition-[width] duration-75 ${
+            silent ? 'bg-ink-600' : 'bg-tide-400'
+          }`}
+          style={{ width: `${Math.round((silent ? 0 : level) * 100)}%` }}
+        />
       </div>
       <ScreenShareLayer />
     </div>

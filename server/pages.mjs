@@ -2,7 +2,41 @@
 // without running JavaScript. They share one small stylesheet and no scripts,
 // apart from the FAQ's structured data block.
 
+import fs from 'node:fs';
+import path from 'node:path';
+
 const ORIGIN = 'https://covevoice.com';
+
+/**
+ * The newest Windows build that really sits in this checkout. A new release
+ * needs no edit here: the page reads the file name and its size.
+ */
+function installer() {
+  const fallback = { file: 'Cove-1.0.3-setup.exe', version: '1.0.3', mb: 78 };
+  try {
+    const dir = path.join(process.cwd(), 'desktop', 'builds');
+    const files = fs
+      .readdirSync(dir)
+      .map((name) => ({ name, match: /^Cove-(d+(?:.d+)*)-setup.exe$/.exec(name) }))
+      .filter((entry) => entry.match)
+      .map((entry) => ({ name: entry.name, version: entry.match[1] }))
+      .sort((a, b) => {
+        const left = a.version.split('.').map(Number);
+        const right = b.version.split('.').map(Number);
+        for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+          const diff = (left[i] ?? 0) - (right[i] ?? 0);
+          if (diff !== 0) return diff;
+        }
+        return 0;
+      });
+    const newest = files[files.length - 1];
+    if (!newest) return fallback;
+    const bytes = fs.statSync(path.join(dir, newest.name)).size;
+    return { file: newest.name, version: newest.version, mb: Math.round(bytes / 1048576) };
+  } catch {
+    return fallback;
+  }
+}
 
 const STYLE = `
       :root { color-scheme: dark; }
@@ -178,11 +212,11 @@ const DOWNLOAD = `
 
       <div class="card">
         <p>
-          <a href="https://github.com/btwfrost/cove/raw/main/desktop/builds/Cove-1.0.3-setup.exe">
+          <a href="https://github.com/btwfrost/cove/raw/main/desktop/builds/__EXE__">
             Download Cove for Windows
           </a>
         </p>
-        <p>About 78 MB. Windows 10 or 11, 64-bit.</p>
+        <p>About __MB__ MB. Windows 10 or 11, 64-bit.</p>
       </div>
 
       <h2>What the app is</h2>
@@ -336,17 +370,19 @@ export function contentPages() {
         body: ABOUT,
       }),
     },
-    {
+    (() => {
+      const build = installer();
+      return {
       path: '/download',
       html: page({
         path: '/download',
         title: 'Cove for Windows — one installer that updates itself',
         description:
-          'Download Cove for Windows 10 or 11, 64-bit, about 78 MB. One installer, then the app updates itself in the background. Free and open source.',
-        body: DOWNLOAD,
+          `Download Cove for Windows 10 or 11, 64-bit, about ${build.mb} MB. One installer, then the app updates itself in the background. Free and open source.`,
+        body: DOWNLOAD.replace(/__EXE__/g, build.file).replace(/__MB__/g, String(build.mb)),
       }),
-    },
-    {
+};
+    })(),    {
       path: '/faq',
       html: page({
         path: '/faq',

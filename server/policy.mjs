@@ -7,9 +7,9 @@ import { all, one, run } from './db.mjs';
 import { readToken, userByToken } from './auth.mjs';
 import { guildAccess } from './perms.mjs';
 
+import { take, waitSeconds } from './rate.mjs';
+
 const DAY_MS = 24 * 60 * 60 * 1000;
-/** @type {Map<string, number>} */
-const lastPost = new Map();
 
 async function prune() {
   try {
@@ -67,14 +67,13 @@ export function createPolicy(express) {
       // clock, or one failed send blocks the next good one.
       const text = req.body?.content;
       if (typeof text !== 'string' || text.trim().length === 0) return next();
-      const key = `${user.id}:${channel.id}`;
-      const last = lastPost.get(key) ?? 0;
-      const wait = seconds * 1000 - (Date.now() - last);
-      if (wait > 0) {
-        res.status(429).json({ error: `Slow mode: wait ${Math.ceil(wait / 1000)} s.` });
+      // One message per window: the window opens at the last accepted post and
+      // a refused try does not move it, so the wait is honest.
+      const key = `slow:${user.id}:${channel.id}`;
+      if (!take(key, 1, seconds * 1000)) {
+        res.status(429).json({ error: `Slow mode: wait ${waitSeconds(key)} s.` });
         return;
       }
-      lastPost.set(key, Date.now());
       return next();
     } catch {
       return next();

@@ -1,0 +1,109 @@
+import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
+
+type Gif = { id: string; title: string; url: string; preview: string };
+
+/**
+ * Search for a GIF and put its address in the message box. The server keeps
+ * the key; without one it answers plainly and this panel says so.
+ */
+export function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; onClose: () => void }) {
+  const [query, setQuery] = useState('');
+  const [items, setItems] = useState<Gif[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [active, setActive] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    input.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  async function search(term: string) {
+    if (term.trim().length < 2) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(`/api/gifs?q=${encodeURIComponent(term.trim())}`, {
+        credentials: 'same-origin',
+      });
+      const data = (await res.json().catch(() => null)) as { results?: Gif[]; error?: string } | null;
+      if (!res.ok) {
+        setItems([]);
+        setError(data?.error ?? 'GIF search did not answer.');
+        return;
+      }
+      setItems(data?.results ?? []);
+      setActive(0);
+    } catch {
+      setItems([]);
+      setError('GIF search did not answer.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="absolute bottom-full left-0 z-30 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-ink-650 bg-ink-800 p-2 shadow-xl">
+      <div className="flex items-center gap-2">
+        <input
+          ref={input}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              if (items && items.length) onPick(items[active]?.url ?? items[0].url);
+              else void search(query);
+            }
+            if (event.key === 'ArrowRight') setActive((one) => Math.min(one + 1, (items?.length ?? 1) - 1));
+            if (event.key === 'ArrowLeft') setActive((one) => Math.max(0, one - 1));
+          }}
+          placeholder="Search GIFs"
+          aria-label="Search GIFs"
+          className="min-w-0 flex-1 rounded-lg border border-ink-650 bg-ink-900 px-2 py-1.5 text-sm text-slate-100 outline-none placeholder:text-slate-500 focus:border-tide-500/50"
+        />
+        <button
+          type="button"
+          onClick={onClose}
+          title="Close GIF search"
+          aria-label="Close GIF search"
+          className="rounded p-1 text-slate-500 transition hover:bg-ink-700 hover:text-white"
+        >
+          <X size={14} />
+        </button>
+      </div>
+      <div className="mt-2 max-h-64 overflow-y-auto">
+        {busy ? <p className="p-3 text-xs text-slate-400">Looking…</p> : null}
+        {error ? <p className="p-3 text-xs text-rose-300">{error}</p> : null}
+        {!busy && !error && items && !items.length ? (
+          <p className="p-3 text-xs text-slate-400">No GIF for that word.</p>
+        ) : null}
+        {!busy && !items && !error ? (
+          <p className="p-3 text-xs text-slate-500">Type a word, then press Enter.</p>
+        ) : null}
+        <div className="grid grid-cols-3 gap-1">
+          {(items ?? []).map((gif, index) => (
+            <button
+              key={gif.id}
+              type="button"
+              onClick={() => onPick(gif.url)}
+              title={gif.title}
+              aria-label={gif.title}
+              className={`overflow-hidden rounded-lg border ${
+                index === active ? 'border-tide-400' : 'border-transparent'
+              }`}
+            >
+              <img src={gif.preview} alt={gif.title} className="h-16 w-full object-cover" />
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}

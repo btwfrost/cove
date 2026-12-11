@@ -10,6 +10,7 @@
 | Rules · Terms · Privacy | [/rules](https://covevoice.com/rules) · [/terms](https://covevoice.com/terms) · [/privacy](https://covevoice.com/privacy) |
 | Private message to the operator | <https://covevoice.com/contact> or support@covevoice.com |
 | Status | <https://covevoice.com/status> |
+| Download page | <https://covevoice.com/download> — reads the newest installer and its size from `desktop/builds` |
 | Windows app | [Download the Windows installer](https://github.com/btwfrost/cove/raw/main/desktop/builds/Cove-1.0.3-setup.exe) (x64, 78 MB). Install it once; after that the app updates itself. |
 
 The live app is run by the project owner. The source is public, and the same code runs what you see.
@@ -42,6 +43,8 @@ The live app is run by the project owner. The source is public, and the same cod
 - A push when someone says `@yourname` in a channel and you have no tab open. Direct messages, pictures, calls and mentions all wake a closed app.
 - Pictures in channel and direct messages, short MP4/WebM clips that play in place, and a GIF that shows when a message is only a link to one (https image hosts only).
 - An emoji picker beside the message box: about 180 characters in seven groups, search by name, arrows and Enter.
+- GIF search beside it. It needs a free Giphy key in `GIF_API_KEY` on the server; without one the panel says so and a GIF link still works.
+- A live microphone meter in a voice room and a **Test your microphone** card in Account.
 - Screen share inside a direct-message call, with the same picker as a voice room.
 - Server setting: **Require two-factor for admins**. The owner turns it on; an admin without two-factor is refused on kick, channel delete and role change until they turn it on.
 - A downloadable people list for the operator: `/api/admin/users.csv`, linked on the operator inbox.
