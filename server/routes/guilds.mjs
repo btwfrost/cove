@@ -71,12 +71,23 @@ import {
 /** Routes in this file receive the shared helpers from `api.mjs`. */
 export function addGuildRoutes(router, deps) {
   // A change to roles, channels or members can change a cached answer. Clear
-  // the permission cache after any write here that succeeded.
+  // the permission cache after a write that can change access.
+  //
+  // This router is shared with the message routes, so a blanket clear would
+  // run after every chat message and throw away the whole cache: every
+  // message then re-read the permissions of every member in the server. That
+  // cost grows with the server, and a busy chat tipped into seconds per
+  // message. Chat and read markers cannot change access, so they are skipped.
+  const CHAT_ONLY =
+    /^\/channels\/[^/]+\/(messages|typing|read)(\/|$)|^\/messages\/[^/]+(\/|$)/;
   router.use((req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') return next();
-    res.on('finish', () => {
-      if (res.statusCode < 400) forgetPermissions();
-    });
+    if (CHAT_ONLY.test(req.path)) return next();
+    // Clear whatever the answer is. A handler may change access and then
+    // fail, and a 500 must not leave the old allow in place for 15 s. A
+    // failed write only makes the next read slower, never wrong.
+    res.on('finish', forgetPermissions);
+    res.on('close', forgetPermissions);
     next();
   });
   const {
