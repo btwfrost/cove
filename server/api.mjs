@@ -322,8 +322,22 @@ async function guildPayload(guildId, userId) {
   const channels = [];
   for (const c of channelRows) {
     const access = await channelAccess(c.id, guildId, userId, 'viewChannel');
-    if (access.ok) channels.push({ id: c.id, name: c.name, type: c.type, topic: c.topic ?? '' });
+    if (access.ok) {
+      channels.push({
+        id: c.id,
+        name: c.name,
+        type: c.type,
+        topic: c.topic ?? '',
+        categoryId: c.category_id ?? null,
+      });
+    }
   }
+  const categories = (
+    await all(
+      'SELECT * FROM channel_categories WHERE guild_id = $1 ORDER BY position, created_at',
+      [guildId],
+    )
+  ).map((row) => ({ id: row.id, name: row.name, position: row.position }));
   const roleRows = await all(
     'SELECT * FROM guild_roles WHERE guild_id = $1 ORDER BY position DESC, created_at',
     [guildId],
@@ -385,6 +399,7 @@ async function guildPayload(guildId, userId) {
     ownerId: guild.owner_id,
     role: mine.role,
     channels,
+    categories,
     members,
     roles,
     inviteCode: invite ? invite.code : null,

@@ -1,6 +1,7 @@
 import type {
   Bootstrap,
   Channel,
+  ChannelCategory,
   ChannelOverride,
   DirectMessage,
   DmSummary,
@@ -268,9 +269,22 @@ export const api = {
       method: 'POST',
       body: json(body),
     }),
-  updateChannel: (id: string, body: { name?: string; topic?: string }) =>
+  updateChannel: (id: string, body: { name?: string; topic?: string; categoryId?: string | null }) =>
     request<{ channel: Channel }>(`/channels/${id}`, { method: 'PATCH', body: json(body) }),
   deleteChannel: (id: string) => request<{ ok: true }>(`/channels/${id}`, { method: 'DELETE' }),
+
+  createCategory: (guildId: string, body: { name: string }) =>
+    request<{ category: ChannelCategory }>(`/guilds/${guildId}/categories`, {
+      method: 'POST',
+      body: json(body),
+    }),
+  updateCategory: (id: string, body: { name?: string; position?: number }) =>
+    request<{ category: ChannelCategory }>(`/categories/${id}`, {
+      method: 'PATCH',
+      body: json(body),
+    }),
+  deleteCategory: (id: string) =>
+    request<{ ok: true }>(`/categories/${id}`, { method: 'DELETE' }),
 
   channelPermissions: (id: string) =>
     request<{

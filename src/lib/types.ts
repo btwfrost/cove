@@ -38,11 +38,19 @@ export type PermissionName =
   | 'kickMembers'
   | 'mentionEveryone';
 
+export type ChannelCategory = {
+  id: string;
+  name: string;
+  position: number;
+};
+
 export type Channel = {
   id: string;
   name: string;
   type: 'text' | 'voice';
   topic: string;
+  /** The category this channel sits in, or null for the top of the list. */
+  categoryId?: string | null;
 };
 
 export type GuildMember = User & {
@@ -59,6 +67,8 @@ export type Guild = {
   ownerId: string;
   role: Role;
   channels: Channel[];
+  /** Folders above the channels, in order. */
+  categories?: ChannelCategory[];
   members: GuildMember[];
   inviteCode: string | null;
   roles?: GuildRole[];

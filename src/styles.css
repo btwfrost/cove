@@ -14,6 +14,11 @@
     height: 100%;
   }
 
+  html {
+    /* Keep the text the size the reader picked on their phone. */
+    -webkit-text-size-adjust: 100%;
+  }
+
   body {
     margin: 0;
     background-color: #0a0d14;
@@ -22,6 +27,22 @@
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     overscroll-behavior: none;
+  }
+
+  button,
+  a {
+    touch-action: manipulation;
+  }
+
+  /* A phone zooms the whole page when a box under 16 px gets focus, so keep
+     every field at 16 px on a small screen. Tailwind text utilities would
+     win over a plain rule, hence the !important. */
+  @media (max-width: 767px) {
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
   }
 
   ::selection {

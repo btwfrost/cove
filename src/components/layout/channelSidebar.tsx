@@ -1,7 +1,8 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   CheckCheck,
   ChevronDown,
+  ChevronRight,
   Hash,
   Link2,
   LogOut,
@@ -15,6 +16,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import {
+  applyBootstrap,
   channelById,
   guildById,
   openModal,
@@ -28,7 +30,7 @@ import { api } from '../../lib/api';
 import { joinVoice } from '../../lib/socket';
 import { markRead } from '../../lib/chat';
 import { useContextMenu, longPress, type MenuEntry } from '../contextMenu';
-import type { Guild } from '../../lib/types';
+import type { ChannelCategory, Guild } from '../../lib/types';
 import { Avatar, Logo } from '../ui';
 import {
   SLOW_CHOICES,
@@ -132,6 +134,358 @@ function ChannelGroup({
   );
 }
 
+/* ---------------------------------------------------------- categories */
+
+/** Which folders are folded, remembered per server. */
+function useCollapsedFolders(guildId: string) {
+  const key = `cove:folders:${guildId}`;
+  const [closed, setClosed] = useState<string[]>(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(key) ?? '[]');
+      return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(key) ?? '[]');
+      setClosed(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : []);
+    } catch {
+      setClosed([]);
+    }
+  }, [key]);
+  function toggle(id: string) {
+    setClosed((list) => {
+      const next = list.includes(id) ? list.filter((one) => one !== id) : [...list, id];
+      try {
+        window.localStorage.setItem(key, JSON.stringify(next));
+      } catch {
+        /* a full or blocked storage just forgets the fold */
+      }
+      return next;
+    });
+  }
+  return { closed, toggle };
+}
+
+/** Menu lines that put a channel in a folder, or back at the top. */
+function categoryChoices(
+  guildId: string,
+  channelId: string,
+  current: string | null,
+  categories: ChannelCategory[] | undefined,
+): MenuEntry[] {
+  return [
+    {
+      kind: 'item',
+      label: 'No category',
+      run: () => void moveToCategory(guildId, channelId, null, current),
+    },
+    ...[...(categories ?? [])]
+      .sort((a, b) => a.position - b.position)
+      .map((category) => ({
+        kind: 'item' as const,
+        label: category.name,
+        run: () => void moveToCategory(guildId, channelId, category.id, current),
+      })),
+  ];
+}
+
+/** Moves one channel into a category, or out of every category. */
+async function moveToCategory(
+  guildId: string,
+  channelId: string,
+  categoryId: string | null,
+  current: string | null,
+) {
+  if ((current ?? null) === categoryId) return;
+  try {
+    await api.updateChannel(channelId, { categoryId });
+    store.set((state) => ({
+      guilds: state.guilds.map((guild) =>
+        guild.id === guildId
+          ? {
+              ...guild,
+              channels: guild.channels.map((channel) =>
+                channel.id === channelId ? { ...channel, categoryId } : channel,
+              ),
+            }
+          : guild,
+      ),
+    }));
+    toast(categoryId ? 'Channel moved.' : 'Channel moved out of its category.', 'success');
+    // The server also sends the new layout; a fresh copy keeps every client equal.
+    void api.bootstrap().then(applyBootstrap).catch(() => undefined);
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not move the channel.', 'error');
+  }
+}
+
+/** Asks for a name, makes a folder, and puts it at the end of the list. */
+async function addCategory(guildId: string) {
+  const name = window.prompt('Name of the new category');
+  if (!name || !name.trim()) return;
+  try {
+    const { category } = await api.createCategory(guildId, { name: name.trim() });
+    store.set((state) => ({
+      guilds: state.guilds.map((guild) =>
+        guild.id === guildId
+          ? { ...guild, categories: [...(guild.categories ?? []), category] }
+          : guild,
+      ),
+    }));
+    toast('Category added.', 'success');
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not add the category.', 'error');
+  }
+}
+
+async function renameCategory(guildId: string, categoryId: string, current: string) {
+  const name = window.prompt('New name for the category', current);
+  if (!name || !name.trim() || name.trim() === current) return;
+  try {
+    const { category } = await api.updateCategory(categoryId, { name: name.trim() });
+    store.set((state) => ({
+      guilds: state.guilds.map((guild) =>
+        guild.id === guildId
+          ? {
+              ...guild,
+              categories: (guild.categories ?? []).map((one) =>
+                one.id === categoryId ? category : one,
+              ),
+            }
+          : guild,
+      ),
+    }));
+    toast('Category renamed.', 'success');
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not rename the category.', 'error');
+  }
+}
+
+async function deleteCategory(guildId: string, categoryId: string, name: string) {
+  if (!window.confirm(`Delete the category “${name}”? Its channels move to the top.`)) return;
+  try {
+    await api.deleteCategory(categoryId);
+    store.set((state) => ({
+      guilds: state.guilds.map((guild) =>
+        guild.id === guildId
+          ? {
+              ...guild,
+              categories: (guild.categories ?? []).filter((one) => one.id !== categoryId),
+              channels: guild.channels.map((channel) =>
+                channel.categoryId === categoryId ? { ...channel, categoryId: null } : channel,
+              ),
+            }
+          : guild,
+      ),
+    }));
+    toast('Category deleted.', 'success');
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not delete the category.', 'error');
+  }
+}
+
+/** Makes a channel straight inside a folder, with a small name prompt. */
+async function addChannelIn(guildId: string, categoryId: string, type: 'text' | 'voice') {
+  const name = window.prompt(`Name of the new ${type} channel`);
+  if (!name || !name.trim()) return;
+  try {
+    const { channel } = await api.createChannel(guildId, { name: name.trim(), type });
+    await api.updateChannel(channel.id, { categoryId }).catch(() => undefined);
+    store.set((state) => ({
+      guilds: state.guilds.map((guild) =>
+        guild.id === guildId && !guild.channels.some((one) => one.id === channel.id)
+          ? { ...guild, channels: [...guild.channels, { ...channel, categoryId }] }
+          : guild,
+      ),
+    }));
+    if (type === 'text') setActiveChannel(guildId, channel.id);
+    toast('Channel added.', 'success');
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not add the channel.', 'error');
+  }
+}
+
+/** One folder: a folded header and, when open, its channels. */
+function CategoryBlock({
+  guildId,
+  categoryId,
+  name,
+  closed,
+  onToggle,
+  canManage,
+  children,
+  empty,
+}: {
+  guildId: string;
+  categoryId: string;
+  name: string;
+  closed: boolean;
+  onToggle: () => void;
+  canManage: boolean;
+  children: ReactNode;
+  empty: boolean;
+}) {
+  const menu = useContextMenu();
+  const entries: MenuEntry[] = canManage
+    ? [
+        {
+          kind: 'item',
+          label: 'New text channel',
+          icon: <Hash size={14} />,
+          run: () => void addChannelIn(guildId, categoryId, 'text'),
+        },
+        {
+          kind: 'item',
+          label: 'New voice channel',
+          icon: <Volume2 size={14} />,
+          run: () => void addChannelIn(guildId, categoryId, 'voice'),
+        },
+        { kind: 'separator' },
+        {
+          kind: 'item',
+          label: 'Rename category',
+          icon: <Pencil size={14} />,
+          run: () => void renameCategory(guildId, categoryId, name),
+        },
+        {
+          kind: 'item',
+          label: 'Delete category',
+          icon: <Trash2 size={14} />,
+          danger: true,
+          run: () => void deleteCategory(guildId, categoryId, name),
+        },
+      ]
+    : [];
+
+  const items = Array.isArray(children) ? children.filter(Boolean) : [children].filter(Boolean);
+  return (
+    <div className="mb-4">
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={onToggle}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            onToggle();
+          }
+        }}
+        onContextMenu={(event) => menu.openEvent(event, entries)}
+        {...longPress((x, y) => menu.openAt(x, y, entries))}
+        className="group flex w-full cursor-pointer select-none items-center gap-1 rounded-lg px-2 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-500 transition hover:text-slate-300"
+      >
+        {closed ? (
+          <ChevronRight size={13} className="shrink-0" />
+        ) : (
+          <ChevronDown size={13} className="shrink-0" />
+        )}
+        <span className="min-w-0 flex-1 truncate">{name}</span>
+        {canManage ? (
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              void addChannelIn(guildId, categoryId, 'text');
+            }}
+            title="Add a channel here"
+            aria-label={`Add a channel to ${name}`}
+            className="rounded p-0.5 text-slate-500 opacity-0 transition hover:bg-ink-700 hover:text-white focus:opacity-100 group-hover:opacity-100"
+          >
+            <Plus size={14} />
+          </button>
+        ) : null}
+      </div>
+      {closed ? null : empty ? (
+        <p className="px-2 py-1 text-xs text-slate-600">No channels here yet.</p>
+      ) : (
+        <div className="mt-0.5">{items}</div>
+      )}
+      {menu.element}
+    </div>
+  );
+}
+
+/** The channel list: loose channels first, then the folders in order. */
+function ChannelList({ guild, canManage }: { guild: Guild; canManage: boolean }) {
+  const { closed, toggle } = useCollapsedFolders(guild.id);
+  const categories = [...(guild.categories ?? [])].sort((a, b) => a.position - b.position);
+  const loose = guild.channels.filter((channel) => !channel.categoryId);
+  const looseText = loose.filter((channel) => channel.type === 'text');
+  const looseVoice = loose.filter((channel) => channel.type === 'voice');
+  const showGroups = loose.length > 0 || categories.length === 0;
+
+  return (
+    <div className="flex-1 overflow-y-auto px-2 py-3">
+      {showGroups ? (
+        <>
+          <ChannelGroup
+            label="Text channels"
+            onAdd={
+              canManage ? () => openModal({ kind: 'create-channel', type: 'text' }) : undefined
+            }
+            empty="No text channels yet."
+          >
+            {looseText.map((channel) => (
+              <TextChannelItem key={channel.id} guildId={guild.id} channelId={channel.id} />
+            ))}
+          </ChannelGroup>
+
+          <ChannelGroup
+            label="Voice channels"
+            onAdd={
+              canManage ? () => openModal({ kind: 'create-channel', type: 'voice' }) : undefined
+            }
+            empty="No voice channels yet."
+          >
+            {looseVoice.map((channel) => (
+              <VoiceChannelItem key={channel.id} guildId={guild.id} channelId={channel.id} />
+            ))}
+          </ChannelGroup>
+        </>
+      ) : null}
+
+      {categories.map((category) => {
+        const inside = guild.channels
+          .filter((channel) => channel.categoryId === category.id)
+          .sort((a, b) => (a.type === b.type ? 0 : a.type === 'text' ? -1 : 1));
+        return (
+          <CategoryBlock
+            key={category.id}
+            guildId={guild.id}
+            categoryId={category.id}
+            name={category.name}
+            closed={closed.includes(category.id)}
+            onToggle={() => toggle(category.id)}
+            canManage={canManage}
+            empty={inside.length === 0}
+          >
+            {inside.map((channel) =>
+              channel.type === 'text' ? (
+                <TextChannelItem key={channel.id} guildId={guild.id} channelId={channel.id} />
+              ) : (
+                <VoiceChannelItem key={channel.id} guildId={guild.id} channelId={channel.id} />
+              ),
+            )}
+          </CategoryBlock>
+        );
+      })}
+
+      {canManage ? (
+        <button
+          type="button"
+          onClick={() => void addCategory(guild.id)}
+          className="mb-4 flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-600 transition hover:bg-ink-800/60 hover:text-slate-300"
+        >
+          <Plus size={13} /> Category
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 export function ChannelSidebar() {
   const guildId = useApp((state) => state.activeGuildId);
   const guild = useApp((state) => guildById(state, state.activeGuildId));
@@ -157,8 +511,6 @@ export function ChannelSidebar() {
   }
 
   const canManage = guild.role === 'owner' || guild.role === 'admin';
-  const textChannels = guild.channels.filter((channel) => channel.type === 'text');
-  const voiceChannels = guild.channels.filter((channel) => channel.type === 'voice');
 
   return (
     <aside className="flex h-full w-[248px] shrink-0 flex-col border-r border-ink-800 bg-ink-850">
@@ -235,31 +587,7 @@ export function ChannelSidebar() {
         ) : null}
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2 py-3">
-        <ChannelGroup
-          label="Text channels"
-          onAdd={
-            canManage ? () => openModal({ kind: 'create-channel', type: 'text' }) : undefined
-          }
-          empty="No text channels yet."
-        >
-          {textChannels.map((channel) => (
-            <TextChannelItem key={channel.id} guildId={guild.id} channelId={channel.id} />
-          ))}
-        </ChannelGroup>
-
-        <ChannelGroup
-          label="Voice channels"
-          onAdd={
-            canManage ? () => openModal({ kind: 'create-channel', type: 'voice' }) : undefined
-          }
-          empty="No voice channels yet."
-        >
-          {voiceChannels.map((channel) => (
-            <VoiceChannelItem key={channel.id} guildId={guild.id} channelId={channel.id} />
-          ))}
-        </ChannelGroup>
-      </div>
+      <ChannelList guild={guild} canManage={canManage} />
 
       <VoiceDock />
       <UserPanel />
@@ -402,6 +730,11 @@ function TextChannelItem({ guildId, channelId }: { guildId: string; channelId: s
         })),
       },
       {
+        kind: 'submenu',
+        label: 'Move to category',
+        entries: categoryChoices(guildId, channelId, channel.categoryId ?? null, guild.categories),
+      },
+      {
         kind: 'item',
         label: 'Permissions',
         icon: <ShieldCheck size={14} />,
@@ -509,6 +842,11 @@ function VoiceChannelItem({ guildId, channelId }: { guildId: string; channelId: 
   if (canManage) {
     entries.push(
       { kind: 'separator' },
+      {
+        kind: 'submenu',
+        label: 'Move to category',
+        entries: categoryChoices(guildId, channelId, channel.categoryId ?? null, guild.categories),
+      },
       {
         kind: 'item',
         label: 'Permissions',

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { saveGif } from '../gifMedia.mjs';
 import { AVATAR_COLORS, all, one, pickColor, run, tx } from '../db.mjs';
 import {
   DUMMY_HASH,
@@ -190,7 +191,9 @@ export function addMessageRoutes(router, deps) {
       mediaId = mediaIn;
       mediaMime = mime;
     }
-    if (!content && !mediaId) return fail(res, 400, 'Message is empty.');
+    // A GIF from the picker arrives as an address; it becomes a picture below.
+    const gifIn = String(req.body?.gif ?? '').trim();
+    if (!content && !mediaId && !gifIn) return fail(res, 400, 'Message is empty.');
 
     const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
     if (!access.ok) return fail(res, access.status, access.error);
@@ -201,6 +204,18 @@ export function addMessageRoutes(router, deps) {
 
     if (!rateLimit(`msg:${req.user.id}`, 12, 10_000)) {
       return fail(res, 429, 'Slow down a moment.');
+    }
+
+    // A GIF from the picker is fetched once and stored, so the message shows a
+    // picture and never the address.
+    if (gifIn && !mediaId) {
+      if (!rateLimit(`gifmsg:${req.user.id}`, 8, 60_000)) {
+        return fail(res, 429, 'Too many GIFs. Wait a moment.');
+      }
+      const saved = await saveGif(gifIn, req.user.id);
+      if (!saved.ok) return fail(res, saved.status, saved.error);
+      mediaId = saved.id;
+      mediaMime = saved.mime;
     }
 
     const requested = String(req.body?.id ?? '');

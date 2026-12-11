@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Reply, Send, Smile, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { toast, useApp } from '../../lib/store';
-import { sendMessage, type ReplyTarget } from '../../lib/chat';
+import { sendGif, sendMessage, type ReplyTarget } from '../../lib/chat';
 import { EmojiPicker } from './emojiPicker';
 import { GifPicker } from './gifPicker';
 
@@ -144,7 +144,7 @@ export function Composer({
   }
 
   return (
-    <div className="shrink-0 px-3 pb-4 pt-1 sm:px-5">
+    <div className="shrink-0 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1 sm:px-5 sm:pb-4">
       <TypingIndicator channelId={channelId} />
       {replyTo ? (
         <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-ink-650 bg-ink-750/80 px-2.5 py-1.5 text-[11px] text-slate-400">
@@ -216,11 +216,9 @@ export function Composer({
           {gifOpen ? (
             <GifPicker
               onPick={(url) => {
-                // A GIF link gets a space before it and after it, so the draft stays readable.
-                const caret = textareaRef.current?.selectionStart ?? value.length;
-                const needsSpace = caret > 0 && !/\s/.test(value[caret - 1] ?? '');
-                insert(`${needsSpace ? ' ' : ''}${url} `);
+                // The GIF goes out as a picture at once, not as a link in the box.
                 setGifOpen(false);
+                void sendGif(channelId, url);
               }}
               onClose={() => setGifOpen(false)}
             />
@@ -274,7 +272,7 @@ export function Composer({
           type="button"
           onClick={() => void submit()}
           disabled={(!value.trim() && !media) || sending || uploading}
-          className="mb-0.5 rounded-xl p-2 text-ink-900 transition disabled:cursor-not-allowed disabled:bg-ink-600 disabled:text-slate-500"
+          className="mb-0.5 min-h-[40px] min-w-[40px] rounded-xl p-2.5 text-ink-900 transition disabled:cursor-not-allowed disabled:bg-ink-600 disabled:text-slate-500 sm:p-2"
           style={{ background: 'var(--accent)' }}
           title="Send"
         >
@@ -285,7 +283,7 @@ export function Composer({
         <span>
           {uploading
             ? 'Uploading…'
-            : 'Enter sends · Shift + Enter adds a line · GIF links play in place'}
+            : 'Enter sends · Shift + Enter adds a line · GIFs send as pictures'}
         </span>
         {value.length > 3600 ? <span>{value.length} / 4000</span> : null}
       </div>

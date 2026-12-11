@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ImagePlus, Send, X } from 'lucide-react';
 import { api } from '../../lib/api';
-import { sendDmMessage } from '../../lib/chat';
+import { sendDmGif, sendDmMessage } from '../../lib/chat';
 import { toast, useApp } from '../../lib/store';
 import type { User } from '../../lib/types';
 import { GifPicker } from '../chat/gifPicker';
@@ -72,7 +72,7 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
   }
 
   return (
-    <div className="shrink-0 px-3 pb-4 pt-1 sm:px-5">
+    <div className="shrink-0 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1 sm:px-5 sm:pb-4">
       <div className="flex h-5 items-center gap-1.5 px-1 text-[11px] text-slate-400">
         {typing.length > 0 ? <span>{peer.displayName} is typing…</span> : null}
       </div>
@@ -135,12 +135,9 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
           {gifOpen ? (
             <GifPicker
               onPick={(url) => {
-                // A GIF link gets a space before it and after it, so the draft stays readable.
-                const caret = textareaRef.current?.selectionStart ?? value.length;
-                const needsSpace = caret > 0 && !/\s/.test(value[caret - 1] ?? '');
-                setValue(`${value.slice(0, caret)}${needsSpace ? ' ' : ''}${url} ${value.slice(caret)}`);
+                // The GIF goes out as a picture at once, not as a link in the box.
                 setGifOpen(false);
-                textareaRef.current?.focus();
+                void sendDmGif(dmId, url);
               }}
               onClose={() => setGifOpen(false)}
             />
@@ -173,7 +170,7 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
           type="button"
           onClick={() => void submit()}
           disabled={(!value.trim() && !media) || sending || uploading}
-          className="mb-0.5 rounded-xl p-2 text-ink-900 transition disabled:cursor-not-allowed disabled:bg-ink-600 disabled:text-slate-500"
+          className="mb-0.5 min-h-[40px] min-w-[40px] rounded-xl p-2.5 text-ink-900 transition disabled:cursor-not-allowed disabled:bg-ink-600 disabled:text-slate-500 sm:p-2"
           style={{ background: 'var(--accent)' }}
           title="Send"
         >

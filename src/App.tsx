@@ -364,7 +364,7 @@ function Workspace() {
       ) : null}
 
       {voiceChannel ? (
-        <div className="pointer-events-none fixed bottom-0 left-0 right-0 z-30 flex justify-center pb-2 md:hidden">
+        <div className="pointer-events-none fixed bottom-0 left-0 right-0 z-30 flex justify-center pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:hidden">
           <div className="pointer-events-auto w-full max-w-sm px-3">
             <VoiceDock />
           </div>

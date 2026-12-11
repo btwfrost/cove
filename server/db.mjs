@@ -193,6 +193,14 @@ CREATE TABLE IF NOT EXISTS contact_messages (
 );
 
 -- Roles a server makes for itself. Permissions is a bitmask, see perms.mjs.
+CREATE TABLE IF NOT EXISTS channel_categories (
+  id         TEXT PRIMARY KEY,
+  guild_id   TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  position   INTEGER NOT NULL DEFAULT 0,
+  created_at BIGINT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS guild_roles (
   id          TEXT PRIMARY KEY,
   guild_id    TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
@@ -246,6 +254,9 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_id TEXT;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS handled BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS retention_days INTEGER;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS slowmode_seconds INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE channels ADD COLUMN IF NOT EXISTS category_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_channels_category ON channels(category_id);
+CREATE INDEX IF NOT EXISTS idx_categories_guild ON channel_categories(guild_id, position);
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS parent_id TEXT REFERENCES messages(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS idx_messages_parent ON messages(parent_id, created_at);
 

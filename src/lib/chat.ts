@@ -120,6 +120,97 @@ export async function sendMessage(
   }
 }
 
+/**
+ * Sends a picked GIF as a picture. The server fetches and stores it; the
+ * message holds no link text. A short fetch keeps the API client untouched.
+ */
+async function postGif(path: string, body: { gif: string; id: string }) {
+  const response = await fetch(`/api${path}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = (await response.json().catch(() => null)) as { message?: Message; error?: string } | null;
+  if (!response.ok || !data?.message) {
+    throw new Error(data?.error ?? 'Could not send that GIF.');
+  }
+  return data.message;
+}
+
+export async function sendGif(channelId: string, gifUrl: string): Promise<boolean> {
+  const user = store.get().user;
+  if (!user) return false;
+  const id = crypto.randomUUID();
+  const optimistic: Message = {
+    id,
+    channelId,
+    authorId: user.id,
+    content: '',
+    createdAt: Date.now(),
+    editedAt: null,
+    reactions: {},
+    pending: true,
+    // The chosen address shows at once; the saved copy replaces it.
+    mediaUrl: gifUrl,
+    mediaType: 'image',
+  };
+  store.set((snapshot) => ({
+    messages: { ...snapshot.messages, [channelId]: [...(snapshot.messages[channelId] ?? []), optimistic] },
+  }));
+  try {
+    const message = await postGif(`/channels/${channelId}/messages`, { gif: gifUrl, id });
+    replaceMessage(message);
+    return true;
+  } catch (error) {
+    store.set((snapshot) => ({
+      messages: {
+        ...snapshot.messages,
+        [channelId]: (snapshot.messages[channelId] ?? []).filter((m) => m.id !== id),
+      },
+    }));
+    toast(error instanceof Error ? error.message : 'Could not send that GIF.', 'error');
+    return false;
+  }
+}
+
+export async function sendDmGif(dmId: string, gifUrl: string): Promise<boolean> {
+  const user = store.get().user;
+  if (!user) return false;
+  const id = crypto.randomUUID();
+  const optimistic: Message = {
+    id,
+    channelId: dmId,
+    dmId,
+    authorId: user.id,
+    content: '',
+    createdAt: Date.now(),
+    editedAt: null,
+    reactions: {},
+    pending: true,
+    mediaUrl: gifUrl,
+    mediaType: 'image',
+  };
+  store.set((snapshot) => ({
+    dmMessages: { ...snapshot.dmMessages, [dmId]: [...(snapshot.dmMessages[dmId] ?? []), optimistic] },
+  }));
+  try {
+    const message = await postGif(`/dms/${dmId}/messages`, { gif: gifUrl, id });
+    replaceDmMessage(dmId, { ...message, dmId });
+    void refreshDms();
+    return true;
+  } catch (error) {
+    store.set((snapshot) => ({
+      dmMessages: {
+        ...snapshot.dmMessages,
+        [dmId]: (snapshot.dmMessages[dmId] ?? []).filter((m) => m.id !== id),
+      },
+    }));
+    toast(error instanceof Error ? error.message : 'Could not send that GIF.', 'error');
+    return false;
+  }
+}
+
 export type ReplyTarget = { id: string; authorName: string; content: string };
 
 /** The parent and its replies, for the side panel. */

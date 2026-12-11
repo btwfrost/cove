@@ -339,9 +339,10 @@ function dispatch(payload: Record<string, unknown>) {
       return;
     }
 
-    case 'channel:permissions': {
-      // Permissions changed: fetch the guild again so a hidden channel leaves
-      // the sidebar and a newly opened one appears, without a reload.
+    case 'channel:permissions':
+    case 'guild:layout': {
+      // Permissions or the channel folders changed: fetch the guild again so
+      // the sidebar matches the server without a reload.
       void api
         .bootstrap()
         .then((data) => applyBootstrap(data))

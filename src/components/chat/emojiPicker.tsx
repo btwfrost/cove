@@ -148,7 +148,7 @@ export function EmojiPicker({
         role="dialog"
         aria-label="Choose an emoji"
         onKeyDown={key}
-        className="absolute bottom-12 right-0 z-30 w-[300px] animate-pop-in rounded-2xl border border-ink-600 bg-ink-800 p-2 shadow-panel sm:w-[340px]"
+        className="absolute bottom-12 left-0 z-30 w-[300px] max-w-[calc(100vw-2.5rem)] animate-pop-in rounded-2xl border border-ink-600 bg-ink-800 p-2 shadow-panel sm:w-[340px]"
       >
         <input
           ref={searchRef}

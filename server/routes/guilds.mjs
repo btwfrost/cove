@@ -574,6 +574,75 @@ export function addGuildRoutes(router, deps) {
     res.json({ ok: true });
   });
 
+  /* ------------------------------------------------------------- categories */
+
+  router.post('/guilds/:guildId/categories', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const name = clean(req.body?.name, 40);
+    if (name.length < 1) return fail(res, 400, 'Give the category a name.');
+
+    const next = await one(
+      'SELECT COALESCE(MAX(position), 0) + 1 AS p FROM channel_categories WHERE guild_id = $1',
+      [guildId],
+    );
+    const category = {
+      id: crypto.randomUUID(),
+      name,
+      position: Number(next?.p ?? 1),
+    };
+    await run(
+      'INSERT INTO channel_categories (id, guild_id, name, position, created_at) VALUES ($1, $2, $3, $4, $5)',
+      [category.id, guildId, category.name, category.position, now()],
+    );
+    await broadcastGuild(guildId, { type: 'guild:layout', guildId });
+    res.status(201).json({ category });
+  });
+
+  router.patch('/categories/:categoryId', requireAuth, async (req, res) => {
+    const category = await one('SELECT * FROM channel_categories WHERE id = $1', [
+      req.params.categoryId,
+    ]);
+    if (!category) return fail(res, 404, 'Category not found.');
+    const access = await guildAccess(category.guild_id, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    if (typeof req.body?.name === 'string') {
+      const name = clean(req.body.name, 40);
+      if (name.length < 1) return fail(res, 400, 'Give the category a name.');
+      await run('UPDATE channel_categories SET name = $1 WHERE id = $2', [name, category.id]);
+    }
+    const position = Number(req.body?.position);
+    if (Number.isFinite(position) && position >= 0) {
+      await run('UPDATE channel_categories SET position = $1 WHERE id = $2', [
+        Math.floor(position),
+        category.id,
+      ]);
+    }
+
+    const updated = await one('SELECT * FROM channel_categories WHERE id = $1', [category.id]);
+    const payload = { id: updated.id, name: updated.name, position: updated.position };
+    await broadcastGuild(category.guild_id, { type: 'guild:layout', guildId: category.guild_id });
+    res.json({ category: payload });
+  });
+
+  router.delete('/categories/:categoryId', requireAuth, async (req, res) => {
+    const category = await one('SELECT * FROM channel_categories WHERE id = $1', [
+      req.params.categoryId,
+    ]);
+    if (!category) return fail(res, 404, 'Category not found.');
+    const access = await guildAccess(category.guild_id, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    // The channels stay; they only lose their heading.
+    await run('UPDATE channels SET category_id = NULL WHERE category_id = $1', [category.id]);
+    await run('DELETE FROM channel_categories WHERE id = $1', [category.id]);
+    await broadcastGuild(category.guild_id, { type: 'guild:layout', guildId: category.guild_id });
+    res.json({ ok: true });
+  });
+
   /* --------------------------------------------------------------- channels */
 
   router.post('/guilds/:guildId/channels', requireAuth, async (req, res) => {
@@ -592,10 +661,21 @@ export function addGuildRoutes(router, deps) {
         [guildId],
       )
     ).p;
-    const channel = { id: crypto.randomUUID(), name, type, topic: '' };
+    // A new channel may land straight inside a category.
+    let categoryId = null;
+    if (typeof req.body?.categoryId === 'string' && UUID.test(req.body.categoryId)) {
+      const category = await one(
+        'SELECT id FROM channel_categories WHERE id = $1 AND guild_id = $2',
+        [req.body.categoryId, guildId],
+      );
+      if (!category) return fail(res, 400, 'That category is not here.');
+      categoryId = category.id;
+    }
+
+    const channel = { id: crypto.randomUUID(), name, type, topic: '', categoryId };
     await run(
-      'INSERT INTO channels (id, guild_id, name, type, topic, position, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-      [channel.id, guildId, name, type, '', position, now()],
+      'INSERT INTO channels (id, guild_id, name, type, topic, position, category_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+      [channel.id, guildId, name, type, '', position, categoryId, now()],
     );
 
     await broadcastGuild(guildId, { type: 'channel:create', guildId, channel });
@@ -618,6 +698,22 @@ export function addGuildRoutes(router, deps) {
     if (typeof req.body?.topic === 'string') {
       await run('UPDATE channels SET topic = $1 WHERE id = $2', [topic, channel.id]);
     }
+    // `categoryId: null` takes the channel out of its category.
+    if (typeof req.body?.categoryId !== 'undefined') {
+      const wanted = req.body.categoryId;
+      if (wanted === null || wanted === '') {
+        await run('UPDATE channels SET category_id = NULL WHERE id = $1', [channel.id]);
+      } else if (typeof wanted === 'string' && UUID.test(wanted)) {
+        const category = await one(
+          'SELECT id FROM channel_categories WHERE id = $1 AND guild_id = $2',
+          [wanted, channel.guild_id],
+        );
+        if (!category) return fail(res, 400, 'That category is not here.');
+        await run('UPDATE channels SET category_id = $1 WHERE id = $2', [category.id, channel.id]);
+      } else {
+        return fail(res, 400, 'That category is not valid.');
+      }
+    }
 
     const updated = await one('SELECT * FROM channels WHERE id = $1', [channel.id]);
     const payload = {
@@ -625,6 +721,7 @@ export function addGuildRoutes(router, deps) {
       name: updated.name,
       type: updated.type,
       topic: updated.topic ?? '',
+      categoryId: updated.category_id ?? null,
     };
     await broadcastGuild(channel.guild_id, {
       type: 'channel:update',

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { saveGif } from '../gifMedia.mjs';
 import { AVATAR_COLORS, all, one, pickColor, run, tx } from '../db.mjs';
 import {
   DUMMY_HASH,
@@ -232,14 +233,25 @@ export function addDmRoutes(router, deps) {
 
     const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
     const mediaIn = String(req.body?.mediaId ?? '');
+    const gifIn = String(req.body?.gif ?? '').trim();
     let mediaId = null;
     if (mediaIn) {
       if (!UUID.test(mediaIn)) return fail(res, 400, 'That picture is not valid.');
       if (!(await ownsMedia(mediaIn, req.user.id))) return fail(res, 400, 'That picture is not yours.');
       mediaId = mediaIn;
     }
-    if (!content && !mediaId) return fail(res, 400, 'Message is empty.');
+    if (!content && !mediaId && !gifIn) return fail(res, 400, 'Message is empty.');
     if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
+
+    // A GIF from the picker is stored as a picture, so no link is shown.
+    if (gifIn && !mediaId) {
+      if (!rateLimit(`gifmsg:${req.user.id}`, 8, 60_000)) {
+        return fail(res, 429, 'Too many GIFs. Wait a moment.');
+      }
+      const saved = await saveGif(gifIn, req.user.id);
+      if (!saved.ok) return fail(res, saved.status, saved.error);
+      mediaId = saved.id;
+    }
     // The insert names the picture column, so the column must exist even for a
     // message with no picture.
 
