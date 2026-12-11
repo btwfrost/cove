@@ -1,17 +1,19 @@
 # Cove
 
-A Discord-shaped chat app with fast voice. Domain pick and brand are below; change them whenever you like — nothing in the code hardcodes a domain.
+**Cove is an open source chat platform with fast voice.** Servers, channels, reactions, presence and peer-to-peer voice rooms, in one small web app. All of the code is open source under the MIT licence: the server, the web app, the deploy files and the smoke tests. Use it, change it, host it for your community, or run it as a paid service.
+
+Live example: **<https://covevoice.com>**
 
 ![Cove chat](docs/app.png)
 
-## Name and domain
+## Open source
 
-- **Name:** Cove
-- **Logo:** four rounded sound bars in a tide gradient (`brand/cove-mark.svg`). App icon: `brand/cove-icon.svg`, exported to `public/icon-192.png`, `icon-512.png`, `icon-maskable-512.png`, `apple-touch-icon.png`. Social card: `public/og.png`.
-- **Domain pick:** **covevoice.com** — it reads as the product, keeps the brand word first, and the .com registry answered "not found" for it on 10 Dec 2026, so it is very likely free.
-- **Backups:** `cove.im` (short, also looked free) and `cove.chat` (best fit, but it is registered — you would have to buy it from the owner).
-
-Confirm with your registrar before you pay. Then set `SITE_ORIGIN=https://covevoice.com` and the invite links follow it.
+- **Licence:** MIT (see [LICENSE](LICENSE)). Keep the copyright notice and you can use, change and sell the code.
+- **Everything is public:** `server/`, `src/`, `deploy/`, `scripts/`, plus `Dockerfile` and `fly.toml`. There is no closed part and no paid tier of the code.
+- **Take part:** open an issue or a pull request at <https://github.com/btwfrost/cove>. Ideas, bug reports and translations are welcome.
+- **Run your own:** one small server and free tiers keep the whole thing under $10 a month. Steps are below.
+- **Brand:** the licence covers the code, not the Cove name or logo. Pick your own name and logo if you launch your own service.
+- **No domain is hardcoded:** set `SITE_ORIGIN` to your own origin and invite links, cookies and the origin check follow it.
 
 ## Run it
 
