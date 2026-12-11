@@ -45,6 +45,10 @@ import {
 
 const now = () => Date.now();
 const MAX_MESSAGE = 4000;
+const MAX_IMAGE = 2 * 1024 * 1024;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const IMAGE_KINDS = new Set(['avatar', 'banner', 'icon']);
+const CONTACT_TOPICS = new Set(['privacy', 'terms', 'rules', 'security', 'other']);
 const MAX_NOTE = 500;
 /** The only reasons a report can carry. */
 const REPORT_REASONS = new Set([
@@ -59,6 +63,41 @@ const REPORT_REASONS = new Set([
 
 function fail(res, status, error) {
   res.status(status).json({ error });
+}
+
+/** The real image type from the first bytes, or null. SVG is never accepted. */
+function imageMime(buffer) {
+  if (buffer.length > 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+    return 'image/png';
+  }
+  if (buffer.length > 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  const head = buffer.subarray(0, 6).toString('latin1');
+  if (head === 'GIF89a' || head === 'GIF87a') return 'image/gif';
+  if (
+    buffer.length > 12 &&
+    buffer.subarray(0, 4).toString('latin1') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('latin1') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+/** A message body for the contact form: newlines kept, control bytes gone. */
+function contactText(value) {
+  if (typeof value !== 'string') return '';
+  return value
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, 4000);
+}
+
+/** True when the image belongs to this account. */
+async function ownsMedia(mediaId, userId) {
+  const row = await one('SELECT 1 AS ok FROM media WHERE id = $1 AND owner_id = $2', [mediaId, userId]);
+  return Boolean(row);
 }
 
 function clean(text, max) {
@@ -170,6 +209,7 @@ async function guildPayload(guildId, userId) {
     id: guild.id,
     name: guild.name,
     iconColor: guild.icon_color,
+    iconUrl: guild.icon_media_id ? `/api/media/${guild.icon_media_id}` : null,
     ownerId: guild.owner_id,
     role: mine.role,
     channels,
@@ -367,6 +407,56 @@ export function createApi(express) {
     }
   });
 
+  /* ---------------------------------------------------------------- images */
+
+  // Raw image bytes, not JSON: the body limit here is only for this route.
+  router.post(
+    '/media',
+    requireAuth,
+    express.raw({ type: 'image/*', limit: '2500kb' }),
+    async (req, res) => {
+      if (!rateLimit(`media:${req.user.id}`, 20, 60 * 60_000)) {
+        return fail(res, 429, 'Too many image uploads. Try again later.');
+      }
+      const kind = String(req.query.kind ?? '');
+      if (!IMAGE_KINDS.has(kind)) return fail(res, 400, 'Pick avatar, banner or icon.');
+
+      const body = Buffer.isBuffer(req.body) ? req.body : null;
+      if (!body || body.length === 0) return fail(res, 400, 'Send an image file.');
+      if (body.length > MAX_IMAGE) return fail(res, 413, 'That image is too large. Keep it under 2 MB.');
+
+      const mime = imageMime(body);
+      if (!mime) return fail(res, 415, 'Use a PNG, JPEG, WebP or GIF image.');
+
+      const id = crypto.randomUUID();
+      await run(
+        'INSERT INTO media (id, owner_id, kind, mime, bytes, size, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+        [id, req.user.id, kind, mime, body, body.length, now()],
+      );
+      // One live image per person per kind: drop the ones this replaces.
+      await run('DELETE FROM media WHERE owner_id = $1 AND kind = $2 AND id <> $3', [
+        req.user.id,
+        kind,
+        id,
+      ]);
+      res.status(201).json({ media: { id, url: `/api/media/${id}` } });
+    },
+  );
+
+  // The random id is the key, like an unguessable link. A year of cache is fine
+  // because a new upload gets a new id.
+  router.get('/media/:id', async (req, res) => {
+    if (!UUID.test(req.params.id)) return fail(res, 404, 'No such image.');
+    const row = await one('SELECT mime, bytes FROM media WHERE id = $1', [req.params.id]);
+    if (!row) return fail(res, 404, 'No such image.');
+    res.setHeader('Content-Type', row.mime);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.send(row.bytes);
+  });
+
   /* -------------------------------------------------------------- bootstrap */
 
   router.get('/bootstrap', requireAuth, async (req, res) => {
@@ -425,6 +515,22 @@ export function createApi(express) {
     if (typeof req.body?.bio === 'string') {
       await run('UPDATE users SET bio = $1 WHERE id = $2', [clean(req.body.bio, 190) || null, req.user.id]);
     }
+    for (const [field, column] of [
+      ['avatarMediaId', 'avatar_media_id'],
+      ['bannerMediaId', 'banner_media_id'],
+    ]) {
+      if (!req.body || !(field in req.body)) continue;
+      const value = req.body[field];
+      if (value === null || value === '') {
+        await run(`UPDATE users SET ${column} = NULL WHERE id = $1`, [req.user.id]);
+        continue;
+      }
+      if (typeof value !== 'string' || !UUID.test(value)) {
+        return fail(res, 400, 'That image is not valid.');
+      }
+      if (!(await ownsMedia(value, req.user.id))) return fail(res, 400, 'That image is not yours.');
+      await run(`UPDATE users SET ${column} = $1 WHERE id = $2`, [value, req.user.id]);
+    }
     const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
     const user = publicUser(row);
     await sendToPeers(req.user.id, { type: 'user:update', user });
@@ -457,6 +563,17 @@ export function createApi(express) {
     if (name) await run('UPDATE guilds SET name = $1 WHERE id = $2', [name, guildId]);
     if (iconColor)
       await run('UPDATE guilds SET icon_color = $1 WHERE id = $2', [iconColor, guildId]);
+    if (req.body && 'iconMediaId' in req.body) {
+      const value = req.body.iconMediaId;
+      if (value === null || value === '') {
+        await run('UPDATE guilds SET icon_media_id = NULL WHERE id = $1', [guildId]);
+      } else if (typeof value === 'string' && UUID.test(value)) {
+        if (!(await ownsMedia(value, req.user.id))) return fail(res, 400, 'That image is not yours.');
+        await run('UPDATE guilds SET icon_media_id = $1 WHERE id = $2', [value, guildId]);
+      } else {
+        return fail(res, 400, 'That image is not valid.');
+      }
+    }
 
     const guild = await guildPayload(guildId, req.user.id);
     await broadcastGuild(guildId, { type: 'guild:update', guild });
@@ -513,6 +630,12 @@ export function createApi(express) {
     const { guildId } = req.params;
     const access = await guildAccess(guildId, req.user.id, 'createInvite');
     if (!access.ok) return fail(res, access.status, access.error);
+    if (req.body?.rotate) {
+      await run('DELETE FROM invites WHERE guild_id = $1', [guildId]);
+      const rotated = await newInvite(guildId, req.user.id);
+      await broadcastGuild(guildId, { type: 'guild:members', guildId });
+      return res.json({ code: rotated });
+    }
     const existing = await one(
       'SELECT code FROM invites WHERE guild_id = $1 ORDER BY created_at LIMIT 1',
       [guildId],
@@ -539,6 +662,7 @@ export function createApi(express) {
         id: guild.id,
         name: guild.name,
         iconColor: guild.icon_color,
+        iconUrl: guild.icon_media_id ? `/api/media/${guild.icon_media_id}` : null,
         memberCount: count?.n ?? 0,
       },
       alreadyMember: Boolean(await membership(guild.id, req.user.id)),
@@ -556,6 +680,10 @@ export function createApi(express) {
         "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3)",
         [invite.guild_id, req.user.id, now()],
       );
+      await run(
+        'INSERT INTO invite_uses (code, guild_id, user_id, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
+        [invite.code, invite.guild_id, req.user.id, now()],
+      );
       invalidateGuildCache(req.user.id);
       const joined = await guildPayload(invite.guild_id, req.user.id);
       await broadcastGuild(invite.guild_id, { type: 'guild:members', guildId: invite.guild_id });
@@ -569,6 +697,53 @@ export function createApi(express) {
 
     const guild = await guildPayload(invite.guild_id, req.user.id);
     res.json({ guild });
+  });
+
+  /* ------------------------------------------------------------- contact */
+
+  // A private note to the operator. Nothing here is ever public.
+  router.post('/contact', requireAuth, async (req, res) => {
+    const ip = req.ip ?? 'unknown';
+    if (!rateLimit(`contact:${req.user.id}`, 3, 24 * 60 * 60_000)) {
+      return fail(res, 429, 'You have sent enough messages today. Try again tomorrow.');
+    }
+    if (!rateLimit(`contact-ip:${ip}`, 10, 24 * 60 * 60_000)) {
+      return fail(res, 429, 'Too many messages from here today.');
+    }
+
+    const topic = String(req.body?.topic ?? '');
+    if (!CONTACT_TOPICS.has(topic)) return fail(res, 400, 'Pick a topic.');
+    const message = contactText(req.body?.message);
+    if (message.length < 10) return fail(res, 400, 'Write a little more (10 characters or more).');
+
+    await run(
+      'INSERT INTO contact_messages (id, user_id, topic, message, created_at) VALUES ($1, $2, $3, $4, $5)',
+      [crypto.randomUUID(), req.user.id, topic, message, now()],
+    );
+    res.json({ ok: true });
+  });
+
+  // Only the operator reads the inbox. Everyone else gets 403.
+  router.get('/contact', requireAuth, async (req, res) => {
+    const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    if (req.user.username !== operator) return fail(res, 403, 'Not yours to read.');
+
+    const rows = await all(
+      `SELECT c.*, u.username, u.display_name FROM contact_messages c
+         JOIN users u ON u.id = c.user_id
+        ORDER BY c.created_at DESC LIMIT 100`,
+      [],
+    );
+    res.json({
+      messages: rows.map((row) => ({
+        id: row.id,
+        topic: row.topic,
+        message: row.message,
+        createdAt: row.created_at,
+        handled: Boolean(row.handled),
+        user: { id: row.user_id, username: row.username, displayName: row.display_name },
+      })),
+    });
   });
 
   /* -------------------------------------------------------- members and roles */
@@ -652,6 +827,42 @@ export function createApi(express) {
 
     const mine = await guildPayload(guildId, req.user.id);
     res.json({ ok: true, guild: mine });
+  });
+
+  /* ------------------------------------------------------- server settings */
+
+  // Everything the settings screen needs in one answer: the guild and its codes.
+  router.get('/guilds/:guildId/settings', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const guild = await guildPayload(guildId, req.user.id);
+    if (!guild) return fail(res, 404, 'Server not found.');
+
+    const rows = await all(
+      'SELECT code, created_at FROM invites WHERE guild_id = $1 ORDER BY created_at',
+      [guildId],
+    );
+    const invites = [];
+    for (const row of rows) {
+      const used = await one('SELECT COUNT(*)::int AS n FROM invite_uses WHERE code = $1', [row.code]);
+      invites.push({ code: row.code, uses: used?.n ?? 0, createdAt: row.created_at });
+    }
+    res.json({ guild, invites });
+  });
+
+  router.delete('/guilds/:guildId/invites/:code', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const removed = await run('DELETE FROM invites WHERE guild_id = $1 AND code = $2', [
+      guildId,
+      String(req.params.code ?? '').toLowerCase(),
+    ]);
+    if (!removed) return fail(res, 404, 'That invite is not valid.');
+    res.json({ ok: true });
   });
 
   /* --------------------------------------------------------------- channels */

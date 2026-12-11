@@ -152,12 +152,47 @@ CREATE TABLE IF NOT EXISTS reports (
   created_at     BIGINT NOT NULL
 );
 
+-- Small images (profile pictures, banners, server icons). The bytes live in
+-- Postgres so there is no bucket to pay for and no second service to trust.
+CREATE TABLE IF NOT EXISTS media (
+  id         TEXT PRIMARY KEY,
+  owner_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL,
+  mime       TEXT NOT NULL,
+  bytes      BYTEA NOT NULL,
+  size       INTEGER NOT NULL,
+  created_at BIGINT NOT NULL
+);
+
+-- One row per person who joined with a code, so the settings screen can show
+-- how many people used each invite.
+CREATE TABLE IF NOT EXISTS invite_uses (
+  code       TEXT NOT NULL,
+  guild_id   TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (code, user_id)
+);
+
+-- Private messages to the operator. Only the operator can read them.
+CREATE TABLE IF NOT EXISTS contact_messages (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  topic      TEXT NOT NULL,
+  message    TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  handled    BOOLEAN NOT NULL DEFAULT false
+);
+
 -- Profile fields and two-factor state for accounts that already exist.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS accent TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_codes TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_media_id TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS banner_media_id TEXT;
+ALTER TABLE guilds ADD COLUMN IF NOT EXISTS icon_media_id TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_members_user ON guild_members(user_id);
@@ -171,6 +206,9 @@ CREATE INDEX IF NOT EXISTS idx_login_challenges_expiry ON login_challenges(expir
 CREATE INDEX IF NOT EXISTS idx_reports_created ON reports(created_at);
 CREATE INDEX IF NOT EXISTS idx_reports_target ON reports(target_user_id);
 CREATE INDEX IF NOT EXISTS idx_reports_reporter ON reports(reporter_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_media_owner ON media(owner_id, kind);
+CREATE INDEX IF NOT EXISTS idx_invite_uses_code ON invite_uses(code);
+CREATE INDEX IF NOT EXISTS idx_contact_created ON contact_messages(created_at);
 `;
 
 /** Creates the tables. Safe to run on every boot. */

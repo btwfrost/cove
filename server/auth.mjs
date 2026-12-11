@@ -62,7 +62,7 @@ export async function userByToken(token) {
   if (!token) return null;
   const row = await one(
     `SELECT u.id, u.username, u.display_name, u.avatar_color, u.status, u.tag,
-            u.accent, u.bio, u.totp_enabled
+            u.accent, u.bio, u.totp_enabled, u.avatar_media_id, u.banner_media_id
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = $1 AND s.created_at > $2`,
     [token, Date.now() - SESSION_MS],
@@ -77,6 +77,8 @@ export async function userByToken(token) {
     tag: row.tag,
     accent: row.accent ?? null,
     bio: row.bio ?? null,
+    avatarUrl: row.avatar_media_id ? `/api/media/${row.avatar_media_id}` : null,
+    bannerUrl: row.banner_media_id ? `/api/media/${row.banner_media_id}` : null,
     twoFactorEnabled: Boolean(row.totp_enabled),
   };
 }

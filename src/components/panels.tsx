@@ -36,7 +36,7 @@ import { joinVoice, leaveVoice } from '../lib/socket';
 import { setDeafened, setMuted } from '../lib/voice';
 import { toast } from '../lib/store';
 import type { Guild, GuildMember, PresenceStatus } from '../lib/types';
-import { Avatar, Button, Logo, STATUS_LABEL, StatusDot } from './ui';
+import { Avatar, Banner, Button, Logo, STATUS_LABEL, StatusDot } from './ui';
 
 /* ------------------------------------------------------------------ rail */
 
@@ -127,6 +127,9 @@ function GuildIcon({
   hasVoice: boolean;
   onClick: () => void;
 }) {
+  const [failed, setFailed] = useState(false);
+  const picture = guild.iconUrl && !failed ? guild.iconUrl : null;
+
   return (
     <button
       type="button"
@@ -145,12 +148,47 @@ function GuildIcon({
         }`}
         style={{ background: `linear-gradient(145deg, ${guild.iconColor}, ${guild.iconColor}c0)` }}
       >
-        {guild.name.slice(0, 2).toUpperCase()}
+        {picture ? (
+          <img
+            src={picture}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full object-cover"
+            onError={() => setFailed(true)}
+          />
+        ) : (
+          guild.name.slice(0, 2).toUpperCase()
+        )}
       </span>
       {hasVoice ? (
         <span className="absolute bottom-0.5 right-2 h-2 w-2 rounded-full bg-tide-400 ring-2 ring-ink-900" />
       ) : null}
     </button>
+  );
+}
+
+function GuildBadge({ guild }: { guild: Guild }) {
+  const [failed, setFailed] = useState(false);
+  const picture = guild.iconUrl && !failed ? guild.iconUrl : null;
+  return (
+    <span
+      className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-lg text-[10px] font-bold text-ink-900"
+      style={{ background: `linear-gradient(145deg, ${guild.iconColor}, ${guild.iconColor}c0)` }}
+    >
+      {picture ? (
+        <img
+          src={picture}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-cover"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        guild.name.slice(0, 1).toUpperCase()
+      )}
+    </span>
   );
 }
 
@@ -192,8 +230,11 @@ export function ChannelSidebar() {
           onClick={() => setMenuOpen((open) => !open)}
           className="flex w-full items-center justify-between gap-2 border-b border-ink-800 px-4 py-3.5 text-left transition hover:bg-ink-800/70"
         >
-          <span className="truncate font-display text-[0.95rem] font-semibold text-white">
-            {guild.name}
+          <span className="flex min-w-0 items-center gap-2">
+            <GuildBadge guild={guild} />
+            <span className="truncate font-display text-[0.95rem] font-semibold text-white">
+              {guild.name}
+            </span>
           </span>
           <ChevronDown
             size={16}
@@ -440,6 +481,7 @@ function VoiceChannelItem({ guildId, channelId }: { guildId: string; channelId: 
                   color={member?.avatarColor ?? '#3ee0bb'}
                   size={20}
                   speaking={Boolean(speaking[occupant.userId])}
+                  src={member?.avatarUrl}
                 />
                 <span className="min-w-0 flex-1 truncate text-xs text-slate-400">
                   {member?.displayName ?? 'Someone'}
@@ -615,7 +657,13 @@ export function UserPanel() {
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
           title="Set status"
         >
-          <Avatar name={user.displayName} color={user.avatarColor} size={34} status={presence} />
+          <Avatar
+            name={user.displayName}
+            color={user.avatarColor}
+            size={34}
+            status={presence}
+            src={user.avatarUrl}
+          />
           <span className="min-w-0">
             <span className="block truncate text-[0.82rem] font-semibold text-slate-100">
               {user.displayName}
@@ -739,6 +787,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                     color={member.avatarColor}
                     size={30}
                     status={status}
+                    src={member.avatarUrl}
                   />
                   <div className="min-w-0 flex-1">
                     <p
@@ -771,13 +820,19 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
             className="w-full max-w-xs rounded-2xl border border-ink-700 bg-ink-850 p-4 shadow-panel"
             onClick={(event) => event.stopPropagation()}
           >
-            <div className="flex items-center gap-3">
-              <Avatar
-                name={openFor.displayName}
-                color={openFor.avatarColor}
-                size={42}
-                status={presence[openFor.id] ?? 'offline'}
-              />
+            <div className="-m-4 mb-3 overflow-hidden rounded-t-2xl">
+              <Banner src={openFor.bannerUrl} color={openFor.avatarColor} height={74} />
+            </div>
+            <div className="-mt-9 flex items-end gap-3">
+              <span className="rounded-full ring-4 ring-ink-850">
+                <Avatar
+                  name={openFor.displayName}
+                  color={openFor.avatarColor}
+                  size={52}
+                  status={presence[openFor.id] ?? 'offline'}
+                  src={openFor.avatarUrl}
+                />
+              </span>
               <div className="min-w-0">
                 <p className="truncate text-sm font-semibold text-slate-100">{openFor.displayName}</p>
                 <p className="truncate text-xs text-slate-500">

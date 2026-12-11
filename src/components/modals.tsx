@@ -2,11 +2,13 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Copy, Flag, LogOut, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { setSoundsEnabled, soundsEnabled } from '../lib/sounds';
-import { ACCENTS, applyAccent, closeModal, openModal, store, toast, useApp } from '../lib/store';
-import { removeGuild, upsertGuild } from '../lib/chat';
+import { ACCENTS, applyAccent, closeModal, store, toast, useApp } from '../lib/store';
+import { upsertGuild } from '../lib/chat';
 import type { Guild, PresenceStatus } from '../lib/types';
-import { Avatar, Button, Field, Modal, STATUS_LABEL, StatusDot, inputClass } from './ui';
+import { Avatar, Banner, Button, Field, Modal, STATUS_LABEL, StatusDot, inputClass } from './ui';
 import { NewDmModal } from './direct';
+import { GuildSettings } from './guildSettings';
+import { PicturePicker } from './picture';
 import { TwoFactorPanel } from './twofactor';
 
 const COLORS = ['#3ee0bb', '#7c9cff', '#f7a3ff', '#ffb86b', '#ff7a8a', '#9fe870', '#8cd6ff', '#c6a4ff'];
@@ -261,141 +263,6 @@ function InviteModal() {
   );
 }
 
-/* ----------------------------------------------------------- guild settings */
-
-function GuildSettings() {
-  const guild = useApp((state) => state.guilds.find((g) => g.id === state.activeGuildId) ?? null);
-  const [name, setName] = useState(guild?.name ?? '');
-  const [color, setColor] = useState(guild?.iconColor ?? COLORS[0]);
-  const [busy, setBusy] = useState(false);
-
-  if (!guild) return null;
-  const isOwner = guild.role === 'owner';
-  const canEdit = isOwner || guild.role === 'admin';
-
-  async function save(event: FormEvent) {
-    event.preventDefault();
-    if (busy || !name.trim()) return;
-    setBusy(true);
-    try {
-      const { guild: updated } = await api.updateGuild(guild!.id, {
-        name: name.trim(),
-        iconColor: color,
-      });
-      store.set((state) => ({
-        guilds: state.guilds.map((entry) =>
-          entry.id === updated.id ? { ...updated, role: entry.role } : entry,
-        ),
-      }));
-      toast('Server updated.', 'success');
-      closeModal();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not save.', 'error');
-      setBusy(false);
-    }
-  }
-
-  async function leave() {
-    if (!window.confirm(`Leave ${guild!.name}? You can rejoin with an invite.`)) return;
-    try {
-      await api.leaveGuild(guild!.id);
-      removeGuild(guild!.id);
-      toast('You left the server.', 'info');
-      closeModal();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not leave.', 'error');
-    }
-  }
-
-  async function destroy() {
-    if (
-      !window.confirm(
-        `Delete ${guild!.name} for everyone? All channels and messages are removed. This cannot be undone.`,
-      )
-    ) {
-      return;
-    }
-    try {
-      await api.deleteGuild(guild!.id);
-      removeGuild(guild!.id);
-      toast('Server deleted.', 'info');
-      closeModal();
-    } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not delete.', 'error');
-    }
-  }
-
-  return (
-    <Modal
-      title="Server settings"
-      subtitle={guild.role === 'owner' ? 'You own this server.' : 'Admins can edit names and colors.'}
-      onClose={closeModal}
-    >
-      <form onSubmit={save} className="space-y-4">
-        <div className="flex items-center gap-3 rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
-          <Avatar name={name || guild.name} color={color} size={44} rounded="squircle" />
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-slate-100">{name || guild.name}</p>
-            <p className="text-xs text-slate-500">{guild.members.length} members</p>
-          </div>
-        </div>
-
-        <Field label="Server name">
-          <input
-            className={inputClass}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            maxLength={32}
-            required
-            disabled={!canEdit}
-          />
-        </Field>
-
-        <Field label="Icon color">
-          <div className="flex flex-wrap gap-2">
-            {COLORS.map((value) => (
-              <button
-                key={value}
-                type="button"
-                disabled={!canEdit}
-                onClick={() => setColor(value)}
-                className={`h-8 w-8 rounded-xl transition disabled:opacity-40 ${
-                  color === value ? 'ring-2 ring-white ring-offset-2 ring-offset-ink-800' : ''
-                }`}
-                style={{ background: value }}
-              />
-            ))}
-          </div>
-        </Field>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <Button type="button" variant="ghost" onClick={() => void leave()}>
-            <LogOut size={15} /> Leave
-          </Button>
-          <div className="flex gap-2">
-            <Button type="button" variant="ghost" onClick={() => openModal({ kind: 'invite' })}>
-              Invite
-            </Button>
-            <Button type="submit" disabled={busy || !canEdit}>
-              {busy ? 'Saving…' : 'Save'}
-            </Button>
-          </div>
-        </div>
-
-        {isOwner ? (
-          <button
-            type="button"
-            onClick={() => void destroy()}
-            className="flex w-full items-center justify-center gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/20"
-          >
-            <Trash2 size={14} /> Delete this server
-          </button>
-        ) : null}
-      </form>
-    </Modal>
-  );
-}
-
 /* --------------------------------------------------------- create channel */
 
 function CreateChannel({ type }: { type: 'text' | 'voice' }) {
@@ -567,8 +434,28 @@ function UserSettings() {
   const [accent, setAccent] = useState(user?.accent ?? ACCENTS[0]);
   const [bio, setBio] = useState(user?.bio ?? '');
   const [busy, setBusy] = useState(false);
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(user?.avatarUrl ?? null);
+  const [bannerUrl, setBannerUrl] = useState<string | null>(user?.bannerUrl ?? null);
 
   if (!user) return null;
+
+  // Save one picture at a time, straight away: the picker shows the result at once.
+  async function savePicture(kind: 'avatar' | 'banner', mediaId: string | null) {
+    const { user: updated } = await api.updateMe(
+      kind === 'avatar' ? { avatarMediaId: mediaId } : { bannerMediaId: mediaId },
+    );
+    if (kind === 'avatar') setAvatarUrl(updated.avatarUrl ?? null);
+    else setBannerUrl(updated.bannerUrl ?? null);
+    store.set((state) => ({
+      user: updated,
+      guilds: state.guilds.map((guild) => ({
+        ...guild,
+        members: guild.members.map((member) =>
+          member.id === updated.id ? { ...member, ...updated } : member,
+        ),
+      })),
+    }));
+  }
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -605,15 +492,46 @@ function UserSettings() {
   return (
     <Modal title="Account" subtitle={`@${user.username}`} onClose={closeModal}>
       <form onSubmit={save} className="space-y-4">
-        <div className="flex items-center gap-3 rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
-          <Avatar name={displayName || user.displayName} color={user.avatarColor} size={46} status={status} />
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold text-slate-100">
-              {displayName || user.displayName}
-            </p>
-            <p className="truncate text-xs text-slate-500">@{user.username}</p>
+        <div className="overflow-hidden rounded-2xl border border-ink-700">
+          <Banner src={bannerUrl} color={user.accent ?? user.avatarColor} height={72} />
+          <div className="flex items-center gap-3 bg-ink-900/50 px-3 pb-3">
+            <div className="-mt-6 rounded-full ring-4 ring-ink-800">
+              <Avatar
+                name={displayName || user.displayName}
+                color={user.avatarColor}
+                size={46}
+                status={status}
+                src={avatarUrl}
+              />
+            </div>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-semibold text-slate-100">
+                {displayName || user.displayName}
+              </p>
+              <p className="truncate text-xs text-slate-500">@{user.username}</p>
+            </div>
           </div>
         </div>
+
+        <PicturePicker
+          label="Profile picture"
+          kind="avatar"
+          url={avatarUrl}
+          color={user.avatarColor}
+          name={displayName || user.displayName}
+          onUploaded={(media) => savePicture('avatar', media.id)}
+          onClear={() => savePicture('avatar', null)}
+        />
+
+        <PicturePicker
+          label="Banner"
+          hint="A wide picture behind your name. PNG, JPEG, WebP or GIF."
+          kind="banner"
+          url={bannerUrl}
+          color={user.accent ?? user.avatarColor}
+          onUploaded={(media) => savePicture('banner', media.id)}
+          onClear={() => savePicture('banner', null)}
+        />
 
         <Field label="Display name">
           <input

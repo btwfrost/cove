@@ -329,7 +329,7 @@ export function MessageRow({
               {timeOfDay(message.createdAt)}
             </span>
           ) : (
-            <Avatar name={name} color={color} size={36} />
+            <Avatar name={name} color={color} size={36} src={member?.avatarUrl} />
           )}
         </div>
 
@@ -700,6 +700,7 @@ function VoiceStage({
                     name={member!.displayName}
                     color={member!.avatarColor}
                     size={48}
+                    src={member!.avatarUrl}
                     speaking={Boolean(voice.speaking[occupant.userId])}
                   />
                   <span className="max-w-full truncate text-xs font-medium text-slate-200">

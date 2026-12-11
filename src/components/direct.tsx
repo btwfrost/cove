@@ -31,7 +31,7 @@ import {
 } from '../lib/chat';
 import { dayLabel, fullStamp } from '../lib/time';
 import type { GuildMember, Message, SearchUser, User } from '../lib/types';
-import { Avatar, Button, EmptyState, Field, inputClass, Modal, StatusDot } from './ui';
+import { Avatar, Banner, Button, EmptyState, Field, inputClass, Modal, StatusDot } from './ui';
 import { MessageRow, sameDay } from './chat';
 import { UserPanel } from './panels';
 
@@ -138,6 +138,7 @@ export function DmSidebar() {
                   color={entry.dm.peer.avatarColor}
                   size={26}
                   status={status}
+                  src={entry.dm.peer.avatarUrl}
                 />
                 <span
                   className={`min-w-0 flex-1 truncate ${entry.unread > 0 ? 'font-semibold' : ''}`}
@@ -208,7 +209,13 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
         >
           <ArrowLeft size={18} />
         </button>
-        <Avatar name={peer.displayName} color={peer.avatarColor} size={24} status={status} />
+        <Avatar
+          name={peer.displayName}
+          color={peer.avatarColor}
+          size={24}
+          status={status}
+          src={peer.avatarUrl}
+        />
         <div className="min-w-0">
           <h1 className="truncate text-[0.95rem] font-semibold text-white">{peer.displayName}</h1>
           <p className="truncate text-[11px] text-slate-500">@{peer.username}</p>
@@ -280,7 +287,15 @@ function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
       >
         {messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-            <Avatar name={peer.displayName} color={peer.avatarColor} size={56} />
+            <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-ink-700/60">
+              <Banner src={peer.bannerUrl} color={peer.avatarColor} height={82} />
+            </div>
+            <Avatar
+              name={peer.displayName}
+              color={peer.avatarColor}
+              size={56}
+              src={peer.avatarUrl}
+            />
             <p className="font-display text-lg font-semibold text-white">{peer.displayName}</p>
             <p className="max-w-xs text-sm text-slate-500">
               This is the start of your conversation with @{peer.username}.
@@ -537,6 +552,7 @@ export function FriendsView() {
                       color={user.avatarColor}
                       size={34}
                       status={statusOf(user)}
+                      src={user.avatarUrl}
                     />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-semibold text-slate-100">
@@ -586,7 +602,12 @@ export function FriendsView() {
                     key={user.id}
                     className="flex items-center gap-3 border-t border-ink-700/60 py-2.5"
                   >
-                    <Avatar name={user.displayName} color={user.avatarColor} size={34} />
+                    <Avatar
+                      name={user.displayName}
+                      color={user.avatarColor}
+                      size={34}
+                      src={user.avatarUrl}
+                    />
                     <div className="min-w-0 flex-1">
                       <p className="truncate text-sm font-semibold text-slate-100">
                         {user.displayName}
@@ -629,6 +650,7 @@ export function FriendsView() {
                     color={user.avatarColor}
                     size={34}
                     status={statusOf(user)}
+                    src={user.avatarUrl}
                   />
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-semibold text-slate-100">
@@ -755,6 +777,7 @@ export function NewDmModal() {
                   color={user.avatarColor}
                   size={32}
                   status={user.status}
+                  src={user.avatarUrl}
                 />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-semibold text-slate-100">

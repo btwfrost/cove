@@ -12,6 +12,7 @@ type Item = {
   channelId?: string;
   userId?: string;
   color: string;
+  avatarUrl?: string | null;
 };
 
 export function Palette({ onClose }: { onClose: () => void }) {
@@ -48,6 +49,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
           guildId: guild.id,
           userId: member.id,
           color: member.avatarColor,
+          avatarUrl: member.avatarUrl,
         });
       }
     }
@@ -141,7 +143,7 @@ export function Palette({ onClose }: { onClose: () => void }) {
                     <Hash size={16} className="text-slate-400" />
                   )
                 ) : (
-                  <Avatar name={item.label} color={item.color} size={24} />
+                  <Avatar name={item.label} color={item.color} size={24} src={item.avatarUrl} />
                 )}
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm text-slate-100">{item.label}</span>

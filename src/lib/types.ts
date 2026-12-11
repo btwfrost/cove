@@ -10,6 +10,10 @@ export type User = {
   accent?: string;
   bio?: string;
   twoFactorEnabled?: boolean;
+  /** Profile picture URL, served from /api/media. Null or missing means initials. */
+  avatarUrl?: string | null;
+  /** Wide banner URL for the profile card. */
+  bannerUrl?: string | null;
 };
 
 export type Role = 'owner' | 'admin' | 'member';
@@ -27,6 +31,7 @@ export type Guild = {
   id: string;
   name: string;
   iconColor: string;
+  iconUrl?: string | null;
   ownerId: string;
   role: Role;
   channels: Channel[];

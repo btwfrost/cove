@@ -4,7 +4,7 @@ import { Logo } from './ui';
 
 const UPDATED = '11 December 2026';
 const SITE = 'https://covevoice.com';
-const CONTACT = 'https://github.com/btwfrost/cove/issues';
+const CONTACT = '/contact';
 
 type Doc = { title: string; intro: string; sections: { heading: string; body: string[] }[] };
 
@@ -21,6 +21,7 @@ const RULES: Doc = {
         'Sexual content, or any sexual content that involves minors. This is reported to the authorities.',
         'Spam, scams, phishing, malware, or mass advertising.',
         'Content that breaks the law where you live or where the server runs.',
+        'Pictures of another person, or of someone’s private space, that they did not agree to share.',
       ],
     },
     {
@@ -74,7 +75,7 @@ const TERMS: Doc = {
       heading: 'Your content',
       body: [
         'You keep ownership of what you write. You let the operator store it and show it to the people you send it to.',
-        'You must have the right to post what you post.',
+        'You must have the right to post what you post, including every picture, banner and server icon you upload. Do not upload a picture you do not own or have permission to use.',
         'The operator may remove content, or close an account, that breaks the rules or the law.',
       ],
     },
@@ -121,7 +122,8 @@ const PRIVACY: Doc = {
       body: [
         'Account: username, display name, a bcrypt hash of your password (never the password itself), avatar colour, status, accent colour, bio, and — if you turn it on — your two-factor secret and hashed recovery codes.',
         'Content: your messages, reactions, servers and channels, friend requests, direct messages, and voice room joins.',
-        'Safety: reports you send, with the reason, the time, and the ids involved.',
+        'Safety: reports you send, with the reason, the time, and the ids involved, and private messages you send the operator from the contact page.',
+        'Pictures: your profile picture, banner and server icons. The site makes a small copy for the avatar and the banner, and keeps GIFs as they are so they stay animated.',
         'Sign-in: a random session token in a cookie. It is not linked to your IP address.',
       ],
     },
@@ -139,6 +141,13 @@ const PRIVACY: Doc = {
         'To run the service: show your messages, keep you signed in, and let friends find you by username.',
         'To keep people safe: catch spam and abuse, act on reports, and stop attacks with rate limits and a bot check.',
         'We do not sell your data and we run no advertising.',
+      ],
+    },
+    {
+      heading: 'Who can see it',
+      body: [
+        'Your profile picture, banner and server icons are shown to anyone who can see you or the server. Each one sits behind a long random link, so it cannot be found by guessing or by searching.',
+        'Your contact messages go to the operator only. They are never shown on your profile or to another user.',
       ],
     },
     {
@@ -243,13 +252,8 @@ export function LegalPage({ path }: { path: string }) {
           ))}
           <span className="ml-auto">
             Questions:{' '}
-            <a
-              className="text-slate-300 hover:text-white"
-              href={CONTACT}
-              target="_blank"
-              rel="noreferrer"
-            >
-              github.com/btwfrost/cove
+            <a className="text-slate-300 hover:text-white" href={CONTACT}>
+              private message to the operator
             </a>
           </span>
         </nav>

@@ -8,6 +8,8 @@
 | Source code | <https://github.com/btwfrost/cove> |
 | Issues and reports | <https://github.com/btwfrost/cove/issues> |
 | Rules · Terms · Privacy | [/rules](https://covevoice.com/rules) · [/terms](https://covevoice.com/terms) · [/privacy](https://covevoice.com/privacy) |
+| Private message to the operator | <https://covevoice.com/contact> |
+| Windows app | [Releases](https://github.com/btwfrost/cove/releases) |
 
 The live app is run by the project owner. The source is public, and the same code runs what you see.
 
@@ -33,11 +35,18 @@ The live app is run by the project owner. The source is public, and the same cod
 - Call sounds: a chime when you join or someone drops into your room, and a soft tick for new messages. Made in the browser, no files to download, and you can switch them off in Account.
 - Presence: online, away, do not disturb, invisible.
 - Two-factor sign-in: any authenticator app, six digits, plus eight one-time recovery codes.
+- Profile pictures and banners, plus a server icon: PNG, JPEG, WebP or GIF, so animated avatars work. Pictures are cropped and shrunk in the browser before they are sent.
 - Customisation: accent colour and a short bio, saved to your account.
+- Server settings with tabs: overview (name, icon, colour), roles and what each one may do, a member list where the owner changes roles or hands the server over, invite codes with join counts, revoke and rotate, and a danger zone.
+- Private contact page for a data request, a rules question or a security report. Only the operator can read it.
 - Ctrl K quick switch, member list, phone and small-screen layout.
 - Reporting: a Report button on every message and in every conversation, seven reasons, an optional note, a private report log for the operator, and a 5-per-hour limit so the button cannot be used to flood.
 - Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone access for voice only.
 - Error boundaries: a broken view shows a retry card instead of a blank page.
+
+## What it costs
+
+The live instance runs on one Fly machine (`shared-cpu-1x`, 512 MB) in London, with the database on Neon's free tier in the same city, Cloudflare in front on the free plan, and Cloudflare TURN only when a call cannot go peer to peer. That is about **$3 a month** for the server and **nothing** for the rest at this size. Pictures live in the database, so there is no bucket or CDN bill. One machine is enough because voice is peer to peer and the API only passes small setup messages.
 
 ## How voice stays cheap
 
@@ -57,7 +66,8 @@ What is on by default:
 - Rate limits: 25 logins per IP per 10 minutes, 10 sign-ups per IP per hour, 12 messages per 10 seconds, 30 friend requests per hour, 90 user searches per minute, plus typing and reaction limits.
 - Two-factor sign-in: TOTP checked on the server with a one-step clock window; the password alone returns a five-minute challenge, never a session. Recovery codes are stored as SHA-256 hashes and each one works once.
 - Sign-up can require a Cloudflare Turnstile token; the server checks it with the secret key, and the token check cannot be pointed at another host.
-- Every SQL statement is parameterised; message bodies are capped at 4,000 characters and request bodies at 96 KB; errors return a short message with no stack trace.
+- Every SQL statement is parameterised; message bodies are capped at 4,000 characters and request bodies at 96 KB (2.5 MB on the picture route only); errors return a short message with no stack trace.
+- Pictures: the real type is read from the file bytes, only PNG, JPEG, WebP and GIF are accepted, SVG is refused, the size is capped, and the bytes are served back with `nosniff` and a long cache. Image ids are random and long, so a picture cannot be found by guessing.
 - Servers are invite-only. Voice audio is never recorded, and the server does not relay it unless the operator adds TURN, which passes encrypted media through without storing it.
 
 ## Rules, terms and privacy
@@ -70,12 +80,12 @@ Three pages ship with the app and are linked from sign-in, from account settings
 
 Reports go to a `reports` table with the reporter, the target, the reason, the note and the time. Nothing is auto-deleted: the operator reads the report and acts. The reported person is never told who reported them.
 
-There is no support mailbox. Questions about the rules, the terms or your data go to <https://github.com/btwfrost/cove/issues>, and the same link is shown at the foot of each page in the app.
+There is no support mailbox. Questions about the rules, the terms or your data go to `/contact`, a private form that only the operator can read. Every legal page links to it. The operator reads the messages with `SELECT topic, message, created_at FROM contact_messages ORDER BY created_at DESC` or through `GET /api/contact`.
 
 ## Limits worth knowing
 
 - 8 people per voice room (mesh design).
-- No file or image uploads yet.
+- Pictures: 2 MB each after the browser shrinks them, GIFs included. No file or other attachment uploads yet.
 - Messages are 4,000 characters at most.
 - Invites do not expire. Delete the server to revoke every code for it.
 - Roles are fixed at three: owner, admin, member. There is no custom role builder yet.
@@ -91,6 +101,7 @@ server/     express API, WebSocket hub, Postgres, voice rooms
 src/lib/    api client, store, socket, WebRTC engine, message rendering
 src/components/  auth, rail, sidebar, chat, voice stage, modals, error boundary
 brand/      logo, app icon and social card sources (SVG)
+desktop/    the Windows app (Electron) and its installer build
 deploy/     systemd unit, nginx site, coturn config, Pages worker
 scripts/    dev runner, demo seed, icon renderer, smoke test
 scripts/checks/  manual checks and screenshots against the live site

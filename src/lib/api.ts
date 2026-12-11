@@ -82,7 +82,36 @@ export const api = {
     status?: string;
     accent?: string;
     bio?: string;
+    avatarMediaId?: string | null;
+    bannerMediaId?: string | null;
   }) => request<{ user: User }>('/me', { method: 'PATCH', body: json(body) }),
+
+  /** Sends the raw image bytes. The server checks the type and the size. */
+  uploadImage: async (file: Blob, kind: 'avatar' | 'banner' | 'icon') => {
+    const response = await fetch(`/api/media?kind=${kind}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': file.type || 'application/octet-stream' },
+      body: file,
+    });
+    const text = await response.text();
+    let payload: { media?: { id: string; url: string }; error?: string } = {};
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = {};
+      }
+    }
+    if (!response.ok || !payload.media) {
+      throw new ApiError(response.status, payload.error ?? 'Could not upload that picture.');
+    }
+    return payload as { media: { id: string; url: string } };
+  },
+
+  /** Private message to the operator. Never shown to other users. */
+  contact: (body: { topic: string; message: string }) =>
+    request<{ ok: true }>('/contact', { method: 'POST', body: json(body) }),
 
   friends: () => request<Friends>('/friends'),
   requestFriend: (username: string) =>
@@ -130,8 +159,17 @@ export const api = {
 
   createGuild: (body: { name: string; iconColor?: string }) =>
     request<{ guild: Guild }>('/guilds', { method: 'POST', body: json(body) }),
-  updateGuild: (id: string, body: { name?: string; iconColor?: string }) =>
+  updateGuild: (id: string, body: { name?: string; iconColor?: string; iconMediaId?: string | null }) =>
     request<{ guild: Guild }>(`/guilds/${id}`, { method: 'PATCH', body: json(body) }),
+  guildSettings: (id: string) =>
+    request<{
+      guild: Guild;
+      invites: { code: string; uses: number; createdAt: number }[];
+    }>(`/guilds/${id}/settings`),
+  revokeInvite: (guildId: string, code: string) =>
+    request<{ ok: true }>(`/guilds/${guildId}/invites/${code}`, { method: 'DELETE' }),
+  rotateInvite: (id: string) =>
+    request<{ code: string }>(`/guilds/${id}/invite`, { method: 'POST', body: json({ rotate: true }) }),
   deleteGuild: (id: string) => request<{ ok: true }>(`/guilds/${id}`, { method: 'DELETE' }),
   leaveGuild: (id: string) => request<{ ok: true }>(`/guilds/${id}/leave`, { method: 'POST' }),
   invite: (id: string) => request<{ code: string }>(`/guilds/${id}/invite`, { method: 'POST' }),

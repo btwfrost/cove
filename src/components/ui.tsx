@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import type { PresenceStatus } from '../lib/types';
 
@@ -89,6 +89,7 @@ export function Avatar({
   status,
   speaking,
   rounded = 'full',
+  src,
 }: {
   name: string;
   color: string;
@@ -96,11 +97,21 @@ export function Avatar({
   status?: PresenceStatus;
   speaking?: boolean;
   rounded?: 'full' | 'squircle';
+  /** Profile picture. When empty, or when the picture fails, initials show. */
+  src?: string | null;
 }) {
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
+
+  const picture = src && !failed ? src : null;
+
   return (
     <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>
       <span
-        className={`flex h-full w-full items-center justify-center font-semibold text-ink-900 ${
+        className={`flex h-full w-full items-center justify-center overflow-hidden font-semibold text-ink-900 ${
           rounded === 'full' ? 'rounded-full' : 'rounded-2xl'
         } ${speaking ? 'ring-2 ring-tide-400 ring-offset-2 ring-offset-ink-850' : ''}`}
         style={{
@@ -108,7 +119,18 @@ export function Avatar({
           fontSize: Math.max(11, size * 0.36),
         }}
       >
-        {initials(name)}
+        {picture ? (
+          <img
+            src={picture}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full object-cover"
+            onError={() => setFailed(true)}
+          />
+        ) : (
+          initials(name)
+        )}
       </span>
       {status ? (
         <span className="absolute -bottom-0.5 -right-0.5">
@@ -116,6 +138,38 @@ export function Avatar({
         </span>
       ) : null}
     </span>
+  );
+}
+
+/** Wide strip for a profile card. Falls back to a gradient of the accent colour. */
+export function Banner({
+  src,
+  color,
+  height = 96,
+}: {
+  src?: string | null;
+  color: string;
+  height?: number;
+}) {
+  const [failed, setFailed] = useState(false);
+  const picture = src && !failed ? src : null;
+
+  return (
+    <div
+      className="w-full overflow-hidden"
+      style={{ height, background: `linear-gradient(120deg, ${color}, ${color}55)` }}
+    >
+      {picture ? (
+        <img
+          src={picture}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className="h-full w-full object-cover"
+          onError={() => setFailed(true)}
+        />
+      ) : null}
+    </div>
   );
 }
 

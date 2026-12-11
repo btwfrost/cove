@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { api } from './lib/api';
 import {
@@ -20,6 +20,7 @@ import { ChannelSidebar, GuildRail, MemberSidebar, VoiceDock } from './component
 import { ChatView } from './components/chat';
 import { DmSidebar, DmView } from './components/direct';
 import { LegalPage } from './components/legal';
+import { ContactPage } from './components/contact';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
 import { Toasts } from './components/Toasts';
@@ -113,6 +114,7 @@ export default function App() {
   if (legalPath === '/terms' || legalPath === '/privacy' || legalPath === '/rules') {
     return <LegalPage path={legalPath} />;
   }
+  if (legalPath === '/contact') return <ContactPage />;
 
   if (phase === 'anon') return <AuthScreen onDone={() => void boot()} />;
 
@@ -142,6 +144,35 @@ function Workspace() {
   const voiceChannel = useApp((state) => state.voice.channelId);
   const socketState = useApp((state) => state.socketState);
   const view = useApp((state) => state.view);
+  const everOpen = useRef(false);
+  const [paused, setPaused] = useState(false);
+  const [offline, setOffline] = useState(() =>
+    typeof navigator === 'undefined' ? false : !navigator.onLine,
+  );
+
+  // Only complain after a connection that worked drops for a moment. A first
+  // load, or a tab waking from sleep, stays quiet until it is worth a word.
+  useEffect(() => {
+    if (socketState === 'open') {
+      everOpen.current = true;
+      setPaused(false);
+      return;
+    }
+    if (socketState !== 'closed' || !everOpen.current) return;
+    const id = window.setTimeout(() => setPaused(true), 3000);
+    return () => window.clearTimeout(id);
+  }, [socketState]);
+
+  useEffect(() => {
+    const on = () => setOffline(false);
+    const off = () => setOffline(true);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+    };
+  }, []);
 
   return (
     <div className="flex h-[100dvh] w-full overflow-hidden bg-ink-900 text-slate-200">
@@ -179,9 +210,15 @@ function Workspace() {
         </div>
       ) : null}
 
-      {socketState === 'closed' ? (
-        <div className="pointer-events-none fixed left-1/2 top-3 z-[55] -translate-x-1/2 rounded-full border border-amber-400/30 bg-ink-800/95 px-3 py-1.5 text-xs font-medium text-amber-200 shadow-panel">
-          Live updates paused. Reconnecting…
+      {paused ? (
+        <div
+          role="status"
+          className="pointer-events-none fixed left-1/2 top-3 z-[55] flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full border border-amber-400/30 bg-ink-800/95 px-3 py-1.5 text-xs font-medium text-amber-200 shadow-panel"
+        >
+          <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-300" />
+          <span className="truncate">
+            {offline ? 'You are offline. Live updates are paused.' : 'Live updates paused — reconnecting'}
+          </span>
         </div>
       ) : null}
 

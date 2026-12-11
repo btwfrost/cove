@@ -60,10 +60,30 @@ async function resync() {
   }
 }
 
+/** Tries at once instead of waiting for the backoff timer. */
+function reconnectNow() {
+  if (!started) return;
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+    return;
+  }
+  if (timer) {
+    window.clearTimeout(timer);
+    timer = null;
+  }
+  attempts = 0;
+  connect();
+}
+
 export function startSocket() {
   if (started) return;
   started = true;
   initVoice(send);
+  // A tab that wakes up, or a network that comes back, should not wait for the
+  // backoff timer to finish.
+  window.addEventListener('online', reconnectNow);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') reconnectNow();
+  });
   connect();
 }
 
