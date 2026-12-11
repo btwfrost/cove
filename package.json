@@ -16,6 +16,7 @@
     "seed": "node --env-file-if-exists=.env scripts/seed.mjs",
     "smoke": "node --env-file-if-exists=.env scripts/smoke.mjs",
     "check:live": "node scripts/checks/live-check.mjs",
+    "check:security": "node --env-file-if-exists=.env scripts/checks/security.mjs",
     "check:live:roles": "node scripts/checks/live-roles.mjs",
     "desktop:install": "npm --prefix desktop install",
     "desktop:dev": "npm --prefix desktop start",

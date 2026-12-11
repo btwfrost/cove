@@ -61,10 +61,11 @@ export async function sendMessage(
   channelId: string,
   content: string,
   replyTo?: ReplyTarget,
+  media?: { id: string; url: string; type: 'image' | 'video' } | null,
 ): Promise<boolean> {
   const state = store.get();
   const user = state.user;
-  if (!user || !content.trim()) return false;
+  if (!user || (!content.trim() && !media)) return false;
 
   const id = crypto.randomUUID();
   const optimistic: Message = {
@@ -76,6 +77,8 @@ export async function sendMessage(
     editedAt: null,
     reactions: {},
     pending: true,
+    mediaUrl: media?.url ?? null,
+    mediaType: media?.type ?? null,
     ...(replyTo ? { replyTo: { ...replyTo }, replyCount: 0 } : {}),
   };
   store.set((snapshot) => {
@@ -93,10 +96,15 @@ export async function sendMessage(
   });
 
   try {
-    const body = { content: content.trim(), id, ...(replyTo ? { replyTo: replyTo.id } : {}) };
+    const body = {
+      content: content.trim(),
+      id,
+      ...(media ? { mediaId: media.id } : {}),
+      ...(replyTo ? { replyTo: replyTo.id } : {}),
+    };
     const { message } = await api.sendMessage(
       channelId,
-      body as { content: string; id: string },
+      body as { content: string; id: string; mediaId?: string | null },
     );
     replaceMessage(message);
     return true;

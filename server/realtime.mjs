@@ -388,7 +388,11 @@ export function attachRealtime(server) {
           case 'rtc': {
             const to = String(msg.to ?? '');
             if (!to || !msg.data) return;
-            if (!(await roomContext(String(msg.channelId ?? ''), userId))) return;
+            const mine = await roomContext(String(msg.channelId ?? ''), userId);
+            if (!mine) return;
+            // The receiver must be in the same room, or any user could push
+            // call setup into someone else's conversation.
+            if (!(await roomContext(String(msg.channelId ?? ''), to))) return;
             sendToUser(to, {
               type: 'rtc',
               from: userId,

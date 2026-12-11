@@ -7,6 +7,10 @@
 - The server API is split into `server/routes/` (account, guilds, messages, direct messages, moderation) and the client into `components/chat/` and `components/layout/`; no file is above about 600 lines.
 - A headless test of the updater lives in `desktop/test-update/`.
 - A mention in a channel sends a push to a person with no tab open.
+- Pictures, short video and GIF links in channels, and an emoji picker with search.
+- A chat picture or clip needs a signed-in member of that channel or conversation.
+- The tab count drops when the newest unread message is deleted.
+- `npm run check:security`, 21 cases, now runs in CI.
 - The magnifier in a channel header searches only that channel.
 - The phone thread panel closes on a right swipe as well as the X.
 - Pictures in direct messages and screen share inside a direct-message call.

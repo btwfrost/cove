@@ -93,6 +93,8 @@ export function addAccountRoutes(express, router, deps) {
     createGuildFor,
     MAX_MESSAGE,
     MAX_IMAGE,
+    MAX_VIDEO,
+    videoMime,
     UUID,
     IMAGE_KINDS,
     CONTACT_TOPICS,
@@ -114,6 +116,10 @@ export function addAccountRoutes(express, router, deps) {
     const bot = await verifyTurnstile(String(req.body?.turnstileToken ?? ''), ip);
     if (!bot.ok) return fail(res, 400, 'Please finish the bot check and try again.');
 
+    const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    if (cleanUsername(req.body?.username).value === operator) {
+      return fail(res, 409, 'That username is taken.');
+    }
     const checkedUsername = cleanUsername(req.body?.username);
     if (!checkedUsername.ok) return fail(res, 400, checkedUsername.error);
     const username = checkedUsername.value;
@@ -235,18 +241,34 @@ export function addAccountRoutes(express, router, deps) {
   router.post(
     '/media',
     requireAuth,
-    express.raw({ type: 'image/*', limit: '2500kb' }),
+    express.raw({ type: ['image/*', 'video/*', 'application/octet-stream'], limit: '9mb' }),
     async (req, res) => {
       if (!rateLimit(`media:${req.user.id}`, 20, 60 * 60_000)) {
-        return fail(res, 429, 'Too many image uploads. Try again later.');
+        return fail(res, 429, 'Too many uploads. Try again later.');
       }
       const kind = String(req.query.kind ?? '');
-      if (!IMAGE_KINDS.has(kind)) return fail(res, 400, 'Pick avatar, banner, icon or message.');
+      if (!IMAGE_KINDS.has(kind)) {
+        return fail(res, 400, 'Pick avatar, banner, icon, message or video.');
+      }
 
       const body = Buffer.isBuffer(req.body) ? req.body : null;
-      if (!body || body.length === 0) return fail(res, 400, 'Send an image file.');
-      if (body.length > MAX_IMAGE) return fail(res, 413, 'That image is too large. Keep it under 2 MB.');
+      if (!body || body.length === 0) return fail(res, 400, 'Send a file.');
 
+      // The bytes decide the type, never the file name.
+      if (kind === 'video') {
+        if (body.length > MAX_VIDEO) return fail(res, 413, 'That video is too large. Keep it under 8 MB.');
+        const mime = videoMime(body);
+        if (!mime) return fail(res, 415, 'Use an MP4 or WebM video.');
+        const id = crypto.randomUUID();
+        await run(
+          'INSERT INTO media (id, owner_id, kind, mime, bytes, size, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+          [id, req.user.id, kind, mime, body, body.length, now()],
+        );
+        res.status(201).json({ media: { id, url: `/api/media/${id}`, mime } });
+        return;
+      }
+
+      if (body.length > MAX_IMAGE) return fail(res, 413, 'That image is too large. Keep it under 2 MB.');
       const mime = imageMime(body);
       if (!mime) return fail(res, 415, 'Use a PNG, JPEG, WebP or GIF image.');
 
@@ -256,7 +278,7 @@ export function addAccountRoutes(express, router, deps) {
         [id, req.user.id, kind, mime, body, body.length, now()],
       );
       // One live image per person per kind: drop the ones this replaces. A
-      // picture in a chat is different — the older ones stay readable.
+      // picture or a clip in a chat is different — the older ones stay readable.
       if (kind !== 'message') {
         await run('DELETE FROM media WHERE owner_id = $1 AND kind = $2 AND id <> $3', [
           req.user.id,
@@ -264,22 +286,79 @@ export function addAccountRoutes(express, router, deps) {
           id,
         ]);
       }
-      res.status(201).json({ media: { id, url: `/api/media/${id}` } });
+      res.status(201).json({ media: { id, url: `/api/media/${id}`, mime } });
     },
   );
 
   // The random id is the key, like an unguessable link. A year of cache is fine
   // because a new upload gets a new id.
   router.get('/media/:id', async (req, res) => {
-    if (!UUID.test(req.params.id)) return fail(res, 404, 'No such image.');
-    const row = await one('SELECT mime, bytes FROM media WHERE id = $1', [req.params.id]);
-    if (!row) return fail(res, 404, 'No such image.');
+    if (!UUID.test(req.params.id)) return fail(res, 404, 'No such file.');
+    const row = await one('SELECT mime, bytes, kind, owner_id FROM media WHERE id = $1', [
+      req.params.id,
+    ]);
+    if (!row) return fail(res, 404, 'No such file.');
+    // A picture or clip sent in a chat is private: a signed-out visitor who
+    // guesses the id must not read it. Faces, banners and icons stay public so
+    // an <img> on the landing page still works.
+    if (row.kind === 'message' || row.kind === 'video') {
+      const viewer = await userByToken(readToken(req));
+      if (!viewer) return fail(res, 401, 'Sign in first.');
+      // Being signed in is not enough: the viewer must be in the channel or the
+      // conversation that holds this picture, or know someone who is.
+      const channel = await one(
+        'SELECT c.guild_id FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.media_id = $1 LIMIT 1',
+        [req.params.id],
+      );
+      const dm = await one(
+        'SELECT 1 AS ok FROM dm_messages m JOIN dms d ON d.id = m.dm_id WHERE m.media_id = $1 AND (d.user_a = $2 OR d.user_b = $2) LIMIT 1',
+        [req.params.id, viewer.id],
+      );
+      if (channel) {
+        const member = await one(
+          'SELECT 1 AS ok FROM guild_members WHERE guild_id = $1 AND user_id = $2',
+          [channel.guild_id, viewer.id],
+        );
+        if (!member) return fail(res, 403, 'Not yours to see.');
+      } else if (!dm && row.owner_id !== viewer.id) {
+        // Not sent in a chat and not the uploader: nobody else may look.
+        return fail(res, 403, 'Not yours to see.');
+      }
+    }
+    const bytes = row.bytes;
     res.setHeader('Content-Type', row.mime);
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     res.setHeader('Content-Disposition', 'inline');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
-    res.send(row.bytes);
+    res.setHeader('Accept-Ranges', 'bytes');
+
+    // A video player asks for pieces of the file. Without this, seeking a clip
+    // does not work and some browsers refuse to start it at all.
+    const range = String(req.headers.range ?? '');
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+    if (match && bytes?.length) {
+      const total = bytes.length;
+      let start = match[1] ? Number(match[1]) : 0;
+      let end = match[2] ? Number(match[2]) : total - 1;
+      if (!match[1] && match[2]) {
+        start = Math.max(0, total - Number(match[2]));
+        end = total - 1;
+      }
+      if (Number.isFinite(start) && Number.isFinite(end) && start <= end && start < total) {
+        end = Math.min(end, total - 1);
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        res.setHeader('Content-Length', String(end - start + 1));
+        res.end(bytes.subarray(start, end + 1));
+        return;
+      }
+      res.status(416).setHeader('Content-Range', `bytes */${total}`);
+      res.end();
+      return;
+    }
+
+    res.send(bytes);
   });
 
   /* -------------------------------------------------------------- bootstrap */

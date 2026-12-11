@@ -271,7 +271,16 @@ function dispatch(payload: Record<string, unknown>) {
     }
 
     case 'message:delete': {
-      removeMessage(String(payload.channelId), String(payload.messageId));
+      const channelId = String(payload.channelId);
+      removeMessage(channelId, String(payload.messageId));
+      if (payload.latestAt !== undefined) {
+        const latestAt = Number(payload.latestAt) || 0;
+        // The fallback count reads this time, so a closed channel stops
+        // showing an unread mark for a message that no longer exists.
+        store.set((state) => ({
+          channelMeta: { ...state.channelMeta, [channelId]: latestAt },
+        }));
+      }
       return;
     }
 
@@ -517,11 +526,17 @@ function dispatch(payload: Record<string, unknown>) {
     case 'dm:delete': {
       const dmId = String(payload.dmId);
       const messageId = String(payload.messageId ?? payload.id ?? '');
+      const unread = Number(payload.unread);
       store.set((snapshot) => ({
         dmMessages: {
           ...snapshot.dmMessages,
           [dmId]: (snapshot.dmMessages[dmId] ?? []).filter((m) => m.id !== messageId),
         },
+        dms: Number.isFinite(unread)
+          ? snapshot.dms.map((entry) =>
+              entry.dm.id === dmId ? { ...entry, unread: Math.max(0, unread) } : entry,
+            )
+          : snapshot.dms,
       }));
       return;
     }

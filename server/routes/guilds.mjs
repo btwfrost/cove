@@ -292,6 +292,8 @@ export function addGuildRoutes(router, deps) {
   });
 
   router.post('/invites/:code', requireAuth, async (req, res) => {
+    if (!rateLimit(`join:${req.user.id}`, 10, 60_000))
+      return fail(res, 429, 'Slow down a moment.');
     const invite = await one('SELECT * FROM invites WHERE code = $1', [
       req.params.code.toLowerCase(),
     ]);

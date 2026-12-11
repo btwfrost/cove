@@ -123,8 +123,8 @@ export const api = {
     bannerMediaId?: string | null;
   }) => request<{ user: User }>('/me', { method: 'PATCH', body: json(body) }),
 
-  /** Sends the raw image bytes. The server checks the type and the size. */
-  uploadImage: async (file: Blob, kind: 'avatar' | 'banner' | 'icon' | 'message') => {
+  /** Sends the raw image or video bytes. The server checks the type and the size. */
+  uploadImage: async (file: Blob, kind: 'avatar' | 'banner' | 'icon' | 'message' | 'video') => {
     const response = await fetch(`/api/media?kind=${kind}`, {
       method: 'POST',
       credentials: 'same-origin',
@@ -275,7 +275,7 @@ export const api = {
     request<{ messages: Message[]; hasMore: boolean }>(
       `/channels/${channelId}/messages${before ? `?before=${before}` : ''}`,
     ),
-  sendMessage: (channelId: string, body: { content: string; id: string }) =>
+  sendMessage: (channelId: string, body: { content: string; id: string; mediaId?: string | null }) =>
     request<{ message: Message }>(`/channels/${channelId}/messages`, {
       method: 'POST',
       body: json(body),

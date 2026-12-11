@@ -49,6 +49,9 @@ jobs:
       - name: Smoke test
         run: npm run smoke
 
+      - name: Security checks
+        run: npm run check:security
+
   desktop:
     runs-on: ubuntu-latest
     steps:

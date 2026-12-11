@@ -16,6 +16,25 @@ import { Avatar } from '../ui';
 
 const EMOJI = ['👍', '🔥', '😂', '❤️', '🎉', '👀', '🙌', '✅'];
 
+/**
+ * A message that is only an https link to a .gif plays in place. Nothing else
+ * is loaded, and the address is checked before it is used.
+ */
+function gifLink(content: string): string | null {
+  const text = content.trim();
+  if (!/^https:\/\/\S+$/.test(text)) return null;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:') return null;
+  if (!/\.gif$/i.test(url.pathname)) return null;
+  if (/["'<>]/.test(url.href)) return null;
+  return url.href;
+}
+
 export function MessageRow({
   message,
   member,
@@ -163,7 +182,17 @@ export function MessageRow({
                 </div>
               ) : null}
               {message.content ? <MessageText content={message.content} /> : null}
-              {message.mediaUrl ? (
+              {message.mediaUrl && message.mediaType === 'video' ? (
+                <video
+                  src={message.mediaUrl}
+                  controls
+                  playsInline
+                  preload="metadata"
+                  title="Video in the message"
+                  className="mt-1.5 block max-h-[260px] w-full max-w-[360px] rounded-xl border border-ink-700 bg-black"
+                />
+              ) : null}
+              {message.mediaUrl && message.mediaType !== 'video' ? (
                 <button
                   type="button"
                   onClick={() => window.open(message.mediaUrl ?? '', '_blank', 'noopener')}
@@ -178,6 +207,7 @@ export function MessageRow({
                   />
                 </button>
               ) : null}
+              {!message.mediaUrl && message.content ? <GifInMessage content={message.content} /> : null}
               {message.editedAt ? (
                 <span className="ml-1.5 text-[10px] text-slate-600">(edited)</span>
               ) : null}
@@ -293,6 +323,34 @@ export function MessageRow({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/** Shows a GIF when the whole message is an https .gif link. */
+function GifInMessage({ content }: { content: string }) {
+  const gif = gifLink(content);
+  if (!gif) return null;
+  return (
+    <a
+      href={gif}
+      target="_blank"
+      rel="noreferrer noopener"
+      title="Open the GIF"
+      className="mt-1.5 block w-fit max-w-[320px] overflow-hidden rounded-xl border border-ink-700 bg-ink-900"
+    >
+      <img
+        src={gif}
+        alt="GIF in the message"
+        loading="lazy"
+        // Some GIF hosts refuse a request that names the page it came from.
+        referrerPolicy="no-referrer"
+        onError={(event) => {
+          // A dead link leaves the plain link above it, not a broken picture.
+          event.currentTarget.parentElement?.remove();
+        }}
+        className="max-h-[260px] w-auto max-w-full object-contain"
+      />
+    </a>
   );
 }
 

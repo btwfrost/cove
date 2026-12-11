@@ -40,7 +40,9 @@ The live app is run by the project owner. The source is public, and the same cod
 - Right-click a channel for open, mark as read, copy link, rename, slow mode, edit and delete; right-click a person for message, mention, copy username and report. Long-press does the same on a touch screen.
 - Message search in Ctrl K over a year of messages you can read, with arrow keys and Enter; the magnifier in a channel header searches only that channel.
 - A push when someone says `@yourname` in a channel and you have no tab open. Direct messages, pictures, calls and mentions all wake a closed app.
-- Pictures in direct messages, and screen share inside a direct-message call, with the same picker as a voice room.
+- Pictures in channel and direct messages, short MP4/WebM clips that play in place, and a GIF that shows when a message is only a link to one (https image hosts only).
+- An emoji picker beside the message box: about 180 characters in seven groups, search by name, arrows and Enter.
+- Screen share inside a direct-message call, with the same picker as a voice room.
 - Server setting: **Require two-factor for admins**. The owner turns it on; an admin without two-factor is refused on kick, channel delete and role change until they turn it on.
 - A downloadable people list for the operator: `/api/admin/users.csv`, linked on the operator inbox.
 - Notices when Cove is closed, through the browser push service.
@@ -64,6 +66,10 @@ The live app is run by the project owner. The source is public, and the same cod
   - The app is **unsigned**, so the first install asks SmartScreen for **More info → Run anyway**. Later updates come from this repository, not from a store.
   - A new release means: raise the version in `desktop/package.json`, run `npm run dist`, and copy the new exe, its `.blockmap` and `latest.yml` into `desktop/builds/`.
 - Error boundaries: a broken view shows a retry card instead of a blank page.
+
+## Security
+
+A picture or clip sent in a chat needs a signed-in member of that channel or that conversation; a face, banner or icon stays public. Uploads are typed from their bytes, not their name. `npm run check:security` boots the app and asserts 21 cases: the operator inbox answers 401 signed out and 403 to a member, an outsider cannot read or write a DM or another server's channel, an upload with the wrong bytes is refused, HTML stays text, the session cookie is `HttpOnly` and `SameSite`, the token dies on sign-out, and six security headers are present on `/`. It runs in CI.
 
 ## Checks on every push
 

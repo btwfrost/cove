@@ -79,8 +79,10 @@ export type Message = {
   replyTo?: { id: string; authorName: string; content: string } | null;
   /** How many replies hang under this message. */
   replyCount?: number;
-  /** A picture sent with this message, served from /api/media. */
+  /** A picture or a clip sent with this message, served from /api/media. */
   mediaUrl?: string | null;
+  /** Which element to draw for `mediaUrl`. */
+  mediaType?: 'image' | 'video' | null;
 };
 
 export type Bootstrap = {

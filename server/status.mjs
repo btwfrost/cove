@@ -78,8 +78,3 @@ export async function statusHandler(_req, res) {
     checkedAt: Date.now(),
   });
 }
-
-/** Kept for a future admin screen: cheap existence check without throwing. */
-export async function databaseUp() {
-  return (await withTimeout(all('SELECT 1'), DB_TIMEOUT_MS, null)) !== null;
-}

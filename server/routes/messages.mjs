@@ -74,6 +74,7 @@ export function addMessageRoutes(router, deps) {
     rateLimit,
     now,
     imageMime,
+    mediaTypes,
     contactText,
     ownsMedia,
     roleColor,
@@ -102,6 +103,13 @@ export function addMessageRoutes(router, deps) {
 
   /* --------------------------------------------------------------- messages */
 
+  /** Adds the stored type to each row, so `shapeMessage` can name a video. */
+  async function withMedia(rows) {
+    const kinds = await mediaTypes(rows.map((row) => row.media_id));
+    for (const row of rows) row.media_mime = kinds.get(row.media_id) ?? null;
+    return rows;
+  }
+
   router.get('/channels/:channelId/messages', requireAuth, async (req, res) => {
     const channel = await channelFor(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
@@ -120,6 +128,7 @@ export function addMessageRoutes(router, deps) {
           );
 
     rows.reverse();
+    await withMedia(rows);
     const reactions = await reactionsFor(rows.map((r) => r.id));
     const info = await replyInfoFor(rows);
     res.json({
@@ -140,6 +149,7 @@ export function addMessageRoutes(router, deps) {
       [row.id],
     );
     const allRows = [row, ...replies];
+    await withMedia(allRows);
     const reactions = await reactionsFor(allRows.map((entry) => entry.id));
     const info = await replyInfoFor(allRows);
     res.json({
@@ -154,8 +164,24 @@ export function addMessageRoutes(router, deps) {
     if (channel.type !== 'text') return fail(res, 400, 'You can only write in text channels.');
 
     const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
-    if (!content) return fail(res, 400, 'Message is empty.');
     if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
+
+    // A picture or a clip may go on its own, with no words.
+    const mediaIn = String(req.body?.mediaId ?? '');
+    let mediaId = null;
+    let mediaMime = null;
+    if (mediaIn) {
+      if (!UUID.test(mediaIn)) return fail(res, 400, 'That file is not valid.');
+      if (!(await ownsMedia(mediaIn, req.user.id))) return fail(res, 400, 'That file is not yours.');
+      const row = await one('SELECT mime FROM media WHERE id = $1', [mediaIn]);
+      const mime = String(row?.mime ?? '');
+      if (!mime.startsWith('image/') && !mime.startsWith('video/')) {
+        return fail(res, 415, 'That file is not a picture or a video.');
+      }
+      mediaId = mediaIn;
+      mediaMime = mime;
+    }
+    if (!content && !mediaId) return fail(res, 400, 'Message is empty.');
 
     const access = await guildAccess(channel.guild_id, req.user.id, 'sendMessages');
     if (!access.ok) return fail(res, access.status, access.error);
@@ -196,8 +222,8 @@ export function addMessageRoutes(router, deps) {
 
     const time = now();
     await run(
-      'INSERT INTO messages (id, channel_id, author_id, content, parent_id, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
-      [id, channel.id, req.user.id, content, parentId, time],
+      'INSERT INTO messages (id, channel_id, author_id, content, parent_id, created_at, media_id) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [id, channel.id, req.user.id, content, parentId, time, mediaId],
     );
     const message = shapeMessage(
       {
@@ -208,6 +234,8 @@ export function addMessageRoutes(router, deps) {
         parent_id: parentId,
         created_at: time,
         edited_at: null,
+        media_id: mediaId,
+        media_mime: mediaMime,
       },
       [],
       { replyTo, replyCount: 0 },
@@ -242,7 +270,7 @@ export function addMessageRoutes(router, deps) {
         // One line per mention, so an operator can see the push was tried.
         void notifyUser(person.id, {
           title: req.user.displayName || req.user.username,
-          body: content.slice(0, 80),
+          body: content ? content.slice(0, 80) : 'Sent a file.',
           url: `/g/${channel.guild_id}/${channel.id}`,
           tag: `mention-${id}`,
         }).then((sent) => console.log(`[mention] ${person.id} push sent to ${sent}`));
@@ -271,6 +299,7 @@ export function addMessageRoutes(router, deps) {
       edited,
       row.id,
     ]);
+    await withMedia([row]);
     const reactions = await reactionsFor([row.id]);
     const message = shapeMessage({ ...row, content, edited_at: edited }, reactions.get(row.id));
     await broadcastGuild(channel.guild_id, { type: 'message:update', message });
@@ -288,10 +317,17 @@ export function addMessageRoutes(router, deps) {
     if (!canDelete) return fail(res, 403, 'You cannot delete this message.');
 
     await run('DELETE FROM messages WHERE id = $1', [row.id]);
+    // A deleted message must not leave an unread badge behind on a channel that
+    // is not open. The newest time left in the channel travels with the news.
+    const newest = await one(
+      'SELECT COALESCE(max(created_at), 0) AS at FROM messages WHERE channel_id = $1',
+      [row.channel_id],
+    );
     await broadcastGuild(channel.guild_id, {
       type: 'message:delete',
       messageId: row.id,
       channelId: row.channel_id,
+      latestAt: Number(newest?.at ?? 0),
     });
     res.json({ ok: true });
   });

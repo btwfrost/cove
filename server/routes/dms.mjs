@@ -322,7 +322,17 @@ export function addDmRoutes(router, deps) {
       return fail(res, 403, 'You can only delete your own messages.');
 
     await run('DELETE FROM dm_messages WHERE id = $1', [existing.id]);
-    const payload = { type: 'dm:delete', dmId: dm.id, messageId: existing.id };
+    // The other person may have that message counted as unread. Send the new
+    // count so their tab title and badge both drop by one.
+    const peerId = otherMember(dm, req.user.id);
+    const peerView = await dmPayload(dm, peerId);
+    const payload = {
+      type: 'dm:delete',
+      dmId: dm.id,
+      messageId: existing.id,
+      authorId: existing.author_id,
+      unread: peerView.unread,
+    };
     sendToUser(req.user.id, payload);
     sendToUser(otherMember(dm, req.user.id), payload);
     res.json({ ok: true });

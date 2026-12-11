@@ -68,10 +68,11 @@ import {
 const now = () => Date.now();
 const MAX_MESSAGE = 4000;
 const MAX_IMAGE = 2 * 1024 * 1024;
+const MAX_VIDEO = 8 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-// `message` is a picture inside a chat, not a profile image, so it is kept
-// instead of being replaced by the next upload.
-const IMAGE_KINDS = new Set(['avatar', 'banner', 'icon', 'message']);
+// `message` is a picture inside a chat and `video` is a clip in a chat, so
+// both are kept instead of being replaced by the next upload.
+const IMAGE_KINDS = new Set(['avatar', 'banner', 'icon', 'message', 'video']);
 const CONTACT_TOPICS = new Set(['privacy', 'terms', 'rules', 'security', 'other']);
 const MAX_NOTE = 500;
 /** The only reasons a report can carry. */
@@ -116,6 +117,27 @@ function contactText(value) {
     .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
     .trim()
     .slice(0, 4000);
+}
+
+/** The real video type from the first bytes, or null. The name means nothing. */
+function videoMime(buffer) {
+  if (buffer.length > 12 && buffer.subarray(4, 8).toString('latin1') === 'ftyp') {
+    return 'video/mp4';
+  }
+  if (buffer.length > 4 && buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) {
+    return 'video/webm';
+  }
+  return null;
+}
+
+/** The stored type for a set of pictures and videos, so a row can say which. */
+async function mediaTypes(ids) {
+  const wanted = [...new Set(ids.filter(Boolean))];
+  const map = new Map();
+  if (!wanted.length) return map;
+  const rows = await all('SELECT id, mime FROM media WHERE id = ANY($1::text[])', [wanted]);
+  for (const row of rows) map.set(row.id, row.mime);
+  return map;
 }
 
 /** True when the image belongs to this account. */
@@ -234,6 +256,14 @@ function shapeMessage(row, reactions, extra = {}) {
     reactions: grouped,
     replyTo: extra.replyTo ?? null,
     replyCount: extra.replyCount ?? 0,
+    mediaUrl: mediaUrl(row.media_id),
+    // "image" or "video", so the row knows which element to draw. Older rows
+    // have no picture at all, and answer null.
+    mediaType: row.media_id
+      ? String(row.media_mime ?? '').startsWith('video/')
+        ? 'video'
+        : 'image'
+      : null,
   };
 }
 
@@ -426,6 +456,8 @@ export function createApi(express) {
     rateLimit,
     now,
     imageMime,
+    videoMime,
+    mediaTypes,
     contactText,
     ownsMedia,
     roleColor,
@@ -445,6 +477,7 @@ export function createApi(express) {
     createGuildFor,
     MAX_MESSAGE,
     MAX_IMAGE,
+    MAX_VIDEO,
     UUID,
     IMAGE_KINDS,
     CONTACT_TOPICS,

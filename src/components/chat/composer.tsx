@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
-import { Reply, Send, X } from 'lucide-react';
+import { ImagePlus, Reply, Send, Smile, X } from 'lucide-react';
 import { api } from '../../lib/api';
-import { useApp } from '../../lib/store';
+import { toast, useApp } from '../../lib/store';
 import { sendMessage, type ReplyTarget } from '../../lib/chat';
+import { EmojiPicker } from './emojiPicker';
 
 const NO_TYPERS: { userId: string; displayName: string; until: number }[] = [];
+const MAX_IMAGE = 2 * 1024 * 1024;
+const MAX_VIDEO = 8 * 1024 * 1024;
 
 /** The event another part of the app sends to put "@name " in the message box. */
 export type MentionDetail = { name: string };
+
+type Attached = { id: string; url: string; type: 'image' | 'video' };
 
 export function Composer({
   channelId,
@@ -22,11 +27,17 @@ export function Composer({
 }) {
   const [value, setValue] = useState('');
   const [sending, setSending] = useState(false);
+  const [media, setMedia] = useState<Attached | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const typingAt = useRef(0);
 
   useEffect(() => {
     setValue('');
+    setMedia(null);
+    setEmojiOpen(false);
     textareaRef.current?.focus();
   }, [channelId]);
 
@@ -39,6 +50,22 @@ export function Composer({
     if (!node) return;
     node.style.height = 'auto';
     node.style.height = `${Math.min(node.scrollHeight, 200)}px`;
+  }
+
+  /** Puts text where the caret is, keeping the draft and the focus. */
+  function insert(text: string) {
+    const node = textareaRef.current;
+    const start = node?.selectionStart ?? value.length;
+    const end = node?.selectionEnd ?? start;
+    const next = `${value.slice(0, start)}${text}${value.slice(end)}`;
+    setValue(next);
+    requestAnimationFrame(() => {
+      if (!node) return;
+      node.focus();
+      const caret = start + text.length;
+      node.setSelectionRange(caret, caret);
+      autoGrow();
+    });
   }
 
   // A mention from the member menu lands at the caret and keeps the draft.
@@ -65,15 +92,48 @@ export function Composer({
     return () => window.removeEventListener('cove:mention', onMention);
   }, []);
 
+  async function attach(file: File | undefined) {
+    if (!file) return;
+    const image = file.type.startsWith('image/');
+    const video = file.type === 'video/mp4' || file.type === 'video/webm';
+    if (!image && !video) {
+      toast('Pick a PNG, JPEG, WebP or GIF picture, or an MP4 or WebM video.', 'error');
+      return;
+    }
+    if (image && file.size > MAX_IMAGE) {
+      toast('That picture is too large. Keep it under 2 MB.', 'error');
+      return;
+    }
+    if (video && file.size > MAX_VIDEO) {
+      toast('That video is too large. Keep it under 8 MB.', 'error');
+      return;
+    }
+    if (media) {
+      toast('Send the file you picked first.', 'error');
+      return;
+    }
+    setUploading(true);
+    try {
+      const { media: uploaded } = await api.uploadImage(file, video ? 'video' : 'message');
+      setMedia({ ...uploaded, type: video ? 'video' : 'image' });
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not upload that file.', 'error');
+    }
+    setUploading(false);
+    if (fileRef.current) fileRef.current.value = '';
+    textareaRef.current?.focus();
+  }
+
   async function submit() {
     const content = value.trim();
-    if (!content || sending) return;
+    if ((!content && !media) || sending) return;
     setSending(true);
     // The draft goes only when the server took it. A refused send keeps the
-    // words and the reply target, so nothing is retyped.
-    const sent = await sendMessage(channelId, content, replyTo ?? undefined);
+    // words, the file and the reply target, so nothing is picked again.
+    const sent = await sendMessage(channelId, content, replyTo ?? undefined, media);
     if (sent) {
       setValue('');
+      setMedia(null);
       if (textareaRef.current) textareaRef.current.style.height = 'auto';
       onCancelReply();
     }
@@ -100,7 +160,64 @@ export function Composer({
           </button>
         </div>
       ) : null}
-      <div className="flex items-end gap-2 rounded-2xl border border-ink-650 bg-ink-750/80 px-3 py-2 transition focus-within:border-tide-500/40">
+      {media ? (
+        <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-ink-650 bg-ink-750/80 px-2.5 py-1.5 text-[11px] text-slate-300">
+          {media.type === 'video' ? (
+            <video src={media.url} muted className="h-9 w-14 rounded object-cover" />
+          ) : (
+            <img src={media.url} alt="" className="h-9 w-9 rounded object-cover" />
+          )}
+          <span>{media.type === 'video' ? 'Video ready' : 'Picture ready'}</span>
+          <button
+            type="button"
+            onClick={() => setMedia(null)}
+            title="Remove the file"
+            aria-label="Remove the file"
+            className="ml-auto shrink-0 rounded p-0.5 text-slate-500 transition hover:bg-ink-650 hover:text-white"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      ) : null}
+      <div className="flex items-end gap-2 rounded-2xl border border-ink-650 bg-ink-750/80 px-2 py-2 transition focus-within:border-tide-500/40">
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm"
+          onChange={(event) => void attach(event.target.files?.[0])}
+          className="hidden"
+        />
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          disabled={uploading}
+          title="Send a picture or a video"
+          aria-label="Send a picture or a video"
+          className="mb-0.5 shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-ink-700 hover:text-white disabled:opacity-50"
+        >
+          <ImagePlus size={17} />
+        </button>
+        <div className="relative shrink-0">
+          <button
+            type="button"
+            onClick={() => setEmojiOpen((open) => !open)}
+            title="Emoji"
+            aria-label="Emoji"
+            aria-expanded={emojiOpen}
+            className="mb-0.5 rounded-lg p-1.5 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+          >
+            <Smile size={17} />
+          </button>
+          {emojiOpen ? (
+            <EmojiPicker
+              onPick={(emoji) => {
+                insert(emoji);
+                setEmojiOpen(false);
+              }}
+              onClose={() => setEmojiOpen(false)}
+            />
+          ) : null}
+        </div>
         <textarea
           ref={textareaRef}
           value={value}
@@ -127,7 +244,7 @@ export function Composer({
         <button
           type="button"
           onClick={() => void submit()}
-          disabled={!value.trim() || sending}
+          disabled={(!value.trim() && !media) || sending || uploading}
           className="mb-0.5 rounded-xl p-2 text-ink-900 transition disabled:cursor-not-allowed disabled:bg-ink-600 disabled:text-slate-500"
           style={{ background: 'var(--accent)' }}
           title="Send"
@@ -136,7 +253,11 @@ export function Composer({
         </button>
       </div>
       <div className="mt-1 flex justify-between px-1 text-[10px] text-slate-600">
-        <span>Enter sends · Shift + Enter adds a line</span>
+        <span>
+          {uploading
+            ? 'Uploading…'
+            : 'Enter sends · Shift + Enter adds a line · GIF links play in place'}
+        </span>
         {value.length > 3600 ? <span>{value.length} / 4000</span> : null}
       </div>
     </div>
