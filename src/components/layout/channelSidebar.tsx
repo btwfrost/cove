@@ -222,90 +222,21 @@ async function moveToCategory(
   }
 }
 
-/** Asks for a name, makes a folder, and puts it at the end of the list. */
-async function addCategory(guildId: string) {
-  const name = window.prompt('Name of the new category');
-  if (!name || !name.trim()) return;
-  try {
-    const { category } = await api.createCategory(guildId, { name: name.trim() });
-    store.set((state) => ({
-      guilds: state.guilds.map((guild) =>
-        guild.id === guildId
-          ? { ...guild, categories: [...(guild.categories ?? []), category] }
-          : guild,
-      ),
-    }));
-    toast('Category added.', 'success');
-  } catch (error) {
-    toast(error instanceof Error ? error.message : 'Could not add the category.', 'error');
-  }
+/** The category a channel sits in right now, or null. */
+function categoryOf(guildId: string, channelId: string): string | null {
+  const guild = store.get().guilds.find((one) => one.id === guildId);
+  return guild?.channels.find((channel) => channel.id === channelId)?.categoryId ?? null;
 }
 
-async function renameCategory(guildId: string, categoryId: string, current: string) {
-  const name = window.prompt('New name for the category', current);
-  if (!name || !name.trim() || name.trim() === current) return;
-  try {
-    const { category } = await api.updateCategory(categoryId, { name: name.trim() });
-    store.set((state) => ({
-      guilds: state.guilds.map((guild) =>
-        guild.id === guildId
-          ? {
-              ...guild,
-              categories: (guild.categories ?? []).map((one) =>
-                one.id === categoryId ? category : one,
-              ),
-            }
-          : guild,
-      ),
-    }));
-    toast('Category renamed.', 'success');
-  } catch (error) {
-    toast(error instanceof Error ? error.message : 'Could not rename the category.', 'error');
-  }
+/** Starts a channel drag; the folder headers and the loose list accept it. */
+function startChannelDrag(event: React.DragEvent, channelId: string) {
+  event.dataTransfer.setData('text/cove-channel', channelId);
+  event.dataTransfer.effectAllowed = 'move';
 }
 
-async function deleteCategory(guildId: string, categoryId: string, name: string) {
-  if (!window.confirm(`Delete the category “${name}”? Its channels move to the top.`)) return;
-  try {
-    await api.deleteCategory(categoryId);
-    store.set((state) => ({
-      guilds: state.guilds.map((guild) =>
-        guild.id === guildId
-          ? {
-              ...guild,
-              categories: (guild.categories ?? []).filter((one) => one.id !== categoryId),
-              channels: guild.channels.map((channel) =>
-                channel.categoryId === categoryId ? { ...channel, categoryId: null } : channel,
-              ),
-            }
-          : guild,
-      ),
-    }));
-    toast('Category deleted.', 'success');
-  } catch (error) {
-    toast(error instanceof Error ? error.message : 'Could not delete the category.', 'error');
-  }
-}
-
-/** Makes a channel straight inside a folder, with a small name prompt. */
-async function addChannelIn(guildId: string, categoryId: string, type: 'text' | 'voice') {
-  const name = window.prompt(`Name of the new ${type} channel`);
-  if (!name || !name.trim()) return;
-  try {
-    const { channel } = await api.createChannel(guildId, { name: name.trim(), type });
-    await api.updateChannel(channel.id, { categoryId }).catch(() => undefined);
-    store.set((state) => ({
-      guilds: state.guilds.map((guild) =>
-        guild.id === guildId && !guild.channels.some((one) => one.id === channel.id)
-          ? { ...guild, channels: [...guild.channels, { ...channel, categoryId }] }
-          : guild,
-      ),
-    }));
-    if (type === 'text') setActiveChannel(guildId, channel.id);
-    toast('Channel added.', 'success');
-  } catch (error) {
-    toast(error instanceof Error ? error.message : 'Could not add the channel.', 'error');
-  }
+/** Reads the dragged channel id from a drop. */
+function draggedChannel(event: React.DragEvent): string | null {
+  return event.dataTransfer.getData('text/cove-channel') || null;
 }
 
 /** One folder: a folded header and, when open, its channels. */
@@ -329,40 +260,61 @@ function CategoryBlock({
   empty: boolean;
 }) {
   const menu = useContextMenu();
+  const [over, setOver] = useState(false);
   const entries: MenuEntry[] = canManage
     ? [
         {
           kind: 'item',
           label: 'New text channel',
           icon: <Hash size={14} />,
-          run: () => void addChannelIn(guildId, categoryId, 'text'),
+          run: () =>
+            openModal({ kind: 'channel-in-category', guildId, categoryId, type: 'text' }),
         },
         {
           kind: 'item',
           label: 'New voice channel',
           icon: <Volume2 size={14} />,
-          run: () => void addChannelIn(guildId, categoryId, 'voice'),
+          run: () =>
+            openModal({ kind: 'channel-in-category', guildId, categoryId, type: 'voice' }),
         },
         { kind: 'separator' },
         {
           kind: 'item',
           label: 'Rename category',
           icon: <Pencil size={14} />,
-          run: () => void renameCategory(guildId, categoryId, name),
+          run: () =>
+            openModal({ kind: 'category-name', guildId, categoryId, initial: name }),
         },
         {
           kind: 'item',
           label: 'Delete category',
           icon: <Trash2 size={14} />,
           danger: true,
-          run: () => void deleteCategory(guildId, categoryId, name),
+          run: () => openModal({ kind: 'category-delete', guildId, categoryId, name }),
         },
       ]
     : [];
 
   const items = Array.isArray(children) ? children.filter(Boolean) : [children].filter(Boolean);
   return (
-    <div className="mb-4">
+    <div
+      className={`mb-4 rounded-lg transition ${over ? 'bg-tide-500/[0.06]' : ''}`}
+      onDragOver={(event) => {
+        if (!Array.from(event.dataTransfer.types).includes('text/cove-channel')) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        setOver(true);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setOver(false);
+        const dragged = draggedChannel(event);
+        if (dragged) moveToCategory(guildId, dragged, categoryId, categoryOf(guildId, dragged));
+      }}
+    >
       <div
         role="button"
         tabIndex={0}
@@ -375,7 +327,11 @@ function CategoryBlock({
         }}
         onContextMenu={(event) => menu.openEvent(event, entries)}
         {...longPress((x, y) => menu.openAt(x, y, entries))}
-        className="group flex w-full cursor-pointer select-none items-center gap-1 rounded-lg px-2 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-500 transition hover:text-slate-300"
+        className={`group flex min-h-[44px] w-full cursor-pointer select-none items-center gap-1 rounded-lg px-2 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] transition md:min-h-0 ${
+          over
+            ? 'bg-tide-500/15 text-tide-200 ring-1 ring-tide-500/40'
+            : 'text-slate-500 hover:text-slate-300'
+        }`}
       >
         {closed ? (
           <ChevronRight size={13} className="shrink-0" />
@@ -388,7 +344,7 @@ function CategoryBlock({
             type="button"
             onClick={(event) => {
               event.stopPropagation();
-              void addChannelIn(guildId, categoryId, 'text');
+              openModal({ kind: 'channel-in-category', guildId, categoryId, type: 'text' });
             }}
             title="Add a channel here"
             aria-label={`Add a channel to ${name}`}
@@ -416,11 +372,29 @@ function ChannelList({ guild, canManage }: { guild: Guild; canManage: boolean })
   const looseText = loose.filter((channel) => channel.type === 'text');
   const looseVoice = loose.filter((channel) => channel.type === 'voice');
   const showGroups = loose.length > 0 || categories.length === 0;
+  const [overLoose, setOverLoose] = useState(false);
 
   return (
     <div className="flex-1 overflow-y-auto px-2 py-3">
       {showGroups ? (
-        <>
+        <div
+          className={`rounded-lg transition ${overLoose ? 'bg-tide-500/[0.06] ring-1 ring-tide-500/30' : ''}`}
+          onDragOver={(event) => {
+            if (!Array.from(event.dataTransfer.types).includes('text/cove-channel')) return;
+            event.preventDefault();
+            event.dataTransfer.dropEffect = 'move';
+            setOverLoose(true);
+          }}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOverLoose(false);
+          }}
+          onDrop={(event) => {
+            event.preventDefault();
+            setOverLoose(false);
+            const dragged = draggedChannel(event);
+            if (dragged) moveToCategory(guild.id, dragged, null, categoryOf(guild.id, dragged));
+          }}
+        >
           <ChannelGroup
             label="Text channels"
             onAdd={
@@ -429,7 +403,14 @@ function ChannelList({ guild, canManage }: { guild: Guild; canManage: boolean })
             empty="No text channels yet."
           >
             {looseText.map((channel) => (
-              <TextChannelItem key={channel.id} guildId={guild.id} channelId={channel.id} />
+              <div
+                key={channel.id}
+                draggable
+                onDragStart={(event) => startChannelDrag(event, channel.id)}
+                className="cursor-grab active:cursor-grabbing"
+              >
+                <TextChannelItem guildId={guild.id} channelId={channel.id} />
+              </div>
             ))}
           </ChannelGroup>
 
@@ -441,10 +422,17 @@ function ChannelList({ guild, canManage }: { guild: Guild; canManage: boolean })
             empty="No voice channels yet."
           >
             {looseVoice.map((channel) => (
-              <VoiceChannelItem key={channel.id} guildId={guild.id} channelId={channel.id} />
+              <div
+                key={channel.id}
+                draggable
+                onDragStart={(event) => startChannelDrag(event, channel.id)}
+                className="cursor-grab active:cursor-grabbing"
+              >
+                <VoiceChannelItem guildId={guild.id} channelId={channel.id} />
+              </div>
             ))}
           </ChannelGroup>
-        </>
+        </div>
       ) : null}
 
       {categories.map((category) => {
@@ -462,13 +450,20 @@ function ChannelList({ guild, canManage }: { guild: Guild; canManage: boolean })
             canManage={canManage}
             empty={inside.length === 0}
           >
-            {inside.map((channel) =>
-              channel.type === 'text' ? (
-                <TextChannelItem key={channel.id} guildId={guild.id} channelId={channel.id} />
-              ) : (
-                <VoiceChannelItem key={channel.id} guildId={guild.id} channelId={channel.id} />
-              ),
-            )}
+            {inside.map((channel) => (
+              <div
+                key={channel.id}
+                draggable
+                onDragStart={(event) => startChannelDrag(event, channel.id)}
+                className="cursor-grab active:cursor-grabbing"
+              >
+                {channel.type === 'text' ? (
+                  <TextChannelItem guildId={guild.id} channelId={channel.id} />
+                ) : (
+                  <VoiceChannelItem guildId={guild.id} channelId={channel.id} />
+                )}
+              </div>
+            ))}
           </CategoryBlock>
         );
       })}
@@ -476,8 +471,8 @@ function ChannelList({ guild, canManage }: { guild: Guild; canManage: boolean })
       {canManage ? (
         <button
           type="button"
-          onClick={() => void addCategory(guild.id)}
-          className="mb-4 flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-600 transition hover:bg-ink-800/60 hover:text-slate-300"
+          onClick={() => openModal({ kind: 'category-name', guildId: guild.id })}
+          className="mb-4 flex min-h-[44px] w-full items-center gap-1.5 rounded-lg px-2 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-600 transition hover:bg-ink-800/60 hover:text-slate-300 md:min-h-0"
         >
           <Plus size={13} /> Category
         </button>
@@ -763,7 +758,7 @@ function TextChannelItem({ guildId, channelId }: { guildId: string; channelId: s
         onClick={() => setActiveChannel(guildId, channelId)}
         onContextMenu={(event) => menu.openEvent(event, entries)}
         {...longPress((x, y) => menu.openAt(x, y, entries))}
-        className={`group flex w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left text-sm transition ${
+        className={`group flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left text-sm transition md:min-h-0 ${
           active
             ? 'bg-ink-700 text-white'
             : unread
@@ -876,7 +871,7 @@ function VoiceChannelItem({ guildId, channelId }: { guildId: string; channelId: 
         onClick={handleJoin}
         onContextMenu={(event) => menu.openEvent(event, entries)}
         {...longPress((x, y) => menu.openAt(x, y, entries))}
-        className={`group flex w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left text-sm transition ${
+        className={`group flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left text-sm transition md:min-h-0 ${
           connected
             ? 'bg-tide-500/10 text-tide-200'
             : 'text-slate-400 hover:bg-ink-800/70 hover:text-slate-200'

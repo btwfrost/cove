@@ -52,7 +52,13 @@ export function readToken(req) {
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     if (part.slice(0, idx).trim() === COOKIE_NAME) {
-      return decodeURIComponent(part.slice(idx + 1).trim());
+      // A broken cookie value must read as "signed out", never throw. A throw
+      // here used to stop the whole server for anyone who sent `%`.
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return null;
+      }
     }
   }
   return null;

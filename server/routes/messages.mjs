@@ -312,6 +312,10 @@ export function addMessageRoutes(router, deps) {
 
     const channel = await channelVisible(row.channel_id, req.user.id);
     if (!channel) return fail(res, 404, 'Message not found.');
+    // Losing send rights must also stop edits, or a muted member can rewrite
+    // old text into anything.
+    const canSend = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
+    if (!canSend.ok) return fail(res, 403, 'You cannot send messages here.');
 
     const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
     if (!content) return fail(res, 400, 'Message is empty.');

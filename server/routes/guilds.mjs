@@ -177,7 +177,9 @@ export function addGuildRoutes(router, deps) {
     }
 
     const guild = await guildPayload(guildId, req.user.id);
-    await broadcastGuild(guildId, { type: 'guild:update', guild });
+    // Send only the id. Each member then loads their own view, so a hidden
+    // channel never appears in another member's payload.
+    await broadcastGuild(guildId, { type: 'guild:update', guildId });
     res.json({ guild });
   });
 
@@ -199,7 +201,7 @@ export function addGuildRoutes(router, deps) {
       req.params.guildId,
     ]);
     const guild = await guildPayload(req.params.guildId, req.user.id);
-    await broadcastGuild(req.params.guildId, { type: 'guild:update', guild });
+    await broadcastGuild(req.params.guildId, { type: 'guild:update', guildId: req.params.guildId });
     res.json({ ok: true, requireAdmin2fa: Boolean(req.body?.require) });
   });
 
@@ -254,6 +256,10 @@ export function addGuildRoutes(router, deps) {
     const access = await guildAccess(guildId, req.user.id, 'createInvite');
     if (!access.ok) return fail(res, access.status, access.error);
     if (req.body?.rotate) {
+      // Rotating kills every old invite, so it needs the same right as managing
+      // the server. A plain member could otherwise lock everyone out.
+      const manage = await guildAccess(guildId, req.user.id, 'manageGuild');
+      if (!manage.ok) return fail(res, manage.status, manage.error);
       await run('DELETE FROM invites WHERE guild_id = $1', [guildId]);
       const rotated = await newInvite(guildId, req.user.id);
       await broadcastGuild(guildId, { type: 'guild:members', guildId });
@@ -726,7 +732,7 @@ export function addGuildRoutes(router, deps) {
     await broadcastGuild(channel.guild_id, {
       type: 'channel:update',
       guildId: channel.guild_id,
-      channel: payload,
+      channelId: channel.id,
     });
     res.json({ channel: payload });
   });

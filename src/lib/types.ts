@@ -151,6 +151,9 @@ export type ModalState =
   | { kind: 'invite' }
   | { kind: 'guild-settings' }
   | { kind: 'create-channel'; type: 'text' | 'voice' }
+  | { kind: 'category-name'; guildId: string; categoryId?: string; initial?: string }
+  | { kind: 'category-delete'; guildId: string; categoryId: string; name: string }
+  | { kind: 'channel-in-category'; guildId: string; categoryId: string; type: 'text' | 'voice' }
   | { kind: 'channel-settings'; channelId: string }
   | { kind: 'channel-permissions'; channelId: string }
   | { kind: 'user-settings' }

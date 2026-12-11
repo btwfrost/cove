@@ -123,7 +123,8 @@ export function createPush(express) {
         `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at)
          VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (endpoint) DO UPDATE
-           SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth`,
+           SET p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth
+         WHERE push_subscriptions.user_id = EXCLUDED.user_id`,
         [crypto.randomUUID(), req.user.id, endpoint, p256dh, auth, Date.now()],
       );
       res.json({ ok: true });

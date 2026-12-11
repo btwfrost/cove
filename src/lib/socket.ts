@@ -286,8 +286,13 @@ function dispatch(payload: Record<string, unknown>) {
 
     case 'guild:update':
     case 'guild:join': {
-      const guild = payload.guild as Guild;
-      if (!guild) return;
+      const guild = payload.guild as Guild | undefined;
+      if (!guild) {
+        // The server sends only the id now, so each member loads their own view.
+        const guildId = String(payload.guildId ?? '');
+        if (guildId) void refreshGuild(guildId);
+        return;
+      }
       if (payload.type === 'guild:join') {
         void resync();
         toast(`You joined ${guild.name}.`, 'success');
@@ -328,7 +333,13 @@ function dispatch(payload: Record<string, unknown>) {
 
     case 'channel:update': {
       const guildId = String(payload.guildId);
-      const channel = payload.channel as Channel;
+      const channel = payload.channel as Channel | undefined;
+      if (!channel) {
+        // Thin event: reload the guild so a channel hidden from this member
+        // disappears instead of keeping an old name.
+        if (guildId) void refreshGuild(guildId);
+        return;
+      }
       store.set((state) => ({
         guilds: state.guilds.map((guild) =>
           guild.id === guildId

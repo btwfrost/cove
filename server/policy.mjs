@@ -5,7 +5,7 @@
 // delete of old messages for servers that asked for it.
 import { all, one, run } from './db.mjs';
 import { readToken, userByToken } from './auth.mjs';
-import { guildAccess } from './perms.mjs';
+import { channelAccess, guildAccess } from './perms.mjs';
 
 import { take, waitSeconds } from './rate.mjs';
 
@@ -65,8 +65,11 @@ export function createPolicy(express) {
       if (!channel || seconds <= 0) return next();
       // A request the message route will reject anyway must not start the
       // clock, or one failed send blocks the next good one.
+      // A picture or a GIF with no text is still a message, so it must wait too.
       const text = req.body?.content;
-      if (typeof text !== 'string' || text.trim().length === 0) return next();
+      const hasText = typeof text === 'string' && text.trim().length > 0;
+      const hasMedia = Boolean(req.body?.mediaId) || Boolean(req.body?.gif);
+      if (!hasText && !hasMedia) return next();
       // One message per window: the window opens at the last accepted post and
       // a refused try does not move it, so the wait is honest.
       const key = `slow:${user.id}:${channel.id}`;
@@ -87,11 +90,8 @@ export function createPolicy(express) {
       req.params.channelId,
     ]);
     if (!row) return res.status(404).json({ error: 'No such channel.' });
-    const member = await one('SELECT 1 FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
-      row.guild_id,
-      user.id,
-    ]);
-    if (!member) return res.status(403).json({ error: 'Not your server.' });
+    const seen = await channelAccess(row.id, row.guild_id, user.id, 'viewChannel');
+    if (!seen.ok) return res.status(404).json({ error: 'No such channel.' });
     res.json({ slowmodeSeconds: Number(row.slowmode_seconds ?? 0) });
   });
 

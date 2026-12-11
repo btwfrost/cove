@@ -36,7 +36,11 @@ function cookieToken(request) {
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     if (part.slice(0, idx).trim() === 'cove_session') {
-      return decodeURIComponent(part.slice(idx + 1).trim());
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return null;
+      }
     }
   }
   return null;
@@ -115,7 +119,9 @@ async function announce(roomId, payload, exceptUserId) {
     return;
   }
   const guildId = await guildIdForChannel(roomId);
-  if (guildId) await broadcastGuild(guildId, payload, exceptUserId);
+  // Only people who can see the room hear about it. A hidden voice room must
+  // not show its members to a denied member.
+  if (guildId) await broadcastChannel(roomId, guildId, payload, exceptUserId);
 }
 
 async function endCallIfEmpty(roomId) {
@@ -135,6 +141,12 @@ export function attachRealtime(server) {
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
 
   wss.on('connection', async (ws, request) => {
+    // Hold frames from the first millisecond. The lookups below take a few
+    // awaits, and a frame with no listener is dropped by the socket library.
+    const earlyFrames = [];
+    const holdEarly = (raw) => earlyFrames.push(raw);
+    ws.on('message', holdEarly);
+
     // A browser always sends Origin on a WebSocket handshake. Refuse sockets
     // that another site opened, so a hostile page cannot ride the session cookie.
     const origin = request.headers.origin;
@@ -219,7 +231,7 @@ export function attachRealtime(server) {
     let joinWindowAt = Date.now();
     let joinsInWindow = 0;
 
-    ws.on('message', (raw) => {
+    const onMessage = (raw) => {
       const now = Date.now();
       if (now - windowStartedAt >= MESSAGE_WINDOW_MS) {
         windowStartedAt = now;
@@ -239,7 +251,11 @@ export function attachRealtime(server) {
       }
       if (!msg || typeof msg.type !== 'string') return;
       void handle(msg);
-    });
+    };
+
+    ws.off('message', holdEarly);
+    ws.on('message', onMessage);
+    for (const raw of earlyFrames) onMessage(raw);
 
     ws.on('close', () => {
       void (async () => {

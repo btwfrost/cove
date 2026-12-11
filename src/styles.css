@@ -43,6 +43,22 @@
     select {
       font-size: 16px !important;
     }
+
+    /* A finger needs about 44 px. Small icon buttons get a bigger box on a
+       phone without looking bigger: the icon keeps its size. */
+    button[title='Add a text channel'],
+    button[title='Add a voice channel'],
+    button[title='Mute'],
+    button[title='Unmute'],
+    button[title='Deafen'],
+    button[title='Undeafen'],
+    button[title='Account settings'] {
+      min-width: 44px;
+      min-height: 44px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
   }
 
   ::selection {

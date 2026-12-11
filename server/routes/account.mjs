@@ -53,6 +53,7 @@ import {
   baseBits,
   bitsFromNames,
   guildAccess,
+  channelAccess,
   namesFromBits,
   permissionsFor,
 } from '../perms.mjs';
@@ -307,7 +308,7 @@ export function addAccountRoutes(express, router, deps) {
       // Being signed in is not enough: the viewer must be in the channel or the
       // conversation that holds this picture, or know someone who is.
       const channel = await one(
-        'SELECT c.guild_id FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.media_id = $1 LIMIT 1',
+        'SELECT c.id, c.guild_id FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.media_id = $1 LIMIT 1',
         [req.params.id],
       );
       const dm = await one(
@@ -315,11 +316,9 @@ export function addAccountRoutes(express, router, deps) {
         [req.params.id, viewer.id],
       );
       if (channel) {
-        const member = await one(
-          'SELECT 1 AS ok FROM guild_members WHERE guild_id = $1 AND user_id = $2',
-          [channel.guild_id, viewer.id],
-        );
-        if (!member) return fail(res, 403, 'Not yours to see.');
+        // Membership is not enough: the channel may be hidden from this member.
+        const seen = await channelAccess(channel.id, channel.guild_id, viewer.id, 'viewChannel');
+        if (!seen.ok) return fail(res, 403, 'Not yours to see.');
       } else if (!dm && row.owner_id !== viewer.id) {
         // Not sent in a chat and not the uploader: nobody else may look.
         return fail(res, 403, 'Not yours to see.');
@@ -327,7 +326,13 @@ export function addAccountRoutes(express, router, deps) {
     }
     const bytes = row.bytes;
     res.setHeader('Content-Type', row.mime);
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    // A chat picture is private, so a shared cache must not keep it.
+    res.setHeader(
+      'Cache-Control',
+      row.kind === 'message' || row.kind === 'video'
+        ? 'private, max-age=86400'
+        : 'public, max-age=31536000, immutable',
+    );
     res.setHeader('Content-Disposition', 'inline');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');

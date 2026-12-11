@@ -12,9 +12,9 @@ import {
   userByToken,
   verifyPassword,
 } from './auth.mjs';
-import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from './hub.mjs';
+import { broadcastChannel, broadcastGuild, hasSockets, sendToPeers, sendToUser } from './hub.mjs';
 import { notifyUser } from './push.mjs';
-import { invalidateGuildCache } from './rooms.mjs';
+import { invalidateGuildCache, leaveAllRooms } from './rooms.mjs';
 import { cachedIceServers } from './rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from './turnstile.mjs';
 import {
@@ -197,7 +197,17 @@ function membership(guildId, userId) {
 async function afterMembershipChange(guildId, removedUserId) {
   invalidateGuildCache(removedUserId ?? undefined);
   await broadcastGuild(guildId, { type: 'guild:members', guildId });
-  if (removedUserId) sendToUser(removedUserId, { type: 'guild:removed', guildId });
+  if (removedUserId) {
+    // A kicked member must leave voice too, or the room still lists them.
+    for (const roomId of leaveAllRooms(removedUserId)) {
+      await broadcastChannel(roomId, guildId, {
+        type: 'voice:leave',
+        channelId: roomId,
+        userId: removedUserId,
+      });
+    }
+    sendToUser(removedUserId, { type: 'guild:removed', guildId });
+  }
 }
 
 function memberPayload(row, roleIds = [], bits = null) {

@@ -67,6 +67,13 @@ export function createGifRouter(express) {
         return res.status(502).json({ error: 'The GIF service did not answer.' });
       }
       const body = { results: shape(await answer.json()) };
+      // Keep the cache small: drop old answers and cap the number of words.
+      if (cache.size > 500) {
+        for (const [oldKey, entry] of cache) {
+          if (Date.now() - entry.at >= TTL_MS) cache.delete(oldKey);
+        }
+        while (cache.size > 500) cache.delete(cache.keys().next().value);
+      }
       cache.set(key, { at: Date.now(), body });
       res.setHeader('Cache-Control', 'private, max-age=300');
       res.json(body);
