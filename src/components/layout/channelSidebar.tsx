@@ -10,6 +10,7 @@ import {
   Pencil,
   Plus,
   Settings,
+  ShieldCheck,
   Trash2,
   Volume2,
 } from 'lucide-react';
@@ -402,6 +403,12 @@ function TextChannelItem({ guildId, channelId }: { guildId: string; channelId: s
       },
       {
         kind: 'item',
+        label: 'Permissions',
+        icon: <ShieldCheck size={14} />,
+        run: () => openModal({ kind: 'channel-permissions', channelId }),
+      },
+      {
+        kind: 'item',
         label: 'Edit channel',
         icon: <Settings size={14} />,
         run: () => openModal({ kind: 'channel-settings', channelId }),
@@ -502,6 +509,12 @@ function VoiceChannelItem({ guildId, channelId }: { guildId: string; channelId: 
   if (canManage) {
     entries.push(
       { kind: 'separator' },
+      {
+        kind: 'item',
+        label: 'Permissions',
+        icon: <ShieldCheck size={14} />,
+        run: () => openModal({ kind: 'channel-permissions', channelId }),
+      },
       {
         kind: 'item',
         label: 'Edit channel',

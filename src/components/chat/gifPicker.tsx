@@ -4,13 +4,16 @@ import { X } from 'lucide-react';
 type Gif = { id: string; title: string; url: string; preview: string };
 
 /**
- * Search for a GIF and put its address in the message box. The server keeps
- * the key; without one it answers plainly and this panel says so.
+ * Search for a GIF and put its address in the message box. Trending GIFs show
+ * first, like a fresh page in Discord. The server keeps the key; without one
+ * it answers plainly and this panel says so.
  */
 export function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; onClose: () => void }) {
   const [query, setQuery] = useState('');
   const [items, setItems] = useState<Gif[] | null>(null);
+  const [mode, setMode] = useState<'trending' | 'results'>('trending');
   const [error, setError] = useState<string | null>(null);
+  const [trendError, setTrendError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
@@ -24,6 +27,35 @@ export function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; 
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  // What is hot right now, before anyone types a word.
+  useEffect(() => {
+    let live = true;
+    setBusy(true);
+    fetch('/api/gifs/trending', { credentials: 'same-origin' })
+      .then(async (res) => {
+        const data = (await res.json().catch(() => null)) as {
+          results?: Gif[];
+          error?: string;
+        } | null;
+        if (!live) return;
+        if (!res.ok) {
+          setTrendError(data?.error ?? 'Trending GIFs did not answer.');
+          return;
+        }
+        setItems(data?.results ?? []);
+        setActive(0);
+      })
+      .catch(() => {
+        if (live) setTrendError('Trending GIFs did not answer.');
+      })
+      .finally(() => {
+        if (live) setBusy(false);
+      });
+    return () => {
+      live = false;
+    };
+  }, []);
+
   async function search(term: string) {
     if (term.trim().length < 2) return;
     setBusy(true);
@@ -35,18 +67,23 @@ export function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; 
       const data = (await res.json().catch(() => null)) as { results?: Gif[]; error?: string } | null;
       if (!res.ok) {
         setItems([]);
+        setMode('results');
         setError(data?.error ?? 'GIF search did not answer.');
         return;
       }
       setItems(data?.results ?? []);
+      setMode('results');
       setActive(0);
     } catch {
       setItems([]);
+      setMode('results');
       setError('GIF search did not answer.');
     } finally {
       setBusy(false);
     }
   }
+
+  const shownError = error ?? (mode === 'trending' ? trendError : null);
 
   return (
     <div className="absolute bottom-full left-0 z-30 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-ink-650 bg-ink-800 p-2 shadow-xl">
@@ -58,8 +95,11 @@ export function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; 
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault();
-              if (items && items.length) onPick(items[active]?.url ?? items[0].url);
-              else void search(query);
+              if (items && items.length && query.trim().length >= 2) {
+                onPick(items[active]?.url ?? items[0].url);
+              } else {
+                void search(query);
+              }
             }
             if (event.key === 'ArrowRight') setActive((one) => Math.min(one + 1, (items?.length ?? 1) - 1));
             if (event.key === 'ArrowLeft') setActive((one) => Math.max(0, one - 1));
@@ -79,12 +119,15 @@ export function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; 
         </button>
       </div>
       <div className="mt-2 max-h-64 overflow-y-auto">
+        <p className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+          {mode === 'trending' ? 'Trending' : 'Results'}
+        </p>
         {busy ? <p className="p-3 text-xs text-slate-400">Looking…</p> : null}
-        {error ? <p className="p-3 text-xs text-rose-300">{error}</p> : null}
-        {!busy && !error && items && !items.length ? (
+        {shownError ? <p className="p-3 text-xs text-rose-300">{shownError}</p> : null}
+        {!busy && !shownError && items && !items.length ? (
           <p className="p-3 text-xs text-slate-400">No GIF for that word.</p>
         ) : null}
-        {!busy && !items && !error ? (
+        {!busy && !shownError && !items ? (
           <p className="p-3 text-xs text-slate-500">Type a word, then press Enter.</p>
         ) : null}
         <div className="grid grid-cols-3 gap-1">

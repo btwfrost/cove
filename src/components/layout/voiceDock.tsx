@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { Headphones, Mic, MicOff, MonitorUp, PhoneOff, VolumeX } from 'lucide-react';
 import { channelById, guildById, useApp } from '../../lib/store';
 import {
@@ -14,7 +14,12 @@ import {
   subscribeSelfLevel,
 } from '../../lib/voice';
 import { leaveVoice } from '../../lib/socket';
+import { toast } from '../../lib/store';
+import { SpeakingMic } from '../chat/voiceStage';
 import { IconButton } from './iconButton';
+
+/** An empty room is closed after this long, so a call cannot sit open all day. */
+const ALONE_LIMIT_MS = 60 * 60 * 1000;
 
 /* --------------------------------------------------------------- voice */
 
@@ -25,9 +30,39 @@ export function VoiceDock() {
   const level = useSyncExternalStore(subscribeSelfLevel, selfLevelValue, () => 0);
   const silent = voice.muted || voice.deafened;
   const ping = useApp((state) => state.ping);
+  const me = useApp((state) => state.user);
+  const room = useApp((state) =>
+    state.voice.channelId ? state.voiceRooms[state.voice.channelId] ?? [] : [],
+  );
   const channel = useApp((state) =>
     state.voice.channelId ? channelById(state, state.voice.channelId)?.channel ?? null : null,
   );
+  const speakingNow = Boolean(me?.id && voice.speaking[me.id] && !voice.muted && !voice.deafened);
+
+  // Wait a full hour with nobody else in the call, then close it for the user.
+  const aloneSince = useRef<number | null>(null);
+  const others = room.filter((person) => person.userId !== me?.id).length;
+  const inCall = Boolean(voice.channelId);
+  useEffect(() => {
+    if (!inCall) {
+      aloneSince.current = null;
+      return;
+    }
+    if (others > 0) {
+      aloneSince.current = null;
+      return;
+    }
+    if (aloneSince.current === null) aloneSince.current = Date.now();
+    const timer = window.setInterval(() => {
+      if (aloneSince.current !== null && Date.now() - aloneSince.current >= ALONE_LIMIT_MS) {
+        aloneSince.current = null;
+        leaveVoice();
+        toast('You left the call after an hour alone.', 'info');
+      }
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [inCall, others]);
+
   if (!voice.channelId && !voice.connecting) return null;
 
   return (
@@ -49,17 +84,35 @@ export function VoiceDock() {
                 voice.connecting ? 'bg-amber-400' : 'bg-tide-400'
               }`}
             />
-            {voice.connecting ? 'Opening microphone' : `${ping ?? '—'} ms`}
+            {voice.connecting ? (
+              'Opening microphone'
+            ) : (
+              <span title="Round trip to the Cove server">{ping ?? '—'} ms</span>
+            )}
           </p>
         </div>
         <div className="flex items-center gap-1">
-          <IconButton
-            active={voice.muted || voice.deafened}
-            onClick={() => setMuted(!voice.muted)}
-            title={voice.muted ? 'Unmute' : 'Mute'}
+          <span
+            className={
+              speakingNow ? 'rounded-lg ring-2 ring-tide-400/70 ring-offset-2 ring-offset-ink-850' : ''
+            }
           >
-            {voice.muted || voice.deafened ? <MicOff size={15} /> : <Mic size={15} />}
-          </IconButton>
+            <IconButton
+              active={voice.muted || voice.deafened || speakingNow}
+              onClick={() => setMuted(!voice.muted)}
+              title={voice.muted ? 'Unmute' : speakingNow ? 'Talking' : 'Mute'}
+            >
+              {voice.muted || voice.deafened ? (
+                <MicOff size={15} />
+              ) : speakingNow ? (
+                <span className="inline-flex animate-pulse">
+                  <SpeakingMic size={15} />
+                </span>
+              ) : (
+                <Mic size={15} />
+              )}
+            </IconButton>
+          </span>
           <IconButton
             active={voice.deafened}
             onClick={() => setDeafened(!voice.deafened)}

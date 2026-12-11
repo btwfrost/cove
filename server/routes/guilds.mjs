@@ -52,6 +52,7 @@ import {
   assignableRole,
   baseBits,
   bitsFromNames,
+  channelAccess,
   guildAccess,
   namesFromBits,
   permissionsFor,
@@ -631,6 +632,80 @@ export function addGuildRoutes(router, deps) {
       channel: payload,
     });
     res.json({ channel: payload });
+  });
+
+  // What one channel lets each role do. Any member who can see the channel may
+  // read the list; only an admin may change it.
+  const CHANNEL_PERMISSIONS = ['viewChannel', 'sendMessages', 'addReactions'];
+
+  function channelMasks(allow, deny) {
+    return { allow: bitsFromNames(allow), deny: bitsFromNames(deny) };
+  }
+
+  router.get('/channels/:channelId/permissions', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'viewChannel');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const rows = await all(
+      'SELECT role_id, allow, deny FROM channel_overrides WHERE channel_id = $1 ORDER BY role_id',
+      [channel.id],
+    );
+    const overrides = rows.map((row) => ({
+      roleId: row.role_id,
+      allow: namesFromBits(row.allow),
+      deny: namesFromBits(row.deny),
+    }));
+    res.json({
+      overrides,
+      me: { bits: access.bits, permissions: namesFromBits(access.bits) },
+    });
+  });
+
+  router.put('/channels/:channelId/permissions', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const access = await guildAccess(channel.guild_id, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const roleId = String(req.body?.roleId ?? '').trim();
+    if (roleId !== ROLE_MEMBER && roleId !== ROLE_ADMIN) {
+      const role = await one('SELECT id FROM guild_roles WHERE id = $1 AND guild_id = $2', [
+        roleId,
+        channel.guild_id,
+      ]);
+      if (!role) return fail(res, 400, 'That role is not in this server.');
+    }
+
+    const allowNames = Array.isArray(req.body?.allow)
+      ? req.body.allow.filter((name) => CHANNEL_PERMISSIONS.includes(name))
+      : [];
+    const denyNames = Array.isArray(req.body?.deny)
+      ? req.body.deny.filter((name) => CHANNEL_PERMISSIONS.includes(name))
+      : [];
+    const { allow, deny } = channelMasks(allowNames, denyNames);
+
+    if (!allow && !deny) {
+      await run('DELETE FROM channel_overrides WHERE channel_id = $1 AND role_id = $2', [
+        channel.id,
+        roleId,
+      ]);
+    } else {
+      await run(
+        `INSERT INTO channel_overrides (channel_id, role_id, allow, deny)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (channel_id, role_id) DO UPDATE SET allow = $3, deny = $4`,
+        [channel.id, roleId, allow, deny],
+      );
+    }
+
+    await broadcastGuild(channel.guild_id, {
+      type: 'channel:permissions',
+      guildId: channel.guild_id,
+      channelId: channel.id,
+    });
+    res.json({ override: { roleId, allow: allowNames, deny: denyNames } });
   });
 
   router.delete('/channels/:channelId', requireAuth, async (req, res) => {

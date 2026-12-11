@@ -53,6 +53,7 @@ import {
   assignableRole,
   baseBits,
   bitsFromNames,
+  channelAccess,
   guildAccess,
   namesFromBits,
   permissionsFor,
@@ -209,13 +210,17 @@ function memberPayload(row, roleIds = [], bits = null) {
   };
 }
 
-function channelFor(channelId, userId) {
-  return one(
+async function channelFor(channelId, userId) {
+  const row = await one(
     `SELECT c.* FROM channels c
        JOIN guild_members m ON m.guild_id = c.guild_id
       WHERE c.id = $1 AND m.user_id = $2`,
     [channelId, userId],
   );
+  if (!row) return null;
+  // A channel can be hidden from a role; a hidden channel answers as missing.
+  const access = await channelAccess(row.id, row.guild_id, userId, 'viewChannel');
+  return access.ok ? row : null;
 }
 
 /** A TOTP code, or a single-use recovery code (which is then removed). */
@@ -310,9 +315,15 @@ async function guildPayload(guildId, userId) {
   if (!guild) return null;
   const mine = await membership(guildId, userId);
   if (!mine) return null;
-  const channels = (
-    await all('SELECT * FROM channels WHERE guild_id = $1 ORDER BY position, created_at', [guildId])
-  ).map((c) => ({ id: c.id, name: c.name, type: c.type, topic: c.topic ?? '' }));
+  const channelRows = await all(
+    'SELECT * FROM channels WHERE guild_id = $1 ORDER BY position, created_at',
+    [guildId],
+  );
+  const channels = [];
+  for (const c of channelRows) {
+    const access = await channelAccess(c.id, guildId, userId, 'viewChannel');
+    if (access.ok) channels.push({ id: c.id, name: c.name, type: c.type, topic: c.topic ?? '' });
+  }
   const roleRows = await all(
     'SELECT * FROM guild_roles WHERE guild_id = $1 ORDER BY position DESC, created_at',
     [guildId],

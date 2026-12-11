@@ -9,6 +9,28 @@ import { Avatar, StatusDot } from '../ui';
 const NO_MEMBERS: GuildMember[] = [];
 const NO_OCCUPANTS: { userId: string; muted: boolean; deafened: boolean }[] = [];
 
+/** A microphone with three bars that move while the person talks. */
+export function SpeakingMic({ size = 16 }: { size?: number }) {
+  return (
+    <span className="inline-flex items-center" aria-hidden="true">
+      <Mic size={size} />
+      <span className="ml-1 flex items-end gap-[2px] text-tide-300">
+        {[0, 1, 2].map((index) => (
+          <span
+            key={index}
+            className="w-[2px] animate-pulse rounded-full bg-current"
+            style={{
+              height: `${5 + index * 3}px`,
+              animationDelay: `${index * 130}ms`,
+              animationDuration: '650ms',
+            }}
+          />
+        ))}
+      </span>
+    </span>
+  );
+}
+
 export function VoiceStage({
   channelId,
   name,
@@ -25,6 +47,8 @@ export function VoiceStage({
   const voice = useApp((state) => state.voice);
   const own = useApp((state) => state.user);
   const [busy, setBusy] = useState(false);
+  // The talker's own ring, so the button shows the microphone is live.
+  const speakingNow = Boolean(own?.id && voice.speaking[own.id]);
 
   const people = occupants
     .map((occupant) => ({
@@ -119,11 +143,19 @@ export function VoiceStage({
                 className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
                   voice.muted || voice.deafened
                     ? 'bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
-                    : 'bg-ink-700 text-slate-200 hover:bg-ink-600'
+                    : speakingNow
+                      ? 'bg-tide-500/25 text-tide-100 ring-2 ring-tide-400/70'
+                      : 'bg-ink-700 text-slate-200 hover:bg-ink-600'
                 }`}
               >
-                {voice.muted || voice.deafened ? <MicOff size={16} /> : <Mic size={16} />}
-                {voice.muted ? 'Unmute' : 'Mute'}
+                {voice.muted || voice.deafened ? (
+                  <MicOff size={16} />
+                ) : speakingNow ? (
+                  <SpeakingMic size={16} />
+                ) : (
+                  <Mic size={16} />
+                )}
+                {voice.muted ? 'Unmute' : speakingNow ? 'Talking' : 'Mute'}
               </button>
               <button
                 type="button"

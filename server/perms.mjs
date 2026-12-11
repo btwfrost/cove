@@ -13,7 +13,7 @@
  * manageGuild or kickMembers, and changing roles stays with the owner, so a
  * made role cannot be used to take a server over.
  */
-import { one } from './db.mjs';
+import { all, one } from './db.mjs';
 
 export const ROLE_OWNER = 'owner';
 export const ROLE_ADMIN = 'admin';
@@ -30,6 +30,7 @@ export const BITS = {
   manageGuild: 16,
   kickMembers: 32,
   mentionEveryone: 64,
+  viewChannel: 128,
 };
 
 export const PERMISSION_NAMES = Object.keys(BITS);
@@ -53,8 +54,12 @@ const BASE_BITS = {
     BITS.manageGuild |
     BITS.kickMembers |
     BITS.mentionEveryone,
-  member: BITS.sendMessages | BITS.addReactions | BITS.createInvites,
+  member: BITS.sendMessages | BITS.addReactions | BITS.createInvites | BITS.viewChannel,
 };
+
+// An admin may also see a channel that someone tried to hide: a channel lock
+// must never lock an admin out of their own server.
+BASE_BITS.admin |= BITS.viewChannel;
 
 const MATRIX = {
   owner: [
@@ -88,6 +93,7 @@ const LEGACY_BITS = {
   sendMessages: BITS.sendMessages,
   mentionEveryone: BITS.mentionEveryone,
   addReactions: BITS.addReactions,
+  viewChannel: BITS.viewChannel,
 };
 
 const DENIED = {
@@ -99,6 +105,7 @@ const DENIED = {
   sendMessages: 'You cannot post in this server.',
   mentionEveryone: 'You cannot ping everyone here.',
   addReactions: 'You cannot react in this server.',
+  viewChannel: 'You cannot see this channel.',
 };
 
 export function can(role, permission) {
@@ -181,6 +188,71 @@ export async function guildAccess(guildId, userId, permission) {
   // Names that are not bits (manageRoles above) fall through to the base matrix.
   if (!bit && !can(mine.role, permission)) {
     return { ok: false, status: 403, error: DENIED[permission] ?? 'You cannot do that.' };
+  }
+
+  return { ok: true, role: mine.role, bits: mine.bits };
+}
+
+/** Permission bits a member holds in one channel, after the channel overrides. */
+export async function channelBits(channelId, guildId, userId) {
+  const mine = await permissionsFor(guildId, userId);
+  if (!mine) return null;
+
+  const rows = await all(
+    'SELECT role_id, allow, deny FROM channel_overrides WHERE channel_id = $1',
+    [channelId],
+  );
+
+  const made = await all(
+    'SELECT role_id FROM guild_member_roles WHERE guild_id = $1 AND user_id = $2',
+    [guildId, userId],
+  );
+  const mineRoles = new Set(made.map((row) => row.role_id));
+
+  let bits = mine.bits;
+  // The owner and admins keep every right on every channel. A deny is for
+  // plain members and made roles, never a way to trap the people in charge.
+  const untouchable = mine.role === ROLE_OWNER || mine.role === ROLE_ADMIN;
+  for (const row of rows) {
+    const applies = row.role_id === mine.role || mineRoles.has(row.role_id);
+    if (!applies) continue;
+    bits |= row.allow;
+    if (!untouchable) bits &= ~row.deny;
+  }
+
+  return { role: mine.role, bits, permissions: namesFromBits(bits) };
+}
+
+/**
+ * Checks one channel permission. Same shape as guildAccess, so routes can use
+ * either one without extra care.
+ */
+export async function channelAccess(channelId, guildId, userId, permission) {
+  const mine = await channelBits(channelId, guildId, userId);
+  if (!mine) return { ok: false, status: 404, error: 'Channel not found.' };
+
+  if (permission === 'manageRoles') {
+    if (mine.role !== ROLE_OWNER) {
+      return { ok: false, status: 403, error: DENIED.manageRoles };
+    }
+    return { ok: true, role: mine.role, bits: mine.bits };
+  }
+
+  const bit = LEGACY_BITS[permission];
+  if (bit && (mine.bits & bit) === 0) {
+    return {
+      ok: false,
+      status: 403,
+      error: DENIED[permission] ?? 'You cannot do that here.',
+    };
+  }
+
+  if (!bit && !can(mine.role, permission)) {
+    return {
+      ok: false,
+      status: 403,
+      error: DENIED[permission] ?? 'You cannot do that here.',
+    };
   }
 
   return { ok: true, role: mine.role, bits: mine.bits };

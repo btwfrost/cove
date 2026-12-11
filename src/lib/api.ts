@@ -1,6 +1,7 @@
 import type {
   Bootstrap,
   Channel,
+  ChannelOverride,
   DirectMessage,
   DmSummary,
   Friends,
@@ -270,6 +271,20 @@ export const api = {
   updateChannel: (id: string, body: { name?: string; topic?: string }) =>
     request<{ channel: Channel }>(`/channels/${id}`, { method: 'PATCH', body: json(body) }),
   deleteChannel: (id: string) => request<{ ok: true }>(`/channels/${id}`, { method: 'DELETE' }),
+
+  channelPermissions: (id: string) =>
+    request<{
+      overrides: ChannelOverride[];
+      me: { bits: number; permissions: string[] };
+    }>(`/channels/${id}/permissions`),
+  saveChannelPermissions: (
+    id: string,
+    body: { roleId: string; allow: string[]; deny: string[] },
+  ) =>
+    request<{ ok: true }>(`/channels/${id}/permissions`, {
+      method: 'PUT',
+      body: json(body),
+    }),
 
   messages: (channelId: string, before?: number) =>
     request<{ messages: Message[]; hasMore: boolean }>(

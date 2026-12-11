@@ -53,6 +53,7 @@ import {
   baseBits,
   bitsFromNames,
   guildAccess,
+  channelAccess,
   namesFromBits,
   permissionsFor,
 } from '../perms.mjs';
@@ -101,6 +102,14 @@ export function addMessageRoutes(router, deps) {
     REPORT_REASONS,
   } = deps;
 
+  /** A channel the member may look at, or null. Channel overrides decide this. */
+  async function channelVisible(channelId, userId) {
+    const channel = await channelFor(channelId, userId);
+    if (!channel) return null;
+    const seen = await channelAccess(channel.id, channel.guild_id, userId, 'viewChannel');
+    return seen.ok ? channel : null;
+  }
+
   /* --------------------------------------------------------------- messages */
 
   /** Adds the stored type to each row, so `shapeMessage` can name a video. */
@@ -111,7 +120,7 @@ export function addMessageRoutes(router, deps) {
   }
 
   router.get('/channels/:channelId/messages', requireAuth, async (req, res) => {
-    const channel = await channelFor(req.params.channelId, req.user.id);
+    const channel = await channelVisible(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
     const before = Number(req.query.before);
     const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
@@ -141,7 +150,7 @@ export function addMessageRoutes(router, deps) {
   router.get('/messages/:messageId/replies', requireAuth, async (req, res) => {
     const row = await one('SELECT * FROM messages WHERE id = $1', [req.params.messageId]);
     if (!row) return fail(res, 404, 'Message not found.');
-    const channel = await channelFor(row.channel_id, req.user.id);
+    const channel = await channelVisible(row.channel_id, req.user.id);
     if (!channel) return fail(res, 404, 'Message not found.');
 
     const replies = await all(
@@ -159,7 +168,7 @@ export function addMessageRoutes(router, deps) {
   });
 
   router.post('/channels/:channelId/messages', requireAuth, async (req, res) => {
-    const channel = await channelFor(req.params.channelId, req.user.id);
+    const channel = await channelVisible(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
     if (channel.type !== 'text') return fail(res, 400, 'You can only write in text channels.');
 
@@ -183,7 +192,7 @@ export function addMessageRoutes(router, deps) {
     }
     if (!content && !mediaId) return fail(res, 400, 'Message is empty.');
 
-    const access = await guildAccess(channel.guild_id, req.user.id, 'sendMessages');
+    const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
     if (!access.ok) return fail(res, access.status, access.error);
     // A made role without the ping bit may not call the whole room.
     if (/@(everyone|here)\b/i.test(content) && (access.bits & BITS.mentionEveryone) === 0) {
@@ -286,7 +295,7 @@ export function addMessageRoutes(router, deps) {
     if (row.author_id !== req.user.id)
       return fail(res, 403, 'You can only edit your own messages.');
 
-    const channel = await channelFor(row.channel_id, req.user.id);
+    const channel = await channelVisible(row.channel_id, req.user.id);
     if (!channel) return fail(res, 404, 'Message not found.');
 
     const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
@@ -309,7 +318,7 @@ export function addMessageRoutes(router, deps) {
   router.delete('/messages/:messageId', requireAuth, async (req, res) => {
     const row = await one('SELECT * FROM messages WHERE id = $1', [req.params.messageId]);
     if (!row) return fail(res, 404, 'Message not found.');
-    const channel = await channelFor(row.channel_id, req.user.id);
+    const channel = await channelVisible(row.channel_id, req.user.id);
     if (!channel) return fail(res, 404, 'Message not found.');
     const mine = await membership(channel.guild_id, req.user.id);
     const canDelete =
@@ -336,10 +345,10 @@ export function addMessageRoutes(router, deps) {
     if (!rateLimit(`react:${req.user.id}`, 60, 60_000)) return fail(res, 429, 'Slow down a moment.');
     const row = await one('SELECT * FROM messages WHERE id = $1', [req.params.messageId]);
     if (!row) return fail(res, 404, 'Message not found.');
-    const channel = await channelFor(row.channel_id, req.user.id);
+    const channel = await channelVisible(row.channel_id, req.user.id);
     if (!channel) return fail(res, 404, 'Message not found.');
 
-    const access = await guildAccess(channel.guild_id, req.user.id, 'addReactions');
+    const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'addReactions');
     if (!access.ok) return fail(res, access.status, access.error);
 
     const emoji = String(req.body?.emoji ?? '').slice(0, 8);
@@ -369,7 +378,7 @@ export function addMessageRoutes(router, deps) {
   });
 
   router.post('/channels/:channelId/read', requireAuth, async (req, res) => {
-    const channel = await channelFor(req.params.channelId, req.user.id);
+    const channel = await channelVisible(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
     const at = Number(req.body?.at) || now();
     await run(
@@ -383,7 +392,7 @@ export function addMessageRoutes(router, deps) {
   router.post('/channels/:channelId/typing', requireAuth, async (req, res) => {
     if (!rateLimit(`typing:${req.user.id}`, 90, 60_000))
       return fail(res, 429, 'Slow down a moment.');
-    const channel = await channelFor(req.params.channelId, req.user.id);
+    const channel = await channelVisible(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
     await broadcastGuild(
       channel.guild_id,
@@ -412,7 +421,7 @@ export function addMessageRoutes(router, deps) {
     let onlyChannel = null;
     const askedChannel = String(req.query.channelId ?? '').trim();
     if (askedChannel) {
-      onlyChannel = await channelFor(askedChannel, req.user.id);
+      onlyChannel = await channelVisible(askedChannel, req.user.id);
       if (!onlyChannel) return fail(res, 404, 'Channel not found.');
     }
 

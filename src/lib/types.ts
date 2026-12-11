@@ -125,6 +125,16 @@ export type DirectMessage = { id: string; peer: User };
 
 export type DmSummary = { dm: DirectMessage; unread: number };
 
+/** Which of the three channel powers an override speaks about. */
+export type ChannelPermissionName = 'viewChannel' | 'sendMessages' | 'addReactions';
+
+/** One role's allow and deny lists for one channel. */
+export type ChannelOverride = {
+  roleId: string;
+  allow: string[];
+  deny: string[];
+};
+
 export type ModalState =
   | { kind: 'none' }
   | { kind: 'create-guild' }
@@ -132,6 +142,7 @@ export type ModalState =
   | { kind: 'guild-settings' }
   | { kind: 'create-channel'; type: 'text' | 'voice' }
   | { kind: 'channel-settings'; channelId: string }
+  | { kind: 'channel-permissions'; channelId: string }
   | { kind: 'user-settings' }
   | { kind: 'join-invite'; code?: string }
   | { kind: 'new-dm' }

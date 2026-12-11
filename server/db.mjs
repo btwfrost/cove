@@ -210,6 +210,17 @@ CREATE TABLE IF NOT EXISTS guild_member_roles (
   PRIMARY KEY (guild_id, user_id, role_id)
 );
 
+-- Per-channel allow and deny for one role: 'member', 'admin' or a made role.
+CREATE TABLE IF NOT EXISTS channel_overrides (
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  role_id    TEXT NOT NULL,
+  allow      INTEGER NOT NULL DEFAULT 0,
+  deny       INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (channel_id, role_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_channel_overrides_channel ON channel_overrides(channel_id);
+
 -- One row per browser or phone that agreed to notices from this site.
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id         TEXT PRIMARY KEY,
