@@ -56,13 +56,35 @@ const EVENT_CHUNK = 1_000;
 const MAX_BODY = 90_000;
 const MAX_QUEUE = 400;
 const MAX_INFLIGHT = 4;
+// First try plus three more, spread over about six seconds. A region that
+// pauses for a moment then recovers still gets the event, so an open tab does
+// not miss a message. The receiver drops a copy it already saw by event id.
+const MAX_TRIES = 4;
+const RETRY_MS = [500, 1_500, 3_000];
 
-/** @type {{ url: string, body: string }[]} */
+/** @type {{ url: string, body: string, tries: number }[]} */
 const queue = [];
 let inflight = 0;
 let dropped = 0;
 let sent = 0;
 let failed = 0;
+let retried = 0;
+
+function scheduleRetry(job, tries) {
+  retried += 1;
+  const delay = RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)];
+  const timer = setTimeout(() => {
+    if (queue.length >= MAX_QUEUE) {
+      dropped += 1;
+      if (dropped % 100 === 1) console.warn('[bus] queue full, dropped a retry');
+      return;
+    }
+    queue.push({ ...job, tries });
+    pump();
+  }, delay);
+  // A pending retry must not keep the process alive on shutdown.
+  timer.unref?.();
+}
 
 function pump() {
   while (inflight < MAX_INFLIGHT && queue.length > 0) {
@@ -78,12 +100,22 @@ function pump() {
       signal: AbortSignal.timeout(1_500),
     })
       .then((res) => {
-        if (res.ok) sent += 1;
-        else failed += 1;
-        return res.body?.cancel();
+        const ok = res.ok;
+        res.body?.cancel();
+        return ok;
       })
-      .catch(() => {
+      .catch(() => false)
+      .then((ok) => {
+        if (ok) {
+          sent += 1;
+          return;
+        }
+        if (job.tries + 1 < MAX_TRIES) {
+          scheduleRetry(job, job.tries + 1);
+          return;
+        }
         failed += 1;
+        notePeerFailure('event', job.url, `gave up after ${MAX_TRIES} tries`);
       })
       .finally(() => {
         inflight -= 1;
@@ -105,7 +137,7 @@ function post(path, body) {
     if (dropped % 100 === 1) console.warn('[bus] queue full, dropped an event');
     return;
   }
-  for (const peer of PEERS) queue.push({ url: `${peer}${path}`, body: text });
+  for (const peer of PEERS) queue.push({ url: `${peer}${path}`, body: text, tries: 0 });
   pump();
 }
 
@@ -327,6 +359,7 @@ export function busStats() {
     sent,
     failed,
     dropped,
+    retried,
     peerFailures: peerFailureCount,
   };
 }

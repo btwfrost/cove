@@ -234,9 +234,11 @@ export function replaceMessage(message: Message) {
     const list = snapshot.messages[message.channelId];
     if (!list) return {};
     const exists = list.some((m) => m.id === message.id);
+    // A retried event between machines can arrive late. Keep the list in time
+    // order so the message lands where it belongs, not under newer ones.
     const next = exists
       ? list.map((m) => (m.id === message.id ? { ...message, pending: false } : m))
-      : [...list, message];
+      : [...list, message].sort((a, b) => a.createdAt - b.createdAt);
     // A new reply makes the parent say one more reply, without a reload.
     const parentId = message.replyTo?.id;
     return {
