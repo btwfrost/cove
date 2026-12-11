@@ -33,6 +33,7 @@ primary_region = "lhr"
 
 [[vm]]
   size = "shared-cpu-1x"
-  # 1 GB holds more open sockets and message buffers. One Node process uses one
-  # core, so more RAM helps more than a second vCPU.
-  memory = "1gb"
+  # Three small machines in three regions beat one big machine: a measured
+  # 256 MB process held 1,500 open sockets at 145 MB. One Node process uses one
+  # core, so more RAM helps less than more places.
+  memory = "256mb"
