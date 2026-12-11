@@ -179,8 +179,8 @@ export function ThreadPanel({
           )}
         </div>
 
-        <div className="shrink-0 border-t border-ink-700/80 p-2.5">
-          <div className="flex items-end gap-2 rounded-xl border border-ink-650 bg-ink-750/80 px-2.5 py-1.5 transition focus-within:border-tide-500/40">
+        <div className="shrink-0 border-t border-white/[0.045] p-2.5">
+          <div className="flex items-end gap-2 rounded-xl border border-white/[0.055] bg-ink-750/70 px-2.5 py-1.5">
             <textarea
               value={draft}
               rows={1}
