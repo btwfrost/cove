@@ -77,7 +77,7 @@ What is on by default:
 - CSP, HSTS (behind TLS), `X-Frame-Options: DENY`, `nosniff`, restrictive `Permissions-Policy`, no `X-Powered-By`.
 - Links carry the place: `/g/<server>/<channel>`, `/dm/<id>`, `/settings/account`, `/settings/server/roles`. A reload opens the same spot.
 - Usage gauges in User settings → Account show messages, reports, pictures and contact messages used against their limits (`GET /api/limits`).
-- Rate limits: 300 API requests per minute per IP (60 of them writes), 25 logins per IP per 10 minutes, 10 sign-ups per IP per hour, 12 messages per 10 seconds, 30 friend requests per hour, 90 user searches per minute, 20 picture uploads per hour, 3 contact messages per day, plus typing and reaction limits.
+- Rate limits: 300 API requests per minute per visitor IP (60 of them writes), counted from the address Cloudflare forwards, so people behind one edge do not share a bucket, 25 logins per IP per 10 minutes, 10 sign-ups per IP per hour, 12 messages per 10 seconds, 30 friend requests per hour, 90 user searches per minute, 20 picture uploads per hour, 3 contact messages per day, plus typing and reaction limits.
 - Sockets: 10 per user, 30 per IP, and 40 messages per 10 seconds per socket before the server closes it. Cloudflare sits in front of everything for the network-level flood protection.
 - Two-factor sign-in: TOTP checked on the server with a one-step clock window; the password alone returns a five-minute challenge, never a session. Recovery codes are stored as SHA-256 hashes and each one works once.
 - Sign-up can require a Cloudflare Turnstile token; the server checks it with the secret key, and the token check cannot be pointed at another host.

@@ -18,7 +18,10 @@ const SITE_ORIGIN = (process.env.SITE_ORIGIN || '').replace(/\/$/, '');
 const app = express();
 app.disable('x-powered-by');
 
-if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1);
+// Cloudflare sends the visitor address first in X-Forwarded-For, and Fly adds
+// its own hop after it. Trusting only one hop made req.ip the Cloudflare edge
+// address, so every visitor behind that edge shared one rate-limit bucket.
+if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', true);
 
 const CSP = [
   "default-src 'self'",
