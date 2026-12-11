@@ -56,6 +56,7 @@ import {
   guildAccess,
   namesFromBits,
   permissionsFor,
+  forgetPermissions,
 } from '../perms.mjs';
 import {
   generateSecret,
@@ -69,6 +70,15 @@ import {
 
 /** Routes in this file receive the shared helpers from `api.mjs`. */
 export function addGuildRoutes(router, deps) {
+  // A change to roles, channels or members can change a cached answer. Clear
+  // the permission cache after any write here that succeeded.
+  router.use((req, res, next) => {
+    if (req.method === 'GET' || req.method === 'HEAD') return next();
+    res.on('finish', () => {
+      if (res.statusCode < 400) forgetPermissions();
+    });
+    next();
+  });
   const {
     requireAuth,
     fail,

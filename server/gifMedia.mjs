@@ -3,7 +3,7 @@
 // a link. Only Giphy hosts are allowed, so this cannot be pointed at any other
 // machine.
 import crypto from 'node:crypto';
-import { run } from './db.mjs';
+import { saveMedia } from './mediaStore.mjs';
 
 const MAX_GIF_BYTES = 8 * 1024 * 1024;
 const HOSTS = new Set([
@@ -68,9 +68,6 @@ export async function saveGif(gifUrl, ownerId) {
   if (bytes.length > MAX_GIF_BYTES) return { ok: false, status: 400, error: 'That GIF is too large.' };
 
   const id = crypto.randomUUID();
-  await run(
-    'INSERT INTO media (id, owner_id, kind, mime, bytes, size, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-    [id, ownerId, 'message', mime, bytes, bytes.length, Date.now()],
-  );
+  await saveMedia({ id, ownerId, kind: 'message', mime, bytes, createdAt: Date.now() });
   return { ok: true, id, mime };
 }

@@ -13,6 +13,7 @@ import {
   verifyPassword,
 } from '../auth.mjs';
 import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
+import { saveMedia } from '../mediaStore.mjs';
 import { notifyUser } from '../push.mjs';
 import { invalidateGuildCache } from '../rooms.mjs';
 import { cachedIceServers } from '../rtc.mjs';
@@ -261,10 +262,7 @@ export function addAccountRoutes(express, router, deps) {
         const mime = videoMime(body);
         if (!mime) return fail(res, 415, 'Use an MP4 or WebM video.');
         const id = crypto.randomUUID();
-        await run(
-          'INSERT INTO media (id, owner_id, kind, mime, bytes, size, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-          [id, req.user.id, kind, mime, body, body.length, now()],
-        );
+        await saveMedia({ id, ownerId: req.user.id, kind, mime, bytes: body, createdAt: now() });
         res.status(201).json({ media: { id, url: `/api/media/${id}`, mime } });
         return;
       }
@@ -274,10 +272,7 @@ export function addAccountRoutes(express, router, deps) {
       if (!mime) return fail(res, 415, 'Use a PNG, JPEG, WebP or GIF image.');
 
       const id = crypto.randomUUID();
-      await run(
-        'INSERT INTO media (id, owner_id, kind, mime, bytes, size, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-        [id, req.user.id, kind, mime, body, body.length, now()],
-      );
+      await saveMedia({ id, ownerId: req.user.id, kind, mime, bytes: body, createdAt: now() });
       // One live image per person per kind: drop the ones this replaces. A
       // picture or a clip in a chat is different — the older ones stay readable.
       if (kind !== 'message') {
@@ -295,7 +290,7 @@ export function addAccountRoutes(express, router, deps) {
   // because a new upload gets a new id.
   router.get('/media/:id', async (req, res) => {
     if (!UUID.test(req.params.id)) return fail(res, 404, 'No such file.');
-    const row = await one('SELECT mime, bytes, kind, owner_id FROM media WHERE id = $1', [
+    const row = await one('SELECT mime, bytes, url, kind, owner_id FROM media WHERE id = $1', [
       req.params.id,
     ]);
     if (!row) return fail(res, 404, 'No such file.');
@@ -324,7 +319,15 @@ export function addAccountRoutes(express, router, deps) {
         return fail(res, 403, 'Not yours to see.');
       }
     }
+    // The checks above are done. Only now may the browser go to the bucket.
+    if (row.url) {
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.redirect(302, row.url);
+      return;
+    }
+
     const bytes = row.bytes;
+    if (!bytes) return fail(res, 404, 'No such file.');
     res.setHeader('Content-Type', row.mime);
     // A chat picture is private, so a shared cache must not keep it.
     res.setHeader(

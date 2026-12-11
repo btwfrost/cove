@@ -142,11 +142,40 @@ export function rank(role) {
   return 1;
 }
 
+/*
+ * A busy channel asks the same permission question once per message per
+ * member. These answers live for a few seconds, and every change to roles,
+ * channels or members clears them, so a new deny is never far behind.
+ * COVE_PERM_CACHE_MS=0 turns the cache off, which the perf script uses.
+ */
+const CACHE_MS = Number(process.env.COVE_PERM_CACHE_MS ?? 15_000);
+const CACHE_MAX = 20_000;
+const cache = new Map();
+
+export function forgetPermissions() {
+  cache.clear();
+}
+
+async function cached(key, load) {
+  if (!(CACHE_MS > 0)) return load();
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+  const value = await load();
+  if (value === null || value === undefined) return value;
+  if (cache.size >= CACHE_MAX) cache.clear();
+  cache.set(key, { at: Date.now(), value });
+  return value;
+}
+
 /**
  * Base role plus every made role, for one person in one server.
  * Returns null when the person is not a member.
  */
 export async function permissionsFor(guildId, userId) {
+  return cached(`p:${guildId}:${userId}`, () => loadPermissions(guildId, userId));
+}
+
+async function loadPermissions(guildId, userId) {
   const member = await one(
     'SELECT role FROM guild_members WHERE guild_id = $1 AND user_id = $2',
     [guildId, userId],
@@ -195,6 +224,10 @@ export async function guildAccess(guildId, userId, permission) {
 
 /** Permission bits a member holds in one channel, after the channel overrides. */
 export async function channelBits(channelId, guildId, userId) {
+  return cached(`c:${channelId}:${userId}`, () => loadChannelBits(channelId, guildId, userId));
+}
+
+async function loadChannelBits(channelId, guildId, userId) {
   const mine = await permissionsFor(guildId, userId);
   if (!mine) return null;
 

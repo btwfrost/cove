@@ -160,14 +160,15 @@ CREATE TABLE IF NOT EXISTS reports (
   created_at     BIGINT NOT NULL
 );
 
--- Small images (profile pictures, banners, server icons). The bytes live in
--- Postgres so there is no bucket to pay for and no second service to trust.
+-- Pictures and clips. Without R2 the bytes live here; with R2 the bytes go
+-- to the bucket and this row keeps the public address instead.
 CREATE TABLE IF NOT EXISTS media (
   id         TEXT PRIMARY KEY,
   owner_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   kind       TEXT NOT NULL,
   mime       TEXT NOT NULL,
-  bytes      BYTEA NOT NULL,
+  bytes      BYTEA,
+  url        TEXT,
   size       INTEGER NOT NULL,
   created_at BIGINT NOT NULL
 );
@@ -255,6 +256,8 @@ ALTER TABLE reports ADD COLUMN IF NOT EXISTS handled BOOLEAN NOT NULL DEFAULT fa
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS retention_days INTEGER;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS slowmode_seconds INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS category_id TEXT;
+ALTER TABLE media ADD COLUMN IF NOT EXISTS url TEXT;
+ALTER TABLE media ALTER COLUMN bytes DROP NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_channels_category ON channels(category_id);
 CREATE INDEX IF NOT EXISTS idx_categories_guild ON channel_categories(guild_id, position);
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS parent_id TEXT REFERENCES messages(id) ON DELETE CASCADE;
