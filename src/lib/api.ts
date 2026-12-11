@@ -5,7 +5,9 @@ import type {
   DmSummary,
   Friends,
   Guild,
+  GuildRole,
   Message,
+  PermissionName,
   SearchUser,
   User,
 } from './types';
@@ -108,6 +110,48 @@ export const api = {
     }
     return payload as { media: { id: string; url: string } };
   },
+
+  guildRoles: (guildId: string) =>
+    request<{ roles: GuildRole[] }>(`/guilds/${guildId}/roles`),
+  createRole: (guildId: string, body: { name: string; color: string; permissions: PermissionName[] }) =>
+    request<{ role: GuildRole }>(`/guilds/${guildId}/roles`, { method: 'POST', body: json(body) }),
+  updateRole: (
+    guildId: string,
+    roleId: string,
+    body: { name?: string; color?: string; permissions?: PermissionName[] },
+  ) =>
+    request<{ role: GuildRole }>(`/guilds/${guildId}/roles/${roleId}`, {
+      method: 'PATCH',
+      body: json(body),
+    }),
+  deleteRole: (guildId: string, roleId: string) =>
+    request<{ ok: true }>(`/guilds/${guildId}/roles/${roleId}`, { method: 'DELETE' }),
+  setMemberRoles: (guildId: string, userId: string, roleIds: string[]) =>
+    request<{ ok: true; roleIds: string[] }>(`/guilds/${guildId}/members/${userId}/roles`, {
+      method: 'PUT',
+      body: json({ roleIds }),
+    }),
+
+  status: () =>
+    request<{
+      ok: boolean;
+      version: string;
+      uptimeSeconds: number;
+      database: 'up' | 'down';
+      data: { users: number; guilds: number; messages: number };
+      socket: { connections: number };
+      voiceRooms: number;
+      checkedAt: number;
+    }>('/status'),
+  updates: () =>
+    request<{
+      version: string | null;
+      name?: string;
+      url?: string;
+      publishedAt?: string;
+      notes?: string;
+      installerUrl?: string;
+    }>('/updates'),
 
   /** Private message to the operator. Never shown to other users. */
   contact: (body: { topic: string; message: string }) =>

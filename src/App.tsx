@@ -21,6 +21,7 @@ import { ChatView } from './components/chat';
 import { DmSidebar, DmView } from './components/direct';
 import { LegalPage } from './components/legal';
 import { ContactPage } from './components/contact';
+import { StatusPage } from './components/status';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
 import { Toasts } from './components/Toasts';
@@ -115,6 +116,7 @@ export default function App() {
     return <LegalPage path={legalPath} />;
   }
   if (legalPath === '/contact') return <ContactPage />;
+  if (legalPath === '/status') return <StatusPage />;
 
   if (phase === 'anon') return <AuthScreen onDone={() => void boot()} />;
 

@@ -1,16 +1,17 @@
 /**
  * Guild permissions.
  *
- * Cove keeps the three roles Discord starts everyone with. The matrix below is
- * the single place that says what each role may do, so routes stop repeating
- * `role !== 'owner' && role !== 'admin'` checks.
+ * Cove keeps the three base roles Discord starts everyone with, and lets the
+ * owner make extra roles with a subset of powers. This file is the one place
+ * that says what a member may do.
  *
  *   owner  everything, including roles and ownership transfer
  *   admin  server settings, channels, invites, kicking plain members
- *   member talk, invite people in, leave
+ *   member talk, react, invite people in, leave
  *
- * Admins cannot change roles and cannot kick another admin: those two stay with
- * the owner, so a stolen admin account cannot take the server over.
+ * Made roles may add bits on top of the base role. They can never carry
+ * manageGuild or kickMembers, and changing roles stays with the owner, so a
+ * made role cannot be used to take a server over.
  */
 import { one } from './db.mjs';
 
@@ -20,10 +21,73 @@ export const ROLE_MEMBER = 'member';
 
 export const ROLES = [ROLE_OWNER, ROLE_ADMIN, ROLE_MEMBER];
 
+/** Bit per permission. Stored as an integer on each made role. */
+export const BITS = {
+  sendMessages: 1,
+  addReactions: 2,
+  createInvites: 4,
+  manageChannels: 8,
+  manageGuild: 16,
+  kickMembers: 32,
+  mentionEveryone: 64,
+};
+
+export const PERMISSION_NAMES = Object.keys(BITS);
+
+/** What a made role may hold. Everything else belongs to the base roles. */
+export const CUSTOM_PERMISSIONS = [
+  'sendMessages',
+  'addReactions',
+  'createInvites',
+  'manageChannels',
+  'mentionEveryone',
+];
+
+const BASE_BITS = {
+  owner: PERMISSION_NAMES.reduce((total, name) => total | BITS[name], 0),
+  admin:
+    BITS.sendMessages |
+    BITS.addReactions |
+    BITS.createInvites |
+    BITS.manageChannels |
+    BITS.manageGuild |
+    BITS.kickMembers |
+    BITS.mentionEveryone,
+  member: BITS.sendMessages | BITS.addReactions | BITS.createInvites,
+};
+
 const MATRIX = {
-  owner: ['manageGuild', 'manageChannels', 'manageRoles', 'kickMembers', 'createInvite', 'sendMessages'],
-  admin: ['manageGuild', 'manageChannels', 'kickMembers', 'createInvite', 'sendMessages'],
-  member: ['createInvite', 'sendMessages'],
+  owner: [
+    'manageGuild',
+    'manageChannels',
+    'manageRoles',
+    'kickMembers',
+    'createInvite',
+    'sendMessages',
+    'mentionEveryone',
+    'addReactions',
+  ],
+  admin: [
+    'manageGuild',
+    'manageChannels',
+    'kickMembers',
+    'createInvite',
+    'sendMessages',
+    'mentionEveryone',
+    'addReactions',
+  ],
+  member: ['createInvite', 'sendMessages', 'addReactions'],
+};
+
+/** Old permission names still used by routes, and the bit each one needs. */
+const LEGACY_BITS = {
+  manageGuild: BITS.manageGuild,
+  manageChannels: BITS.manageChannels,
+  kickMembers: BITS.kickMembers,
+  createInvite: BITS.createInvites,
+  sendMessages: BITS.sendMessages,
+  mentionEveryone: BITS.mentionEveryone,
+  addReactions: BITS.addReactions,
 };
 
 const DENIED = {
@@ -33,6 +97,8 @@ const DENIED = {
   kickMembers: 'Only admins can remove members.',
   createInvite: 'You cannot create invites here.',
   sendMessages: 'You cannot post in this server.',
+  mentionEveryone: 'You cannot ping everyone here.',
+  addReactions: 'You cannot react in this server.',
 };
 
 export function can(role, permission) {
@@ -40,7 +106,24 @@ export function can(role, permission) {
   return Array.isArray(list) && list.includes(permission);
 }
 
-/** Roles a member may be given. */
+/** Turns ['sendMessages'] into a bitmask, ignoring names it does not know. */
+export function bitsFromNames(names) {
+  let bits = 0;
+  for (const name of names ?? []) if (BITS[name]) bits |= BITS[name];
+  return bits;
+}
+
+/** Turns a bitmask into ['sendMessages', ...]. */
+export function namesFromBits(bits) {
+  return PERMISSION_NAMES.filter((name) => (bits & BITS[name]) !== 0);
+}
+
+/** The bits a base role has on its own. */
+export function baseBits(role) {
+  return BASE_BITS[role] ?? BASE_BITS.member;
+}
+
+/** Roles a member may be given as their base role. */
 export function assignableRole(value) {
   return value === ROLE_ADMIN || value === ROLE_MEMBER ? value : null;
 }
@@ -53,17 +136,52 @@ export function rank(role) {
 }
 
 /**
- * Checks membership and the permission in one call.
- * Returns { ok: true, role } or { ok: false, status, error }.
+ * Base role plus every made role, for one person in one server.
+ * Returns null when the person is not a member.
+ */
+export async function permissionsFor(guildId, userId) {
+  const member = await one(
+    'SELECT role FROM guild_members WHERE guild_id = $1 AND user_id = $2',
+    [guildId, userId],
+  );
+  if (!member) return null;
+
+  const rows = await one(
+    `SELECT COALESCE(SUM(r.permissions), 0)::int AS extra
+       FROM guild_member_roles mr
+       JOIN guild_roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+      WHERE mr.guild_id = $1 AND mr.user_id = $2`,
+    [guildId, userId],
+  );
+
+  const bits = baseBits(member.role) | (rows?.extra ?? 0);
+  return { role: member.role, bits, permissions: namesFromBits(bits) };
+}
+
+/**
+ * Checks membership and a permission in one call.
+ * Returns { ok: true, role, bits } or { ok: false, status, error }.
  */
 export async function guildAccess(guildId, userId, permission) {
-  const row = await one('SELECT role FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
-    guildId,
-    userId,
-  ]);
-  if (!row) return { ok: false, status: 404, error: 'Server not found.' };
-  if (!can(row.role, permission)) {
+  const mine = await permissionsFor(guildId, userId);
+  if (!mine) return { ok: false, status: 404, error: 'Server not found.' };
+
+  if (permission === 'manageRoles') {
+    if (mine.role !== ROLE_OWNER) {
+      return { ok: false, status: 403, error: DENIED.manageRoles };
+    }
+    return { ok: true, role: mine.role, bits: mine.bits };
+  }
+
+  const bit = LEGACY_BITS[permission];
+  if (bit && (mine.bits & bit) === 0) {
     return { ok: false, status: 403, error: DENIED[permission] ?? 'You cannot do that.' };
   }
-  return { ok: true, role: row.role };
+
+  // Names that are not bits (manageRoles above) fall through to the base matrix.
+  if (!bit && !can(mine.role, permission)) {
+    return { ok: false, status: 403, error: DENIED[permission] ?? 'You cannot do that.' };
+  }
+
+  return { ok: true, role: mine.role, bits: mine.bits };
 }

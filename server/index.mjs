@@ -6,6 +6,7 @@ import { createApi } from './api.mjs';
 import { initDb } from './db.mjs';
 import { attachRealtime } from './realtime.mjs';
 import { purgeSessions } from './auth.mjs';
+import { statusHandler, updatesHandler } from './status.mjs';
 
 // COVE_PORT wins so a host that injects its own PORT cannot move the API away
 // from the port the web dev server proxies to.
@@ -60,6 +61,80 @@ app.use((req, res, next) => {
   next();
 });
 
+// Public pages that search engines ask for. They come before the SPA catch-all
+// so they answer with their own content, never the app shell.
+const PUBLIC_ORIGIN = SITE_ORIGIN || 'https://covevoice.com';
+const SITEMAP_PATHS = ['/', '/rules', '/terms', '/privacy', '/contact'];
+const SITEMAP_LAST_MOD = '2026-12-11';
+
+function xmlEscape(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+app.get('/sitemap.xml', (_req, res) => {
+  const origin = xmlEscape(PUBLIC_ORIGIN);
+  const urls = SITEMAP_PATHS.map(
+    (entry) =>
+      `  <url>\n    <loc>${origin}${entry === '/' ? '/' : entry}</loc>\n    <lastmod>${SITEMAP_LAST_MOD}</lastmod>\n    <changefreq>${entry === '/' ? 'daily' : 'monthly'}</changefreq>\n    <priority>${entry === '/' ? '1.0' : '0.6'}</priority>\n  </url>`,
+  ).join('\n');
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
+});
+
+app.get('/robots.txt', (_req, res) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=3600');
+  res.send(
+    `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\n\nSitemap: ${PUBLIC_ORIGIN}/sitemap.xml\n`,
+  );
+});
+
+// One cheap limiter for the whole API. Pictures and the status route are
+// skipped, because a page loads many pictures at once and monitors poll status.
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX = 240;
+// The smoke suite and local development fire hundreds of requests from one
+// address. The limiter is on in production (Fly sets NODE_ENV), and can be
+// forced anywhere with COVE_RATE_LIMIT=on.
+const RATE_ENABLED = process.env.NODE_ENV === 'production' || process.env.COVE_RATE_LIMIT === 'on';
+/** @type {Map<string, { count: number, startedAt: number }>} */
+const hits = new Map();
+
+app.use('/api', (req, res, next) => {
+  if (!RATE_ENABLED) return next();
+  const mediaRead = req.method === 'GET' && req.path.startsWith('/media/');
+  if (mediaRead || req.path === '/status') return next();
+
+  const key = req.ip || req.socket.remoteAddress || 'unknown';
+  const now = Date.now();
+  const entry = hits.get(key);
+  if (!entry || now - entry.startedAt >= RATE_WINDOW_MS) {
+    hits.set(key, { count: 1, startedAt: now });
+    return next();
+  }
+  entry.count += 1;
+  if (entry.count > RATE_MAX) {
+    const wait = Math.max(1, Math.ceil((RATE_WINDOW_MS - (now - entry.startedAt)) / 1000));
+    res.setHeader('Retry-After', String(wait));
+    res.status(429).json({ error: 'Too many requests. Slow down.' });
+    return;
+  }
+  next();
+});
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [key, entry] of hits) {
+    if (now - entry.startedAt >= RATE_WINDOW_MS) hits.delete(key);
+  }
+}, 5 * 60_000).unref();
+
 app.use(express.json({ limit: '96kb', strict: true }));
 
 // Cross-site request guard: a state-changing call must come from this origin.
@@ -97,6 +172,9 @@ app.use('/api', (_req, res, next) => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
+
+app.get('/api/status', statusHandler);
+app.get('/api/updates', updatesHandler);
 
 app.use('/api', createApi(express));
 

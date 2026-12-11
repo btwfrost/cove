@@ -1,6 +1,6 @@
 {
   "name": "cove-desktop",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Cove for Windows: the chat and voice app in its own window.",
   "author": {
@@ -36,7 +36,9 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ],
       "artifactName": "Cove-${version}-setup.${ext}"

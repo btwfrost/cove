@@ -184,6 +184,24 @@ CREATE TABLE IF NOT EXISTS contact_messages (
   handled    BOOLEAN NOT NULL DEFAULT false
 );
 
+-- Roles a server makes for itself. Permissions is a bitmask, see perms.mjs.
+CREATE TABLE IF NOT EXISTS guild_roles (
+  id          TEXT PRIMARY KEY,
+  guild_id    TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  name        TEXT NOT NULL,
+  color       TEXT NOT NULL DEFAULT '#9aa4b2',
+  permissions INTEGER NOT NULL DEFAULT 0,
+  position    INTEGER NOT NULL DEFAULT 0,
+  created_at  BIGINT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS guild_member_roles (
+  guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  user_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role_id  TEXT NOT NULL REFERENCES guild_roles(id) ON DELETE CASCADE,
+  PRIMARY KEY (guild_id, user_id, role_id)
+);
+
 -- Profile fields and two-factor state for accounts that already exist.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS accent TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT;
@@ -209,6 +227,8 @@ CREATE INDEX IF NOT EXISTS idx_reports_reporter ON reports(reporter_id, created_
 CREATE INDEX IF NOT EXISTS idx_media_owner ON media(owner_id, kind);
 CREATE INDEX IF NOT EXISTS idx_invite_uses_code ON invite_uses(code);
 CREATE INDEX IF NOT EXISTS idx_contact_created ON contact_messages(created_at);
+CREATE INDEX IF NOT EXISTS idx_guild_roles_guild ON guild_roles(guild_id, position);
+CREATE INDEX IF NOT EXISTS idx_member_roles_user ON guild_member_roles(guild_id, user_id);
 `;
 
 /** Creates the tables. Safe to run on every boot. */

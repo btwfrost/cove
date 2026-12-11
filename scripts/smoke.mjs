@@ -1043,6 +1043,122 @@ try {
   const shortContact = await bob.request('POST', '/contact', { topic: 'privacy', message: 'hi' });
   check('a too-short contact message is refused', shortContact.status === 400);
 
+  /* ---------------------------------------------------------- made roles */
+
+  const roleList = await dave.request('GET', `/guilds/${guild.id}/roles`);
+  check(
+    'members can read the role list',
+    roleList.status === 200 &&
+      Array.isArray(roleList.data.roles) &&
+      roleList.data.roles.some((role) => role.id === 'owner') &&
+      roleList.data.roles.some((role) => role.id === 'admin'),
+    JSON.stringify(roleList.data),
+  );
+
+  const adminMadeRole = await bob.request('POST', `/guilds/${guild.id}/roles`, {
+    name: 'Helper',
+    permissions: ['manageChannels'],
+  });
+  check('an admin cannot make a role', adminMadeRole.status === 403, JSON.stringify(adminMadeRole.data));
+
+  const madeRole = await alice.request('POST', `/guilds/${guild.id}/roles`, {
+    name: 'Helper',
+    color: '#7c9cff',
+    permissions: ['manageChannels'],
+  });
+  check(
+    'the owner makes a role',
+    madeRole.status === 201 && madeRole.data.role?.name === 'Helper',
+    JSON.stringify(madeRole.data),
+  );
+  const roleId = madeRole.data.role?.id;
+
+  const badPermission = await alice.request('POST', `/guilds/${guild.id}/roles`, {
+    name: 'Bad',
+    permissions: ['fly'],
+  });
+  check('an unknown permission is refused', badPermission.status === 400, JSON.stringify(badPermission.data));
+
+  const takeoverRole = await alice.request('POST', `/guilds/${guild.id}/roles`, {
+    name: 'Sneaky',
+    permissions: ['manageGuild'],
+  });
+  check('a made role cannot manage the server', takeoverRole.status === 400, JSON.stringify(takeoverRole.data));
+
+  const kickerRole = await alice.request('POST', `/guilds/${guild.id}/roles`, {
+    name: 'Kicker',
+    permissions: ['kickMembers'],
+  });
+  check('a made role cannot kick', kickerRole.status === 400, JSON.stringify(kickerRole.data));
+
+  const beforeRole = await dave.request('POST', `/guilds/${guild.id}/channels`, {
+    name: 'before-role',
+    type: 'text',
+  });
+  check('a plain member cannot create a channel', beforeRole.status === 403, `${beforeRole.status}`);
+
+  const assigned = await alice.request('PUT', `/guilds/${guild.id}/members/${daveId}/roles`, {
+    roleIds: [roleId],
+  });
+  check(
+    'the owner gives the made role',
+    assigned.status === 200 && (assigned.data.roleIds ?? []).includes(roleId),
+    JSON.stringify(assigned.data),
+  );
+
+  const rolesAfterAssign = await alice.request('GET', `/guilds/${guild.id}/roles`);
+  const assignedRole = (rolesAfterAssign.data.roles ?? []).find((role) => role.id === roleId);
+  check(
+    'the role shows the person who has it',
+    assignedRole?.memberCount === 1,
+    JSON.stringify(assignedRole),
+  );
+
+  const afterRole = await dave.request('POST', `/guilds/${guild.id}/channels`, {
+    name: 'after-role',
+    type: 'text',
+  });
+  check('the made role allows a channel', afterRole.status === 201, JSON.stringify(afterRole.data));
+
+  const daveRoleBoot = await dave.request('GET', '/bootstrap');
+  const daveGuild = daveRoleBoot.data.guilds?.find((entry) => entry.id === guild.id);
+  check(
+    'bootstrap carries the roles and the member role ids',
+    Array.isArray(daveGuild?.roles) &&
+      (daveGuild?.members ?? []).find((member) => member.id === daveId)?.roleIds?.includes(roleId),
+    JSON.stringify({
+      daveId,
+      roles: daveGuild?.roles?.length,
+      holders: (daveGuild?.members ?? []).filter((member) => (member.roleIds ?? []).length > 0),
+      members: (daveGuild?.members ?? []).map((member) => ({ name: member.username, roleIds: member.roleIds, permissions: member.permissions })),
+    }),
+  );
+
+  const crossRole = await alice.request('PUT', `/guilds/${guild.id}/members/${daveId}/roles`, {
+    roleIds: ['00000000-0000-4000-8000-000000000000'],
+  });
+  check('a role from another server is refused', crossRole.status === 400, JSON.stringify(crossRole.data));
+
+  const removedRole = await alice.request('DELETE', `/guilds/${guild.id}/roles/${roleId}`);
+  check('the owner deletes the role', removedRole.status === 200, JSON.stringify(removedRole.data));
+  const afterDelete = await dave.request('POST', `/guilds/${guild.id}/channels`, {
+    name: 'after-delete',
+    type: 'text',
+  });
+  check('the power is gone with the role', afterDelete.status === 403, `${afterDelete.status}`);
+
+  for (let index = 0; index < 20; index += 1) {
+    await alice.request('POST', `/guilds/${guild.id}/roles`, {
+      name: `Extra ${index}`,
+      permissions: [],
+    });
+  }
+  const tooMany = await alice.request('POST', `/guilds/${guild.id}/roles`, {
+    name: 'One too many',
+    permissions: [],
+  });
+  check('a server stops at 20 made roles', tooMany.status === 400, JSON.stringify(tooMany.data));
+
   bobWs.close();
   aliceWs.close();
   const offline = await alice.wait('presence').catch(() => null);

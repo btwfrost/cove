@@ -1,0 +1,160 @@
+import { useEffect, useState } from 'react';
+import { ArrowLeft, Activity, Database, Radio, Server, Users, MessagesSquare } from 'lucide-react';
+import { api } from '../lib/api';
+import { Logo } from './ui';
+
+type Status = Awaited<ReturnType<typeof api.status>>;
+
+const POLL_MS = 30_000;
+
+export function StatusPage() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    document.title = 'Status — Cove';
+    window.scrollTo(0, 0);
+
+    let alive = true;
+    async function load() {
+      try {
+        const next = await api.status();
+        if (!alive) return;
+        setStatus(next);
+        setFailed(false);
+      } catch {
+        if (alive) setFailed(true);
+      }
+    }
+    void load();
+    const timer = window.setInterval(() => void load(), POLL_MS);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, []);
+
+  const healthy = Boolean(status?.ok && status.database === 'up') && !failed;
+  const state = failed ? 'unknown' : status ? (healthy ? 'up' : 'down') : 'loading';
+
+  return (
+    <div className="min-h-[100dvh] bg-ink-900 px-5 py-10 sm:px-8">
+      <div className="mx-auto w-full max-w-3xl">
+        <div className="flex items-center justify-between gap-4">
+          <a href="/" className="flex items-center gap-2 text-sm text-slate-400 transition hover:text-white">
+            <ArrowLeft size={16} /> Back to Cove
+          </a>
+          <Logo size={30} />
+        </div>
+
+        <h1 className="mt-8 font-display text-3xl font-semibold tracking-tight text-white">Status</h1>
+        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-400">
+          Live health of the app, its database and voice rooms. This page refreshes every 30 seconds.
+        </p>
+
+        <div
+          className={`mt-6 flex items-center gap-3 rounded-2xl border p-4 ${
+            state === 'up'
+              ? 'border-tide-500/40 bg-tide-500/10'
+              : state === 'down'
+                ? 'border-rose-500/40 bg-rose-500/10'
+                : 'border-ink-700 bg-ink-850'
+          }`}
+        >
+          <span
+            className={`h-2.5 w-2.5 shrink-0 rounded-full ${
+              state === 'up' ? 'bg-tide-400' : state === 'down' ? 'bg-rose-400' : 'bg-slate-500'
+            }`}
+          />
+          <div>
+            <p className="text-sm font-semibold text-slate-100">
+              {state === 'up'
+                ? 'All systems working'
+                : state === 'down'
+                  ? 'A part of Cove is not answering'
+                  : state === 'unknown'
+                    ? 'Cannot reach the status API'
+                    : 'Checking…'}
+            </p>
+            <p className="text-xs text-slate-400">
+              {status ? `Version ${status.version} · checked ${new Date(status.checkedAt).toLocaleTimeString()}` : 'One moment.'}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          <Row
+            icon={<Server size={16} />}
+            label="App and API"
+            value={failed ? 'unreachable' : status ? 'up' : 'checking'}
+            good={!failed}
+          />
+          <Row
+            icon={<Database size={16} />}
+            label="Database"
+            value={status ? status.database : 'checking'}
+            good={status?.database === 'up'}
+          />
+          <Row icon={<Users size={16} />} label="Accounts" value={status ? String(status.data.users) : '—'} good />
+          <Row icon={<MessagesSquare size={16} />} label="Messages" value={status ? String(status.data.messages) : '—'} good />
+          <Row
+            icon={<Radio size={16} />}
+            label="Open connections"
+            value={status ? String(status.socket.connections) : '—'}
+            good
+          />
+          <Row icon={<Activity size={16} />} label="Voice rooms in use" value={status ? String(status.voiceRooms) : '—'} good />
+        </div>
+
+        <p className="mt-6 text-xs leading-relaxed text-slate-500">
+          {status ? `The app has been running for ${formatUptime(status.uptimeSeconds)}.` : ''} If something
+          looks wrong, send a private message from the contact page.
+        </p>
+
+        <nav className="mt-8 flex flex-wrap gap-4 border-t border-ink-700 pt-5 text-xs text-slate-500">
+          <a href="/rules" className="hover:text-slate-200">
+            Rules
+          </a>
+          <a href="/terms" className="hover:text-slate-200">
+            Terms
+          </a>
+          <a href="/privacy" className="hover:text-slate-200">
+            Privacy
+          </a>
+          <a href="/contact" className="hover:text-slate-200">
+            Contact
+          </a>
+        </nav>
+      </div>
+    </div>
+  );
+}
+
+function Row({
+  icon,
+  label,
+  value,
+  good,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  good: boolean;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-xl border border-ink-700 bg-ink-850 px-3 py-2.5">
+      <span className={`shrink-0 ${good ? 'text-tide-300' : 'text-rose-300'}`}>{icon}</span>
+      <span className="flex-1 text-sm text-slate-300">{label}</span>
+      <span className="text-sm font-medium capitalize text-slate-100">{value}</span>
+    </div>
+  );
+}
+
+function formatUptime(seconds: number) {
+  if (seconds < 60) return `${seconds} seconds`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} minutes`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hours`;
+  return `${Math.floor(hours / 24)} days`;
+}

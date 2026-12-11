@@ -5,6 +5,8 @@ import { Logo } from './ui';
 const UPDATED = '11 December 2026';
 const SITE = 'https://covevoice.com';
 const CONTACT = '/contact';
+const EMAIL = 'support@covevoice.com';
+
 
 type Doc = { title: string; intro: string; sections: { heading: string; body: string[] }[] };
 
@@ -173,7 +175,7 @@ const PRIVACY: Doc = {
       body: [
         'You can change your display name, bio, and colours at any time in Account settings.',
         'You can turn two-factor on or off, and see your recovery codes when you set it up.',
-        'To export or delete your account and its data, open the Report button on one of your own messages, or ask the operator from the project page below. This is done within 30 days.',
+        'To export or delete your account and its data, use the contact page and pick “Privacy”, or write to support@covevoice.com. This is done within 30 days.',
       ],
     },
     {
@@ -253,9 +255,16 @@ export function LegalPage({ path }: { path: string }) {
           <span className="ml-auto">
             Questions:{' '}
             <a className="text-slate-300 hover:text-white" href={CONTACT}>
-              private message to the operator
+              contact page
+            </a>{' '}
+            ·{' '}
+            <a className="text-slate-300 hover:text-white" href={`mailto:${EMAIL}`}>
+              {EMAIL}
             </a>
           </span>
+          <a href="/status" className="transition hover:text-slate-200">
+            Status
+          </a>
         </nav>
       </div>
     </div>

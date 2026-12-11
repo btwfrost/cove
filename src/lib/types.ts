@@ -18,6 +18,24 @@ export type User = {
 
 export type Role = 'owner' | 'admin' | 'member';
 
+export type GuildRole = {
+  id: string;
+  name: string;
+  color: string;
+  permissions: string[];
+  position: number;
+  memberCount: number;
+};
+
+export type PermissionName =
+  | 'sendMessages'
+  | 'addReactions'
+  | 'createInvites'
+  | 'manageChannels'
+  | 'manageGuild'
+  | 'kickMembers'
+  | 'mentionEveryone';
+
 export type Channel = {
   id: string;
   name: string;
@@ -25,7 +43,11 @@ export type Channel = {
   topic: string;
 };
 
-export type GuildMember = User & { role: Role };
+export type GuildMember = User & {
+  role: Role;
+  roleIds?: string[];
+  permissions?: PermissionName[];
+};
 
 export type Guild = {
   id: string;
@@ -37,6 +59,7 @@ export type Guild = {
   channels: Channel[];
   members: GuildMember[];
   inviteCode: string | null;
+  roles?: GuildRole[];
 };
 
 export type Message = {

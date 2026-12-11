@@ -5,6 +5,8 @@ import {
   Crown,
   Hash,
   LogOut,
+  Pencil,
+  Plus,
   Shield,
   Trash2,
   Users,
@@ -13,11 +15,42 @@ import {
 import { api } from '../lib/api';
 import { removeGuild } from '../lib/chat';
 import { closeModal, openModal, store, toast, useApp } from '../lib/store';
-import type { Guild, Role } from '../lib/types';
+import type { Guild, GuildMember, GuildRole, PermissionName, Role } from '../lib/types';
 import { Avatar, Banner, Button, Field, Modal, inputClass } from './ui';
 import { PicturePicker } from './picture';
 
 const COLORS = ['#3ee0bb', '#7c9cff', '#f7a3ff', '#ffb86b', '#ff7a8a', '#9fe870', '#8cd6ff', '#c6a4ff'];
+
+const BASE_ROLE_IDS = ['owner', 'admin', 'member'];
+
+/** The bits a made role may hold. Matches what the server accepts. */
+const MADE_ROLE_PERMISSIONS: { id: PermissionName; label: string; hint: string }[] = [
+  { id: 'sendMessages', label: 'Send messages', hint: 'Talk in text channels' },
+  { id: 'addReactions', label: 'Add reactions', hint: 'React to messages' },
+  { id: 'createInvites', label: 'Create invites', hint: 'Make invite links' },
+  { id: 'manageChannels', label: 'Manage channels', hint: 'Create, rename, delete channels' },
+  { id: 'mentionEveryone', label: 'Mention everyone', hint: 'Use @everyone and @here' },
+];
+
+const PERMISSION_LABEL: Record<string, string> = Object.fromEntries(
+  MADE_ROLE_PERMISSIONS.map((entry) => [entry.id, entry.label]),
+);
+
+/** Reloads one guild from the server, so roles and counts stay true. */
+async function refreshGuild(guildId: string) {
+  try {
+    const data = await api.bootstrap();
+    const fresh = data.guilds.find((entry) => entry.id === guildId);
+    if (!fresh) return;
+    store.set((state) => ({
+      guilds: state.guilds.map((entry) =>
+        entry.id === guildId ? { ...fresh, role: entry.role } : entry,
+      ),
+    }));
+  } catch {
+    /* keep the list we have */
+  }
+}
 
 const ROLE_ROWS: { label: string; owner: string; admin: string; member: string }[] = [
   { label: 'Change the server name, colour and icon', owner: 'Yes', admin: 'Yes', member: 'No' },
@@ -220,6 +253,12 @@ function Overview({ guild }: { guild: Guild }) {
 /* ------------------------------------------------------------------- roles */
 
 function Roles({ guild }: { guild: Guild }) {
+  const [editing, setEditing] = useState<string | 'new' | null>(null);
+  const [name, setName] = useState('');
+  const [color, setColor] = useState(COLORS[2]);
+  const [perms, setPerms] = useState<PermissionName[]>([]);
+  const [busy, setBusy] = useState(false);
+
   const counts = guild.members.reduce(
     (total, member) => {
       total[member.role] += 1;
@@ -228,11 +267,67 @@ function Roles({ guild }: { guild: Guild }) {
     { owner: 0, admin: 0, member: 0 } as Record<Role, number>,
   );
 
+  const isOwner = guild.role === 'owner';
+  const made = (guild.roles ?? []).filter((role) => !BASE_ROLE_IDS.includes(role.id));
+
+  function startCreate() {
+    setEditing('new');
+    setName('');
+    setColor(COLORS[2]);
+    setPerms(['sendMessages']);
+  }
+
+  function startEdit(role: GuildRole) {
+    setEditing(role.id);
+    setName(role.name);
+    setColor(role.color);
+    setPerms(role.permissions.filter((entry): entry is PermissionName => entry in PERMISSION_LABEL));
+  }
+
+  function toggle(permission: PermissionName) {
+    setPerms((list) =>
+      list.includes(permission) ? list.filter((entry) => entry !== permission) : [...list, permission],
+    );
+  }
+
+  async function saveRole() {
+    if (busy) return;
+    if (!name.trim()) {
+      toast('Give the role a name.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      if (editing === 'new') {
+        await api.createRole(guild.id, { name: name.trim(), color, permissions: perms });
+      } else if (editing) {
+        await api.updateRole(guild.id, editing, { name: name.trim(), color, permissions: perms });
+      }
+      await refreshGuild(guild.id);
+      toast(editing === 'new' ? 'Role made.' : 'Role saved.', 'success');
+      setEditing(null);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not save the role.', 'error');
+    }
+    setBusy(false);
+  }
+
+  async function removeRole(role: GuildRole) {
+    if (!window.confirm(`Delete ${role.name}? Anyone with it loses those powers.`)) return;
+    try {
+      await api.deleteRole(guild.id, role.id);
+      await refreshGuild(guild.id);
+      toast('Role deleted.', 'info');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not delete it.', 'error');
+    }
+  }
+
   return (
     <div className="space-y-3">
       <p className="text-sm leading-relaxed text-slate-400">
-        Cove has three roles. They are fixed, so the rules stay simple and no one can make a role
-        that hides power.
+        Every server has three base roles. The owner can also make roles with a few permissions, so
+        people can help without being a full admin.
       </p>
 
       <div className="grid gap-2">
@@ -278,10 +373,154 @@ function Roles({ guild }: { guild: Guild }) {
         </table>
       </div>
 
+      <div className="space-y-2 border-t border-ink-700 pt-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-200">Made roles</h3>
+          {isOwner ? (
+            <button
+              type="button"
+              onClick={startCreate}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-ink-600 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-tide-500/50 hover:text-white"
+            >
+              <Plus size={13} /> New role
+            </button>
+          ) : null}
+        </div>
+
+        {made.length === 0 && editing === null ? (
+          <p className="rounded-xl border border-ink-700 bg-ink-900/50 px-3 py-3 text-xs leading-relaxed text-slate-500">
+            No made roles yet. A made role is a small set of powers you can hand out: for example a
+            Helper who can make channels, or a Quiet role that cannot post.
+          </p>
+        ) : null}
+
+        <ul className="space-y-2">
+          {made.map((role) => (
+            <li key={role.id} className="rounded-xl border border-ink-700 bg-ink-900/50 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="h-3 w-3 shrink-0 rounded-full"
+                  style={{ background: role.color }}
+                />
+                <p className="min-w-0 flex-1 truncate text-sm font-medium text-slate-200">
+                  {role.name}
+                </p>
+                <span className="shrink-0 text-[11px] text-slate-500">
+                  {role.memberCount} {role.memberCount === 1 ? 'person' : 'people'}
+                </span>
+                {isOwner ? (
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => startEdit(role)}
+                      title="Edit this role"
+                      className="rounded-lg border border-ink-600 p-1.5 text-slate-400 transition hover:text-slate-200"
+                    >
+                      <Pencil size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void removeRole(role)}
+                      title="Delete this role"
+                      className="rounded-lg border border-ink-600 p-1.5 text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-1">
+                {role.permissions.length === 0 ? (
+                  <span className="text-[11px] text-slate-500">No extra powers</span>
+                ) : (
+                  role.permissions.map((permission) => (
+                    <span
+                      key={permission}
+                      className="rounded-md bg-ink-800 px-1.5 py-0.5 text-[10px] text-slate-400"
+                    >
+                      {PERMISSION_LABEL[permission] ?? permission}
+                    </span>
+                  ))
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        {editing ? (
+          <div className="rounded-xl border border-tide-500/30 bg-ink-900/60 p-3">
+            <p className="text-sm font-semibold text-slate-200">
+              {editing === 'new' ? 'New role' : 'Edit role'}
+            </p>
+
+            <div className="mt-2 space-y-2">
+              <input
+                className={inputClass}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+                placeholder="Helper"
+                maxLength={24}
+                aria-label="Role name"
+              />
+
+              <div className="flex flex-wrap gap-1.5">
+                {COLORS.map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    onClick={() => setColor(value)}
+                    className={`h-6 w-6 rounded-lg transition ${
+                      color === value ? 'ring-2 ring-white ring-offset-2 ring-offset-ink-900' : ''
+                    }`}
+                    style={{ background: value }}
+                    aria-label={`Role colour ${value}`}
+                  />
+                ))}
+              </div>
+
+              <div className="grid gap-1.5 sm:grid-cols-2">
+                {MADE_ROLE_PERMISSIONS.map((entry) => (
+                  <label
+                    key={entry.id}
+                    className="flex items-start gap-2 rounded-lg border border-ink-700 px-2.5 py-2 text-xs"
+                  >
+                    <input
+                      type="checkbox"
+                      className="mt-0.5 accent-tide-400"
+                      checked={perms.includes(entry.id)}
+                      onChange={() => toggle(entry.id)}
+                    />
+                    <span>
+                      <span className="block text-slate-200">{entry.label}</span>
+                      <span className="block text-[10px] text-slate-500">{entry.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <div className="mt-3 flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={() => setEditing(null)} disabled={busy}>
+                Cancel
+              </Button>
+              <Button type="button" onClick={() => void saveRole()} disabled={busy || !name.trim()}>
+                {busy ? 'Saving…' : editing === 'new' ? 'Make role' : 'Save role'}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        <p className="text-[11px] leading-relaxed text-slate-500">
+          {isOwner
+            ? 'Made roles cannot give away the server: they never include managing the server or removing people. Hand them out in the Members tab.'
+            : 'Only the owner can make or change roles. Ask them if you need one.'}
+        </p>
+      </div>
+
       <p className="text-[11px] leading-relaxed text-slate-500">
         {guild.role === 'owner'
-          ? 'Change a person’s role in the Members tab, or click them in the member list.'
-          : 'Only the owner can change roles. Ask them if someone needs a different role.'}
+          ? 'Change the base role in the Members tab, or click a person in the member list.'
+          : 'Only the owner can change the base roles. Ask them if someone needs a different one.'}
       </p>
     </div>
   );
@@ -295,6 +534,7 @@ function Members({ guild }: { guild: Guild }) {
   const me = useApp((state) => state.user);
   const isOwner = guild.role === 'owner';
   const isAdmin = guild.role === 'admin';
+  const madeRoles = (guild.roles ?? []).filter((role) => !BASE_ROLE_IDS.includes(role.id));
 
   const shown = guild.members.filter((member) =>
     `${member.displayName} ${member.username}`.toLowerCase().includes(query.trim().toLowerCase()),
@@ -319,6 +559,22 @@ function Members({ guild }: { guild: Guild }) {
       toast(`${displayName} was removed.`, 'success');
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not remove them.', 'error');
+    }
+    setBusyId(null);
+  }
+
+  async function toggleRole(member: GuildMember, role: GuildRole) {
+    const current = member.roleIds ?? [];
+    const next = current.includes(role.id)
+      ? current.filter((id) => id !== role.id)
+      : [...current, role.id];
+    setBusyId(member.id);
+    try {
+      await api.setMemberRoles(guild.id, member.id, next);
+      await refreshGuild(guild.id);
+      toast(next.includes(role.id) ? `${role.name} given.` : `${role.name} taken away.`, 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not change the role.', 'error');
     }
     setBusyId(null);
   }
@@ -416,6 +672,31 @@ function Members({ guild }: { guild: Guild }) {
                 >
                   <LogOut size={13} />
                 </button>
+              ) : null}
+
+              {isOwner && madeRoles.length > 0 ? (
+                <div className="flex w-full flex-wrap gap-1.5 pt-1">
+                  {madeRoles.map((role) => {
+                    const has = (member.roleIds ?? []).includes(role.id);
+                    return (
+                      <button
+                        key={role.id}
+                        type="button"
+                        disabled={busyId === member.id}
+                        onClick={() => void toggleRole(member, role)}
+                        title={has ? `Take away ${role.name}` : `Give ${role.name}`}
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition disabled:opacity-50 ${
+                          has
+                            ? 'border-transparent text-ink-900'
+                            : 'border-ink-600 text-slate-400 hover:text-slate-200'
+                        }`}
+                        style={has ? { background: role.color } : undefined}
+                      >
+                        {role.name}
+                      </button>
+                    );
+                  })}
+                </div>
               ) : null}
             </li>
           );

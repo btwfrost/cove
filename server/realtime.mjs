@@ -47,6 +47,39 @@ async function peersOf(userId) {
   return [...ids];
 }
 
+// Abuse guards. A user can open a handful of tabs; a script gets refused.
+const MAX_SOCKETS_PER_USER = 10;
+const MAX_SOCKETS_PER_IP = 30;
+const MAX_MESSAGES_PER_WINDOW = 40;
+const MESSAGE_WINDOW_MS = 10_000;
+
+/** @type {Map<string, number>} */
+const socketsByUser = new Map();
+/** @type {Map<string, number>} */
+const socketsByIp = new Map();
+
+let liveConnections = 0;
+
+/** Open sockets across every client, for the status page. */
+export function connectionCount() {
+  return liveConnections;
+}
+
+function bump(map, key, delta) {
+  const next = (map.get(key) ?? 0) + delta;
+  if (next <= 0) map.delete(key);
+  else map.set(key, next);
+}
+
+function clientIp(request) {
+  const trust = process.env.TRUST_PROXY === 'true';
+  const forwarded = request.headers['x-forwarded-for'];
+  if (trust && typeof forwarded === 'string' && forwarded.length > 0) {
+    return forwarded.split(',')[0].trim();
+  }
+  return request.socket.remoteAddress ?? 'unknown';
+}
+
 export function attachRealtime(server) {
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024 });
 
@@ -77,6 +110,27 @@ export function attachRealtime(server) {
     }
 
     const userId = user.id;
+    const ip = clientIp(request);
+
+    if ((socketsByUser.get(userId) ?? 0) >= MAX_SOCKETS_PER_USER) {
+      ws.close(1013, 'Too many connections');
+      return;
+    }
+    if ((socketsByIp.get(ip) ?? 0) >= MAX_SOCKETS_PER_IP) {
+      ws.close(1013, 'Too many connections');
+      return;
+    }
+
+    bump(socketsByUser, userId, 1);
+    bump(socketsByIp, ip, 1);
+    liveConnections += 1;
+
+    ws.on('close', () => {
+      bump(socketsByUser, userId, -1);
+      bump(socketsByIp, ip, -1);
+      liveConnections = Math.max(0, liveConnections - 1);
+    });
+
     const first = !hasSockets(userId);
     addSocket(userId, ws);
     if (first) setPresence(userId, user.status);
@@ -106,7 +160,21 @@ export function attachRealtime(server) {
       await sendToPeers(userId, { type: 'presence', userId, status: getPresence(userId) });
     }
 
+    let windowStartedAt = Date.now();
+    let messagesInWindow = 0;
+
     ws.on('message', (raw) => {
+      const now = Date.now();
+      if (now - windowStartedAt >= MESSAGE_WINDOW_MS) {
+        windowStartedAt = now;
+        messagesInWindow = 0;
+      }
+      messagesInWindow += 1;
+      if (messagesInWindow > MAX_MESSAGES_PER_WINDOW) {
+        ws.close(1008, 'Slow down');
+        return;
+      }
+
       let msg;
       try {
         msg = JSON.parse(String(raw));

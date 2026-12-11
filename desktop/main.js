@@ -9,12 +9,15 @@
  */
 
 const path = require('node:path');
-const { app, BrowserWindow, Menu, session, shell } = require('electron');
+const { app, BrowserWindow, Menu, dialog, session, shell } = require('electron');
 
 const SITE = (process.env.COVE_URL || 'https://covevoice.com').replace(/\/$/, '');
 const SITE_ORIGIN = new URL(SITE).origin;
 const SMOKE = process.argv.includes('--smoke');
 const SPLASH_MIN_MS = 600;
+const RELEASES_API = 'https://api.github.com/repos/btwfrost/cove/releases/latest';
+const DOWNLOAD_PAGE = 'https://github.com/btwfrost/cove/releases/latest';
+const UPDATE_CHECK_MS = 6 * 60 * 60 * 1000;
 
 let mainWindow = null;
 let splashWindow = null;
@@ -166,6 +169,65 @@ function lockPermissions() {
   });
 }
 
+/**
+ * Looks for a newer release and offers to download it. The app shows the site,
+ * so an update is a new window around the same site: the installer replaces it.
+ */
+async function checkForUpdates(showWhenCurrent) {
+  try {
+    const response = await fetch(RELEASES_API, {
+      headers: { accept: 'application/vnd.github+json', 'user-agent': 'Cove-Desktop' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
+    const release = await response.json();
+    const latest = String(release.tag_name || '').replace(/^v/, '');
+    const current = app.getVersion();
+    if (latest && latest !== current && isNewer(latest, current)) {
+      const choice = await dialog.showMessageBox({
+        type: 'info',
+        buttons: ['Download update', 'Later'],
+        defaultId: 0,
+        cancelId: 1,
+        title: 'Cove update',
+        message: `Cove ${latest} is ready.`,
+        detail:
+          'Download the installer, run it, and the new version replaces this one. Your account and messages stay on the server.',
+      });
+      if (choice.response === 0) void shell.openExternal(DOWNLOAD_PAGE);
+      return;
+    }
+    if (showWhenCurrent) {
+      await dialog.showMessageBox({
+        type: 'info',
+        buttons: ['OK'],
+        title: 'Cove update',
+        message: `Cove ${current} is the newest version.`,
+      });
+    }
+  } catch (error) {
+    console.error('[cove] update check failed:', error.message);
+    if (showWhenCurrent) {
+      await dialog.showMessageBox({
+        type: 'warning',
+        buttons: ['OK'],
+        title: 'Cove update',
+        message: 'Could not reach GitHub to check for updates.',
+      });
+    }
+  }
+}
+
+function isNewer(candidate, current) {
+  const a = candidate.split('.').map((part) => Number(part) || 0);
+  const b = current.split('.').map((part) => Number(part) || 0);
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    if ((a[index] ?? 0) > (b[index] ?? 0)) return true;
+    if ((a[index] ?? 0) < (b[index] ?? 0)) return false;
+  }
+  return false;
+}
+
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
   app.quit();
@@ -183,6 +245,12 @@ if (!gotLock) {
 
     if (!SMOKE) createSplash();
     createMainWindow();
+
+    if (!SMOKE) {
+      // Quiet check on start, then every six hours while the app stays open.
+      setTimeout(() => void checkForUpdates(false), 8_000);
+      setInterval(() => void checkForUpdates(false), UPDATE_CHECK_MS);
+    }
 
     if (SMOKE) {
       // The smoke run must never hang a build machine.

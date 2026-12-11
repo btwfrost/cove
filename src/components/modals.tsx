@@ -436,6 +436,7 @@ function UserSettings() {
   const [busy, setBusy] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(user?.avatarUrl ?? null);
   const [bannerUrl, setBannerUrl] = useState<string | null>(user?.bannerUrl ?? null);
+  const [soundOn, setSoundOn] = useState(soundsEnabled());
 
   if (!user) return null;
 
@@ -615,9 +616,11 @@ function UserSettings() {
 
       <button
         type="button"
+        aria-pressed={soundOn}
         onClick={() => {
-          const next = !soundsEnabled();
+          const next = !soundOn;
           setSoundsEnabled(next);
+          setSoundOn(next);
           toast(next ? 'Sounds on.' : 'Sounds off.', 'info');
         }}
         className="mt-3 flex w-full items-center justify-between rounded-2xl border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-left transition hover:border-ink-500"
@@ -629,24 +632,98 @@ function UserSettings() {
           </span>
         </span>
         <span
-          className={`relative h-6 w-10 shrink-0 rounded-full transition ${
-            soundsEnabled() ? 'bg-tide-400' : 'bg-ink-600'
+          className={`relative h-6 w-10 shrink-0 rounded-full transition-colors duration-200 ${
+            soundOn ? 'bg-tide-400' : 'bg-ink-600'
           }`}
         >
           <span
-            className={`absolute top-0.5 h-5 w-5 rounded-full bg-ink-900 transition-all ${
-              soundsEnabled() ? 'left-[18px]' : 'left-0.5'
+            className={`absolute top-0.5 h-5 w-5 rounded-full bg-ink-900 transition-all duration-200 ${
+              soundOn ? 'left-[18px]' : 'left-0.5'
             }`}
           />
         </span>
       </button>
 
+      <UpdateCard />
+
       <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 border-t border-ink-700 pt-3 text-[11px] text-slate-500">
         <a href="/rules" className="transition hover:text-slate-200">Community rules</a>
         <a href="/terms" className="transition hover:text-slate-200">Terms</a>
         <a href="/privacy" className="transition hover:text-slate-200">Privacy</a>
+        <a href="/status" className="transition hover:text-slate-200">Status</a>
+        <a href="mailto:support@covevoice.com" className="transition hover:text-slate-200">
+          support@covevoice.com
+        </a>
       </div>
     </Modal>
+  );
+}
+
+/* ----------------------------------------------------------------- updates */
+
+const LOCAL_VERSION = '1.0.1';
+
+function UpdateCard() {
+  const [info, setInfo] = useState<{
+    version: string | null;
+    url?: string;
+    installerUrl?: string;
+    name?: string;
+    notes?: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .updates()
+      .then((next) => alive && setInfo(next))
+      .catch(() => alive && setInfo({ version: null }));
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const newer = Boolean(info?.version && info.version !== LOCAL_VERSION);
+
+  return (
+    <div className="mt-3 rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-slate-200">Cove {LOCAL_VERSION}</p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {info === null
+              ? 'Checking for updates…'
+              : newer
+                ? `Version ${info.version} is ready. You can update now.`
+                : info.version
+                  ? 'You have the newest version.'
+                  : 'Could not reach GitHub just now. Try again later.'}
+          </p>
+        </div>
+        {newer && info?.installerUrl ? (
+          <a
+            href={info.installerUrl}
+            className="shrink-0 rounded-lg bg-tide-400 px-3 py-1.5 text-xs font-semibold text-ink-900 transition hover:bg-tide-300"
+          >
+            Update
+          </a>
+        ) : null}
+      </div>
+
+      {newer && info?.notes ? (
+        <details className="mt-2 text-xs text-slate-400">
+          <summary className="cursor-pointer text-slate-300">What is new in {info.version}</summary>
+          <p className="mt-1 max-h-32 overflow-y-auto whitespace-pre-line leading-relaxed">
+            {info.notes.slice(0, 900)}
+          </p>
+          {info.url ? (
+            <a href={info.url} className="mt-2 inline-block text-tide-300 hover:text-tide-200">
+              Full release notes
+            </a>
+          ) : null}
+        </details>
+      ) : null}
+    </div>
   );
 }
 

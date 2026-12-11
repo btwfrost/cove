@@ -33,7 +33,19 @@ import {
   shapeDmMessage,
 } from './dm.mjs';
 import { publicUser } from './public.mjs';
-import { ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, assignableRole, guildAccess } from './perms.mjs';
+import {
+  BITS,
+  CUSTOM_PERMISSIONS,
+  ROLE_ADMIN,
+  ROLE_MEMBER,
+  ROLE_OWNER,
+  assignableRole,
+  baseBits,
+  bitsFromNames,
+  guildAccess,
+  namesFromBits,
+  permissionsFor,
+} from './perms.mjs';
 import {
   generateSecret,
   hashRecovery,
@@ -100,6 +112,35 @@ async function ownsMedia(mediaId, userId) {
   return Boolean(row);
 }
 
+const HEX_COLOR = /^#[0-9a-f]{6}$/i;
+
+/** Role colours fall back to a soft grey, never to an arbitrary string. */
+function roleColor(value) {
+  return HEX_COLOR.test(String(value ?? '')) ? String(value).toLowerCase() : '#9aa4b2';
+}
+
+/** Made roles may only hold the bits meant for them. */
+function parsePermissions(value) {
+  if (value === undefined || value === null) return { ok: true, names: [] };
+  if (!Array.isArray(value)) return { ok: false, bad: 'that value' };
+  const names = [...new Set(value.map((entry) => String(entry)))];
+  for (const name of names) {
+    if (!CUSTOM_PERMISSIONS.includes(name)) return { ok: false, bad: `“${name}”` };
+  }
+  return { ok: true, names };
+}
+
+function shapeRole(row, memberCount) {
+  return {
+    id: row.id,
+    name: row.name,
+    color: row.color,
+    permissions: namesFromBits(row.permissions),
+    position: row.position,
+    memberCount,
+  };
+}
+
 function clean(text, max) {
   if (typeof text !== 'string') return '';
   return text
@@ -133,8 +174,14 @@ async function afterMembershipChange(guildId, removedUserId) {
   if (removedUserId) sendToUser(removedUserId, { type: 'guild:removed', guildId });
 }
 
-function memberPayload(row) {
-  return { ...publicUser(row), role: row.role };
+function memberPayload(row, roleIds = [], bits = null) {
+  const total = bits ?? baseBits(row.role);
+  return {
+    ...publicUser(row),
+    role: row.role,
+    roleIds,
+    permissions: namesFromBits(total),
+  };
 }
 
 function channelFor(channelId, userId) {
@@ -194,13 +241,55 @@ async function guildPayload(guildId, userId) {
   const channels = (
     await all('SELECT * FROM channels WHERE guild_id = $1 ORDER BY position, created_at', [guildId])
   ).map((c) => ({ id: c.id, name: c.name, type: c.type, topic: c.topic ?? '' }));
+  const roleRows = await all(
+    'SELECT * FROM guild_roles WHERE guild_id = $1 ORDER BY position DESC, created_at',
+    [guildId],
+  );
+  const assignments = await all(
+    'SELECT user_id, role_id FROM guild_member_roles WHERE guild_id = $1',
+    [guildId],
+  );
+  const extraBits = new Map(roleRows.map((role) => [role.id, role.permissions]));
+  const rolesByUser = new Map();
+  for (const entry of assignments) {
+    const list = rolesByUser.get(entry.user_id) ?? [];
+    list.push(entry.role_id);
+    rolesByUser.set(entry.user_id, list);
+  }
+
   const members = (
     await all(
       `SELECT u.*, m.role FROM guild_members m JOIN users u ON u.id = m.user_id
         WHERE m.guild_id = $1 ORDER BY m.joined_at`,
       [guildId],
     )
-  ).map((row) => ({ ...publicUser(row), role: row.role }));
+  ).map((row) => {
+    const roleIds = rolesByUser.get(row.id) ?? [];
+    const extra = roleIds.reduce((total, id) => total | (extraBits.get(id) ?? 0), 0);
+    return memberPayload(row, roleIds, baseBits(row.role) | extra);
+  });
+
+  const baseRole = (id, name, color, position) => ({
+    id,
+    name,
+    color,
+    permissions: namesFromBits(baseBits(id)),
+    position,
+    memberCount: members.filter((member) => member.role === id).length,
+  });
+  const roles = [
+    baseRole(ROLE_OWNER, 'Owner', '#ffc978', 300),
+    baseRole(ROLE_ADMIN, 'Admin', '#7ff0d4', 200),
+    baseRole(ROLE_MEMBER, 'Member', '#9aa4b2', 100),
+    ...roleRows.map((role) => ({
+      id: role.id,
+      name: role.name,
+      color: role.color,
+      permissions: namesFromBits(role.permissions),
+      position: role.position,
+      memberCount: assignments.filter((entry) => entry.role_id === role.id).length,
+    })),
+  ];
   const invite = await one(
     'SELECT code FROM invites WHERE guild_id = $1 ORDER BY created_at LIMIT 1',
     [guildId],
@@ -214,6 +303,7 @@ async function guildPayload(guildId, userId) {
     role: mine.role,
     channels,
     members,
+    roles,
     inviteCode: invite ? invite.code : null,
   };
 }
@@ -775,7 +865,14 @@ export function createApi(express) {
         WHERE m.guild_id = $1 AND m.user_id = $2`,
       [guildId, userId],
     );
-    res.json({ ok: true, member: memberPayload(row) });
+    const mine = await permissionsFor(guildId, userId);
+    const roleIds = (
+      await all('SELECT role_id FROM guild_member_roles WHERE guild_id = $1 AND user_id = $2', [
+        guildId,
+        userId,
+      ])
+    ).map((entry) => entry.role_id);
+    res.json({ ok: true, member: memberPayload(row, roleIds, mine?.bits) });
   });
 
   router.delete('/guilds/:guildId/members/:userId', requireAuth, async (req, res) => {
@@ -827,6 +924,122 @@ export function createApi(express) {
 
     const mine = await guildPayload(guildId, req.user.id);
     res.json({ ok: true, guild: mine });
+  });
+
+  /* ----------------------------------------------------------- made roles */
+
+  router.get('/guilds/:guildId/roles', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const mine = await permissionsFor(guildId, req.user.id);
+    if (!mine) return fail(res, 404, 'Server not found.');
+    const guild = await guildPayload(guildId, req.user.id);
+    res.json({ roles: guild.roles });
+  });
+
+  router.post('/guilds/:guildId/roles', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageRoles');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const name = clean(req.body?.name, 24);
+    if (!name) return fail(res, 400, 'Give the role a name.');
+    const parsed = parsePermissions(req.body?.permissions);
+    if (!parsed.ok) return fail(res, 400, `A made role cannot have ${parsed.bad}.`);
+
+    const count = await one('SELECT COUNT(*)::int AS n FROM guild_roles WHERE guild_id = $1', [guildId]);
+    if ((count?.n ?? 0) >= 20) return fail(res, 400, 'A server can have 20 made roles.');
+
+    const top = await one(
+      'SELECT COALESCE(MAX(position), 100) AS top FROM guild_roles WHERE guild_id = $1',
+      [guildId],
+    );
+    const id = crypto.randomUUID();
+    await run(
+      'INSERT INTO guild_roles (id, guild_id, name, color, permissions, position, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [id, guildId, name, roleColor(req.body?.color), bitsFromNames(parsed.names), (top?.top ?? 100) + 10, now()],
+    );
+    await afterMembershipChange(guildId);
+
+    const row = await one('SELECT * FROM guild_roles WHERE id = $1', [id]);
+    res.status(201).json({ role: shapeRole(row, 0) });
+  });
+
+  router.patch('/guilds/:guildId/roles/:roleId', requireAuth, async (req, res) => {
+    const { guildId, roleId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageRoles');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const row = await one('SELECT * FROM guild_roles WHERE id = $1 AND guild_id = $2', [roleId, guildId]);
+    if (!row) return fail(res, 404, 'That role is not in this server.');
+
+    const name = req.body?.name === undefined ? row.name : clean(req.body.name, 24);
+    if (!name) return fail(res, 400, 'Give the role a name.');
+    const parsed =
+      req.body?.permissions === undefined
+        ? { ok: true, names: namesFromBits(row.permissions) }
+        : parsePermissions(req.body.permissions);
+    if (!parsed.ok) return fail(res, 400, `A made role cannot have ${parsed.bad}.`);
+
+    await run('UPDATE guild_roles SET name = $1, color = $2, permissions = $3 WHERE id = $4', [
+      name,
+      req.body?.color === undefined ? row.color : roleColor(req.body.color),
+      bitsFromNames(parsed.names),
+      roleId,
+    ]);
+    await afterMembershipChange(guildId);
+
+    const used = await one(
+      'SELECT COUNT(*)::int AS n FROM guild_member_roles WHERE guild_id = $1 AND role_id = $2',
+      [guildId, roleId],
+    );
+    const updated = await one('SELECT * FROM guild_roles WHERE id = $1', [roleId]);
+    res.json({ role: shapeRole(updated, used?.n ?? 0) });
+  });
+
+  router.delete('/guilds/:guildId/roles/:roleId', requireAuth, async (req, res) => {
+    const { guildId, roleId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageRoles');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const removed = await run('DELETE FROM guild_roles WHERE id = $1 AND guild_id = $2', [roleId, guildId]);
+    if (!removed) return fail(res, 404, 'That role is not in this server.');
+    await afterMembershipChange(guildId);
+    res.json({ ok: true });
+  });
+
+  router.put('/guilds/:guildId/members/:userId/roles', requireAuth, async (req, res) => {
+    const { guildId, userId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageRoles');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const target = await permissionsFor(guildId, userId);
+    if (!target) return fail(res, 404, 'That person is not in this server.');
+    if (!Array.isArray(req.body?.roleIds)) return fail(res, 400, 'Send a list of role ids.');
+
+    const wanted = [...new Set(req.body.roleIds.map((value) => String(value)))];
+    if (wanted.length > 20) return fail(res, 400, 'Too many roles for one person.');
+    if (wanted.length > 0) {
+      const known = await all(
+        'SELECT id FROM guild_roles WHERE guild_id = $1 AND id = ANY($2::text[])',
+        [guildId, wanted],
+      );
+      if (known.length !== wanted.length) return fail(res, 400, 'That role is not in this server.');
+    }
+
+    await tx(async (client) => {
+      await client.query('DELETE FROM guild_member_roles WHERE guild_id = $1 AND user_id = $2', [
+        guildId,
+        userId,
+      ]);
+      for (const roleId of wanted) {
+        await client.query(
+          'INSERT INTO guild_member_roles (guild_id, user_id, role_id) VALUES ($1, $2, $3)',
+          [guildId, userId, roleId],
+        );
+      }
+    });
+    await afterMembershipChange(guildId);
+    res.json({ ok: true, roleIds: wanted });
   });
 
   /* ------------------------------------------------------- server settings */
@@ -978,6 +1191,13 @@ export function createApi(express) {
     if (!content) return fail(res, 400, 'Message is empty.');
     if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
 
+    const access = await guildAccess(channel.guild_id, req.user.id, 'sendMessages');
+    if (!access.ok) return fail(res, access.status, access.error);
+    // A made role without the ping bit may not call the whole room.
+    if (/@(everyone|here)\b/i.test(content) && (access.bits & BITS.mentionEveryone) === 0) {
+      return fail(res, 403, 'You cannot ping everyone in this server.');
+    }
+
     if (!rateLimit(`msg:${req.user.id}`, 12, 10_000)) {
       return fail(res, 429, 'Slow down a moment.');
     }
@@ -1062,6 +1282,9 @@ export function createApi(express) {
     if (!row) return fail(res, 404, 'Message not found.');
     const channel = await channelFor(row.channel_id, req.user.id);
     if (!channel) return fail(res, 404, 'Message not found.');
+
+    const access = await guildAccess(channel.guild_id, req.user.id, 'addReactions');
+    if (!access.ok) return fail(res, access.status, access.error);
 
     const emoji = String(req.body?.emoji ?? '').slice(0, 8);
     if (!emoji) return fail(res, 400, 'Pick an emoji.');
