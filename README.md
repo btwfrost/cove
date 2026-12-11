@@ -225,37 +225,50 @@ cd /opt/cove && sudo -u cove git pull && sudo -u cove npm ci && sudo -u cove npm
 sudo systemctl restart cove
 ```
 
-## Deploy: Cloudflare Pages + Neon + one small server
+## Deploy: Fly.io + Neon (what covevoice.com runs on)
 
-Cloudflare Pages serves static files only, so Cove splits in two. The browser still sees one origin, because a tiny Pages worker forwards `/api` and `/ws` to the Node server.
+One Fly app serves the whole thing: the built site, the API and the WebSocket. One origin means first-party cookies and no CORS. Fly's proxy ends TLS, so the app gets `TRUST_PROXY=true` and still sends HSTS and `Secure` cookies.
 
 | Piece | Where | Cost |
 | --- | --- | --- |
-| Site (React build) | Cloudflare Pages | **$0** |
-| API, WebSocket, voice signalling | the small server from step 2 | ~$4–5 / month |
+| Site, API, WebSocket, voice signalling | one Fly machine, 1 shared CPU, 512 MB | **~$3 / month** |
 | Database | Neon Postgres, free plan | **$0** up to 0.5 GB |
 | Bot check, TURN relay | Cloudflare free tier | **$0** |
 | Domain | Cloudflare Registrar | ~$10 / year |
 
-1. Build the site and add the proxy:
+`Dockerfile`, `.dockerignore` and `fly.toml` are in the repo. The image builds the client, then runs `server/index.mjs` as the `node` user.
+
+1. Install flyctl and sign in: `fly auth signup` or `fly auth login`.
+2. Create the app and give it its secrets once:
 
 ```bash
-npm ci && npm run build
-cp deploy/pages/_worker.js dist/_worker.js
+fly apps create covevoice          # any free name; edit `app` in fly.toml to match
+fly secrets set \
+  DATABASE_URL='postgresql://…-pooler.eu-west-2.aws.neon.tech/cove?sslmode=verify-full' \
+  SITE_ORIGIN='https://covevoice.com' \
+  TURNSTILE_SITE_KEY='…' \
+  TURNSTILE_SECRET_KEY='…'
 ```
 
-2. Create the Pages project once and deploy:
+Add `CF_TURN_KEY_ID` and `CF_TURN_KEY_API_TOKEN` too when you have them. Secrets are encrypted and never enter the image.
+
+3. Deploy: `fly deploy` (add `--remote-only` to build on Fly instead of a local Docker).
+4. Point the domain at it:
 
 ```bash
-npx wrangler pages project create cove --production-branch main
-npx wrangler pages deploy dist --project-name cove
+fly ips list                                  # note the v4 and v6 addresses
+fly certs add covevoice.com                   # fly certs show covevoice.com to watch it
 ```
 
-3. In the Pages project set `API_ORIGIN` (for example `https://api.covevoice.com`) under **Settings → Environment variables**, and add the domain `covevoice.com` under **Custom domains**.
+Then add the A and AAAA records it prints at your DNS host. With Cloudflare, set them to **DNS only** (grey cloud) until the certificate shows `Issued`, then you can turn the orange cloud on if you want Cloudflare's cache and DDoS filter in front.
 
-4. On the server, set `SITE_ORIGIN=https://covevoice.com` so cookies, CSRF checks and invite links match the Pages domain.
+5. Visit `https://covevoice.com`. Sign-up now shows the Turnstile widget, because the keys are set.
 
-Without `API_ORIGIN` the site still loads and API calls answer a clear 503, so a preview deploy never fails silently.
+Updating is one command from the repo: `fly deploy`. Logs: `fly logs`. Machine size and region live in `fly.toml` (`primary_region = "lhr"` keeps the app next to the Neon database in London).
+
+### Prefer a plain VPS or Pages?
+
+Steps 1–7 above still work for a VPS with nginx and coturn. For a split setup with the site on Cloudflare Pages, `deploy/pages/_worker.js` forwards `/api` and `/ws` to the API host; set `API_ORIGIN` in the Pages project and deploy with `wrangler pages deploy dist`. Without `API_ORIGIN` the site still loads and API calls answer a clear 503.
 
 ## Security
 

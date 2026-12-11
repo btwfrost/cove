@@ -1,0 +1,36 @@
+# Cove on Fly.io — one app serves the site, the API and the WebSocket.
+# Secrets are not here: set DATABASE_URL, SITE_ORIGIN, TURNSTILE_* and CF_TURN_*
+# with `fly secrets set`. See README → Deploy.
+app = "covevoice"
+primary_region = "lhr"
+
+[build]
+
+[env]
+  NODE_ENV = "production"
+  # Fly's proxy is the TLS endpoint, so the app must listen on all interfaces
+  # and trust X-Forwarded-Proto to send HSTS and Secure cookies.
+  HOST = "0.0.0.0"
+  COVE_PORT = "8787"
+  TRUST_PROXY = "true"
+  ALLOW_SIGNUP = "true"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  # A chat app must not sleep: open sockets would drop.
+  auto_stop_machines = false
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "15s"
+    method = "GET"
+    path = "/api/config"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
