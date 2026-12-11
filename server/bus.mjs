@@ -141,15 +141,24 @@ export function forwardForget() {
   post('/internal/forget', { at: now });
 }
 
+/**
+ * How long a peer's last good list survives a failed answer. A slow answer
+ * must not hide people; a machine that stays away longer must not leave
+ * ghosts in the member list or in a room.
+ */
+const KEEP_GOOD_MS = 30_000;
+
 /** Ids that hold a socket on another machine, cached for five seconds. */
 let onlineCache = { at: 0, ids: new Set() };
 const ONLINE_MS = 5_000;
+/** The last good answer from each machine, so a slow one hides no one. */
+const lastGoodOnline = new Map();
 
 export async function remoteOnlineIds() {
   if (!BUS_ON) return new Set();
-  if (Date.now() - onlineCache.at < ONLINE_MS) return onlineCache.ids;
-  const ids = new Set();
-  await Promise.all(
+  const now = Date.now();
+  if (now - onlineCache.at < ONLINE_MS) return onlineCache.ids;
+  const answers = await Promise.all(
     PEERS.map(async (peer) => {
       try {
         const res = await fetch(`${peer}/internal/online`, {
@@ -160,19 +169,32 @@ export async function remoteOnlineIds() {
         });
         if (!res.ok) {
           notePeerFailure('online', peer, `status ${res.status}`);
-          return;
+          return null;
         }
         const data = await res.json();
-        for (const id of data?.userIds ?? []) {
-          if (typeof id === 'string') ids.add(id);
-        }
+        const list = (data?.userIds ?? []).filter((id) => typeof id === 'string');
+        lastGoodOnline.set(peer, { at: now, ids: list });
+        return list;
       } catch (err) {
-        // A sleeping or broken peer looks empty, never fatal.
+        // A sleeping or broken peer contributes no fresh ids, never an error.
         notePeerFailure('online', peer, failureReason(err));
+        return null;
       }
     }),
   );
-  onlineCache = { at: Date.now(), ids };
+  const ids = new Set();
+  PEERS.forEach((peer, index) => {
+    const fresh = answers[index];
+    if (fresh) {
+      for (const id of fresh) ids.add(id);
+      return;
+    }
+    const good = lastGoodOnline.get(peer);
+    if (good && now - good.at <= KEEP_GOOD_MS) {
+      for (const id of good.ids) ids.add(id);
+    }
+  });
+  onlineCache = { at: now, ids };
   return ids;
 }
 
@@ -196,8 +218,6 @@ const VOICE_MS = 700;
  * answer once took longer than the limit.
  */
 const lastGoodVoice = new Map();
-// A machine that is really gone must not leave ghosts in the room.
-const KEEP_GOOD_MS = 30_000;
 
 export async function remoteVoiceMembers() {
   if (!BUS_ON) return [];
@@ -257,6 +277,9 @@ export function forgetRemoteVoice() {
  * first time (a cold socket and a cold route), so the limit is generous and
  * the answer is kept for a few seconds. Without the cache, every status view
  * would repeat the slow probe, and a 437 ms answer was racing a 450 ms limit.
+ *
+ * No kept answer here: the status page must never show a region up from
+ * memory. A miss says "not checked", which is the truth.
  */
 let healthCache = { at: 0, value: [] };
 const HEALTH_MS = 5_000;
