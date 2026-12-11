@@ -10,7 +10,7 @@
 | Rules · Terms · Privacy | [/rules](https://covevoice.com/rules) · [/terms](https://covevoice.com/terms) · [/privacy](https://covevoice.com/privacy) |
 | Private message to the operator | <https://covevoice.com/contact> or support@covevoice.com |
 | Status | <https://covevoice.com/status> |
-| Windows app | [Download the Windows installer](https://github.com/btwfrost/cove/releases/latest) (x64). The newest build in `desktop/builds/` is the one to install. |
+| Windows app | [Download the Windows installer](https://github.com/btwfrost/cove/releases/latest) (x64, 79 MB). Install it once; after that the app updates itself. |
 
 The live app is run by the project owner. The source is public, and the same code runs what you see.
 
@@ -33,7 +33,13 @@ The live app is run by the project owner. The source is public, and the same cod
 - Text channels: live messages, edit, delete, reactions, unread badges, typing indicator, markdown, links, `@name`, `#channel`.
 - Direct messages and friends: find people by username, send a friend request, accept it, then talk one to one with delivery, edit, delete and unread counts.
 - Voice calls in a direct message: the phone button in the DM header rings the other person, with a call strip, a timer, mute and ignore. A call is only open to the two people in that conversation.
-- Voice rooms: one click to join, mute, deafen, leave, live speaking rings, participant list, 8 people per room.
+- Voice rooms: one click to join, mute, deafen, leave, live speaking rings, participant list, 8 people per room, and **screen share** with a picture window for every shared screen.
+- Noise gate and a voice quality picker (24, 32 or 48 kbps) in Account.
+- Replies and threads: reply to any message, see the quoted line, and open `N replies` in a 340 px panel on the right with its own composer. Reply counts update live.
+- Slow mode per text channel (off, 5, 10, 30 or 60 seconds) and an old-message limit per server (off, 30, 90 or 365 days).
+- Right-click a channel for open, mark as read, copy link, rename, slow mode, edit and delete; right-click a person for message, mention, copy username and report. Long-press does the same on a touch screen.
+- Message search in Ctrl K over a year of messages you can read, with arrow keys and Enter.
+- Notices when Cove is closed, through the browser push service.
 - Call sounds: a chime when you join or someone drops into your room, and a soft tick for new messages. Made in the browser, no files to download, and you can switch them off in Account.
 - Presence: online, away, do not disturb, invisible.
 - Two-factor sign-in: any authenticator app, six digits, plus eight one-time recovery codes.
@@ -42,14 +48,16 @@ The live app is run by the project owner. The source is public, and the same cod
 - User settings as a full page with tabs: Profile (picture, banner, name, status, bio), Account (accent colour, call sounds, updates), Security (two-factor, sign out) and Legal and about (where the data sits, links).
 - Server settings as a full page with tabs: overview (name, icon, colour), roles and what each one may do, a member list where the owner changes roles or hands the server over, invite codes with join counts, revoke and rotate, and a danger zone.
 - Made roles colour the name of their holder in the member list and in messages.
-- Private contact page for a data request, a rules question or a security report. Only the operator can read it. Mail to support@, reports@, abuse@, privacy@, security@ and legal@ at covevoice.com reaches the operator, and the rest of the domain is caught by Cloudflare Email Routing.
+- Private contact page for a data request, a rules question or a security report. Only the operator can read it. Mail to support@, reports@, abuse@, privacy@, security@ and legal@ at covevoice.com reaches the operator through Cloudflare Email Routing. Other addresses at the domain are currently dropped by the catch-all rule.
 - Made roles: the owner can make up to 20 roles with chosen colours and permissions (send messages, react, invite, manage channels, mention everyone) and give them to members, on top of the fixed owner/admin/member roles.
 - Status page at `/status`: app, database, open connections and voice rooms, refreshed every 30 seconds.
 - Operator inbox at `/admin`: every report with the reporter, the target, the reason, the note and a handled button, plus the private contact messages. Only the operator account can open it; everyone else gets 403.
-- Updates: the app reads the newest GitHub release and offers a download button with the release notes. The Windows app checks on start and every six hours, and offers the installer.
+- Updates inside the Windows app: it checks on start and every six hours, downloads the new build in the background and offers **Restart now**. The Cove menu has **Check for updates**. No second installer download.
 - Ctrl K quick switch, member list, phone and small-screen layout.
 - Reporting: a Report button on every message and in every conversation, seven reasons, an optional note, a private report log for the operator, and a 5-per-hour limit so the button cannot be used to flood.
-- Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone access for voice only. The installer is in `desktop/builds/` (Git LFS) and on the [releases page](https://github.com/btwfrost/cove/releases). It is unsigned, so SmartScreen asks for **More info → Run anyway**.
+- Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone access for voice and notices only. One installer sits in `desktop/builds/` (Git LFS). After that first install, `electron-updater` reads `desktop/builds/latest.yml`, downloads the new build and swaps it on restart; the Cove menu has **Check for updates**.
+  - The app is **unsigned**, so the first install asks SmartScreen for **More info → Run anyway**. Later updates come from this repository, not from a store.
+  - A new release means: raise the version in `desktop/package.json`, run `npm run dist`, and copy the new exe, its `.blockmap` and `latest.yml` into `desktop/builds/`.
 - Error boundaries: a broken view shows a retry card instead of a blank page.
 
 ## What it costs
@@ -64,7 +72,7 @@ When two networks block the direct path, a TURN relay is needed. Cove asks Cloud
 
 ## Search engines
 
-`/sw.js` keeps the page shell and the hashed assets in the browser, so a repeat visit paints from the disk cache while a fresh copy is fetched for the next one. API answers are never stored.
+The service worker at `/service-worker` keeps the page shell and the hashed assets in the browser, so a repeat visit paints from the disk cache while a fresh copy is fetched for the next one. API answers are never stored.
 
 `/robots.txt` and `/sitemap.xml` are generated by the server, the home page carries canonical, Open Graph, Twitter and `SoftwareApplication` structured data, and the sitemap is submitted to Google Search Console for `covevoice.com`.
 
@@ -88,7 +96,7 @@ What is on by default:
 - The nightly job needs one repository secret, `COVE_DATABASE_URL`, which is the Postgres connection string. Nothing else is needed: the same file works by hand from `cove/.env`.
 - Links carry the place: `/g/<server>/<channel>`, `/dm/<id>`, `/settings/account`, `/settings/server/roles`. A reload opens the same spot.
 - Usage gauges in User settings → Account show messages, reports, pictures and contact messages used against their limits (`GET /api/limits`).
-- Rate limits: 300 API requests per minute per visitor IP (60 of them writes). A forwarded address counts only when the proxy address is one of Cloudflare's own published ranges; a direct hit on the Fly address is counted from its socket, so a faked header buys no fresh bucket (`server/client-ip.mjs`, checked by `scripts/checks/ip-limit.mjs`), 25 logins per IP per 10 minutes, 10 sign-ups per IP per hour, 12 messages per 10 seconds, 30 friend requests per hour, 90 user searches per minute, 20 picture uploads per hour, 3 contact messages per day, plus typing and reaction limits.
+- Rate limits: 600 API requests per minute per visitor IP (120 of them writes), with separate budgets of 300 shell reads and 900 pictures. A forwarded address counts only when the proxy address is one of Cloudflare's own published ranges; a direct hit on the Fly address is counted from its socket, so a faked header buys no fresh bucket (`server/client-ip.mjs`, checked by `scripts/checks/ip-limit.mjs`), 25 logins per IP per 10 minutes, 10 sign-ups per IP per hour, 12 messages per 10 seconds, 30 friend requests per hour, 90 user searches per minute, 20 picture uploads per hour, 3 contact messages per day, plus typing and reaction limits.
 - Sockets: 10 per user, 30 per IP, and 40 messages per 10 seconds per socket before the server closes it. Cloudflare sits in front of everything for the network-level flood protection.
 - Two-factor sign-in: TOTP checked on the server with a one-step clock window; the password alone returns a five-minute challenge, never a session. Recovery codes are stored as SHA-256 hashes and each one works once.
 - Sign-up can require a Cloudflare Turnstile token; the server checks it with the secret key, and the token check cannot be pointed at another host.

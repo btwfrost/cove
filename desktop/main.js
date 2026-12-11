@@ -8,6 +8,7 @@
  * microphone permission for the Cove origin, because voice needs it.
  */
 
+const fs = require('node:fs');
 const path = require('node:path');
 const { app, BrowserWindow, Menu, dialog, session, shell } = require('electron');
 
@@ -15,13 +16,27 @@ const SITE = (process.env.COVE_URL || 'https://covevoice.com').replace(/\/$/, ''
 const SITE_ORIGIN = new URL(SITE).origin;
 const SMOKE = process.argv.includes('--smoke');
 const SPLASH_MIN_MS = 600;
-const RELEASES_API = 'https://api.github.com/repos/btwfrost/cove/releases/latest';
-const DOWNLOAD_PAGE = 'https://github.com/btwfrost/cove/releases/latest';
+// Our own files, served from the repository. electron-builder writes latest.yml
+// and the blockmap next to the installer, and the app reads them from here.
+const UPDATE_FEED = 'https://github.com/btwfrost/cove/raw/main/desktop/builds/';
 const UPDATE_CHECK_MS = 6 * 60 * 60 * 1000;
 
 let mainWindow = null;
 let splashWindow = null;
 let splashOpenedAt = 0;
+let updater = null;
+let manualCheck = false;
+
+/** A small log next to the app's own data, never in the project folder. */
+function logUpdate(message) {
+  const line = `${new Date().toISOString()} ${message}\n`;
+  try {
+    fs.appendFileSync(path.join(app.getPath('userData'), 'updater.log'), line);
+  } catch {
+    // A read-only profile is not worth crashing over.
+  }
+  if (SMOKE) console.log(`[cove] ${message}`);
+}
 
 function isCoveUrl(target) {
   try {
@@ -172,62 +187,122 @@ function lockPermissions() {
 }
 
 /**
- * Looks for a newer release and offers to download it. The app shows the site,
- * so an update is a new window around the same site: the installer replaces it.
+ * Updates arrive inside the app: electron-updater fetches the new build, writes
+ * it beside the old one and swaps it on the next restart. Nobody downloads an
+ * installer by hand after the first install.
  */
-async function checkForUpdates(showWhenCurrent) {
+function setupUpdater() {
+  let autoUpdater;
   try {
-    const response = await fetch(RELEASES_API, {
-      headers: { accept: 'application/vnd.github+json', 'user-agent': 'Cove-Desktop' },
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (!response.ok) throw new Error(`GitHub answered ${response.status}`);
-    const release = await response.json();
-    const latest = String(release.tag_name || '').replace(/^v/, '');
-    const current = app.getVersion();
-    if (latest && latest !== current && isNewer(latest, current)) {
-      const choice = await dialog.showMessageBox({
-        type: 'info',
-        buttons: ['Download update', 'Later'],
-        defaultId: 0,
-        cancelId: 1,
-        title: 'Cove update',
-        message: `Cove ${latest} is ready.`,
-        detail:
-          'Download the installer, run it, and the new version replaces this one. Your account and messages stay on the server.',
-      });
-      if (choice.response === 0) void shell.openExternal(DOWNLOAD_PAGE);
-      return;
-    }
-    if (showWhenCurrent) {
-      await dialog.showMessageBox({
+    ({ autoUpdater } = require('electron-updater'));
+  } catch (error) {
+    logUpdate(`updater is missing: ${error.message}`);
+    return null;
+  }
+
+  autoUpdater.logger = null;
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+  if (!app.isPackaged) {
+    // A dev run has no app-update.yml; point it at the same place.
+    autoUpdater.setFeedURL({ provider: 'generic', url: UPDATE_FEED });
+  }
+
+  autoUpdater.on('checking-for-update', () => logUpdate('checking'));
+  autoUpdater.on('update-available', (info) => {
+    logUpdate(`found ${info?.version}`);
+    if (manualCheck) {
+      void dialog.showMessageBox({
         type: 'info',
         buttons: ['OK'],
         title: 'Cove update',
-        message: `Cove ${current} is the newest version.`,
+        message: `Cove ${info?.version} is downloading.`,
+        detail: 'It installs when you restart Cove, or when you close it.',
       });
     }
-  } catch (error) {
-    console.error('[cove] update check failed:', error.message);
+  });
+  autoUpdater.on('update-not-available', () => {
+    logUpdate('current');
+    if (manualCheck) {
+      void dialog.showMessageBox({
+        type: 'info',
+        buttons: ['OK'],
+        title: 'Cove update',
+        message: `Cove ${app.getVersion()} is the newest version.`,
+      });
+    }
+  });
+  autoUpdater.on('download-progress', (progress) => {
+    logUpdate(`downloading ${Math.round(progress.percent)}%`);
+  });
+  autoUpdater.on('error', (error) => {
+    logUpdate(`error: ${error.message}`);
+    if (manualCheck) {
+      void dialog.showMessageBox({
+        type: 'warning',
+        buttons: ['OK'],
+        title: 'Cove update',
+        message: 'Could not check for updates.',
+        detail: 'The app still works. It tries again in six hours.',
+      });
+    }
+  });
+  autoUpdater.on('update-downloaded', (info) => {
+    logUpdate(`downloaded ${info?.version}`);
+    const choice = dialog.showMessageBoxSync({
+      type: 'info',
+      buttons: ['Restart now', 'Later'],
+      defaultId: 0,
+      cancelId: 1,
+      title: 'Cove update ready',
+      message: `Cove ${info?.version} is ready.`,
+      detail: 'Restart Cove to use it. Your account and messages stay on the server.',
+    });
+    if (choice === 0) autoUpdater.quitAndInstall();
+  });
+
+  return autoUpdater;
+}
+
+async function checkForUpdates(showWhenCurrent) {
+  manualCheck = Boolean(showWhenCurrent);
+  if (!updater) {
     if (showWhenCurrent) {
       await dialog.showMessageBox({
         type: 'warning',
         buttons: ['OK'],
         title: 'Cove update',
-        message: 'Could not reach GitHub to check for updates.',
+        message: 'Updates are not available in this build.',
       });
     }
+    return;
+  }
+  try {
+    await updater.checkForUpdates();
+  } catch (error) {
+    logUpdate(`check failed: ${error.message}`);
+  } finally {
+    manualCheck = false;
   }
 }
 
-function isNewer(candidate, current) {
-  const a = candidate.split('.').map((part) => Number(part) || 0);
-  const b = current.split('.').map((part) => Number(part) || 0);
-  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
-    if ((a[index] ?? 0) > (b[index] ?? 0)) return true;
-    if ((a[index] ?? 0) < (b[index] ?? 0)) return false;
-  }
-  return false;
+/** A plain menu, so "Check for updates" is reachable with Alt. */
+function buildMenu() {
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: 'Cove',
+        submenu: [
+          { label: 'Check for updates', click: () => void checkForUpdates(true) },
+          { label: `Version ${app.getVersion()}`, enabled: false },
+          { type: 'separator' },
+          { label: 'Open covevoice.com in the browser', click: () => void shell.openExternal(SITE) },
+          { type: 'separator' },
+          { role: 'quit', label: 'Quit Cove' },
+        ],
+      },
+    ]),
+  );
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -241,7 +316,8 @@ if (!gotLock) {
   });
 
   app.whenReady().then(() => {
-    Menu.setApplicationMenu(null);
+    buildMenu();
+    updater = setupUpdater();
     app.setAppUserModelId('com.cove.desktop');
     lockPermissions();
 
@@ -250,7 +326,7 @@ if (!gotLock) {
 
     if (!SMOKE) {
       // Quiet check on start, then every six hours while the app stays open.
-      setTimeout(() => void checkForUpdates(false), 8_000);
+      setTimeout(() => void checkForUpdates(false), 10_000);
       setInterval(() => void checkForUpdates(false), UPDATE_CHECK_MS);
     }
 

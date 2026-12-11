@@ -147,13 +147,6 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
           </p>
           <p className="truncate font-display text-lg font-semibold text-white">{guild.name}</p>
         </div>
-        <button
-          type="button"
-          onClick={leave}
-          className="rounded-xl border border-ink-600 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-ink-500 hover:text-white"
-        >
-          Done
-        </button>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col sm:flex-row">

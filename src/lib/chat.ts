@@ -57,10 +57,14 @@ export function markRead(channelId: string) {
   readTimers.set(channelId, timer);
 }
 
-export async function sendMessage(channelId: string, content: string, replyTo?: ReplyTarget) {
+export async function sendMessage(
+  channelId: string,
+  content: string,
+  replyTo?: ReplyTarget,
+): Promise<boolean> {
   const state = store.get();
   const user = state.user;
-  if (!user || !content.trim()) return;
+  if (!user || !content.trim()) return false;
 
   const id = crypto.randomUUID();
   const optimistic: Message = {
@@ -95,6 +99,7 @@ export async function sendMessage(channelId: string, content: string, replyTo?: 
       body as { content: string; id: string },
     );
     replaceMessage(message);
+    return true;
   } catch (error) {
     store.set((snapshot) => ({
       messages: {
@@ -103,6 +108,7 @@ export async function sendMessage(channelId: string, content: string, replyTo?: 
       },
     }));
     toast(error instanceof Error ? error.message : 'Message failed to send.', 'error');
+    return false;
   }
 }
 
@@ -270,9 +276,9 @@ export function markDmRead(dmId: string) {
   dmReadTimers.set(dmId, timer);
 }
 
-export async function sendDmMessage(dmId: string, content: string) {
+export async function sendDmMessage(dmId: string, content: string): Promise<boolean> {
   const user = store.get().user;
-  if (!user || !content.trim()) return;
+  if (!user || !content.trim()) return false;
   const id = crypto.randomUUID();
   const optimistic: Message = {
     id,
@@ -292,6 +298,7 @@ export async function sendDmMessage(dmId: string, content: string) {
     const { message } = await api.sendDm(dmId, { content: content.trim(), id });
     replaceDmMessage(dmId, { ...message, dmId });
     void refreshDms();
+    return true;
   } catch (error) {
     store.set((snapshot) => ({
       dmMessages: {
@@ -300,6 +307,7 @@ export async function sendDmMessage(dmId: string, content: string) {
       },
     }));
     toast(error instanceof Error ? error.message : 'Message failed to send.', 'error');
+    return false;
   }
 }
 

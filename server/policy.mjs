@@ -5,21 +5,11 @@
 // delete of old messages for servers that asked for it.
 import { all, one, run } from './db.mjs';
 import { readToken, userByToken } from './auth.mjs';
+import { guildAccess } from './perms.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** @type {Map<string, number>} */
 const lastPost = new Map();
-
-async function manager(guildId, userId, needs) {
-  const row = await one('SELECT role FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
-    guildId,
-    userId,
-  ]);
-  if (!row) return false;
-  if (row.role === 'owner') return true;
-  if (row.role === 'admin') return needs !== 'owner';
-  return false;
-}
 
 async function prune() {
   try {
@@ -111,15 +101,17 @@ export function createPolicy(express) {
     if (!user) return res.status(401).json({ error: 'Sign in first.' });
     const channel = await one('SELECT guild_id FROM channels WHERE id = $1', [req.params.channelId]);
     if (!channel) return res.status(404).json({ error: 'No such channel.' });
-    if (!(await manager(channel.guild_id, user.id, 'admin'))) {
-      return res.status(403).json({ error: 'Only an owner or admin can set slow mode.' });
-    }
+    const access = await guildAccess(channel.guild_id, user.id, 'manageChannels');
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
     const value = Number(req.body?.seconds);
     const allowed = [0, 5, 10, 30, 60];
     if (!allowed.includes(value)) {
       return res.status(400).json({ error: 'Pick 0, 5, 10, 30 or 60 seconds.' });
     }
-    await run('UPDATE channels SET slowmode_seconds = $1 WHERE id = $2', [value, channel.id ?? req.params.channelId]);
+    await run('UPDATE channels SET slowmode_seconds = $1 WHERE id = $2', [
+      value,
+      req.params.channelId,
+    ]);
     res.json({ ok: true, seconds: value });
   });
 
@@ -139,9 +131,8 @@ export function createPolicy(express) {
   router.patch('/guilds/:guildId/retention', async (req, res) => {
     const user = await userByToken(readToken(req));
     if (!user) return res.status(401).json({ error: 'Sign in first.' });
-    if (!(await manager(req.params.guildId, user.id, 'admin'))) {
-      return res.status(403).json({ error: 'Only an owner or admin can set this.' });
-    }
+    const access = await guildAccess(req.params.guildId, user.id, 'manageGuild');
+    if (!access.ok) return res.status(access.status).json({ error: access.error });
     const value = Number(req.body?.days);
     const allowed = [0, 30, 90, 365];
     if (!allowed.includes(value)) {

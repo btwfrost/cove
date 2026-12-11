@@ -1980,7 +1980,8 @@ export function createApi(express) {
 
     res.json({
       windows: [
-        window('messages', 'Messages sent', messageRow?.n, 12, 'minute'),
+        // The message guard is 12 in ten seconds, which is 72 a minute.
+        window('messages', 'Messages sent', messageRow?.n, 72, 'minute'),
         window('reports', 'Reports sent', reportRow?.n, 5, 'hour'),
         window('media', 'Pictures uploaded', mediaRow?.n, 20, 'hour'),
         window('contact', 'Messages to the operator', contactRow?.n, 3, 'day'),

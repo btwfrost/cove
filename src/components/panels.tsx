@@ -18,6 +18,13 @@ import {
   ChevronDown,
   MessageSquare,
   PanelRight,
+  AtSign,
+  CheckCheck,
+  Copy,
+  Flag,
+  Link2,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import {
   channelById,
@@ -29,6 +36,7 @@ import {
   openModal,
   presenceOf,
   setActiveChannel,
+  setActiveDm,
   store,
   unreadCount,
   useApp,
@@ -46,9 +54,161 @@ import {
   subscribeScreens,
 } from '../lib/voice';
 import { memberRoleColor } from '../lib/roles';
+import { markRead } from '../lib/chat';
+import { longPress, useContextMenu, type MenuEntry } from './contextMenu';
 import { toast } from '../lib/store';
 import type { Guild, GuildMember, PresenceStatus } from '../lib/types';
 import { Avatar, Banner, Button, Logo, STATUS_LABEL, StatusDot } from './ui';
+
+/* ------------------------------------------------------------ menu helpers */
+
+async function copyText(text: string, done: string) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(done, 'success');
+  } catch {
+    toast('The browser would not copy. Select the text by hand.', 'error');
+  }
+}
+
+function channelLink(guildId: string, channelId: string) {
+  return `${window.location.origin}/g/${guildId}/${channelId}`;
+}
+
+async function openDmWith(userId: string) {
+  try {
+    const { dm } = await api.openDm(userId);
+    store.set((state) => ({
+      dms: state.dms.some((entry) => entry.dm.id === dm.id)
+        ? state.dms
+        : [{ dm, unread: 0 }, ...state.dms],
+    }));
+    setActiveDm(dm.id);
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not open that conversation.', 'error');
+  }
+}
+
+async function deleteChannelWith(guildId: string, channelId: string, name: string) {
+  if (!window.confirm(`Delete #${name}? Its messages go too.`)) return;
+  try {
+    await api.deleteChannel(channelId);
+    const state = store.get();
+    const guild = state.guilds.find((entry) => entry.id === guildId);
+    const rest = guild ? guild.channels.filter((entry) => entry.id !== channelId) : [];
+    const nextText = rest.find((entry) => entry.type === 'text');
+    store.set((snapshot) => ({
+      guilds: snapshot.guilds.map((entry) =>
+        entry.id === guildId ? { ...entry, channels: rest } : entry,
+      ),
+      activeChannelId:
+        snapshot.activeChannelId === channelId ? (nextText?.id ?? null) : snapshot.activeChannelId,
+    }));
+    toast('Channel deleted.', 'info');
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not delete the channel.', 'error');
+  }
+}
+
+async function setSlowMode(channelId: string, seconds: number) {
+  try {
+    const res = await fetch(`/api/channels/${channelId}/slowmode`, {
+      method: 'PATCH',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ seconds }),
+    });
+    if (!res.ok) {
+      const data = (await res.json().catch(() => null)) as { error?: string } | null;
+      throw new Error(data?.error ?? 'Slow mode was not saved.');
+    }
+    toast(seconds === 0 ? 'Slow mode is off.' : `Slow mode: one message per ${seconds} s.`, 'info');
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Slow mode was not saved.', 'error');
+  }
+}
+
+const SLOW_CHOICES = [0, 5, 10, 30, 60];
+
+/** A short dialog for a channel name, so Rename does not open the whole panel. */
+function RenameChannel({
+  guildId,
+  channelId,
+  current,
+  onClose,
+}: {
+  guildId: string;
+  channelId: string;
+  current: string;
+  onClose: () => void;
+}) {
+  const [name, setName] = useState(current);
+  const [busy, setBusy] = useState(false);
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    const next = name.trim();
+    if (!next || busy) return;
+    setBusy(true);
+    try {
+      const { channel } = await api.updateChannel(channelId, { name: next });
+      store.set((state) => ({
+        guilds: state.guilds.map((entry) =>
+          entry.id === guildId
+            ? {
+                ...entry,
+                channels: entry.channels.map((item) => (item.id === channel.id ? channel : item)),
+              }
+            : entry,
+        ),
+      }));
+      toast('Channel renamed.', 'success');
+      onClose();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not rename the channel.', 'error');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-ink-950/70 p-4"
+      onClick={onClose}
+    >
+      <form
+        onSubmit={save}
+        onClick={(event) => event.stopPropagation()}
+        className="w-full max-w-sm rounded-2xl border border-ink-700 bg-ink-850 p-4 shadow-panel"
+      >
+        <p className="text-sm font-semibold text-slate-100">Rename channel</p>
+        <p className="mt-0.5 text-xs text-slate-500">Between 1 and 24 characters.</p>
+        <input
+          autoFocus
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          maxLength={24}
+          className="mt-3 w-full rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-tide-500/60"
+        />
+        <div className="mt-3 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg border border-ink-700 px-3 py-1.5 text-xs text-slate-400 transition hover:text-slate-200"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={busy || !name.trim()}
+            className="rounded-lg bg-tide-400 px-3 py-1.5 text-xs font-semibold text-ink-900 transition hover:bg-tide-300 disabled:opacity-50"
+          >
+            {busy ? 'Saving…' : 'Rename'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
 
 /* ------------------------------------------------------------------ rail */
 
@@ -411,31 +571,107 @@ function TextChannelItem({ guildId, channelId }: { guildId: string; channelId: s
   const active = useApp((state) => state.activeChannelId === channelId);
   const unread = useApp((state) => (active ? 0 : unreadCount(state, channelId)));
   const channel = useApp((state) => channelById(state, channelId)?.channel ?? null);
+  const guild = useApp((state) => guildById(state, guildId));
+  const me = useApp((state) => state.user);
+  const menu = useContextMenu();
+  const [renaming, setRenaming] = useState(false);
 
-  if (!channel) return null;
+  if (!channel || !guild) return null;
+
+  const mine = guild.members.find((member) => member.id === me?.id);
+  const canManage =
+    guild.role === 'owner' ||
+    guild.role === 'admin' ||
+    Boolean(mine?.permissions?.includes('manageChannels'));
+
+  const entries: MenuEntry[] = [
+    {
+      kind: 'item',
+      label: 'Open channel',
+      icon: <Hash size={14} />,
+      run: () => setActiveChannel(guildId, channelId),
+    },
+    {
+      kind: 'item',
+      label: 'Mark as read',
+      icon: <CheckCheck size={14} />,
+      run: () => {
+        markRead(channelId);
+        toast('Marked as read.', 'info');
+      },
+    },
+    {
+      kind: 'item',
+      label: 'Copy link',
+      icon: <Link2 size={14} />,
+      run: () => void copyText(channelLink(guildId, channelId), 'Channel link copied.'),
+    },
+  ];
+
+  if (canManage) {
+    entries.push(
+      { kind: 'separator' },
+      { kind: 'item', label: 'Rename', icon: <Pencil size={14} />, run: () => setRenaming(true) },
+      {
+        kind: 'submenu',
+        label: 'Slow mode',
+        entries: SLOW_CHOICES.map((seconds) => ({
+          kind: 'item' as const,
+          label: seconds === 0 ? 'Off' : `One message per ${seconds} s`,
+          run: () => void setSlowMode(channelId, seconds),
+        })),
+      },
+      {
+        kind: 'item',
+        label: 'Edit channel',
+        icon: <Settings size={14} />,
+        run: () => openModal({ kind: 'channel-settings', channelId }),
+      },
+      {
+        kind: 'item',
+        label: 'Delete channel',
+        icon: <Trash2 size={14} />,
+        danger: true,
+        run: () => void deleteChannelWith(guildId, channelId, channel.name),
+      },
+    );
+  }
 
   return (
-    <button
-      type="button"
-      onClick={() => setActiveChannel(guildId, channelId)}
-      className={`group flex w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left text-sm transition ${
-        active
-          ? 'bg-ink-700 text-white'
-          : unread
-            ? 'text-slate-100 hover:bg-ink-800'
-            : 'text-slate-400 hover:bg-ink-800/70 hover:text-slate-200'
-      }`}
-    >
-      <Hash size={16} className={`shrink-0 ${active ? 'text-slate-300' : 'text-slate-500'}`} />
-      <span className={`min-w-0 flex-1 truncate ${unread ? 'font-semibold' : ''}`}>
-        {channel.name}
-      </span>
-      {unread ? (
-        <span className="rounded-full bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-ink-900">
-          {unread > 99 ? '99+' : unread}
+    <>
+      <button
+        type="button"
+        onClick={() => setActiveChannel(guildId, channelId)}
+        onContextMenu={(event) => menu.openEvent(event, entries)}
+        {...longPress((x, y) => menu.openAt(x, y, entries))}
+        className={`group flex w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left text-sm transition ${
+          active
+            ? 'bg-ink-700 text-white'
+            : unread
+              ? 'text-slate-100 hover:bg-ink-800'
+              : 'text-slate-400 hover:bg-ink-800/70 hover:text-slate-200'
+        }`}
+      >
+        <Hash size={16} className={`shrink-0 ${active ? 'text-slate-300' : 'text-slate-500'}`} />
+        <span className={`min-w-0 flex-1 truncate ${unread ? 'font-semibold' : ''}`}>
+          {channel.name}
         </span>
+        {unread ? (
+          <span className="rounded-full bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-ink-900">
+            {unread > 99 ? '99+' : unread}
+          </span>
+        ) : null}
+      </button>
+      {menu.element}
+      {renaming ? (
+        <RenameChannel
+          guildId={guildId}
+          channelId={channelId}
+          current={channel.name}
+          onClose={() => setRenaming(false)}
+        />
       ) : null}
-    </button>
+    </>
   );
 }
 
@@ -446,8 +682,10 @@ function VoiceChannelItem({ guildId, channelId }: { guildId: string; channelId: 
   const connected = useApp((state) => state.voice.channelId === channelId);
   const speaking = useApp((state) => state.voice.speaking);
   const [busy, setBusy] = useState(false);
+  const me = useApp((state) => state.user);
+  const menu = useContextMenu();
 
-  if (!channel) return null;
+  if (!channel || !guild) return null;
 
   async function handleJoin() {
     if (busy) return;
@@ -461,11 +699,53 @@ function VoiceChannelItem({ guildId, channelId }: { guildId: string; channelId: 
     setBusy(false);
   }
 
+  const mine = guild.members.find((member) => member.id === me?.id);
+  const canManage =
+    guild.role === 'owner' ||
+    guild.role === 'admin' ||
+    Boolean(mine?.permissions?.includes('manageChannels'));
+
+  const entries: MenuEntry[] = [
+    {
+      kind: 'item',
+      label: connected ? 'Open room' : 'Join room',
+      icon: <Volume2 size={14} />,
+      run: () => void handleJoin(),
+    },
+    {
+      kind: 'item',
+      label: 'Copy link',
+      icon: <Link2 size={14} />,
+      run: () => void copyText(channelLink(guildId, channelId), 'Room link copied.'),
+    },
+  ];
+
+  if (canManage) {
+    entries.push(
+      { kind: 'separator' },
+      {
+        kind: 'item',
+        label: 'Edit channel',
+        icon: <Settings size={14} />,
+        run: () => openModal({ kind: 'channel-settings', channelId }),
+      },
+      {
+        kind: 'item',
+        label: 'Delete channel',
+        icon: <Trash2 size={14} />,
+        danger: true,
+        run: () => void deleteChannelWith(guildId, channelId, channel.name),
+      },
+    );
+  }
+
   return (
     <div>
       <button
         type="button"
         onClick={handleJoin}
+        onContextMenu={(event) => menu.openEvent(event, entries)}
+        {...longPress((x, y) => menu.openAt(x, y, entries))}
         className={`group flex w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left text-sm transition ${
           connected
             ? 'bg-tide-500/10 text-tide-200'
@@ -506,6 +786,7 @@ function VoiceChannelItem({ guildId, channelId }: { guildId: string; channelId: 
           })}
         </div>
       ) : null}
+      {menu.element}
     </div>
   );
 }
@@ -784,7 +1065,58 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
   const me = useApp((state) => state.user);
   const [openFor, setOpenFor] = useState<GuildMember | null>(null);
   const [query, setQuery] = useState('');
+  const menu = useContextMenu();
   const bigServer = (guild?.members.length ?? 0) > 8;
+
+  function memberEntries(member: GuildMember): MenuEntry[] {
+    const self = member.id === me?.id;
+    const entries: MenuEntry[] = [
+      {
+        kind: 'item',
+        label: 'View profile',
+        icon: <UsersIcon />,
+        run: () => setOpenFor(member),
+      },
+    ];
+    if (!self) {
+      entries.push(
+        {
+          kind: 'item',
+          label: 'Message',
+          icon: <MessageSquare size={14} />,
+          run: () => void openDmWith(member.id),
+        },
+        {
+          kind: 'item',
+          label: 'Mention',
+          icon: <AtSign size={14} />,
+          run: () =>
+            void copyText(
+              `@${member.username}`,
+              'Mention copied. Paste it into the message box.',
+            ),
+        },
+        {
+          kind: 'item',
+          label: 'Report',
+          icon: <Flag size={14} />,
+          danger: true,
+          run: () =>
+            openModal({
+              kind: 'report',
+              target: { userId: member.id, label: `@${member.username}` },
+            }),
+        },
+      );
+    }
+    entries.push({
+      kind: 'item',
+      label: 'Copy username',
+      icon: <Copy size={14} />,
+      run: () => void copyText(member.username, 'Username copied.'),
+    });
+    return entries;
+  }
 
   async function changeRole(member: GuildMember, role: 'admin' | 'member') {
     if (!guild) return;
@@ -893,6 +1225,8 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                   key={member.id}
                   type="button"
                   onClick={() => setOpenFor(member)}
+                  onContextMenu={(event) => menu.openEvent(event, memberEntries(member))}
+                  {...longPress((x, y) => menu.openAt(x, y, memberEntries(member)))}
                   className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition hover:bg-ink-800"
                 >
                   <Avatar
@@ -1000,6 +1334,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
           </div>
         </div>
       ) : null}
+      {menu.element}
     </aside>
   );
 }

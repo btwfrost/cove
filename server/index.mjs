@@ -78,7 +78,7 @@ app.use((req, res, next) => {
 // Public pages that search engines ask for. They come before the SPA catch-all
 // so they answer with their own content, never the app shell.
 const PUBLIC_ORIGIN = SITE_ORIGIN || 'https://covevoice.com';
-const SITEMAP_PATHS = ['/', '/rules', '/terms', '/privacy', '/contact'];
+const SITEMAP_PATHS = ['/', '/rules', '/terms', '/privacy', '/contact', '/status'];
 const SITEMAP_LAST_MOD = '2026-12-11';
 
 function xmlEscape(value) {
@@ -114,8 +114,8 @@ app.get('/robots.txt', (_req, res) => {
 const RATE_WINDOW_MS = 60_000;
 // Reads and writes have separate ceilings. A page that loads many pictures and
 // one bootstrap read is cheap; a script that posts is not.
-const RATE_MAX = 300;
-const RATE_WRITE_MAX = 60;
+const RATE_MAX = 600;
+const RATE_WRITE_MAX = 120;
 // The smoke suite and local development fire hundreds of requests from one
 // address. The limiter is on in production (Fly sets NODE_ENV), and can be
 // forced anywhere with COVE_RATE_LIMIT=on.
@@ -135,7 +135,7 @@ app.use('/api', (req, res, next) => {
   // The shell read and the pictures used to skip the limiter completely, which
   // left the two heaviest reads unwatched. They get their own, larger budget.
   if (mediaRead || (req.method === 'GET' && (req.path === '/bootstrap' || req.path === '/config'))) {
-    const limit = mediaRead ? 600 : 240;
+    const limit = mediaRead ? 900 : 300;
     const now = Date.now();
     let read = heavy.get(key);
     if (!read || now - read.startedAt >= RATE_WINDOW_MS) {

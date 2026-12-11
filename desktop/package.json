@@ -13,6 +13,9 @@
     "dist": "electron-builder --win --publish never",
     "smoke": "electron . --smoke"
   },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
+  },
   "devDependencies": {
     "electron": "^33.2.1",
     "electron-builder": "^25.1.8"
@@ -25,6 +28,12 @@
       "output": "release",
       "buildResources": "build"
     },
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://github.com/btwfrost/cove/raw/main/desktop/builds/"
+      }
+    ],
     "files": [
       "main.js",
       "preload.js",
@@ -53,5 +62,8 @@
       "createStartMenuShortcut": true,
       "shortcutName": "Cove"
     }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.11"
   }
 }

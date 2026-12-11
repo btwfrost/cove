@@ -136,18 +136,20 @@ export function ChatView() {
       {channel.type === 'voice' ? (
         <VoiceStage channelId={channel.id} name={channel.name} topic={channel.topic} />
       ) : (
-        <>
-          <MessageList
-            channelId={channel.id}
-            onReply={setReplyTo}
-            onOpenThread={(message) => setThreadId(message.id)}
-          />
-          <Composer
-            channelId={channel.id}
-            channelName={channel.name}
-            replyTo={replyTo}
-            onCancelReply={() => setReplyTo(null)}
-          />
+        <div className="flex min-h-0 flex-1">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <MessageList
+              channelId={channel.id}
+              onReply={setReplyTo}
+              onOpenThread={(message) => setThreadId(message.id)}
+            />
+            <Composer
+              channelId={channel.id}
+              channelName={channel.name}
+              replyTo={replyTo}
+              onCancelReply={() => setReplyTo(null)}
+            />
+          </div>
           {threadId ? (
             <ThreadPanel
               messageId={threadId}
@@ -155,7 +157,7 @@ export function ChatView() {
               onClose={() => setThreadId(null)}
             />
           ) : null}
-        </>
+        </div>
       )}
     </div>
   );
@@ -632,11 +634,14 @@ function Composer({
     const content = value.trim();
     if (!content || sending) return;
     setSending(true);
-    setValue('');
-    if (textareaRef.current) textareaRef.current.style.height = 'auto';
-    const target = replyTo;
-    onCancelReply();
-    await sendMessage(channelId, content, target ?? undefined);
+    // The draft goes only when the server took it. A refused send keeps the
+    // words and the reply target, so nothing is retyped.
+    const sent = await sendMessage(channelId, content, replyTo ?? undefined);
+    if (sent) {
+      setValue('');
+      if (textareaRef.current) textareaRef.current.style.height = 'auto';
+      onCancelReply();
+    }
     setSending(false);
     textareaRef.current?.focus();
   }
@@ -705,6 +710,14 @@ function Composer({
 
 /* ---------------------------------------------------------------- thread */
 
+/** Loaded replies plus any that arrived in this channel while the panel was open. */
+function mergeReplies(loaded: Message[], live: Message[]): Message[] {
+  const seen = new Set(loaded.map((one) => one.id));
+  const extra = live.filter((one) => !seen.has(one.id));
+  if (!extra.length) return loaded;
+  return [...loaded, ...extra].sort((a, b) => a.createdAt - b.createdAt);
+}
+
 function ThreadPanel({
   messageId,
   channelId,
@@ -716,6 +729,10 @@ function ThreadPanel({
 }) {
   const members = useApp((state) => guildById(state, state.activeGuildId)?.members ?? NO_MEMBERS);
   const currentUserId = useApp((state) => state.user?.id ?? null);
+  // The channel list already holds every reply that arrives live, so the panel
+  // reads it instead of loading once and going quiet.
+  const channelMessages = useApp((state) => state.messages[channelId] ?? NO_MESSAGES);
+  const liveReplies = channelMessages.filter((one) => one.replyTo?.id === messageId);
   const [thread, setThread] = useState<{ parent: Message; replies: Message[] } | null>(null);
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -756,14 +773,16 @@ function ThreadPanel({
     const content = draft.trim();
     if (!content || sending || !thread) return;
     setSending(true);
-    setDraft('');
     const parent = thread.parent;
-    await sendMessage(channelId, content, {
+    const sent = await sendMessage(channelId, content, {
       id: parent.id,
       authorName: members.find((one) => one.id === parent.authorId)?.displayName ?? 'Someone',
       content: parent.content.slice(0, 80),
     });
-    await load();
+    if (sent) {
+      setDraft('');
+      await load();
+    }
     setSending(false);
   }
 
@@ -772,10 +791,16 @@ function ThreadPanel({
     return members.find((one) => one.id === message.authorId)?.displayName ?? 'Former member';
   }
 
+  const replies = thread ? mergeReplies(thread.replies, liveReplies) : liveReplies;
+
   return (
     <>
       <div className="fixed inset-0 z-30 bg-ink-950/60 lg:hidden" onClick={onClose} />
-      <aside className="fixed inset-y-0 right-0 z-40 flex w-full max-w-[360px] flex-col border-l border-ink-700 bg-ink-800 lg:relative lg:z-0 lg:w-[340px] lg:shrink-0">
+      <aside
+        data-thread-panel
+        aria-label="Thread"
+        className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-ink-700 bg-ink-800 lg:relative lg:z-0 lg:w-[340px] lg:shrink-0"
+      >
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-ink-700/80 px-3">
           <Reply size={15} className="text-slate-400" />
           <h2 className="text-sm font-semibold text-white">Thread</h2>
@@ -808,11 +833,11 @@ function ThreadPanel({
               </div>
 
               <p className="mt-3 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                {thread.replies.length} {thread.replies.length === 1 ? 'reply' : 'replies'}
+                {replies.length} {replies.length === 1 ? 'reply' : 'replies'}
               </p>
 
               <ul className="mt-1.5 space-y-2.5">
-                {thread.replies.map((reply) => (
+                {replies.map((reply) => (
                   <li key={reply.id} className="flex gap-2">
                     <Avatar
                       name={nameFor(reply)}

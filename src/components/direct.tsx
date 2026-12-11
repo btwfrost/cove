@@ -500,9 +500,12 @@ function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
     const content = value.trim();
     if (!content || sending) return;
     setSending(true);
-    setValue('');
-    if (textareaRef.current) textareaRef.current.style.height = 'auto';
-    await sendDmMessage(dmId, content);
+    // Keep the words when the send is refused.
+    const sent = await sendDmMessage(dmId, content);
+    if (sent) {
+      setValue('');
+      if (textareaRef.current) textareaRef.current.style.height = 'auto';
+    }
     setSending(false);
     textareaRef.current?.focus();
   }
