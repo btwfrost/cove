@@ -1,0 +1,415 @@
+import crypto from 'node:crypto';
+import { AVATAR_COLORS, all, one, pickColor, run, tx } from '../db.mjs';
+import {
+  DUMMY_HASH,
+  createSession,
+  createUser,
+  destroySession,
+  readToken,
+  requireAuth,
+  setSessionCookie,
+  clearSessionCookie,
+  userByToken,
+  verifyPassword,
+} from '../auth.mjs';
+import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
+import { notifyUser } from '../push.mjs';
+import { invalidateGuildCache } from '../rooms.mjs';
+import { cachedIceServers } from '../rtc.mjs';
+import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
+import {
+  areFriends,
+  friendList,
+  friendshipBetween,
+  relationFor,
+  requestsFor,
+} from '../friends.mjs';
+import {
+  dmForUser,
+  dmList,
+  dmPayload,
+  openDm,
+  otherMember,
+  recentDmMessages,
+  shapeDmMessage,
+} from '../dm.mjs';
+import { mediaUrl, publicUser } from '../public.mjs';
+import {
+  NAME_POLICY,
+  cleanChannelName,
+  cleanDisplayName,
+  cleanGuildName,
+  cleanRoleName,
+  cleanUsername,
+  cleanVoiceName,
+} from '../names.mjs';
+import {
+  BITS,
+  CUSTOM_PERMISSIONS,
+  ROLE_ADMIN,
+  ROLE_MEMBER,
+  ROLE_OWNER,
+  assignableRole,
+  baseBits,
+  bitsFromNames,
+  guildAccess,
+  namesFromBits,
+  permissionsFor,
+} from '../perms.mjs';
+import {
+  generateSecret,
+  hashRecovery,
+  otpauthUrl,
+  recoveryCodes,
+  takeRecovery,
+  verifyTotp,
+} from '../totp.mjs';
+
+
+/** Routes in this file receive the shared helpers from `api.mjs`. */
+export function addMessageRoutes(router, deps) {
+  const {
+    requireAuth,
+    fail,
+    rateLimit,
+    now,
+    imageMime,
+    contactText,
+    ownsMedia,
+    roleColor,
+    parsePermissions,
+    shapeRole,
+    clean,
+    membership,
+    afterMembershipChange,
+    memberPayload,
+    channelFor,
+    acceptSecondFactor,
+    reactionsFor,
+    shapeMessage,
+    replyInfoFor,
+    guildPayload,
+    newInvite,
+    createGuildFor,
+    MAX_MESSAGE,
+    MAX_IMAGE,
+    UUID,
+    IMAGE_KINDS,
+    CONTACT_TOPICS,
+    MAX_NOTE,
+    REPORT_REASONS,
+  } = deps;
+
+  /* --------------------------------------------------------------- messages */
+
+  router.get('/channels/:channelId/messages', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const before = Number(req.query.before);
+    const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
+
+    const rows =
+      Number.isFinite(before) && before > 0
+        ? await all(
+            'SELECT * FROM messages WHERE channel_id = $1 AND created_at < $2 ORDER BY created_at DESC LIMIT $3',
+            [channel.id, before, limit],
+          )
+        : await all(
+            'SELECT * FROM messages WHERE channel_id = $1 ORDER BY created_at DESC LIMIT $2',
+            [channel.id, limit],
+          );
+
+    rows.reverse();
+    const reactions = await reactionsFor(rows.map((r) => r.id));
+    const info = await replyInfoFor(rows);
+    res.json({
+      messages: rows.map((row) => shapeMessage(row, reactions.get(row.id), info(row))),
+      hasMore: rows.length === limit,
+    });
+  });
+
+  // One thread: the parent and its replies, oldest first.
+  router.get('/messages/:messageId/replies', requireAuth, async (req, res) => {
+    const row = await one('SELECT * FROM messages WHERE id = $1', [req.params.messageId]);
+    if (!row) return fail(res, 404, 'Message not found.');
+    const channel = await channelFor(row.channel_id, req.user.id);
+    if (!channel) return fail(res, 404, 'Message not found.');
+
+    const replies = await all(
+      'SELECT * FROM messages WHERE parent_id = $1 ORDER BY created_at ASC LIMIT 100',
+      [row.id],
+    );
+    const allRows = [row, ...replies];
+    const reactions = await reactionsFor(allRows.map((entry) => entry.id));
+    const info = await replyInfoFor(allRows);
+    res.json({
+      parent: shapeMessage(row, reactions.get(row.id), info(row)),
+      replies: replies.map((entry) => shapeMessage(entry, reactions.get(entry.id), info(entry))),
+    });
+  });
+
+  router.post('/channels/:channelId/messages', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    if (channel.type !== 'text') return fail(res, 400, 'You can only write in text channels.');
+
+    const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
+    if (!content) return fail(res, 400, 'Message is empty.');
+    if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
+
+    const access = await guildAccess(channel.guild_id, req.user.id, 'sendMessages');
+    if (!access.ok) return fail(res, access.status, access.error);
+    // A made role without the ping bit may not call the whole room.
+    if (/@(everyone|here)\b/i.test(content) && (access.bits & BITS.mentionEveryone) === 0) {
+      return fail(res, 403, 'You cannot ping everyone in this server.');
+    }
+
+    if (!rateLimit(`msg:${req.user.id}`, 12, 10_000)) {
+      return fail(res, 429, 'Slow down a moment.');
+    }
+
+    const requested = String(req.body?.id ?? '');
+    const id = /^[a-zA-Z0-9-]{8,64}$/.test(requested) ? requested : crypto.randomUUID();
+    if (await one('SELECT 1 AS sent FROM messages WHERE id = $1', [id])) {
+      return fail(res, 409, 'Message already sent.');
+    }
+
+    // A reply sticks to a message in the same channel, and only to that.
+    let parentId = null;
+    let replyTo = null;
+    const replyToRequested = String(req.body?.replyTo ?? '').trim();
+    if (replyToRequested) {
+      const parent = await one('SELECT id, channel_id, content, author_id FROM messages WHERE id = $1', [
+        replyToRequested,
+      ]);
+      if (!parent || parent.channel_id !== channel.id) {
+        return fail(res, 400, 'You can only reply to a message in this channel.');
+      }
+      const parentAuthor = await one('SELECT display_name FROM users WHERE id = $1', [parent.author_id]);
+      parentId = parent.id;
+      replyTo = {
+        id: parent.id,
+        authorName: parentAuthor?.display_name ?? 'Someone',
+        content: String(parent.content).slice(0, 80),
+      };
+    }
+
+    const time = now();
+    await run(
+      'INSERT INTO messages (id, channel_id, author_id, content, parent_id, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+      [id, channel.id, req.user.id, content, parentId, time],
+    );
+    const message = shapeMessage(
+      {
+        id,
+        channel_id: channel.id,
+        author_id: req.user.id,
+        content,
+        parent_id: parentId,
+        created_at: time,
+        edited_at: null,
+      },
+      [],
+      { replyTo, replyCount: 0 },
+    );
+    await broadcastGuild(channel.guild_id, {
+      type: 'message:create',
+      message,
+      author: req.user,
+    });
+    res.status(201).json({ message });
+  });
+
+  router.patch('/messages/:messageId', requireAuth, async (req, res) => {
+    const row = await one('SELECT * FROM messages WHERE id = $1', [req.params.messageId]);
+    if (!row) return fail(res, 404, 'Message not found.');
+    if (row.author_id !== req.user.id)
+      return fail(res, 403, 'You can only edit your own messages.');
+
+    const channel = await channelFor(row.channel_id, req.user.id);
+    if (!channel) return fail(res, 404, 'Message not found.');
+
+    const content = String(req.body?.content ?? '').replace(/\r\n/g, '\n').trim();
+    if (!content) return fail(res, 400, 'Message is empty.');
+    if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
+
+    const edited = now();
+    await run('UPDATE messages SET content = $1, edited_at = $2 WHERE id = $3', [
+      content,
+      edited,
+      row.id,
+    ]);
+    const reactions = await reactionsFor([row.id]);
+    const message = shapeMessage({ ...row, content, edited_at: edited }, reactions.get(row.id));
+    await broadcastGuild(channel.guild_id, { type: 'message:update', message });
+    res.json({ message });
+  });
+
+  router.delete('/messages/:messageId', requireAuth, async (req, res) => {
+    const row = await one('SELECT * FROM messages WHERE id = $1', [req.params.messageId]);
+    if (!row) return fail(res, 404, 'Message not found.');
+    const channel = await channelFor(row.channel_id, req.user.id);
+    if (!channel) return fail(res, 404, 'Message not found.');
+    const mine = await membership(channel.guild_id, req.user.id);
+    const canDelete =
+      row.author_id === req.user.id || (mine && (mine.role === 'owner' || mine.role === 'admin'));
+    if (!canDelete) return fail(res, 403, 'You cannot delete this message.');
+
+    await run('DELETE FROM messages WHERE id = $1', [row.id]);
+    await broadcastGuild(channel.guild_id, {
+      type: 'message:delete',
+      messageId: row.id,
+      channelId: row.channel_id,
+    });
+    res.json({ ok: true });
+  });
+
+  router.post('/messages/:messageId/reactions', requireAuth, async (req, res) => {
+    if (!rateLimit(`react:${req.user.id}`, 60, 60_000)) return fail(res, 429, 'Slow down a moment.');
+    const row = await one('SELECT * FROM messages WHERE id = $1', [req.params.messageId]);
+    if (!row) return fail(res, 404, 'Message not found.');
+    const channel = await channelFor(row.channel_id, req.user.id);
+    if (!channel) return fail(res, 404, 'Message not found.');
+
+    const access = await guildAccess(channel.guild_id, req.user.id, 'addReactions');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const emoji = String(req.body?.emoji ?? '').slice(0, 8);
+    if (!emoji) return fail(res, 400, 'Pick an emoji.');
+
+    const existing = await one(
+      'SELECT 1 AS mine FROM reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3',
+      [row.id, req.user.id, emoji],
+    );
+    if (existing) {
+      await run('DELETE FROM reactions WHERE message_id = $1 AND user_id = $2 AND emoji = $3', [
+        row.id,
+        req.user.id,
+        emoji,
+      ]);
+    } else {
+      await run(
+        'INSERT INTO reactions (message_id, user_id, emoji, created_at) VALUES ($1, $2, $3, $4)',
+        [row.id, req.user.id, emoji, now()],
+      );
+    }
+
+    const reactions = await reactionsFor([row.id]);
+    const message = shapeMessage(row, reactions.get(row.id));
+    await broadcastGuild(channel.guild_id, { type: 'message:update', message });
+    res.json({ message });
+  });
+
+  router.post('/channels/:channelId/read', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const at = Number(req.body?.at) || now();
+    await run(
+      `INSERT INTO reads (user_id, channel_id, last_read_at) VALUES ($1, $2, $3)
+       ON CONFLICT (user_id, channel_id) DO UPDATE SET last_read_at = excluded.last_read_at`,
+      [req.user.id, channel.id, at],
+    );
+    res.json({ ok: true });
+  });
+
+  router.post('/channels/:channelId/typing', requireAuth, async (req, res) => {
+    if (!rateLimit(`typing:${req.user.id}`, 90, 60_000))
+      return fail(res, 429, 'Slow down a moment.');
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    await broadcastGuild(
+      channel.guild_id,
+      {
+        type: 'typing',
+        channelId: channel.id,
+        userId: req.user.id,
+        displayName: req.user.displayName,
+      },
+      req.user.id,
+    );
+    res.json({ ok: true });
+  });
+
+  router.get('/search/messages', requireAuth, async (req, res) => {
+    if (!rateLimit(`messagesearch:${req.user.id}`, 30, 60_000))
+      return fail(res, 429, 'Slow down a moment.');
+    const q = String(req.query.q ?? '').trim().slice(0, 80);
+    if (q.length < 2) return fail(res, 400, 'Type at least two letters.');
+
+    const pattern = `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+    const since = Date.now() - 365 * 24 * 60 * 60 * 1000;
+
+    const guildRows = await all(
+      `SELECT m.id, m.content, m.created_at, m.channel_id,
+              c.name AS channel_name, g.id AS guild_id, g.name AS guild_name,
+              u.id AS author_id, u.username, u.display_name, u.avatar_color, u.avatar_media_id
+         FROM messages m
+         JOIN channels c ON c.id = m.channel_id
+         JOIN guilds g ON g.id = c.guild_id
+         JOIN guild_members gm ON gm.guild_id = g.id AND gm.user_id = $1
+         JOIN users u ON u.id = m.author_id
+        WHERE m.content ILIKE $2 ESCAPE '\\'
+          AND m.created_at > $3
+        ORDER BY m.created_at DESC
+        LIMIT 30`,
+      [req.user.id, pattern, since],
+    );
+
+    const dmRows = await all(
+      `SELECT m.id, m.content, m.created_at, m.dm_id,
+              p.username AS peer_username, p.display_name AS peer_name,
+              u.id AS author_id, u.username, u.display_name, u.avatar_color, u.avatar_media_id
+         FROM dm_messages m
+         JOIN dms d ON d.id = m.dm_id
+         JOIN users p ON p.id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END
+         JOIN users u ON u.id = m.author_id
+        WHERE (d.user_a = $1 OR d.user_b = $1)
+          AND m.content ILIKE $2 ESCAPE '\\'
+          AND m.created_at > $3
+        ORDER BY m.created_at DESC
+        LIMIT 30`,
+      [req.user.id, pattern, since],
+    );
+
+    const results = [
+      ...guildRows.map((row) => ({
+        id: row.id,
+        channelId: row.channel_id,
+        channelName: row.channel_name,
+        guildId: row.guild_id,
+        guildName: row.guild_name,
+        dmId: null,
+        content: row.content,
+        createdAt: row.created_at,
+        author: {
+          id: row.author_id,
+          username: row.username,
+          displayName: row.display_name,
+          avatarColor: row.avatar_color,
+          avatarUrl: mediaUrl(row.avatar_media_id),
+        },
+      })),
+      ...dmRows.map((row) => ({
+        id: row.id,
+        channelId: null,
+        channelName: row.peer_name,
+        guildId: null,
+        guildName: null,
+        dmId: row.dm_id,
+        content: row.content,
+        createdAt: row.created_at,
+        author: {
+          id: row.author_id,
+          username: row.username,
+          displayName: row.display_name,
+          avatarColor: row.avatar_color,
+          avatarUrl: mediaUrl(row.avatar_media_id),
+        },
+      })),
+    ]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .slice(0, 30);
+
+    res.json({ results });
+  });
+}

@@ -1,0 +1,606 @@
+import crypto from 'node:crypto';
+import { AVATAR_COLORS, all, one, pickColor, run, tx } from '../db.mjs';
+import {
+  DUMMY_HASH,
+  createSession,
+  createUser,
+  destroySession,
+  readToken,
+  requireAuth,
+  setSessionCookie,
+  clearSessionCookie,
+  userByToken,
+  verifyPassword,
+} from '../auth.mjs';
+import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
+import { notifyUser } from '../push.mjs';
+import { invalidateGuildCache } from '../rooms.mjs';
+import { cachedIceServers } from '../rtc.mjs';
+import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
+import {
+  areFriends,
+  friendList,
+  friendshipBetween,
+  relationFor,
+  requestsFor,
+} from '../friends.mjs';
+import {
+  dmForUser,
+  dmList,
+  dmPayload,
+  openDm,
+  otherMember,
+  recentDmMessages,
+  shapeDmMessage,
+} from '../dm.mjs';
+import { mediaUrl, publicUser } from '../public.mjs';
+import {
+  NAME_POLICY,
+  cleanChannelName,
+  cleanDisplayName,
+  cleanGuildName,
+  cleanRoleName,
+  cleanUsername,
+  cleanVoiceName,
+} from '../names.mjs';
+import {
+  BITS,
+  CUSTOM_PERMISSIONS,
+  ROLE_ADMIN,
+  ROLE_MEMBER,
+  ROLE_OWNER,
+  assignableRole,
+  baseBits,
+  bitsFromNames,
+  guildAccess,
+  namesFromBits,
+  permissionsFor,
+} from '../perms.mjs';
+import {
+  generateSecret,
+  hashRecovery,
+  otpauthUrl,
+  recoveryCodes,
+  takeRecovery,
+  verifyTotp,
+} from '../totp.mjs';
+
+
+/** Routes in this file receive the shared helpers from `api.mjs`. */
+export function addGuildRoutes(router, deps) {
+  const {
+    requireAuth,
+    fail,
+    rateLimit,
+    now,
+    imageMime,
+    contactText,
+    ownsMedia,
+    roleColor,
+    parsePermissions,
+    shapeRole,
+    clean,
+    membership,
+    afterMembershipChange,
+    memberPayload,
+    channelFor,
+    acceptSecondFactor,
+    reactionsFor,
+    shapeMessage,
+    replyInfoFor,
+    guildPayload,
+    newInvite,
+    createGuildFor,
+    MAX_MESSAGE,
+    MAX_IMAGE,
+    UUID,
+    IMAGE_KINDS,
+    CONTACT_TOPICS,
+    MAX_NOTE,
+    REPORT_REASONS,
+  } = deps;
+
+  /* ----------------------------------------------------------------- guilds */
+
+  router.post('/guilds', requireAuth, async (req, res) => {
+    const checked = cleanGuildName(req.body?.name);
+    if (!checked.ok) return fail(res, 400, checked.error);
+    const name = checked.value;
+    const iconColor = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.iconColor))
+      ? String(req.body.iconColor)
+      : pickColor(name);
+    // Five servers per person is plenty for a small host and keeps one account
+    // from filling the database.
+    const owned = await one('SELECT count(*)::int AS n FROM guilds WHERE owner_id = $1', [
+      req.user.id,
+    ]);
+    if ((owned?.n ?? 0) >= 5) {
+      return fail(res, 400, 'You run five servers already. Delete one to make another.');
+    }
+    const id = await createGuildFor(req.user.id, name, iconColor);
+    const guild = await guildPayload(id, req.user.id);
+    res.status(201).json({ guild });
+  });
+
+  router.patch('/guilds/:guildId', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    let name = null;
+    if (String(req.body?.name ?? '').trim() !== '') {
+      const checked = cleanGuildName(req.body.name);
+      if (!checked.ok) return fail(res, 400, checked.error);
+      name = checked.value;
+    }
+    const iconColor = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.iconColor))
+      ? String(req.body.iconColor)
+      : null;
+    if (name) await run('UPDATE guilds SET name = $1 WHERE id = $2', [name, guildId]);
+    if (iconColor)
+      await run('UPDATE guilds SET icon_color = $1 WHERE id = $2', [iconColor, guildId]);
+    if (req.body && 'iconMediaId' in req.body) {
+      const value = req.body.iconMediaId;
+      if (value === null || value === '') {
+        await run('UPDATE guilds SET icon_media_id = NULL WHERE id = $1', [guildId]);
+      } else if (typeof value === 'string' && UUID.test(value)) {
+        if (!(await ownsMedia(value, req.user.id))) return fail(res, 400, 'That image is not yours.');
+        await run('UPDATE guilds SET icon_media_id = $1 WHERE id = $2', [value, guildId]);
+      } else {
+        return fail(res, 400, 'That image is not valid.');
+      }
+    }
+
+    const guild = await guildPayload(guildId, req.user.id);
+    await broadcastGuild(guildId, { type: 'guild:update', guild });
+    res.json({ guild });
+  });
+
+  router.delete('/guilds/:guildId', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const guild = await one('SELECT * FROM guilds WHERE id = $1', [guildId]);
+    if (!guild) return fail(res, 404, 'Server not found.');
+    if (guild.owner_id !== req.user.id)
+      return fail(res, 403, 'Only the owner can delete this server.');
+
+    await broadcastGuild(guildId, { type: 'guild:delete', guildId });
+    await run('DELETE FROM guilds WHERE id = $1', [guildId]);
+    invalidateGuildCache();
+    res.json({ ok: true });
+  });
+
+  router.post('/guilds/:guildId/leave', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const mine = await membership(guildId, req.user.id);
+    if (!mine) return fail(res, 404, 'Server not found.');
+
+    const members = await all(
+      'SELECT user_id FROM guild_members WHERE guild_id = $1 ORDER BY joined_at',
+      [guildId],
+    );
+
+    if (members.length <= 1) {
+      await broadcastGuild(guildId, { type: 'guild:delete', guildId });
+      await run('DELETE FROM guilds WHERE id = $1', [guildId]);
+    } else {
+      await run('DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
+        guildId,
+        req.user.id,
+      ]);
+      if (mine.role === 'owner') {
+        const next = members.find((m) => m.user_id !== req.user.id);
+        await run(
+          "UPDATE guild_members SET role = 'owner' WHERE guild_id = $1 AND user_id = $2",
+          [guildId, next.user_id],
+        );
+        await run('UPDATE guilds SET owner_id = $1 WHERE id = $2', [next.user_id, guildId]);
+      }
+      await broadcastGuild(guildId, { type: 'guild:members', guildId });
+      sendToUser(req.user.id, { type: 'guild:removed', guildId });
+    }
+    invalidateGuildCache();
+    res.json({ ok: true });
+  });
+
+  router.post('/guilds/:guildId/invite', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'createInvite');
+    if (!access.ok) return fail(res, access.status, access.error);
+    if (req.body?.rotate) {
+      await run('DELETE FROM invites WHERE guild_id = $1', [guildId]);
+      const rotated = await newInvite(guildId, req.user.id);
+      await broadcastGuild(guildId, { type: 'guild:members', guildId });
+      return res.json({ code: rotated });
+    }
+    const existing = await one(
+      'SELECT code FROM invites WHERE guild_id = $1 ORDER BY created_at LIMIT 1',
+      [guildId],
+    );
+    const code = existing ? existing.code : await newInvite(guildId, req.user.id);
+    res.json({ code });
+  });
+
+  // Preview for the join dialog: the name and size, never the member list.
+  router.get('/invites/:code', requireAuth, async (req, res) => {
+    const invite = await one('SELECT * FROM invites WHERE code = $1', [
+      req.params.code.toLowerCase(),
+    ]);
+    if (!invite) return fail(res, 404, 'That invite is not valid.');
+
+    const guild = await one('SELECT * FROM guilds WHERE id = $1', [invite.guild_id]);
+    if (!guild) return fail(res, 404, 'That invite is not valid.');
+
+    const count = await one('SELECT COUNT(*)::int AS n FROM guild_members WHERE guild_id = $1', [
+      guild.id,
+    ]);
+    res.json({
+      guild: {
+        id: guild.id,
+        name: guild.name,
+        iconColor: guild.icon_color,
+        iconUrl: guild.icon_media_id ? `/api/media/${guild.icon_media_id}` : null,
+        memberCount: count?.n ?? 0,
+      },
+      alreadyMember: Boolean(await membership(guild.id, req.user.id)),
+    });
+  });
+
+  router.post('/invites/:code', requireAuth, async (req, res) => {
+    const invite = await one('SELECT * FROM invites WHERE code = $1', [
+      req.params.code.toLowerCase(),
+    ]);
+    if (!invite) return fail(res, 404, 'That invite is not valid.');
+
+    if (!(await membership(invite.guild_id, req.user.id))) {
+      await run(
+        "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3)",
+        [invite.guild_id, req.user.id, now()],
+      );
+      await run(
+        'INSERT INTO invite_uses (code, guild_id, user_id, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
+        [invite.code, invite.guild_id, req.user.id, now()],
+      );
+      invalidateGuildCache(req.user.id);
+      const joined = await guildPayload(invite.guild_id, req.user.id);
+      await broadcastGuild(invite.guild_id, { type: 'guild:members', guildId: invite.guild_id });
+      sendToUser(req.user.id, { type: 'guild:join', guild: joined });
+      await sendToPeers(req.user.id, {
+        type: 'presence',
+        userId: req.user.id,
+        status: req.user.status,
+      });
+    }
+
+    const guild = await guildPayload(invite.guild_id, req.user.id);
+    res.json({ guild });
+  });
+
+  /* -------------------------------------------------------- members and roles */
+
+  router.patch('/guilds/:guildId/members/:userId', requireAuth, async (req, res) => {
+    const { guildId, userId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageRoles');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const role = assignableRole(String(req.body?.role ?? ''));
+    if (!role) return fail(res, 400, 'Pick admin or member.');
+    if (userId === req.user.id) return fail(res, 400, 'You cannot change your own role.');
+
+    const target = await membership(guildId, userId);
+    if (!target) return fail(res, 404, 'That person is not in this server.');
+    if (target.role === ROLE_OWNER) {
+      return fail(res, 400, 'The owner keeps that role. Transfer ownership instead.');
+    }
+
+    await run('UPDATE guild_members SET role = $1 WHERE guild_id = $2 AND user_id = $3', [
+      role,
+      guildId,
+      userId,
+    ]);
+    await afterMembershipChange(guildId);
+
+    const row = await one(
+      `SELECT u.*, m.role FROM guild_members m JOIN users u ON u.id = m.user_id
+        WHERE m.guild_id = $1 AND m.user_id = $2`,
+      [guildId, userId],
+    );
+    const mine = await permissionsFor(guildId, userId);
+    const roleIds = (
+      await all('SELECT role_id FROM guild_member_roles WHERE guild_id = $1 AND user_id = $2', [
+        guildId,
+        userId,
+      ])
+    ).map((entry) => entry.role_id);
+    res.json({ ok: true, member: memberPayload(row, roleIds, mine?.bits) });
+  });
+
+  router.delete('/guilds/:guildId/members/:userId', requireAuth, async (req, res) => {
+    const { guildId, userId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'kickMembers');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const target = await membership(guildId, userId);
+    if (!target) return fail(res, 404, 'That person is not in this server.');
+    if (target.role === ROLE_OWNER) {
+      return fail(res, 400, 'The owner cannot be removed. Transfer ownership first.');
+    }
+    if (userId === req.user.id) return fail(res, 400, 'Use Leave to exit a server yourself.');
+    // An admin may only remove plain members; admin-vs-admin is the owner's call.
+    if (access.role === ROLE_ADMIN && target.role !== ROLE_MEMBER) {
+      return fail(res, 403, 'Only the owner can remove another admin.');
+    }
+
+    await run('DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2', [guildId, userId]);
+    await afterMembershipChange(guildId, userId);
+    res.json({ ok: true });
+  });
+
+  router.post('/guilds/:guildId/transfer', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const guild = await one('SELECT * FROM guilds WHERE id = $1', [guildId]);
+    if (!guild) return fail(res, 404, 'Server not found.');
+    if (guild.owner_id !== req.user.id) {
+      return fail(res, 403, 'Only the owner can hand over this server.');
+    }
+
+    const userId = String(req.body?.userId ?? '');
+    if (userId === req.user.id) return fail(res, 400, 'You already own this server.');
+    const target = await membership(guildId, userId);
+    if (!target) return fail(res, 400, 'Pick someone who is in this server.');
+
+    await tx(async (client) => {
+      await client.query(
+        'UPDATE guild_members SET role = $1 WHERE guild_id = $2 AND user_id = $3',
+        [ROLE_ADMIN, guildId, req.user.id],
+      );
+      await client.query(
+        'UPDATE guild_members SET role = $1 WHERE guild_id = $2 AND user_id = $3',
+        [ROLE_OWNER, guildId, userId],
+      );
+      await client.query('UPDATE guilds SET owner_id = $1 WHERE id = $2', [userId, guildId]);
+    });
+    await afterMembershipChange(guildId);
+
+    const mine = await guildPayload(guildId, req.user.id);
+    res.json({ ok: true, guild: mine });
+  });
+
+  /* ----------------------------------------------------------- made roles */
+
+  router.get('/guilds/:guildId/roles', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const mine = await permissionsFor(guildId, req.user.id);
+    if (!mine) return fail(res, 404, 'Server not found.');
+    const guild = await guildPayload(guildId, req.user.id);
+    res.json({ roles: guild.roles });
+  });
+
+  router.post('/guilds/:guildId/roles', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageRoles');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const checkedRole = cleanRoleName(req.body?.name);
+    if (!checkedRole.ok) return fail(res, 400, checkedRole.error);
+    const name = checkedRole.value;
+    const parsed = parsePermissions(req.body?.permissions);
+    if (!parsed.ok) return fail(res, 400, `A made role cannot have ${parsed.bad}.`);
+
+    const count = await one('SELECT COUNT(*)::int AS n FROM guild_roles WHERE guild_id = $1', [guildId]);
+    if ((count?.n ?? 0) >= 20) return fail(res, 400, 'A server can have 20 made roles.');
+
+    const top = await one(
+      'SELECT COALESCE(MAX(position), 100) AS top FROM guild_roles WHERE guild_id = $1',
+      [guildId],
+    );
+    const id = crypto.randomUUID();
+    await run(
+      'INSERT INTO guild_roles (id, guild_id, name, color, permissions, position, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [id, guildId, name, roleColor(req.body?.color), bitsFromNames(parsed.names), (top?.top ?? 100) + 10, now()],
+    );
+    await afterMembershipChange(guildId);
+
+    const row = await one('SELECT * FROM guild_roles WHERE id = $1', [id]);
+    res.status(201).json({ role: shapeRole(row, 0) });
+  });
+
+  router.patch('/guilds/:guildId/roles/:roleId', requireAuth, async (req, res) => {
+    const { guildId, roleId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageRoles');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const row = await one('SELECT * FROM guild_roles WHERE id = $1 AND guild_id = $2', [roleId, guildId]);
+    if (!row) return fail(res, 404, 'That role is not in this server.');
+
+    let name = row.name;
+    if (req.body?.name !== undefined) {
+      const checkedRole = cleanRoleName(req.body.name);
+      if (!checkedRole.ok) return fail(res, 400, checkedRole.error);
+      name = checkedRole.value;
+    }
+    const parsed =
+      req.body?.permissions === undefined
+        ? { ok: true, names: namesFromBits(row.permissions) }
+        : parsePermissions(req.body.permissions);
+    if (!parsed.ok) return fail(res, 400, `A made role cannot have ${parsed.bad}.`);
+
+    await run('UPDATE guild_roles SET name = $1, color = $2, permissions = $3 WHERE id = $4', [
+      name,
+      req.body?.color === undefined ? row.color : roleColor(req.body.color),
+      bitsFromNames(parsed.names),
+      roleId,
+    ]);
+    await afterMembershipChange(guildId);
+
+    const used = await one(
+      'SELECT COUNT(*)::int AS n FROM guild_member_roles WHERE guild_id = $1 AND role_id = $2',
+      [guildId, roleId],
+    );
+    const updated = await one('SELECT * FROM guild_roles WHERE id = $1', [roleId]);
+    res.json({ role: shapeRole(updated, used?.n ?? 0) });
+  });
+
+  router.delete('/guilds/:guildId/roles/:roleId', requireAuth, async (req, res) => {
+    const { guildId, roleId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageRoles');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const removed = await run('DELETE FROM guild_roles WHERE id = $1 AND guild_id = $2', [roleId, guildId]);
+    if (!removed) return fail(res, 404, 'That role is not in this server.');
+    await afterMembershipChange(guildId);
+    res.json({ ok: true });
+  });
+
+  router.put('/guilds/:guildId/members/:userId/roles', requireAuth, async (req, res) => {
+    const { guildId, userId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageRoles');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const target = await permissionsFor(guildId, userId);
+    if (!target) return fail(res, 404, 'That person is not in this server.');
+    if (!Array.isArray(req.body?.roleIds)) return fail(res, 400, 'Send a list of role ids.');
+
+    const wanted = [...new Set(req.body.roleIds.map((value) => String(value)))];
+    if (wanted.length > 20) return fail(res, 400, 'Too many roles for one person.');
+    if (wanted.length > 0) {
+      const known = await all(
+        'SELECT id FROM guild_roles WHERE guild_id = $1 AND id = ANY($2::text[])',
+        [guildId, wanted],
+      );
+      if (known.length !== wanted.length) return fail(res, 400, 'That role is not in this server.');
+    }
+
+    await tx(async (client) => {
+      await client.query('DELETE FROM guild_member_roles WHERE guild_id = $1 AND user_id = $2', [
+        guildId,
+        userId,
+      ]);
+      for (const roleId of wanted) {
+        await client.query(
+          'INSERT INTO guild_member_roles (guild_id, user_id, role_id) VALUES ($1, $2, $3)',
+          [guildId, userId, roleId],
+        );
+      }
+    });
+    await afterMembershipChange(guildId);
+    res.json({ ok: true, roleIds: wanted });
+  });
+
+  /* ------------------------------------------------------- server settings */
+
+  // Everything the settings screen needs in one answer: the guild and its codes.
+  router.get('/guilds/:guildId/settings', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const guild = await guildPayload(guildId, req.user.id);
+    if (!guild) return fail(res, 404, 'Server not found.');
+
+    const rows = await all(
+      'SELECT code, created_at FROM invites WHERE guild_id = $1 ORDER BY created_at',
+      [guildId],
+    );
+    const invites = [];
+    for (const row of rows) {
+      const used = await one('SELECT COUNT(*)::int AS n FROM invite_uses WHERE code = $1', [row.code]);
+      invites.push({ code: row.code, uses: used?.n ?? 0, createdAt: row.created_at });
+    }
+    res.json({ guild, invites });
+  });
+
+  router.delete('/guilds/:guildId/invites/:code', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const removed = await run('DELETE FROM invites WHERE guild_id = $1 AND code = $2', [
+      guildId,
+      String(req.params.code ?? '').toLowerCase(),
+    ]);
+    if (!removed) return fail(res, 404, 'That invite is not valid.');
+    res.json({ ok: true });
+  });
+
+  /* --------------------------------------------------------------- channels */
+
+  router.post('/guilds/:guildId/channels', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const type = req.body?.type === 'voice' ? 'voice' : 'text';
+    const checkedName = type === 'voice' ? cleanVoiceName(req.body?.name) : cleanChannelName(req.body?.name);
+    if (!checkedName.ok) return fail(res, 400, checkedName.error);
+    const name = checkedName.value;
+
+    const position = (
+      await one(
+        'SELECT COALESCE(MAX(position), 0) + 1 AS p FROM channels WHERE guild_id = $1',
+        [guildId],
+      )
+    ).p;
+    const channel = { id: crypto.randomUUID(), name, type, topic: '' };
+    await run(
+      'INSERT INTO channels (id, guild_id, name, type, topic, position, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [channel.id, guildId, name, type, '', position, now()],
+    );
+
+    await broadcastGuild(guildId, { type: 'channel:create', guildId, channel });
+    res.status(201).json({ channel });
+  });
+
+  router.patch('/channels/:channelId', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const access = await guildAccess(channel.guild_id, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const topic = clean(req.body?.topic, 200);
+    if (String(req.body?.name ?? '').trim() !== '') {
+      const checkedName =
+        channel.type === 'voice' ? cleanVoiceName(req.body.name) : cleanChannelName(req.body.name);
+      if (!checkedName.ok) return fail(res, 400, checkedName.error);
+      await run('UPDATE channels SET name = $1 WHERE id = $2', [checkedName.value, channel.id]);
+    }
+    if (typeof req.body?.topic === 'string') {
+      await run('UPDATE channels SET topic = $1 WHERE id = $2', [topic, channel.id]);
+    }
+
+    const updated = await one('SELECT * FROM channels WHERE id = $1', [channel.id]);
+    const payload = {
+      id: updated.id,
+      name: updated.name,
+      type: updated.type,
+      topic: updated.topic ?? '',
+    };
+    await broadcastGuild(channel.guild_id, {
+      type: 'channel:update',
+      guildId: channel.guild_id,
+      channel: payload,
+    });
+    res.json({ channel: payload });
+  });
+
+  router.delete('/channels/:channelId', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const access = await guildAccess(channel.guild_id, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+    if (channel.type === 'text') {
+      const texts = await one(
+        "SELECT COUNT(*) AS n FROM channels WHERE guild_id = $1 AND type = 'text'",
+        [channel.guild_id],
+      );
+      if (texts.n <= 1) return fail(res, 400, 'Keep at least one text channel.');
+    }
+
+    await broadcastGuild(channel.guild_id, {
+      type: 'channel:delete',
+      guildId: channel.guild_id,
+      channelId: channel.id,
+    });
+    await run('DELETE FROM channels WHERE id = $1', [channel.id]);
+    res.json({ ok: true });
+  });
+}

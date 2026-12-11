@@ -1,0 +1,308 @@
+import crypto from 'node:crypto';
+import { AVATAR_COLORS, all, one, pickColor, run, tx } from '../db.mjs';
+import {
+  DUMMY_HASH,
+  createSession,
+  createUser,
+  destroySession,
+  readToken,
+  requireAuth,
+  setSessionCookie,
+  clearSessionCookie,
+  userByToken,
+  verifyPassword,
+} from '../auth.mjs';
+import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
+import { notifyUser } from '../push.mjs';
+import { invalidateGuildCache } from '../rooms.mjs';
+import { cachedIceServers } from '../rtc.mjs';
+import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
+import {
+  areFriends,
+  friendList,
+  friendshipBetween,
+  relationFor,
+  requestsFor,
+} from '../friends.mjs';
+import {
+  dmForUser,
+  dmList,
+  dmPayload,
+  openDm,
+  otherMember,
+  recentDmMessages,
+  shapeDmMessage,
+} from '../dm.mjs';
+import { mediaUrl, publicUser } from '../public.mjs';
+import {
+  NAME_POLICY,
+  cleanChannelName,
+  cleanDisplayName,
+  cleanGuildName,
+  cleanRoleName,
+  cleanUsername,
+  cleanVoiceName,
+} from '../names.mjs';
+import {
+  BITS,
+  CUSTOM_PERMISSIONS,
+  ROLE_ADMIN,
+  ROLE_MEMBER,
+  ROLE_OWNER,
+  assignableRole,
+  baseBits,
+  bitsFromNames,
+  guildAccess,
+  namesFromBits,
+  permissionsFor,
+} from '../perms.mjs';
+import {
+  generateSecret,
+  hashRecovery,
+  otpauthUrl,
+  recoveryCodes,
+  takeRecovery,
+  verifyTotp,
+} from '../totp.mjs';
+
+
+/** Routes in this file receive the shared helpers from `api.mjs`. */
+export function addModerationRoutes(router, deps) {
+  const {
+    requireAuth,
+    fail,
+    rateLimit,
+    now,
+    imageMime,
+    contactText,
+    ownsMedia,
+    roleColor,
+    parsePermissions,
+    shapeRole,
+    clean,
+    membership,
+    afterMembershipChange,
+    memberPayload,
+    channelFor,
+    acceptSecondFactor,
+    reactionsFor,
+    shapeMessage,
+    replyInfoFor,
+    guildPayload,
+    newInvite,
+    createGuildFor,
+    MAX_MESSAGE,
+    MAX_IMAGE,
+    UUID,
+    IMAGE_KINDS,
+    CONTACT_TOPICS,
+    MAX_NOTE,
+    REPORT_REASONS,
+  } = deps;
+
+  /* ------------------------------------------------------------- contact */
+
+  // A private note to the operator. Nothing here is ever public.
+  router.post('/contact', requireAuth, async (req, res) => {
+    const ip = req.clientIp ?? 'unknown';
+    if (!rateLimit(`contact:${req.user.id}`, 3, 24 * 60 * 60_000)) {
+      return fail(res, 429, 'You have sent enough messages today. Try again tomorrow.');
+    }
+    if (!rateLimit(`contact-ip:${ip}`, 10, 24 * 60 * 60_000)) {
+      return fail(res, 429, 'Too many messages from here today.');
+    }
+
+    const topic = String(req.body?.topic ?? '');
+    if (!CONTACT_TOPICS.has(topic)) return fail(res, 400, 'Pick a topic.');
+    const message = contactText(req.body?.message);
+    if (message.length < 10) return fail(res, 400, 'Write a little more (10 characters or more).');
+
+    await run(
+      'INSERT INTO contact_messages (id, user_id, topic, message, created_at) VALUES ($1, $2, $3, $4, $5)',
+      [crypto.randomUUID(), req.user.id, topic, message, now()],
+    );
+    res.json({ ok: true });
+  });
+
+  // Only the operator reads the inbox. Everyone else gets 403.
+  router.get('/contact', requireAuth, async (req, res) => {
+    const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    if (req.user.username !== operator) return fail(res, 403, 'Not yours to read.');
+
+    const rows = await all(
+      `SELECT c.*, u.username, u.display_name FROM contact_messages c
+         JOIN users u ON u.id = c.user_id
+        ORDER BY c.created_at DESC LIMIT 100`,
+      [],
+    );
+    res.json({
+      messages: rows.map((row) => ({
+        id: row.id,
+        topic: row.topic,
+        message: row.message,
+        createdAt: row.created_at,
+        handled: Boolean(row.handled),
+        user: { id: row.user_id, username: row.username, displayName: row.display_name },
+      })),
+    });
+  });
+
+  // The report inbox. Only the operator reads it.
+  router.get('/reports', requireAuth, async (req, res) => {
+    const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    if (req.user.username !== operator) return fail(res, 403, 'Not yours to read.');
+
+    const rows = await all(
+      `SELECT r.*,
+              reporter.username AS reporter_username,
+              reporter.display_name AS reporter_name,
+              target.username AS target_username,
+              target.display_name AS target_name,
+              g.name AS guild_name
+         FROM reports r
+         JOIN users reporter ON reporter.id = r.reporter_id
+         LEFT JOIN users target ON target.id = r.target_user_id
+         LEFT JOIN guilds g ON g.id = r.guild_id
+        ORDER BY r.created_at DESC LIMIT 100`,
+      [],
+    );
+
+    res.json({
+      reports: rows.map((row) => ({
+        id: row.id,
+        reason: row.reason,
+        note: row.note ?? null,
+        createdAt: row.created_at,
+        handled: Boolean(row.handled),
+        reporter: { id: row.reporter_id, username: row.reporter_username, displayName: row.reporter_name },
+        target: row.target_user_id
+          ? { id: row.target_user_id, username: row.target_username, displayName: row.target_name }
+          : null,
+        guildName: row.guild_name ?? null,
+        messageId: row.message_id ?? null,
+        dmMessageId: row.dm_message_id ?? null,
+      })),
+    });
+  });
+
+  router.patch('/reports/:id', requireAuth, async (req, res) => {
+    const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    if (req.user.username !== operator) return fail(res, 403, 'Not yours to change.');
+    const handled = Boolean(req.body?.handled);
+    await run('UPDATE reports SET handled = $1 WHERE id = $2', [handled, req.params.id]);
+    res.json({ ok: true, handled });
+  });
+
+  router.patch('/contact/:id', requireAuth, async (req, res) => {
+    const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    if (req.user.username !== operator) return fail(res, 403, 'Not yours to change.');
+    const handled = Boolean(req.body?.handled);
+    await run('UPDATE contact_messages SET handled = $1 WHERE id = $2', [handled, req.params.id]);
+    res.json({ ok: true, handled });
+  });
+
+  /* ---------------------------------------------------------------- reports */
+
+  router.post('/reports', requireAuth, async (req, res) => {
+    if (!rateLimit(`report:user:${req.user.id}`, 5, 60 * 60_000))
+      return fail(res, 429, 'You have sent enough reports for now.');
+    if (!rateLimit(`report:ip:${req.clientIp ?? 'unknown'}`, 20, 60 * 60_000))
+      return fail(res, 429, 'You have sent enough reports for now.');
+
+    const reason = String(req.body?.reason ?? '').trim().toLowerCase();
+    if (!REPORT_REASONS.has(reason)) return fail(res, 400, 'Pick a reason from the list.');
+
+    const rawNote = req.body?.note;
+    const note =
+      typeof rawNote === 'string'
+        ? rawNote
+            .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+            .trim()
+            .slice(0, MAX_NOTE) || null
+        : null;
+
+    const userId = String(req.body?.userId ?? '').trim();
+    const messageId = String(req.body?.messageId ?? '').trim();
+    const dmMessageId = String(req.body?.dmMessageId ?? '').trim();
+    if (!userId && !messageId && !dmMessageId) return fail(res, 400, 'Pick what to report.');
+
+    let targetUserId = null;
+    let guildId = null;
+
+    if (messageId) {
+      const row = await one('SELECT * FROM messages WHERE id = $1', [messageId]);
+      if (!row) return fail(res, 404, 'Message not found.');
+      const channel = await channelFor(row.channel_id, req.user.id);
+      if (!channel) return fail(res, 404, 'Message not found.');
+      targetUserId = row.author_id;
+      guildId = channel.guild_id;
+    }
+
+    if (dmMessageId) {
+      const row = await one('SELECT * FROM dm_messages WHERE id = $1', [dmMessageId]);
+      if (!row) return fail(res, 404, 'Message not found.');
+      if (!(await dmForUser(row.dm_id, req.user.id))) return fail(res, 404, 'Message not found.');
+      targetUserId = row.author_id;
+    }
+
+    if (userId && userId !== targetUserId) {
+      const target = await one('SELECT id FROM users WHERE id = $1', [userId]);
+      if (!target) return fail(res, 404, 'No such person.');
+      if (!targetUserId) targetUserId = target.id;
+    }
+
+    if (!targetUserId) return fail(res, 400, 'Pick what to report.');
+    if (targetUserId === req.user.id) return fail(res, 400, 'You cannot report yourself.');
+
+    // The same report twice in ten minutes is one report, not two.
+    const already = await one(
+      `SELECT 1 AS sent FROM reports
+        WHERE reporter_id = $1 AND reason = $2 AND created_at > $3
+          AND target_user_id IS NOT DISTINCT FROM $4
+          AND message_id IS NOT DISTINCT FROM $5
+          AND dm_message_id IS NOT DISTINCT FROM $6`,
+      [
+        req.user.id,
+        reason,
+        now() - 10 * 60_000,
+        targetUserId,
+        messageId || null,
+        dmMessageId || null,
+      ],
+    );
+    if (already) return res.json({ ok: true });
+
+    await run(
+      `INSERT INTO reports
+         (id, reporter_id, target_user_id, message_id, dm_message_id, guild_id, reason, note, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        crypto.randomUUID(),
+        req.user.id,
+        targetUserId,
+        messageId || null,
+        dmMessageId || null,
+        guildId,
+        reason,
+        note,
+        now(),
+      ],
+    );
+    res.status(201).json({ ok: true });
+  });
+
+  router.get('/reports/mine', requireAuth, async (req, res) => {
+    const rows = await all(
+      'SELECT id, reason, created_at FROM reports WHERE reporter_id = $1 ORDER BY created_at DESC LIMIT 50',
+      [req.user.id],
+    );
+    res.json({
+      reports: rows.map((row) => ({
+        id: row.id,
+        reason: row.reason,
+        createdAt: row.created_at,
+        status: 'received',
+      })),
+    });
+  });
+}

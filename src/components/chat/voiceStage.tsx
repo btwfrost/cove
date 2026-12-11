@@ -1,0 +1,174 @@
+import { useState } from 'react';
+import { Headphones, Mic, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-react';
+import { guildById, useApp } from '../../lib/store';
+import { joinVoice, leaveVoice } from '../../lib/socket';
+import { setDeafened, setMuted } from '../../lib/voice';
+import type { GuildMember } from '../../lib/types';
+import { Avatar, StatusDot } from '../ui';
+
+const NO_MEMBERS: GuildMember[] = [];
+const NO_OCCUPANTS: { userId: string; muted: boolean; deafened: boolean }[] = [];
+
+export function VoiceStage({
+  channelId,
+  name,
+  topic,
+}: {
+  channelId: string;
+  name: string;
+  topic: string;
+}) {
+  const occupants = useApp((state) => state.voiceRooms[channelId] ?? NO_OCCUPANTS);
+  const members = useApp((state) => guildById(state, state.activeGuildId)?.members ?? NO_MEMBERS);
+  const connected = useApp((state) => state.voice.channelId === channelId);
+  const connecting = useApp((state) => state.voice.connecting);
+  const voice = useApp((state) => state.voice);
+  const own = useApp((state) => state.user);
+  const [busy, setBusy] = useState(false);
+
+  const people = occupants
+    .map((occupant) => ({
+      occupant,
+      member: members.find((entry) => entry.id === occupant.userId) ?? null,
+    }))
+    .filter((entry) => entry.member !== null);
+
+  async function toggle() {
+    if (busy) return;
+    if (connected) {
+      leaveVoice();
+      return;
+    }
+    setBusy(true);
+    await joinVoice(channelId);
+    setBusy(false);
+  }
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 overflow-y-auto px-5 py-8">
+      <div className="w-full max-w-2xl rounded-3xl border border-ink-700 bg-ink-850/80 p-6 sm:p-8">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-tide-500/10 text-tide-300">
+            <Volume2 size={22} />
+          </div>
+          <div className="min-w-0">
+            <h2 className="truncate font-display text-xl font-semibold text-white">{name}</h2>
+            <p className="text-xs text-slate-500">
+              {topic || 'Peer voice · up to 8 people · no per-minute cost'}
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-6 min-h-[150px] rounded-2xl border border-ink-700/70 bg-ink-900/50 p-4">
+          {people.length === 0 ? (
+            <div className="flex h-[120px] flex-col items-center justify-center gap-2 text-center">
+              <Volume2 size={22} className="text-slate-600" />
+              <p className="text-sm text-slate-500">
+                The room is quiet. Be the first to drop in.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {people.map(({ occupant, member }) => (
+                <div
+                  key={occupant.userId}
+                  className={`flex flex-col items-center gap-2 rounded-xl border p-3 transition ${
+                    voice.speaking[occupant.userId]
+                      ? 'border-tide-500/60 bg-tide-500/[0.06]'
+                      : 'border-ink-700/60 bg-ink-800/40'
+                  }`}
+                >
+                  <Avatar
+                    name={member!.displayName}
+                    color={member!.avatarColor}
+                    size={48}
+                    src={member!.avatarUrl}
+                    speaking={Boolean(voice.speaking[occupant.userId])}
+                  />
+                  <span className="max-w-full truncate text-xs font-medium text-slate-200">
+                    {member!.displayName}
+                    {occupant.userId === own?.id ? ' (you)' : ''}
+                  </span>
+                  <span className="flex items-center gap-1 text-[10px] text-slate-500">
+                    {occupant.deafened ? (
+                      <>
+                        <VolumeX size={11} /> deafened
+                      </>
+                    ) : occupant.muted ? (
+                      <>
+                        <MicOff size={11} /> muted
+                      </>
+                    ) : voice.speaking[occupant.userId] ? (
+                      'speaking'
+                    ) : (
+                      'listening'
+                    )}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
+          {connected ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setMuted(!voice.muted)}
+                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+                  voice.muted || voice.deafened
+                    ? 'bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                    : 'bg-ink-700 text-slate-200 hover:bg-ink-600'
+                }`}
+              >
+                {voice.muted || voice.deafened ? <MicOff size={16} /> : <Mic size={16} />}
+                {voice.muted ? 'Unmute' : 'Mute'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeafened(!voice.deafened)}
+                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+                  voice.deafened
+                    ? 'bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                    : 'bg-ink-700 text-slate-200 hover:bg-ink-600'
+                }`}
+              >
+                {voice.deafened ? <VolumeX size={16} /> : <Headphones size={16} />}
+                {voice.deafened ? 'Undeafen' : 'Deafen'}
+              </button>
+              <button
+                type="button"
+                onClick={() => leaveVoice()}
+                className="flex items-center gap-2 rounded-xl bg-rose-500/90 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-500"
+              >
+                <PhoneOff size={16} />
+                Leave
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void toggle()}
+              disabled={busy || connecting}
+              className="flex items-center gap-2 rounded-xl bg-tide-400 px-5 py-2.5 text-sm font-semibold text-ink-900 transition hover:bg-tide-300 disabled:opacity-60"
+            >
+              {busy || connecting ? 'Opening mic…' : 'Join voice'}
+            </button>
+          )}
+        </div>
+
+        {voice.error ? (
+          <p className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-center text-xs text-rose-200">
+            {voice.error}
+          </p>
+        ) : null}
+      </div>
+
+      <p className="flex items-center gap-1.5 text-[11px] text-slate-600">
+        <StatusDot status="online" ring={false} size={6} />
+        Audio goes straight between browsers. Nothing is recorded.
+      </p>
+    </div>
+  );
+}

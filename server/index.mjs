@@ -10,6 +10,7 @@ import { statusHandler, updatesHandler } from './status.mjs';
 import { visitorAddress } from './client-ip.mjs';
 import { createPolicy, initPolicy } from './policy.mjs';
 import { createPush } from './push.mjs';
+import { contentPages } from './pages.mjs';
 
 // COVE_PORT wins so a host that injects its own PORT cannot move the API away
 // from the port the web dev server proxies to.
@@ -78,7 +79,19 @@ app.use((req, res, next) => {
 // Public pages that search engines ask for. They come before the SPA catch-all
 // so they answer with their own content, never the app shell.
 const PUBLIC_ORIGIN = SITE_ORIGIN || 'https://covevoice.com';
-const SITEMAP_PATHS = ['/', '/rules', '/terms', '/privacy', '/contact', '/status'];
+const SITEMAP_PATHS = [
+  '/',
+  '/about',
+  '/faq',
+  '/rules',
+  '/terms',
+  '/privacy',
+  '/contact',
+  '/status',
+];
+// Every address but the front page is a monthly page. The two written pages are
+// worth a little more than the legal small print.
+const SITEMAP_PRIORITY = { '/': '1.0', '/about': '0.7', '/faq': '0.7' };
 const SITEMAP_LAST_MOD = '2026-12-11';
 
 function xmlEscape(value) {
@@ -94,7 +107,7 @@ app.get('/sitemap.xml', (_req, res) => {
   const origin = xmlEscape(PUBLIC_ORIGIN);
   const urls = SITEMAP_PATHS.map(
     (entry) =>
-      `  <url>\n    <loc>${origin}${entry === '/' ? '/' : entry}</loc>\n    <lastmod>${SITEMAP_LAST_MOD}</lastmod>\n    <changefreq>${entry === '/' ? 'daily' : 'monthly'}</changefreq>\n    <priority>${entry === '/' ? '1.0' : '0.6'}</priority>\n  </url>`,
+      `  <url>\n    <loc>${origin}${entry === '/' ? '/' : entry}</loc>\n    <lastmod>${SITEMAP_LAST_MOD}</lastmod>\n    <changefreq>${entry === '/' ? 'daily' : 'monthly'}</changefreq>\n    <priority>${SITEMAP_PRIORITY[entry] ?? '0.6'}</priority>\n  </url>`,
   ).join('\n');
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
@@ -304,6 +317,15 @@ function pageHtml(pathname) {
     .replace(/(<meta property="og:description" content=")[^"]*(")/, `$1${meta.description}$2`)
     .replace(/(<meta property="og:url" content=")[^"]*(")/, `$1${url}$2`)
     .replace(/(<link rel="canonical" href=")[^"]*(")/, `$1${url}$2`);
+}
+
+// Two pages with real text, so a search engine reads them without JavaScript.
+for (const content of contentPages()) {
+  app.get(content.path, (_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=600');
+    res.send(content.html);
+  });
 }
 
 if (fs.existsSync(indexFile)) {

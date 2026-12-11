@@ -270,6 +270,14 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
             <a href="/privacy" className="text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline">
               privacy notice
             </a>
+            . New here? Read{' '}
+            <a href="/about" className="text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline">
+              about Cove
+            </a>{' '}
+            or the{' '}
+            <a href="/faq" className="text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline">
+              questions and answers
+            </a>
             .
           </p>
         </div>

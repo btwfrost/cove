@@ -1,0 +1,461 @@
+import crypto from 'node:crypto';
+import { AVATAR_COLORS, all, one, pickColor, run, tx } from '../db.mjs';
+import {
+  DUMMY_HASH,
+  createSession,
+  createUser,
+  destroySession,
+  readToken,
+  requireAuth,
+  setSessionCookie,
+  clearSessionCookie,
+  userByToken,
+  verifyPassword,
+} from '../auth.mjs';
+import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
+import { notifyUser } from '../push.mjs';
+import { invalidateGuildCache } from '../rooms.mjs';
+import { cachedIceServers } from '../rtc.mjs';
+import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
+import {
+  areFriends,
+  friendList,
+  friendshipBetween,
+  relationFor,
+  requestsFor,
+} from '../friends.mjs';
+import {
+  dmForUser,
+  dmList,
+  dmPayload,
+  openDm,
+  otherMember,
+  recentDmMessages,
+  shapeDmMessage,
+} from '../dm.mjs';
+import { mediaUrl, publicUser } from '../public.mjs';
+import {
+  NAME_POLICY,
+  cleanChannelName,
+  cleanDisplayName,
+  cleanGuildName,
+  cleanRoleName,
+  cleanUsername,
+  cleanVoiceName,
+} from '../names.mjs';
+import {
+  BITS,
+  CUSTOM_PERMISSIONS,
+  ROLE_ADMIN,
+  ROLE_MEMBER,
+  ROLE_OWNER,
+  assignableRole,
+  baseBits,
+  bitsFromNames,
+  guildAccess,
+  namesFromBits,
+  permissionsFor,
+} from '../perms.mjs';
+import {
+  generateSecret,
+  hashRecovery,
+  otpauthUrl,
+  recoveryCodes,
+  takeRecovery,
+  verifyTotp,
+} from '../totp.mjs';
+
+
+/** Routes in this file receive the shared helpers from `api.mjs`. */
+export function addAccountRoutes(express, router, deps) {
+  const {
+    requireAuth,
+    fail,
+    rateLimit,
+    now,
+    imageMime,
+    contactText,
+    ownsMedia,
+    roleColor,
+    parsePermissions,
+    shapeRole,
+    clean,
+    membership,
+    afterMembershipChange,
+    memberPayload,
+    channelFor,
+    acceptSecondFactor,
+    reactionsFor,
+    shapeMessage,
+    replyInfoFor,
+    guildPayload,
+    newInvite,
+    createGuildFor,
+    MAX_MESSAGE,
+    MAX_IMAGE,
+    UUID,
+    IMAGE_KINDS,
+    CONTACT_TOPICS,
+    MAX_NOTE,
+    REPORT_REASONS,
+  } = deps;
+
+  router.get('/health', (_req, res) => res.json({ ok: true, at: now() }));
+
+  /* ------------------------------------------------------------------ auth */
+
+  router.post('/auth/register', async (req, res) => {
+    const ip = req.clientIp ?? 'unknown';
+    if (!rateLimit(`reg:${ip}`, 10, 60 * 60_000))
+      return fail(res, 429, 'Too many accounts from here. Try later.');
+    if (process.env.ALLOW_SIGNUP === 'false')
+      return fail(res, 403, 'Sign-ups are closed on this Cove.');
+
+    const bot = await verifyTurnstile(String(req.body?.turnstileToken ?? ''), ip);
+    if (!bot.ok) return fail(res, 400, 'Please finish the bot check and try again.');
+
+    const checkedUsername = cleanUsername(req.body?.username);
+    if (!checkedUsername.ok) return fail(res, 400, checkedUsername.error);
+    const username = checkedUsername.value;
+    const wanted = String(req.body?.displayName ?? '').trim();
+    const checkedDisplay = wanted ? cleanDisplayName(wanted) : { ok: true, value: username };
+    if (!checkedDisplay.ok) return fail(res, 400, checkedDisplay.error);
+    const displayName = checkedDisplay.value;
+    const password = String(req.body?.password ?? '');
+
+    if (password.length < 8) return fail(res, 400, 'Password must be at least 8 characters.');
+    if (password.length > 200) return fail(res, 400, 'Password is too long.');
+
+    const exists = await one('SELECT 1 AS taken FROM users WHERE username = $1', [username]);
+    if (exists) return fail(res, 409, 'That username is taken.');
+
+    const user = await createUser({ username, displayName, password });
+    await createGuildFor(user.id, `${displayName}'s Cove`, pickColor(user.id));
+
+    const token = await createSession(user.id);
+    setSessionCookie(req, res, token);
+    res.status(201).json({ user });
+  });
+
+  router.post('/auth/login', async (req, res) => {
+    const ip = req.clientIp ?? 'unknown';
+    if (!rateLimit(`login:${ip}`, 25, 10 * 60_000))
+      return fail(res, 429, 'Too many attempts. Wait a few minutes.');
+
+    const username = String(req.body?.username ?? '').trim().toLowerCase();
+    const password = String(req.body?.password ?? '');
+    const row = await one('SELECT * FROM users WHERE username = $1', [username]);
+
+    // Always run a bcrypt compare, even for unknown usernames, so the response
+    // time does not tell an attacker which usernames exist.
+    const valid = verifyPassword(password.slice(0, 200), row ? row.password_hash : DUMMY_HASH);
+    if (!row || !valid) {
+      return fail(res, 401, 'Wrong username or password.');
+    }
+
+    // A second factor means no cookie yet: the browser gets a short challenge
+    // and has to send a code to /auth/2fa before the session is created.
+    if (row.totp_enabled) {
+      await run('DELETE FROM login_challenges WHERE expires_at < $1', [now()]);
+      const challenge = crypto.randomBytes(32).toString('base64url');
+      await run('INSERT INTO login_challenges (token, user_id, expires_at) VALUES ($1, $2, $3)', [
+        challenge,
+        row.id,
+        now() + 5 * 60_000,
+      ]);
+      res.json({ twoFactor: true, challenge });
+      return;
+    }
+
+    const token = await createSession(row.id);
+    setSessionCookie(req, res, token);
+    res.json({ user: publicUser(row) });
+  });
+
+  router.post('/auth/2fa', async (req, res) => {
+    const ip = req.clientIp ?? 'unknown';
+    if (!rateLimit(`twofa:${ip}`, 15, 10 * 60_000))
+      return fail(res, 429, 'Too many attempts. Wait a few minutes.');
+
+    const challenge = String(req.body?.challenge ?? '');
+    const code = String(req.body?.code ?? '');
+    const pending = challenge
+      ? await one('SELECT * FROM login_challenges WHERE token = $1 AND expires_at > $2', [
+          challenge,
+          now(),
+        ])
+      : null;
+    if (!pending) return fail(res, 401, 'That sign-in expired. Try again.');
+
+    const row = await one('SELECT * FROM users WHERE id = $1', [pending.user_id]);
+    if (!row || !(await acceptSecondFactor(row, code))) {
+      return fail(res, 401, 'Wrong code.');
+    }
+
+    await run('DELETE FROM login_challenges WHERE token = $1', [challenge]);
+    const token = await createSession(row.id);
+    setSessionCookie(req, res, token);
+    res.json({ user: publicUser(row) });
+  });
+
+  router.post('/auth/logout', async (req, res) => {
+    await destroySession(readToken(req));
+    clearSessionCookie(res);
+    res.json({ ok: true });
+  });
+
+  router.get('/me', async (req, res) => {
+    const user = await userByToken(readToken(req));
+    if (!user) return fail(res, 401, 'You are signed out.');
+    res.json({ user });
+  });
+
+  router.get('/config', (_req, res) => {
+    res.json({
+      turnstileSiteKey: turnstileEnabled() ? turnstileSiteKey() : '',
+      siteOrigin: process.env.SITE_ORIGIN || null,
+    });
+  });
+
+  // The same limits the server enforces, so the client can show them.
+  router.get('/names/policy', (_req, res) => res.json(NAME_POLICY));
+
+  router.get('/rtc-config', requireAuth, async (_req, res) => {
+    try {
+      res.json(await cachedIceServers());
+    } catch (error) {
+      console.error('[rtc]', error);
+      res.json({ iceServers: [], provider: 'none' });
+    }
+  });
+
+  /* ---------------------------------------------------------------- images */
+
+  // Raw image bytes, not JSON: the body limit here is only for this route.
+  router.post(
+    '/media',
+    requireAuth,
+    express.raw({ type: 'image/*', limit: '2500kb' }),
+    async (req, res) => {
+      if (!rateLimit(`media:${req.user.id}`, 20, 60 * 60_000)) {
+        return fail(res, 429, 'Too many image uploads. Try again later.');
+      }
+      const kind = String(req.query.kind ?? '');
+      if (!IMAGE_KINDS.has(kind)) return fail(res, 400, 'Pick avatar, banner or icon.');
+
+      const body = Buffer.isBuffer(req.body) ? req.body : null;
+      if (!body || body.length === 0) return fail(res, 400, 'Send an image file.');
+      if (body.length > MAX_IMAGE) return fail(res, 413, 'That image is too large. Keep it under 2 MB.');
+
+      const mime = imageMime(body);
+      if (!mime) return fail(res, 415, 'Use a PNG, JPEG, WebP or GIF image.');
+
+      const id = crypto.randomUUID();
+      await run(
+        'INSERT INTO media (id, owner_id, kind, mime, bytes, size, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+        [id, req.user.id, kind, mime, body, body.length, now()],
+      );
+      // One live image per person per kind: drop the ones this replaces.
+      await run('DELETE FROM media WHERE owner_id = $1 AND kind = $2 AND id <> $3', [
+        req.user.id,
+        kind,
+        id,
+      ]);
+      res.status(201).json({ media: { id, url: `/api/media/${id}` } });
+    },
+  );
+
+  // The random id is the key, like an unguessable link. A year of cache is fine
+  // because a new upload gets a new id.
+  router.get('/media/:id', async (req, res) => {
+    if (!UUID.test(req.params.id)) return fail(res, 404, 'No such image.');
+    const row = await one('SELECT mime, bytes FROM media WHERE id = $1', [req.params.id]);
+    if (!row) return fail(res, 404, 'No such image.');
+    res.setHeader('Content-Type', row.mime);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.send(row.bytes);
+  });
+
+  /* -------------------------------------------------------------- bootstrap */
+
+  router.get('/bootstrap', requireAuth, async (req, res) => {
+    const userId = req.user.id;
+    const guildRows = await all(
+      'SELECT guild_id FROM guild_members WHERE user_id = $1 ORDER BY joined_at',
+      [userId],
+    );
+    const guilds = [];
+    for (const row of guildRows) {
+      const guild = await guildPayload(row.guild_id, userId);
+      if (guild) guilds.push(guild);
+    }
+
+    const readRows = await all('SELECT channel_id, last_read_at FROM reads WHERE user_id = $1', [
+      userId,
+    ]);
+    const readState = {};
+    for (const row of readRows) readState[row.channel_id] = row.last_read_at;
+
+    const channelIds = guilds.flatMap((guild) => guild.channels.map((channel) => channel.id));
+    const channelMeta = {};
+    if (channelIds.length) {
+      const rows = await all(
+        `SELECT channel_id, MAX(created_at) AS last FROM messages
+          WHERE channel_id = ANY($1::text[]) GROUP BY channel_id`,
+        [channelIds],
+      );
+      for (const row of rows) channelMeta[row.channel_id] = row.last;
+    }
+
+    const operatorName = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    res.json({
+      user: { ...req.user, isOperator: req.user.username === operatorName },
+      guilds,
+      readState,
+      channelMeta,
+      siteOrigin: process.env.SITE_ORIGIN || null,
+    });
+  });
+
+  /* ------------------------------------------------------------------ users */
+
+  router.patch('/me', requireAuth, async (req, res) => {
+    const status = String(req.body?.status ?? '');
+    if (String(req.body?.displayName ?? '').trim() !== '') {
+      const checked = cleanDisplayName(req.body.displayName);
+      if (!checked.ok) return fail(res, 400, checked.error);
+      await run('UPDATE users SET display_name = $1 WHERE id = $2', [checked.value, req.user.id]);
+    }
+    if (['online', 'idle', 'dnd', 'invisible'].includes(status)) {
+      await run('UPDATE users SET status = $1 WHERE id = $2', [status, req.user.id]);
+    }
+    const accent = String(req.body?.accent ?? '');
+    if (AVATAR_COLORS.includes(accent)) {
+      await run('UPDATE users SET accent = $1 WHERE id = $2', [accent, req.user.id]);
+    }
+    if (typeof req.body?.bio === 'string') {
+      await run('UPDATE users SET bio = $1 WHERE id = $2', [clean(req.body.bio, 190) || null, req.user.id]);
+    }
+    for (const [field, column] of [
+      ['avatarMediaId', 'avatar_media_id'],
+      ['bannerMediaId', 'banner_media_id'],
+    ]) {
+      if (!req.body || !(field in req.body)) continue;
+      const value = req.body[field];
+      if (value === null || value === '') {
+        await run(`UPDATE users SET ${column} = NULL WHERE id = $1`, [req.user.id]);
+        continue;
+      }
+      if (typeof value !== 'string' || !UUID.test(value)) {
+        return fail(res, 400, 'That image is not valid.');
+      }
+      if (!(await ownsMedia(value, req.user.id))) return fail(res, 400, 'That image is not yours.');
+      await run(`UPDATE users SET ${column} = $1 WHERE id = $2`, [value, req.user.id]);
+    }
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    const user = publicUser(row);
+    await sendToPeers(req.user.id, { type: 'user:update', user });
+    sendToUser(req.user.id, { type: 'user:update', user });
+    res.json({ user });
+  });
+
+  // The numbers come from the tables, not from the in-memory limiter, so a
+  // restart does not reset them.
+  router.get('/limits', requireAuth, async (req, res) => {
+    const at = Date.now();
+    const [reportRow, contactRow, mediaRow, messageRow] = await Promise.all([
+      one('SELECT COUNT(*)::int AS n FROM reports WHERE reporter_id = $1 AND created_at > $2', [
+        req.user.id,
+        at - 60 * 60_000,
+      ]),
+      one('SELECT COUNT(*)::int AS n FROM contact_messages WHERE user_id = $1 AND created_at > $2', [
+        req.user.id,
+        at - 24 * 60 * 60_000,
+      ]),
+      one('SELECT COUNT(*)::int AS n FROM media WHERE owner_id = $1 AND created_at > $2', [
+        req.user.id,
+        at - 60 * 60_000,
+      ]),
+      one('SELECT COUNT(*)::int AS n FROM messages WHERE author_id = $1 AND created_at > $2', [
+        req.user.id,
+        at - 60_000,
+      ]),
+    ]);
+
+    const window = (id, label, used, limit, period) => ({
+      id,
+      label,
+      used: Math.min(Math.max(Number(used ?? 0), 0), limit),
+      limit,
+      period,
+    });
+
+    res.json({
+      windows: [
+        // The message guard is 12 in ten seconds, which is 72 a minute.
+        window('messages', 'Messages sent', messageRow?.n, 72, 'minute'),
+        window('reports', 'Reports sent', reportRow?.n, 5, 'hour'),
+        window('media', 'Pictures uploaded', mediaRow?.n, 20, 'hour'),
+        window('contact', 'Messages to the operator', contactRow?.n, 3, 'day'),
+      ],
+    });
+  });
+
+
+  /* ------------------------------------------------------------ two factor auth */
+
+  router.post('/2fa/setup', requireAuth, async (req, res) => {
+    if (!rateLimit(`2fa-setup:${req.user.id}`, 10, 15 * 60_000))
+      return fail(res, 429, 'Too many attempts. Wait a while.');
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    const password = String(req.body?.password ?? '');
+    if (!row || !verifyPassword(password.slice(0, 200), row.password_hash)) {
+      return fail(res, 401, 'Wrong password.');
+    }
+    if (row.totp_enabled) return fail(res, 409, 'Two-factor is already on.');
+
+    const secret = generateSecret();
+    const codes = recoveryCodes();
+    await run('UPDATE users SET totp_secret = $1, totp_enabled = false, recovery_codes = $2 WHERE id = $3', [
+      secret,
+      JSON.stringify(codes.map(hashRecovery)),
+      row.id,
+    ]);
+    res.json({
+      secret,
+      otpauthUrl: otpauthUrl({ secret, account: row.username }),
+      recoveryCodes: codes,
+    });
+  });
+
+  router.post('/2fa/enable', requireAuth, async (req, res) => {
+    if (!rateLimit(`2fa-enable:${req.user.id}`, 15, 15 * 60_000))
+      return fail(res, 429, 'Too many attempts. Wait a while.');
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    if (!row?.totp_secret) return fail(res, 400, 'Start the setup again.');
+    if (!verifyTotp(row.totp_secret, String(req.body?.code ?? '')))
+      return fail(res, 400, 'That code is wrong.');
+    await run('UPDATE users SET totp_enabled = true WHERE id = $1', [row.id]);
+    res.json({ ok: true, twoFactorEnabled: true });
+  });
+
+  router.post('/2fa/disable', requireAuth, async (req, res) => {
+    if (!rateLimit(`2fa-disable:${req.user.id}`, 15, 15 * 60_000))
+      return fail(res, 429, 'Too many attempts. Wait a while.');
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    if (!row) return fail(res, 401, 'You are signed out.');
+    const password = String(req.body?.password ?? '');
+    if (!verifyPassword(password.slice(0, 200), row.password_hash))
+      return fail(res, 401, 'Wrong password.');
+    if (!(await acceptSecondFactor(row, String(req.body?.code ?? ''))))
+      return fail(res, 400, 'That code is wrong.');
+    await run(
+      'UPDATE users SET totp_enabled = false, totp_secret = NULL, recovery_codes = NULL WHERE id = $1',
+      [row.id],
+    );
+    res.json({ ok: true, twoFactorEnabled: false });
+  });
+}

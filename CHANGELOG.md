@@ -1,8 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Two written pages answer from the server for search engines: `/about` and `/faq`, with a question-and-answer block in the page data and a link from the sign-in screen.
+- The mention action in the member menu now puts `@name` into the message box.
+- The server API is split into `server/routes/` (account, guilds, messages, direct messages, moderation) and the client into `components/chat/` and `components/layout/`; no file is above about 600 lines.
+- A headless test of the updater lives in `desktop/test-update/`.
+
 ## 1.0.3
 
-- Right-click a channel for open, mark as read, copy link, rename, slow mode, edit and delete; right-click a person for profile, message, mention, copy and report. Long-press does the same on a touch screen.
+- Right-click a channel for open, mark as read, copy link, rename, slow mode, edit and delete; right-click a person for profile, message, mention (inserts `@name`), copy and report. Long-press does the same on a touch screen.
 - The thread panel sits in a right-hand column on a wide screen and shows new replies at once; reply counts update for everyone.
 - A send that fails keeps the text in the box.
 - Slow mode and retention use the same permission rule as the rest of the server: `manageChannels` and `manageGuild`.

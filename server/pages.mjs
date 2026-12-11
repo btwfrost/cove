@@ -1,0 +1,288 @@
+// Two pages with real text, written on the server so a search engine reads them
+// without running JavaScript. They share one small stylesheet and no scripts,
+// apart from the FAQ's structured data block.
+
+const ORIGIN = 'https://covevoice.com';
+
+const STYLE = `
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: #0a0d14;
+        color: #e2e8f0;
+        font: 16px/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      a { color: #5eead4; }
+      a:hover { color: #99f6e4; }
+      header, main, footer { width: min(46rem, 100% - 2.5rem); margin: 0 auto; }
+      header {
+        display: flex; align-items: center; gap: 0.75rem;
+        padding: 1.25rem 0; border-bottom: 1px solid #1b2433;
+      }
+      header img { width: 32px; height: 32px; }
+      header .name { font-weight: 700; letter-spacing: 0.02em; color: #f8fafc; }
+      header nav { margin-left: auto; font-size: 0.9rem; display: flex; gap: 1rem; }
+      main { padding: 2.5rem 0 3rem; }
+      h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); line-height: 1.15; margin: 0 0 1rem; color: #f8fafc; }
+      h2 { font-size: 1.2rem; margin: 2rem 0 0.5rem; color: #f8fafc; }
+      p, li { color: #c7d2e0; }
+      .lede { font-size: 1.1rem; color: #94a3b8; }
+      .card {
+        border: 1px solid #1b2433; border-radius: 14px; padding: 1rem 1.25rem;
+        background: #0e131d; margin: 1.5rem 0;
+      }
+      footer {
+        padding: 1.5rem 0 3rem; border-top: 1px solid #1b2433;
+        font-size: 0.9rem; color: #94a3b8;
+      }
+      footer a { color: #94a3b8; text-decoration: none; }
+      footer a:hover { color: #5eead4; }
+      footer ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+    `;
+
+const FOOTER = `
+      <footer>
+        <ul>
+          <li><a href="/">Open Cove</a></li>
+          <li><a href="/about">About</a></li>
+          <li><a href="/faq">Questions</a></li>
+          <li><a href="/rules">Rules</a></li>
+          <li><a href="/terms">Terms</a></li>
+          <li><a href="/privacy">Privacy</a></li>
+          <li><a href="/contact">Contact</a></li>
+          <li><a href="/status">Status</a></li>
+          <li><a href="https://github.com/btwfrost/cove">Source on GitHub</a></li>
+        </ul>
+        <p>Cove is open source under the MIT licence.</p>
+      </footer>`;
+
+function page({ title, description, path, body, jsonLd, image = '/og.png' }) {
+  const url = `${ORIGIN}${path}`;
+  return `<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>${title}</title>
+    <meta name="description" content="${description}" />
+    <link rel="canonical" href="${url}" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
+    <meta name="theme-color" content="#0a0d14" />
+    <meta property="og:site_name" content="Cove" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="${url}" />
+    <meta property="og:title" content="${title}" />
+    <meta property="og:description" content="${description}" />
+    <meta property="og:image" content="${ORIGIN}${image}" />
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <style>${STYLE}</style>${jsonLd ? `\n    <script type="application/ld+json">\n${jsonLd}\n    </script>` : ''}
+  </head>
+  <body>
+    <header>
+      <img src="/logo.svg" alt="Cove logo" width="32" height="32" />
+      <a class="name" href="/">Cove</a>
+      <nav>
+        <a href="/about">About</a>
+        <a href="/faq">Questions</a>
+        <a href="/">Open the app</a>
+      </nav>
+    </header>
+    <main>
+${body}
+    </main>${FOOTER}
+  </body>
+</html>
+`;
+}
+
+const ABOUT = `
+      <h1>Cove is a small, calm place to talk</h1>
+      <p class="lede">
+        Cove is an open source chat and voice app. It gives you servers, text channels, roles,
+        direct messages, screen share and live voice rooms. It is built to do those things well,
+        not to do everything.
+      </p>
+
+      <h2>What you get</h2>
+      <p>
+        Sign up with a username and a password, make a server, and invite people with a code.
+        Channels keep conversations apart. Roles decide who may invite, remove messages or change
+        a channel. Direct messages and friend requests work for two people who want a quiet room.
+        Voice rooms hold up to eight people, and any of them can share a screen.
+      </p>
+
+      <h2>Who runs it</h2>
+      <p>
+        One person runs the live site, <a href="https://covevoice.com">covevoice.com</a>. The same
+        person answers the contact form, reads the reports and pays the bill. There is no company
+        behind Cove and no paid tier. The code is public, so you can read exactly what the server
+        does with your messages.
+      </p>
+
+      <h2>Why voice is cheap here</h2>
+      <p>
+        Voice in Cove goes straight from one browser to the other. That is called peer to peer. The
+        server only passes small setup notes, so it never carries the audio and there is no
+        per-minute charge. A call costs the same whether you talk for one minute or one hour.
+      </p>
+      <p>
+        The trade is simple: a room holds eight people, because each browser sends its audio to the
+        other seven. That keeps quality high and delay low. When two networks block the direct path,
+        Cove borrows a relay from Cloudflare, and the call still works.
+      </p>
+
+      <h2>The licence</h2>
+      <p>
+        Cove is released under the MIT licence. You may read the code, change it, and run your own
+        copy. Keep the copyright notice. The licence covers the code, not the Cove name or the
+        logo, so please give your own copy its own name.
+      </p>
+
+      <h2>What Cove does not do</h2>
+      <p>
+        Cove has no app store listing, no nitro tier, no animated stickers and no bot marketplace.
+        It has no advertising and no tracker that follows you to other sites. It does not sell data.
+        It also does not pretend to be a large company: a single machine runs it, so a long outage
+        is possible and you should not use Cove as the only copy of anything you care about.
+      </p>
+
+      <h2>How it is built</h2>
+      <p>
+        The web app is React and TypeScript. The server is Node with Express, a WebSocket for live
+        events, and PostgreSQL for messages, pictures and accounts. Pictures live in the database,
+        so there is no separate file store to pay for or to secure. A service worker keeps the page
+        shell on your disk, so a second visit opens quickly.
+      </p>
+
+      <h2>If something goes wrong</h2>
+      <p>
+        Use the report button on a message or in a conversation, or the
+        <a href="/contact">contact page</a>. The operator reads both. Security reports are welcome
+        and are read before anything else. The <a href="/status">status page</a> shows whether the
+        app, the database and voice are up.
+      </p>
+      <div class="card">
+        <p>
+          Ready to look around? <a href="/">Open Cove</a>. The
+          <a href="/faq">questions page</a> answers the common ones.
+        </p>
+      </div>
+`;
+
+const FAQ_ITEMS = [
+  {
+    q: 'Is Cove free to use?',
+    a: [
+      'Yes. Every feature is free: servers, channels, roles, direct messages, voice rooms, screen share and the Windows app. There is no paid tier, no message limit you can buy your way out of, and no advertising.',
+      'The live site costs about three dollars a month to run. Voice is peer to peer, so a long call does not add to that bill.',
+    ],
+  },
+  {
+    q: 'Is Cove open source?',
+    a: [
+      'Yes. The server, the web app, the deploy files and the smoke tests are public under the MIT licence at github.com/btwfrost/cove. You can read what happens to a message, change the code, and run your own copy.',
+      'The name and the logo are not part of the licence. If you run a copy, give it another name.',
+    ],
+  },
+  {
+    q: 'Can I run my own Cove server?',
+    a: [
+      'The licence lets you. The repository does not include an install guide, and the operator does not support other deployments, so you work it out from the code and the deploy files.',
+      'You need Node, PostgreSQL and a host that can keep a WebSocket open. A small machine is enough, because audio does not go through the server.',
+    ],
+  },
+  {
+    q: 'How good is the voice, and how many people fit in a room?',
+    a: [
+      'Voice goes straight between browsers, so the delay is one hop, not two. You can pick 24, 32 or 48 kbps in Account, and a noise gate cuts background hiss when you are not talking.',
+      'A room holds eight people. That limit keeps the upload from each browser small and the quality high. When a network blocks the direct path, Cove uses a relay from Cloudflare and the call still connects.',
+    ],
+  },
+  {
+    q: 'What does Cove store about me?',
+    a: [
+      'Your username, a hashed password, your profile text and picture, your messages, your pictures and your sign-in sessions. If you turn on two-factor sign-in, Cove keeps a secret for your authenticator app and hashed recovery codes.',
+      'There is no advertising tracker and no third-party analytics script. Messages sit in a PostgreSQL database in London. The privacy notice lists each item and how long it stays.',
+    ],
+  },
+  {
+    q: 'Can I delete my data?',
+    a: [
+      'Yes. You can delete a message, a picture or your account. Ask through the contact page and the operator answers a data request: a copy of what is held, or deletion of the account.',
+      'A server owner can also set an old-message limit of 30, 90 or 365 days, and Cove then removes older messages in that server by itself.',
+    ],
+  },
+  {
+    q: 'How does the Windows app update itself?',
+    a: [
+      'Install it once. After that the app checks for a new build ten seconds after it starts and every six hours, downloads it in the background, and offers Restart now. The Cove menu has a Check for updates item.',
+      'The build is not signed with a paid certificate, so the first install asks SmartScreen for More info, then Run anyway. Later updates arrive inside the app, from the project repository, not from a store.',
+    ],
+  },
+  {
+    q: 'Why do I see a slow-mode message or a rate limit?',
+    a: [
+      'A channel owner can turn on slow mode: off, 5, 10, 30 or 60 seconds between messages. It keeps a busy channel readable. The server answers with the number of seconds to wait, and your text stays in the box.',
+      'The server also limits requests per visitor: 600 reads and 120 writes a minute, 12 messages in ten seconds, and 20 picture uploads an hour. Normal talk never reaches these numbers. They exist to stop floods and scrapers.',
+    ],
+  },
+  {
+    q: 'How do I report abuse?',
+    a: [
+      'Use the report button on the message or in the conversation. Pick a reason, add a note if you want, and send it. The operator sees the message, the person and your note in a private inbox, and nobody else can read it.',
+      'For anything urgent, or for a security problem, use the contact page. Reports about a child, a threat or a crime are read first.',
+    ],
+  },
+];
+
+const FAQ_BODY = `
+      <h1>Questions about Cove</h1>
+      <p class="lede">
+        Short answers about cost, the licence, voice, privacy, the Windows app and the limits. If
+        your question is missing, <a href="/contact">send it</a>.
+      </p>
+${FAQ_ITEMS.map(
+  (item) => `      <h2>${item.q}</h2>\n${item.a.map((text) => `      <p>${text}</p>`).join('\n')}`,
+).join('\n')}
+`;
+
+const FAQ_JSON_LD = JSON.stringify(
+  {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: FAQ_ITEMS.map((item) => ({
+      '@type': 'Question',
+      name: item.q,
+      acceptedAnswer: { '@type': 'Answer', text: item.a.join(' ') },
+    })),
+  },
+  null,
+  2,
+).replace(/</g, '\\u003c');
+
+export function contentPages() {
+  return [
+    {
+      path: '/about',
+      html: page({
+        path: '/about',
+        title: 'About Cove — open source chat and voice, run by one person',
+        description:
+          'What Cove is, who runs it, why peer-to-peer voice stays cheap, what the MIT licence allows, what Cove does not do, and how to report a problem.',
+        body: ABOUT,
+      }),
+    },
+    {
+      path: '/faq',
+      html: page({
+        path: '/faq',
+        title: 'Cove questions — cost, privacy, voice and the Windows app',
+        description:
+          'Answers about Cove: free use, the open source licence, self-hosting, voice quality, what is stored, deletion, self-updates, rate limits and reporting abuse.',
+        body: FAQ_BODY,
+        jsonLd: FAQ_JSON_LD,
+      }),
+    },
+  ];
+}

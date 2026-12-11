@@ -1,0 +1,309 @@
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Flag, Pencil, Reply, SmilePlus, Trash2 } from 'lucide-react';
+import { openModal, useApp } from '../../lib/store';
+import {
+  deleteDmMessage,
+  deleteMessage,
+  editDmMessage,
+  editMessage,
+  reactTo,
+} from '../../lib/chat';
+import { fullStamp, timeOfDay } from '../../lib/time';
+import { memberRoleColor } from '../../lib/roles';
+import { MessageText } from '../../lib/text';
+import type { GuildMember, Message } from '../../lib/types';
+import { Avatar } from '../ui';
+
+const EMOJI = ['👍', '🔥', '😂', '❤️', '🎉', '👀', '🙌', '✅'];
+
+export function MessageRow({
+  message,
+  member,
+  grouped,
+  isOwn,
+  canDelete,
+  presences,
+  currentUserId,
+  editing,
+  onStartEdit,
+  onStopEdit,
+  onReply,
+  onOpenThread,
+}: {
+  message: Message;
+  member: GuildMember | null;
+  onReply?: () => void;
+  onOpenThread?: () => void;
+  grouped: boolean;
+  isOwn: boolean;
+  canDelete: boolean;
+  presences: Record<string, string>;
+  currentUserId: string | null;
+  editing: boolean;
+  onStartEdit: () => void;
+  onStopEdit: () => void;
+}) {
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [draft, setDraft] = useState(message.content);
+  const [confirming, setConfirming] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    if (!editing) return;
+    setDraft(message.content);
+    const node = inputRef.current;
+    if (node) {
+      node.focus();
+      node.setSelectionRange(node.value.length, node.value.length);
+    }
+  }, [editing, message.content]);
+
+  const name = member?.displayName ?? 'Former member';
+  const color = member?.avatarColor ?? '#64748b';
+  const guild = useApp((state) => state.guilds.find((g) => g.id === state.activeGuildId) ?? null);
+  const roleColor = memberRoleColor(guild, member);
+  const offline = (presences[message.authorId] ?? 'offline') === 'offline';
+  const reactions = Object.entries(message.reactions ?? {});
+
+  async function saveEdit() {
+    const next = draft.trim();
+    if (!next || next === message.content) {
+      onStopEdit();
+      return;
+    }
+    if (message.dmId) await editDmMessage(message.dmId, message.id, next);
+    else await editMessage(message.id, next);
+    onStopEdit();
+  }
+
+  function removeThis() {
+    if (message.dmId) void deleteDmMessage(message.dmId, message.id);
+    else void deleteMessage(message.channelId, message.id);
+  }
+
+  return (
+    <div
+      className={`group relative rounded-lg px-2 py-0.5 transition hover:bg-ink-750/60 ${
+        grouped ? '' : 'mt-3'
+      } ${message.pending ? 'opacity-60' : ''}`}
+    >
+      <div className="flex gap-3">
+        <div className="w-9 shrink-0">
+          {grouped ? (
+            <span className="mt-1 hidden select-none text-[10px] text-slate-600 group-hover:block">
+              {timeOfDay(message.createdAt)}
+            </span>
+          ) : (
+            <Avatar name={name} color={color} size={36} src={member?.avatarUrl} />
+          )}
+        </div>
+
+        <div className="min-w-0 flex-1 pb-0.5">
+          {grouped ? null : (
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="text-[0.9rem] font-semibold text-slate-100"
+                style={roleColor ? { color: roleColor } : undefined}
+              >
+                {name}
+              </span>
+              {isOwn ? (
+                <span className="rounded bg-ink-650 px-1 py-[1px] text-[9px] font-bold uppercase tracking-wide text-slate-400">
+                  you
+                </span>
+              ) : null}
+              {offline ? (
+                <span className="text-[9px] uppercase tracking-wide text-slate-600">away</span>
+              ) : null}
+              <span className="text-[10px] text-slate-500" title={fullStamp(message.createdAt)}>
+                {fullStamp(message.createdAt)}
+              </span>
+            </div>
+          )}
+
+          {editing ? (
+            <div className="mt-1">
+              <textarea
+                ref={inputRef}
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && !event.shiftKey) {
+                    event.preventDefault();
+                    void saveEdit();
+                  }
+                  if (event.key === 'Escape') onStopEdit();
+                }}
+                rows={3}
+                className="w-full resize-none rounded-lg border border-ink-600 bg-ink-900 px-3 py-2 text-sm text-slate-100 focus:border-tide-500/60 focus:outline-none"
+              />
+              <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
+                <button
+                  type="button"
+                  onClick={() => void saveEdit()}
+                  className="rounded-md bg-tide-400 px-2 py-1 font-semibold text-ink-900 hover:bg-tide-300"
+                >
+                  Save
+                </button>
+                <button type="button" onClick={onStopEdit} className="hover:text-slate-300">
+                  Cancel
+                </button>
+                <span>Enter saves · Esc cancels</span>
+              </div>
+            </div>
+          ) : (
+            <div className={grouped ? 'mt-0' : 'mt-0.5'}>
+              {message.replyTo ? (
+                <div className="mb-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-slate-500">
+                  <Reply size={11} className="shrink-0" />
+                  <span className="shrink-0 font-medium text-slate-400">
+                    {message.replyTo.authorName}
+                  </span>
+                  <span className="truncate">{message.replyTo.content}</span>
+                </div>
+              ) : null}
+              <MessageText content={message.content} />
+              {message.editedAt ? (
+                <span className="ml-1.5 text-[10px] text-slate-600">(edited)</span>
+              ) : null}
+            </div>
+          )}
+
+          {message.replyCount && message.replyCount > 0 && onOpenThread ? (
+            <button
+              type="button"
+              onClick={onOpenThread}
+              className="mt-1 flex items-center gap-1 text-[11px] font-medium text-tide-300 transition hover:text-tide-200"
+            >
+              <Reply size={11} />
+              {message.replyCount} {message.replyCount === 1 ? 'reply' : 'replies'}
+            </button>
+          ) : null}
+
+          {reactions.length > 0 ? (
+            <div className="mt-1.5 flex flex-wrap gap-1.5">
+              {reactions.map(([emoji, users]) => {
+                const mine = Boolean(currentUserId && users.includes(currentUserId));
+                return (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => void reactTo(message.id, emoji)}
+                    title={`${users.length} ${users.length === 1 ? 'reaction' : 'reactions'}`}
+                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition ${
+                      mine
+                        ? 'border-tide-500/50 bg-tide-500/15 text-tide-200'
+                        : 'border-ink-600 bg-ink-750 text-slate-300 hover:border-ink-500'
+                    }`}
+                  >
+                    <span>{emoji}</span>
+                    <span className="font-semibold">{users.length}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="absolute -top-3 right-2 hidden items-center gap-0.5 rounded-lg border border-ink-600 bg-ink-750 p-0.5 shadow-panel group-hover:flex">
+        {message.dmId ? null : (
+        <div className="relative">
+          <ToolButton title="Add a reaction" onClick={() => setPickerOpen((open) => !open)}>
+            <SmilePlus size={14} />
+          </ToolButton>
+          {pickerOpen ? (
+            <>
+              <div className="fixed inset-0 z-20" onClick={() => setPickerOpen(false)} />
+              <div className="absolute right-0 top-8 z-30 flex animate-pop-in gap-1 rounded-xl border border-ink-600 bg-ink-800 p-1.5 shadow-panel">
+                {EMOJI.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    onClick={() => {
+                      setPickerOpen(false);
+                      void reactTo(message.id, emoji);
+                    }}
+                    className="rounded-lg px-1.5 py-1 text-base transition hover:bg-ink-650"
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              </div>
+            </>
+          ) : null}
+        </div>
+        )}
+        {!message.dmId && !editing && !message.pending && onReply ? (
+          <ToolButton title="Reply" onClick={onReply}>
+            <Reply size={14} />
+          </ToolButton>
+        ) : null}
+        {isOwn && !editing ? (
+          <ToolButton title="Edit" onClick={onStartEdit}>
+            <Pencil size={14} />
+          </ToolButton>
+        ) : null}
+        {!isOwn && !editing && !message.pending ? (
+          <ToolButton
+            title="Report"
+            onClick={() =>
+              openModal({
+                kind: 'report',
+                target: message.dmId
+                  ? { dmMessageId: message.id, label: 'this message' }
+                  : { messageId: message.id, label: 'this message' },
+              })
+            }
+          >
+            <Flag size={14} />
+          </ToolButton>
+        ) : null}
+        {canDelete && !editing ? (
+          <ToolButton
+            title={confirming ? 'Click again to delete' : 'Delete'}
+            onClick={() => {
+              if (confirming) {
+                removeThis();
+                setConfirming(false);
+              } else {
+                setConfirming(true);
+                window.setTimeout(() => setConfirming(false), 2600);
+              }
+            }}
+            danger={confirming}
+          >
+            <Trash2 size={14} />
+          </ToolButton>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function ToolButton({
+  children,
+  onClick,
+  title,
+  danger,
+}: {
+  children: ReactNode;
+  onClick: () => void;
+  title: string;
+  danger?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      onClick={onClick}
+      className={`rounded-md p-1.5 transition ${
+        danger
+          ? 'bg-rose-500/20 text-rose-300'
+          : 'text-slate-400 hover:bg-ink-650 hover:text-white'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}

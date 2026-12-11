@@ -50,6 +50,7 @@ The live app is run by the project owner. The source is public, and the same cod
 - Made roles colour the name of their holder in the member list and in messages.
 - Private contact page for a data request, a rules question or a security report. Only the operator can read it. Mail to support@, reports@, abuse@, privacy@, security@ and legal@ at covevoice.com reaches the operator through Cloudflare Email Routing. Other addresses at the domain are currently dropped by the catch-all rule.
 - Made roles: the owner can make up to 20 roles with chosen colours and permissions (send messages, react, invite, manage channels, mention everyone) and give them to members, on top of the fixed owner/admin/member roles.
+- Written pages at `/about` (what Cove is, who runs it, why voice is cheap) and `/faq` (nine questions on cost, privacy, voice and the Windows app). The server sends them as plain HTML with their own title, description and question-and-answer data, so a search engine reads them without running the app.
 - Status page at `/status`: app, database, open connections and voice rooms, refreshed every 30 seconds.
 - Operator inbox at `/admin`: every report with the reporter, the target, the reason, the note and a handled button, plus the private contact messages. Only the operator account can open it; everyone else gets 403.
 - Updates inside the Windows app: it checks on start and every six hours, downloads the new build in the background and offers **Restart now**. The Cove menu has **Check for updates**. No second installer download.
