@@ -10,7 +10,9 @@ primary_region = "lhr"
   NODE_ENV = "production"
   # Fly's proxy is the TLS endpoint, so the app must listen on all interfaces
   # and trust X-Forwarded-Proto to send HSTS and Secure cookies.
-  HOST = "0.0.0.0"
+  # `::` is dual stack: the public proxy arrives over IPv4, and the other
+  # machines arrive over the private network, which is IPv6 only.
+  HOST = "::"
   COVE_PORT = "8787"
   TRUST_PROXY = "true"
   ALLOW_SIGNUP = "true"
