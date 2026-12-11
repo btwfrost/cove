@@ -69,7 +69,7 @@ export async function statusHandler(_req, res) {
   // with no answer stays unknown instead of painted green.
   const [data, peers] = await Promise.all([
     withTimeout(counts(), DB_TIMEOUT_MS, null),
-    withTimeout(peerHealth(), 800, []),
+    withTimeout(peerHealth(), 1_800, []),
   ]);
   const database = data ? 'up' : 'down';
   const servers = regionList().map((region) => {

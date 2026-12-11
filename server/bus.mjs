@@ -198,16 +198,25 @@ export function forgetRemoteVoice() {
 /**
  * Asks each peer whether it is up, and which place it runs in. Used by the
  * status page so it never paints a region green without a real answer.
+ *
+ * A machine on the other side of the world can take a second to answer the
+ * first time (a cold socket and a cold route), so the limit is generous and
+ * the answer is kept for a few seconds. Without the cache, every status view
+ * would repeat the slow probe, and a 437 ms answer was racing a 450 ms limit.
  */
+let healthCache = { at: 0, value: [] };
+const HEALTH_MS = 5_000;
+
 export async function peerHealth() {
   if (!BUS_ON) return [];
-  return Promise.all(
+  if (Date.now() - healthCache.at < HEALTH_MS) return healthCache.value;
+  const value = await Promise.all(
     PEERS.map(async (peer) => {
       const started = Date.now();
       try {
         const res = await fetch(`${peer}/internal/health`, {
           headers: { 'x-cove-bus': SECRET },
-          signal: AbortSignal.timeout(450),
+          signal: AbortSignal.timeout(1_500),
         });
         if (!res.ok) return { ok: false, region: '', ms: Date.now() - started };
         const data = await res.json();
@@ -217,6 +226,8 @@ export async function peerHealth() {
       }
     }),
   );
+  healthCache = { at: Date.now(), value };
+  return value;
 }
 
 /** Compares the shared secret without leaking its length or timing. */
