@@ -16,7 +16,7 @@ import type {
 export type View = 'guild' | 'dms' | 'friends';
 
 export type State = {
-  phase: 'loading' | 'anon' | 'ready';
+  phase: 'loading' | 'anon' | 'ready' | 'offline';
   user: User | null;
   guilds: Guild[];
   readState: Record<string, number>;

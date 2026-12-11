@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import {
+  ArrowLeft,
   Check,
   Copy,
   Crown,
@@ -73,15 +74,73 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'danger', label: 'Danger zone' },
 ];
 
-export function GuildSettings() {
+const TAB_SLUGS: Record<Tab, string> = {
+  overview: '/settings/server',
+  roles: '/settings/server/roles',
+  members: '/settings/server/members',
+  invites: '/settings/server/invites',
+  danger: '/settings/server/danger',
+};
+
+function tabFromPath(pathname: string): Tab | null {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase();
+  for (const [tab, slug] of Object.entries(TAB_SLUGS) as [Tab, string][]) {
+    if (clean === slug) return tab;
+  }
+  return null;
+}
+
+export function GuildSettings({ initialTab }: { initialTab?: string }) {
   const guild = useApp((state) => state.guilds.find((g) => g.id === state.activeGuildId) ?? null);
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useState<Tab>(() => {
+    const fromPath = tabFromPath(window.location.pathname);
+    if (fromPath) return fromPath;
+    const wanted = String(initialTab ?? '').toLowerCase();
+    return (Object.keys(TAB_SLUGS) as Tab[]).find((one) => one === wanted) ?? 'overview';
+  });
+
+  useEffect(() => {
+    const onPop = () => {
+      const next = tabFromPath(window.location.pathname);
+      if (next) setTab(next);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  function changeTab(next: Tab) {
+    setTab(next);
+    window.history.replaceState({}, '', TAB_SLUGS[next]);
+  }
+
+  function leave() {
+    window.history.replaceState({}, '', '/');
+    closeModal();
+  }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') leave();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (!guild) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-ink-900">
       <header className="flex shrink-0 items-center gap-3 border-b border-ink-700 px-4 py-3 sm:px-6">
+        <button
+          type="button"
+          onClick={leave}
+          title="Back"
+          aria-label="Back to Cove"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-ink-600 text-slate-300 transition hover:border-ink-500 hover:text-white"
+        >
+          <ArrowLeft size={16} />
+        </button>
         <div className="min-w-0 flex-1">
           <p className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-slate-500">
             Server settings
@@ -90,7 +149,7 @@ export function GuildSettings() {
         </div>
         <button
           type="button"
-          onClick={closeModal}
+          onClick={leave}
           className="rounded-xl border border-ink-600 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-ink-500 hover:text-white"
         >
           Done
@@ -103,7 +162,7 @@ export function GuildSettings() {
             <button
               key={entry.id}
               type="button"
-              onClick={() => setTab(entry.id)}
+              onClick={() => changeTab(entry.id)}
               className={`shrink-0 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${
                 tab === entry.id
                   ? 'bg-ink-650 text-white'

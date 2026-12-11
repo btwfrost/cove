@@ -98,7 +98,7 @@ app.get('/robots.txt', (_req, res) => {
 // One cheap limiter for the whole API. Pictures and the status route are
 // skipped, because a page loads many pictures at once and monitors poll status.
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX = 240;
+const RATE_MAX = 900;
 // The smoke suite and local development fire hundreds of requests from one
 // address. The limiter is on in production (Fly sets NODE_ENV), and can be
 // forced anywhere with COVE_RATE_LIMIT=on.
@@ -110,6 +110,9 @@ app.use('/api', (req, res, next) => {
   if (!RATE_ENABLED) return next();
   const mediaRead = req.method === 'GET' && req.path.startsWith('/media/');
   if (mediaRead || req.path === '/status') return next();
+  // One page load reads these straight away. A 429 here used to look like a
+  // logout, so they do not count.
+  if (req.method === 'GET' && (req.path === '/bootstrap' || req.path === '/config')) return next();
 
   const key = req.ip || req.socket.remoteAddress || 'unknown';
   const now = Date.now();
@@ -190,14 +193,18 @@ if (fs.existsSync(indexFile)) {
     express.static(dist, {
       index: false,
       setHeaders(res, filePath) {
-        if (filePath.endsWith('index.html')) res.setHeader('Cache-Control', 'no-cache');
+        if (filePath.endsWith('index.html')) {
+          // The page shell changes only at deploy time, so the edge may keep it
+          // for a minute. Assets are hashed and cached for a year.
+          res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+        }
       },
     }),
   );
 
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
-    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
     res.sendFile(indexFile);
   });
 } else {

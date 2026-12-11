@@ -1761,6 +1761,48 @@ export function createApi(express) {
     });
   });
 
+  // What this account has used against the limits, for the gauges in settings.
+  // The numbers come from the tables, not from the in-memory limiter, so a
+  // restart does not reset them.
+  router.get('/limits', requireAuth, async (req, res) => {
+    const at = Date.now();
+    const [reportRow, contactRow, mediaRow, messageRow] = await Promise.all([
+      one('SELECT COUNT(*)::int AS n FROM reports WHERE reporter_id = $1 AND created_at > $2', [
+        req.user.id,
+        at - 60 * 60_000,
+      ]),
+      one('SELECT COUNT(*)::int AS n FROM contact_messages WHERE user_id = $1 AND created_at > $2', [
+        req.user.id,
+        at - 24 * 60 * 60_000,
+      ]),
+      one('SELECT COUNT(*)::int AS n FROM media WHERE owner_id = $1 AND created_at > $2', [
+        req.user.id,
+        at - 60 * 60_000,
+      ]),
+      one('SELECT COUNT(*)::int AS n FROM messages WHERE author_id = $1 AND created_at > $2', [
+        req.user.id,
+        at - 60_000,
+      ]),
+    ]);
+
+    const window = (id, label, used, limit, period) => ({
+      id,
+      label,
+      used: Math.min(Math.max(Number(used ?? 0), 0), limit),
+      limit,
+      period,
+    });
+
+    res.json({
+      windows: [
+        window('messages', 'Messages sent', messageRow?.n, 12, 'minute'),
+        window('reports', 'Reports sent', reportRow?.n, 5, 'hour'),
+        window('media', 'Pictures uploaded', mediaRow?.n, 20, 'hour'),
+        window('contact', 'Messages to the operator', contactRow?.n, 3, 'day'),
+      ],
+    });
+  });
+
   /* ------------------------------------------------------------ two factor auth */
 
   router.post('/2fa/setup', requireAuth, async (req, res) => {

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { LogOut, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowLeft, LogOut, ShieldCheck, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { setSoundsEnabled, soundsEnabled } from '../lib/sounds';
 import { ACCENTS, applyAccent, closeModal, store, toast, useApp } from '../lib/store';
@@ -7,6 +7,7 @@ import type { PresenceStatus } from '../lib/types';
 import { Avatar, Banner, Button, Field, STATUS_LABEL, StatusDot, inputClass } from './ui';
 import { PicturePicker } from './picture';
 import { TwoFactorPanel } from './twofactor';
+import { LimitsCard } from './limits';
 
 type Tab = 'profile' | 'account' | 'security' | 'legal';
 
@@ -19,15 +20,74 @@ const TABS: { id: Tab; label: string }[] = [
 
 const LOCAL_VERSION = '1.0.1';
 
-export function UserSettings() {
+const TAB_SLUGS: Record<Tab, string> = {
+  profile: '/settings',
+  account: '/settings/account',
+  security: '/settings/security',
+  legal: '/settings/legal',
+};
+
+/** The tab a path points at, if it is a settings path. */
+function tabFromPath(pathname: string): Tab | null {
+  const clean = pathname.replace(/\/+$/, '').toLowerCase();
+  for (const [tab, slug] of Object.entries(TAB_SLUGS) as [Tab, string][]) {
+    if (clean === slug) return tab;
+  }
+  return null;
+}
+
+export function UserSettings({ initialTab }: { initialTab?: string }) {
   const user = useApp((state) => state.user);
-  const [tab, setTab] = useState<Tab>('profile');
+  const [tab, setTab] = useState<Tab>(() => {
+    const fromPath = tabFromPath(window.location.pathname);
+    if (fromPath) return fromPath;
+    const wanted = String(initialTab ?? '').toLowerCase();
+    return (Object.keys(TAB_SLUGS) as Tab[]).find((one) => one === wanted) ?? 'profile';
+  });
+
+  // The browser Back button moves between tabs while this page is open.
+  useEffect(() => {
+    const onPop = () => {
+      const next = tabFromPath(window.location.pathname);
+      if (next) setTab(next);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  function changeTab(next: Tab) {
+    setTab(next);
+    window.history.replaceState({}, '', TAB_SLUGS[next]);
+  }
+
+  function leave() {
+    window.history.replaceState({}, '', '/');
+    closeModal();
+  }
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') leave();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (!user) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-ink-900">
       <header className="flex shrink-0 items-center gap-3 border-b border-ink-700 px-4 py-3 sm:px-6">
+        <button
+          type="button"
+          onClick={leave}
+          title="Back"
+          aria-label="Back to Cove"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-ink-600 text-slate-300 transition hover:border-ink-500 hover:text-white"
+        >
+          <ArrowLeft size={16} />
+        </button>
         <div className="min-w-0 flex-1">
           <p className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-slate-500">
             User settings
@@ -36,7 +96,7 @@ export function UserSettings() {
         </div>
         <button
           type="button"
-          onClick={closeModal}
+          onClick={leave}
           className="rounded-xl border border-ink-600 px-3 py-1.5 text-xs font-medium text-slate-300 transition hover:border-ink-500 hover:text-white"
         >
           Done
@@ -49,7 +109,7 @@ export function UserSettings() {
             <button
               key={entry.id}
               type="button"
-              onClick={() => setTab(entry.id)}
+              onClick={() => changeTab(entry.id)}
               className={`shrink-0 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${
                 tab === entry.id
                   ? 'bg-ink-650 text-white'
@@ -292,6 +352,7 @@ function Account() {
         </span>
       </button>
 
+      <LimitsCard />
       <UpdateCard />
     </div>
   );

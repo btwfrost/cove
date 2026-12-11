@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import { api } from './lib/api';
+import { api, ApiError } from './lib/api';
 import {
   applyBootstrap,
   closeModal,
@@ -59,8 +59,43 @@ async function boot() {
 
     const invite = INVITE_PATH.exec(window.location.pathname);
     if (invite) store.set({ modal: { kind: 'join-invite', code: invite[1] } });
-  } catch {
-    store.set({ phase: 'anon' });
+
+    const path = window.location.pathname.replace(/\/+$/, '/').toLowerCase();
+    if (path.startsWith('/settings/server')) store.set({ modal: { kind: 'guild-settings' } });
+    else if (path.startsWith('/settings')) store.set({ modal: { kind: 'user-settings' } });
+  } catch (error) {
+    // A slow cold start, a dropped connection or a 429 is not a logout. Only
+    // the server saying the session is gone sends someone back to the login
+    // screen; anything else is worth another try, then a plain retry card.
+    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+      store.set({ phase: 'anon' });
+      return;
+    }
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await new Promise((resolve) => window.setTimeout(resolve, 1200 + attempt * 1800));
+      try {
+        const data = await api.bootstrap();
+        applyBootstrap(data);
+        const firstGuild = data.guilds[0] ?? null;
+        const firstText = firstGuild?.channels.find((channel) => channel.type === 'text') ?? null;
+        store.set({
+          activeGuildId: firstGuild ? firstGuild.id : null,
+          activeChannelId: firstText ? firstText.id : null,
+          phase: 'ready',
+        });
+        if (firstText) void loadMessages(firstText.id);
+        startSocket();
+        void refreshDms();
+        void refreshFriends();
+        return;
+      } catch (again) {
+        if (again instanceof ApiError && (again.status === 401 || again.status === 403)) {
+          store.set({ phase: 'anon' });
+          return;
+        }
+      }
+    }
+    store.set({ phase: 'offline' });
   }
 }
 
@@ -90,6 +125,18 @@ export default function App() {
 
   useEffect(() => () => stopSocket(), []);
 
+  // Browser Back from /settings returns to the app, not to a blank shell.
+  useEffect(() => {
+    function onPop() {
+      const path = window.location.pathname.replace(/\/+$/, '/').toLowerCase();
+      const modal = store.get().modal.kind;
+      const open = modal === 'user-settings' || modal === 'guild-settings';
+      if (path === '/' && open) closeModal();
+    }
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const target = event.target as HTMLElement | null;
@@ -111,6 +158,7 @@ export default function App() {
   }, [paletteOpen]);
 
   if (phase === 'loading') return <Splash />;
+  if (phase === 'offline') return <NoConnection onRetry={() => store.set({ phase: 'loading' })} />;
 
   const legalPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
   if (legalPath === '/terms' || legalPath === '/privacy' || legalPath === '/rules') {
@@ -139,6 +187,27 @@ function Splash() {
         <Logo size={64} />
       </div>
       <p className="font-display text-sm tracking-[0.2em] text-slate-600">COVE</p>
+    </div>
+  );
+}
+
+/** Shown only after a slow start failed twice. It never signs anyone out. */
+function NoConnection({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="flex h-[100dvh] w-full flex-col items-center justify-center gap-4 bg-ink-900 px-6 text-center">
+      <Logo size={56} />
+      <h1 className="font-display text-xl font-semibold text-white">Cove is taking a while</h1>
+      <p className="max-w-sm text-sm leading-relaxed text-slate-400">
+        The server did not answer. Your session is still here, so a retry should take you
+        straight back in.
+      </p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="rounded-xl bg-tide-400 px-4 py-2 text-sm font-semibold text-ink-900 transition hover:bg-tide-300"
+      >
+        Try again
+      </button>
     </div>
   );
 }
