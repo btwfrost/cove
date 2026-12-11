@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "description": "Cove for Windows: the chat and voice app in its own window.",
+  "author": {
+    "name": "Cove"
+  },
   "license": "MIT",
   "main": "main.js",
   "scripts": {
@@ -29,7 +32,7 @@
       "package.json"
     ],
     "win": {
-      "icon": "build/icon.png",
+      "icon": "build/icon.ico",
       "target": [
         {
           "target": "nsis",
@@ -45,6 +48,8 @@
       }
     ],
     "nsis": {
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,

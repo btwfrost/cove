@@ -5,6 +5,7 @@
 Live instance: **<https://covevoice.com>** — run by the project owner.
 
 ![Cove chat](docs/app.png)
+![Direct messages and friends](docs/direct-messages.png)
 
 ## Open source, one official instance
 
@@ -25,6 +26,7 @@ Live instance: **<https://covevoice.com>** — run by the project owner.
 - Two-factor sign-in: any authenticator app, six digits, plus eight one-time recovery codes.
 - Customisation: accent colour and a short bio, saved to your account.
 - Ctrl K quick switch, member list, phone and small-screen layout.
+- Reporting: a Report button on every message and in every conversation, seven reasons, an optional note, a private report log for the operator, and a 5-per-hour limit so the button cannot be used to flood.
 - Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone access for voice only.
 - Error boundaries: a broken view shows a retry card instead of a blank page.
 
@@ -48,6 +50,16 @@ What is on by default:
 - Sign-up can require a Cloudflare Turnstile token; the server checks it with the secret key, and the token check cannot be pointed at another host.
 - Every SQL statement is parameterised; message bodies are capped at 4,000 characters and request bodies at 96 KB; errors return a short message with no stack trace.
 - Servers are invite-only. Voice audio is never recorded, and the server does not relay it unless the operator adds TURN, which passes encrypted media through without storing it.
+
+## Rules, terms and privacy
+
+Three pages ship with the app and are linked from sign-in, from account settings and from every report dialog:
+
+- `/rules` — the community rules: what may not be posted, what counts as abuse of the service, voice recording, and how reporting works.
+- `/terms` — age (13+), the account, ownership of your messages, acceptable use, ending your use, limits of responsibility, changes and law.
+- `/privacy` — what is stored (account, messages, reports), what is never stored (voice audio, readable passwords), who processes it (Cloudflare, Fly.io, Neon, Google Fonts), how long, your choices, cookies, and where the data sits.
+
+Reports go to a `reports` table with the reporter, the target, the reason, the note and the time. Nothing is auto-deleted: the operator reads the report and acts. The reported person is never told who reported them.
 
 ## Limits worth knowing
 

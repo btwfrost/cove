@@ -96,4 +96,8 @@ export type ModalState =
   | { kind: 'channel-settings'; channelId: string }
   | { kind: 'user-settings' }
   | { kind: 'join-invite'; code?: string }
-  | { kind: 'new-dm' };
+  | { kind: 'new-dm' }
+  | {
+      kind: 'report';
+      target: { userId?: string; messageId?: string; dmMessageId?: string; label: string };
+    };

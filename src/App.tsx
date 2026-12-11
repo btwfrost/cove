@@ -19,6 +19,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ChannelSidebar, GuildRail, MemberSidebar, VoiceDock } from './components/panels';
 import { ChatView } from './components/chat';
 import { DmSidebar, DmView } from './components/direct';
+import { LegalPage } from './components/legal';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
 import { Toasts } from './components/Toasts';
@@ -107,6 +108,12 @@ export default function App() {
   }, [paletteOpen]);
 
   if (phase === 'loading') return <Splash />;
+
+  const legalPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  if (legalPath === '/terms' || legalPath === '/privacy' || legalPath === '/rules') {
+    return <LegalPage path={legalPath} />;
+  }
+
   if (phase === 'anon') return <AuthScreen onDone={() => void boot()} />;
 
   return (

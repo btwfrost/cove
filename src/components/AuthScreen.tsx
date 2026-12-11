@@ -256,6 +256,22 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
             New accounts start with their own server, a <span className="text-slate-400">#general</span>{' '}
             channel and a voice lounge.
           </p>
+
+          <p className="mt-3 text-center text-[11px] leading-relaxed text-slate-600">
+            By continuing you agree to the{' '}
+            <a href="/terms" className="text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline">
+              terms
+            </a>{' '}
+            and the{' '}
+            <a href="/rules" className="text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline">
+              rules
+            </a>
+            . Read the{' '}
+            <a href="/privacy" className="text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline">
+              privacy notice
+            </a>
+            .
+          </p>
         </div>
       </section>
     </div>

@@ -706,6 +706,71 @@ try {
     JSON.stringify(disable.data),
   );
 
+  /* --------------------------------------------------------------- reports */
+
+  const reportedMessage = await bob.request('POST', `/channels/${textChannel.id}/messages`, {
+    content: 'report me',
+  });
+  check('a message to report is posted', reportedMessage.status === 201);
+
+  const reportMessage = await alice.request('POST', '/reports', {
+    reason: 'spam',
+    messageId: reportedMessage.data.message.id,
+    note: '  repeated adverts  ',
+  });
+  check('a message can be reported', reportMessage.status === 201, JSON.stringify(reportMessage.data));
+
+  const reportUser = await alice.request('POST', '/reports', {
+    reason: 'harassment',
+    userId: regBob.data.user.id,
+  });
+  check('a person can be reported', reportUser.status === 201, JSON.stringify(reportUser.data));
+
+  const badReason = await alice.request('POST', '/reports', {
+    reason: 'because',
+    userId: regBob.data.user.id,
+  });
+  check('an unknown reason is refused', badReason.status === 400);
+
+  const selfReport = await alice.request('POST', '/reports', {
+    reason: 'spam',
+    userId: reg.data.user.id,
+  });
+  check('reporting yourself is refused', selfReport.status === 400);
+
+  const duplicate = await alice.request('POST', '/reports', {
+    reason: 'harassment',
+    userId: regBob.data.user.id,
+  });
+  check('the same report twice collapses', duplicate.status === 200, JSON.stringify(duplicate.data));
+
+  const mineReports = await alice.request('GET', '/reports/mine');
+  check(
+    'my reports list two entries with a status',
+    mineReports.data.reports?.length === 2 &&
+      mineReports.data.reports.every((entry) => entry.status === 'received'),
+    JSON.stringify(mineReports.data),
+  );
+  check(
+    'a report does not include the reported person',
+    !JSON.stringify(mineReports.data).includes(regBob.data.user.id),
+  );
+
+  const stillThere = await alice.request('GET', `/channels/${textChannel.id}/messages`);
+  check(
+    'a reported message stays readable',
+    stillThere.data.messages?.some((message) => message.content === 'report me'),
+  );
+
+  let lastReport = null;
+  for (let i = 0; i < 6; i += 1) {
+    lastReport = await carol.request('POST', '/reports', {
+      reason: 'spam',
+      userId: reg.data.user.id,
+    });
+  }
+  check('report spam is rate limited', lastReport?.status === 429, JSON.stringify(lastReport?.data));
+
   bobWs.close();
   aliceWs.close();
   const offline = await alice.wait('presence').catch(() => null);

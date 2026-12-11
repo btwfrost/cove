@@ -98,7 +98,11 @@ function createMainWindow() {
 
   mainWindow.webContents.on('did-finish-load', () => {
     if (SMOKE) {
-      console.log('ready');
+      // Print what actually loaded, so a smoke run can prove it reached Cove
+      // and did not land on an error page.
+      const url = mainWindow.webContents.getURL();
+      const title = mainWindow.webContents.getTitle();
+      console.log(`ready url=${url} title=${title}`);
       setTimeout(() => app.quit(), 200);
     }
   });

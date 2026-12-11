@@ -6,6 +6,7 @@ import {
   Mic,
   MicOff,
   Pencil,
+  Flag,
   PhoneOff,
   Send,
   SmilePlus,
@@ -446,6 +447,21 @@ export function MessageRow({
         {isOwn && !editing ? (
           <ToolButton title="Edit" onClick={onStartEdit}>
             <Pencil size={14} />
+          </ToolButton>
+        ) : null}
+        {!isOwn && !editing && !message.pending ? (
+          <ToolButton
+            title="Report"
+            onClick={() =>
+              openModal({
+                kind: 'report',
+                target: message.dmId
+                  ? { dmMessageId: message.id, label: 'this message' }
+                  : { messageId: message.id, label: 'this message' },
+              })
+            }
+          >
+            <Flag size={14} />
           </ToolButton>
         ) : null}
         {canDelete && !editing ? (

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  Flag,
   MessageSquarePlus,
   Search,
   Send,
@@ -15,6 +16,7 @@ import {
   dmById,
   openDms,
   openFriends,
+  openModal,
   refreshDms,
   refreshFriends,
   setActiveDm,
@@ -218,6 +220,20 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
             className="rounded-lg px-2 py-1.5 text-xs text-slate-500 transition hover:bg-ink-700 hover:text-slate-200"
           >
             Friends
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              openModal({
+                kind: 'report',
+                target: { userId: peer.id, label: `@${peer.username}` },
+              })
+            }
+            className="rounded-lg p-1.5 text-slate-500 transition hover:bg-ink-700 hover:text-slate-200"
+            aria-label="Report this person"
+            title="Report this person"
+          >
+            <Flag size={14} />
           </button>
         </div>
       </header>

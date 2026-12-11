@@ -50,6 +50,18 @@ export const api = {
   bootstrap: () => request<Bootstrap>('/bootstrap'),
   config: () => request<{ turnstileSiteKey: string; siteOrigin: string | null }>('/config'),
 
+  report: (body: {
+    userId?: string;
+    messageId?: string;
+    dmMessageId?: string;
+    reason: 'spam' | 'harassment' | 'hate' | 'sexual' | 'violence' | 'scam' | 'other';
+    note?: string;
+  }) => request<{ ok: true }>('/reports', { method: 'POST', body: json(body) }),
+  myReports: () =>
+    request<{ reports: { id: string; reason: string; createdAt: number; status: string }[] }>(
+      '/reports/mine',
+    ),
+
   register: (body: {
     username: string;
     displayName: string;

@@ -138,6 +138,20 @@ CREATE TABLE IF NOT EXISTS login_challenges (
   expires_at BIGINT NOT NULL
 );
 
+-- Reports are kept even after the reported account or message is gone, so the
+-- ids are plain text: nothing here cascades away with the content.
+CREATE TABLE IF NOT EXISTS reports (
+  id             TEXT PRIMARY KEY,
+  reporter_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_user_id TEXT,
+  message_id     TEXT,
+  dm_message_id  TEXT,
+  guild_id       TEXT,
+  reason         TEXT NOT NULL,
+  note           TEXT,
+  created_at     BIGINT NOT NULL
+);
+
 -- Profile fields and two-factor state for accounts that already exist.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS accent TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT;
@@ -154,6 +168,9 @@ CREATE INDEX IF NOT EXISTS idx_friendships_requester ON friendships(requester_id
 CREATE INDEX IF NOT EXISTS idx_dm_messages_dm ON dm_messages(dm_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_dms_users ON dms(user_a, user_b);
 CREATE INDEX IF NOT EXISTS idx_login_challenges_expiry ON login_challenges(expires_at);
+CREATE INDEX IF NOT EXISTS idx_reports_created ON reports(created_at);
+CREATE INDEX IF NOT EXISTS idx_reports_target ON reports(target_user_id);
+CREATE INDEX IF NOT EXISTS idx_reports_reporter ON reports(reporter_id, created_at);
 `;
 
 /** Creates the tables. Safe to run on every boot. */
