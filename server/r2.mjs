@@ -1,19 +1,18 @@
 // Cloudflare R2 storage for pictures and clips.
 //
-// R2 speaks the S3 API, so this is a small AWS Signature V4 signer and a PUT.
-// No dependency is needed. Five variables turn it on:
+// R2 speaks the S3 API, so this is a small AWS Signature V4 signer with PUT,
+// GET and DELETE. No dependency is needed. The bucket stays private: nothing
+// is ever linked to directly, and every read goes through the app's own
+// permission checks first.
 //
-//   R2_ACCOUNT_ID  the Cloudflare account id
-//   R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY  the R2 API token pair
-//   R2_BUCKET      the bucket name
-//   R2_PUBLIC_BASE the public address of the bucket, such as
-//                  https://media.example.com or an r2.dev address
+//   R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET
 //
 // When any one of them is missing, the app keeps the bytes in Postgres.
 import crypto from 'node:crypto';
 
 const REGION = 'auto';
 const SERVICE = 's3';
+const EMPTY_HASH = crypto.createHash('sha256').update('').digest('hex');
 
 function sha256Hex(data) {
   return crypto.createHash('sha256').update(data).digest('hex');
@@ -52,7 +51,7 @@ export function signRequest({
     '',
     canonicalHeaders,
     signedHeaders,
-    payloadHash,
+    payloadHash ?? EMPTY_HASH,
   ].join('\n');
 
   const scope = `${dateStamp}/${region}/${service}/aws4_request`;
@@ -70,37 +69,54 @@ export function signRequest({
   };
 }
 
-/** The five values, or null when R2 is not configured. */
+/** The four values, or null when R2 is not configured. */
 export function r2Config() {
   const accountId = String(process.env.R2_ACCOUNT_ID ?? '').trim();
   const accessKeyId = String(process.env.R2_ACCESS_KEY_ID ?? '').trim();
   const secretAccessKey = String(process.env.R2_SECRET_ACCESS_KEY ?? '').trim();
   const bucket = String(process.env.R2_BUCKET ?? '').trim();
-  const publicBase = String(process.env.R2_PUBLIC_BASE ?? '').trim().replace(/\/+$/, '');
-  if (!accountId || !accessKeyId || !secretAccessKey || !bucket || !publicBase) return null;
-  return { accountId, accessKeyId, secretAccessKey, bucket, publicBase };
+  if (!accountId || !accessKeyId || !secretAccessKey || !bucket) return null;
+  return { accountId, accessKeyId, secretAccessKey, bucket };
 }
 
 export function r2Enabled() {
   return r2Config() !== null;
 }
 
-/** Stores one object and returns its public address. */
-export async function putObject(key, body, { contentType, cacheControl } = {}) {
+function objectPath(config, key) {
+  const parts = String(key).split('/');
+  // A key comes from our own rows, but a `..` segment would let a bad row
+  // address another path on the bucket host. Refuse it.
+  if (parts.some((part) => part === '' || part === '.' || part === '..')) {
+    throw new Error('bad media key');
+  }
+  return `/${config.bucket}/${parts.map((part) => encodeURIComponent(part)).join('/')}`;
+}
+
+// The real endpoint is R2. A self-hosted S3 (MinIO) or a test stub can set
+// R2_ENDPOINT instead.
+function endpoint(config) {
+  const custom = String(process.env.R2_ENDPOINT ?? '').trim().replace(/\/+$/, '');
+  if (custom) return custom.replace(/^https?:\/\//, '');
+  return `${config.accountId}.r2.cloudflarestorage.com`;
+}
+
+function scheme() {
+  return String(process.env.R2_ENDPOINT ?? '').trim().startsWith('http://') ? 'http' : 'https';
+}
+
+/** Stores one object. Returns the key it is stored under. */
+export async function putObject(key, body, { contentType } = {}) {
   const config = r2Config();
   if (!config) throw new Error('R2 is not configured.');
 
-  const host = `${config.accountId}.r2.cloudflarestorage.com`;
-  const path = `/${config.bucket}/${key
-    .split('/')
-    .map((part) => encodeURIComponent(part))
-    .join('/')}`;
+  const host = endpoint(config);
+  const path = objectPath(config, key);
   const payloadHash = sha256Hex(body);
   const headers = {
     'content-type': contentType ?? 'application/octet-stream',
     'x-amz-content-sha256': payloadHash,
   };
-  if (cacheControl) headers['cache-control'] = cacheControl;
 
   const signed = signRequest({
     method: 'PUT',
@@ -111,12 +127,11 @@ export async function putObject(key, body, { contentType, cacheControl } = {}) {
     accessKeyId: config.accessKeyId,
     secretAccessKey: config.secretAccessKey,
   });
-
   // The Host header belongs to fetch; sending it by hand upsets some runtimes.
   const outgoing = { ...signed };
   delete outgoing.host;
 
-  const answer = await fetch(`https://${host}${path}`, {
+  const answer = await fetch(`${scheme()}://${host}${path}`, {
     method: 'PUT',
     headers: outgoing,
     body,
@@ -126,6 +141,85 @@ export async function putObject(key, body, { contentType, cacheControl } = {}) {
     const detail = await answer.text().catch(() => '');
     throw new Error(`R2 said ${answer.status} ${detail.slice(0, 200)}`);
   }
+  return key;
+}
 
-  return `${config.publicBase}/${key}`;
+/**
+ * Asks for one object. The caller has already checked who may read it.
+ * Returns { ok: true, status, body, contentLength, contentRange, contentType }
+ * where body is a web stream, or { ok: false, status }.
+ */
+export async function getObject(key, { range } = {}) {
+  const config = r2Config();
+  if (!config) return { ok: false, status: 503 };
+
+  const host = endpoint(config);
+  const path = objectPath(config, key);
+  const headers = {};
+  if (range) headers.range = range;
+
+  const signed = signRequest({
+    method: 'GET',
+    host,
+    path,
+    headers,
+    accessKeyId: config.accessKeyId,
+    secretAccessKey: config.secretAccessKey,
+  });
+  const outgoing = { ...signed };
+  delete outgoing.host;
+
+  try {
+    const answer = await fetch(`${scheme()}://${host}${path}`, {
+      method: 'GET',
+      headers: outgoing,
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!answer.ok) {
+      // Drain the body so the socket can be reused, never throw on it.
+      await answer.text().catch(() => '');
+      return { ok: false, status: answer.status };
+    }
+    return {
+      ok: true,
+      status: answer.status,
+      body: answer.body,
+      contentLength: answer.headers.get('content-length'),
+      contentRange: answer.headers.get('content-range'),
+      contentType: answer.headers.get('content-type'),
+    };
+  } catch {
+    return { ok: false, status: 502 };
+  }
+}
+
+/** Removes one object. A missing object counts as success. */
+export async function deleteObject(key) {
+  const config = r2Config();
+  if (!config) return false;
+
+  const host = endpoint(config);
+  const path = objectPath(config, key);
+  const signed = signRequest({
+    method: 'DELETE',
+    host,
+    path,
+    headers: {},
+    accessKeyId: config.accessKeyId,
+    secretAccessKey: config.secretAccessKey,
+  });
+  const outgoing = { ...signed };
+  delete outgoing.host;
+
+  try {
+    const answer = await fetch(`${scheme()}://${host}${path}`, {
+      method: 'DELETE',
+      headers: outgoing,
+      signal: AbortSignal.timeout(10000),
+    });
+    await answer.text().catch(() => '');
+    return answer.ok || answer.status === 404;
+  } catch {
+    return false;
+  }
 }

@@ -151,8 +151,12 @@ export function rank(role) {
 const CACHE_MS = Number(process.env.COVE_PERM_CACHE_MS ?? 15_000);
 const CACHE_MAX = 20_000;
 const cache = new Map();
+// Bumped on every change. A load that started before a change must not store
+// its old answer after it, or a deny would wait for the whole TTL.
+let epoch = 0;
 
 export function forgetPermissions() {
+  epoch += 1;
   cache.clear();
 }
 
@@ -160,8 +164,10 @@ async function cached(key, load) {
   if (!(CACHE_MS > 0)) return load();
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+  const startedAt = epoch;
   const value = await load();
   if (value === null || value === undefined) return value;
+  if (startedAt !== epoch) return value;
   if (cache.size >= CACHE_MAX) cache.clear();
   cache.set(key, { at: Date.now(), value });
   return value;

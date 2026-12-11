@@ -14,6 +14,7 @@ import {
 } from '../auth.mjs';
 import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
 import { saveMedia } from '../mediaStore.mjs';
+import { getObject } from '../r2.mjs';
 import { notifyUser } from '../push.mjs';
 import { invalidateGuildCache } from '../rooms.mjs';
 import { cachedIceServers } from '../rtc.mjs';
@@ -319,10 +320,47 @@ export function addAccountRoutes(express, router, deps) {
         return fail(res, 403, 'Not yours to see.');
       }
     }
-    // The checks above are done. Only now may the browser go to the bucket.
+    // The checks above are done. Only now may the bytes leave the bucket.
     if (row.url) {
-      res.setHeader('Cache-Control', 'private, max-age=300');
-      res.redirect(302, row.url);
+      // The bucket is private, so the server reads the object and passes it on.
+      // Nothing is ever linked to directly.
+      const wanted = String(req.headers.range ?? '');
+      const object = await getObject(row.url, { range: wanted || undefined });
+      if (!object.ok) {
+        if (object.status === 404) return fail(res, 404, 'No such file.');
+        return fail(res, 502, 'The picture store did not answer.');
+      }
+      const chatMedia = row.kind === 'message' || row.kind === 'video';
+      res.status(object.status === 206 ? 206 : 200);
+      res.setHeader('Content-Type', row.mime);
+      res.setHeader('Cache-Control', chatMedia ? 'private, max-age=86400' : 'public, max-age=31536000, immutable');
+      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+      res.setHeader('Accept-Ranges', 'bytes');
+      if (object.contentLength) res.setHeader('Content-Length', object.contentLength);
+      if (object.contentRange) res.setHeader('Content-Range', object.contentRange);
+      if (!object.body) {
+        res.end();
+        return;
+      }
+      // A client that leaves early must not keep the bucket stream open.
+      res.on('close', () => {
+        void object.body.cancel?.().catch(() => undefined);
+      });
+      object.body.pipeTo(
+        new WritableStream({
+          write(chunk) {
+            res.write(chunk);
+          },
+          close() {
+            res.end();
+          },
+          abort() {
+            res.end();
+          },
+        }),
+      ).catch(() => res.end());
       return;
     }
 

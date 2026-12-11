@@ -6,6 +6,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 
 /**
  * One small menu for right-click and long-press. It is a plain div fixed at the
@@ -48,11 +49,13 @@ function MenuList({
   onClose,
   onPick,
   nested = false,
+  ready = true,
 }: {
   entries: MenuEntry[];
   onClose: () => void;
   onPick: () => void;
   nested?: boolean;
+  ready?: boolean;
 }) {
   const [openKeys, setOpenKeys] = useState<Set<string>>(new Set());
   const [activeKey, setActiveKey] = useState<string | null>(null);
@@ -60,9 +63,12 @@ function MenuList({
 
   const keys = flatten(entries, openKeys);
 
+  // The list is hidden until it has been measured, and a hidden node cannot
+  // take focus. Focus it on the next change of `ready`, which is true once the
+  // panel is visible, so keyboard users are not locked out.
   useEffect(() => {
-    listRef.current?.focus();
-  }, []);
+    if (ready) listRef.current?.focus();
+  }, [ready]);
 
   useEffect(() => {
     if (activeKey && !keys.includes(activeKey)) setActiveKey(keys[0] ?? null);
@@ -245,17 +251,34 @@ function Menu({
   onClose: () => void;
 }) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const [spot, setSpot] = useState({ left: x, top: y });
+  const [spot, setSpot] = useState<{ left: number; top: number } | null>(null);
 
+  // The menu is placed after it is measured: it flips left near the right edge,
+  // flips up near the bottom edge, and always keeps a small margin. It is drawn
+  // in a portal, because a `transform` on a parent makes `position: fixed`
+  // follow that parent instead of the window.
   useLayoutEffect(() => {
+    function place() {
+      const box = boxRef.current;
+      if (!box) return;
+      const rect = box.getBoundingClientRect();
+      const width = rect.width || 220;
+      const height = rect.height;
+      let left = x;
+      if (left + width + MARGIN > window.innerWidth) left = x - width;
+      left = Math.min(Math.max(MARGIN, left), Math.max(MARGIN, window.innerWidth - width - MARGIN));
+      let top = y;
+      if (top + height + MARGIN > window.innerHeight) top = y - height;
+      top = Math.min(Math.max(MARGIN, top), Math.max(MARGIN, window.innerHeight - height - MARGIN));
+      setSpot({ left, top });
+    }
+    place();
     const box = boxRef.current;
     if (!box) return;
-    const { width, height } = box.getBoundingClientRect();
-    const left =
-      x + width + MARGIN > window.innerWidth ? Math.max(MARGIN, x - width) : x;
-    const top = y + height + MARGIN > window.innerHeight ? Math.max(MARGIN, y - height) : y;
-    setSpot({ left, top });
-  }, [x, y]);
+    const observer = new ResizeObserver(place);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [x, y, entries]);
 
   useEffect(() => {
     function outside(event: Event) {
@@ -282,24 +305,43 @@ function Menu({
     };
   }, [onClose]);
 
-  return (
+  return createPortal(
     <div
       ref={boxRef}
       role="presentation"
       onClick={(event) => event.stopPropagation()}
       onContextMenu={(event) => event.preventDefault()}
-      style={{ left: spot.left, top: spot.top }}
-      className="fixed z-[80] animate-pop-in overflow-hidden rounded-xl border border-ink-600 bg-ink-750 shadow-panel"
+      style={{
+        left: spot?.left ?? x,
+        top: spot?.top ?? y,
+        maxHeight: `calc(100dvh - ${MARGIN * 2}px)`,
+        visibility: spot ? 'visible' : 'hidden',
+      }}
+      className="fixed z-[80] animate-pop-in overflow-y-auto rounded-xl border border-ink-600 bg-ink-750 shadow-panel"
     >
-      <MenuList entries={entries} onClose={onClose} onPick={onClose} />
-    </div>
+      <MenuList
+        entries={entries}
+        onClose={onClose}
+        onPick={onClose}
+        ready={Boolean(spot)}
+      />
+    </div>,
+    document.body,
   );
 }
 
 export function useContextMenu() {
   const [menu, setMenu] = useState<MenuState | null>(null);
-  const close = useCallback(() => setMenu(null), []);
+  // Where focus was before the menu opened, so Escape can put it back.
+  const returnTo = useRef<HTMLElement | null>(null);
+  const close = useCallback(() => {
+    setMenu(null);
+    const back = returnTo.current;
+    returnTo.current = null;
+    if (back && back.isConnected) back.focus({ preventScroll: true });
+  }, []);
   const openAt = useCallback((x: number, y: number, entries: MenuEntry[]) => {
+    returnTo.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setMenu({ x, y, entries });
   }, []);
 
@@ -308,6 +350,8 @@ export function useContextMenu() {
     (event: { clientX: number; clientY: number; preventDefault: () => void; stopPropagation?: () => void }, entries: MenuEntry[]) => {
       event.preventDefault();
       event.stopPropagation?.();
+      returnTo.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setMenu({ x: event.clientX, y: event.clientY, entries });
     },
     [],

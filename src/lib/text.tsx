@@ -8,7 +8,12 @@ function safeLink(raw: string) {
   return /^https?:\/\//i.test(raw) ? raw : undefined;
 }
 
-function renderToken(token: string, key: string, onMention?: (name: string) => void): ReactNode {
+function renderToken(
+  token: string,
+  key: string,
+  onMention?: (name: string) => void,
+  known?: ReadonlySet<string>,
+): ReactNode {
   if (token.startsWith('**') && token.endsWith('**')) {
     return (
       <strong key={key} className="font-semibold text-slate-100">
@@ -54,6 +59,9 @@ function renderToken(token: string, key: string, onMention?: (name: string) => v
     );
   }
   if (token.startsWith('@')) {
+    // Only a real role or member lights up. A made-up name stays plain text.
+    const name = token.slice(1).toLowerCase();
+    if (!known || !known.has(name)) return <Fragment key={key}>{token}</Fragment>;
     return (
       <button
         key={key}
@@ -75,21 +83,29 @@ function renderToken(token: string, key: string, onMention?: (name: string) => v
   return <Fragment key={key}>{token}</Fragment>;
 }
 
-function inline(text: string, keyPrefix: string, onMention?: (name: string) => void) {
+function inline(
+  text: string,
+  keyPrefix: string,
+  onMention?: (name: string) => void,
+  known?: ReadonlySet<string>,
+) {
   const parts = text.split(TOKEN);
   return parts.map((part, index) => {
     if (!part) return null;
     if (index % 2 === 0) return <Fragment key={`${keyPrefix}-t${index}`}>{part}</Fragment>;
-    return renderToken(part, `${keyPrefix}-k${index}`, onMention);
+    return renderToken(part, `${keyPrefix}-k${index}`, onMention, known);
   });
 }
 
 export function MessageText({
   content,
   onMention,
+  known,
 }: {
   content: string;
   onMention?: (name: string) => void;
+  /** Lowercase role names and member names. Anything else is plain text. */
+  known?: ReadonlySet<string>;
 }) {
   const chunks = content.split(/```/);
   const blocks: ReactNode[] = [];
@@ -115,7 +131,7 @@ export function MessageText({
       }
       blocks.push(
         <div key={`line-${index}-${lineIndex}`} className="whitespace-pre-wrap break-words">
-          {inline(line, `${index}-${lineIndex}`, onMention)}
+          {inline(line, `${index}-${lineIndex}`, onMention, known)}
         </div>,
       );
     });

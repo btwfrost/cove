@@ -14,6 +14,7 @@ import { createPolicy, initPolicy } from './policy.mjs';
 import { createPush } from './push.mjs';
 import { contentPages } from './pages.mjs';
 import { landingPage } from './landing.mjs';
+import { startMediaPrune } from './mediaPrune.mjs';
 
 // A failed request must never end the whole service. Express 4 does not catch a
 // rejected handler, so this is the last line of defence: log it and keep going.
@@ -395,6 +396,7 @@ await initDb().catch((error) => {
 
 purgeSessions().catch(() => undefined);
 await initPolicy().catch(() => undefined);
+startMediaPrune();
 setInterval(() => void purgeSessions().catch(() => undefined), 60 * 60_000).unref();
 
 const server = http.createServer(app);

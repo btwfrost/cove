@@ -1,8 +1,8 @@
-// One place decides where a picture or a clip lives. With the five R2
-// variables set, the bytes go to the bucket and Postgres keeps only the row.
-// Without them, the bytes stay in Postgres exactly as before.
+// One place decides where a picture or a clip lives. With the four R2
+// variables set, the bytes go to a private bucket and Postgres keeps only the
+// row and the object key. Without them, the bytes stay in Postgres as before.
 import { run } from './db.mjs';
-import { putObject, r2Config } from './r2.mjs';
+import { deleteObject, putObject, r2Config } from './r2.mjs';
 
 export function storageName() {
   return r2Config() ? 'r2' : 'postgres';
@@ -22,16 +22,24 @@ export async function saveMedia({ id, ownerId, kind, mime, bytes, createdAt }) {
     return { id, url: `/api/media/${id}`, mime };
   }
 
+  // The key is stored in the `url` column. It is not a link: it only tells the
+  // server where the object sits in the private bucket.
   const key = `media/${id}`;
-  const cacheControl =
-    kind === 'message' || kind === 'video'
-      ? 'private, max-age=86400'
-      : 'public, max-age=31536000, immutable';
-  const url = await putObject(key, bytes, { contentType: mime, cacheControl });
+  await putObject(key, bytes, { contentType: mime });
   await run(
     `INSERT INTO media (id, owner_id, kind, mime, bytes, url, size, created_at)
      VALUES ($1, $2, $3, $4, NULL, $5, $6, $7)`,
-    [id, ownerId, kind, mime, url, bytes.length, createdAt],
+    [id, ownerId, kind, mime, key, bytes.length, createdAt],
   );
   return { id, url: `/api/media/${id}`, mime };
+}
+
+/**
+ * Removes the stored object for one media row, then leaves the row to the
+ * caller. It throws when the bucket refuses, so the caller can keep the row
+ * and try again tomorrow instead of losing the only record of the object.
+ */
+export async function forgetMediaObject(row) {
+  if (!row?.url) return;
+  await deleteObject(row.url);
 }
