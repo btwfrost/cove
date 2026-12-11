@@ -2,17 +2,25 @@
 
 **Cove is an open source chat platform with fast voice.** Servers, channels, reactions, presence and peer-to-peer voice rooms, in one small web app. The code is open source under the MIT licence: the server, the web app, the deploy files and the smoke tests. Read it, learn from it, fork it, build on it.
 
-Live instance: **<https://covevoice.com>** — run by the project owner.
+| | |
+| --- | --- |
+| Live app | <https://covevoice.com> |
+| Source code | <https://github.com/btwfrost/cove> |
+| Issues and reports | <https://github.com/btwfrost/cove/issues> |
+| Rules · Terms · Privacy | [/rules](https://covevoice.com/rules) · [/terms](https://covevoice.com/terms) · [/privacy](https://covevoice.com/privacy) |
+
+The live app is run by the project owner. The source is public, and the same code runs what you see.
 
 ![Cove chat](docs/app.png)
 ![Direct messages and friends](docs/direct-messages.png)
+![Member list with roles](docs/member-menu.png)
 
 ## Open source, one official instance
 
 - **Licence:** MIT (see [LICENSE](LICENSE)). Keep the copyright notice and you may use, change and share the code.
 - **Everything is public:** `server/`, `src/`, `deploy/`, `scripts/`, plus `Dockerfile` and `fly.toml`. There is no closed part and no paid tier of the code.
 - **One official instance:** the owner runs `covevoice.com`. This repository does not include an install or deploy guide, and the owner does not support other deployments. If you want your own instance, you are free to work it out from the code — the licence allows it, but it is your instance, not this project's.
-- **Take part:** bugs about the code are welcome as issues at <https://github.com/btwfrost/cove>. Pull requests are read but not always merged, because the owner keeps the live instance on one known state.
+- **Take part:** bugs about the code are welcome as issues at <https://github.com/btwfrost/cove/issues>. Pull requests are read but not always merged, because the owner keeps the live instance on one known state.
 - **Brand:** the licence covers the code, not the Cove name or logo. Do not use them for your own service.
 - **No domain is hardcoded:** the origin comes from configuration, so the code is not tied to `covevoice.com`.
 
@@ -62,12 +70,15 @@ Three pages ship with the app and are linked from sign-in, from account settings
 
 Reports go to a `reports` table with the reporter, the target, the reason, the note and the time. Nothing is auto-deleted: the operator reads the report and acts. The reported person is never told who reported them.
 
+There is no support mailbox. Questions about the rules, the terms or your data go to <https://github.com/btwfrost/cove/issues>, and the same link is shown at the foot of each page in the app.
+
 ## Limits worth knowing
 
 - 8 people per voice room (mesh design).
 - No file or image uploads yet.
-- No direct messages yet; the unit is the server.
-- Invites do not expire; delete the server to revoke them.
+- Messages are 4,000 characters at most.
+- Invites do not expire. Delete the server to revoke every code for it.
+- Roles are fixed at three: owner, admin, member. There is no custom role builder yet.
 
 ## License
 
@@ -82,4 +93,5 @@ src/components/  auth, rail, sidebar, chat, voice stage, modals, error boundary
 brand/      logo, app icon and social card sources (SVG)
 deploy/     systemd unit, nginx site, coturn config, Pages worker
 scripts/    dev runner, demo seed, icon renderer, smoke test
+scripts/checks/  manual checks and screenshots against the live site
 ```

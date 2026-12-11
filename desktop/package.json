@@ -41,12 +41,6 @@
       ],
       "artifactName": "Cove-${version}-setup.${ext}"
     },
-    "publish": [
-      {
-        "provider": "generic",
-        "url": "https://covevoice.com/desktop"
-      }
-    ],
     "nsis": {
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",

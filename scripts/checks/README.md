@@ -1,0 +1,57 @@
+# Check scripts
+
+These scripts talk to the live site at <https://covevoice.com>. They are not part of the build or the normal test run. Use them when you change something that only a real deploy can show.
+
+## `live-check.mjs` — the whole app over HTTP
+
+```bash
+npm run check:live
+```
+
+Creates two accounts and a third one for the "stranger" case, then checks sign-up, the bot gate, friends, direct messages, two-factor, bio and accent, and the security headers. It needs the Cloudflare Turnstile **test** secret on the server while it runs. It leaves its accounts behind, so delete them afterwards.
+
+## `live-roles.mjs` — servers, roles, invites, kicks
+
+```bash
+npm run check:live:roles
+```
+
+Creates three accounts, makes a server, invites the other two, and checks the permission matrix: promote, demote, admin limits, kick, ownership transfer, and a bad invite code. It needs the same test secret, and it also leaves accounts behind.
+
+To turn the test secret on and off:
+
+```bash
+flyctl secrets set TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
+# run the check, then put the real key back
+flyctl secrets set TURNSTILE_SECRET_KEY=<real key>
+```
+
+## `visual-seed.mjs` — fill an empty install with sample data
+
+```bash
+node scripts/checks/visual-seed.mjs
+```
+
+Makes two accounts (`shot_a`, `shot_b`) with a server, an invited admin, a few messages, a friendship and a direct message. Prints the session cookies. It needs the test secret too.
+
+## `visual-shots.mjs` — screenshots of the signed-in app
+
+```bash
+node scripts/checks/visual-shots.mjs <sessionToken> ../docs
+```
+
+Needs `playwright-core` and a local Chrome:
+
+```bash
+npm install --no-save playwright-core
+```
+
+Change the `CHROME` path near the top of the file if Chrome is somewhere else.
+
+## Clean up
+
+The live scripts make real accounts. Remove them when you are done:
+
+```sql
+DELETE FROM users WHERE username LIKE 'shot_%' OR username LIKE 'livetest_%' OR username LIKE 'role_%';
+```
