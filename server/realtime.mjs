@@ -6,6 +6,7 @@ import {
   broadcastGuild,
   getPresence,
   onlineSnapshot,
+  presenceSnapshot,
   hasSockets,
   broadcastChannel,
   removeSocket,
@@ -206,9 +207,9 @@ export function attachRealtime(server) {
     if (first) setPresence(userId, user.status);
 
     const peers = await peersOf(userId);
-    // Includes members whose socket is on another machine, so nobody looks
-    // offline just because they were routed to a different region.
-    const online = await onlineSnapshot(peers);
+    // Ask the other machines straight away, but do not hold the first frame
+    // for their answer. A slow region must not make a new socket wait.
+    const regions = Promise.all([onlineSnapshot(peers), roomSnapshotAll()]).catch(() => null);
 
     const visibleChannels = new Set();
     for (const guildId of await guildIdsForUser(userId)) {
@@ -221,13 +222,27 @@ export function attachRealtime(server) {
       }
     }
 
+    // Local state goes out first, with no network calls in front of it.
     ws.send(
       JSON.stringify({
         type: 'ready',
-        presences: online,
-        voice: (await roomSnapshotAll()).filter((entry) => visibleChannels.has(entry.channelId)),
+        presences: presenceSnapshot(peers),
+        voice: roomSnapshot().filter((entry) => visibleChannels.has(entry.channelId)),
       }),
     );
+
+    // Then the same view with the other regions' people and voice seats added.
+    void regions.then((answer) => {
+      if (!answer || ws.readyState !== ws.OPEN) return;
+      const [online, voice] = answer;
+      ws.send(
+        JSON.stringify({
+          type: 'ready:regions',
+          presences: online,
+          voice: voice.filter((entry) => visibleChannels.has(entry.channelId)),
+        }),
+      );
+    });
 
     if (first) {
       await sendToPeers(userId, { type: 'presence', userId, status: getPresence(userId) });

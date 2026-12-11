@@ -320,6 +320,11 @@ try {
   const bobWs = await bob.connect();
   const ready = await bob.wait('ready');
   check('realtime ready frame arrives', Boolean(ready));
+  const regionsFrame = await bob.wait('ready:regions');
+  check(
+    'region view follows the first frame',
+    Boolean(regionsFrame) && Array.isArray(regionsFrame.voice),
+  );
 
   // Alice should see Bob come online.
   const presence = await alice.wait('presence');

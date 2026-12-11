@@ -172,6 +172,31 @@ function dispatch(payload: Record<string, unknown>) {
       return;
     }
 
+    case 'ready:regions': {
+      // Arrives after the first frame. It adds people and voice seats from
+      // other regions without removing anything that is already here.
+      const presences = (payload.presences as { userId: string; status: string }[]) ?? [];
+      for (const entry of presences) {
+        if (entry.status !== 'offline') setPresence(entry.userId, entry.status);
+      }
+      const entries =
+        (payload.voice as { channelId: string; userId: string; muted: boolean; deafened: boolean }[]) ?? [];
+      if (entries.length === 0) return;
+      store.set((state) => {
+        const voiceRooms = { ...state.voiceRooms };
+        for (const entry of entries) {
+          const room = voiceRooms[entry.channelId] ?? [];
+          if (room.some((person) => person.userId === entry.userId)) continue;
+          voiceRooms[entry.channelId] = [
+            ...room,
+            { userId: entry.userId, muted: entry.muted, deafened: entry.deafened },
+          ];
+        }
+        return { voiceRooms };
+      });
+      return;
+    }
+
     case 'presence': {
       setPresence(String(payload.userId), String(payload.status));
       return;

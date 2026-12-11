@@ -94,7 +94,11 @@ export function StatusPage() {
               {status.regionName
                 ? `The nearest machine answers you; this one was ${status.regionName}.`
                 : 'The nearest machine answers each visitor.'}{' '}
-              {`Checked ${status.checkedServers} of ${status.totalServers} places just now.`}
+              {`Checked ${status.checkedServers} of ${status.totalServers} places.`}
+            </p>
+            <p className="mt-1 text-[11px] text-slate-500">
+              A check can be a few seconds old. Cove keeps each answer for a few seconds so a
+              far machine is not asked again and again.
             </p>
             <ul className="mt-3 grid gap-2 sm:grid-cols-3">
               {status.servers.map((server) => (
