@@ -172,7 +172,10 @@ export async function remoteVoiceMembers() {
       try {
         const res = await fetch(`${peer}/internal/voice`, {
           headers: { 'x-cove-bus': SECRET },
-          signal: AbortSignal.timeout(400),
+          // A live London call took longer than 400 ms once and the room
+          // looked empty to a new socket. One slow region must not hide its
+          // people, so this waits as long as a forwarded chat event.
+          signal: AbortSignal.timeout(700),
         });
         if (!res.ok) return;
         const data = await res.json();
