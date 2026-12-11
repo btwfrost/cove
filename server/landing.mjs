@@ -8,6 +8,11 @@
 // - no web font, no analytics, no script: the whole page is HTML and one inline
 //   stylesheet, so it paints in one round trip.
 import { installer, page } from './pages.mjs';
+import { regionBlurb, regionList, regionSentence } from './regions.mjs';
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
 
 const CSS = `
   /* ---------------------------------------------------------------- palette */
@@ -448,17 +453,14 @@ const BODY = `
         <p class="l-label">Servers</p>
         <h2 class="l-h2" id="servers-title">Three places. One room.</h2>
         <p class="l-sub">
-          Cove runs in London, Virginia and Singapore. The closest one answers you, so a
-          message does not cross the world twice. Everyone still shares the same servers,
-          channels and voice rooms.
+          Cove runs in __WHERE__. The closest one answers you, so a message does not cross
+          the world twice. Everyone still shares the same servers, channels and voice rooms.
         </p>
         <div class="l-places">
-          <div class="l-place"><b>London</b><span>Europe, the Middle East and Africa</span><em>lhr</em></div>
-          <div class="l-place"><b>Virginia</b><span>North and South America</span><em>iad</em></div>
-          <div class="l-place"><b>Singapore</b><span>Asia and Oceania</span><em>sin</em></div>
+          __PLACES__
         </div>
         <p class="l-place-foot">
-          Each place is a 256 MB machine with the same code. <a href="/status">See them live</a>.
+          Every place runs the same small machine. <a href="/status">See them live</a>.
         </p>
       </section>
 
@@ -732,7 +734,18 @@ export function landingPage() {
     title: 'Cove — free chat and voice for small groups',
     description:
       'Cove is a free, open source chat and voice app for friends and small teams. Voice in one click, roles and per-channel permissions, a phone-friendly page, and one small server to run it all.',
-    body: BODY.replace(/__EXE__/g, build.file).replace(/__MB__/g, String(build.mb)),
+    body: BODY.replace(/__EXE__/g, build.file)
+      .replace(/__MB__/g, String(build.mb))
+      .replace(/__WHERE__/g, escapeHtml(regionSentence()))
+      .replace(
+        /__PLACES__/g,
+        regionList()
+          .map(
+            (region) =>
+              `<div class="l-place"><b>${escapeHtml(region.name)}</b><span>${escapeHtml(regionBlurb(region.code))}</span><em>${escapeHtml(region.code)}</em></div>`,
+          )
+          .join(''),
+      ),
     jsonLd: JSON_LD,
     preload: '/landing-app.webp',
     css: CSS,

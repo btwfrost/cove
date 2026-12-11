@@ -54,6 +54,43 @@ export const REGION_CODES = [
   ),
 ];
 
+const BLURBS = {
+  lhr: 'Europe, the Middle East and Africa',
+  fra: 'Europe, the Middle East and Africa',
+  ams: 'Europe, the Middle East and Africa',
+  cdg: 'Europe, the Middle East and Africa',
+  mad: 'Europe, the Middle East and Africa',
+  arn: 'Europe, the Middle East and Africa',
+  otp: 'Europe, the Middle East and Africa',
+  waw: 'Europe, the Middle East and Africa',
+  iad: 'North and South America',
+  ewr: 'North and South America',
+  ord: 'North and South America',
+  dfw: 'North and South America',
+  lax: 'North and South America',
+  sjc: 'North and South America',
+  sea: 'North and South America',
+  mia: 'North and South America',
+  phx: 'North and South America',
+  yyz: 'North and South America',
+  gru: 'North and South America',
+  gig: 'North and South America',
+  bog: 'North and South America',
+  scl: 'North and South America',
+  qro: 'North and South America',
+  sin: 'Asia and Oceania',
+  nrt: 'Asia and Oceania',
+  hkg: 'Asia and Oceania',
+  syd: 'Asia and Oceania',
+  bom: 'Asia and Oceania',
+  jnb: 'Africa',
+};
+
+/** Which part of the world a place serves, in plain words. */
+export function regionBlurb(code) {
+  return BLURBS[clean(code)] ?? 'A machine near you';
+}
+
 export function regionName(code) {
   const key = clean(code);
   return NAMES[key] ?? (key ? key.toUpperCase() : '');
@@ -65,6 +102,14 @@ export function ownRegion() {
 }
 
 /** Public list for the landing page and the status API. No hostnames. */
+/** "London, Virginia and Singapore", for a sentence. */
+export function regionSentence() {
+  const names = REGION_CODES.map(regionName);
+  if (names.length === 0) return 'several places';
+  if (names.length === 1) return names[0];
+  return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 export function regionList() {
   const here = ownRegion();
   return REGION_CODES.map((code) => ({

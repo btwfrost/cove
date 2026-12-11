@@ -92,8 +92,9 @@ export function StatusPage() {
             </h2>
             <p className="mt-1 text-xs text-slate-400">
               {status.regionName
-                ? `This answer came from ${status.regionName}. The closest machine answers each visitor.`
-                : 'The closest machine answers each visitor.'}
+                ? `The nearest machine answers you; this one was ${status.regionName}.`
+                : 'The nearest machine answers each visitor.'}{' '}
+              {`Checked ${status.checkedServers} of ${status.totalServers} places just now.`}
             </p>
             <ul className="mt-3 grid gap-2 sm:grid-cols-3">
               {status.servers.map((server) => (
@@ -101,10 +102,25 @@ export function StatusPage() {
                   key={server.code}
                   className="flex items-center gap-2 rounded-xl border border-ink-700 bg-ink-900 px-3 py-2"
                 >
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-tide-400" />
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      server.state === 'up'
+                        ? 'bg-tide-400'
+                        : server.state === 'down'
+                          ? 'bg-rose-400'
+                          : 'bg-slate-600'
+                    }`}
+                  />
                   <span className="flex-1 text-sm text-slate-200">{server.name}</span>
                   <span className="text-[11px] uppercase tracking-wide text-slate-500">
-                    {server.here ? 'you are here' : 'ready'}
+                    {server.state === 'up'
+                      ? server.here
+                        ? 'you are here'
+                        : 'up'
+                      : server.state === 'down'
+                        ? 'down'
+                        : 'not checked'}
                   </span>
                 </li>
               ))}

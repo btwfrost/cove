@@ -4,6 +4,7 @@ import { all, one } from './db.mjs';
 import { voiceRooms } from './rooms.mjs';
 import { connectionCount } from './realtime.mjs';
 import { ownRegion, regionList, regionName } from './regions.mjs';
+import { peerHealth } from './bus.mjs';
 
 /** Read once at boot: package.json does not change while the server runs. */
 const version = (() => {
@@ -64,8 +65,25 @@ async function counts() {
  */
 export async function statusHandler(_req, res) {
   const empty = { users: 0, guilds: 0, messages: 0 };
-  const data = await withTimeout(counts(), DB_TIMEOUT_MS, null);
+  // Ask the other machines before saying anything about their place. A region
+  // with no answer stays unknown instead of painted green.
+  const [data, peers] = await Promise.all([
+    withTimeout(counts(), DB_TIMEOUT_MS, null),
+    withTimeout(peerHealth(), 800, []),
+  ]);
   const database = data ? 'up' : 'down';
+  const servers = regionList().map((region) => {
+    if (region.here) {
+      return { ...region, state: database === 'up' ? 'up' : 'down', rttMs: 0 };
+    }
+    const peer = peers.find((one) => one.ok && one.region === region.code);
+    return {
+      ...region,
+      state: peer ? 'up' : 'unknown',
+      rttMs: peer ? peer.ms : null,
+    };
+  });
+  const checkedServers = servers.filter((one) => one.state !== 'unknown').length;
 
   res.setHeader('Cache-Control', 'no-store');
   res.status(200).json({
@@ -74,7 +92,9 @@ export async function statusHandler(_req, res) {
     // Which machine answered, and every place this deployment covers.
     region: ownRegion(),
     regionName: regionName(ownRegion()),
-    servers: regionList(),
+    servers,
+    checkedServers,
+    totalServers: servers.length,
     uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
     database,
     data: data ?? empty,

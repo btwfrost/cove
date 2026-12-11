@@ -1,4 +1,5 @@
 import { all, one } from './db.mjs';
+import { remoteVoiceMembers } from './bus.mjs';
 
 const MAX_PARTICIPANTS = 8;
 
@@ -19,6 +20,28 @@ export function roomMembers(channelId) {
   const room = voiceRooms.get(channelId);
   if (!room) return [];
   return [...room.keys()];
+}
+
+/** Everyone in the room, here and on the other machines. */
+export async function roomMembersAll(channelId) {
+  const ids = new Set(roomMembers(channelId));
+  for (const entry of await remoteVoiceMembers()) {
+    if (entry.channelId === channelId) ids.add(entry.userId);
+  }
+  return [...ids];
+}
+
+/** Local members plus peer members, one entry per person per room. */
+export async function roomSnapshotAll() {
+  const seen = new Set();
+  const out = [];
+  for (const entry of [...roomSnapshot(), ...(await remoteVoiceMembers())]) {
+    const key = `${entry.channelId}:${entry.userId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(entry);
+  }
+  return out;
 }
 
 export function leaveAllRooms(userId) {

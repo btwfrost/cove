@@ -175,7 +175,15 @@ export const api = {
       version: string;
       region: string;
       regionName: string;
-      servers: { code: string; name: string; here: boolean }[];
+      servers: {
+        code: string;
+        name: string;
+        here: boolean;
+        state: 'up' | 'down' | 'unknown';
+        rttMs: number | null;
+      }[];
+      checkedServers: number;
+      totalServers: number;
       uptimeSeconds: number;
       database: 'up' | 'down';
       data: { users: number; guilds: number; messages: number };

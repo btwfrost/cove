@@ -7,6 +7,8 @@
 // not exist.
 import { BUS_ON, MACHINE_ID, busSecretMatches } from './bus.mjs';
 import { deliverLocal, localOnlineIds } from './hub.mjs';
+import { roomSnapshot } from './rooms.mjs';
+import { ownRegion } from './regions.mjs';
 import { forgetLocalPermissions } from './perms.mjs';
 
 /** Event ids already delivered, so a bounced copy is dropped, not shown twice. */
@@ -55,6 +57,16 @@ export function createBusRouter(express) {
 
   router.get('/internal/online', (_req, res) => {
     res.json({ userIds: localOnlineIds() });
+  });
+
+  // Voice members of this machine, so a call is one room across regions.
+  router.get('/internal/voice', (_req, res) => {
+    res.json({ members: roomSnapshot() });
+  });
+
+  // A real answer from this machine, with the place it runs in.
+  router.get('/internal/health', (_req, res) => {
+    res.json({ ok: true, region: ownRegion(), uptimeSeconds: Math.round(process.uptime()) });
   });
 
   router.post('/internal/forget', (_req, res) => {

@@ -26,9 +26,12 @@ import {
   leaveAllRooms,
   leaveRoom,
   roomMembers,
+  roomMembersAll,
   roomSnapshot,
+  roomSnapshotAll,
   updateRoomState,
 } from './rooms.mjs';
+import { forgetRemoteVoice } from './bus.mjs';
 
 function cookieToken(request) {
   const raw = request.headers.cookie;
@@ -129,7 +132,7 @@ async function announce(roomId, payload, exceptUserId) {
 }
 
 async function endCallIfEmpty(roomId) {
-  if (!isDmRoom(roomId) || roomMembers(roomId).length > 0) return;
+  if (!isDmRoom(roomId) || (await roomMembersAll(roomId)).length > 0) return;
   const dm = await dmById(dmIdOf(roomId));
   if (!dm) return;
   for (const id of [dm.user_a, dm.user_b]) sendToUser(id, { type: 'dm:call-end', dmId: dm.id });
@@ -222,7 +225,7 @@ export function attachRealtime(server) {
       JSON.stringify({
         type: 'ready',
         presences: online,
-        voice: roomSnapshot().filter((entry) => visibleChannels.has(entry.channelId)),
+        voice: (await roomSnapshotAll()).filter((entry) => visibleChannels.has(entry.channelId)),
       }),
     );
 
@@ -266,6 +269,7 @@ export function attachRealtime(server) {
         const last = removeSocket(userId, ws);
         if (!last) return;
         const left = leaveAllRooms(userId);
+        if (left.length > 0) forgetRemoteVoice();
         for (const roomId of left) {
           await announce(roomId, { type: 'voice:leave', channelId: roomId, userId });
           await endCallIfEmpty(roomId);
@@ -326,8 +330,9 @@ export function attachRealtime(server) {
               return;
             }
 
-            // A dm call is two people; a channel room holds eight.
-            const existing = roomMembers(roomId).filter((id) => id !== userId).length;
+            // A dm call is two people; a channel room holds eight. People in
+            // other regions sit in the same room, so they count too.
+            const existing = (await roomMembersAll(roomId)).filter((id) => id !== userId).length;
             if (access.dm ? existing >= 2 : existing >= MAX_PARTICIPANTS - 1) {
               sendToUser(userId, {
                 type: 'voice:error',
@@ -340,6 +345,7 @@ export function attachRealtime(server) {
             // then drop the old peer first and never show the user in two rooms.
             for (const oldRoomId of leaveAllRooms(userId)) {
               await announce(oldRoomId, { type: 'voice:leave', channelId: oldRoomId, userId });
+              forgetRemoteVoice();
               await endCallIfEmpty(oldRoomId);
             }
 
@@ -347,7 +353,8 @@ export function attachRealtime(server) {
               muted: Boolean(msg.muted),
               deafened: Boolean(msg.deafened),
             });
-            const members = roomMembers(roomId);
+            forgetRemoteVoice();
+            const members = await roomMembersAll(roomId);
             sendToUser(userId, {
               type: 'voice:joined',
               channelId: roomId,
@@ -367,7 +374,7 @@ export function attachRealtime(server) {
 
             if (access.dm) {
               const peerId = otherMember(access.dm, userId);
-              if (!roomMembers(roomId).includes(peerId)) {
+              if (!(await roomMembersAll(roomId)).includes(peerId)) {
                 sendToUser(peerId, {
                   type: 'dm:call',
                   dmId: access.dm.id,
@@ -398,6 +405,7 @@ export function attachRealtime(server) {
             const roomId = String(msg.channelId ?? '');
             if (!(await roomContext(roomId, userId))) return;
             leaveRoom(roomId, userId);
+            forgetRemoteVoice();
             await announce(roomId, { type: 'voice:leave', channelId: roomId, userId });
             await endCallIfEmpty(roomId);
             return;

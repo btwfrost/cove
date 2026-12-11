@@ -154,6 +154,71 @@ export function forgetRemoteOnline() {
   onlineCache = { at: 0, ids: new Set() };
 }
 
+/**
+ * Voice membership on the other machines. A call is one room even when the
+ * callers are in different places, so the seat count and the list of people to
+ * call must include them. Short cache: a join or a leave should land quickly,
+ * and a busy room would otherwise ask on every event.
+ */
+let voiceCache = { at: 0, members: [] };
+const VOICE_MS = 700;
+
+export async function remoteVoiceMembers() {
+  if (!BUS_ON) return [];
+  if (Date.now() - voiceCache.at < VOICE_MS) return voiceCache.members;
+  const members = [];
+  await Promise.all(
+    PEERS.map(async (peer) => {
+      try {
+        const res = await fetch(`${peer}/internal/voice`, {
+          headers: { 'x-cove-bus': SECRET },
+          signal: AbortSignal.timeout(400),
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        for (const entry of data?.members ?? []) {
+          if (entry && typeof entry.channelId === 'string' && typeof entry.userId === 'string') {
+            members.push(entry);
+          }
+        }
+      } catch {
+        // A peer that is down contributes no members, never an error.
+      }
+    }),
+  );
+  voiceCache = { at: Date.now(), members };
+  return members;
+}
+
+/** Makes the next room question ask the peers again. */
+export function forgetRemoteVoice() {
+  voiceCache = { at: 0, members: [] };
+}
+
+/**
+ * Asks each peer whether it is up, and which place it runs in. Used by the
+ * status page so it never paints a region green without a real answer.
+ */
+export async function peerHealth() {
+  if (!BUS_ON) return [];
+  return Promise.all(
+    PEERS.map(async (peer) => {
+      const started = Date.now();
+      try {
+        const res = await fetch(`${peer}/internal/health`, {
+          headers: { 'x-cove-bus': SECRET },
+          signal: AbortSignal.timeout(450),
+        });
+        if (!res.ok) return { ok: false, region: '', ms: Date.now() - started };
+        const data = await res.json();
+        return { ok: true, region: String(data?.region ?? ''), ms: Date.now() - started };
+      } catch {
+        return { ok: false, region: '', ms: Date.now() - started };
+      }
+    }),
+  );
+}
+
 /** Compares the shared secret without leaking its length or timing. */
 export function busSecretMatches(value) {
   const given = Buffer.from(String(value ?? ''), 'utf8');
