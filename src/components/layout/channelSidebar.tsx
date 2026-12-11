@@ -488,7 +488,7 @@ export function ChannelSidebar() {
 
   if (!guild || !guildId) {
     return (
-      <aside className="flex h-full w-[248px] shrink-0 flex-col border-r border-ink-800 bg-ink-850">
+      <aside className="flex h-full min-w-0 flex-1 flex-col bg-ink-850 md:w-[248px] md:flex-none md:border-r md:border-white/[0.04]">
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <Logo size={38} />
           <p className="text-sm text-slate-400">Pick a server to start, or make your own.</p>
@@ -508,12 +508,12 @@ export function ChannelSidebar() {
   const canManage = guild.role === 'owner' || guild.role === 'admin';
 
   return (
-    <aside className="flex h-full w-[248px] shrink-0 flex-col border-r border-ink-800 bg-ink-850">
+    <aside className="flex h-full min-w-0 flex-1 flex-col bg-ink-850 md:w-[248px] md:flex-none md:border-r md:border-white/[0.04]">
       <div className="relative">
         <button
           type="button"
           onClick={() => setMenuOpen((open) => !open)}
-          className="flex w-full items-center justify-between gap-2 border-b border-ink-800 px-4 py-3.5 text-left transition hover:bg-ink-800/70"
+          className="flex w-full items-center justify-between gap-2 border-b border-white/[0.04] px-4 py-4 text-left transition hover:bg-white/[0.025]"
         >
           <span className="flex min-w-0 items-center gap-2">
             <GuildBadge guild={guild} />
@@ -758,12 +758,12 @@ function TextChannelItem({ guildId, channelId }: { guildId: string; channelId: s
         onClick={() => setActiveChannel(guildId, channelId)}
         onContextMenu={(event) => menu.openEvent(event, entries)}
         {...longPress((x, y) => menu.openAt(x, y, entries))}
-        className={`group flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left text-sm transition md:min-h-0 ${
+        className={`group flex min-h-[44px] w-full items-center gap-2 rounded-xl px-2.5 py-[7px] text-left text-sm transition md:min-h-0 ${
           active
-            ? 'bg-ink-700 text-white'
+            ? 'bg-white/[0.07] text-white'
             : unread
-              ? 'text-slate-100 hover:bg-ink-800'
-              : 'text-slate-400 hover:bg-ink-800/70 hover:text-slate-200'
+              ? 'text-slate-100 hover:bg-white/[0.04]'
+              : 'text-slate-400 hover:bg-white/[0.035] hover:text-slate-100'
         }`}
       >
         <Hash size={16} className={`shrink-0 ${active ? 'text-slate-300' : 'text-slate-500'}`} />
@@ -871,10 +871,10 @@ function VoiceChannelItem({ guildId, channelId }: { guildId: string; channelId: 
         onClick={handleJoin}
         onContextMenu={(event) => menu.openEvent(event, entries)}
         {...longPress((x, y) => menu.openAt(x, y, entries))}
-        className={`group flex min-h-[44px] w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left text-sm transition md:min-h-0 ${
+        className={`group flex min-h-[44px] w-full items-center gap-2 rounded-xl px-2.5 py-[7px] text-left text-sm transition md:min-h-0 ${
           connected
             ? 'bg-tide-500/10 text-tide-200'
-            : 'text-slate-400 hover:bg-ink-800/70 hover:text-slate-200'
+            : 'text-slate-400 hover:bg-white/[0.035] hover:text-slate-100'
         }`}
       >
         <Volume2

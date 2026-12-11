@@ -14,14 +14,14 @@ export function GuildRail() {
   const dmBadge = useApp((state) => dmUnread(state) + incomingRequests(state));
 
   return (
-    <nav className="flex h-full w-[68px] shrink-0 flex-col items-center gap-2 border-r border-ink-800 bg-ink-900 py-3">
+    <nav className="flex h-full w-[68px] shrink-0 flex-col items-center gap-2 border-r border-white/[0.04] bg-ink-900 py-3">
       <button
         type="button"
         onClick={() => {
           const event = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true });
           window.dispatchEvent(event);
         }}
-        className="group relative flex h-11 w-11 items-center justify-center rounded-2xl bg-ink-800 transition hover:rounded-xl hover:bg-ink-700"
+        className="group relative flex h-11 w-11 items-center justify-center rounded-2xl bg-white/[0.06] transition hover:rounded-xl hover:bg-white/[0.1]"
         title="Quick switch (Ctrl K)"
       >
         <Logo size={30} />

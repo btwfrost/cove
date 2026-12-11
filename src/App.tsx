@@ -316,25 +316,41 @@ function Workspace() {
   }, []);
 
   return (
-    <div className="flex h-[100dvh] w-full overflow-hidden bg-ink-900 text-slate-200">
-      <div
-        className={`${mobile === 'chat' ? 'hidden md:flex' : 'flex'} h-full w-full shrink-0 md:w-auto`}
-      >
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-ink-900 pt-[env(safe-area-inset-top)] text-slate-200">
+      {/* Desktop keeps the list on screen. A phone gets it as a drawer, so the
+          conversation stays behind and the swipe back to it feels natural. */}
+      <div className="hidden h-full shrink-0 md:flex">
         <GuildRail />
         {view === 'guild' ? <ChannelSidebar /> : <DmSidebar />}
       </div>
 
-      <div
-        className={`${mobile === 'chat' ? 'flex' : 'hidden md:flex'} min-w-0 flex-1 flex-col`}
-      >
+      <div className="flex min-w-0 flex-1 flex-col">
         <ErrorBoundary compact>{view === 'guild' ? <ChatView /> : <DmView />}</ErrorBoundary>
+      </div>
+
+      <div
+        onClick={() => store.set({ mobile: 'chat' })}
+        aria-hidden="true"
+        className={`fixed inset-0 z-30 bg-black/55 backdrop-blur-[2px] transition-opacity duration-200 md:hidden ${
+          mobile === 'channels' ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+      />
+      <div
+        className={`fixed inset-y-0 left-0 z-40 flex w-[86%] max-w-[330px] overflow-hidden rounded-r-2xl bg-ink-850 shadow-panel transition-transform duration-200 ease-out md:hidden ${
+          mobile === 'channels' ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <GuildRail />
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {view === 'guild' ? <ChannelSidebar /> : <DmSidebar />}
+        </div>
       </div>
 
       {view === 'guild' ? <MemberSidebar /> : null}
 
       {mobile === 'members' ? (
-        <div className="fixed inset-0 z-40 flex flex-col bg-ink-850 md:hidden">
-          <div className="flex h-12 items-center gap-2 border-b border-ink-800 px-3">
+        <div className="fixed inset-0 z-40 flex flex-col bg-ink-850 pt-[env(safe-area-inset-top)] md:hidden">
+          <div className="flex h-14 items-center gap-2 border-b border-white/[0.04] px-3">
             <button
               type="button"
               onClick={() => store.set({ mobile: 'chat' })}

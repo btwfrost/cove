@@ -153,7 +153,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
       className={
         mobile
           ? 'flex h-full w-full flex-col overflow-y-auto bg-ink-850 px-3 py-4'
-          : 'hidden h-full w-[236px] shrink-0 flex-col overflow-y-auto border-l border-ink-800 bg-ink-850 px-3 py-4 xl:flex'
+          : 'hidden h-full w-[236px] shrink-0 flex-col overflow-y-auto border-l border-white/[0.04] bg-ink-850 px-3 py-4 xl:flex'
       }
     >
       {bigServer ? (

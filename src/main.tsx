@@ -8,6 +8,11 @@ if (!container) throw new Error('Root element missing.');
 
 // Repeat visits paint from the cache, then refresh. See public/sw.js.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  // A first visit installs the worker and takes control. That is not an update,
+  // so it must not reload the page: a double load on the first visit looked
+  // like a bug. Only a new worker replacing an old one refreshes the tab.
+  const hadController = Boolean(navigator.serviceWorker.controller);
+
   // A new deploy installs a new worker. When it takes over, refresh this tab
   // once so nobody keeps an old shell, unless the person is in the middle of
   // writing something.
@@ -17,7 +22,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement
         ? field.value.trim().length > 0
         : false;
-    if (writing) return;
+    if (writing || !hadController) return;
     const key = 'cove.build.refresh';
     if (sessionStorage.getItem(key) === '1') return;
     sessionStorage.setItem(key, '1');
