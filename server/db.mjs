@@ -211,6 +211,7 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_codes TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_media_id TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS banner_media_id TEXT;
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS icon_media_id TEXT;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS handled BOOLEAN NOT NULL DEFAULT false;
 
 CREATE INDEX IF NOT EXISTS idx_messages_channel ON messages(channel_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_members_user ON guild_members(user_id);

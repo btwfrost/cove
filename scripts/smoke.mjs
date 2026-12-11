@@ -181,6 +181,16 @@ class Client {
   }
 }
 
+/** Waits for an event that also matches, so an old queued event cannot answer for a new one. */
+async function waitForEvent(client, type, match, timeout = 4000) {
+  const started = Date.now();
+  while (Date.now() - started < timeout) {
+    const event = await client.wait(type, 120);
+    if (event && match(event)) return event;
+  }
+  return null;
+}
+
 const server = spawn(process.execPath, ['--env-file-if-exists=.env', 'server/index.mjs'], {
   cwd: path.resolve(import.meta.dirname, '..'),
   env: {
@@ -1231,6 +1241,94 @@ try {
     stillWorks.status === 201,
     JSON.stringify(stillWorks.data),
   );
+
+  /* ------------------------------------------------------- dm calling */
+
+  // Start from an empty room: both people leave their channel rooms first.
+  aliceWs.send(JSON.stringify({ type: 'voice:leave', channelId: voiceChannel.id }));
+  bobWs.send(
+    JSON.stringify({ type: 'voice:leave', channelId: secondVoice.data.channel.id }),
+  );
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  alice.events = [];
+  bob.events = [];
+
+  const callRoom = `dm:${dmId}`;
+  aliceWs.send(JSON.stringify({ type: 'voice:join', channelId: callRoom }));
+  const aliceCall = await alice.wait('voice:joined');
+  check(
+    'a dm call connects',
+    aliceCall?.channelId === callRoom && Array.isArray(aliceCall.peers) && aliceCall.peers.length === 0,
+    JSON.stringify(aliceCall),
+  );
+
+  const ring = await bob.wait('dm:call');
+  check(
+    'the other person is rung',
+    ring?.dmId === dmId && ring?.from?.id === aliceId && typeof ring?.from?.displayName === 'string',
+    JSON.stringify(ring),
+  );
+
+  bobWs.send(JSON.stringify({ type: 'voice:join', channelId: callRoom }));
+  const bobCall = await bob.wait('voice:joined');
+  check(
+    'the second person joins the call',
+    bobCall?.channelId === callRoom && bobCall.peers?.includes(aliceId),
+    JSON.stringify(bobCall),
+  );
+  const sawBobJoin = await alice.wait('voice:join');
+  check(
+    'the call announces the second person',
+    sawBobJoin?.channelId === callRoom && sawBobJoin?.userId === bobId,
+    JSON.stringify(sawBobJoin),
+  );
+
+  // Carol is signed in already; she is in a dm with nobody here, so the call
+  // must be refused. Sign-in avoids the per-IP sign-up limit of the earlier tests.
+  const outsider = new Client('outsider');
+  const outsiderLogin = await outsider.request('POST', '/auth/login', {
+    username: 'carol',
+    password: 'cove-test-123',
+  });
+  check(
+    'the outsider signs in for the call test',
+    outsiderLogin.status === 200 && Boolean(outsider.cookie),
+    JSON.stringify(outsiderLogin.data),
+  );
+  const outsiderWs = await outsider.connect();
+  // Wait for the ready frame: the server finishes the session check after the
+  // handshake, and a message sent before that is dropped.
+  await outsider.wait('ready', 3000);
+  outsiderWs.send(JSON.stringify({ type: 'voice:join', channelId: callRoom }));
+  const refusedCall = await outsider.wait('voice:error', 4000);
+  check('a stranger cannot join a dm call', Boolean(refusedCall), JSON.stringify(refusedCall));
+  outsiderWs.close();
+
+  aliceWs.send(JSON.stringify({ type: 'voice:leave', channelId: callRoom }));
+  const bobSawLeave = await waitForEvent(bob, 'voice:leave', (event) => event.channelId === callRoom);
+  check(
+    'leaving a dm call is announced',
+    bobSawLeave?.channelId === callRoom && bobSawLeave?.userId === aliceId,
+    JSON.stringify(bobSawLeave),
+  );
+
+  bobWs.send(JSON.stringify({ type: 'voice:leave', channelId: callRoom }));
+  const endForBob = await waitForEvent(bob, 'dm:call-end', (event) => event.dmId === dmId);
+  const endForAlice = await waitForEvent(alice, 'dm:call-end', (event) => event.dmId === dmId);
+  check(
+    'the call ends for both people',
+    endForBob?.dmId === dmId && endForAlice?.dmId === dmId,
+    JSON.stringify({ endForBob, endForAlice }),
+  );
+
+  aliceWs.send(JSON.stringify({ type: 'voice:join', channelId: voiceChannel.id }));
+  const backToChannel = await alice.wait('voice:joined');
+  check(
+    'a channel room still works after a dm call',
+    backToChannel?.channelId === voiceChannel.id,
+    JSON.stringify(backToChannel),
+  );
+  aliceWs.send(JSON.stringify({ type: 'voice:leave', channelId: voiceChannel.id }));
 
   bobWs.close();
   aliceWs.close();

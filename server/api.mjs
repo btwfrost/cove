@@ -582,8 +582,9 @@ export function createApi(express) {
       for (const row of rows) channelMeta[row.channel_id] = row.last;
     }
 
+    const operatorName = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
     res.json({
-      user: req.user,
+      user: { ...req.user, isOperator: req.user.username === operatorName },
       guilds,
       readState,
       channelMeta,
@@ -845,6 +846,60 @@ export function createApi(express) {
         user: { id: row.user_id, username: row.username, displayName: row.display_name },
       })),
     });
+  });
+
+  // The report inbox. Only the operator reads it.
+  router.get('/reports', requireAuth, async (req, res) => {
+    const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    if (req.user.username !== operator) return fail(res, 403, 'Not yours to read.');
+
+    const rows = await all(
+      `SELECT r.*,
+              reporter.username AS reporter_username,
+              reporter.display_name AS reporter_name,
+              target.username AS target_username,
+              target.display_name AS target_name,
+              g.name AS guild_name
+         FROM reports r
+         JOIN users reporter ON reporter.id = r.reporter_id
+         LEFT JOIN users target ON target.id = r.target_user_id
+         LEFT JOIN guilds g ON g.id = r.guild_id
+        ORDER BY r.created_at DESC LIMIT 100`,
+      [],
+    );
+
+    res.json({
+      reports: rows.map((row) => ({
+        id: row.id,
+        reason: row.reason,
+        note: row.note ?? null,
+        createdAt: row.created_at,
+        handled: Boolean(row.handled),
+        reporter: { id: row.reporter_id, username: row.reporter_username, displayName: row.reporter_name },
+        target: row.target_user_id
+          ? { id: row.target_user_id, username: row.target_username, displayName: row.target_name }
+          : null,
+        guildName: row.guild_name ?? null,
+        messageId: row.message_id ?? null,
+        dmMessageId: row.dm_message_id ?? null,
+      })),
+    });
+  });
+
+  router.patch('/reports/:id', requireAuth, async (req, res) => {
+    const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    if (req.user.username !== operator) return fail(res, 403, 'Not yours to change.');
+    const handled = Boolean(req.body?.handled);
+    await run('UPDATE reports SET handled = $1 WHERE id = $2', [handled, req.params.id]);
+    res.json({ ok: true, handled });
+  });
+
+  router.patch('/contact/:id', requireAuth, async (req, res) => {
+    const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    if (req.user.username !== operator) return fail(res, 403, 'Not yours to change.');
+    const handled = Boolean(req.body?.handled);
+    await run('UPDATE contact_messages SET handled = $1 WHERE id = $2', [handled, req.params.id]);
+    res.json({ ok: true, handled });
   });
 
   /* -------------------------------------------------------- members and roles */

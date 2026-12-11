@@ -32,6 +32,7 @@ The live app is run by the project owner. The source is public, and the same cod
 - Servers with invite codes and roles: the owner can make a member an admin (or take it back), hand over the server, and remove people; admins can manage channels and remove members but never change roles. Rename, colour, delete.
 - Text channels: live messages, edit, delete, reactions, unread badges, typing indicator, markdown, links, `@name`, `#channel`.
 - Direct messages and friends: find people by username, send a friend request, accept it, then talk one to one with delivery, edit, delete and unread counts.
+- Voice calls in a direct message: the phone button in the DM header rings the other person, with a call strip, a timer, mute and ignore. A call is only open to the two people in that conversation.
 - Voice rooms: one click to join, mute, deafen, leave, live speaking rings, participant list, 8 people per room.
 - Call sounds: a chime when you join or someone drops into your room, and a soft tick for new messages. Made in the browser, no files to download, and you can switch them off in Account.
 - Presence: online, away, do not disturb, invisible.
@@ -44,6 +45,7 @@ The live app is run by the project owner. The source is public, and the same cod
 - Private contact page for a data request, a rules question or a security report. Only the operator can read it. Mail to support@, reports@, abuse@, privacy@, security@ and legal@ at covevoice.com reaches the operator, and the rest of the domain is caught by Cloudflare Email Routing.
 - Made roles: the owner can make up to 20 roles with chosen colours and permissions (send messages, react, invite, manage channels, mention everyone) and give them to members, on top of the fixed owner/admin/member roles.
 - Status page at `/status`: app, database, open connections and voice rooms, refreshed every 30 seconds.
+- Operator inbox at `/admin`: every report with the reporter, the target, the reason, the note and a handled button, plus the private contact messages. Only the operator account can open it; everyone else gets 403.
 - Updates: the app reads the newest GitHub release and offers a download button with the release notes. The Windows app checks on start and every six hours, and offers the installer.
 - Ctrl K quick switch, member list, phone and small-screen layout.
 - Reporting: a Report button on every message and in every conversation, seven reasons, an optional note, a private report log for the operator, and a 5-per-hour limit so the button cannot be used to flood.
@@ -118,4 +120,5 @@ desktop/    the Windows app (Electron) and its installer build
 deploy/     systemd unit, nginx site, coturn config, Pages worker
 scripts/    dev runner, demo seed, icon renderer, smoke test
 scripts/checks/  manual checks and screenshots against the live site
+                (live-check, live-roles, live-abuse, visual-seed, visual-shots)
 ```

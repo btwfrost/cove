@@ -36,6 +36,11 @@ export type State = {
   activeDmId: string | null;
   dmMessages: Record<string, Message[]>;
   dmRead: Record<string, number>;
+  /** Live one to one calls: dm id to the person calling. */
+  dmCalls: Record<
+    string,
+    { userId: string; displayName: string; avatarUrl?: string | null; avatarColor: string; at: number }
+  >;
   voice: {
     channelId: string | null;
     connecting: boolean;
@@ -73,6 +78,7 @@ export const initialState: State = {
   activeDmId: null,
   dmMessages: {},
   dmRead: {},
+  dmCalls: {},
   voice: {
     channelId: null,
     connecting: false,
@@ -255,6 +261,15 @@ export function markDmLocal(dmId: string) {
   store.set((state) => ({
     dms: state.dms.map((entry) => (entry.dm.id === dmId ? { ...entry, unread: 0 } : entry)),
   }));
+}
+
+export function dismissDmCall(dmId: string) {
+  store.set((state) => {
+    if (!state.dmCalls[dmId]) return {};
+    const next = { ...state.dmCalls };
+    delete next[dmId];
+    return { dmCalls: next };
+  });
 }
 
 export function toast(text: string, tone: Toast['tone'] = 'info') {

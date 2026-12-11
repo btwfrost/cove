@@ -11,9 +11,9 @@ import {
   sendToUser,
   setPresence,
 } from './hub.mjs';
+import { dmById, dmForUser, otherMember } from './dm.mjs';
 import {
   MAX_PARTICIPANTS,
-  channelExists,
   guildIdForChannel,
   guildIdsForUser,
   guildMemberIds,
@@ -69,6 +69,53 @@ function bump(map, key, delta) {
   const next = (map.get(key) ?? 0) + delta;
   if (next <= 0) map.delete(key);
   else map.set(key, next);
+}
+
+const DM_ROOM_PREFIX = 'dm:';
+
+/** A room is either a channel id or `dm:<dmId>` for a one to one call. */
+function isDmRoom(roomId) {
+  return roomId.startsWith(DM_ROOM_PREFIX);
+}
+
+function dmIdOf(roomId) {
+  return roomId.slice(DM_ROOM_PREFIX.length);
+}
+
+/**
+ * Who may be in this room. Null means no. A channel needs membership of its
+ * guild; a dm call needs the caller to be one of the two people in the thread.
+ */
+async function roomContext(roomId, userId) {
+  if (isDmRoom(roomId)) {
+    const dm = await dmForUser(dmIdOf(roomId), userId);
+    return dm ? { dm } : null;
+  }
+  const guildId = await guildIdForChannel(roomId);
+  if (!guildId) return null;
+  if (!(await guildIdsForUser(userId)).includes(guildId)) return null;
+  return { guildId };
+}
+
+/** Sends a voice event to the right audience: a guild, or the two people in a dm. */
+async function announce(roomId, payload, exceptUserId) {
+  if (isDmRoom(roomId)) {
+    const dm = await dmById(dmIdOf(roomId));
+    if (!dm) return;
+    for (const id of [dm.user_a, dm.user_b]) {
+      if (id !== exceptUserId) sendToUser(id, payload);
+    }
+    return;
+  }
+  const guildId = await guildIdForChannel(roomId);
+  if (guildId) await broadcastGuild(guildId, payload, exceptUserId);
+}
+
+async function endCallIfEmpty(roomId) {
+  if (!isDmRoom(roomId) || roomMembers(roomId).length > 0) return;
+  const dm = await dmById(dmIdOf(roomId));
+  if (!dm) return;
+  for (const id of [dm.user_a, dm.user_b]) sendToUser(id, { type: 'dm:call-end', dmId: dm.id });
 }
 
 function clientIp(request) {
@@ -162,6 +209,8 @@ export function attachRealtime(server) {
 
     let windowStartedAt = Date.now();
     let messagesInWindow = 0;
+    let joinWindowAt = Date.now();
+    let joinsInWindow = 0;
 
     ws.on('message', (raw) => {
       const now = Date.now();
@@ -190,11 +239,9 @@ export function attachRealtime(server) {
         const last = removeSocket(userId, ws);
         if (!last) return;
         const left = leaveAllRooms(userId);
-        for (const channelId of left) {
-          const guildId = await guildIdForChannel(channelId);
-          if (guildId) {
-            await broadcastGuild(guildId, { type: 'voice:leave', channelId, userId });
-          }
+        for (const roomId of left) {
+          await announce(roomId, { type: 'voice:leave', channelId: roomId, userId });
+          await endCallIfEmpty(roomId);
         }
         setPresence(userId, 'offline');
         await sendToPeers(userId, { type: 'presence', userId, status: 'offline' });
@@ -231,84 +278,109 @@ export function attachRealtime(server) {
           }
 
           case 'voice:join': {
-            const channelId = String(msg.channelId ?? '');
-            const guildId = await guildIdForChannel(channelId);
-            if (!guildId || !(await guildIdsForUser(userId)).includes(guildId)) return;
-            const existing = roomMembers(channelId).filter((id) => id !== userId).length;
-            if (existing >= MAX_PARTICIPANTS - 1) {
+            const roomId = String(msg.channelId ?? '');
+            const now2 = Date.now();
+            if (now2 - joinWindowAt >= MESSAGE_WINDOW_MS) {
+              joinWindowAt = now2;
+              joinsInWindow = 0;
+            }
+            joinsInWindow += 1;
+            if (joinsInWindow > 15) {
+              sendToUser(userId, { type: 'voice:error', message: 'Too many voice joins. Wait a moment.' });
+              return;
+            }
+
+            const access = await roomContext(roomId, userId);
+            if (!access) {
+              if (isDmRoom(roomId)) {
+                sendToUser(userId, { type: 'voice:error', message: 'That call is not yours to join.' });
+              }
+              return;
+            }
+
+            // A dm call is two people; a channel room holds eight.
+            const existing = roomMembers(roomId).filter((id) => id !== userId).length;
+            if (access.dm ? existing >= 2 : existing >= MAX_PARTICIPANTS - 1) {
               sendToUser(userId, {
                 type: 'voice:error',
-                message: 'That voice room is full (8 people).',
+                message: access.dm ? 'That call already has two people.' : 'That voice room is full (8 people).',
               });
               return;
             }
 
             // Announce every room this user leaves before the new join. Listeners
             // then drop the old peer first and never show the user in two rooms.
-            for (const oldChannelId of leaveAllRooms(userId)) {
-              const oldGuildId = await guildIdForChannel(oldChannelId);
-              if (oldGuildId) {
-                await broadcastGuild(oldGuildId, {
-                  type: 'voice:leave',
-                  channelId: oldChannelId,
-                  userId,
-                });
-              }
+            for (const oldRoomId of leaveAllRooms(userId)) {
+              await announce(oldRoomId, { type: 'voice:leave', channelId: oldRoomId, userId });
+              await endCallIfEmpty(oldRoomId);
             }
 
-            joinRoom(channelId, userId, {
+            joinRoom(roomId, userId, {
               muted: Boolean(msg.muted),
               deafened: Boolean(msg.deafened),
             });
-            const members = roomMembers(channelId);
+            const members = roomMembers(roomId);
             sendToUser(userId, {
               type: 'voice:joined',
-              channelId,
+              channelId: roomId,
               peers: members.filter((id) => id !== userId),
             });
-            await broadcastGuild(
-              guildId,
+            await announce(
+              roomId,
               {
                 type: 'voice:join',
-                channelId,
+                channelId: roomId,
                 userId,
                 muted: Boolean(msg.muted),
                 deafened: Boolean(msg.deafened),
               },
               userId,
             );
+
+            if (access.dm) {
+              const peerId = otherMember(access.dm, userId);
+              if (!roomMembers(roomId).includes(peerId)) {
+                sendToUser(peerId, {
+                  type: 'dm:call',
+                  dmId: access.dm.id,
+                  channelId: roomId,
+                  from: {
+                    id: userId,
+                    displayName: user.displayName,
+                    avatarUrl: user.avatarUrl ?? null,
+                    avatarColor: user.avatarColor,
+                  },
+                  at: Date.now(),
+                });
+              }
+            }
             return;
           }
 
           case 'voice:leave': {
-            const channelId = String(msg.channelId ?? '');
-            const guildId = await guildIdForChannel(channelId);
-            if (!guildId) return;
-            leaveRoom(channelId, userId);
-            await broadcastGuild(guildId, { type: 'voice:leave', channelId, userId });
+            const roomId = String(msg.channelId ?? '');
+            if (!(await roomContext(roomId, userId))) return;
+            leaveRoom(roomId, userId);
+            await announce(roomId, { type: 'voice:leave', channelId: roomId, userId });
+            await endCallIfEmpty(roomId);
             return;
           }
 
           case 'voice:state': {
-            const channelId = String(msg.channelId ?? '');
-            const guildId = await guildIdForChannel(channelId);
-            if (!guildId) return;
+            const roomId = String(msg.channelId ?? '');
+            if (!(await roomContext(roomId, userId))) return;
             const patch = {};
             if (typeof msg.muted === 'boolean') patch.muted = msg.muted;
             if (typeof msg.deafened === 'boolean') patch.deafened = msg.deafened;
-            updateRoomState(channelId, userId, patch);
-            await broadcastGuild(
-              guildId,
-              { type: 'voice:state', channelId, userId, ...patch },
-              userId,
-            );
+            updateRoomState(roomId, userId, patch);
+            await announce(roomId, { type: 'voice:state', channelId: roomId, userId, ...patch }, userId);
             return;
           }
 
           case 'rtc': {
             const to = String(msg.to ?? '');
             if (!to || !msg.data) return;
-            if (!(await channelExists(String(msg.channelId ?? '')))) return;
+            if (!(await roomContext(String(msg.channelId ?? ''), userId))) return;
             sendToUser(to, {
               type: 'rtc',
               from: userId,

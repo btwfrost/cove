@@ -331,6 +331,8 @@ function Security() {
 }
 
 function Legal() {
+  const isOperator = useApp((state) => state.user?.isOperator);
+
   return (
     <div className="space-y-4">
       <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-4">
@@ -357,6 +359,11 @@ function Legal() {
           <a href="/status" className="hover:text-white">
             Status
           </a>
+          {isOperator ? (
+            <a href="/admin" className="text-tide-300 hover:text-tide-200">
+              Operator inbox
+            </a>
+          ) : null}
           <a href="https://github.com/btwfrost/cove" className="hover:text-white">
             Source code
           </a>

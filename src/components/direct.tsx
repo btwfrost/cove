@@ -4,6 +4,10 @@ import {
   Check,
   Flag,
   MessageSquarePlus,
+  Mic,
+  MicOff,
+  Phone,
+  PhoneOff,
   Search,
   Send,
   UserMinus,
@@ -13,6 +17,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import {
+  dismissDmCall,
   dmById,
   openDms,
   openFriends,
@@ -24,6 +29,8 @@ import {
   toast,
   useApp,
 } from '../lib/store';
+import { joinVoice, leaveVoice } from '../lib/socket';
+import { setMuted } from '../lib/voice';
 import {
   loadDmMessages,
   markDmRead,
@@ -65,6 +72,7 @@ export function DmSidebar() {
   const view = useApp((state) => state.view);
   const incoming = useApp((state) => state.friends?.incoming.length ?? 0);
   const presence = useApp((state) => state.presence);
+  const dmCalls = useApp((state) => state.dmCalls);
 
   useEffect(() => {
     if (!store.get().dms.length) void refreshDms();
@@ -145,7 +153,12 @@ export function DmSidebar() {
                 >
                   {entry.dm.peer.displayName}
                 </span>
-                {entry.unread > 0 ? (
+                {dmCalls[entry.dm.id] ? (
+                  <span
+                    className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-tide-400"
+                    title="Calling you"
+                  />
+                ) : entry.unread > 0 ? (
                   <span className="rounded-full bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-ink-900">
                     {entry.unread > 99 ? '99+' : entry.unread}
                   </span>
@@ -190,6 +203,11 @@ export function DmView() {
   return <DmThread dmId={dmId} peer={dm.peer} />;
 }
 
+function callTime(ms: number) {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
 function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
   useEffect(() => {
     void loadDmMessages(dmId);
@@ -197,6 +215,41 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
   }, [dmId]);
 
   const status = useApp((state) => state.presence[peer.id] ?? peer.status);
+  const voice = useApp((state) => state.voice);
+  const incomingCall = useApp((state) => state.dmCalls[dmId] ?? null);
+  const inCall = voice.channelId === `dm:${dmId}`;
+  const [ignored, setIgnored] = useState(false);
+  const [tick, setTick] = useState(Date.now());
+  const startedAt = useRef<number | null>(null);
+
+  useEffect(() => {
+    setIgnored(false);
+  }, [dmId]);
+
+  // A ring that nobody answers stops showing after 45 seconds.
+  useEffect(() => {
+    if (!incomingCall) return;
+    const timer = window.setTimeout(() => dismissDmCall(dmId), 45_000);
+    return () => window.clearTimeout(timer);
+  }, [incomingCall, dmId]);
+
+  useEffect(() => {
+    if (inCall) {
+      if (!startedAt.current) startedAt.current = Date.now();
+      const timer = window.setInterval(() => setTick(Date.now()), 1000);
+      return () => window.clearInterval(timer);
+    }
+    startedAt.current = null;
+    return;
+  }, [inCall]);
+
+  function toggleCall() {
+    if (inCall) {
+      leaveVoice();
+      return;
+    }
+    void joinVoice(`dm:${dmId}`);
+  }
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col bg-ink-800">
@@ -230,6 +283,19 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
           </button>
           <button
             type="button"
+            onClick={toggleCall}
+            title={inCall ? 'Leave call' : 'Call'}
+            aria-label={inCall ? 'Leave call' : 'Call'}
+            className={`rounded-lg p-1.5 transition ${
+              inCall
+                ? 'text-tide-300 hover:bg-tide-500/10'
+                : 'text-slate-500 hover:bg-ink-700 hover:text-slate-200'
+            }`}
+          >
+            {inCall ? <PhoneOff size={14} /> : <Phone size={14} />}
+          </button>
+          <button
+            type="button"
             onClick={() =>
               openModal({
                 kind: 'report',
@@ -245,7 +311,72 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
         </div>
       </header>
 
+      {incomingCall && !inCall && !ignored ? (
+        <div className="mx-3 mt-3 flex items-center gap-3 rounded-2xl border border-tide-500/40 bg-tide-500/10 px-3 py-2.5 sm:mx-5">
+          <Avatar
+            name={incomingCall.displayName}
+            color={incomingCall.avatarColor}
+            size={34}
+            src={incomingCall.avatarUrl}
+          />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold text-tide-100">
+              {incomingCall.displayName} is calling
+            </p>
+            <p className="text-[11px] text-tide-200/70">One to one voice call</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => void joinVoice(`dm:${dmId}`)}
+            className="rounded-lg bg-tide-400 px-3 py-1.5 text-xs font-semibold text-ink-900 transition hover:bg-tide-300"
+          >
+            Join
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setIgnored(true);
+              dismissDmCall(dmId);
+            }}
+            className="rounded-lg border border-ink-600 px-3 py-1.5 text-xs text-slate-300 transition hover:text-white"
+          >
+            Ignore
+          </button>
+        </div>
+      ) : null}
+
       <DmMessageList dmId={dmId} peer={peer} />
+
+      {inCall ? (
+        <div className="mx-3 mb-1 flex items-center gap-2 rounded-xl border border-tide-500/30 bg-tide-500/[0.07] px-3 py-2 sm:mx-5">
+          <Avatar name={peer.displayName} color={peer.avatarColor} size={26} src={peer.avatarUrl} />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-xs font-semibold text-tide-100">In a call with {peer.displayName}</p>
+            <p className="text-[10px] text-slate-400">
+              {callTime(voice.connecting ? 0 : tick - (startedAt.current ?? tick))}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setMuted(!voice.muted)}
+            title={voice.muted ? 'Unmute' : 'Mute'}
+            className={`rounded-lg p-1.5 transition ${
+              voice.muted ? 'text-amber-300 hover:bg-ink-700' : 'text-slate-400 hover:bg-ink-700'
+            }`}
+          >
+            {voice.muted ? <MicOff size={15} /> : <Mic size={15} />}
+          </button>
+          <button
+            type="button"
+            onClick={() => leaveVoice()}
+            title="Leave call"
+            className="rounded-lg bg-rose-500/90 p-1.5 text-white transition hover:bg-rose-500"
+          >
+            <PhoneOff size={15} />
+          </button>
+        </div>
+      ) : null}
+
       <DmComposer dmId={dmId} peer={peer} />
     </div>
   );

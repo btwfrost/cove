@@ -59,6 +59,41 @@ export const api = {
     reason: 'spam' | 'harassment' | 'hate' | 'sexual' | 'violence' | 'scam' | 'other';
     note?: string;
   }) => request<{ ok: true }>('/reports', { method: 'POST', body: json(body) }),
+  operatorReports: () =>
+    request<{
+      reports: {
+        id: string;
+        reason: string;
+        note: string | null;
+        createdAt: number;
+        handled: boolean;
+        reporter: { id: string; username: string; displayName: string };
+        target: { id: string; username: string; displayName: string } | null;
+        guildName: string | null;
+      }[];
+    }>('/reports'),
+  markReport: (id: string, handled: boolean) =>
+    request<{ ok: true; handled: boolean }>(`/reports/${id}`, {
+      method: 'PATCH',
+      body: json({ handled }),
+    }),
+  operatorContact: () =>
+    request<{
+      messages: {
+        id: string;
+        topic: string;
+        message: string;
+        createdAt: number;
+        handled: boolean;
+        user: { id: string; username: string; displayName: string };
+      }[];
+    }>('/contact'),
+  markContact: (id: string, handled: boolean) =>
+    request<{ ok: true; handled: boolean }>(`/contact/${id}`, {
+      method: 'PATCH',
+      body: json({ handled }),
+    }),
+
   myReports: () =>
     request<{ reports: { id: string; reason: string; createdAt: number; status: string }[] }>(
       '/reports/mine',

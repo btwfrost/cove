@@ -22,6 +22,7 @@ import { DmSidebar, DmView } from './components/direct';
 import { LegalPage } from './components/legal';
 import { ContactPage } from './components/contact';
 import { StatusPage } from './components/status';
+import { AdminPage } from './components/admin';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
 import { Toasts } from './components/Toasts';
@@ -117,6 +118,7 @@ export default function App() {
   }
   if (legalPath === '/contact') return <ContactPage />;
   if (legalPath === '/status') return <StatusPage />;
+  if (legalPath === '/admin') return <AdminPage />;
 
   if (phase === 'anon') return <AuthScreen onDone={() => void boot()} />;
 

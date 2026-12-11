@@ -14,6 +14,8 @@ export type User = {
   avatarUrl?: string | null;
   /** Wide banner URL for the profile card. */
   bannerUrl?: string | null;
+  /** True only for the operator account that reads reports and contact mail. */
+  isOperator?: boolean;
 };
 
 export type Role = 'owner' | 'admin' | 'member';

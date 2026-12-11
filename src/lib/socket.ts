@@ -2,6 +2,7 @@ import { api } from './api';
 import { playSound } from './sounds';
 import {
   applyBootstrap,
+  dismissDmCall,
   markDmLocal,
   refreshDms,
   refreshFriends,
@@ -395,6 +396,37 @@ function dispatch(payload: Record<string, unknown>) {
       const peers = (payload.peers as string[]) ?? [];
       onServerJoined(peers);
       playSound('join');
+      return;
+    }
+
+    case 'dm:call': {
+      const dmId = String(payload.dmId ?? '');
+      const from = payload.from as User | undefined;
+      if (!dmId || !from?.id) return;
+      const state = store.get();
+      if (state.voice.channelId === `dm:${dmId}` || state.user?.id === from.id) return;
+      store.set((snapshot) => ({
+        dmCalls: {
+          ...snapshot.dmCalls,
+          [dmId]: {
+            userId: from.id,
+            displayName: from.displayName,
+            avatarUrl: from.avatarUrl ?? null,
+            avatarColor: from.avatarColor,
+            at: Number(payload.at) || Date.now(),
+          },
+        },
+      }));
+      if (state.activeDmId !== dmId) {
+        toast(`${from.displayName} is calling.`, 'info');
+      }
+      playSound('mention');
+      return;
+    }
+
+    case 'dm:call-end': {
+      const dmId = String(payload.dmId ?? '');
+      if (dmId) dismissDmCall(dmId);
       return;
     }
 

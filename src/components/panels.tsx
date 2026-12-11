@@ -516,7 +516,13 @@ export function VoiceDock() {
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="truncate text-xs font-semibold text-tide-200">
-            {voice.connecting ? 'Connecting…' : channel ? `Voice · ${channel.name}` : 'Voice'}
+            {voice.connecting
+              ? 'Connecting…'
+              : channel
+                ? `Voice · ${channel.name}`
+                : voice.channelId?.startsWith('dm:')
+                  ? 'Voice call'
+                  : 'Voice'}
           </p>
           <p className="flex items-center gap-1.5 text-[10px] text-slate-400">
             <span
