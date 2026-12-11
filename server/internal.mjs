@@ -5,9 +5,24 @@
 // in from the internet, so a request through the proxy is refused even if the
 // secret leaks. Without the secret the routes answer 404, like a path that does
 // not exist.
-import { BUS_ON, busSecretMatches } from './bus.mjs';
+import { BUS_ON, MACHINE_ID, busSecretMatches } from './bus.mjs';
 import { deliverLocal, localOnlineIds } from './hub.mjs';
 import { forgetLocalPermissions } from './perms.mjs';
+
+/** Event ids already delivered, so a bounced copy is dropped, not shown twice. */
+const seen = new Map();
+const SEEN_MAX = 5_000;
+
+function firstTime(id) {
+  if (typeof id !== 'string' || id.length === 0 || id.length > 64) return true;
+  if (seen.has(id)) return false;
+  seen.set(id, Date.now());
+  if (seen.size > SEEN_MAX) {
+    const oldest = seen.keys().next().value;
+    seen.delete(oldest);
+  }
+  return true;
+}
 
 /** @param {import('express').Express} express */
 export function createBusRouter(express) {
@@ -27,6 +42,13 @@ export function createBusRouter(express) {
       return res.status(400).json({ error: 'bad event' });
     }
     const clean = ids.filter((id) => typeof id === 'string').slice(0, 5_000);
+    // A peer name can also resolve to this machine, so the same event may
+    // arrive twice. Deliver each event id once.
+    // A peer name can also resolve to this machine, or a retry can carry the
+    // same event again. The sender already delivered to its own sockets, so a
+    // post from this machine is dropped rather than shown twice.
+    if (req.body?.from === MACHINE_ID) return res.status(204).end();
+    if (!firstTime(req.body?.eventId)) return res.status(204).end();
     // Deliver only. A forwarded event must never be forwarded again.
     deliverLocal(clean, payload);
     return res.status(204).end();

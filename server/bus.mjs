@@ -11,9 +11,17 @@
 //   - The request never waits for a peer: jobs go on a small queue with a
 //     short timeout, and a full queue drops events with one log line.
 //   - A peer that is down costs at most a timeout, and never an error path.
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 
 const SECRET = String(process.env.COVE_BUS_SECRET ?? '').trim();
+
+/**
+ * Fly gives every machine an id. A post that comes back here is dropped.
+ * A local run has no id, so it gets a random one per process: two local
+ * servers must not think they are each other.
+ */
+export const MACHINE_ID =
+  String(process.env.FLY_MACHINE_ID ?? '').trim() || `local-${randomUUID()}`;
 
 /** Peer base URLs, for example http://cove-process.flycast:8787. */
 const PEERS = String(process.env.COVE_PEERS ?? '')
@@ -85,7 +93,11 @@ export function forwardEvent(userIds, payload) {
   if (!BUS_ON) return;
   const ids = Array.from(new Set(userIds)).filter((id) => typeof id === 'string' && id.length > 0);
   if (ids.length === 0 || ids.length > MAX_IDS) return;
-  post('/internal/bus', { userIds: ids, payload });
+  // An id per event lets a receiver drop an event it already saw. The peer
+  // address can be a shared name that also resolves to this machine, so the
+  // same post may come back here; without the id, every message would show
+  // twice.
+  post('/internal/bus', { eventId: randomUUID(), from: MACHINE_ID, userIds: ids, payload });
 }
 
 /** Tells every other machine that cached permissions are stale. */
