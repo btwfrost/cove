@@ -216,7 +216,10 @@ export function Composer({
           {gifOpen ? (
             <GifPicker
               onPick={(url) => {
-                insert(url);
+                // A GIF link gets a space before it and after it, so the draft stays readable.
+                const caret = textareaRef.current?.selectionStart ?? value.length;
+                const needsSpace = caret > 0 && !/\s/.test(value[caret - 1] ?? '');
+                insert(`${needsSpace ? ' ' : ''}${url} `);
                 setGifOpen(false);
               }}
               onClose={() => setGifOpen(false)}

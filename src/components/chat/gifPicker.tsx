@@ -104,6 +104,17 @@ export function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; 
           ))}
         </div>
       </div>
+      <p className="mt-1 text-right text-[10px] text-slate-500">
+        Powered by{' '}
+        <a
+          href="https://giphy.com"
+          target="_blank"
+          rel="noreferrer noopener"
+          className="underline hover:text-slate-300"
+        >
+          GIPHY
+        </a>
+      </p>
     </div>
   );
 }

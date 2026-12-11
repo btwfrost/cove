@@ -33,6 +33,9 @@ const INVITE_PATH = /^\/invite\/([a-zA-Z0-9]+)\/?$/;
 const GUILD_PATH = /^\/g\/([0-9a-fA-F-]{36})\/([0-9a-fA-F-]{36})\/?$/;
 const DM_PATH = /^\/dm\/([0-9a-fA-F-]{36})\/?$/;
 
+// The first ready render may open a conversation link; later clicks keep working.
+let dmLinkHandled = false;
+
 async function boot() {
   void api
     .config()
@@ -77,10 +80,8 @@ async function boot() {
       });
       void loadMessages(wantedChannel.id);
     } else if (dmHit) {
-      const dmId = dmHit[1];
-      void refreshDms().then(() => {
-        if (store.get().dms.some((dm) => dm.dm.id === dmId)) setActiveDm(dmId);
-      });
+      // A link to a conversation opens it, even if the list arrives late.
+      showDmFromLink(dmHit[1]);
     }
 
     const path = window.location.pathname.replace(/\/+$/, '/').toLowerCase();
@@ -122,6 +123,23 @@ async function boot() {
   }
 }
 
+/** Opens a conversation from `/dm/<id>`, with its own fetch so no timing can skip it. */
+async function showDmFromLink(dmId: string) {
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const { dms } = await api.dms();
+      store.set({ dms });
+      if (dms.some((entry) => entry.dm.id === dmId)) {
+        setActiveDm(dmId);
+        return;
+      }
+    } catch {
+      /* retry below */
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 400));
+  }
+}
+
 export default function App() {
   const phase = useApp((state) => state.phase);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -156,6 +174,15 @@ export default function App() {
   useEffect(() => {
     if (phase !== 'ready') return;
     const here = window.location.pathname;
+    // A /dm/<id> link wins over the default channel, once, at start-up.
+    if (!dmLinkHandled) {
+      dmLinkHandled = true;
+      const linked = DM_PATH.exec(here);
+      if (linked && linked[1] !== activeDmId) {
+        setActiveDm(linked[1]);
+        return;
+      }
+    }
     if (/^\/(settings|terms|privacy|rules|contact|status|admin|invite)/.test(here)) return;
     let next = '/';
     if (activeDmId) next = `/dm/${activeDmId}`;

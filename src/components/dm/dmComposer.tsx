@@ -4,6 +4,7 @@ import { api } from '../../lib/api';
 import { sendDmMessage } from '../../lib/chat';
 import { toast, useApp } from '../../lib/store';
 import type { User } from '../../lib/types';
+import { GifPicker } from '../chat/gifPicker';
 import { NO_TYPERS } from './shared';
 
 /** The message box in a direct message: words, one picture, send. */
@@ -12,6 +13,7 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
   const [sending, setSending] = useState(false);
   const [media, setMedia] = useState<{ id: string; url: string } | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [gifOpen, setGifOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const typingAt = useRef(0);
@@ -119,6 +121,31 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
         >
           <ImagePlus size={17} />
         </button>
+        <div className="relative mb-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setGifOpen((open) => !open)}
+            title="Search for a GIF"
+            aria-label="Search for a GIF"
+            aria-expanded={gifOpen}
+            className="rounded-lg px-1 py-1.5 text-[10px] font-bold tracking-wide text-slate-500 transition hover:bg-ink-650 hover:text-white"
+          >
+            GIF
+          </button>
+          {gifOpen ? (
+            <GifPicker
+              onPick={(url) => {
+                // A GIF link gets a space before it and after it, so the draft stays readable.
+                const caret = textareaRef.current?.selectionStart ?? value.length;
+                const needsSpace = caret > 0 && !/\s/.test(value[caret - 1] ?? '');
+                setValue(`${value.slice(0, caret)}${needsSpace ? ' ' : ''}${url} ${value.slice(caret)}`);
+                setGifOpen(false);
+                textareaRef.current?.focus();
+              }}
+              onClose={() => setGifOpen(false)}
+            />
+          ) : null}
+        </div>
         <textarea
           ref={textareaRef}
           value={value}

@@ -5,6 +5,8 @@ import { take } from './rate.mjs';
 const TTL_MS = 10 * 60 * 1000;
 const cache = new Map();
 const KEY = () => process.env.GIF_API_KEY || '';
+// One line at boot: an operator can see whether the key reached the server.
+console.log(`[gif] search ${KEY().trim() ? 'on' : 'off'}`);
 
 function apiKey() {
   return KEY().trim();
