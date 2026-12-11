@@ -190,11 +190,20 @@ export function forgetRemoteOnline() {
 let voiceCache = { at: 0, members: [] };
 const VOICE_MS = 700;
 
+/**
+ * The last good answer from each machine. A slow answer must not hide the
+ * people who sit in that region, which is what happened when Singapore's
+ * answer once took longer than the limit.
+ */
+const lastGoodVoice = new Map();
+// A machine that is really gone must not leave ghosts in the room.
+const KEEP_GOOD_MS = 30_000;
+
 export async function remoteVoiceMembers() {
   if (!BUS_ON) return [];
-  if (Date.now() - voiceCache.at < VOICE_MS) return voiceCache.members;
-  const members = [];
-  await Promise.all(
+  const now = Date.now();
+  if (now - voiceCache.at < VOICE_MS) return voiceCache.members;
+  const answers = await Promise.all(
     PEERS.map(async (peer) => {
       try {
         const res = await fetch(`${peer}/internal/voice`, {
@@ -206,21 +215,32 @@ export async function remoteVoiceMembers() {
         });
         if (!res.ok) {
           notePeerFailure('voice', peer, `status ${res.status}`);
-          return;
+          return null;
         }
         const data = await res.json();
-        for (const entry of data?.members ?? []) {
-          if (entry && typeof entry.channelId === 'string' && typeof entry.userId === 'string') {
-            members.push(entry);
-          }
-        }
+        const list = (data?.members ?? []).filter(
+          (entry) => entry && typeof entry.channelId === 'string' && typeof entry.userId === 'string',
+        );
+        lastGoodVoice.set(peer, { at: now, members: list });
+        return list;
       } catch (err) {
-        // A peer that is down contributes no members, never an error.
+        // A peer that is down contributes no fresh members, never an error.
         notePeerFailure('voice', peer, failureReason(err));
+        return null;
       }
     }),
   );
-  voiceCache = { at: Date.now(), members };
+  const members = [];
+  PEERS.forEach((peer, index) => {
+    const fresh = answers[index];
+    if (fresh) {
+      members.push(...fresh);
+      return;
+    }
+    const good = lastGoodVoice.get(peer);
+    if (good && now - good.at <= KEEP_GOOD_MS) members.push(...good.members);
+  });
+  voiceCache = { at: now, members };
   return members;
 }
 
