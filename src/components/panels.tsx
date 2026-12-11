@@ -35,8 +35,8 @@ import { api } from '../lib/api';
 import { joinVoice, leaveVoice } from '../lib/socket';
 import { setDeafened, setMuted } from '../lib/voice';
 import { toast } from '../lib/store';
-import type { Guild, PresenceStatus } from '../lib/types';
-import { Avatar, Logo, STATUS_LABEL, StatusDot } from './ui';
+import type { Guild, GuildMember, PresenceStatus } from '../lib/types';
+import { Avatar, Button, Logo, STATUS_LABEL, StatusDot } from './ui';
 
 /* ------------------------------------------------------------------ rail */
 
@@ -653,6 +653,46 @@ export function UserPanel() {
 export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
   const guild = useApp((state) => guildById(state, state.activeGuildId));
   const presence = useApp((state) => state.presence);
+  const me = useApp((state) => state.user);
+  const [openFor, setOpenFor] = useState<GuildMember | null>(null);
+
+  async function changeRole(member: GuildMember, role: 'admin' | 'member') {
+    if (!guild) return;
+    try {
+      await api.setMemberRole(guild.id, member.id, role);
+      toast(
+        role === 'admin'
+          ? `${member.displayName} is now an admin.`
+          : `${member.displayName} is now a member.`,
+        'success',
+      );
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not change the role.', 'error');
+    }
+    setOpenFor(null);
+  }
+
+  async function removeMember(member: GuildMember) {
+    if (!guild) return;
+    try {
+      await api.kickMember(guild.id, member.id);
+      toast(`${member.displayName} was removed from the server.`, 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not remove that member.', 'error');
+    }
+    setOpenFor(null);
+  }
+
+  async function giveServer(member: GuildMember) {
+    if (!guild) return;
+    try {
+      await api.transferOwnership(guild.id, member.id);
+      toast(`${member.displayName} now owns ${guild.name}.`, 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not hand over the server.', 'error');
+    }
+    setOpenFor(null);
+  }
 
   const groups = useMemo(() => {
     if (!guild) return [];
@@ -688,9 +728,11 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
             {group.members.map((member) => {
               const status = presence[member.id] ?? 'offline';
               return (
-                <div
+                <button
                   key={member.id}
-                  className="flex items-center gap-2.5 rounded-lg px-1.5 py-1.5 transition hover:bg-ink-800"
+                  type="button"
+                  onClick={() => setOpenFor(member)}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition hover:bg-ink-800"
                 >
                   <Avatar
                     name={member.displayName}
@@ -713,12 +755,82 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                       </p>
                     ) : null}
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>
         </div>
       ))}
+
+      {openFor ? (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center bg-ink-950/70 p-4"
+          onClick={() => setOpenFor(null)}
+        >
+          <div
+            className="w-full max-w-xs rounded-2xl border border-ink-700 bg-ink-850 p-4 shadow-panel"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="flex items-center gap-3">
+              <Avatar
+                name={openFor.displayName}
+                color={openFor.avatarColor}
+                size={42}
+                status={presence[openFor.id] ?? 'offline'}
+              />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-slate-100">{openFor.displayName}</p>
+                <p className="truncate text-xs text-slate-500">
+                  @{openFor.username} · {openFor.role === 'owner' ? 'Owner' : openFor.role === 'admin' ? 'Admin' : 'Member'}
+                </p>
+              </div>
+            </div>
+
+            {openFor.bio ? (
+              <p className="mt-3 rounded-xl border border-ink-700 bg-ink-900/50 p-2.5 text-xs leading-relaxed text-slate-400">
+                {openFor.bio}
+              </p>
+            ) : null}
+
+            <div className="mt-4 space-y-1.5">
+              {guild.role === 'owner' && openFor.role === 'member' ? (
+                <Button variant="ghost" className="w-full justify-start" onClick={() => void changeRole(openFor, 'admin')}>
+                  <Shield size={15} /> Make admin
+                </Button>
+              ) : null}
+              {guild.role === 'owner' && openFor.role === 'admin' ? (
+                <Button variant="ghost" className="w-full justify-start" onClick={() => void changeRole(openFor, 'member')}>
+                  <Shield size={15} /> Make member
+                </Button>
+              ) : null}
+              {guild.role === 'owner' && openFor.role !== 'owner' ? (
+                <Button variant="ghost" className="w-full justify-start" onClick={() => void giveServer(openFor)}>
+                  <Crown size={15} /> Hand over the server
+                </Button>
+              ) : null}
+              {(guild.role === 'owner' && openFor.role !== 'owner') ||
+              (guild.role === 'admin' && openFor.role === 'member') ? (
+                <Button variant="ghost" className="w-full justify-start text-rose-300" onClick={() => void removeMember(openFor)}>
+                  <LogOut size={15} /> Remove from server
+                </Button>
+              ) : null}
+              {guild.role === 'member' || openFor.id === me?.id ? (
+                <p className="px-1 text-[11px] leading-relaxed text-slate-500">
+                  Only the owner and admins can change roles here.
+                </p>
+              ) : null}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setOpenFor(null)}
+              className="mt-3 w-full rounded-lg border border-ink-700 py-2 text-xs text-slate-400 transition hover:text-slate-200"
+            >
+              Close
+            </button>
+          </div>
+        </div>
+      ) : null}
     </aside>
   );
 }

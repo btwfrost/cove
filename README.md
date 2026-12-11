@@ -18,10 +18,11 @@ Live instance: **<https://covevoice.com>** — run by the project owner.
 
 ## Features
 
-- Servers with invite codes, owner/admin roles, rename, colour, delete.
+- Servers with invite codes and roles: the owner can make a member an admin (or take it back), hand over the server, and remove people; admins can manage channels and remove members but never change roles. Rename, colour, delete.
 - Text channels: live messages, edit, delete, reactions, unread badges, typing indicator, markdown, links, `@name`, `#channel`.
 - Direct messages and friends: find people by username, send a friend request, accept it, then talk one to one with delivery, edit, delete and unread counts.
 - Voice rooms: one click to join, mute, deafen, leave, live speaking rings, participant list, 8 people per room.
+- Call sounds: a chime when you join or someone drops into your room, and a soft tick for new messages. Made in the browser, no files to download, and you can switch them off in Account.
 - Presence: online, away, do not disturb, invisible.
 - Two-factor sign-in: any authenticator app, six digits, plus eight one-time recovery codes.
 - Customisation: accent colour and a short bio, saved to your account.

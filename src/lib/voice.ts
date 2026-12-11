@@ -1,3 +1,4 @@
+import { playSound } from './sounds';
 import { store, toast } from './store';
 
 type Send = (payload: Record<string, unknown>) => void;
@@ -372,6 +373,7 @@ export function setDeafened(value: boolean) {
 }
 
 export function leaveVoice(notifyServer = true) {
+  if (channelId) playSound('leave');
   if (channelId && notifyServer) send({ type: 'voice:leave', channelId });
   for (const remoteId of [...peers.keys()]) onRemoteLeft(remoteId);
   if (localStream) {

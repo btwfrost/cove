@@ -1,4 +1,5 @@
 import { api } from './api';
+import { playSound } from './sounds';
 import {
   applyBootstrap,
   markDmLocal,
@@ -209,6 +210,12 @@ function dispatch(payload: Record<string, unknown>) {
           ),
         },
       }));
+      if (author && author.id !== state.user?.id) {
+        const mentioned = state.user ? message.content.includes(`@${state.user.username}`) : false;
+        const watching = !document.hidden && state.activeChannelId === message.channelId;
+        if (mentioned) playSound('mention');
+        else if (!watching) playSound('message');
+      }
       if (author && state.activeChannelId === message.channelId) {
         const read = store.get().readState[message.channelId] ?? 0;
         const own = state.user?.id === message.authorId;
@@ -323,7 +330,10 @@ function dispatch(payload: Record<string, unknown>) {
           voiceRooms: { ...state.voiceRooms, [channelId]: [...room, { userId, muted, deafened }] },
         };
       });
-      if (store.get().voice.channelId === channelId) onRemoteJoined(userId);
+      if (store.get().voice.channelId === channelId) {
+        onRemoteJoined(userId);
+        if (store.get().user?.id !== userId) playSound('join');
+      }
       return;
     }
 
@@ -336,6 +346,7 @@ function dispatch(payload: Record<string, unknown>) {
           [channelId]: (state.voiceRooms[channelId] ?? []).filter((p) => p.userId !== userId),
         },
       }));
+      if (store.get().voice.channelId === channelId) playSound('leave');
       onRemoteLeft(userId);
       return;
     }
@@ -363,6 +374,7 @@ function dispatch(payload: Record<string, unknown>) {
     case 'voice:joined': {
       const peers = (payload.peers as string[]) ?? [];
       onServerJoined(peers);
+      playSound('join');
       return;
     }
 
@@ -390,6 +402,9 @@ function dispatch(payload: Record<string, unknown>) {
       const author = payload.author as User | undefined;
       if (dmId && message) {
         const state = store.get();
+        if (author && author.id !== state.user?.id && (!document.hasFocus() || state.activeDmId !== dmId)) {
+          playSound('message');
+        }
         const loaded = Boolean(state.dmMessages[dmId]);
         if (loaded) replaceDmMessage(dmId, { ...message, dmId });
         if (state.activeDmId === dmId && (author?.id !== state.user?.id)) {

@@ -50,7 +50,7 @@ await call('POST', `/api/dms/${dmId}/messages`, { body: { content: 'hey, can you
 await call('POST', `/api/dms/${dmId}/messages`, { body: { content: 'yes — 8pm in the lounge?' }, cookie: a.session });
 await call('POST', '/api/me', { body: { bio: 'Sailing, synths and slow mornings.', accent: '#7c9cff' }, cookie: a.session, method: 'PATCH' });
 
-// A guild with a few messages so the main screen is not empty.
+// A guild with an invited friend and a few messages, so the screens are not empty.
 let guildId = null;
 let channelId = null;
 try {
@@ -58,6 +58,12 @@ try {
   guildId = guild.data?.guild?.id ?? null;
   const channel = guild.data?.guild?.channels?.find((c) => c.type === 'text');
   channelId = channel?.id ?? null;
+  const invite = await call('POST', `/api/guilds/${guildId}/invite`, { cookie: a.session });
+  if (invite.data?.code) {
+    await call('POST', `/api/invites/${invite.data.code}`, { cookie: b.session });
+  } else {
+    console.log('invite skipped:', JSON.stringify(invite.data));
+  }
   for (const line of [
     'morning — new voice lounge is up',
     'who is around for a call later?',
@@ -70,5 +76,11 @@ try {
 } catch (error) {
   console.log('guild setup skipped:', error.message);
 }
+
+const member = await call('PATCH', `/api/guilds/${guildId}/members/${b.id}`, {
+  body: { role: 'admin' },
+  cookie: a.session,
+});
+console.log('promote:', member.status);
 
 console.log(JSON.stringify({ a, b, dmId, guildId, channelId }, null, 2));

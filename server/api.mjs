@@ -33,6 +33,7 @@ import {
   shapeDmMessage,
 } from './dm.mjs';
 import { publicUser } from './public.mjs';
+import { ROLE_ADMIN, ROLE_MEMBER, ROLE_OWNER, assignableRole, guildAccess } from './perms.mjs';
 import {
   generateSecret,
   hashRecovery,
@@ -84,6 +85,17 @@ function membership(guildId, userId) {
     guildId,
     userId,
   ]);
+}
+
+/** Clears the room caches and tells the guild (and the person who left) about it. */
+async function afterMembershipChange(guildId, removedUserId) {
+  invalidateGuildCache(removedUserId ?? undefined);
+  await broadcastGuild(guildId, { type: 'guild:members', guildId });
+  if (removedUserId) sendToUser(removedUserId, { type: 'guild:removed', guildId });
+}
+
+function memberPayload(row) {
+  return { ...publicUser(row), role: row.role };
 }
 
 function channelFor(channelId, userId) {
@@ -435,10 +447,8 @@ export function createApi(express) {
 
   router.patch('/guilds/:guildId', requireAuth, async (req, res) => {
     const { guildId } = req.params;
-    const role = await membership(guildId, req.user.id);
-    if (!role) return fail(res, 404, 'Server not found.');
-    if (role.role !== 'owner' && role.role !== 'admin')
-      return fail(res, 403, 'Only admins can do that.');
+    const access = await guildAccess(guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
 
     const name = clean(req.body?.name, 32);
     const iconColor = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.iconColor))
@@ -501,13 +511,38 @@ export function createApi(express) {
 
   router.post('/guilds/:guildId/invite', requireAuth, async (req, res) => {
     const { guildId } = req.params;
-    if (!(await membership(guildId, req.user.id))) return fail(res, 404, 'Server not found.');
+    const access = await guildAccess(guildId, req.user.id, 'createInvite');
+    if (!access.ok) return fail(res, access.status, access.error);
     const existing = await one(
       'SELECT code FROM invites WHERE guild_id = $1 ORDER BY created_at LIMIT 1',
       [guildId],
     );
     const code = existing ? existing.code : await newInvite(guildId, req.user.id);
     res.json({ code });
+  });
+
+  // Preview for the join dialog: the name and size, never the member list.
+  router.get('/invites/:code', requireAuth, async (req, res) => {
+    const invite = await one('SELECT * FROM invites WHERE code = $1', [
+      req.params.code.toLowerCase(),
+    ]);
+    if (!invite) return fail(res, 404, 'That invite is not valid.');
+
+    const guild = await one('SELECT * FROM guilds WHERE id = $1', [invite.guild_id]);
+    if (!guild) return fail(res, 404, 'That invite is not valid.');
+
+    const count = await one('SELECT COUNT(*)::int AS n FROM guild_members WHERE guild_id = $1', [
+      guild.id,
+    ]);
+    res.json({
+      guild: {
+        id: guild.id,
+        name: guild.name,
+        iconColor: guild.icon_color,
+        memberCount: count?.n ?? 0,
+      },
+      alreadyMember: Boolean(await membership(guild.id, req.user.id)),
+    });
   });
 
   router.post('/invites/:code', requireAuth, async (req, res) => {
@@ -536,14 +571,95 @@ export function createApi(express) {
     res.json({ guild });
   });
 
+  /* -------------------------------------------------------- members and roles */
+
+  router.patch('/guilds/:guildId/members/:userId', requireAuth, async (req, res) => {
+    const { guildId, userId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageRoles');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const role = assignableRole(String(req.body?.role ?? ''));
+    if (!role) return fail(res, 400, 'Pick admin or member.');
+    if (userId === req.user.id) return fail(res, 400, 'You cannot change your own role.');
+
+    const target = await membership(guildId, userId);
+    if (!target) return fail(res, 404, 'That person is not in this server.');
+    if (target.role === ROLE_OWNER) {
+      return fail(res, 400, 'The owner keeps that role. Transfer ownership instead.');
+    }
+
+    await run('UPDATE guild_members SET role = $1 WHERE guild_id = $2 AND user_id = $3', [
+      role,
+      guildId,
+      userId,
+    ]);
+    await afterMembershipChange(guildId);
+
+    const row = await one(
+      `SELECT u.*, m.role FROM guild_members m JOIN users u ON u.id = m.user_id
+        WHERE m.guild_id = $1 AND m.user_id = $2`,
+      [guildId, userId],
+    );
+    res.json({ ok: true, member: memberPayload(row) });
+  });
+
+  router.delete('/guilds/:guildId/members/:userId', requireAuth, async (req, res) => {
+    const { guildId, userId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'kickMembers');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const target = await membership(guildId, userId);
+    if (!target) return fail(res, 404, 'That person is not in this server.');
+    if (target.role === ROLE_OWNER) {
+      return fail(res, 400, 'The owner cannot be removed. Transfer ownership first.');
+    }
+    if (userId === req.user.id) return fail(res, 400, 'Use Leave to exit a server yourself.');
+    // An admin may only remove plain members; admin-vs-admin is the owner's call.
+    if (access.role === ROLE_ADMIN && target.role !== ROLE_MEMBER) {
+      return fail(res, 403, 'Only the owner can remove another admin.');
+    }
+
+    await run('DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2', [guildId, userId]);
+    await afterMembershipChange(guildId, userId);
+    res.json({ ok: true });
+  });
+
+  router.post('/guilds/:guildId/transfer', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const guild = await one('SELECT * FROM guilds WHERE id = $1', [guildId]);
+    if (!guild) return fail(res, 404, 'Server not found.');
+    if (guild.owner_id !== req.user.id) {
+      return fail(res, 403, 'Only the owner can hand over this server.');
+    }
+
+    const userId = String(req.body?.userId ?? '');
+    if (userId === req.user.id) return fail(res, 400, 'You already own this server.');
+    const target = await membership(guildId, userId);
+    if (!target) return fail(res, 400, 'Pick someone who is in this server.');
+
+    await tx(async (client) => {
+      await client.query(
+        'UPDATE guild_members SET role = $1 WHERE guild_id = $2 AND user_id = $3',
+        [ROLE_ADMIN, guildId, req.user.id],
+      );
+      await client.query(
+        'UPDATE guild_members SET role = $1 WHERE guild_id = $2 AND user_id = $3',
+        [ROLE_OWNER, guildId, userId],
+      );
+      await client.query('UPDATE guilds SET owner_id = $1 WHERE id = $2', [userId, guildId]);
+    });
+    await afterMembershipChange(guildId);
+
+    const mine = await guildPayload(guildId, req.user.id);
+    res.json({ ok: true, guild: mine });
+  });
+
   /* --------------------------------------------------------------- channels */
 
   router.post('/guilds/:guildId/channels', requireAuth, async (req, res) => {
     const { guildId } = req.params;
-    const mine = await membership(guildId, req.user.id);
-    if (!mine) return fail(res, 404, 'Server not found.');
-    if (mine.role !== 'owner' && mine.role !== 'admin')
-      return fail(res, 403, 'Only admins can add channels.');
+    const access = await guildAccess(guildId, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
 
     const type = req.body?.type === 'voice' ? 'voice' : 'text';
     const name = type === 'voice' ? clean(req.body?.name, 32) || 'Voice' : channelSlug(req.body?.name);
@@ -568,10 +684,8 @@ export function createApi(express) {
   router.patch('/channels/:channelId', requireAuth, async (req, res) => {
     const channel = await channelFor(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
-    const mine = await membership(channel.guild_id, req.user.id);
-    if (!mine || (mine.role !== 'owner' && mine.role !== 'admin')) {
-      return fail(res, 403, 'Only admins can rename channels.');
-    }
+    const access = await guildAccess(channel.guild_id, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
 
     const name = channel.type === 'voice' ? clean(req.body?.name, 32) : channelSlug(req.body?.name);
     const topic = clean(req.body?.topic, 200);
@@ -598,10 +712,8 @@ export function createApi(express) {
   router.delete('/channels/:channelId', requireAuth, async (req, res) => {
     const channel = await channelFor(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
-    const mine = await membership(channel.guild_id, req.user.id);
-    if (!mine || (mine.role !== 'owner' && mine.role !== 'admin')) {
-      return fail(res, 403, 'Only admins can remove channels.');
-    }
+    const access = await guildAccess(channel.guild_id, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
     if (channel.type === 'text') {
       const texts = await one(
         "SELECT COUNT(*) AS n FROM channels WHERE guild_id = $1 AND type = 'text'",

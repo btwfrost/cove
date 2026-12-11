@@ -135,6 +135,23 @@ export const api = {
   deleteGuild: (id: string) => request<{ ok: true }>(`/guilds/${id}`, { method: 'DELETE' }),
   leaveGuild: (id: string) => request<{ ok: true }>(`/guilds/${id}/leave`, { method: 'POST' }),
   invite: (id: string) => request<{ code: string }>(`/guilds/${id}/invite`, { method: 'POST' }),
+  inviteInfo: (code: string) =>
+    request<{
+      guild: { id: string; name: string; iconColor: string; memberCount: number };
+      alreadyMember: boolean;
+    }>(`/invites/${code}`),
+  setMemberRole: (guildId: string, userId: string, role: 'admin' | 'member') =>
+    request<{ ok: true; member: User & { role: string } }>(`/guilds/${guildId}/members/${userId}`, {
+      method: 'PATCH',
+      body: json({ role }),
+    }),
+  kickMember: (guildId: string, userId: string) =>
+    request<{ ok: true }>(`/guilds/${guildId}/members/${userId}`, { method: 'DELETE' }),
+  transferOwnership: (guildId: string, userId: string) =>
+    request<{ ok: true; guild: Guild }>(`/guilds/${guildId}/transfer`, {
+      method: 'POST',
+      body: json({ userId }),
+    }),
   joinInvite: (code: string) => request<{ guild: Guild }>(`/invites/${code}`, { method: 'POST' }),
 
   createChannel: (guildId: string, body: { name: string; type: 'text' | 'voice' }) =>

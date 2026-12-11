@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Copy, Flag, LogOut, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
+import { setSoundsEnabled, soundsEnabled } from '../lib/sounds';
 import { ACCENTS, applyAccent, closeModal, openModal, store, toast, useApp } from '../lib/store';
 import { removeGuild, upsertGuild } from '../lib/chat';
 import type { Guild, PresenceStatus } from '../lib/types';
@@ -693,6 +694,34 @@ function UserSettings() {
       <div className="mt-4">
         <TwoFactorPanel />
       </div>
+
+      <button
+        type="button"
+        onClick={() => {
+          const next = !soundsEnabled();
+          setSoundsEnabled(next);
+          toast(next ? 'Sounds on.' : 'Sounds off.', 'info');
+        }}
+        className="mt-3 flex w-full items-center justify-between rounded-2xl border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-left transition hover:border-ink-500"
+      >
+        <span>
+          <span className="block text-sm font-medium text-slate-200">Call sounds</span>
+          <span className="mt-0.5 block text-xs text-slate-500">
+            Join and leave tones in voice, plus new message ticks.
+          </span>
+        </span>
+        <span
+          className={`relative h-6 w-10 shrink-0 rounded-full transition ${
+            soundsEnabled() ? 'bg-tide-400' : 'bg-ink-600'
+          }`}
+        >
+          <span
+            className={`absolute top-0.5 h-5 w-5 rounded-full bg-ink-900 transition-all ${
+              soundsEnabled() ? 'left-[18px]' : 'left-0.5'
+            }`}
+          />
+        </span>
+      </button>
 
       <div className="mt-4 flex flex-wrap gap-x-4 gap-y-1 border-t border-ink-700 pt-3 text-[11px] text-slate-500">
         <a href="/rules" className="transition hover:text-slate-200">Community rules</a>

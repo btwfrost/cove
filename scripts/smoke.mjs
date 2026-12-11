@@ -276,8 +276,32 @@ try {
   check('bootstrap includes channel metadata', typeof boot.data.channelMeta === 'object');
   check('starter server has an invite code', Boolean(guild.inviteCode));
 
+  const preview = await bob.request('GET', `/invites/${guild.inviteCode}`);
+  check(
+    'an invite preview shows the name and size',
+    preview.status === 200 &&
+      preview.data.guild?.name === guild.name &&
+      preview.data.guild?.memberCount === 1 &&
+      preview.data.alreadyMember === false,
+    JSON.stringify(preview.data),
+  );
+  check(
+    'an invite preview never lists members',
+    !JSON.stringify(preview.data).includes('members'),
+  );
+
+  const missingPreview = await bob.request('GET', '/invites/notacode');
+  check('an unknown invite preview is 404', missingPreview.status === 404);
+
   const join = await bob.request('POST', `/invites/${guild.inviteCode}`);
   check('invite join works', join.status === 200 && join.data.guild.id === guild.id);
+
+  const joinAgain = await bob.request('POST', `/invites/${guild.inviteCode}`);
+  check(
+    'joining twice is harmless',
+    joinAgain.status === 200 &&
+      joinAgain.data.guild.members.filter((member) => member.id === regBob.data.user.id).length === 1,
+  );
 
   const aliceWs = await alice.connect();
   const bobWs = await bob.connect();
@@ -770,6 +794,109 @@ try {
     });
   }
   check('report spam is rate limited', lastReport?.status === 429, JSON.stringify(lastReport?.data));
+
+  /* -------------------------------------------------------- roles and kicks */
+
+  const dave = new Client('dave');
+  await dave.request('POST', '/auth/register', {
+    username: 'dave',
+    displayName: 'Dave',
+    password: 'cove-test-123',
+    turnstileToken: 'good-token',
+  });
+  const daveJoin = await dave.request('POST', `/invites/${guild.inviteCode}`);
+  check('a third person joins with the invite', daveJoin.status === 200, JSON.stringify(daveJoin.data));
+  const daveId = daveJoin.data.guild?.members?.find((member) => member.username === 'dave')?.id;
+  const bobId = regBob.data.user.id;
+  const aliceId = reg.data.user.id;
+
+  const memberChannel = await dave.request('POST', `/guilds/${guild.id}/channels`, {
+    name: 'nope',
+    type: 'text',
+  });
+  check('a member cannot create a channel', memberChannel.status === 403);
+
+  const promote = await alice.request('PATCH', `/guilds/${guild.id}/members/${bobId}`, {
+    role: 'admin',
+  });
+  check(
+    'the owner can make a member an admin',
+    promote.status === 200 && promote.data.member?.role === 'admin',
+    JSON.stringify(promote.data),
+  );
+  const roleEvent = await bob.wait('guild:members');
+  check('a role change is pushed to the guild', Boolean(roleEvent));
+
+  const adminChannel = await bob.request('POST', `/guilds/${guild.id}/channels`, {
+    name: 'admin news',
+    type: 'text',
+  });
+  check('an admin can create a channel', adminChannel.status === 201, JSON.stringify(adminChannel.data));
+
+  const adminPromote = await bob.request('PATCH', `/guilds/${guild.id}/members/${daveId}`, {
+    role: 'admin',
+  });
+  check('an admin cannot change roles', adminPromote.status === 403);
+
+  const adminTransfer = await bob.request('POST', `/guilds/${guild.id}/transfer`, { userId: bobId });
+  check('an admin cannot take ownership', adminTransfer.status === 403);
+
+  const kickMember = await bob.request('DELETE', `/guilds/${guild.id}/members/${daveId}`);
+  check('an admin can remove a member', kickMember.status === 200, JSON.stringify(kickMember.data));
+  const daveBoot = await dave.request('GET', '/bootstrap');
+  check(
+    'a removed member no longer sees the server',
+    !(daveBoot.data.guilds ?? []).some((entry) => entry.id === guild.id),
+  );
+
+  const rejoin = await dave.request('POST', `/invites/${guild.inviteCode}`);
+  check(
+    'the same invite still works after a kick',
+    rejoin.status === 200 && rejoin.data.guild?.id === guild.id,
+    JSON.stringify(rejoin.data),
+  );
+
+  const promoteDave = await alice.request('PATCH', `/guilds/${guild.id}/members/${daveId}`, {
+    role: 'admin',
+  });
+  check('the owner can make a second admin', promoteDave.status === 200);
+  const peerKick = await bob.request('DELETE', `/guilds/${guild.id}/members/${daveId}`);
+  check('an admin cannot remove another admin', peerKick.status === 403);
+  const ownerKick = await alice.request('DELETE', `/guilds/${guild.id}/members/${daveId}`);
+  check('the owner can remove an admin', ownerKick.status === 200);
+
+  const wrongRole = await alice.request('PATCH', `/guilds/${guild.id}/members/${bobId}`, {
+    role: 'god',
+  });
+  check('an unknown role is refused', wrongRole.status === 400);
+  const selfRole = await alice.request('PATCH', `/guilds/${guild.id}/members/${aliceId}`, {
+    role: 'member',
+  });
+  check('the owner cannot change their own role', selfRole.status === 400, JSON.stringify(selfRole.data));
+
+  const transfer = await alice.request('POST', `/guilds/${guild.id}/transfer`, { userId: bobId });
+  check('ownership can be handed over', transfer.status === 200, JSON.stringify(transfer.data));
+  const afterTransfer = await alice.request('GET', '/bootstrap');
+  const moved = afterTransfer.data.guilds.find((entry) => entry.id === guild.id);
+  check(
+    'the old owner becomes an admin and the guild changes hands',
+    moved?.role === 'admin' && moved?.ownerId === bobId,
+    JSON.stringify({ role: moved?.role, ownerId: moved?.ownerId }),
+  );
+  const bobBoot = await bob.request('GET', '/bootstrap');
+  check(
+    'the new owner sees the owner role',
+    bobBoot.data.guilds.find((entry) => entry.id === guild.id)?.role === 'owner',
+  );
+
+  const kickOwner = await alice.request('DELETE', `/guilds/${guild.id}/members/${bobId}`);
+  check('the owner cannot be kicked', kickOwner.status === 400, JSON.stringify(kickOwner.data));
+
+  const back = await bob.request('POST', `/guilds/${guild.id}/transfer`, { userId: aliceId });
+  check('ownership can be handed back', back.status === 200);
+
+  const badInvite = await bob.request('POST', '/invites/deadbeef');
+  check('an unknown invite code is refused', badInvite.status === 404);
 
   bobWs.close();
   aliceWs.close();
