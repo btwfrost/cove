@@ -9,7 +9,7 @@
 | Issues and reports | <https://github.com/btwfrost/cove/issues> |
 | Rules · Terms · Privacy | [/rules](https://covevoice.com/rules) · [/terms](https://covevoice.com/terms) · [/privacy](https://covevoice.com/privacy) |
 | Private message to the operator | <https://covevoice.com/contact> |
-| Windows app | [Releases](https://github.com/btwfrost/cove/releases) |
+| Windows app | [Download the 1.0.0 installer](https://github.com/btwfrost/cove/raw/main/desktop/builds/Cove-1.0.0-setup.exe) (78 MB, x64) |
 
 The live app is run by the project owner. The source is public, and the same code runs what you see.
 
@@ -41,7 +41,7 @@ The live app is run by the project owner. The source is public, and the same cod
 - Private contact page for a data request, a rules question or a security report. Only the operator can read it.
 - Ctrl K quick switch, member list, phone and small-screen layout.
 - Reporting: a Report button on every message and in every conversation, seven reasons, an optional note, a private report log for the operator, and a 5-per-hour limit so the button cannot be used to flood.
-- Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone access for voice only.
+- Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone access for voice only. The 1.0.0 installer is in `desktop/builds/` (Git LFS) and on the [releases page](https://github.com/btwfrost/cove/releases). It is unsigned, so SmartScreen asks for **More info → Run anyway**.
 - Error boundaries: a broken view shows a retry card instead of a blank page.
 
 ## What it costs
