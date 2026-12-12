@@ -162,19 +162,17 @@ export function BotsPage() {
     setTimeout(() => setCopied(false), 1600);
   }
 
-  const freeServers = servers.filter((server) => !bots.some((bot) => bot.servers.some((s) => s.id === server.id)));
-
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+    <div className="min-h-screen bg-ink-900 text-slate-100">
       <header className="border-b border-white/10 px-5 py-4">
         <div className="mx-auto flex max-w-4xl items-center justify-between">
           <a href="/app" className="flex items-center gap-2 text-lg font-bold">
-            <span className="grid h-8 w-8 place-items-center rounded-lg bg-[var(--accent)] text-[var(--accent-ink)]">
+            <span className="grid h-8 w-8 place-items-center rounded-lg bg-tide-500 text-ink-900">
               <Bot size={18} />
             </span>
             Cove bots
           </a>
-          <a href="/app" className="text-sm text-[var(--muted)] hover:text-white">
+          <a href="/app" className="text-sm text-slate-400 hover:text-white">
             Back to the app
           </a>
         </div>
@@ -183,7 +181,7 @@ export function BotsPage() {
       <main className="mx-auto max-w-4xl space-y-6 px-5 py-8">
         <section>
           <h1 className="text-2xl font-bold">Make a bot for your server</h1>
-          <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">
+          <p className="mt-2 max-w-2xl text-sm text-slate-400">
             A bot is its own account. You give it a name, put it in a server you run, and your
             code talks to Cove with a token. Signed in as <b>@{user?.username ?? 'you'}</b>.
           </p>
@@ -201,39 +199,39 @@ export function BotsPage() {
           </p>
         ) : null}
 
-        <section className="rounded-xl border border-white/10 bg-[var(--panel)] p-4">
+        <section className="rounded-xl border border-white/10 bg-ink-850 p-4">
           <h2 className="flex items-center gap-2 text-sm font-semibold">
             <Plus size={16} /> New bot
           </h2>
           <form onSubmit={create} className="mt-3 flex flex-wrap items-end gap-3">
-            <label className="min-w-[180px] flex-1 text-xs text-[var(--muted)]">
+            <label className="min-w-[180px] flex-1 text-xs text-slate-400">
               Name
               <input
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 maxLength={40}
                 placeholder="Cove Helper"
-                className="mt-1 block w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-white outline-none focus:border-[var(--accent)]"
+                className="mt-1 block w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-white outline-none focus:border-tide-500/60"
               />
             </label>
-            <label className="min-w-[180px] flex-1 text-xs text-[var(--muted)]">
+            <label className="min-w-[180px] flex-1 text-xs text-slate-400">
               Username
               <input
                 value={username}
                 onChange={(event) => setUsername(event.target.value.toLowerCase())}
                 maxLength={24}
                 placeholder="cove_helper"
-                className="mt-1 block w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-white outline-none focus:border-[var(--accent)]"
+                className="mt-1 block w-full rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-sm text-white outline-none focus:border-tide-500/60"
               />
             </label>
             <button
               disabled={busy || !name.trim() || !username.trim()}
-              className="rounded-lg bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[var(--accent-ink)] disabled:opacity-50"
+              className="rounded-lg bg-tide-500 px-4 py-2 text-sm font-semibold text-ink-900 disabled:opacity-50"
             >
               Create bot
             </button>
           </form>
-          <p className="mt-2 text-xs text-[var(--muted)]">
+          <p className="mt-2 text-xs text-slate-400">
             3 to 24 letters, numbers, dots, dashes or underscores.
           </p>
         </section>
@@ -241,12 +239,12 @@ export function BotsPage() {
         <section className="space-y-3">
           <h2 className="text-sm font-semibold">Your bots</h2>
           {bots.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-white/10 px-4 py-8 text-center text-sm text-[var(--muted)]">
+            <p className="rounded-xl border border-dashed border-white/10 px-4 py-8 text-center text-sm text-slate-400">
               No bots yet. Make one above.
             </p>
           ) : null}
           {bots.map((bot) => (
-            <article key={bot.id} className="rounded-xl border border-white/10 bg-[var(--panel)] p-4">
+            <article key={bot.id} className="rounded-xl border border-white/10 bg-ink-850 p-4">
               <div className="flex flex-wrap items-center gap-3">
                 <span
                   className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-sm font-bold text-white"
@@ -257,11 +255,11 @@ export function BotsPage() {
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-2 truncate text-sm font-semibold">
                     {bot.displayName}
-                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-[var(--muted)]">
+                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-slate-400">
                       BOT
                     </span>
                   </p>
-                  <p className="truncate text-xs text-[var(--muted)]">
+                  <p className="truncate text-xs text-slate-400">
                     @{bot.username} · made {timeAgo(bot.createdAt)}
                   </p>
                 </div>
@@ -284,8 +282,8 @@ export function BotsPage() {
               </div>
 
               {token?.bot === bot.id ? (
-                <div className="mt-3 rounded-lg border border-[var(--accent)]/40 bg-[var(--accent)]/5 p-3">
-                  <p className="text-xs text-[var(--muted)]">
+                <div className="mt-3 rounded-lg border border-tide-500/40 bg-tide-500/5 p-3">
+                  <p className="text-xs text-slate-400">
                     This token is shown once. Store it like a password.
                   </p>
                   <div className="mt-2 flex gap-2">
@@ -304,11 +302,11 @@ export function BotsPage() {
               ) : null}
 
               <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-white/5 pt-3">
-                <span className="flex items-center gap-1 text-xs text-[var(--muted)]">
+                <span className="flex items-center gap-1 text-xs text-slate-400">
                   <Server size={13} /> Servers:
                 </span>
                 {bot.servers.length === 0 ? (
-                  <span className="text-xs text-[var(--muted)]">none yet</span>
+                  <span className="text-xs text-slate-400">none yet</span>
                 ) : (
                   bot.servers.map((server) => (
                     <span
@@ -319,7 +317,7 @@ export function BotsPage() {
                       <button
                         onClick={() => removeFrom(bot, server.id)}
                         title="Remove from server"
-                        className="text-[var(--muted)] hover:text-red-300"
+                        className="text-slate-400 hover:text-red-300"
                       >
                         ×
                       </button>
@@ -334,7 +332,7 @@ export function BotsPage() {
                       event.target.value = '';
                     }}
                     disabled={busy || servers.length === 0}
-                    className="rounded-lg border border-white/10 bg-[var(--panel)] px-2 py-1.5 text-xs disabled:opacity-50"
+                    className="rounded-lg border border-white/10 bg-ink-850 px-2 py-1.5 text-xs disabled:opacity-50"
                   >
                     <option value="" disabled>
                       Add to a server…
@@ -349,12 +347,11 @@ export function BotsPage() {
               </div>
             </article>
           ))}
-          {freeServers.length === 0 && servers.length > 0 ? null : null}
         </section>
 
-        <section className="rounded-xl border border-white/10 bg-[var(--panel)] p-4">
+        <section className="rounded-xl border border-white/10 bg-ink-850 p-4">
           <h2 className="text-sm font-semibold">Quick start</h2>
-          <p className="mt-1 text-xs text-[var(--muted)]">
+          <p className="mt-1 text-xs text-slate-400">
             The bot API is HTTPS + JSON. Every call sends{' '}
             <code className="text-white">Authorization: Bearer &lt;token&gt;</code>. There is no
             gateway and no library to install. A bot can read its servers and channels, read new
@@ -363,7 +360,7 @@ export function BotsPage() {
           <pre className="mt-3 overflow-x-auto rounded-lg bg-black/40 p-3 text-[11px] leading-relaxed text-slate-200">
             <code>{EXAMPLE}</code>
           </pre>
-          <div className="mt-3 grid gap-1 text-xs text-[var(--muted)]">
+          <div className="mt-3 grid gap-1 text-xs text-slate-400">
             <p><code className="text-white">GET /api/bot/me</code> — the bot and its servers</p>
             <p><code className="text-white">GET /api/bot/guilds</code> — servers it is in</p>
             <p><code className="text-white">GET /api/bot/guilds/:id/channels</code> — channels it can see</p>
@@ -372,7 +369,7 @@ export function BotsPage() {
           </div>
         </section>
 
-        <p className="text-center text-xs text-[var(--muted)]">
+        <p className="text-center text-xs text-slate-400">
           Keep tokens private. Delete a bot to revoke every token it has.
         </p>
       </main>
