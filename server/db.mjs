@@ -258,6 +258,18 @@ ALTER TABLE channels ADD COLUMN IF NOT EXISTS slowmode_seconds INTEGER NOT NULL 
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS category_id TEXT;
 ALTER TABLE media ADD COLUMN IF NOT EXISTS url TEXT;
 ALTER TABLE media ALTER COLUMN bytes DROP NOT NULL;
+-- A bot is a user that acts with a token instead of a password, and last seen
+-- survives a reload for every account.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_bot BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_seen BIGINT;
+CREATE TABLE IF NOT EXISTS bots (
+  user_id      TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  owner_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash   TEXT NOT NULL,
+  created_at   BIGINT NOT NULL,
+  last_used_at BIGINT
+);
+CREATE INDEX IF NOT EXISTS idx_bots_owner ON bots(owner_id);
 CREATE INDEX IF NOT EXISTS idx_channels_category ON channels(category_id);
 CREATE INDEX IF NOT EXISTS idx_categories_guild ON channel_categories(guild_id, position);
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS parent_id TEXT REFERENCES messages(id) ON DELETE CASCADE;

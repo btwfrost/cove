@@ -294,7 +294,14 @@ export function attachRealtime(server) {
           await endCallIfEmpty(roomId);
         }
         setPresence(userId, 'offline');
-        await sendToPeers(userId, { type: 'presence', userId, status: 'offline', at: Date.now() });
+        const leftAt = Date.now();
+        await run('UPDATE users SET last_seen = $1 WHERE id = $2', [leftAt, userId]);
+        await sendToPeers(userId, {
+          type: 'presence',
+          userId,
+          status: 'offline',
+          at: leftAt,
+        });
       })().catch((error) => console.error('[ws] close', error.message));
     });
 

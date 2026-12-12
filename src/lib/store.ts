@@ -194,6 +194,14 @@ export function applyBootstrap(data: Bootstrap) {
   // Only a server answer carries a time. The browser clock never stamps a
   // presence, so a clock that is ahead cannot reject a real answer.
   const presenceAt: Record<string, number> = { ...known.presenceAt };
+  // Last seen is stored, so it survives a reload even when the person is not
+  // online now and no peer answer holds their old time.
+  const lastSeenAt: Record<string, number> = { ...known.lastSeenAt };
+  for (const guild of data.guilds) {
+    for (const member of guild.members) {
+      if (typeof member.lastSeenAt === 'number') lastSeenAt[member.id] = member.lastSeenAt;
+    }
+  }
   store.set({
     phase: 'ready',
     user: data.user,
@@ -203,6 +211,7 @@ export function applyBootstrap(data: Bootstrap) {
     siteOrigin: data.siteOrigin ?? null,
     presence,
     presenceAt,
+    lastSeenAt,
   });
   applyAccent(data.user.accent);
 }

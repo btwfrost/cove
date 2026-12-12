@@ -336,4 +336,43 @@ export const api = {
   /** True when the server wants a 6-digit code before it sets the cookie. */
   needsTwoFactor: (result: { user?: User; twoFactor?: boolean }) =>
     Boolean(result.twoFactor && !result.user),
+
+  developerBots: () =>
+    request<{
+      bots: {
+        id: string;
+        username: string;
+        displayName: string;
+        avatarColor: string;
+        ownerId: string;
+        createdAt: number;
+        servers: { id: string; name: string }[];
+      }[];
+      servers: { id: string; name: string }[];
+    }>('/bots'),
+  createBot: (name: string, username: string) =>
+    request<{
+      bot: {
+        id: string;
+        username: string;
+        displayName: string;
+        avatarColor: string;
+        ownerId: string;
+        createdAt: number;
+        servers: { id: string; name: string }[];
+      };
+      token: string;
+    }>('/bots', { method: 'POST', body: json({ name, username }) }),
+  rotateBotToken: (id: string) =>
+    request<{ token: string }>(`/bots/${id}/token`, { method: 'POST' }),
+  deleteBot: (id: string) => request<void>(`/bots/${id}`, { method: 'DELETE' }),
+  addBotToServer: (id: string, guildId: string) =>
+    request<{ servers: { id: string; name: string }[] }>(`/bots/${id}/servers`, {
+      method: 'POST',
+      body: json({ guildId }),
+    }),
+  removeBotFromServer: (id: string, guildId: string) =>
+    request<{ servers: { id: string; name: string }[] }>(`/bots/${id}/servers/${guildId}`, {
+      method: 'DELETE',
+    }),
 };

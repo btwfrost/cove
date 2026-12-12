@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Headphones, LogOut, Mic, MicOff, Settings, VolumeX } from 'lucide-react';
+import { Bot, Headphones, LogOut, Mic, MicOff, Settings, VolumeX } from 'lucide-react';
 import { openModal, presenceOf, store, toast, useApp } from '../../lib/store';
 import { api } from '../../lib/api';
 import { setDeafened, setMuted } from '../../lib/voice';
@@ -116,6 +116,9 @@ export function UserPanel() {
           title="Account settings"
         >
           <Settings size={15} />
+        </IconButton>
+        <IconButton onClick={() => { window.location.href = '/bots'; }} title="Bots for developers">
+          <Bot size={15} />
         </IconButton>
       </div>
     </div>

@@ -143,6 +143,7 @@ const LANDING_FOOTER = `
             <ul>
               <li><a href="/app">Create a server</a></li>
               <li><a href="/download">Download for Windows</a></li>
+              <li><a href="/bots">Bots for developers</a></li>
               <li><a href="#features">Features</a></li>
               <li><a href="#compare">Compare</a></li>
             </ul>

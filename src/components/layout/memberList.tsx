@@ -230,6 +230,11 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                       style={roleColor && status !== 'offline' ? { color: roleColor } : undefined}
                     >
                       {member.displayName}
+                      {member.isBot ? (
+                        <span className="ml-1 rounded bg-white/10 px-1 py-px align-middle text-[9px] font-bold tracking-wide text-slate-400">
+                          BOT
+                        </span>
+                      ) : null}
                     </p>
                     {member.role !== 'member' ? (
                       <p className="flex items-center gap-1 text-[10px] text-slate-500">

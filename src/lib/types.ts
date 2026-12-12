@@ -16,6 +16,8 @@ export type User = {
   bannerUrl?: string | null;
   /** True only for the operator account that reads reports and contact mail. */
   isOperator?: boolean;
+  /** A bot account: it acts with a token and never signs in. */
+  isBot?: boolean;
 };
 
 export type Role = 'owner' | 'admin' | 'member';
@@ -57,6 +59,8 @@ export type GuildMember = User & {
   role: Role;
   roleIds?: string[];
   permissions?: PermissionName[];
+  /** Saved when the server last saw this member online. */
+  lastSeenAt?: number | null;
 };
 
 export type Guild = {

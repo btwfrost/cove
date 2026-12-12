@@ -16,5 +16,6 @@ export function publicUser(row) {
     bio: row.bio ?? null,
     avatarUrl: mediaUrl(row.avatar_media_id),
     bannerUrl: mediaUrl(row.banner_media_id),
+    isBot: Boolean(row.is_bot),
   };
 }

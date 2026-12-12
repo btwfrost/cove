@@ -24,6 +24,7 @@ import { LegalPage } from './components/legal';
 import { ContactPage } from './components/contact';
 import { StatusPage } from './components/status';
 import { AdminPage } from './components/admin';
+import { BotsPage } from './components/bots';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
 import { Toasts } from './components/Toasts';
@@ -183,7 +184,7 @@ export default function App() {
         return;
       }
     }
-    if (/^\/(settings|terms|privacy|rules|contact|status|admin|invite)/.test(here)) return;
+    if (/^\/(settings|terms|privacy|rules|contact|status|admin|bots|invite)/.test(here)) return;
     let next = '/';
     if (activeDmId) next = `/dm/${activeDmId}`;
     else if (view === 'friends') next = '/friends';
@@ -237,6 +238,7 @@ export default function App() {
   if (legalPath === '/admin') return <AdminPage />;
 
   if (phase === 'anon') return <AuthScreen onDone={() => void boot()} />;
+  if (legalPath === '/bots') return <BotsPage />;
 
   return (
     <>

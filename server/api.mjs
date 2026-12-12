@@ -217,6 +217,7 @@ function memberPayload(row, roleIds = [], bits = null) {
     role: row.role,
     roleIds,
     permissions: namesFromBits(total),
+    lastSeenAt: row.last_seen ?? null,
   };
 }
 
@@ -472,6 +473,7 @@ import { addGuildRoutes } from './routes/guilds.mjs';
 import { addMessageRoutes } from './routes/messages.mjs';
 import { addDmRoutes } from './routes/dms.mjs';
 import { addModerationRoutes } from './routes/moderation.mjs';
+import { addBotRoutes } from './routes/bots.mjs';
 
 export function createApi(express) {
   const router = express.Router();
@@ -515,6 +517,7 @@ export function createApi(express) {
   addMessageRoutes(router, deps);
   addDmRoutes(router, deps);
   addModerationRoutes(router, deps);
+  addBotRoutes(router, deps);
 
   router.use((_req, res) => fail(res, 404, 'Not found.'));
   return router;
