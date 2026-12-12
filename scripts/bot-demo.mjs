@@ -69,7 +69,7 @@ if (greeting) {
   console.log('sent the hello');
 }
 
-async function answer(message) {
+async function answer(message, authorName) {
   if (!message || message.channelId !== channel) return;
   if (message.authorId === me.bot.id) return;
   if (String(message.content ?? '').trim() !== '!ping') return;
@@ -77,7 +77,7 @@ async function answer(message) {
     method: 'POST',
     body: JSON.stringify({ content: 'pong' }),
   });
-  console.log(`pong -> @${message.authorName ?? 'someone'}`);
+  console.log(`pong -> @${message.authorName ?? authorName ?? 'someone'}`);
 }
 
 if (process.env.COVE_BOT_WS === '1') {
@@ -96,7 +96,7 @@ if (process.env.COVE_BOT_WS === '1') {
         return;
       }
       if (data.type !== 'message:create') return;
-      void answer(data.message).catch((error) =>
+      void answer(data.message, data.author?.displayName).catch((error) =>
         console.error(String(error instanceof Error ? error.message : error)),
       );
     });
