@@ -62,7 +62,7 @@ export function PicturePicker({
         <div className="min-w-0 flex-1">
           <p className="text-sm font-medium text-slate-200">{label}</p>
           <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
-            {hint ?? 'PNG, JPEG, WebP or GIF. GIFs stay animated.'}
+            {hint ?? 'Up to 10 MB. Large pictures are resized for you. GIFs stay animated.'}
           </p>
           <div className="mt-2 flex flex-wrap gap-2">
             <button

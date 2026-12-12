@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Flag, Pencil, Pin, Reply, SmilePlus, Trash2 } from 'lucide-react';
+import { Clock, Flag, Gavel, Pencil, Pin, Reply, ShieldEllipsis, SmilePlus, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { openModal, toast, useApp } from '../../lib/store';
 import {
@@ -12,6 +12,7 @@ import {
 } from '../../lib/chat';
 import { fullStamp, timeOfDay } from '../../lib/time';
 import { memberRoleColor } from '../../lib/roles';
+import { TIMEOUT_CHOICES } from '../guildSettings/shared';
 import { MessageText } from '../../lib/text';
 import type { GuildMember, Message } from '../../lib/types';
 import { Avatar } from '../ui';
@@ -67,6 +68,7 @@ export function MessageRow({
   onStopEdit: () => void;
 }) {
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [modOpen, setModOpen] = useState(false);
   const [draft, setDraft] = useState(message.content);
   const [confirming, setConfirming] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -85,6 +87,35 @@ export function MessageRow({
   const color = member?.avatarColor ?? '#64748b';
   const guild = useApp((state) => state.guilds.find((g) => g.id === state.activeGuildId) ?? null);
   const roleColor = memberRoleColor(guild, member);
+  const myMember = guild?.members.find((person) => person.id === currentUserId);
+  const myPermissions = myMember?.permissions ?? [];
+  const canModerateTarget = Boolean(
+    guild &&
+      member &&
+      member.id !== currentUserId &&
+      member.role !== 'owner' &&
+      (guild.role === 'owner' || member.role === 'member') &&
+      (guild.role === 'owner' ||
+        guild.role === 'admin' ||
+        myPermissions.includes('timeoutMembers') ||
+        myPermissions.includes('kickMembers') ||
+        myPermissions.includes('banMembers')),
+  );
+  const canTimeout = Boolean(
+    canModerateTarget &&
+      (guild?.role === 'owner' ||
+        guild?.role === 'admin' ||
+        myPermissions.includes('timeoutMembers')),
+  );
+  const canKick = Boolean(
+    canModerateTarget &&
+      (guild?.role === 'owner' || guild?.role === 'admin' || myPermissions.includes('kickMembers')),
+  );
+  const canBan = Boolean(
+    canModerateTarget &&
+      (guild?.role === 'owner' || guild?.role === 'admin' || myPermissions.includes('banMembers')),
+  );
+  const timedOut = (member?.timeoutUntil ?? 0) > Date.now();
 
   // A direct message has no guild, so its people are the only names that can
   // light up. A made-up @name stays plain in both places.
@@ -143,9 +174,60 @@ export function MessageRow({
     else void deleteMessage(message.channelId, message.id);
   }
 
+  async function timeoutMember(minutes: number) {
+    if (!guild || !member) return;
+    setModOpen(false);
+    try {
+      await api.timeoutMember(guild.id, member.id, minutes, 'From chat');
+      toast(
+        minutes === 0
+          ? `${member.displayName} can speak again.`
+          : `${member.displayName} is timed out.`,
+        'success',
+      );
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not time them out.', 'error');
+    }
+  }
+
+  async function kickMember() {
+    if (!guild || !member) return;
+    setModOpen(false);
+    if (!window.confirm(`Remove ${member.displayName} from ${guild.name}?`)) return;
+    try {
+      await api.kickMember(guild.id, member.id);
+      toast(`${member.displayName} was removed from the server.`, 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not remove that member.', 'error');
+    }
+  }
+
+  async function banMember() {
+    if (!guild || !member) return;
+    setModOpen(false);
+    if (!window.confirm(`Ban ${member.displayName} from ${guild.name}? They cannot join again.`)) {
+      return;
+    }
+    const reason = window.prompt('Why? This is optional and goes in the ban list.', '');
+    if (reason === null) return;
+    try {
+      await api.banMember(guild.id, member.id, reason);
+      toast(`${member.displayName} is banned.`, 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not ban them.', 'error');
+    }
+  }
+
   return (
     <div
-      className={`group relative rounded-lg px-2 py-0.5 transition hover:bg-ink-750/60 ${
+      tabIndex={0}
+      role="group"
+      aria-label={`Message from ${name}`}
+      onPointerDown={(event) => {
+        // A phone has no hover: the first tap shows the message actions.
+        if (event.pointerType !== 'mouse') event.currentTarget.focus({ preventScroll: true });
+      }}
+      className={`group relative rounded-lg px-2 py-0.5 outline-none transition hover:bg-ink-750/60 focus-visible:bg-ink-750/60 ${
         grouped ? '' : 'mt-3'
       } ${message.pending ? 'opacity-60' : ''}`}
     >
@@ -301,7 +383,11 @@ export function MessageRow({
         </div>
       </div>
 
-      <div className="absolute -top-3 right-2 hidden items-center gap-0.5 rounded-lg border border-ink-600 bg-ink-750 p-0.5 shadow-panel group-hover:flex">
+      <div
+        className={`absolute -top-3 right-2 ${
+          modOpen || pickerOpen ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'
+        } items-center gap-0.5 rounded-lg border border-ink-600 bg-ink-750 p-0.5 shadow-panel`}
+      >
         {message.dmId ? null : (
         <div className="relative">
           <ToolButton title="Add a reaction" onClick={() => setPickerOpen((open) => !open)}>
@@ -329,6 +415,65 @@ export function MessageRow({
           ) : null}
         </div>
         )}
+        {!message.dmId && canModerateTarget && !editing && !message.pending ? (
+          <div className="relative">
+            <ToolButton title="Timeout, kick or ban" onClick={() => setModOpen((open) => !open)}>
+              <ShieldEllipsis size={14} />
+            </ToolButton>
+            {modOpen ? (
+              <>
+                <div className="fixed inset-0 z-20" onClick={() => setModOpen(false)} />
+                <div className="absolute right-0 top-8 z-30 w-52 animate-pop-in rounded-xl border border-ink-600 bg-ink-800 p-1.5 text-xs shadow-panel">
+                  {canTimeout ? (
+                    <>
+                      <p className="flex items-center gap-1.5 px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                        <Clock size={11} /> Timeout
+                      </p>
+                      {TIMEOUT_CHOICES.map((choice) => (
+                        <button
+                          key={choice.minutes}
+                          type="button"
+                          onClick={() => void timeoutMember(choice.minutes)}
+                          className="block w-full rounded-lg px-2 py-1.5 text-left text-slate-300 transition hover:bg-ink-650 hover:text-white"
+                        >
+                          {choice.label}
+                        </button>
+                      ))}
+                      {timedOut ? (
+                        <button
+                          type="button"
+                          onClick={() => void timeoutMember(0)}
+                          className="block w-full rounded-lg px-2 py-1.5 text-left text-amber-200 transition hover:bg-ink-650"
+                        >
+                          Clear timeout
+                        </button>
+                      ) : null}
+                    </>
+                  ) : null}
+                  {(canKick || canBan) && canTimeout ? <div className="my-1 h-px bg-ink-700" /> : null}
+                  {canKick ? (
+                    <button
+                      type="button"
+                      onClick={() => void kickMember()}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-rose-300 transition hover:bg-rose-500/10"
+                    >
+                      <Gavel size={12} /> Kick from server
+                    </button>
+                  ) : null}
+                  {canBan ? (
+                    <button
+                      type="button"
+                      onClick={() => void banMember()}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-rose-300 transition hover:bg-rose-500/10"
+                    >
+                      <Gavel size={12} /> Ban from server
+                    </button>
+                  ) : null}
+                </div>
+              </>
+            ) : null}
+          </div>
+        ) : null}
         {!message.dmId && canPin && !editing && !message.pending ? (
           <ToolButton
             title={message.pinned ? 'Unpin message' : 'Pin message'}

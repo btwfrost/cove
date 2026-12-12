@@ -445,7 +445,7 @@ const BODY = `
         <ul>
           <li><b>8 seats</b><span>per voice room, peer to peer</span></li>
           <li><b>1 small app</b><span>serves the site, chat and voice signalling</span></li>
-          <li><b>2 MB · 8 MB</b><span>pictures and short clips</span></li>
+          <li><b>10 MB · 8 MB</b><span>pictures and short clips</span></li>
           <li><b>MIT</b><span>all of the code, no paid tier</span></li>
         </ul>
       </section>
@@ -605,7 +605,7 @@ const BODY = `
           </ul>
         </div>
         <p class="l-fine">
-          The real limits: eight people per voice room, pictures up to 2 MB, clips up to
+          The real limits: eight people per voice room, pictures up to 10 MB, clips up to
           8 MB, and rate limits that stop floods and scrapers. Details on the
           <a href="/faq">questions page</a>.
         </p>

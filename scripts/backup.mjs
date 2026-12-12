@@ -8,36 +8,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
 import pg from 'pg';
-
-const TABLES = [
-  'users',
-  'sessions',
-  'guilds',
-  'guild_members',
-  'guild_timeouts',
-  'guild_bans',
-  'guild_audit',
-  'guild_roles',
-  'guild_member_roles',
-  'channel_categories',
-  'channels',
-  'channel_overrides',
-  'messages',
-  'message_pins',
-  'reads',
-  'invites',
-  'invite_uses',
-  'friendships',
-  'blocks',
-  'dms',
-  'dm_messages',
-  'dm_reads',
-  'bots',
-  'push_subscriptions',
-  'media',
-  'reports',
-  'contact_messages',
-];
+import { TABLES } from './tables.mjs';
 
 const url = process.env.DATABASE_URL;
 if (!url) {
@@ -55,15 +26,30 @@ const partFile = `${finalFile}.part`;
 
 function write(stream, text) {
   return new Promise((resolve, reject) => {
-    stream.once('error', reject);
-    if (stream.write(text)) resolve();
-    else stream.once('drain', resolve);
+    const onError = (error) => {
+      stream.off('drain', onDrain);
+      reject(error);
+    };
+    const onDrain = () => {
+      stream.off('error', onError);
+      resolve();
+    };
+    stream.once('error', onError);
+    if (stream.write(text)) {
+      stream.off('error', onError);
+      resolve();
+    } else {
+      stream.once('drain', onDrain);
+    }
   });
 }
 
 const client = new pg.Client({
   connectionString: url,
-  ssl: url.includes('neon.tech') ? { rejectUnauthorized: false } : undefined,
+  // Neon and Prisma Postgres need TLS. A local Postgres usually does not.
+  ssl: /sslmode=(require|verify-ca|verify-full)|neon\.tech|prisma\.io/.test(url)
+    ? { rejectUnauthorized: true }
+    : undefined,
 });
 await client.connect();
 

@@ -79,11 +79,11 @@ A picture or clip sent in a chat needs a signed-in member of that channel or tha
 
 ## Checks on every push
 
-`.github/workflows/ci.yml` runs on each push and pull request to `main`: typecheck, build, a first-load budget (scripts and styles must stay under 260 KB gzipped, one file under 150 KB), the 178 smoke checks against a Postgres service, a parse check of the desktop files, the presence-order, message-order and bus-retry regression checks (`npm run check:regressions`), and a check that every local link in this README points at a real file. `scripts/indexnow.mjs` asks Bing and its partners to read the site now; Google is asked through the submitted sitemap.
+`.github/workflows/ci.yml` runs on each push and pull request to `main`: typecheck, build, a first-load budget (scripts and styles must stay under 260 KB gzipped, one file under 150 KB), the 254 smoke checks against a Postgres service, a parse check of the desktop files, the presence-order, message-order and bus-retry regression checks (`npm run check:regressions`), and a check that every local link in this README points at a real file. `scripts/indexnow.mjs` asks Bing and its partners to read the site now; Google is asked through the submitted sitemap.
 
 ## What it costs
 
-The live instance runs on one Fly machine (`shared-cpu-1x`, 512 MB) in London, with the database on Neon's free tier in the same city, Cloudflare in front on the free plan, and Cloudflare TURN only when a call cannot go peer to peer. That is about **$3 a month** for the server and **nothing** for the rest at this size. Pictures live in the database, so there is no bucket or CDN bill. One machine is enough because voice is peer to peer and the API only passes small setup messages.
+The live instance runs on Fly machines (`shared-cpu-1x`) in London, with the database on Prisma Postgres in us-east-1, Cloudflare in front on the free plan, and Cloudflare TURN only when a call cannot go peer to peer. That is about **$3 a month** for the server and **nothing** for the rest at this size. Pictures live in the database, so there is no bucket or CDN bill. One machine is enough because voice is peer to peer and the API only passes small setup messages.
 
 ## How voice stays cheap
 
@@ -113,6 +113,7 @@ What is on by default:
 - Message search in the quick palette (Ctrl K): words from the last year in the channels you can read and your own direct messages, 30 results, 30 searches a minute.
 - Desktop notices for an incoming call, a direct message and a mention while the window is hidden or unfocused, with a switch in User settings → Account.
 - One account can own five servers; delete one to make another.
+- Account settings can add or change a verified email and change the password; both need the current password, and two-factor is required when it is on. A password change signs out the other devices.
 - Backups: `node --env-file=.env scripts/backup.mjs` writes every table into one gzipped line-per-row file in `backups/`, and `scripts/backup-rotate.mjs` keeps the newest seven. A nightly GitHub Actions job (03:15 UTC) runs the pair and keeps the file as a build artifact for 7 days.
 - The nightly job needs one repository secret, `COVE_DATABASE_URL`, which is the Postgres connection string. Nothing else is needed: the same file works by hand from `cove/.env`.
 - Pictures and clips live in Postgres by default. To keep them in Cloudflare R2 instead, set four variables: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET`. With all four set, the server uploads to the bucket and the database keeps only the object key; with any one missing, the bytes stay in Postgres. The bucket stays private: every picture is read by the app after the same permission check, then passed to the browser, so there is no public link to share. Existing pictures keep working either way. Unused uploads (a deleted message, a replaced avatar) are removed after 7 days by a daily job.
@@ -124,7 +125,7 @@ What is on by default:
 - Sockets: 20 per user, 100 per IP, and 40 messages per 10 seconds per socket before the server closes it. Cloudflare sits in front of everything for the network-level flood protection.
 - Two-factor sign-in: TOTP checked on the server with a one-step clock window; the password alone returns a five-minute challenge, never a session. Recovery codes are stored as SHA-256 hashes and each one works once.
 - Sign-up can require a Cloudflare Turnstile token; the server checks it with the secret key, and the token check cannot be pointed at another host.
-- Every SQL statement is parameterised; message bodies are capped at 4,000 characters and request bodies at 96 KB (2.5 MB on the picture route only); errors return a short message with no stack trace.
+- Every SQL statement is parameterised; message bodies are capped at 4,000 characters and request bodies at 96 KB (11 MB on the picture route only); errors return a short message with no stack trace.
 - Pictures: the real type is read from the file bytes, only PNG, JPEG, WebP and GIF are accepted, SVG is refused, the size is capped, and the bytes are served back with `nosniff` and a long cache. Image ids are random and long, so a picture cannot be found by guessing.
 - Servers are invite-only. Voice audio is never recorded, and the server does not relay it unless the operator adds TURN, which passes encrypted media through without storing it.
 - Names: usernames are 3–20 characters of `a-z 0-9 . _ -`, display and server names 2–32, channels and roles 1–24. Reserved words (admin, owner, support, staff, cove and others) and a short list of slurs are refused, even when padded with dots, dashes or leetspeak.
@@ -136,7 +137,7 @@ Three pages ship with the app and are linked from sign-in, from account settings
 
 - `/rules` — the community rules: what may not be posted, what counts as abuse of the service, voice recording, and how reporting works.
 - `/terms` — age (13+), the account, ownership of your messages, acceptable use, ending your use, limits of responsibility, changes and law.
-- `/privacy` — what is stored (account, messages, reports), what is never stored (voice audio, readable passwords), who processes it (Cloudflare, Fly.io, Neon, Google Fonts), how long, your choices, cookies, and where the data sits.
+- `/privacy` — what is stored (account, messages, reports), what is never stored (voice audio, readable passwords), who processes it (Cloudflare, Fly.io, Prisma, Mailjet, Google Fonts), how long, your choices, cookies, and where the data sits.
 
 Reports go to a `reports` table with the reporter, the target, the reason, the note and the time. Nothing is auto-deleted: the operator reads the report and acts. The reported person is never told who reported them.
 
@@ -145,7 +146,7 @@ There is no support mailbox. Questions about the rules, the terms or your data g
 ## Limits worth knowing
 
 - 8 people per voice room (mesh design).
-- Pictures: 2 MB each after the browser shrinks them, GIFs included. No file or other attachment uploads yet.
+- Pictures: up to 10 MB to pick. The browser shrinks a still picture to about 2 MB; an animated GIF keeps its bytes up to 10 MB. No file or other attachment uploads yet.
 - Messages are 4,000 characters at most.
 - Invites do not expire. Delete the server to revoke every code for it.
 - Roles are fixed at three: owner, admin, member. There is no custom role builder yet.

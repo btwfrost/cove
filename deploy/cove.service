@@ -12,7 +12,7 @@ EnvironmentFile=/opt/cove/.env
 ExecStart=/usr/bin/node server/index.mjs
 Restart=always
 RestartSec=2
-# Hardening: Cove only reads its own folder; the database lives on Neon.
+# Hardening: Cove only reads its own folder; the database lives on Prisma Postgres.
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true

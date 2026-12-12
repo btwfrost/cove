@@ -14,6 +14,10 @@ export type User = {
   avatarUrl?: string | null;
   /** Wide banner URL for the profile card. */
   bannerUrl?: string | null;
+  /** Private account email and whether the code in it was typed. */
+  email?: string | null;
+  emailVerified?: boolean;
+  pendingEmail?: string | null;
   /** True only for the operator account that reads reports and contact mail. */
   isOperator?: boolean;
   /** A bot account: it acts with a token and never signs in. */

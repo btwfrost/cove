@@ -1158,12 +1158,34 @@ try {
   const botToken = botMade.data.token;
   const botAdded = await bob.request('POST', `/bots/${botId}/servers`, { guildId: guild.id });
   check('the bot joins the server', botAdded.status === 200);
+  const botAdmin = await alice.request('PATCH', `/guilds/${guild.id}/members/${botId}`, {
+    role: 'admin',
+  });
+  check('a bot cannot be made an admin', botAdmin.status === 400, JSON.stringify(botAdmin.data));
+
+  const bobVoice = await bob.connect();
+  await bob.wait('ready', 3000);
+  bobVoice.send(JSON.stringify({ type: 'voice:join', channelId: voiceChannel.id }));
+  const bobInVoice = await bob.wait('voice:joined', 3000);
+  check('an admin can join a voice room before a timeout', bobInVoice?.channelId === voiceChannel.id);
   const bobTimed = await alice.request(
     'PATCH',
     `/guilds/${guild.id}/members/${bobId}/timeout`,
     { minutes: 60, reason: 'bot owner timeout' },
   );
   check('the owner can time out an admin', bobTimed.status === 200);
+  const bobRemovedFromVoice = await waitForEvent(
+    bob,
+    'voice:leave',
+    (event) => event.channelId === voiceChannel.id && event.userId === bobId,
+    3000,
+  );
+  check(
+    'a timeout removes the person from voice',
+    Boolean(bobRemovedFromVoice),
+    JSON.stringify(bobRemovedFromVoice),
+  );
+  bobVoice.close();
   const botPost = await fetch(`${base}/api/bot/channels/${textChannel.id}/messages`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', authorization: `Bearer ${botToken}` },
@@ -1407,6 +1429,11 @@ try {
     JSON.stringify(madeRole.data),
   );
   const roleId = madeRole.data.role?.id;
+
+  const botRole = await alice.request('PUT', `/guilds/${guild.id}/members/${botId}/roles`, {
+    roleIds: [roleId],
+  });
+  check('a bot cannot be given a made role', botRole.status === 400, JSON.stringify(botRole.data));
 
   const badPermission = await alice.request('POST', `/guilds/${guild.id}/roles`, {
     name: 'Bad',
@@ -1808,6 +1835,42 @@ try {
 
   const unblock = await alice.request('DELETE', `/blocks/${bobId}`);
   check('a person can be unblocked', unblock.status === 200);
+
+  /* ------------------------------------------------------ account settings */
+
+  const badCurrentPassword = await carol.request('POST', '/me/password', {
+    currentPassword: 'not-the-password',
+    newPassword: 'cove-test-456',
+  });
+  check('a password change needs the current password', badCurrentPassword.status === 401);
+
+  const shortNewPassword = await carol.request('POST', '/me/password', {
+    currentPassword: 'cove-test-123',
+    newPassword: 'short',
+  });
+  check('a short new password is refused', shortNewPassword.status === 400);
+
+  const changedPassword = await carol.request('POST', '/me/password', {
+    currentPassword: 'cove-test-123',
+    newPassword: 'cove-test-456',
+  });
+  check('the signed-in person can change the password', changedPassword.status === 200);
+
+  const oldPasswordClient = new Client('oldpassword');
+  const oldLogin = await oldPasswordClient.request('POST', '/auth/login', {
+    username: 'carol',
+    password: 'cove-test-123',
+    turnstileToken: 'good-token',
+  });
+  check('the old password no longer signs in', oldLogin.status === 401);
+
+  const newPasswordClient = new Client('newpassword');
+  const newLogin = await newPasswordClient.request('POST', '/auth/login', {
+    username: 'carol',
+    password: 'cove-test-456',
+    turnstileToken: 'good-token',
+  });
+  check('the new password signs in', newLogin.status === 200, JSON.stringify(newLogin.data));
 
   bobWs.close();
   aliceWs.close();

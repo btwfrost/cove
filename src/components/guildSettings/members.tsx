@@ -137,9 +137,10 @@ export function Members({ guild }: { guild: Guild }) {
                 <div className="flex gap-1">
                   <button
                     type="button"
-                    disabled={busyId === member.id}
+                    disabled={busyId === member.id || Boolean(member.isBot)}
                     onClick={() => void setRole(member.id, 'admin')}
-                    className={`rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+                    title={member.isBot ? 'A bot cannot be an admin' : undefined}
+                    className={`rounded-lg px-2 py-1 text-[11px] font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
                       member.role === 'admin'
                         ? 'bg-tide-500/20 text-tide-200'
                         : 'border border-ink-600 text-slate-400 hover:text-slate-200'
@@ -166,7 +167,7 @@ export function Members({ guild }: { guild: Guild }) {
                 </span>
               )}
 
-              {isOwner && member.role !== 'owner' ? (
+              {isOwner && member.role !== 'owner' && !member.isBot ? (
                 <button
                   type="button"
                   disabled={busyId === member.id}
@@ -240,7 +241,7 @@ export function Members({ guild }: { guild: Guild }) {
                       <button
                         key={role.id}
                         type="button"
-                        disabled={busyId === member.id}
+                        disabled={busyId === member.id || (Boolean(member.isBot) && !has)}
                         onClick={() => void toggleRole(member, role)}
                         title={has ? `Take away ${role.name}` : `Give ${role.name}`}
                         className={`rounded-full border px-2 py-0.5 text-[10px] font-medium transition disabled:opacity-50 ${

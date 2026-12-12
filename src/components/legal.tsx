@@ -170,7 +170,7 @@ const PRIVACY: Doc = {
       body: [
         'Cloudflare: DNS, the CDN in front of the site, the Turnstile bot check, and the optional TURN relay.',
         'Fly.io: the server that runs the app.',
-        'Neon: the Postgres database that holds the data above.',
+        'Prisma Postgres: the database that holds the data above (us-east-1).',
         'Mailjet: sends sign-in and password-reset email. It receives the email address and the message.',
         'Google Fonts: your browser sends its IP address to Google when the page loads a font.',
       ],
@@ -188,7 +188,7 @@ const PRIVACY: Doc = {
     {
       heading: 'Your choices',
       body: [
-        'You can change your display name, bio, and colours at any time in Account settings.',
+        'You can change your display name, bio, email, password and colours at any time in Account settings.',
         'You can turn two-factor on or off, and see your recovery codes when you set it up.',
         'To export or delete your account and its data, use the contact page and pick “Privacy”, or write to support@covevoice.com. This is done within 30 days.',
         'You may ask to correct your email or other account data. You may also complain to the data-protection authority where you live.',
@@ -205,7 +205,7 @@ const PRIVACY: Doc = {
     {
       heading: 'Where the data is',
       body: [
-        'The database is in the European Union (AWS eu-west-2, London). The app runs on Fly.io machines in the regions listed on the status page, currently London, Virginia, Singapore, Frankfurt and San Jose.',
+        'The database is in the United States (AWS us-east-1, Virginia), run by Prisma Postgres. The app runs on Fly.io machines in the regions listed on the status page, currently London, Virginia, Singapore, Frankfurt and San Jose.',
         'By using Cove you agree that your data may be handled outside your own country, with the safeguards these providers offer.',
         'You may ask for a copy of your data, or for it to be corrected or deleted.',
         'The controller for this instance is the operator named on the contact page. Write to support@covevoice.com for privacy requests.',

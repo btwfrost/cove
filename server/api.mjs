@@ -69,7 +69,7 @@ import {
 
 const now = () => Date.now();
 const MAX_MESSAGE = 4000;
-const MAX_IMAGE = 2 * 1024 * 1024;
+const MAX_IMAGE = 10 * 1024 * 1024;
 const MAX_VIDEO = 8 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // `message` is a picture inside a chat and `video` is a clip in a chat, so

@@ -390,17 +390,22 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                   <Ban size={15} /> Block {openFor.displayName}
                 </Button>
               ) : null}
-              {guild.role === 'owner' && openFor.role === 'member' ? (
+              {guild.role === 'owner' && openFor.role === 'member' && !openFor.isBot ? (
                 <Button variant="ghost" className="w-full justify-start" onClick={() => void changeRole(openFor, 'admin')}>
                   <Shield size={15} /> Make admin
                 </Button>
+              ) : null}
+              {openFor.isBot ? (
+                <p className="px-1 text-[11px] leading-relaxed text-slate-500">
+                  Bots can send messages but cannot be admins or hold server roles.
+                </p>
               ) : null}
               {guild.role === 'owner' && openFor.role === 'admin' ? (
                 <Button variant="ghost" className="w-full justify-start" onClick={() => void changeRole(openFor, 'member')}>
                   <Shield size={15} /> Make member
                 </Button>
               ) : null}
-              {guild.role === 'owner' && openFor.role !== 'owner' ? (
+              {guild.role === 'owner' && openFor.role !== 'owner' && !openFor.isBot ? (
                 <Button variant="ghost" className="w-full justify-start" onClick={() => void giveServer(openFor)}>
                   <Crown size={15} /> Hand over the server
                 </Button>

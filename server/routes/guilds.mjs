@@ -421,6 +421,10 @@ export function addGuildRoutes(router, deps) {
     if (target.role === ROLE_OWNER) {
       return fail(res, 400, 'The owner keeps that role. Transfer ownership instead.');
     }
+    const targetUser = await one('SELECT is_bot FROM users WHERE id = $1', [userId]);
+    if (targetUser?.is_bot && role === ROLE_ADMIN) {
+      return fail(res, 400, 'A bot cannot be an admin. Keep bots as members.');
+    }
 
     await run('UPDATE guild_members SET role = $1 WHERE guild_id = $2 AND user_id = $3', [
       role,
@@ -775,6 +779,10 @@ export function addGuildRoutes(router, deps) {
 
     const wanted = [...new Set(req.body.roleIds.map((value) => String(value)))];
     if (wanted.length > 20) return fail(res, 400, 'Too many roles for one person.');
+    const targetUser = await one('SELECT is_bot FROM users WHERE id = $1', [userId]);
+    if (targetUser?.is_bot && wanted.length > 0) {
+      return fail(res, 400, 'A bot cannot be given a role.');
+    }
     if (wanted.length > 0) {
       const known = await all(
         'SELECT id FROM guild_roles WHERE guild_id = $1 AND id = ANY($2::text[])',

@@ -7,21 +7,21 @@ const connectionString = String(process.env.DATABASE_URL ?? '').trim();
 
 if (!connectionString) {
   throw new Error(
-    'DATABASE_URL is not set. Copy .env.example to .env and paste the connection string from your Neon project.',
+    'DATABASE_URL is not set. Copy .env.example to .env and paste the Postgres connection string.',
   );
 }
 
-// A private CA can be supplied for a self-hosted database. Neon and other
-// public hosts chain to a normal system root, so the certificate is verified
-// by default; turning verification off would let a network attacker read or
-// change every message.
+// A private CA can be supplied for a self-hosted database. Prisma Postgres and
+// other public hosts chain to a normal system root, so the certificate is
+// verified by default; turning verification off would let a network attacker
+// read or change every message.
 const databaseCa = String(process.env.DATABASE_CA_CERT ?? '').replace(/\\n/g, '\n');
 
 export const pool = new pg.Pool({
   connectionString,
   max: Number(process.env.DB_POOL) || 6,
-  // Neon needs TLS. A local Postgres usually does not.
-  ssl: /sslmode=(require|verify-ca|verify-full)|neon\.tech/.test(connectionString)
+  // Prisma Postgres needs TLS. A local Postgres usually does not.
+  ssl: /sslmode=(require|verify-ca|verify-full)|neon\.tech|prisma\.io/.test(connectionString)
     ? { rejectUnauthorized: true, ...(databaseCa ? { ca: databaseCa } : {}) }
     : undefined,
 });
@@ -346,6 +346,9 @@ ALTER TABLE bots ADD COLUMN IF NOT EXISTS scopes TEXT NOT NULL DEFAULT 'read,wri
 -- Email sign-up. Existing accounts keep a null email and sign in by username.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
+-- A new address waits here until its code is typed. The old address keeps
+-- working for reset codes in the meantime.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS pending_email TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email)) WHERE email IS NOT NULL;
 CREATE TABLE IF NOT EXISTS email_codes (
   user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

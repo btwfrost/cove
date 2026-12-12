@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, Reply, Send, Smile, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { guildById, toast, useApp } from '../../lib/store';
+import { prepareImage } from '../../lib/image';
 import { sendGif, sendMessage, type ReplyTarget } from '../../lib/chat';
 import { EmojiPicker } from './emojiPicker';
 import { GifPicker } from './gifPicker';
@@ -15,7 +16,7 @@ import {
 } from './mentionMenu';
 
 const NO_TYPERS: { userId: string; displayName: string; until: number }[] = [];
-const MAX_IMAGE = 2 * 1024 * 1024;
+const MAX_IMAGE = 10 * 1024 * 1024;
 const MAX_VIDEO = 8 * 1024 * 1024;
 
 /** The event another part of the app sends to put "@name " in the message box. */
@@ -144,7 +145,7 @@ export function Composer({
       return;
     }
     if (image && file.size > MAX_IMAGE) {
-      toast('That picture is too large. Keep it under 2 MB.', 'error');
+      toast('That picture is too large. Keep it under 10 MB.', 'error');
       return;
     }
     if (video && file.size > MAX_VIDEO) {
@@ -157,7 +158,9 @@ export function Composer({
     }
     setUploading(true);
     try {
-      const { media: uploaded } = await api.uploadImage(file, video ? 'video' : 'message');
+      // Large still pictures shrink in the browser. A GIF keeps its animation.
+      const upload = image ? await prepareImage(file, 'message') : file;
+      const { media: uploaded } = await api.uploadImage(upload, video ? 'video' : 'message');
       setMedia({ ...uploaded, type: video ? 'video' : 'image' });
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not upload that file.', 'error');

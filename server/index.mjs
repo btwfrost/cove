@@ -1,8 +1,9 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
+import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import express from 'express';
 import { createApi } from './api.mjs';
@@ -399,15 +400,18 @@ app.get(['/download/windows', '/download/exe'], async (req, res) => {
   // from becoming a path or a header injection.
   const file = /^Cove-[A-Za-z0-9._-]+\.exe$/.test(latest.file)
     ? latest.file
-    : 'Cove-1.0.8-setup.exe';
-  // The release asset has a stable name and is served from GitHub's CDN, not
-  // the LFS download quota. The raw build is a fallback for the first run of a
-  // new release, before its workflow has published the asset.
-  const release = 'https://github.com/btwfrost/cove/releases/latest/download/Cove-setup.exe';
-  const fallback = `https://github.com/btwfrost/cove/raw/main/desktop/builds/${file}`;
+    : 'Cove-1.0.13-setup.exe';
+  // Ask for the exact version, not the stable alias. During a release the
+  // stable alias can still point at the old installer while latest.yml already
+  // names the new one. The raw build is a fallback until the release exists.
+  const version = /^\d+(?:\.\d+)*$/.test(latest.version) ? latest.version : null;
+  const release = version
+    ? `https://github.com/btwfrost/cove/releases/download/v${version}/${encodeURIComponent(file)}`
+    : 'https://github.com/btwfrost/cove/releases/latest/download/Cove-setup.exe';
+  const fallback = `https://github.com/btwfrost/cove/raw/main/desktop/builds/${encodeURIComponent(file)}`;
   const cached = path.join(DOWNLOAD_CACHE, file);
 
-  // An 82 MB file is not a page. A dozen clicks an hour is plenty for one
+  // A 117 MB file is not a page. A dozen clicks an hour is plenty for one
   // person and stops a script from turning the download into free egress.
   if (!take(`download:${visitorAddress(req) ?? 'unknown'}`, 12, 60 * 60_000)) {
     return res.status(429).send('Too many downloads. Try again later.');
@@ -419,12 +423,14 @@ app.get(['/download/windows', '/download/exe'], async (req, res) => {
 
   try {
     const stat = await fs.promises.stat(cached);
-    if (stat.size > 0) {
+    if (stat.size > 0 && (!latest.size || stat.size === latest.size)) {
       res.setHeader('Content-Length', stat.size);
-      const file = fs.createReadStream(cached);
-      file.on('error', () => res.destroy());
-      return file.pipe(res);
+      const fileStream = fs.createReadStream(cached);
+      fileStream.on('error', () => res.destroy());
+      return fileStream.pipe(res);
     }
+    // A cache left by an older manifest must not be served under a new name.
+    await fs.promises.rm(cached, { force: true });
   } catch {
     /* no cache yet */
   }
@@ -439,12 +445,27 @@ app.get(['/download/windows', '/download/exe'], async (req, res) => {
     }
     if (!remote.ok || !remote.body) throw new Error(`download ${remote.status}`);
 
-    // Fetch the whole file to disk first. The next click in this region is a
-    // local read, and a client that cancels does not leave a half-written cache.
+    // Fetch the whole file to disk first, and check it against the manifest.
+    // A client that cancels leaves no half-written cache, and a release that
+    // still has the previous installer is refused instead of handed out.
     await fs.promises.mkdir(DOWNLOAD_CACHE, { recursive: true });
     const temp = `${cached}.${process.pid}.${Date.now()}.part`;
     try {
-      await pipeline(Readable.fromWeb(remote.body), fs.createWriteStream(temp));
+      const hash = latest.sha512 ? crypto.createHash('sha512') : null;
+      const meter = new Transform({
+        transform(chunk, _encoding, callback) {
+          hash?.update(chunk);
+          callback(null, chunk);
+        },
+      });
+      await pipeline(Readable.fromWeb(remote.body), meter, fs.createWriteStream(temp));
+      const written = await fs.promises.stat(temp);
+      if (latest.size && written.size !== latest.size) {
+        throw new Error(`size ${written.size}, expected ${latest.size}`);
+      }
+      if (hash && hash.digest('base64') !== latest.sha512) {
+        throw new Error('SHA-512 does not match latest.yml');
+      }
       await fs.promises.rename(temp, cached);
     } catch (error) {
       await fs.promises.rm(temp, { force: true }).catch(() => undefined);
@@ -607,7 +628,7 @@ app.use((err, _req, res, _next) => {
 
 await initDb().catch((error) => {
   console.error('[db] cannot reach the database:', error.message);
-  console.error('Check DATABASE_URL in .env (Neon dashboard → Connect).');
+  console.error('Check DATABASE_URL in .env (Prisma Console → Connect).');
   process.exit(1);
 });
 

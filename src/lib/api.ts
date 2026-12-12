@@ -172,6 +172,24 @@ export const api = {
     bannerMediaId?: string | null;
   }) => request<{ user: User }>('/me', { method: 'PATCH', body: json(body) }),
 
+  changeEmail: (body: { email: string; password: string; code?: string }) =>
+    request<{ ok: true; pendingEmail: string; debugCode?: string }>('/me/email', {
+      method: 'POST',
+      body: json(body),
+    }),
+  resendEmailChange: () =>
+    request<{ ok: true; pendingEmail: string; debugCode?: string }>('/me/email/resend', {
+      method: 'POST',
+    }),
+  cancelEmailChange: () => request<{ ok: true }>('/me/email', { method: 'DELETE' }),
+  verifyEmailChange: (code: string) =>
+    request<{ user: User }>('/me/email/verify', { method: 'POST', body: json({ code }) }),
+  changePassword: (body: {
+    currentPassword: string;
+    newPassword: string;
+    code?: string;
+  }) => request<{ ok: true }>('/me/password', { method: 'POST', body: json(body) }),
+
   /** Sends the raw image or video bytes. The server checks the type and the size. */
   uploadImage: async (file: Blob, kind: 'avatar' | 'banner' | 'icon' | 'message' | 'video') => {
     const response = await fetch(`/api/media?kind=${kind}`, {

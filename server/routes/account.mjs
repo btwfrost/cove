@@ -38,6 +38,7 @@ import {
 } from '../dm.mjs';
 import { mediaUrl, publicUser } from '../public.mjs';
 import {
+  emailChangedEmail,
   mailConfigured,
   passwordChangedEmail,
   passwordResetEmail,
@@ -142,8 +143,11 @@ export function addAccountRoutes(express, router, deps) {
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   const emailSignupOn = () => mailConfigured() || process.env.COVE_EMAIL_DEBUG === '1';
 
-  function emailCodeHash(userId, code) {
-    return crypto.createHash('sha256').update(`${userId}:${code}`).digest('hex');
+  // Bind a code to the address it was sent to. Without this, a code for one
+  // pending address would also verify a later pending address on the same account.
+  function emailCodeHash(userId, email, code) {
+    const address = String(email ?? '').trim().toLowerCase();
+    return crypto.createHash('sha256').update(`${userId}:${address}:${code}`).digest('hex');
   }
 
   // A sign-in name can be a username or an email. The result is always one row:
@@ -165,7 +169,7 @@ export function addAccountRoutes(express, router, deps) {
          expires_at = excluded.expires_at,
          attempts = 0,
          sent_at = excluded.sent_at`,
-      [user.id, emailCodeHash(user.id, code), now() + 10 * 60_000, now()],
+      [user.id, emailCodeHash(user.id, email, code), now() + 10 * 60_000, now()],
     );
     if (process.env.COVE_EMAIL_DEBUG === '1' && !mailConfigured()) {
       console.log(`[mail] debug code for ${email}: ${code}`);
@@ -259,7 +263,7 @@ export function addAccountRoutes(express, router, deps) {
     if (!saved || saved.expires_at < now()) return fail(res, 400, 'That code expired. Send a new one.');
     if (saved.attempts >= 6) return fail(res, 429, 'Too many wrong codes. Send a new one.');
 
-    const given = Buffer.from(emailCodeHash(row.id, code));
+    const given = Buffer.from(emailCodeHash(row.id, row.email, code));
     // A resend can arrive out of order. Any recent code is valid until the
     // newest one expires, so the message the person reads is not refused.
     const good = [saved.code_hash, ...(saved.extra_hashes ?? [])].some((savedHash) => {
@@ -382,7 +386,7 @@ export function addAccountRoutes(express, router, deps) {
       if (row?.email && row.email_verified && rateLimit(`forgot-user:${row.id}`, 3, 10 * 60_000)) {
         const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
         const sentAt = now();
-        const codeHash = emailCodeHash(row.id, code);
+        const codeHash = emailCodeHash(row.id, row.email, code);
         await run('DELETE FROM password_resets WHERE expires_at < $1', [sentAt]);
         await run(
           `INSERT INTO password_resets (user_id, code_hash, expires_at, attempts, sent_at)
@@ -434,7 +438,7 @@ export function addAccountRoutes(express, router, deps) {
       return fail(res, 429, 'Too many wrong codes. Ask for a new one.');
     }
 
-    const given = Buffer.from(emailCodeHash(row.id, code));
+    const given = Buffer.from(emailCodeHash(row.id, row.email, code));
     const want = Buffer.from(String(saved.code_hash));
     const good = given.length === want.length && crypto.timingSafeEqual(given, want);
     if (!good) {
@@ -499,8 +503,193 @@ export function addAccountRoutes(express, router, deps) {
   router.get('/me', async (req, res) => {
     const user = await userByToken(readToken(req));
     if (!user) return fail(res, 401, 'You are signed out.');
-    const row = await one('SELECT email, email_verified FROM users WHERE id = $1', [user.id]);
-    res.json({ user: { ...user, email: row?.email ?? null, emailVerified: Boolean(row?.email_verified) } });
+    const row = await one(
+      'SELECT email, email_verified, pending_email FROM users WHERE id = $1',
+      [user.id],
+    );
+    res.json({
+      user: {
+        ...user,
+        email: row?.email ?? null,
+        emailVerified: Boolean(row?.email_verified),
+        pendingEmail: row?.pending_email ?? null,
+      },
+    });
+  });
+
+  /** A new address needs the current password, then a code sent to it. */
+  router.post('/me/email', requireAuth, async (req, res) => {
+    if (!rateLimit(`email-change:${req.user.id}`, 5, 15 * 60_000)) {
+      return fail(res, 429, 'Too many email changes. Wait a few minutes.');
+    }
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    if (!row) return fail(res, 401, 'You are signed out.');
+    if (!verifyPassword(String(req.body?.password ?? '').slice(0, 200), row.password_hash)) {
+      return fail(res, 401, 'Wrong password.');
+    }
+
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    if (!EMAIL_RE.test(email) || email.length > 254) {
+      return fail(res, 400, 'Enter a real email address.');
+    }
+    if (row.email && row.email_verified && email === String(row.email).toLowerCase()) {
+      return fail(res, 400, 'That is already your email.');
+    }
+    const taken = await one('SELECT 1 AS taken FROM users WHERE lower(email) = $1 AND id <> $2', [
+      email,
+      row.id,
+    ]);
+    if (taken) return fail(res, 409, 'That email is already used.');
+
+    // A stolen signed-in session must not move the recovery address on its own.
+    if (row.totp_enabled) {
+      const code = String(req.body?.code ?? '');
+      if (!code) return fail(res, 400, 'Type your authenticator code.');
+      if (!(await acceptSecondFactor(row, code))) {
+        return fail(res, 401, 'That authenticator code is wrong.');
+      }
+    }
+
+    await run('UPDATE users SET pending_email = $1 WHERE id = $2', [email, row.id]);
+    const sent = await sendEmailCode(row, email);
+    if (!sent.ok) {
+      await run('UPDATE users SET pending_email = NULL WHERE id = $1', [row.id]);
+      return fail(res, 502, 'We could not send the email. Try again in a minute.');
+    }
+    res.json({
+      ok: true,
+      pendingEmail: email,
+      ...(process.env.COVE_EMAIL_DEBUG === '1' && !mailConfigured() ? { debugCode: sent.code } : {}),
+    });
+  });
+
+  router.post('/me/email/resend', requireAuth, async (req, res) => {
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    if (!row?.pending_email) return fail(res, 400, 'Start with a new address first.');
+    if (!rateLimit(`email-resend:${row.id}`, 3, 10 * 60_000)) {
+      return fail(res, 429, 'Wait a few minutes before asking for another code.');
+    }
+    const sent = await sendEmailCode(row, row.pending_email);
+    if (!sent.ok) return fail(res, 502, 'We could not send the email. Try again in a minute.');
+    res.json({
+      ok: true,
+      pendingEmail: row.pending_email,
+      ...(process.env.COVE_EMAIL_DEBUG === '1' && !mailConfigured() ? { debugCode: sent.code } : {}),
+    });
+  });
+
+  router.delete('/me/email', requireAuth, async (req, res) => {
+    await run('UPDATE users SET pending_email = NULL WHERE id = $1', [req.user.id]);
+    await run('DELETE FROM email_codes WHERE user_id = $1', [req.user.id]);
+    res.json({ ok: true });
+  });
+
+  router.post('/me/email/verify', requireAuth, async (req, res) => {
+    if (!rateLimit(`email-verify:${req.user.id}`, 20, 10 * 60_000)) {
+      return fail(res, 429, 'Too many tries. Wait a few minutes.');
+    }
+    const code = String(req.body?.code ?? '').replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(code)) return fail(res, 400, 'Type the 6-digit code.');
+
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    if (!row?.pending_email) return fail(res, 400, 'Start with a new address first.');
+    const saved = await one('SELECT * FROM email_codes WHERE user_id = $1', [row.id]);
+    if (!saved || saved.expires_at < now()) return fail(res, 400, 'That code expired. Send a new one.');
+    if (saved.attempts >= 6) return fail(res, 429, 'Too many wrong codes. Send a new one.');
+
+    const given = Buffer.from(emailCodeHash(row.id, row.pending_email, code));
+    const good = [saved.code_hash, ...(saved.extra_hashes ?? [])].some((savedHash) => {
+      const want = Buffer.from(String(savedHash));
+      return given.length === want.length && crypto.timingSafeEqual(given, want);
+    });
+    if (!good) {
+      await run('UPDATE email_codes SET attempts = attempts + 1 WHERE user_id = $1', [row.id]);
+      return fail(res, 400, 'That code did not work.');
+    }
+
+    const email = String(row.pending_email).toLowerCase();
+    const taken = await one('SELECT 1 AS taken FROM users WHERE lower(email) = $1 AND id <> $2', [
+      email,
+      row.id,
+    ]);
+    if (taken) {
+      await run('UPDATE users SET pending_email = NULL WHERE id = $1', [row.id]);
+      return fail(res, 409, 'That email was just used by another account.');
+    }
+
+    await tx(async (client) => {
+      await client.query(
+        'UPDATE users SET email = $1, email_verified = TRUE, pending_email = NULL WHERE id = $2',
+        [email, row.id],
+      );
+      await client.query('DELETE FROM email_codes WHERE user_id = $1', [row.id]);
+      await client.query('DELETE FROM password_resets WHERE user_id = $1', [row.id]);
+    });
+
+    const oldEmail = row.email && row.email_verified ? row.email : null;
+    if (oldEmail) {
+      const notice = emailChangedEmail(oldEmail, email);
+      void sendMail({ to: oldEmail, subject: 'Your Cove email changed', ...notice }).then((sent) => {
+        if (!sent.ok) console.error('[mail] email change notice was not sent:', sent.error);
+      });
+    }
+    res.json({
+      user: {
+        ...publicUser(row),
+        email,
+        emailVerified: true,
+        pendingEmail: null,
+      },
+    });
+  });
+
+  /** A signed-in password change keeps this device, and signs out the rest. */
+  router.post('/me/password', requireAuth, async (req, res) => {
+    if (!rateLimit(`password-change:${req.user.id}`, 8, 15 * 60_000)) {
+      return fail(res, 429, 'Too many tries. Wait a few minutes.');
+    }
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    if (!row) return fail(res, 401, 'You are signed out.');
+    const current = String(req.body?.currentPassword ?? '');
+    const next = String(req.body?.newPassword ?? '');
+    if (!verifyPassword(current.slice(0, 200), row.password_hash)) {
+      return fail(res, 401, 'Wrong current password.');
+    }
+    if (next.length < 8) return fail(res, 400, 'The new password must be at least 8 characters.');
+    if (next.length > 200) return fail(res, 400, 'The new password is too long.');
+    if (verifyPassword(next, row.password_hash)) {
+      return fail(res, 400, 'Pick a password you have not used here.');
+    }
+    if (row.totp_enabled) {
+      const code = String(req.body?.code ?? '');
+      if (!code) return fail(res, 400, 'Type your authenticator code.');
+      if (!(await acceptSecondFactor(row, code))) {
+        return fail(res, 401, 'That authenticator code is wrong.');
+      }
+    }
+
+    await tx(async (client) => {
+      await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [
+        hashPassword(next),
+        row.id,
+      ]);
+      await client.query('DELETE FROM sessions WHERE user_id = $1 AND token <> $2', [
+        row.id,
+        req.sessionToken ?? '',
+      ]);
+      await client.query('DELETE FROM login_challenges WHERE user_id = $1', [row.id]);
+      await client.query('DELETE FROM password_resets WHERE user_id = $1', [row.id]);
+    });
+
+    if (row.email && row.email_verified) {
+      const notice = passwordChangedEmail();
+      void sendMail({ to: row.email, subject: 'Your Cove password changed', ...notice }).then(
+        (sent) => {
+          if (!sent.ok) console.error('[mail] password change notice was not sent:', sent.error);
+        },
+      );
+    }
+    res.json({ ok: true });
   });
 
   router.get('/config', (req, res) => {
@@ -537,7 +726,7 @@ export function addAccountRoutes(express, router, deps) {
   router.post(
     '/media',
     requireAuth,
-    express.raw({ type: ['image/*', 'video/*', 'application/octet-stream'], limit: '9mb' }),
+    express.raw({ type: ['image/*', 'video/*', 'application/octet-stream'], limit: '11mb' }),
     async (req, res) => {
       if (!rateLimit(`media:${req.user.id}`, 20, 60 * 60_000)) {
         return fail(res, 429, 'Too many uploads. Try again later.');
@@ -561,7 +750,7 @@ export function addAccountRoutes(express, router, deps) {
         return;
       }
 
-      if (body.length > MAX_IMAGE) return fail(res, 413, 'That image is too large. Keep it under 2 MB.');
+      if (body.length > MAX_IMAGE) return fail(res, 413, 'That image is too large. Keep it under 10 MB.');
       const mime = imageMime(body);
       if (!mime) return fail(res, 415, 'Use a PNG, JPEG, WebP or GIF image.');
 

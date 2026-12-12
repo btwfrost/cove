@@ -1,6 +1,6 @@
 {
   "name": "cove-desktop",
-  "version": "1.0.12",
+  "version": "1.0.13",
   "private": true,
   "description": "Cove for Windows: the chat and voice app in its own window.",
   "author": {
@@ -37,7 +37,7 @@
     "publish": [
       {
         "provider": "generic",
-        "url": "https://github.com/btwfrost/cove/raw/main/desktop/builds/"
+        "url": "https://github.com/btwfrost/cove/releases/latest/download/"
       }
     ],
     "files": [

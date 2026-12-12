@@ -12,7 +12,7 @@ const ORIGIN = 'https://covevoice.com';
  * needs no edit here: the page reads the file name and its size.
  */
 export function installer() {
-  const fallback = { file: 'Cove-1.0.12-setup.exe', version: '1.0.12', mb: 117 };
+  const fallback = { file: 'Cove-1.0.13-setup.exe', version: '1.0.13', mb: 117 };
   const dir = path.join(process.cwd(), 'desktop', 'builds');
   // The runtime image carries only latest.yml, not the 117 MB installer. Read
   // the same file the desktop updater reads, so the page cannot point at an
@@ -22,11 +22,14 @@ export function installer() {
     const version = /^version:\s*['"]?([^'"\s]+)/m.exec(manifest)?.[1];
     const file = /^\s*-\s*url:\s*(Cove-[^\s]+\.exe)/m.exec(manifest)?.[1];
     const size = Number(/^\s*size:\s*(\d+)/m.exec(manifest)?.[1] ?? 0);
+    const sha512 = /^\s*sha512:\s*([A-Za-z0-9+/=]+)\s*$/m.exec(manifest)?.[1];
     if (version && file) {
       return {
         file,
         version,
-        mb: Math.max(1, Math.round(size / 1048576)),
+        mb: Math.max(1, Math.ceil(size / 1048576)),
+        ...(size > 0 ? { size } : {}),
+        ...(sha512 ? { sha512 } : {}),
       };
     }
   } catch {
@@ -50,7 +53,12 @@ export function installer() {
     const newest = files[files.length - 1];
     if (!newest) return fallback;
     const bytes = fs.statSync(path.join(dir, newest.name)).size;
-    return { file: newest.name, version: newest.version, mb: Math.round(bytes / 1048576) };
+    return {
+      file: newest.name,
+      version: newest.version,
+      mb: Math.ceil(bytes / 1048576),
+      size: bytes,
+    };
   } catch {
     return fallback;
   }
@@ -514,7 +522,7 @@ const GUIDE = `
       <h2>Is it really free?</h2>
       <p>
         Yes. There is no paid tier and no message limit to buy. The live site has technical
-        limits: eight people per voice room, pictures up to 2 MB, clips up to 8 MB, and
+        limits: eight people per voice room, pictures up to 10 MB, clips up to 8 MB, and
         rate limits that stop floods. The <a href="/faq">questions page</a> lists them.
       </p>
 

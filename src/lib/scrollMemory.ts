@@ -26,18 +26,32 @@ function key(id: string) {
   return `${PREFIX}${id}`;
 }
 
+// A browser may restore a nested scroll box after the app has already put the
+// reader back. Take that job away from the browser and keep the newest value
+// of the two stores.
+if (typeof history !== 'undefined' && 'scrollRestoration' in history) {
+  try {
+    history.scrollRestoration = 'manual';
+  } catch {
+    /* older WebViews can refuse this */
+  }
+}
+
 function readRaw(id: string): string | null {
-  try {
-    const local = localStorage.getItem(key(id));
-    if (local) return local;
-  } catch {
-    /* storage can be blocked */
+  const values: { raw: string; at: number }[] = [];
+  for (const name of ['localStorage', 'sessionStorage'] as const) {
+    try {
+      const storage = window[name];
+      const raw = storage.getItem(key(id));
+      if (!raw) continue;
+      const at = Number((JSON.parse(raw) as { at?: unknown }).at);
+      values.push({ raw, at: Number.isFinite(at) ? at : 0 });
+    } catch {
+      /* storage can be blocked or hold junk */
+    }
   }
-  try {
-    return sessionStorage.getItem(key(id));
-  } catch {
-    return null;
-  }
+  values.sort((a, b) => b.at - a.at);
+  return values[0]?.raw ?? null;
 }
 
 export function readScroll(id: string): SavedScroll | null {
@@ -163,13 +177,13 @@ export function holdAnchor(node: HTMLElement | null, saved: SavedScroll): boolea
   window.addEventListener('touchstart', stop, { passive: true, once: true });
   window.addEventListener('pointerdown', stop, { passive: true, once: true });
   window.addEventListener('keydown', stop, { once: true });
-  for (const delay of [40, 120, 300, 650]) {
+  for (const delay of [40, 120, 300, 650, 1000, 1500]) {
     timers.push(
       window.setTimeout(() => {
         if (!stopped) applyAnchor(node, saved);
       }, delay),
     );
   }
-  timers.push(window.setTimeout(stop, 900));
+  timers.push(window.setTimeout(stop, 1800));
   return true;
 }

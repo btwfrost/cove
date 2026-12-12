@@ -3,6 +3,7 @@ import { ImagePlus, Send, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { sendDmGif, sendDmMessage } from '../../lib/chat';
 import { toast, useApp } from '../../lib/store';
+import { prepareImage } from '../../lib/image';
 import type { User } from '../../lib/types';
 import { GifPicker } from '../chat/gifPicker';
 import {
@@ -51,13 +52,15 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
       toast('Pick a PNG, JPEG, WebP or GIF picture.', 'error');
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
-      toast('That picture is too large. Keep it under 2 MB.', 'error');
+    if (file.size > 10 * 1024 * 1024) {
+      toast('That picture is too large. Keep it under 10 MB.', 'error');
       return;
     }
     setUploading(true);
     try {
-      const { media: uploaded } = await api.uploadImage(file, 'message');
+      // The browser fits a large picture to a chat size before it is sent.
+      const upload = await prepareImage(file, 'message');
+      const { media: uploaded } = await api.uploadImage(upload, 'message');
       setMedia(uploaded);
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not upload that picture.', 'error');

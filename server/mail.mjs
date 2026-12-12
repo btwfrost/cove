@@ -209,6 +209,46 @@ export function passwordResetEmail(code) {
   return { text, html };
 }
 
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (ch) => {
+    switch (ch) {
+      case '&':
+        return '&amp;';
+      case '<':
+        return '&lt;';
+      case '>':
+        return '&gt;';
+      case '"':
+        return '&quot;';
+      default:
+        return '&#39;';
+    }
+  });
+}
+
+export function emailChangedEmail(oldEmail, newEmail) {
+  const safeOld = escapeHtml(oldEmail);
+  const safeNew = escapeHtml(newEmail);
+  const text = [
+    `The email on your Cove account was changed from ${oldEmail} to ${newEmail}.`,
+    '',
+    'If you did this, nothing else is needed. If you did not, reset your password at once and contact support@covevoice.com.',
+    '',
+    'This is a service message about your Cove account.',
+    'Privacy: https://covevoice.com/privacy',
+  ].join('\n');
+  const html = `<!doctype html><html><body style="margin:0;background:#080b11;color:#e8eef7;font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:32px">
+    <div style="max-width:420px;margin:0 auto;background:#0b0f16;border:1px solid #1a2230;border-radius:16px;padding:28px">
+      <p style="margin:0 0 18px;font-size:13px;letter-spacing:.18em;color:#7ff0d4">COVE</p>
+      <h1 style="margin:0 0 10px;font-size:22px">Your email changed</h1>
+      <p style="margin:0 0 14px;color:#a3b2c7;font-size:14px">The address on your account was changed from <strong>${safeOld}</strong> to <strong>${safeNew}</strong>.</p>
+      <p style="margin:0 0 14px;color:#6b7a90;font-size:12px">If you did not do this, reset your password at once and contact support@covevoice.com.</p>
+      <p style="margin:0;color:#6b7a90;font-size:12px">This is a service message about your Cove account. <a href="https://covevoice.com/privacy" style="color:#7ff0d4">Privacy</a></p>
+    </div>
+  </body></html>`;
+  return { text, html };
+}
+
 export function passwordChangedEmail() {
   const text = [
     'Your Cove password was changed, and every old session was signed out.',

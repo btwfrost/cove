@@ -28,9 +28,10 @@ const SITE = (process.env.COVE_URL || 'https://covevoice.com').replace(/\/$/, ''
 const SITE_ORIGIN = new URL(SITE).origin;
 const SMOKE = process.argv.includes('--smoke');
 const SPLASH_MIN_MS = 600;
-// Our own files, served from the repository. electron-builder writes latest.yml
-// and the blockmap next to the installer, and the app reads them from here.
-const UPDATE_FEED = 'https://github.com/btwfrost/cove/raw/main/desktop/builds/';
+// The release assets are the update feed. electron-builder writes latest.yml
+// and the blockmap next to the installer, and the release workflow attaches
+// them to the newest GitHub Release. The latest download URL always follows it.
+const UPDATE_FEED = 'https://github.com/btwfrost/cove/releases/latest/download/';
 const UPDATE_CHECK_MS = 6 * 60 * 60 * 1000;
 const COOKIE_NAME = 'cove_session';
 let mainWindow = null;
