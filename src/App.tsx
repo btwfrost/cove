@@ -145,30 +145,47 @@ async function showDmFromLink(dmId: string) {
 export default function App() {
   const phase = useApp((state) => state.phase);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  // The tab title shows work that is not on screen. A channel or conversation
-  // that is open does not count, or the badge stays at 1 while you read it.
+  // A background tab still needs its badge. An open channel or conversation is
+  // only "read" while this window has focus.
+  const [focused, setFocused] = useState(() => document.hasFocus());
+  useEffect(() => {
+    const sync = () => setFocused(document.hasFocus());
+    window.addEventListener('focus', sync);
+    window.addEventListener('blur', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      window.removeEventListener('focus', sync);
+      window.removeEventListener('blur', sync);
+      document.removeEventListener('visibilitychange', sync);
+    };
+  }, []);
+
   const unreadChannels = useApp((state) =>
     state.guilds.reduce(
       (total, guild) =>
         total +
         guild.channels.filter(
-          (channel) =>
-            channel.type === 'text' &&
-            channel.id !== state.activeChannelId &&
-            unreadCount(state, channel.id) > 0,
+          (channel) => channel.type === 'text' && unreadCount(state, channel.id) > 0,
         ).length,
       0,
     ),
   );
+  const activeChannelUnread = useApp((state) =>
+    state.activeChannelId && unreadCount(state, state.activeChannelId) > 0 ? 1 : 0,
+  );
   const unreadDirect = useApp(
     (state) =>
-      state.dms.reduce(
-        (total, entry) =>
-          total + (entry.dm.id === state.activeDmId ? 0 : Math.max(0, entry.unread)),
-        0,
-      ) + incomingRequests(state),
+      state.dms.reduce((total, entry) => total + Math.max(0, entry.unread), 0) +
+      incomingRequests(state),
   );
-  const unread = unreadChannels + unreadDirect;
+  const activeDmUnread = useApp(
+    (state) => state.dms.find((entry) => entry.dm.id === state.activeDmId)?.unread ?? 0,
+  );
+  const unread =
+    unreadChannels -
+    (focused ? activeChannelUnread : 0) +
+    unreadDirect -
+    (focused ? Math.max(0, activeDmUnread) : 0);
 
   useEffect(() => {
     document.title = unread > 0 ? `(${unread}) Cove` : 'Cove — voice that keeps up';

@@ -1,5 +1,5 @@
 import { playSound } from './sounds';
-import { store, toast } from './store';
+import { dismissDmCall, store, toast } from './store';
 import {
   applySink,
   preferredInput,
@@ -55,6 +55,7 @@ const negotiations = new Map<string, Promise<void>>();
 const audioElements = new Map<string, HTMLAudioElement>();
 const audioContextRef: { ctx: AudioContext | null } = { ctx: null };
 const analysers = new Map<string, AnalyserNode>();
+const analyserSources = new Map<string, MediaStreamAudioSourceNode>();
 const speakingState = new Map<string, boolean>();
 
 /* The owner's own level, for the dock bar and the moving ring on their avatar. */
@@ -381,12 +382,17 @@ function attachAnalyser(key: string, stream: MediaStream) {
     }
     const ctx = audioContextRef.ctx;
     if (ctx.state === 'suspended') void ctx.resume();
+    // A device switch replaces the microphone. Disconnect the old source so it
+    // does not stay wired into the audio graph for the rest of the call.
+    analyserSources.get(key)?.disconnect();
+    analysers.get(key)?.disconnect();
     const source = ctx.createMediaStreamSource(stream);
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 512;
     analyser.smoothingTimeConstant = 0.6;
     source.connect(analyser);
     analysers.set(key, analyser);
+    analyserSources.set(key, source);
   } catch {
     /* audio level display is optional */
   }
@@ -521,6 +527,23 @@ function createPeer(remoteId: string, initiator: boolean) {
 function negotiate(remoteId: string, pc: RTCPeerConnection) {
   const previous = negotiations.get(remoteId) ?? Promise.resolve();
   const next = previous.then(async () => {
+    // A share can start while the other side's offer is still being answered.
+    // Wait for stable instead of dropping the picture for the rest of the call.
+    if (pc.signalingState !== 'stable') {
+      await new Promise<void>((resolve) => {
+        const done = () => {
+          if (pc.signalingState !== 'stable') return;
+          pc.removeEventListener('signalingstatechange', done);
+          window.clearTimeout(timer);
+          resolve();
+        };
+        const timer = window.setTimeout(() => {
+          pc.removeEventListener('signalingstatechange', done);
+          resolve();
+        }, 4000);
+        pc.addEventListener('signalingstatechange', done);
+      });
+    }
     if (pc.signalingState !== 'stable') return;
     try {
       const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
@@ -539,6 +562,10 @@ function negotiate(remoteId: string, pc: RTCPeerConnection) {
 
 export async function joinVoice(targetChannelId: string) {
   if (channelId === targetChannelId) return;
+
+  // Stop the ring and its 45-second timer before the mic prompt, not after the
+  // server answers. A slow prompt must never hang up the call being joined.
+  if (targetChannelId.startsWith('dm:')) dismissDmCall(targetChannelId.slice(3));
 
   await loadIceServers();
 

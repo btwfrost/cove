@@ -55,6 +55,20 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
     markDmRead(dmId);
   }, [dmId]);
 
+  // Coming back to the window on an open conversation reads what arrived while
+  // the tab was in the background.
+  useEffect(() => {
+    const read = () => {
+      if (document.hasFocus()) markDmRead(dmId);
+    };
+    window.addEventListener('focus', read);
+    document.addEventListener('visibilitychange', read);
+    return () => {
+      window.removeEventListener('focus', read);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [dmId]);
+
   const status = useApp((state) => state.presence[peer.id] ?? peer.status);
   const lastSeen = useApp((state) => state.lastSeenAt[peer.id]);
   const lastSeenStale = useApp((state) => Boolean(state.presenceStale[peer.id]));
