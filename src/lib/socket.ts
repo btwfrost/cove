@@ -57,7 +57,7 @@ async function resync() {
     const active = store.get().activeChannelId;
     if (active) {
       const { loadMessages } = await import('./chat');
-      await loadMessages(active);
+      await loadMessages(active, true);
     }
   } catch {
     /* the next socket open retries */
@@ -157,9 +157,9 @@ function dispatch(payload: Record<string, unknown>) {
     }
 
     case 'ready': {
-      const presences = (payload.presences as { userId: string; status: string }[]) ?? [];
+      const presences = (payload.presences as { userId: string; status: string; at?: number }[]) ?? [];
       for (const entry of presences) {
-        if (entry.status !== 'offline') setPresence(entry.userId, entry.status);
+        if (entry.status !== 'offline') setPresence(entry.userId, entry.status, Number(entry.at) || Date.now());
       }
       const rooms: Record<string, VoicePeer[]> = {};
       for (const entry of (payload.voice as { channelId: string; userId: string; muted: boolean; deafened: boolean }[]) ?? []) {
@@ -175,9 +175,9 @@ function dispatch(payload: Record<string, unknown>) {
     case 'ready:regions': {
       // Arrives after the first frame. It adds people and voice seats from
       // other regions without removing anything that is already here.
-      const presences = (payload.presences as { userId: string; status: string }[]) ?? [];
+      const presences = (payload.presences as { userId: string; status: string; at?: number }[]) ?? [];
       for (const entry of presences) {
-        if (entry.status !== 'offline') setPresence(entry.userId, entry.status);
+        if (entry.status !== 'offline') setPresence(entry.userId, entry.status, Number(entry.at) || Date.now());
       }
       const entries =
         (payload.voice as { channelId: string; userId: string; muted: boolean; deafened: boolean }[]) ?? [];
@@ -198,7 +198,11 @@ function dispatch(payload: Record<string, unknown>) {
     }
 
     case 'presence': {
-      setPresence(String(payload.userId), String(payload.status));
+      setPresence(
+        String(payload.userId),
+        String(payload.status),
+        Number(payload.at) || Date.now(),
+      );
       return;
     }
 

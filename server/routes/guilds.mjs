@@ -344,6 +344,7 @@ export function addGuildRoutes(router, deps) {
         type: 'presence',
         userId: req.user.id,
         status: req.user.status,
+        at: Date.now(),
       });
     }
 

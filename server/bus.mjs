@@ -56,16 +56,19 @@ const EVENT_CHUNK = 1_000;
 const MAX_BODY = 90_000;
 const MAX_QUEUE = 400;
 const MAX_INFLIGHT = 4;
-// First try plus five more, spread over about 25 seconds. A region that
+// First try plus ten more, spread over about ten minutes. A region that
 // pauses, or a machine that restarts, still gets the event, so an open tab
 // does not miss a message. The receiver drops a copy it already saw by event
-// id, and a late message is placed by its time. A 14 s freeze of a live
-// machine still lost one event with the shorter plan.
-const MAX_TRIES = 6;
-const RETRY_MS = [500, 1_500, 3_000, 5_000, 8_000];
+// id, and a late message is placed by its time. An event older than the cap
+// is given up, with one log line.
+const RETRY_MS = [500, 1_500, 3_000, 5_000, 8_000, 15_000, 30_000, 60_000, 120_000, 300_000];
+const MAX_TRIES = RETRY_MS.length + 1;
+const MAX_AGE_MS = 10 * 60_000;
 
-/** @type {{ url: string, body: string, tries: number }[]} */
+/** @type {{ peer: string, url: string, body: string, tries: number, firstAt: number }[]} */
 const queue = [];
+/** Jobs that wait for their peer, so a real answer can wake them at once. */
+const waitingByPeer = new Map();
 let inflight = 0;
 let dropped = 0;
 let sent = 0;
@@ -75,17 +78,62 @@ let retried = 0;
 function scheduleRetry(job, tries) {
   retried += 1;
   const delay = RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)];
-  const timer = setTimeout(() => {
+  const entry = { job: { ...job, tries }, timer: null };
+  const drop = () => {
+    const set = waitingByPeer.get(job.peer);
+    set?.delete(entry);
+    if (set?.size === 0) waitingByPeer.delete(job.peer);
+  };
+  entry.timer = setTimeout(() => {
+    drop();
+    if (Date.now() - job.firstAt > MAX_AGE_MS) {
+      failed += 1;
+      notePeerFailure('event', job.url, 'older than ten minutes, dropped');
+      return;
+    }
     if (queue.length >= MAX_QUEUE) {
       dropped += 1;
       if (dropped % 100 === 1) console.warn('[bus] queue full, dropped a retry');
       return;
     }
-    queue.push({ ...job, tries });
+    queue.push(entry.job);
     pump();
   }, delay);
   // A pending retry must not keep the process alive on shutdown.
-  timer.unref?.();
+  entry.timer.unref?.();
+  let set = waitingByPeer.get(job.peer);
+  if (!set) {
+    set = new Set();
+    waitingByPeer.set(job.peer, set);
+  }
+  set.add(entry);
+}
+
+/**
+ * A peer answered a real call again, so its waiting events need not wait for
+ * the next timer. This is what turns a long outage into a short one: the
+ * online check runs every few seconds, and its first good answer wakes the
+ * queue.
+ */
+function wakePeer(peer) {
+  const set = waitingByPeer.get(peer);
+  if (!set || set.size === 0) return;
+  waitingByPeer.delete(peer);
+  let moved = 0;
+  for (const entry of set) {
+    clearTimeout(entry.timer);
+    if (Date.now() - entry.job.firstAt > MAX_AGE_MS) {
+      failed += 1;
+      continue;
+    }
+    if (queue.length >= MAX_QUEUE) {
+      dropped += 1;
+      continue;
+    }
+    queue.push(entry.job);
+    moved += 1;
+  }
+  if (moved > 0) pump();
 }
 
 function pump() {
@@ -110,6 +158,7 @@ function pump() {
       .then((ok) => {
         if (ok) {
           sent += 1;
+          wakePeer(job.peer);
           return;
         }
         if (job.tries + 1 < MAX_TRIES) {
@@ -139,7 +188,8 @@ function post(path, body) {
     if (dropped % 100 === 1) console.warn('[bus] queue full, dropped an event');
     return;
   }
-  for (const peer of PEERS) queue.push({ url: `${peer}${path}`, body: text, tries: 0 });
+  const firstAt = Date.now();
+  for (const peer of PEERS) queue.push({ peer, url: `${peer}${path}`, body: text, tries: 0, firstAt });
   pump();
 }
 
@@ -183,13 +233,19 @@ export function forwardForget() {
 const KEEP_GOOD_MS = 30_000;
 
 /** Ids that hold a socket on another machine, cached for five seconds. */
-let onlineCache = { at: 0, ids: new Set() };
+let onlineCache = { at: 0, ids: new Map() };
 const ONLINE_MS = 5_000;
 /** The last good answer from each machine, so a slow one hides no one. */
 const lastGoodOnline = new Map();
 
+/**
+ * Each id with the time its answer was true, and whether it comes from a kept
+ * answer. A client must not show an older answer as if it were new: a presence
+ * event that took a retry can arrive after the person already left.
+ * @returns {Promise<Map<string, { at: number, stale: boolean }>>}
+ */
 export async function remoteOnlineIds() {
-  if (!BUS_ON) return new Set();
+  if (!BUS_ON) return new Map();
   const now = Date.now();
   if (now - onlineCache.at < ONLINE_MS) return onlineCache.ids;
   const answers = await Promise.all(
@@ -208,6 +264,7 @@ export async function remoteOnlineIds() {
         const data = await res.json();
         const list = (data?.userIds ?? []).filter((id) => typeof id === 'string');
         lastGoodOnline.set(peer, { at: now, ids: list });
+        wakePeer(peer);
         return list;
       } catch (err) {
         // A sleeping or broken peer contributes no fresh ids, never an error.
@@ -216,16 +273,16 @@ export async function remoteOnlineIds() {
       }
     }),
   );
-  const ids = new Set();
+  const ids = new Map();
   PEERS.forEach((peer, index) => {
     const fresh = answers[index];
     if (fresh) {
-      for (const id of fresh) ids.add(id);
+      for (const id of fresh) ids.set(id, { at: now, stale: false });
       return;
     }
     const good = lastGoodOnline.get(peer);
     if (good && now - good.at <= KEEP_GOOD_MS) {
-      for (const id of good.ids) ids.add(id);
+      for (const id of good.ids) ids.set(id, { at: good.at, stale: true });
     }
   });
   onlineCache = { at: now, ids };
@@ -234,7 +291,7 @@ export async function remoteOnlineIds() {
 
 /** Drops the cached peer presence, for tests and for a fast reconnect. */
 export function forgetRemoteOnline() {
-  onlineCache = { at: 0, ids: new Set() };
+  onlineCache = { at: 0, ids: new Map() };
 }
 
 /**
@@ -276,6 +333,7 @@ export async function remoteVoiceMembers() {
           (entry) => entry && typeof entry.channelId === 'string' && typeof entry.userId === 'string',
         );
         lastGoodVoice.set(peer, { at: now, members: list });
+        wakePeer(peer);
         return list;
       } catch (err) {
         // A peer that is down contributes no fresh members, never an error.
@@ -334,6 +392,7 @@ export async function peerHealth() {
           return { ok: false, region: '', ms: Date.now() - started };
         }
         const data = await res.json();
+        wakePeer(peer);
         return { ok: true, region: String(data?.region ?? ''), ms: Date.now() - started };
       } catch (err) {
         notePeerFailure('health', peer, failureReason(err));

@@ -245,7 +245,7 @@ export function attachRealtime(server) {
     });
 
     if (first) {
-      await sendToPeers(userId, { type: 'presence', userId, status: getPresence(userId) });
+      await sendToPeers(userId, { type: 'presence', userId, status: getPresence(userId), at: Date.now() });
     }
 
     let windowStartedAt = Date.now();
@@ -290,7 +290,7 @@ export function attachRealtime(server) {
           await endCallIfEmpty(roomId);
         }
         setPresence(userId, 'offline');
-        await sendToPeers(userId, { type: 'presence', userId, status: 'offline' });
+        await sendToPeers(userId, { type: 'presence', userId, status: 'offline', at: Date.now() });
       })().catch((error) => console.error('[ws] close', error.message));
     });
 
@@ -306,7 +306,7 @@ export function attachRealtime(server) {
             if (!['online', 'idle', 'dnd', 'invisible'].includes(msg.status)) return;
             setPresence(userId, msg.status);
             await run('UPDATE users SET status = $1 WHERE id = $2', [msg.status, userId]);
-            await sendToPeers(userId, { type: 'presence', userId, status: msg.status });
+            await sendToPeers(userId, { type: 'presence', userId, status: msg.status, at: Date.now() });
             return;
           }
 

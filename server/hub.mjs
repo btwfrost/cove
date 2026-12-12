@@ -46,9 +46,10 @@ export function getPresence(userId) {
 }
 
 export function presenceSnapshot(userIds) {
+  const at = Date.now();
   return userIds
     .filter((id) => sockets.has(id))
-    .map((id) => ({ userId: id, status: getPresence(id) }));
+    .map((id) => ({ userId: id, status: getPresence(id), at, stale: false }));
 }
 
 /**
@@ -56,13 +57,15 @@ export function presenceSnapshot(userIds) {
  * cannot report a custom status here, so those people show as online.
  */
 export async function onlineSnapshot(userIds) {
-  const local = new Map(presenceSnapshot(userIds).map((one) => [one.userId, one.status]));
-  if (!BUS_ON) return [...local.entries()].map(([userId, status]) => ({ userId, status }));
+  const local = new Map(presenceSnapshot(userIds).map((one) => [one.userId, one]));
+  if (!BUS_ON) return [...local.values()];
   const remote = await remoteOnlineIds();
   for (const id of userIds) {
-    if (!local.has(id) && remote.has(id)) local.set(id, 'online');
+    if (local.has(id)) continue;
+    const seen = remote.get(id);
+    if (seen) local.set(id, { userId: id, status: 'online', at: seen.at, stale: seen.stale });
   }
-  return [...local.entries()].map(([userId, status]) => ({ userId, status }));
+  return [...local.values()];
 }
 
 /** Everyone with a socket on this machine. */

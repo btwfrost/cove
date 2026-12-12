@@ -2,18 +2,33 @@ import { api } from './api';
 import { refreshDms, store, toast } from './store';
 import type { Guild, Message, User } from './types';
 
-export async function loadMessages(channelId: string) {
+/**
+ * Loads the newest page of a channel. `refresh` is for a reconnect: it keeps
+ * what is already on screen and adds the messages that arrived while the tab
+ * was cut off, in time order, so a long outage leaves no hole.
+ */
+export async function loadMessages(channelId: string, refresh = false) {
   const state = store.get();
-  if (state.messages[channelId]) {
+  if (state.messages[channelId] && !refresh) {
     markRead(channelId);
     return;
   }
   try {
     const data = await api.messages(channelId);
-    store.set((current) => ({
-      messages: { ...current.messages, [channelId]: data.messages },
-      hasMore: { ...current.hasMore, [channelId]: data.hasMore },
-    }));
+    store.set((current) => {
+      const before = current.messages[channelId];
+      const list =
+        refresh && before
+          ? [...new Map([...before, ...data.messages].map((message) => [message.id, message])).values()].sort(
+              (a, b) => a.createdAt - b.createdAt,
+            )
+          : data.messages;
+      return {
+        messages: { ...current.messages, [channelId]: list },
+        hasMore:
+          refresh && before ? current.hasMore : { ...current.hasMore, [channelId]: data.hasMore },
+      };
+    });
     markRead(channelId);
   } catch (error) {
     toast(error instanceof Error ? error.message : 'Could not load messages.', 'error');
@@ -462,12 +477,19 @@ export async function deleteDmMessage(dmId: string, messageId: string) {
   }
 }
 
-export function setPresence(userId: string, status: string) {
-  store.set((snapshot) => ({
-    presence: {
-      ...snapshot.presence,
-      [userId]: status === 'invisible' ? 'offline' : (status as never),
-    },
-  }));
+export function setPresence(userId: string, status: string, at = Date.now()) {
+  store.set((snapshot) => {
+    const seen = snapshot.presenceAt[userId] ?? 0;
+    // A presence event can take a retry and arrive late, after the person
+    // already left. An answer older than the one on screen is ignored.
+    if (at < seen) return {};
+    return {
+      presence: {
+        ...snapshot.presence,
+        [userId]: status === 'invisible' ? 'offline' : (status as never),
+      },
+      presenceAt: { ...snapshot.presenceAt, [userId]: at },
+    };
+  });
 }
 

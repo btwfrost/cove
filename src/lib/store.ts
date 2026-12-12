@@ -28,6 +28,8 @@ export type State = {
   messages: Record<string, Message[]>;
   hasMore: Record<string, boolean>;
   presence: Record<string, PresenceStatus>;
+  /** When each presence was true. An older answer never overwrites a newer one. */
+  presenceAt: Record<string, number>;
   voiceRooms: Record<string, VoicePeer[]>;
   typing: Record<string, { userId: string; displayName: string; until: number }[]>;
   view: View;
@@ -70,6 +72,7 @@ export const initialState: State = {
   messages: {},
   hasMore: {},
   presence: {},
+  presenceAt: {},
   voiceRooms: {},
   typing: {},
   view: 'guild',
@@ -170,11 +173,17 @@ export function unreadCount(state: State, channelId: string) {
 }
 
 export function applyBootstrap(data: Bootstrap) {
-  const presence: Record<string, PresenceStatus> = {};
-  for (const guild of data.guilds) {
-    for (const member of guild.members) presence[member.id] = member.status;
-  }
-  presence[data.user.id] = data.user.status;
+  // The status column is a preference, not presence. Taking it for every
+  // member made people look online after a reload until an event corrected it.
+  // Only the own status is known from here; the socket snapshot names who else
+  // is online, and a missing person reads as offline.
+  const known = store.get();
+  const presence: Record<string, PresenceStatus> = {
+    ...known.presence,
+    [data.user.id]: data.user.status,
+  };
+  const presenceAt: Record<string, number> = { ...known.presenceAt };
+  if (!presenceAt[data.user.id]) presenceAt[data.user.id] = Date.now();
   store.set({
     phase: 'ready',
     user: data.user,
@@ -183,6 +192,7 @@ export function applyBootstrap(data: Bootstrap) {
     channelMeta: data.channelMeta ?? {},
     siteOrigin: data.siteOrigin ?? null,
     presence,
+    presenceAt,
   });
   applyAccent(data.user.accent);
 }
