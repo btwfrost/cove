@@ -150,7 +150,7 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
       <div className="pointer-events-none absolute -left-40 top-[-10%] h-[520px] w-[520px] rounded-full bg-tide-500/10 blur-[120px]" />
       <div className="pointer-events-none absolute bottom-[-20%] right-[-10%] h-[480px] w-[480px] rounded-full bg-indigo-500/10 blur-[120px]" />
 
-      <section className="relative z-10 flex flex-1 flex-col justify-center px-8 py-14 sm:px-14 lg:px-16">
+      <section className="relative z-10 hidden flex-1 flex-col justify-center px-8 py-14 sm:px-14 lg:flex lg:px-16">
         <div className="flex items-center gap-3">
           <Logo size={44} />
           <span className="font-display text-2xl font-semibold tracking-tight text-white">Cove</span>
@@ -185,8 +185,22 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
         </ul>
       </section>
 
-      <section className="relative z-10 flex w-full items-center justify-center border-t border-ink-700/70 bg-ink-850/70 px-6 py-12 backdrop-blur lg:w-[460px] lg:border-l lg:border-t-0">
+      <section className="relative z-10 flex w-full flex-1 items-start justify-start border-ink-700/70 bg-ink-850/70 px-6 py-8 backdrop-blur sm:px-10 sm:py-12 lg:w-[460px] lg:flex-none lg:items-center lg:justify-center lg:border-l lg:px-6">
         <div className="w-full max-w-sm">
+          <div className="mb-6 flex items-center gap-3 lg:hidden">
+            <Logo size={36} />
+            <span className="font-display text-xl font-semibold tracking-tight text-white">Cove</span>
+          </div>
+          <div className="mb-6 lg:hidden">
+            <h1 className="font-display text-2xl font-semibold tracking-tight text-white">
+              {mode === 'login' ? 'Welcome back' : 'Make your account'}
+            </h1>
+            <p className="mt-1 text-sm leading-relaxed text-slate-400">
+              {mode === 'login'
+                ? 'Sign in to your server.'
+                : 'One minute, then your own server is ready.'}
+            </p>
+          </div>
           <div className="mb-6 flex rounded-xl border border-ink-700 bg-ink-900/60 p-1">
             {(['login', 'register'] as Mode[]).map((value) => (
               <button

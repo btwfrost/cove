@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- On phones, the sign-in screen opens on the account form. The marketing panel is hidden below the large-screen breakpoint, so sign-in and account creation no longer sit below the fold.
 - A small warning in Account settings when no account recovery codes exist, with a link that focuses the password field so the person can make a set.
 - A ranked backlink directory list in `docs/BACKLINK_DIRECTORIES.md`, with submission links, costs, link-type caveats and the install-guide prerequisite for self-hosted lists.
 - Account recovery for normal users: eight single-use codes, made in Settings → Account with the current password and two-factor when it is on. They work without email, are stored as hashes, and a successful reset removes every unused code, revokes all sessions, closes live sockets and keeps two-factor on. The public reset page also has a recovery-code tab.
