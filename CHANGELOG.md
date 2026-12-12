@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `@` mentions open a keyboard menu of people and bots in channels and direct messages.
+- Separate sounds for a channel message, a direct message, a mention, a friend request, and mute or deafen, including voice rooms. The audio context is unlocked on the first click or key press.
+- A channel or conversation keeps its scroll position across a refresh.
+- Forgot-password on the website and in the Windows app: a 6-digit code by email, a new password, and every old session signed out. Sign-in accepts a username or a verified email.
+- The Windows app has the local username/email sign-in page and the full reset flow; the download page reads `latest.yml` so it lists the current installer.
+- Email failures write a log line and can post to `MAIL_ALERT_WEBHOOK`; `npm run check:health` covers the mail-health rules.
+- Legal and privacy copy names the controller, the actual regions, and how reports and reset codes are kept.
 - Two written pages answer from the server for search engines: `/about` and `/faq`, with a question-and-answer block in the page data and a link from the sign-in screen.
 - The mention action in the member menu now puts `@name` into the message box.
 - The server API is split into `server/routes/` (account, guilds, messages, direct messages, moderation) and the client into `components/chat/` and `components/layout/`; no file is above about 600 lines.

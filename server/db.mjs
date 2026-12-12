@@ -286,6 +286,22 @@ CREATE TABLE IF NOT EXISTS email_codes (
 -- Mailjet can deliver a resend before the code sent before it. Keep the last
 -- few hashes so the code a person actually reads still works.
 ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS extra_hashes TEXT[] NOT NULL DEFAULT '{}';
+-- One active password reset per account. The code is hashed like an email code.
+CREATE TABLE IF NOT EXISTS password_resets (
+  user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  code_hash  TEXT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  attempts   INT NOT NULL DEFAULT 0,
+  sent_at    BIGINT NOT NULL
+);
+-- The last email send is shared by every machine, so a failure on one machine
+-- shows on the status page that another machine answers.
+CREATE TABLE IF NOT EXISTS mail_health (
+  id         SMALLINT PRIMARY KEY CHECK (id = 1),
+  last_ok    BOOLEAN NOT NULL,
+  last_at    BIGINT NOT NULL,
+  last_error TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_channels_category ON channels(category_id);
 CREATE INDEX IF NOT EXISTS idx_categories_guild ON channel_categories(guild_id, position);
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS parent_id TEXT REFERENCES messages(id) ON DELETE CASCADE;

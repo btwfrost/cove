@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { Logo } from './ui';
 
-const UPDATED = '11 December 2026';
+const UPDATED = '12 December 2026';
 const SITE = 'https://covevoice.com';
 const CONTACT = '/contact';
 const EMAIL = 'support@covevoice.com';
@@ -69,8 +69,9 @@ const TERMS: Doc = {
       heading: 'Your account',
       body: [
         'You must be at least 13 years old, or the minimum age in your country if that is higher.',
-        'Give true information, keep your password private, and turn on two-factor if you can.',
+        'Give true information, keep your password private, keep your email secure, and turn on two-factor if you can.',
         'You are responsible for what happens on your account. Tell the operator at once if someone else gets in.',
+        'Cove may send service email: sign-in codes, password reset codes and security notices. These are not marketing messages.',
       ],
     },
     {
@@ -90,9 +91,17 @@ const TERMS: Doc = {
       ],
     },
     {
+      heading: 'Password and email',
+      body: [
+        'A password reset needs a valid code sent to the verified email on the account. The code expires after 15 minutes and can be used once.',
+        'Changing your password signs out every old session. Keep the new password private.',
+        'If you no longer control the email on your account, contact the operator from the contact page.',
+      ],
+    },
+    {
       heading: 'Ending your use',
       body: [
-        'You may stop using Cove at any time. Ask for your account to be deleted and your data goes with it.',
+        'You may stop using Cove at any time. Ask for your account to be deleted and your profile, messages and sign-in data go with it. Reports you sent are deleted too. A report about the account may stay as a safety record, without a public profile.',
         'The operator may suspend or close an account that breaks these terms, with or without notice when other people are at risk.',
       ],
     },
@@ -108,8 +117,9 @@ const TERMS: Doc = {
       heading: 'Changes and law',
       body: [
         'These terms can change. A change is shown on this page with a new date. If you keep using Cove after that, you accept it.',
-        'These terms follow the law of the operator’s country of residence, without affecting your local consumer rights.',
-        'Questions or complaints: open an issue on the project page linked below.',
+        'If one part of these terms cannot be enforced, the other parts still apply.',
+        'These terms follow the law that applies to the operator of this Cove instance, without removing rights your local consumer law gives you.',
+        'Questions or complaints: use the contact page or write to support@covevoice.com.',
       ],
     },
   ],
@@ -122,7 +132,8 @@ const PRIVACY: Doc = {
     {
       heading: 'What we store',
       body: [
-        'Account: username, display name, a bcrypt hash of your password (never the password itself), avatar colour, status, accent colour, bio, and — if you turn it on — your two-factor secret and hashed recovery codes.',
+        'Account: username, display name, email address, a bcrypt hash of your password (never the password itself), avatar colour, status, accent colour, bio, and — if you turn it on — your two-factor secret and hashed recovery codes.',
+        'Email security: a hashed sign-in or password-reset code, its expiry time and the number of wrong tries. The code itself is not stored.',
         'Content: your messages, reactions, servers and channels, friend requests, direct messages, and voice room joins.',
         'Safety: reports you send, with the reason, the time, and the ids involved, and private messages you send the operator from the contact page.',
         'Pictures: your profile picture, banner and server icons. The site makes a small copy for the avatar and the banner, and keeps GIFs as they are so they stay animated.',
@@ -141,6 +152,7 @@ const PRIVACY: Doc = {
       heading: 'Why we use it',
       body: [
         'To run the service: show your messages, keep you signed in, and let friends find you by username.',
+        'To protect your account: send sign-in and password-reset codes to your verified email, and warn you when the password changes.',
         'To keep people safe: catch spam and abuse, act on reports, and stop attacks with rate limits and a bot check.',
         'We do not sell your data and we run no advertising.',
       ],
@@ -149,6 +161,7 @@ const PRIVACY: Doc = {
       heading: 'Who can see it',
       body: [
         'Your profile picture, banner and server icons are shown to anyone who can see you or the server. Each one sits behind a long random link, so it cannot be found by guessing or by searching.',
+        'Your email address is not shown on your profile and is not given to other users. The operator and Mailjet use it to send service email.',
         'Your contact messages go to the operator only. They are never shown on your profile or to another user.',
       ],
     },
@@ -158,6 +171,7 @@ const PRIVACY: Doc = {
         'Cloudflare: DNS, the CDN in front of the site, the Turnstile bot check, and the optional TURN relay.',
         'Fly.io: the server that runs the app.',
         'Neon: the Postgres database that holds the data above.',
+        'Mailjet: sends sign-in and password-reset email. It receives the email address and the message.',
         'Google Fonts: your browser sends its IP address to Google when the page loads a font.',
       ],
     },
@@ -166,8 +180,9 @@ const PRIVACY: Doc = {
       body: [
         'Messages stay until you delete them, or until your account or the server that holds them is deleted.',
         'Sessions expire after 30 days, or as soon as you sign out.',
-        'Reports are kept while an account is open, so a pattern of abuse can be seen.',
-        'Expired sessions and login challenges are removed automatically.',
+        'Reports are kept as a safety record, so a pattern of abuse can be seen. Reports you sent are deleted with your account.',
+        'Expired sessions and login challenges are removed automatically. A sign-in or reset code stops working when it expires, and its row is deleted or replaced on the next use or request.',
+        'Password-reset codes expire after 15 minutes. A used code is deleted at once.',
       ],
     },
     {
@@ -176,6 +191,7 @@ const PRIVACY: Doc = {
         'You can change your display name, bio, and colours at any time in Account settings.',
         'You can turn two-factor on or off, and see your recovery codes when you set it up.',
         'To export or delete your account and its data, use the contact page and pick “Privacy”, or write to support@covevoice.com. This is done within 30 days.',
+        'You may ask to correct your email or other account data. You may also complain to the data-protection authority where you live.',
       ],
     },
     {
@@ -189,9 +205,10 @@ const PRIVACY: Doc = {
     {
       heading: 'Where the data is',
       body: [
-        'The database is in the European Union (AWS eu-west-2, London), and the app server is in London.',
+        'The database is in the European Union (AWS eu-west-2, London). The app runs on Fly.io machines in the regions listed on the status page, currently London, Virginia, Singapore, Frankfurt and San Jose.',
         'By using Cove you agree that your data may be handled outside your own country, with the safeguards these providers offer.',
         'You may ask for a copy of your data, or for it to be corrected or deleted.',
+        'The controller for this instance is the operator named on the contact page. Write to support@covevoice.com for privacy requests.',
       ],
     },
   ],

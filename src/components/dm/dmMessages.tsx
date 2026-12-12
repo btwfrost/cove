@@ -5,6 +5,7 @@ import { useApp } from '../../lib/store';
 import { Avatar, Banner } from '../ui';
 import { MessageRow, sameDay } from '../chat';
 import { NO_MESSAGES, asMember } from './shared';
+import { readScroll, saveScroll } from '../../lib/scrollMemory';
 
 /** The messages of one conversation, with pictures, edit and delete. */
 export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
@@ -18,14 +19,36 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
   // Distance from the bottom before this render. A programmatic scroll or a
   // missed scroll event must not turn a reader into a jump-to-bottom.
   const lastDistance = useRef(0);
+  const restored = useRef(false);
 
   const members: GuildMember[] = own ? [asMember(own), asMember(peer)] : [asMember(peer)];
 
   useLayoutEffect(() => {
-    stick.current = true;
     setEditingId(null);
+    restored.current = false;
+    const saved = readScroll(`dm:${dmId}`);
+    stick.current = !saved;
+    lastDistance.current = saved ? Math.max(saved.bottom, 500) : 0;
     const node = scrollRef.current;
-    if (node) node.scrollTop = node.scrollHeight;
+    if (!saved && node) node.scrollTop = node.scrollHeight;
+  }, [dmId]);
+
+  useLayoutEffect(() => {
+    if (restored.current || messages.length === 0) return;
+    const node = scrollRef.current;
+    if (!node) return;
+    const saved = readScroll(`dm:${dmId}`);
+    if (saved && saved.bottom >= 120) node.scrollTop = saved.top;
+    else node.scrollTop = node.scrollHeight;
+    stick.current = !saved || saved.bottom < 120;
+    lastDistance.current = node.scrollHeight - node.scrollTop - node.clientHeight;
+    restored.current = true;
+  }, [dmId, messages.length]);
+
+  useEffect(() => {
+    const onLeave = () => saveScroll(`dm:${dmId}`, scrollRef.current);
+    window.addEventListener('beforeunload', onLeave);
+    return () => window.removeEventListener('beforeunload', onLeave);
   }, [dmId]);
 
   useLayoutEffect(() => {
@@ -68,6 +91,7 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
           const node = scrollRef.current;
           if (!node) return;
           stick.current = node.scrollHeight - node.scrollTop - node.clientHeight < 120;
+          saveScroll(`dm:${dmId}`, node);
         }}
         className="h-full overflow-y-auto overflow-x-hidden px-3 pb-4 pt-4 sm:px-5"
       >

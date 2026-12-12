@@ -261,25 +261,13 @@ function dispatch(payload: Record<string, unknown>) {
         ...state.channelMeta,
         [message.channelId]: Math.max(state.channelMeta[message.channelId] ?? 0, message.createdAt),
       };
-      if (!list) {
-        store.set({ channelMeta });
-        return;
-      }
-      if (list.some((m) => m.id === message.id)) {
+      if (list?.some((m) => m.id === message.id)) {
         replaceMessage(message);
         store.set({ channelMeta });
         return;
       }
-      replaceMessage(message);
-      store.set((snapshot) => ({
-        channelMeta,
-        typing: {
-          ...snapshot.typing,
-          [message.channelId]: (snapshot.typing[message.channelId] ?? []).filter(
-            (entry) => entry.userId !== message.authorId,
-          ),
-        },
-      }));
+      // Notify for a channel that was never opened too. The message list is
+      // loaded later, but the mention and its sound must not wait for that.
       if (author && author.id !== state.user?.id) {
         const mentioned = state.user ? message.content.includes(`@${state.user.username}`) : false;
         const watching = !document.hidden && state.activeChannelId === message.channelId;
@@ -298,6 +286,20 @@ function dispatch(payload: Record<string, unknown>) {
           }
         }
       }
+      if (!list) {
+        store.set({ channelMeta });
+        return;
+      }
+      replaceMessage(message);
+      store.set((snapshot) => ({
+        channelMeta,
+        typing: {
+          ...snapshot.typing,
+          [message.channelId]: (snapshot.typing[message.channelId] ?? []).filter(
+            (entry) => entry.userId !== message.authorId,
+          ),
+        },
+      }));
       if (author && state.activeChannelId === message.channelId) {
         const read = store.get().readState[message.channelId] ?? 0;
         const own = state.user?.id === message.authorId;
@@ -539,7 +541,10 @@ function dispatch(payload: Record<string, unknown>) {
       void refreshFriends();
       const peer = payload.peer as User | undefined;
       if (peer) {
-        if (type === 'friend:request') toast(`${peer.displayName} sent a friend request.`, 'info');
+        if (type === 'friend:request') {
+          toast(`${peer.displayName} sent a friend request.`, 'info');
+          playSound('friend');
+        }
         if (type === 'friend:accept') toast(`${peer.displayName} is now on your list.`, 'success');
       }
       return;
@@ -552,7 +557,7 @@ function dispatch(payload: Record<string, unknown>) {
       if (dmId && message) {
         const state = store.get();
         if (author && author.id !== state.user?.id && (!document.hasFocus() || state.activeDmId !== dmId)) {
-          playSound('message');
+          playSound('dm');
         }
         if (author && author.id !== state.user?.id && state.activeDmId !== dmId) {
           showNotice(author.displayName, short(message.content), () => setActiveDm(dmId));

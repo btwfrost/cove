@@ -1,10 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, Reply, Send, Smile, X } from 'lucide-react';
 import { api } from '../../lib/api';
-import { toast, useApp } from '../../lib/store';
+import { guildById, toast, useApp } from '../../lib/store';
 import { sendGif, sendMessage, type ReplyTarget } from '../../lib/chat';
 import { EmojiPicker } from './emojiPicker';
 import { GifPicker } from './gifPicker';
+import {
+  MentionMenu,
+  filterMentions,
+  insertMention,
+  mentionAt,
+  type MentionPerson,
+  type MentionState,
+} from './mentionMenu';
 
 const NO_TYPERS: { userId: string; displayName: string; until: number }[] = [];
 const MAX_IMAGE = 2 * 1024 * 1024;
@@ -32,14 +40,32 @@ export function Composer({
   const [uploading, setUploading] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [gifOpen, setGifOpen] = useState(false);
+  const [mention, setMention] = useState<MentionState>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const typingAt = useRef(0);
+  const members = useApp((state) => guildById(state, state.activeGuildId)?.members ?? []);
+  const people = useMemo<MentionPerson[]>(
+    () =>
+      members.map((member) => ({
+        id: member.id,
+        username: member.username,
+        displayName: member.displayName,
+        isBot: member.isBot,
+      })),
+    [members],
+  );
+  const suggestions = useMemo(
+    () => (mention ? filterMentions(people, mention.query) : []),
+    [mention, people],
+  );
 
   useEffect(() => {
     setValue('');
     setMedia(null);
     setEmojiOpen(false);
+    setMention(null);
     textareaRef.current?.focus();
   }, [channelId]);
 
@@ -83,6 +109,7 @@ export function Composer({
       const inserted = `${needsSpace ? ' ' : ''}@${name} `;
       const next = `${node.value.slice(0, start)}${inserted}${node.value.slice(end)}`;
       setValue(next);
+      setMention(null);
       requestAnimationFrame(() => {
         node.focus();
         const caret = start + inserted.length;
@@ -93,6 +120,20 @@ export function Composer({
     window.addEventListener('cove:mention', onMention);
     return () => window.removeEventListener('cove:mention', onMention);
   }, []);
+
+  function pickMention(person: MentionPerson) {
+    if (!mention) return;
+    insertMention(textareaRef.current, value, mention, person.username, setValue);
+    setMention(null);
+    setMentionIndex(0);
+    requestAnimationFrame(autoGrow);
+  }
+
+  function updateMention(node: HTMLTextAreaElement) {
+    const next = mentionAt(node.value, node.selectionStart ?? node.value.length);
+    setMention(next);
+    setMentionIndex(0);
+  }
 
   async function attach(file: File | undefined) {
     if (!file) return;
@@ -144,7 +185,10 @@ export function Composer({
   }
 
   return (
-    <div className="shrink-0 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1 sm:px-5 sm:pb-4">
+    <div className="relative shrink-0 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1 sm:px-5 sm:pb-4">
+      {suggestions.length > 0 ? (
+        <MentionMenu people={suggestions} active={mentionIndex} onPick={pickMention} />
+      ) : null}
       <TypingIndicator channelId={channelId} />
       {replyTo ? (
         <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-ink-650 bg-ink-750/80 px-2.5 py-1.5 text-[11px] text-slate-400">
@@ -251,6 +295,7 @@ export function Composer({
           rows={1}
           onChange={(event) => {
             setValue(event.target.value);
+            updateMention(event.target);
             autoGrow();
             const time = Date.now();
             if (time - typingAt.current > 3500) {
@@ -258,7 +303,30 @@ export function Composer({
               void api.typing(channelId).catch(() => undefined);
             }
           }}
+          onBlur={() => window.setTimeout(() => setMention(null), 120)}
           onKeyDown={(event) => {
+            if (suggestions.length > 0) {
+              if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                setMentionIndex((index) => (index + 1) % suggestions.length);
+                return;
+              }
+              if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                setMentionIndex((index) => (index - 1 + suggestions.length) % suggestions.length);
+                return;
+              }
+              if (event.key === 'Enter' || event.key === 'Tab') {
+                event.preventDefault();
+                pickMention(suggestions[mentionIndex] ?? suggestions[0]);
+                return;
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setMention(null);
+                return;
+              }
+            }
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault();
               void submit();

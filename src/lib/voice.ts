@@ -167,9 +167,19 @@ export type ScreenShare = { userId: string; stream: MediaStream; local: boolean 
 export function screenShares(): ScreenShare[] {
   const list: ScreenShare[] = [];
   const selfId = store.get().user?.id;
-  if (screenStream && selfId) list.push({ userId: selfId, stream: screenStream, local: true });
+  const live = (stream: MediaStream) =>
+    stream.getVideoTracks().some((track) => track.readyState === 'live');
+  if (screenStream && selfId && live(screenStream)) {
+    list.push({ userId: selfId, stream: screenStream, local: true });
+  }
   for (const [userId, stream] of remoteScreens) {
     if (userId === selfId) continue;
+    // A browser stop, a closed window or a stopped track can leave the old
+    // stream in the map. Never draw a dead picture, especially in a DM.
+    if (!live(stream)) {
+      remoteScreens.delete(userId);
+      continue;
+    }
     list.push({ userId, stream, local: false });
   }
   return list;
@@ -241,7 +251,7 @@ export async function startScreenShare(): Promise<boolean> {
     } catch {
       /* older browsers do not know contentHint */
     }
-    track.onended = () => stopScreenShare();
+    track.addEventListener('ended', () => void stopScreenShare());
   }
   changedScreens();
   await addScreenToPeers();
@@ -759,6 +769,7 @@ export function handleSignal(from: string, data: Signal) {
 }
 
 export function setMuted(value: boolean) {
+  const changed = muted !== value;
   muted = value;
   for (const stream of [localStream, rawStream]) {
     if (!stream) continue;
@@ -772,9 +783,11 @@ export function setMuted(value: boolean) {
   }
   syncOwnEntry(value, deafened);
   if (channelId) send({ type: 'voice:state', channelId, muted: value, deafened });
+  if (changed) playSound(value ? 'mute' : 'unmute');
 }
 
 export function setDeafened(value: boolean) {
+  const changed = deafened !== value;
   deafened = value;
   for (const element of audioElements.values()) element.muted = value;
   for (const stream of [localStream, rawStream]) {
@@ -782,6 +795,7 @@ export function setDeafened(value: boolean) {
     for (const track of stream.getAudioTracks()) track.enabled = !value && !muted;
   }
   setVoiceState({ deafened: value });
+  if (changed) playSound(value ? 'deafen' : 'undeafen');
   if (value) {
     selfLevelSmooth = 0;
     publishSelfLevel(0);

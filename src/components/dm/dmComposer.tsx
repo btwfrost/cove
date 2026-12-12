@@ -1,10 +1,18 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ImagePlus, Send, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { sendDmGif, sendDmMessage } from '../../lib/chat';
 import { toast, useApp } from '../../lib/store';
 import type { User } from '../../lib/types';
 import { GifPicker } from '../chat/gifPicker';
+import {
+  MentionMenu,
+  filterMentions,
+  insertMention,
+  mentionAt,
+  type MentionPerson,
+  type MentionState,
+} from '../chat/mentionMenu';
 import { NO_TYPERS } from './shared';
 
 /** The message box in a direct message: words, one picture, send. */
@@ -14,15 +22,26 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
   const [media, setMedia] = useState<{ id: string; url: string } | null>(null);
   const [uploading, setUploading] = useState(false);
   const [gifOpen, setGifOpen] = useState(false);
+  const [mention, setMention] = useState<MentionState>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const typingAt = useRef(0);
+  const people = useMemo<MentionPerson[]>(
+    () => [{ id: peer.id, username: peer.username, displayName: peer.displayName }],
+    [peer],
+  );
+  const suggestions = useMemo(
+    () => (mention ? filterMentions(people, mention.query) : []),
+    [mention, people],
+  );
 
   const typers = useApp((state) => state.typing[dmId] ?? NO_TYPERS);
 
   useEffect(() => {
     setValue('');
     setMedia(null);
+    setMention(null);
     textareaRef.current?.focus();
   }, [dmId]);
 
@@ -56,6 +75,19 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
     node.style.height = `${Math.min(node.scrollHeight, 200)}px`;
   }
 
+  function pickMention(person: MentionPerson) {
+    if (!mention) return;
+    insertMention(textareaRef.current, value, mention, person.username, setValue);
+    setMention(null);
+    setMentionIndex(0);
+    requestAnimationFrame(autoGrow);
+  }
+
+  function updateMention(node: HTMLTextAreaElement) {
+    setMention(mentionAt(node.value, node.selectionStart ?? node.value.length));
+    setMentionIndex(0);
+  }
+
   async function submit() {
     const content = value.trim();
     if ((!content && !media) || sending || uploading) return;
@@ -72,7 +104,10 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
   }
 
   return (
-    <div className="shrink-0 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1 sm:px-5 sm:pb-4">
+    <div className="relative shrink-0 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1 sm:px-5 sm:pb-4">
+      {suggestions.length > 0 ? (
+        <MentionMenu people={suggestions} active={mentionIndex} onPick={pickMention} />
+      ) : null}
       <div className="flex h-5 items-center gap-1.5 px-1 text-[11px] text-slate-400">
         {typing.length > 0 ? <span>{peer.displayName} is typing…</span> : null}
       </div>
@@ -149,6 +184,7 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
           rows={1}
           onChange={(event) => {
             setValue(event.target.value);
+            updateMention(event.target);
             autoGrow();
             const time = Date.now();
             if (time - typingAt.current > 3500) {
@@ -156,7 +192,30 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
               void api.dmTyping(dmId).catch(() => undefined);
             }
           }}
+          onBlur={() => window.setTimeout(() => setMention(null), 120)}
           onKeyDown={(event) => {
+            if (suggestions.length > 0) {
+              if (event.key === 'ArrowDown') {
+                event.preventDefault();
+                setMentionIndex((index) => (index + 1) % suggestions.length);
+                return;
+              }
+              if (event.key === 'ArrowUp') {
+                event.preventDefault();
+                setMentionIndex((index) => (index - 1 + suggestions.length) % suggestions.length);
+                return;
+              }
+              if (event.key === 'Enter' || event.key === 'Tab') {
+                event.preventDefault();
+                pickMention(suggestions[mentionIndex] ?? suggestions[0]);
+                return;
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault();
+                setMention(null);
+                return;
+              }
+            }
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault();
               void submit();

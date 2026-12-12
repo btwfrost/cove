@@ -212,7 +212,8 @@ input:focus-visible {
   background: rgba(8, 14, 25, 0.95);
 }
 
-#code {
+#code,
+#reset-code {
   letter-spacing: 0.32em;
   font-variant-numeric: tabular-nums;
 }
@@ -283,6 +284,17 @@ input:focus-visible {
   line-height: 1.45;
 }
 
+.notice {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(62, 224, 187, 0.3);
+  background: rgba(62, 224, 187, 0.1);
+  color: var(--tide-200, #b6f7e8);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 .hint {
   margin: 0 0 2px;
   padding: 11px 12px;
@@ -330,7 +342,8 @@ input:focus-visible {
   outline-offset: 2px;
 }
 
-.link.back {
+.link.back,
+.link.forgot {
   align-self: center;
   margin-top: 2px;
 }

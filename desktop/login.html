@@ -34,7 +34,7 @@
 
         <form id="login-form" novalidate>
           <label class="field">
-            <span class="label">Username</span>
+            <span class="label">Username or email</span>
             <input
               id="username"
               name="username"
@@ -43,7 +43,8 @@
               autocapitalize="none"
               autocorrect="off"
               spellcheck="false"
-              maxlength="64"
+              maxlength="254"
+              placeholder="tidewalker or you@example.com"
               required
               autofocus
             />
@@ -61,12 +62,93 @@
             />
           </label>
 
+          <p class="notice" id="notice" role="status" hidden></p>
           <p class="error" id="error" role="alert" hidden></p>
 
           <button class="primary" id="submit" type="submit">
             <span id="submit-label">Sign in</span>
             <span class="spinner" id="spinner" aria-hidden="true" hidden></span>
           </button>
+          <button class="link forgot" id="forgot" type="button">Forgot password?</button>
+        </form>
+
+        <form id="forgot-form" hidden novalidate>
+          <p class="hint">
+            Type the username or email on your account. If it has a verified email, Cove sends a
+            6-digit reset code.
+          </p>
+          <label class="field">
+            <span class="label">Username or email</span>
+            <input
+              id="forgot-identifier"
+              name="identifier"
+              type="text"
+              autocomplete="username"
+              autocapitalize="none"
+              spellcheck="false"
+              maxlength="254"
+              required
+            />
+          </label>
+
+          <p class="error" id="forgot-error" role="alert" hidden></p>
+
+          <button class="primary" id="forgot-submit" type="submit">
+            <span id="forgot-label">Send reset code</span>
+            <span class="spinner" id="forgot-spinner" aria-hidden="true" hidden></span>
+          </button>
+          <button class="link back" id="forgot-back" type="button">Back to sign in</button>
+        </form>
+
+        <form id="reset-form" hidden novalidate>
+          <p class="hint" id="reset-hint">
+            Type the 6-digit code from the email, then choose a new password.
+          </p>
+          <label class="field">
+            <span class="label">Reset code</span>
+            <input
+              id="reset-code"
+              name="code"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              required
+            />
+          </label>
+          <label class="field">
+            <span class="label">New password</span>
+            <input
+              id="new-password"
+              name="new-password"
+              type="password"
+              autocomplete="new-password"
+              minlength="8"
+              maxlength="200"
+              required
+            />
+          </label>
+          <label class="field">
+            <span class="label">Type it again</span>
+            <input
+              id="confirm-password"
+              name="confirm-password"
+              type="password"
+              autocomplete="new-password"
+              minlength="8"
+              maxlength="200"
+              required
+            />
+          </label>
+
+          <p class="error" id="reset-error" role="alert" hidden></p>
+
+          <button class="primary" id="reset-submit" type="submit">
+            <span id="reset-label">Change password</span>
+            <span class="spinner" id="reset-spinner" aria-hidden="true" hidden></span>
+          </button>
+          <button class="link back" id="reset-back" type="button">Back to sign in</button>
+          <button class="link back" id="resend" type="button">Send a new code</button>
         </form>
 
         <form id="code-form" hidden novalidate>

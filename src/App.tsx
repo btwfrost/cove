@@ -22,6 +22,7 @@ import { DmSidebar, DmView } from './components/direct';
 import { LegalPage } from './components/legal';
 import { ContactPage } from './components/contact';
 import { StatusPage } from './components/status';
+import { ResetPage } from './components/reset';
 import { AdminPage } from './components/admin';
 import { BotsPage } from './components/bots';
 import { CallRinger } from './components/dm/callRinger';
@@ -268,6 +269,7 @@ export default function App() {
   }
   if (legalPath === '/contact') return <ContactPage />;
   if (legalPath === '/status') return <StatusPage />;
+  if (legalPath === '/reset') return <ResetPage />;
   if (legalPath === '/admin') return <AdminPage />;
 
   if (phase === 'anon') return <AuthScreen onDone={() => void boot()} />;

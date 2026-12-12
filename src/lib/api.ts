@@ -142,6 +142,16 @@ export const api = {
     }),
   loginTwoFactor: (body: { challenge: string; code: string }) =>
     request<{ user: User }>('/auth/2fa', { method: 'POST', body: json(body) }),
+  forgotPassword: (identifier: string) =>
+    request<{ ok: true; message: string }>('/auth/forgot-password', {
+      method: 'POST',
+      body: json({ identifier }),
+    }),
+  resetPassword: (body: { identifier: string; code: string; password: string }) =>
+    request<{ ok: true; message: string }>('/auth/reset-password', {
+      method: 'POST',
+      body: json(body),
+    }),
   logout: () => request<{ ok: true }>('/auth/logout', { method: 'POST' }),
 
   updateMe: (body: {
@@ -217,6 +227,11 @@ export const api = {
       data: { users: number; guilds: number; messages: number };
       socket: { connections: number };
       voiceRooms: number;
+      email: {
+        state: 'ok' | 'inactive' | 'failed' | 'off' | 'error';
+        lastSend: { ok: boolean; at: number; error?: string } | null;
+        checkedAt: number;
+      };
       checkedAt: number;
     }>('/status'),
 

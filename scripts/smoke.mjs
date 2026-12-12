@@ -12,8 +12,10 @@ import { bitsFromNames } from '../server/perms.mjs';
 import { codeFor } from '../server/totp.mjs';
 import { verifyTurnstile } from '../server/turnstile.mjs';
 
-const PORT = 8899;
-const STUB_PORT = 8898;
+// A second local project can already hold the default port. Keep 8899 for
+// normal runs, but allow a free pair when the machine is busy.
+const PORT = Number(process.env.SMOKE_PORT) || 8899;
+const STUB_PORT = Number(process.env.SMOKE_STUB_PORT) || PORT - 1;
 const base = `http://127.0.0.1:${PORT}`;
 // The smoke run uses its own database (cove_test), reset at the start, so the
 // real data in `cove` is never touched.

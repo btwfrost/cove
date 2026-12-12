@@ -9,6 +9,7 @@ import {
   requireAuth,
   setSessionCookie,
   clearSessionCookie,
+  hashPassword,
   userByToken,
   verifyPassword,
 } from '../auth.mjs';
@@ -36,7 +37,13 @@ import {
   shapeDmMessage,
 } from '../dm.mjs';
 import { mediaUrl, publicUser } from '../public.mjs';
-import { mailConfigured, sendMail, verificationEmail } from '../mail.mjs';
+import {
+  mailConfigured,
+  passwordChangedEmail,
+  passwordResetEmail,
+  sendMail,
+  verificationEmail,
+} from '../mail.mjs';
 import {
   NAME_POLICY,
   cleanChannelName,
@@ -116,6 +123,13 @@ export function addAccountRoutes(express, router, deps) {
   function emailCodeHash(userId, code) {
     return crypto.createHash('sha256').update(`${userId}:${code}`).digest('hex');
   }
+
+  // A sign-in name can be a username or an email. The result is always one row:
+  // usernames and emails are unique across accounts.
+  const FIND_ACCOUNT = `SELECT * FROM users
+    WHERE lower(username) = lower($1)
+       OR (email IS NOT NULL AND lower(email) = lower($1))
+    LIMIT 1`;
 
   /** Makes a fresh 6-digit code, stores its hash and mails the code. */
   async function sendEmailCode(user, email) {
@@ -283,13 +297,13 @@ export function addAccountRoutes(express, router, deps) {
 
     const username = String(req.body?.username ?? '').trim().toLowerCase();
     const password = String(req.body?.password ?? '');
-    const row = await one('SELECT * FROM users WHERE username = $1', [username]);
+    const row = await one(FIND_ACCOUNT, [username]);
 
     // Always run a bcrypt compare, even for unknown usernames, so the response
     // time does not tell an attacker which usernames exist.
     const valid = verifyPassword(password.slice(0, 200), row ? row.password_hash : DUMMY_HASH);
     if (!row || !valid) {
-      return fail(res, 401, 'Wrong username or password.');
+      return fail(res, 401, 'Wrong username, email, or password.');
     }
 
     // An account made with an email must prove it owns that email first.
@@ -315,6 +329,103 @@ export function addAccountRoutes(express, router, deps) {
     const token = await createSession(row.id);
     setSessionCookie(req, res, token);
     res.json({ user: publicUser(row) });
+  });
+
+  // Forgot password. The answer is always the same, so this cannot be used to
+  // learn which usernames or emails have an account.
+  router.post('/auth/forgot-password', async (req, res) => {
+    const ip = req.clientIp ?? 'unknown';
+    if (!rateLimit(`forgot:${ip}`, 10, 15 * 60_000)) {
+      return fail(res, 429, 'Too many tries. Wait a few minutes.');
+    }
+    const identifier = String(req.body?.identifier ?? '').trim().slice(0, 254);
+    if (identifier) {
+      const row = await one(FIND_ACCOUNT, [identifier]);
+      // Only a verified email can receive a reset code. An unverified address
+      // may belong to someone else.
+      if (row?.email && row.email_verified && rateLimit(`forgot-user:${row.id}`, 3, 10 * 60_000)) {
+        const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+        const sentAt = now();
+        const codeHash = emailCodeHash(row.id, code);
+        await run('DELETE FROM password_resets WHERE expires_at < $1', [sentAt]);
+        await run(
+          `INSERT INTO password_resets (user_id, code_hash, expires_at, attempts, sent_at)
+           VALUES ($1, $2, $3, 0, $4)
+           ON CONFLICT (user_id) DO UPDATE
+           SET code_hash = EXCLUDED.code_hash,
+               expires_at = EXCLUDED.expires_at,
+               attempts = 0,
+               sent_at = EXCLUDED.sent_at`,
+          [row.id, codeHash, sentAt + 15 * 60_000, sentAt],
+        );
+        const body = passwordResetEmail(code);
+        const sent = await sendMail({
+          to: row.email,
+          subject: 'Reset your Cove password',
+          ...body,
+        });
+        if (!sent.ok) console.error('[mail] password reset was not sent:', sent.error);
+      }
+    }
+    res.json({
+      ok: true,
+      message: 'If that account has a verified email, a reset code is on its way.',
+    });
+  });
+
+  // The code proves control of the email. A successful reset signs out every
+  // old session, so a stolen password cannot stay signed in.
+  router.post('/auth/reset-password', async (req, res) => {
+    const ip = req.clientIp ?? 'unknown';
+    if (!rateLimit(`reset:${ip}`, 15, 15 * 60_000)) {
+      return fail(res, 429, 'Too many tries. Wait a few minutes.');
+    }
+    const identifier = String(req.body?.identifier ?? '').trim().slice(0, 254);
+    const code = String(req.body?.code ?? '').replace(/\s+/g, '');
+    const password = String(req.body?.password ?? '');
+    if (!/^\d{6}$/.test(code)) return fail(res, 400, 'Type the 6-digit code.');
+    if (password.length < 8) return fail(res, 400, 'Password must be at least 8 characters.');
+    if (password.length > 200) return fail(res, 400, 'Password is too long.');
+
+    const row = await one(FIND_ACCOUNT, [identifier]);
+    const saved = row
+      ? await one('SELECT * FROM password_resets WHERE user_id = $1', [row.id])
+      : null;
+    if (!row || !saved || saved.expires_at < now()) {
+      return fail(res, 400, 'That code did not work or it expired.');
+    }
+    if (saved.attempts >= 6) {
+      return fail(res, 429, 'Too many wrong codes. Ask for a new one.');
+    }
+
+    const given = Buffer.from(emailCodeHash(row.id, code));
+    const want = Buffer.from(String(saved.code_hash));
+    const good = given.length === want.length && crypto.timingSafeEqual(given, want);
+    if (!good) {
+      await run('UPDATE password_resets SET attempts = attempts + 1 WHERE user_id = $1', [row.id]);
+      return fail(res, 400, 'That code did not work.');
+    }
+
+    const nextHash = hashPassword(password);
+    await tx(async (client) => {
+      await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [nextHash, row.id]);
+      await client.query('DELETE FROM sessions WHERE user_id = $1', [row.id]);
+      await client.query('DELETE FROM login_challenges WHERE user_id = $1', [row.id]);
+      await client.query('DELETE FROM password_resets WHERE user_id = $1', [row.id]);
+    });
+    res.json({ ok: true, message: 'Your password is changed. Sign in with the new one.' });
+    // The password is already changed. Tell the account owner in the
+    // background, so a slow mail service cannot hold up the reply.
+    if (row.email) {
+      const notice = passwordChangedEmail();
+      void sendMail({
+        to: row.email,
+        subject: 'Your Cove password changed',
+        ...notice,
+      }).then((sent) => {
+        if (!sent.ok) console.error('[mail] password change notice was not sent:', sent.error);
+      });
+    }
   });
 
   router.post('/auth/2fa', async (req, res) => {

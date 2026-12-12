@@ -333,9 +333,9 @@ function Account() {
         className="flex w-full items-center justify-between rounded-2xl border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-left transition hover:border-ink-500"
       >
         <span>
-          <span className="block text-sm font-medium text-slate-200">Call sounds</span>
+          <span className="block text-sm font-medium text-slate-200">Sounds</span>
           <span className="mt-0.5 block text-xs text-slate-500">
-            Join and leave tones in voice, plus new message ticks.
+            Messages, mentions, direct messages, friend requests, calls, and mute or deafen cues.
           </span>
         </span>
         <span

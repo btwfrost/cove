@@ -1,7 +1,11 @@
 import { createRoot } from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
+import { initSounds } from './lib/sounds';
 import './styles.css';
+
+// A click or a key press unlocks the small notification sounds.
+initSounds();
 
 const container = document.getElementById('root');
 if (!container) throw new Error('Root element missing.');

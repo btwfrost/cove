@@ -8,6 +8,7 @@ import {
   type ReplyTarget,
 } from '../lib/chat';
 import type { GuildMember, Message } from '../lib/types';
+import { readScroll, saveScroll } from '../lib/scrollMemory';
 import { EmptyState, Logo } from './ui';
 import { MessageRow } from './chat/messageRow';
 import { DayDivider, sameDay } from './chat/dayDivider';
@@ -186,13 +187,36 @@ function MessageList({
   // Distance from the bottom before this render. This survives a missed
   // scroll event, so a new picture does not pull a reader away from old text.
   const lastDistance = useRef(0);
+  const restored = useRef(false);
   const [showJump, setShowJump] = useState(false);
 
   useLayoutEffect(() => {
-    stick.current = true;
     setEditingId(null);
+    restored.current = false;
+    const saved = readScroll(`channel:${channelId}`);
+    stick.current = !saved;
+    // Keep the next message effect from pulling a restored reader to the end.
+    lastDistance.current = saved ? Math.max(saved.bottom, 500) : 0;
     const node = scrollRef.current;
-    if (node) node.scrollTop = node.scrollHeight;
+    if (!saved && node) node.scrollTop = node.scrollHeight;
+  }, [channelId]);
+
+  useLayoutEffect(() => {
+    if (restored.current || messages.length === 0) return;
+    const node = scrollRef.current;
+    if (!node) return;
+    const saved = readScroll(`channel:${channelId}`);
+    if (saved && saved.bottom >= 120) node.scrollTop = saved.top;
+    else node.scrollTop = node.scrollHeight;
+    stick.current = !saved || saved.bottom < 120;
+    lastDistance.current = node.scrollHeight - node.scrollTop - node.clientHeight;
+    restored.current = true;
+  }, [channelId, messages.length]);
+
+  useEffect(() => {
+    const onLeave = () => saveScroll(`channel:${channelId}`, scrollRef.current);
+    window.addEventListener('beforeunload', onLeave);
+    return () => window.removeEventListener('beforeunload', onLeave);
   }, [channelId]);
 
   useLayoutEffect(() => {
@@ -228,6 +252,7 @@ function MessageList({
     const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
     stick.current = distance < 120;
     setShowJump(distance > 420);
+    saveScroll(`channel:${channelId}`, node);
     if (node.scrollTop < 60 && hasMore) {
       const previous = node.scrollHeight;
       void loadOlder(channelId).then(() => {

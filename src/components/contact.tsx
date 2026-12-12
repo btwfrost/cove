@@ -52,8 +52,9 @@ export function ContactPage() {
           Contact the operator
         </h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-400">
-          This is a private message. Only the operator of this instance can read it. No other user
-          can see it, and it is never shown on your profile. You can also write to{' '}
+          This instance is run by Hunter, the data controller. This is a private message that only
+          the operator can read. No other user can see it, and it is never shown on your profile. You
+          can also write to{' '}
           <a className="text-slate-200 underline decoration-slate-600 hover:text-white" href="mailto:support@covevoice.com">
             support@covevoice.com
           </a>

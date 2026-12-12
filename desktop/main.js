@@ -217,9 +217,9 @@ function failureMessage(reply) {
 async function signInWithPassword(username, password) {
   const name = String(username ?? '').trim();
   const secret = String(password ?? '');
-  if (!name) return { error: 'Type your username.' };
+  if (!name) return { error: 'Type your username or email.' };
   if (!secret) return { error: 'Type your password.' };
-  if (name.length > 64 || secret.length > 200) return { error: 'That is too long.' };
+  if (name.length > 254 || secret.length > 200) return { error: 'That is too long.' };
 
   const reply = await requestJson('/api/auth/login', { body: { username: name, password: secret } });
   if (reply.status === 200 && reply.json?.user) {
@@ -237,6 +237,43 @@ async function signInWithPassword(username, password) {
       error:
         'This email is not verified yet. Open covevoice.com in a browser, finish the code, then sign in here again.',
     };
+  }
+  return { error: failureMessage(reply) };
+}
+
+async function requestPasswordReset(identifier) {
+  const name = String(identifier ?? '').trim();
+  if (!name) return { error: 'Type your username or email.' };
+  if (name.length > 254) return { error: 'That is too long.' };
+  const reply = await requestJson('/api/auth/forgot-password', {
+    body: { identifier: name },
+    timeout: 25_000,
+  });
+  if (reply.status === 200 && reply.json?.ok) {
+    return {
+      ok: true,
+      message:
+        reply.json.message ||
+        'If that account has a verified email, a reset code is on its way.',
+    };
+  }
+  return { error: failureMessage(reply) };
+}
+
+async function resetPassword(identifier, code, password) {
+  const name = String(identifier ?? '').trim();
+  const value = String(code ?? '').trim();
+  const secret = String(password ?? '');
+  if (!name) return { error: 'Type your username or email.' };
+  if (!/^\d{6}$/.test(value)) return { error: 'Type the 6-digit reset code.' };
+  if (secret.length < 8) return { error: 'Use at least 8 characters for the new password.' };
+  if (secret.length > 200) return { error: 'That password is too long.' };
+  const reply = await requestJson('/api/auth/reset-password', {
+    body: { identifier: name, code: value, password: secret },
+    timeout: 25_000,
+  });
+  if (reply.status === 200 && reply.json?.ok) {
+    return { ok: true, message: reply.json.message || 'Your password is changed.' };
   }
   return { error: failureMessage(reply) };
 }
@@ -292,6 +329,24 @@ function registerLoginBridge() {
       return result;
     } catch (error) {
       logUpdate(`two-factor failed: ${error.message}`);
+      return { error: 'The app could not reach Cove. Check your connection.' };
+    }
+  });
+
+  ipcMain.handle('cove:forgot-password', async (_event, identifier) => {
+    try {
+      return await requestPasswordReset(identifier);
+    } catch (error) {
+      logUpdate(`password reset request failed: ${error.message}`);
+      return { error: 'The app could not reach Cove. Check your connection.' };
+    }
+  });
+
+  ipcMain.handle('cove:reset-password', async (_event, payload) => {
+    try {
+      return await resetPassword(payload?.identifier, payload?.code, payload?.password);
+    } catch (error) {
+      logUpdate(`password reset failed: ${error.message}`);
       return { error: 'The app could not reach Cove. Check your connection.' };
     }
   });

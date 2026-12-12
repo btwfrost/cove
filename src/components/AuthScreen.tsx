@@ -295,16 +295,16 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
             </form>
           ) : (
           <form onSubmit={submit} className="space-y-4">
-            <Field label="Username" hint="letters, numbers, . or _">
+            <Field label={mode === 'login' ? 'Username or email' : 'Username'} hint={mode === 'register' ? 'letters, numbers, . or _' : undefined}>
               <input
                 className={inputClass}
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
                 autoComplete="username"
-                placeholder="tidewalker"
-                required
-                minLength={3}
-                maxLength={20}
+                                  placeholder={mode === 'login' ? 'tidewalker or you@example.com' : 'tidewalker'}
+                  required
+                  minLength={3}
+                  maxLength={mode === 'login' ? 254 : 20}
                 autoCapitalize="none"
                 spellCheck={false}
               />
@@ -349,6 +349,17 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
                 minLength={mode === 'register' ? 8 : 1}
               />
             </Field>
+
+            {mode === 'login' ? (
+              <p className="-mt-2 text-right text-xs">
+                <a
+                  href={`/reset${username.trim() ? `?identifier=${encodeURIComponent(username.trim())}` : ''}`}
+                  className="text-slate-400 transition hover:text-slate-200"
+                >
+                  Forgot password?
+                </a>
+              </p>
+            ) : null}
 
             {mode === 'register' && siteKey ? (
               <div>

@@ -1,5 +1,14 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Activity, Database, Radio, Server, Users, MessagesSquare } from 'lucide-react';
+import {
+  ArrowLeft,
+  Activity,
+  Database,
+  Mail,
+  MessagesSquare,
+  Radio,
+  Server,
+  Users,
+} from 'lucide-react';
 import { api } from '../lib/api';
 import { Logo } from './ui';
 
@@ -34,7 +43,8 @@ export function StatusPage() {
     };
   }, []);
 
-  const healthy = Boolean(status?.ok && status.database === 'up') && !failed;
+  const email = describeEmail(status?.email.state);
+  const healthy = Boolean(status?.ok && status.database === 'up') && email.good && !failed;
   const state = failed ? 'unknown' : status ? (healthy ? 'up' : 'down') : 'loading';
 
   return (
@@ -49,7 +59,8 @@ export function StatusPage() {
 
         <h1 className="mt-8 font-display text-3xl font-semibold tracking-tight text-white">Status</h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-400">
-          Live health of the app, its database and voice rooms. This page refreshes every minute.
+          Live health of the app, its database, voice rooms and sign-in email. This page refreshes
+          every minute.
         </p>
 
         <div
@@ -71,7 +82,7 @@ export function StatusPage() {
               {state === 'up'
                 ? 'All systems working'
                 : state === 'down'
-                  ? 'A part of Cove is not answering'
+                  ? 'A part of Cove needs attention'
                   : state === 'unknown'
                     ? 'Cannot reach the status API'
                     : 'Checking…'}
@@ -154,7 +165,20 @@ export function StatusPage() {
             good
           />
           <Row icon={<Activity size={16} />} label="Voice rooms in use" value={status ? String(status.voiceRooms) : '—'} good />
+          <Row icon={<Mail size={16} />} label="Sign-in email" value={email.value} good={email.good} />
         </div>
+
+        {!email.good ? (
+          <div className="mt-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4">
+            <p className="text-sm font-semibold text-rose-100">{email.title}</p>
+            <p className="mt-1 text-xs leading-relaxed text-rose-200/80">
+              {email.body}
+              {status?.email?.lastSend
+                ? ` Last try: ${new Date(status.email.lastSend.at).toLocaleString()}.`
+                : ''}
+            </p>
+          </div>
+        ) : null}
 
         <p className="mt-6 text-xs leading-relaxed text-slate-500">
           {status ? `The app has been running for ${formatUptime(status.uptimeSeconds)}.` : ''} If something
@@ -198,6 +222,38 @@ function Row({
       <span className="text-sm font-medium capitalize text-slate-100">{value}</span>
     </div>
   );
+}
+
+function describeEmail(state: Status['email']['state'] | undefined) {
+  switch (state) {
+    case 'inactive':
+      return {
+        value: 'sender inactive',
+        good: false,
+        title: 'Email codes are not being sent',
+        body: 'The Mailjet sender is inactive. A new account cannot verify its email until the sender is active.',
+      };
+    case 'failed':
+      return {
+        value: 'last send failed',
+        good: false,
+        title: 'Email codes may not be sent',
+        body: 'The last attempt to send an email failed. A new account may not get its code.',
+      };
+    case 'error':
+      return {
+        value: 'check failed',
+        good: false,
+        title: 'Cannot check sign-in email',
+        body: 'Cove could not confirm that sign-in email works. This can be a short network problem; if it stays red, contact the operator.',
+      };
+    case 'ok':
+      return { value: 'working', good: true, title: '', body: '' };
+    case 'off':
+      return { value: 'not set up', good: true, title: '', body: '' };
+    default:
+      return { value: 'checking', good: true, title: '', body: '' };
+  }
 }
 
 function formatUptime(seconds: number) {

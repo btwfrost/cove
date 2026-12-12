@@ -5,6 +5,7 @@ import { voiceRooms } from './rooms.mjs';
 import { connectionCount } from './realtime.mjs';
 import { ownRegion, regionList, regionName } from './regions.mjs';
 import { peerHealth } from './bus.mjs';
+import { mailHealth, mailHealthFallback } from './mail.mjs';
 
 /** Read once at boot: package.json does not change while the server runs. */
 const version = (() => {
@@ -67,9 +68,10 @@ export async function statusHandler(_req, res) {
   const empty = { users: 0, guilds: 0, messages: 0 };
   // Ask the other machines before saying anything about their place. A region
   // with no answer stays unknown instead of painted green.
-  const [data, peers] = await Promise.all([
+  const [data, peers, email] = await Promise.all([
     withTimeout(counts(), DB_TIMEOUT_MS, null),
     withTimeout(peerHealth(), 1_800, []),
+    withTimeout(mailHealth(), 3000, null),
   ]);
   const database = data ? 'up' : 'down';
   const servers = regionList().map((region) => {
@@ -84,10 +86,14 @@ export async function statusHandler(_req, res) {
     };
   });
   const checkedServers = servers.filter((one) => one.state !== 'unknown').length;
+  const mail = email ?? mailHealthFallback();
+  // Email is part of the public health answer. "off" is a valid self-hosted
+  // choice; every other state except "ok" needs attention.
+  const emailBroken = mail.state !== 'ok' && mail.state !== 'off';
 
   res.setHeader('Cache-Control', 'no-store');
   res.status(200).json({
-    ok: database === 'up',
+    ok: database === 'up' && !emailBroken,
     version,
     // Which machine answered, and every place this deployment covers.
     region: ownRegion(),
@@ -100,6 +106,11 @@ export async function statusHandler(_req, res) {
     data: data ?? empty,
     socket: { connections: connectionCount() },
     voiceRooms: voiceRooms.size,
+    email: {
+      state: mail.state,
+      lastSend: mail.lastSend,
+      checkedAt: mail.checkedAt,
+    },
     checkedAt: Date.now(),
   });
 }

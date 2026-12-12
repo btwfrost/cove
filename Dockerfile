@@ -12,6 +12,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY server ./server
+COPY desktop/builds/latest.yml ./desktop/builds/latest.yml
 COPY --from=build /app/dist ./dist
 USER node
 EXPOSE 8787
