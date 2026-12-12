@@ -67,8 +67,26 @@ CREATE TABLE IF NOT EXISTS guild_members (
   joined_at BIGINT NOT NULL,
   PRIMARY KEY (guild_id, user_id)
 );
--- A timeout is a per-server mute. The row stays; only the end time changes.
+-- A timeout is a per-server mute. It lives outside the membership row so it
+-- survives a leave, kick or rejoin. The old column is kept only for a rolling
+-- deploy: new code reads the table, never the column.
 ALTER TABLE guild_members ADD COLUMN IF NOT EXISTS timeout_until BIGINT;
+CREATE TABLE IF NOT EXISTS guild_timeouts (
+  guild_id     TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  until        BIGINT NOT NULL,
+  moderator_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at   BIGINT NOT NULL,
+  PRIMARY KEY (guild_id, user_id)
+);
+-- Move an existing timeout once, so a deploy does not lose one already in use.
+INSERT INTO guild_timeouts (guild_id, user_id, until, moderator_id, created_at)
+SELECT guild_id, user_id, timeout_until, NULL, joined_at FROM guild_members
+ WHERE timeout_until IS NOT NULL AND timeout_until > 0
+ON CONFLICT (guild_id, user_id) DO NOTHING;
+-- The move is done. Clearing the old column stops a later boot from bringing
+-- back a timeout that a moderator has already cleared.
+UPDATE guild_members SET timeout_until = NULL WHERE timeout_until IS NOT NULL;
 
 -- A ban blocks the invite route, not the whole account. The person can still
 -- use other servers and direct messages.

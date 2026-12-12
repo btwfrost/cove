@@ -281,6 +281,14 @@ export function addBotRoutes(router, deps) {
     }
     const access = await channelAccess(channel.id, channel.guild_id, req.bot.id, 'sendMessages');
     if (!access.ok) return fail(res, 403, 'The bot cannot write in that channel.');
+    // A timeout covers the bot's own account and the person who runs it. A
+    // bot must not become a side door around a moderator's decision.
+    const timedOut = await one(
+      `SELECT 1 AS n FROM guild_timeouts
+        WHERE guild_id = $1 AND user_id IN ($2, $3) AND until > $4 LIMIT 1`,
+      [channel.guild_id, req.bot.id, req.bot.owner_id, now()],
+    );
+    if (timedOut) return fail(res, 403, 'This bot is timed out in that server.');
     const id = crypto.randomUUID();
     const createdAt = now();
     await run(

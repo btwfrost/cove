@@ -494,13 +494,21 @@ function dispatch(payload: Record<string, unknown>) {
     case 'voice:leave': {
       const channelId = String(payload.channelId);
       const userId = String(payload.userId);
+      const mine = store.get();
+      if (mine.user?.id === userId && mine.voice.channelId === channelId) {
+        // A moderator removed us. Leave the call locally too, so the
+        // microphone stops and the call screen does not stay open.
+        leaveVoice(false);
+        toast('A moderator removed you from the call.', 'error');
+        return;
+      }
       store.set((state) => ({
         voiceRooms: {
           ...state.voiceRooms,
           [channelId]: (state.voiceRooms[channelId] ?? []).filter((p) => p.userId !== userId),
         },
       }));
-      if (store.get().voice.channelId === channelId) playSound('leave');
+      if (mine.voice.channelId === channelId) playSound('leave');
       onRemoteLeft(userId);
       return;
     }

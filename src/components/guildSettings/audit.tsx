@@ -26,6 +26,8 @@ const NOTE_LABEL: Record<string, string> = {
   member: 'Member',
 };
 
+const PAGE_SIZE = 100;
+
 function noteText(entry: AuditEntry) {
   if (!entry.note) return '';
   const match = /^(owner|admin|member) to (owner|admin|member)$/.exec(entry.note);
@@ -37,16 +39,39 @@ function noteText(entry: AuditEntry) {
 export function Audit({ guild }: { guild: Guild }) {
   const [entries, setEntries] = useState<AuditEntry[] | null>(null);
   const [error, setError] = useState('');
+  const [more, setMore] = useState(false);
+  const [loading, setLoading] = useState(false);
 
   async function load() {
     setError('');
+    setLoading(true);
     try {
       const data = await api.auditLog(guild.id);
       setEntries(data.entries);
+      setMore(data.entries.length >= PAGE_SIZE);
     } catch (reason) {
       setEntries([]);
+      setMore(false);
       setError(reason instanceof Error ? reason.message : 'Could not load the audit log.');
     }
+    setLoading(false);
+  }
+
+  async function loadOlder() {
+    if (!entries?.length || loading) return;
+    setError('');
+    setLoading(true);
+    try {
+      const data = await api.auditLog(guild.id, entries[entries.length - 1].createdAt);
+      setEntries((current) => {
+        const seen = new Set((current ?? []).map((entry) => entry.id));
+        return [...(current ?? []), ...data.entries.filter((entry) => !seen.has(entry.id))];
+      });
+      setMore(data.entries.length >= PAGE_SIZE);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not load older entries.');
+    }
+    setLoading(false);
   }
 
   useEffect(() => {
@@ -67,7 +92,8 @@ export function Audit({ guild }: { guild: Guild }) {
         <button
           type="button"
           onClick={() => void load()}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-ink-600 px-2.5 py-1.5 text-xs text-slate-300 transition hover:border-tide-500/50 hover:text-white"
+          disabled={loading}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-ink-600 px-2.5 py-1.5 text-xs text-slate-300 transition hover:border-tide-500/50 hover:text-white disabled:opacity-50"
         >
           <RefreshCw size={12} /> Refresh
         </button>
@@ -89,28 +115,40 @@ export function Audit({ guild }: { guild: Guild }) {
           </p>
         </div>
       ) : (
-        <ol className="divide-y divide-ink-700/70 rounded-xl border border-ink-700">
-          {entries.map((entry) => (
-            <li key={entry.id} className="px-3 py-2.5">
-              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <p className="text-sm font-medium text-slate-200">
-                  {ACTION_LABEL[entry.action] ?? entry.action}
+        <div className="space-y-2">
+          <ol className="divide-y divide-ink-700/70 rounded-xl border border-ink-700">
+            {entries.map((entry) => (
+              <li key={entry.id} className="px-3 py-2.5">
+                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <p className="text-sm font-medium text-slate-200">
+                    {ACTION_LABEL[entry.action] ?? entry.action}
+                  </p>
+                  <p className="text-[11px] text-slate-500">{fullStamp(entry.createdAt)}</p>
+                </div>
+                <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+                  <span className="text-slate-300">{entry.actor.name}</span>
+                  {entry.target ? (
+                    <>
+                      {' '}
+                      · <span className="text-slate-300">{entry.target.name}</span>
+                    </>
+                  ) : null}
+                  {noteText(entry) ? <> · {noteText(entry)}</> : null}
                 </p>
-                <p className="text-[11px] text-slate-500">{fullStamp(entry.createdAt)}</p>
-              </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-                <span className="text-slate-300">{entry.actor.name}</span>
-                {entry.target ? (
-                  <>
-                    {' '}
-                    · <span className="text-slate-300">{entry.target.name}</span>
-                  </>
-                ) : null}
-                {noteText(entry) ? <> · {noteText(entry)}</> : null}
-              </p>
-            </li>
-          ))}
-        </ol>
+              </li>
+            ))}
+          </ol>
+          {more ? (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void loadOlder()}
+              className="w-full rounded-xl border border-ink-700 px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-tide-500/50 hover:text-white disabled:opacity-50"
+            >
+              {loading ? 'Loading…' : 'Load older entries'}
+            </button>
+          ) : null}
+        </div>
       )}
     </div>
   );

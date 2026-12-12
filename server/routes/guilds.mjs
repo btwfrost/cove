@@ -150,7 +150,7 @@ export function addGuildRoutes(router, deps) {
     if (targetId === actorId) return { error: { status: 400, message: 'You cannot moderate yourself.' } };
 
     const target = await one(
-      `SELECT m.role, m.timeout_until, u.display_name, u.username, u.is_bot
+      `SELECT m.role, u.display_name, u.username
          FROM guild_members m JOIN users u ON u.id = m.user_id
         WHERE m.guild_id = $1 AND m.user_id = $2`,
       [guildId, targetId],
@@ -496,11 +496,20 @@ export function addGuildRoutes(router, deps) {
       return fail(res, 400, 'Pick 1 hour, 5 hours, 1 day, 1 week or 4 weeks.');
     }
     const until = minutes === 0 ? null : now() + minutes * 60_000;
-    await run('UPDATE guild_members SET timeout_until = $1 WHERE guild_id = $2 AND user_id = $3', [
-      until,
-      guildId,
-      userId,
-    ]);
+    if (until) {
+      await run(
+        `INSERT INTO guild_timeouts (guild_id, user_id, until, moderator_id, created_at)
+         VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (guild_id, user_id) DO UPDATE SET
+           until = $3, moderator_id = $4, created_at = $5`,
+        [guildId, userId, until, req.user.id, now()],
+      );
+    } else {
+      await run('DELETE FROM guild_timeouts WHERE guild_id = $1 AND user_id = $2', [
+        guildId,
+        userId,
+      ]);
+    }
 
     // A timed-out person must also leave voice. They can rejoin when it ends.
     if (until) {
@@ -571,6 +580,8 @@ export function addGuildRoutes(router, deps) {
       [guildId, userId, req.user.id, reason, now()],
     );
     await run('DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2', [guildId, userId]);
+    // A ban replaces the timeout: an unban starts the person fresh.
+    await run('DELETE FROM guild_timeouts WHERE guild_id = $1 AND user_id = $2', [guildId, userId]);
     await auditLog(guildId, req.user.id, 'ban', userId, found.target.display_name, reason);
     // This removes them from voice and tells them the server is gone.
     await afterMembershipChange(guildId, userId);

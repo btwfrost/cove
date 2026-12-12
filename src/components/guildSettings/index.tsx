@@ -41,6 +41,7 @@ function tabFromPath(pathname: string): Tab | null {
 
 export function GuildSettings({ initialTab }: { initialTab?: string }) {
   const guild = useApp((state) => state.guilds.find((g) => g.id === state.activeGuildId) ?? null);
+  const myId = useApp((state) => state.user?.id);
   const [tab, setTab] = useState<Tab>(() => {
     const fromPath = tabFromPath(window.location.pathname);
     if (fromPath) return fromPath;
@@ -77,10 +78,15 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
   }, []);
 
   if (!guild) return null;
-  const canModerate = guild.role === 'owner' || guild.role === 'admin';
-  const tabs = TABS.filter((entry) =>
-    entry.id === 'bans' || entry.id === 'audit' ? canModerate : true,
-  );
+  const permissions = guild.members.find((member) => member.id === myId)?.permissions ?? [];
+  const base = guild.role === 'owner' || guild.role === 'admin';
+  // A made role may hold either moderation bit without being an admin.
+  const canBans = base || permissions.includes('banMembers');
+  const tabs = TABS.filter((entry) => {
+    if (entry.id === 'bans') return canBans;
+    if (entry.id === 'audit') return base;
+    return true;
+  });
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-ink-900">

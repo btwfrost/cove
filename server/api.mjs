@@ -233,10 +233,10 @@ function memberPayload(row, roleIds = [], bits = null) {
 /** The end of a member's timeout, or 0 when they have none. */
 async function memberTimeout(guildId, userId) {
   const row = await one(
-    'SELECT timeout_until FROM guild_members WHERE guild_id = $1 AND user_id = $2',
-    [guildId, userId],
+    'SELECT until FROM guild_timeouts WHERE guild_id = $1 AND user_id = $2 AND until > $3',
+    [guildId, userId, now()],
   );
-  return Number(row?.timeout_until) || 0;
+  return Number(row?.until) || 0;
 }
 
 /** Writes one moderation action. A logging failure must not undo the action. */
@@ -419,9 +419,13 @@ async function guildPayload(guildId, userId) {
 
   const members = (
     await all(
-      `SELECT u.*, m.role, m.timeout_until FROM guild_members m JOIN users u ON u.id = m.user_id
+      `SELECT u.*, m.role, t.until AS timeout_until
+         FROM guild_members m
+         JOIN users u ON u.id = m.user_id
+         LEFT JOIN guild_timeouts t
+           ON t.guild_id = m.guild_id AND t.user_id = m.user_id AND t.until > $2
         WHERE m.guild_id = $1 ORDER BY m.joined_at`,
-      [guildId],
+      [guildId, now()],
     )
   ).map((row) => {
     const roleIds = rolesByUser.get(row.id) ?? [];

@@ -108,6 +108,15 @@ function dmIdOf(roomId) {
   return roomId.slice(DM_ROOM_PREFIX.length);
 }
 
+/** True while a timeout in this server blocks voice and typing. */
+async function memberTimedOut(guildId, userId) {
+  const row = await one(
+    'SELECT 1 AS n FROM guild_timeouts WHERE guild_id = $1 AND user_id = $2 AND until > $3',
+    [guildId, userId, Date.now()],
+  );
+  return Boolean(row);
+}
+
 /**
  * Who may be in this room. Null means no. A channel needs membership of its
  * guild; a dm call needs the caller to be one of the two people in the thread.
@@ -124,11 +133,7 @@ async function roomContext(roomId, userId) {
   if (!guildId) return null;
   if (!(await guildIdsForUser(userId)).includes(guildId)) return null;
   // A timeout keeps a person out of voice until it ends.
-  const member = await one(
-    'SELECT timeout_until FROM guild_members WHERE guild_id = $1 AND user_id = $2',
-    [guildId, userId],
-  );
-  if ((Number(member?.timeout_until) || 0) > Date.now()) return { timeout: true };
+  if (await memberTimedOut(guildId, userId)) return { timeout: true };
   // A voice room in a hidden channel is as private as the channel itself.
   const seen = await channelAccess(roomId, guildId, userId, 'viewChannel');
   if (!seen.ok) return null;
@@ -384,6 +389,9 @@ export function attachRealtime(server) {
             const guildId = await guildIdForChannel(channelId);
             if (!guildId) return;
             if (!(await guildIdsForUser(userId)).includes(guildId)) return;
+            // The HTTP typing route blocks this too; the socket must not be a
+            // second, quieter way around a timeout.
+            if (await memberTimedOut(guildId, userId)) return;
             await broadcastChannel(
               channelId,
               guildId,

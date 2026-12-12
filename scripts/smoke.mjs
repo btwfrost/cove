@@ -1104,6 +1104,37 @@ try {
   check('a timed-out member cannot react', timedReact.status === 403);
   const timedTyping = await dave.request('POST', `/channels/${textChannel.id}/typing`);
   check('a timed-out member cannot type', timedTyping.status === 403);
+
+  const daveSocket = await dave.connect();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  daveSocket.send(JSON.stringify({ type: 'typing', channelId: textChannel.id }));
+  const socketTyping = await waitForEvent(
+    alice,
+    'typing',
+    (event) => event.userId === daveAgainId,
+    700,
+  );
+  check('a timed-out member cannot type on the socket', !socketTyping);
+  daveSocket.close();
+
+  const timedLeave = await dave.request('POST', `/guilds/${guild.id}/leave`, {});
+  check('a timed-out member can leave', timedLeave.status === 200);
+  const timedRejoin = await dave.request('POST', `/invites/${guild.inviteCode}`, {});
+  check('a timed-out member can join again', timedRejoin.status === 200);
+  const afterRejoinBoot = await dave.request('GET', '/bootstrap');
+  const afterRejoinMember = afterRejoinBoot.data.guilds
+    ?.find((entry) => entry.id === guild.id)
+    ?.members?.find((member) => member.id === daveAgainId);
+  check(
+    'the timeout survives leaving and rejoining',
+    Number(afterRejoinMember?.timeoutUntil) > Date.now(),
+    JSON.stringify(afterRejoinMember?.timeoutUntil),
+  );
+  const afterRejoinPost = await dave.request('POST', `/channels/${textChannel.id}/messages`, {
+    content: 'still timed out after rejoin',
+  });
+  check('a rejoined member is still timed out', afterRejoinPost.status === 403);
+
   const selfTimeout = await bob.request(
     'PATCH',
     `/guilds/${guild.id}/members/${bobId}/timeout`,
@@ -1116,6 +1147,37 @@ try {
     { minutes: 60 },
   );
   check('an admin cannot time the owner out', ownerTimeout.status === 400);
+
+  const botMade = await bob.request('POST', '/bots', {
+    name: 'Smoke helper',
+    username: 'smokehelper',
+    scopes: ['write'],
+  });
+  check('an admin can make a bot', botMade.status === 201, JSON.stringify(botMade.data));
+  const botId = botMade.data.bot?.id;
+  const botToken = botMade.data.token;
+  const botAdded = await bob.request('POST', `/bots/${botId}/servers`, { guildId: guild.id });
+  check('the bot joins the server', botAdded.status === 200);
+  const bobTimed = await alice.request(
+    'PATCH',
+    `/guilds/${guild.id}/members/${bobId}/timeout`,
+    { minutes: 60, reason: 'bot owner timeout' },
+  );
+  check('the owner can time out an admin', bobTimed.status === 200);
+  const botPost = await fetch(`${base}/api/bot/channels/${textChannel.id}/messages`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${botToken}` },
+    body: JSON.stringify({ content: 'a bot must not bypass a timeout' }),
+  });
+  check('a timed-out owner cannot post through a bot', botPost.status === 403);
+  await botPost.text();
+  const bobTimeoutCleared = await alice.request(
+    'PATCH',
+    `/guilds/${guild.id}/members/${bobId}/timeout`,
+    { minutes: 0 },
+  );
+  check('the admin timeout can be cleared', bobTimeoutCleared.status === 200);
+
   const timeoutCleared = await alice.request(
     'PATCH',
     `/guilds/${guild.id}/members/${daveAgainId}/timeout`,
