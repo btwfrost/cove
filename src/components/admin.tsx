@@ -1,27 +1,32 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, Flag, Mail } from 'lucide-react';
+import { ArrowLeft, Check, Flag, Mail, Server, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { Logo } from './ui';
 
 type Report = Awaited<ReturnType<typeof api.operatorReports>>['reports'][number];
 type Note = Awaited<ReturnType<typeof api.operatorContact>>['messages'][number];
+type ListedServer = Awaited<ReturnType<typeof api.operatorDirectory>>['servers'][number];
 
 /** The operator inbox: reports and private contact messages. */
 export function AdminPage() {
   const [reports, setReports] = useState<Report[] | null>(null);
   const [notes, setNotes] = useState<Note[] | null>(null);
+  const [servers, setServers] = useState<ListedServer[] | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<'reports' | 'contact'>('reports');
+  const [tab, setTab] = useState<'reports' | 'contact' | 'servers'>('reports');
 
   useEffect(() => {
     document.title = 'Operator inbox — Cove';
     window.scrollTo(0, 0);
     let alive = true;
-    Promise.all([api.operatorReports(), api.operatorContact()])
-      .then(([a, b]) => {
+    Promise.all([api.operatorReports(), api.operatorContact(), api.operatorDirectory()])
+      .then(([a, b, c]) => {
         if (!alive) return;
         setReports(a.reports);
         setNotes(b.messages);
+        setServers(c.servers);
       })
       .catch((err: unknown) => {
         if (alive) setError(err instanceof Error ? err.message : 'Could not open the inbox.');
@@ -57,6 +62,20 @@ export function AdminPage() {
     }
   }
 
+  async function removeServer(server: ListedServer) {
+    setRemoving(server.id);
+    setError(null);
+    setNotice(null);
+    try {
+      await api.removeFromDirectory(server.id);
+      setServers((list) => (list ?? []).filter((one) => one.id !== server.id));
+      setNotice(`Removed ${server.name} from the public list.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not remove that server.');
+    }
+    setRemoving(null);
+  }
+
   const openReports = (reports ?? []).filter((one) => !one.handled).length;
   const openNotes = (notes ?? []).filter((one) => !one.handled).length;
 
@@ -74,7 +93,8 @@ export function AdminPage() {
           Operator inbox
         </h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-400">
-          Reports and private messages sent to you. Only this account can read them.
+          Reports, private messages and the public directory. Only this account can read and
+          change these.
         </p>
 
         <a
@@ -90,7 +110,7 @@ export function AdminPage() {
           </div>
         ) : null}
 
-        <div className="mt-6 flex gap-2">
+        <div className="mt-6 flex flex-wrap gap-2">
           <button
             type="button"
             onClick={() => setTab('reports')}
@@ -115,7 +135,22 @@ export function AdminPage() {
               <span className="rounded-full bg-tide-500/20 px-1.5 text-[11px] text-tide-200">{openNotes}</span>
             ) : null}
           </button>
+          <button
+            type="button"
+            onClick={() => setTab('servers')}
+            className={`flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition ${
+              tab === 'servers' ? 'bg-ink-650 text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Server size={15} /> Public servers
+          </button>
         </div>
+
+        {notice ? (
+          <p className="mt-4 rounded-xl border border-tide-500/30 bg-tide-500/10 px-3 py-2 text-xs text-tide-100">
+            {notice}
+          </p>
+        ) : null}
 
         {tab === 'reports' ? (
           <ul className="mt-4 space-y-2">
@@ -167,7 +202,7 @@ export function AdminPage() {
               </li>
             ))}
           </ul>
-        ) : (
+        ) : tab === 'contact' ? (
           <ul className="mt-4 space-y-2">
             {notes === null ? <li className="text-sm text-slate-500">Loading…</li> : null}
             {notes?.length === 0 ? (
@@ -205,6 +240,50 @@ export function AdminPage() {
               </li>
             ))}
           </ul>
+        ) : (
+          <div className="mt-4 space-y-3">
+            <p className="rounded-xl border border-ink-700 bg-ink-900/50 p-3 text-xs leading-relaxed text-slate-400">
+              Any server on the public list can be removed here, even when you do not own it. The
+              change appears in that server's audit log, so its admins can see who removed it and
+              when. The owner can list the server again, so check the list after a removal.
+            </p>
+            <ul className="space-y-2">
+              {servers === null ? <li className="text-sm text-slate-500">Loading…</li> : null}
+              {servers?.length === 0 ? (
+                <li className="rounded-xl border border-ink-700 bg-ink-850 p-4 text-sm text-slate-400">
+                  No server is on the public list.
+                </li>
+              ) : null}
+              {servers?.map((server) => (
+                <li key={server.id} className="rounded-xl border border-ink-700 bg-ink-850 p-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-slate-100">{server.name}</p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        by {server.owner.displayName}{' '}
+                        <span className="text-slate-500">@{server.owner.username}</span> ·{' '}
+                        {server.memberCount} {server.memberCount === 1 ? 'member' : 'members'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={removing === server.id}
+                      onClick={() => void removeServer(server)}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-rose-500/40 px-2 py-1 text-[11px] text-rose-200 transition hover:border-rose-400 hover:text-rose-100 disabled:opacity-50"
+                    >
+                      <Trash2 size={12} />{' '}
+                      {removing === server.id ? 'Removing…' : 'Remove from list'}
+                    </button>
+                  </div>
+                  {server.blurb ? (
+                    <p className="mt-1.5 whitespace-pre-line rounded-lg bg-ink-900/60 p-2 text-xs leading-relaxed text-slate-300">
+                      {server.blurb}
+                    </p>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
     </div>

@@ -4,6 +4,8 @@
 
 - A public server directory at `/servers`. Anyone can read it without an account, open a listed server and join it without an invite code. A server is private by default; only its owner can list it, from Server settings → Overview, with an optional 160-character description. The listing shows the name, icon, description and member count, never channels or messages, and the owner can unlist it at any time. `/app?join=<id>` joins the server after sign-in. The landing page, footer and join dialog link to the list, and the FAQ and comparison page are corrected: they no longer say Cove has no public discovery.
 
+- The operator can remove any server from the public directory from the operator inbox, even without owner access. The server's audit log records the removal, and a note in the inbox explains the power.
+
 - The hosted service is the main path. The home page, header, footer and README now send new people to create a free account at the configured public address, and self-hosting is presented as the optional second path.
 - A `?mode=register` link opens the account form directly instead of the sign-in tab.
 - The README cost note now describes the five-region deployment and its roughly $14 monthly Fly bill, instead of the old one-machine $3 estimate.

@@ -16,6 +16,7 @@ import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs'
 import { notifyUser } from '../push.mjs';
 import { invalidateGuildCache } from '../rooms.mjs';
 import { cachedIceServers } from '../rtc.mjs';
+import { forgetDirectory } from '../directory.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
 import {
   areFriends,
@@ -83,6 +84,7 @@ export function addModerationRoutes(router, deps) {
     membership,
     afterMembershipChange,
     memberPayload,
+    auditLog,
     channelFor,
     acceptSecondFactor,
     reactionsFor,
@@ -304,6 +306,55 @@ export function addModerationRoutes(router, deps) {
         status: 'received',
       })),
     });
+  });
+
+  /* ------------------------------------------------------ public directory */
+
+  // A listing can be abusive, and its owner may not act. The operator can
+  // remove any server from the public list without being a member of it.
+  router.get('/admin/directory', requireAuth, async (req, res) => {
+    const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    if (req.user.username !== operator) return fail(res, 403, 'Not yours to read.');
+
+    const rows = await all(
+      `SELECT g.id, g.name, g.directory_blurb,
+              owner.id AS owner_id, owner.username AS owner_username,
+              owner.display_name AS owner_name,
+              (SELECT count(*)::int FROM guild_members m WHERE m.guild_id = g.id) AS member_count
+         FROM guilds g JOIN users owner ON owner.id = g.owner_id
+        WHERE g.listed = TRUE
+        ORDER BY g.name ASC
+        LIMIT 100`,
+    );
+    res.json({
+      servers: rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        blurb: row.directory_blurb ?? '',
+        memberCount: row.member_count ?? 0,
+        owner: {
+          id: row.owner_id,
+          username: row.owner_username,
+          displayName: row.owner_name,
+        },
+      })),
+    });
+  });
+
+  router.post('/admin/directory/:guildId/remove', requireAuth, async (req, res) => {
+    const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    if (req.user.username !== operator) return fail(res, 403, 'Not yours to change.');
+
+    const guild = await one('SELECT id, name, listed FROM guilds WHERE id = $1', [
+      req.params.guildId,
+    ]);
+    if (!guild || !guild.listed) return fail(res, 404, 'That server is not in the public list.');
+
+    await run('UPDATE guilds SET listed = FALSE WHERE id = $1', [guild.id]);
+    await auditLog(guild.id, req.user.id, 'directory_remove');
+    forgetDirectory();
+    await broadcastGuild(guild.id, { type: 'guild:update', guildId: guild.id });
+    res.json({ ok: true, guildId: guild.id });
   });
 
   // The operator can take the people list as a spreadsheet file. It is the

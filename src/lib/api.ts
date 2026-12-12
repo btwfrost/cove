@@ -110,6 +110,20 @@ export const api = {
       method: 'PATCH',
       body: json({ handled }),
     }),
+  operatorDirectory: () =>
+    request<{
+      servers: {
+        id: string;
+        name: string;
+        blurb: string;
+        memberCount: number;
+        owner: { id: string; username: string; displayName: string };
+      }[];
+    }>('/admin/directory'),
+  removeFromDirectory: (guildId: string) =>
+    request<{ ok: true; guildId: string }>(`/admin/directory/${guildId}/remove`, {
+      method: 'POST',
+    }),
 
   myReports: () =>
     request<{ reports: { id: string; reason: string; createdAt: number; status: string }[] }>(
