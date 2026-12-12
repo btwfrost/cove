@@ -226,6 +226,9 @@ export function attachRealtime(server) {
     ws.send(
       JSON.stringify({
         type: 'ready',
+        // The browser needs the server clock to label a kept answer as
+        // "last seen" without trusting its own clock.
+        now: Date.now(),
         presences: presenceSnapshot(peers),
         voice: roomSnapshot().filter((entry) => visibleChannels.has(entry.channelId)),
       }),
@@ -238,6 +241,7 @@ export function attachRealtime(server) {
       ws.send(
         JSON.stringify({
           type: 'ready:regions',
+          now: Date.now(),
           presences: online,
           voice: voice.filter((entry) => visibleChannels.has(entry.channelId)),
         }),

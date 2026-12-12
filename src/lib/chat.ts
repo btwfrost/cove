@@ -1,6 +1,8 @@
 import { api } from './api';
+import { collectBackfill, mergeInTimeOrder, withOrderedMessage } from './messageOrder';
+import { nextLastSeen, nextPresence } from './presence';
 import { refreshDms, store, toast } from './store';
-import type { Guild, Message, User } from './types';
+import type { Guild, Message, PresenceStatus, User } from './types';
 
 /**
  * Loads the newest page of a channel. `refresh` is for a reconnect: it keeps
@@ -21,27 +23,15 @@ export async function loadMessages(channelId: string, refresh = false) {
     // until a page overlaps the messages already on screen, so the hole is
     // closed, not just the newest page. Twelve pages is a safe limit.
     if (refresh && known && known.length > 0) {
-      const oldestKnown = known[0].createdAt;
-      let cursor = fetched[0]?.createdAt;
-      let more = data.hasMore;
-      let pages = 1;
-      while (more && cursor && cursor > oldestKnown && pages < 12) {
-        const page = await api.messages(channelId, cursor);
-        if (!page.messages.length) break;
-        fetched = [...page.messages, ...fetched];
-        cursor = page.messages[0].createdAt;
-        more = page.hasMore;
-        pages += 1;
-      }
+      fetched = await collectBackfill(
+        { messages: fetched, hasMore: data.hasMore },
+        known[0].createdAt,
+        (before) => api.messages(channelId, before),
+      );
     }
     store.set((current) => {
       const before = current.messages[channelId];
-      const list =
-        refresh && before
-          ? [...new Map([...before, ...fetched].map((message) => [message.id, message])).values()].sort(
-              (a, b) => a.createdAt - b.createdAt,
-            )
-          : fetched;
+      const list = refresh && before ? mergeInTimeOrder(before, fetched) : fetched;
       return {
         messages: { ...current.messages, [channelId]: list },
         hasMore:
@@ -271,9 +261,7 @@ export function replaceMessage(message: Message) {
     const exists = list.some((m) => m.id === message.id);
     // A retried event between machines can arrive late. Keep the list in time
     // order so the message lands where it belongs, not under newer ones.
-    const next = exists
-      ? list.map((m) => (m.id === message.id ? { ...message, pending: false } : m))
-      : [...list, message].sort((a, b) => a.createdAt - b.createdAt);
+    const next = withOrderedMessage(list, exists ? { ...message, pending: false } : message);
     // A new reply makes the parent say one more reply, without a reload.
     const parentId = message.replyTo?.id;
     return {
@@ -464,9 +452,10 @@ export function replaceDmMessage(dmId: string, message: Message) {
     return {
       dmMessages: {
         ...snapshot.dmMessages,
-        [dmId]: exists
-          ? list.map((m) => (m.id === message.id ? { ...message, dmId, pending: false } : m))
-          : [...list, { ...message, dmId }],
+        [dmId]: withOrderedMessage(
+          list,
+          exists ? { ...message, dmId, pending: false } : { ...message, dmId },
+        ),
       },
     };
   });
@@ -497,18 +486,20 @@ export async function deleteDmMessage(dmId: string, messageId: string) {
   }
 }
 
-export function setPresence(userId: string, status: string, at = Date.now()) {
+export function setPresence(userId: string, status: string, at?: number, stale = false) {
   store.set((snapshot) => {
-    const seen = snapshot.presenceAt[userId] ?? 0;
     // A presence event can take a retry and arrive late, after the person
     // already left. An answer older than the one on screen is ignored.
-    if (at < seen) return {};
+    const next = nextPresence(snapshot.presenceAt[userId] ?? 0, status, at, Date.now());
+    if (!next) return {};
     return {
-      presence: {
-        ...snapshot.presence,
-        [userId]: status === 'invisible' ? 'offline' : (status as never),
+      presence: { ...snapshot.presence, [userId]: next.status as PresenceStatus },
+      presenceAt: { ...snapshot.presenceAt, [userId]: next.at },
+      presenceStale: {
+        ...snapshot.presenceStale,
+        [userId]: stale && next.status !== 'offline',
       },
-      presenceAt: { ...snapshot.presenceAt, [userId]: at },
+      lastSeenAt: nextLastSeen(snapshot.lastSeenAt, userId, status, next.status, next.at),
     };
   });
 }

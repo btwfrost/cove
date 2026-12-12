@@ -157,9 +157,18 @@ function dispatch(payload: Record<string, unknown>) {
     }
 
     case 'ready': {
-      const presences = (payload.presences as { userId: string; status: string; at?: number }[]) ?? [];
+      // The server clock lets a last-seen label ignore a wrong browser clock.
+      if (Number(payload.now) > 0) store.set({ serverOffset: Number(payload.now) - Date.now() });
+      const presences =
+        (payload.presences as { userId: string; status: string; at?: number; stale?: boolean }[]) ?? [];
       for (const entry of presences) {
-        if (entry.status !== 'offline') setPresence(entry.userId, entry.status, Number(entry.at) || Date.now());
+        if (entry.status !== 'offline')
+          setPresence(
+            entry.userId,
+            entry.status,
+            Number(entry.at) || Date.now(),
+            Boolean(entry.stale),
+          );
       }
       const rooms: Record<string, VoicePeer[]> = {};
       for (const entry of (payload.voice as { channelId: string; userId: string; muted: boolean; deafened: boolean }[]) ?? []) {
@@ -175,9 +184,17 @@ function dispatch(payload: Record<string, unknown>) {
     case 'ready:regions': {
       // Arrives after the first frame. It adds people and voice seats from
       // other regions without removing anything that is already here.
-      const presences = (payload.presences as { userId: string; status: string; at?: number }[]) ?? [];
+      if (Number(payload.now) > 0) store.set({ serverOffset: Number(payload.now) - Date.now() });
+      const presences =
+        (payload.presences as { userId: string; status: string; at?: number; stale?: boolean }[]) ?? [];
       for (const entry of presences) {
-        if (entry.status !== 'offline') setPresence(entry.userId, entry.status, Number(entry.at) || Date.now());
+        if (entry.status !== 'offline')
+          setPresence(
+            entry.userId,
+            entry.status,
+            Number(entry.at) || Date.now(),
+            Boolean(entry.stale),
+          );
       }
       const entries =
         (payload.voice as { channelId: string; userId: string; muted: boolean; deafened: boolean }[]) ?? [];

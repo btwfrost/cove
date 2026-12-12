@@ -62,16 +62,21 @@ export function StatusDot({
   status,
   size = 12,
   ring = true,
+  muted = false,
 }: {
   status: PresenceStatus;
   size?: number;
   ring?: boolean;
+  /** A kept answer from a slow place: "last seen", not "online now". */
+  muted?: boolean;
 }) {
   return (
     <span
-      className={`block rounded-full ${STATUS_COLOR[status]} ${ring ? 'ring-[3px] ring-ink-850' : ''}`}
+      className={`block rounded-full ${muted ? 'bg-slate-600' : STATUS_COLOR[status]} ${
+        ring ? 'ring-[3px] ring-ink-850' : ''
+      }`}
       style={{ width: size, height: size }}
-      title={STATUS_LABEL[status]}
+      title={muted ? 'Last seen' : STATUS_LABEL[status]}
     />
   );
 }
@@ -90,6 +95,7 @@ export function Avatar({
   speaking,
   rounded = 'full',
   src,
+  muted = false,
 }: {
   name: string;
   color: string;
@@ -99,6 +105,8 @@ export function Avatar({
   rounded?: 'full' | 'squircle';
   /** Profile picture. When empty, or when the picture fails, initials show. */
   src?: string | null;
+  /** Show a grey dot for a person known only from an old answer. */
+  muted?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
 
@@ -134,7 +142,7 @@ export function Avatar({
       </span>
       {status ? (
         <span className="absolute -bottom-0.5 -right-0.5">
-          <StatusDot status={status} size={Math.max(9, size * 0.3)} />
+          <StatusDot status={status} size={Math.max(9, size * 0.3)} muted={muted} />
         </span>
       ) : null}
     </span>

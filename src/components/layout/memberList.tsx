@@ -12,7 +12,9 @@ import {
 } from 'lucide-react';
 import { guildById, openModal, toast, useApp } from '../../lib/store';
 import { api } from '../../lib/api';
+import { lastSeenLabel } from '../../lib/presence';
 import { memberRoleColor } from '../../lib/roles';
+import { useNow } from '../../lib/useNow';
 import { useContextMenu, longPress, type MenuEntry } from '../contextMenu';
 import type { GuildMember } from '../../lib/types';
 import { Avatar, Banner, Button } from '../ui';
@@ -27,11 +29,21 @@ function UsersIcon() {
 export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
   const guild = useApp((state) => guildById(state, state.activeGuildId));
   const presence = useApp((state) => state.presence);
+  const lastSeen = useApp((state) => state.lastSeenAt);
+  const stale = useApp((state) => state.presenceStale);
+  const serverOffset = useApp((state) => state.serverOffset);
+  const now = useNow();
   const me = useApp((state) => state.user);
   const [openFor, setOpenFor] = useState<GuildMember | null>(null);
   const [query, setQuery] = useState('');
   const menu = useContextMenu();
   const bigServer = (guild?.members.length ?? 0) > 8;
+  const openKept = openFor ? Boolean(stale[openFor.id]) : false;
+  const openSeen = openFor
+    ? (presence[openFor.id] ?? 'offline') === 'offline' || openKept
+      ? lastSeenLabel(lastSeen[openFor.id], now + serverOffset)
+      : null
+    : null;
 
   function memberEntries(member: GuildMember): MenuEntry[] {
     const self = member.id === me?.id;
@@ -187,6 +199,11 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
           <div className="space-y-0.5">
             {group.members.map((member) => {
               const status = presence[member.id] ?? 'offline';
+              const kept = Boolean(stale[member.id]);
+              const seen =
+                status === 'offline' || kept
+                  ? lastSeenLabel(lastSeen[member.id], now + serverOffset)
+                  : null;
               const roleColor = memberRoleColor(guild, member);
               return (
                 <button
@@ -202,6 +219,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                     color={member.avatarColor}
                     size={30}
                     status={status}
+                    muted={kept}
                     src={member.avatarUrl}
                   />
                   <div className="min-w-0 flex-1">
@@ -219,6 +237,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                         {member.role === 'owner' ? 'Owner' : 'Admin'}
                       </p>
                     ) : null}
+                    {seen ? <p className="truncate text-[10px] text-slate-600">{seen}</p> : null}
                   </div>
                 </button>
               );
@@ -246,6 +265,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                   color={openFor.avatarColor}
                   size={52}
                   status={presence[openFor.id] ?? 'offline'}
+                  muted={openKept}
                   src={openFor.avatarUrl}
                 />
               </span>
@@ -254,6 +274,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                 <p className="truncate text-xs text-slate-500">
                   @{openFor.username} · {openFor.role === 'owner' ? 'Owner' : openFor.role === 'admin' ? 'Admin' : 'Member'}
                 </p>
+                {openSeen ? <p className="mt-1 text-[11px] text-slate-600">{openSeen}</p> : null}
               </div>
             </div>
 

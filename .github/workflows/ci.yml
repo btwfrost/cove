@@ -52,6 +52,9 @@ jobs:
       - name: Security checks
         run: npm run check:security
 
+      - name: Regression checks
+        run: npm run check:regressions
+
   desktop:
     runs-on: ubuntu-latest
     steps:

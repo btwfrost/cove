@@ -1,0 +1,111 @@
+// Regression checks for the presence and message ordering rules.
+// Run with: npm run check:regressions
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { lastSeenLabel, nextLastSeen, nextPresence } from '../../src/lib/presence.ts';
+import {
+  collectBackfill,
+  mergeInTimeOrder,
+  withOrderedMessage,
+} from '../../src/lib/messageOrder.ts';
+
+test('a presence answer older than the one shown is ignored', () => {
+  const now = 1_000_000;
+  assert.equal(nextPresence(now, 'offline', now - 60_000, now + 10), null);
+});
+
+test('a newer presence answer wins', () => {
+  const now = 1_000_000;
+  assert.deepEqual(nextPresence(now - 5_000, 'online', now, now), { status: 'online', at: now });
+});
+
+test('an answer with no time counts as received now', () => {
+  const now = 1_000_000;
+  assert.deepEqual(nextPresence(0, 'idle', undefined, now), { status: 'idle', at: now });
+});
+
+test('invisible reads as offline', () => {
+  const now = 1_000_000;
+  assert.deepEqual(nextPresence(0, 'invisible', now, now), { status: 'offline', at: now });
+});
+
+test('a late message is placed by its time', () => {
+  const list = [{ id: 'new', createdAt: 2_000 }];
+  const next = withOrderedMessage(list, { id: 'old', createdAt: 1_000 });
+  assert.deepEqual(next.map((one) => one.id), ['old', 'new']);
+});
+
+test('a message with a known id replaces it, and is not added twice', () => {
+  const list = [
+    { id: 'a', createdAt: 1_000, content: 'old' },
+    { id: 'b', createdAt: 2_000, content: 'keep' },
+  ];
+  const next = withOrderedMessage(list, { id: 'a', createdAt: 1_000, content: 'new' });
+  assert.equal(next.length, 2);
+  assert.equal(next[0].content, 'new');
+});
+
+test('a reconnect merge keeps time order and drops repeats', () => {
+  const current = [
+    { id: 'a', createdAt: 1_000 },
+    { id: 'b', createdAt: 2_000 },
+  ];
+  const page = [
+    { id: 'b', createdAt: 2_000 },
+    { id: 'c', createdAt: 3_000 },
+  ];
+  const next = mergeInTimeOrder(current, page);
+  assert.deepEqual(next.map((one) => one.id), ['a', 'b', 'c']);
+});
+
+test('going offline keeps the last seen time, going invisible clears it', () => {
+  const at = 5_000;
+  const online = nextLastSeen({}, 'u1', 'online', 'online', at);
+  assert.equal(online.u1, at);
+  const offline = nextLastSeen(online, 'u1', 'offline', 'offline', at + 1_000);
+  assert.equal(offline.u1, at);
+  const hidden = nextLastSeen(offline, 'u1', 'invisible', 'offline', at + 2_000);
+  assert.equal(hidden.u1, undefined);
+});
+
+test('the reconnect walk stops when a page overlaps the screen', async () => {
+  const calls = [];
+  const pages = [
+    [{ id: 'd', createdAt: 40 }],
+    [{ id: 'a', createdAt: 10 }],
+  ];
+  const all = await collectBackfill(
+    { messages: [{ id: 'f', createdAt: 60 }], hasMore: true },
+    35,
+    async (before) => {
+      calls.push(before);
+      const messages = pages.shift() ?? [];
+      return { messages, hasMore: pages.length > 0 };
+    },
+  );
+  assert.deepEqual(calls, [60, 40]);
+  assert.deepEqual(all.map((one) => one.id), ['a', 'd', 'f']);
+});
+
+test('the reconnect walk stops at twelve pages', async () => {
+  let calls = 0;
+  const all = await collectBackfill(
+    { messages: [{ id: 'n', createdAt: 1_000 }], hasMore: true },
+    0,
+    async (before) => {
+      calls += 1;
+      return { messages: [{ id: `p${calls}`, createdAt: before - 1 }], hasMore: true };
+    },
+  );
+  assert.equal(calls, 11);
+  assert.equal(all.length, 12);
+});
+
+test('the last seen label stays short and honest', () => {
+  const now = 100 * 24 * 60 * 60_000;
+  assert.equal(lastSeenLabel(undefined, now), null);
+  assert.equal(lastSeenLabel(now - 5_000, now), 'Last seen just now');
+  assert.equal(lastSeenLabel(now - 5 * 60_000, now), 'Last seen 5 min ago');
+  assert.equal(lastSeenLabel(now - 3 * 60 * 60_000, now), 'Last seen 3 h ago');
+  assert.equal(lastSeenLabel(now - 2 * 24 * 60 * 60_000, now), 'Last seen 2 days ago');
+});

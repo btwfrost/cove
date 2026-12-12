@@ -1,17 +1,26 @@
 import { ArrowLeft, Flag, Phone, PhoneOff } from 'lucide-react';
-import { openFriends, openModal, store } from '../../lib/store';
+import { lastSeenLabel } from '../../lib/presence';
+import { openFriends, openModal, store, useApp } from '../../lib/store';
 import type { User } from '../../lib/types';
+import { useNow } from '../../lib/useNow';
 import { Avatar } from '../ui';
 
 type Props = {
   peer: User;
   status: User['status'];
+  lastSeen?: number;
+  /** True when the presence comes from a kept answer, not a fresh one. */
+  stale?: boolean;
   inCall: boolean;
   onToggleCall: () => void;
 };
 
 /** Name, presence and the call, friends and report buttons. */
-export function DmHeader({ peer, status, inCall, onToggleCall }: Props) {
+export function DmHeader({ peer, status, lastSeen, stale, inCall, onToggleCall }: Props) {
+  const now = useNow();
+  const serverOffset = useApp((state) => state.serverOffset);
+  const away = status === 'offline' || status === 'invisible';
+  const seen = away || stale ? lastSeenLabel(lastSeen, now + serverOffset) : null;
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-ink-700/80 px-3 sm:px-4">
       <button
@@ -27,11 +36,15 @@ export function DmHeader({ peer, status, inCall, onToggleCall }: Props) {
         color={peer.avatarColor}
         size={24}
         status={status}
+        muted={stale}
         src={peer.avatarUrl}
       />
       <div className="min-w-0">
         <h1 className="truncate text-[0.95rem] font-semibold text-white">{peer.displayName}</h1>
-        <p className="truncate text-[11px] text-slate-500">@{peer.username}</p>
+        <p className="truncate text-[11px] text-slate-500">
+          @{peer.username}
+          {seen ? ` · ${seen}` : ''}
+        </p>
       </div>
       <div className="ml-auto flex items-center gap-1">
         <button

@@ -64,6 +64,7 @@ The live app is run by the project owner. The source is public, and the same cod
 - Operator inbox at `/admin`: every report with the reporter, the target, the reason, the note and a handled button, plus the private contact messages. Only the operator account can open it; everyone else gets 403.
 - Updates inside the Windows app: it checks on start and every six hours, downloads the new build in the background and offers **Restart now**. The Cove menu has **Check for updates**. No second installer download.
 - Ctrl K quick switch, member list, phone and small-screen layout.
+- A person who is offline, or known only from an old answer from a slow place, shows **Last seen …** with a grey dot in the member list, the profile card and a direct conversation. The label uses the server clock, so a wrong computer clock does not change it. A reload starts with no invented time.
 - Reporting: a Report button on every message and in every conversation, seven reasons, an optional note, a private report log for the operator, and a 5-per-hour limit so the button cannot be used to flood.
 - Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone access for voice and notices only. One installer sits in `desktop/builds/` (Git LFS). After that first install, `electron-updater` reads `desktop/builds/latest.yml`, downloads the new build and swaps it on restart; the Cove menu has **Check for updates**.
   - The app is **unsigned**, so the first install asks SmartScreen for **More info → Run anyway**. Later updates come from this repository, not from a store.
@@ -76,7 +77,7 @@ A picture or clip sent in a chat needs a signed-in member of that channel or tha
 
 ## Checks on every push
 
-`.github/workflows/ci.yml` runs on each push and pull request to `main`: typecheck, build, a first-load budget (scripts and styles must stay under 260 KB gzipped, one file under 150 KB), the 178 smoke checks against a Postgres service, a parse check of the desktop files, and a check that every local link in this README points at a real file. `scripts/indexnow.mjs` asks Bing and its partners to read the site now; Google is asked through the submitted sitemap.
+`.github/workflows/ci.yml` runs on each push and pull request to `main`: typecheck, build, a first-load budget (scripts and styles must stay under 260 KB gzipped, one file under 150 KB), the 178 smoke checks against a Postgres service, a parse check of the desktop files, the presence-order, message-order and bus-retry regression checks (`npm run check:regressions`), and a check that every local link in this README points at a real file. `scripts/indexnow.mjs` asks Bing and its partners to read the site now; Google is asked through the submitted sitemap.
 
 ## What it costs
 

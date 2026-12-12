@@ -58,6 +58,8 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
   }, [dmId]);
 
   const status = useApp((state) => state.presence[peer.id] ?? peer.status);
+  const lastSeen = useApp((state) => state.lastSeenAt[peer.id]);
+  const lastSeenStale = useApp((state) => Boolean(state.presenceStale[peer.id]));
   const voice = useApp((state) => state.voice);
   const incomingCall = useApp((state) => state.dmCalls[dmId] ?? null);
   const inCall = voice.channelId === `dm:${dmId}`;
@@ -100,7 +102,14 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col bg-ink-800">
-      <DmHeader peer={peer} status={status} inCall={inCall} onToggleCall={toggleCall} />
+      <DmHeader
+        peer={peer}
+        status={status}
+        lastSeen={lastSeen}
+        stale={lastSeenStale}
+        inCall={inCall}
+        onToggleCall={toggleCall}
+      />
 
       {incomingCall && !inCall && !ignored ? (
         <IncomingCall

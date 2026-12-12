@@ -30,6 +30,12 @@ export type State = {
   presence: Record<string, PresenceStatus>;
   /** When each presence was true. An older answer never overwrites a newer one. */
   presenceAt: Record<string, number>;
+  /** When each person was last known to be online, from a server answer. */
+  lastSeenAt: Record<string, number>;
+  /** Presence that comes from a kept peer answer, so the dot shows "last seen". */
+  presenceStale: Record<string, boolean>;
+  /** Server time minus browser time, for honest last-seen labels. */
+  serverOffset: number;
   voiceRooms: Record<string, VoicePeer[]>;
   typing: Record<string, { userId: string; displayName: string; until: number }[]>;
   view: View;
@@ -73,6 +79,9 @@ export const initialState: State = {
   hasMore: {},
   presence: {},
   presenceAt: {},
+  lastSeenAt: {},
+  presenceStale: {},
+  serverOffset: 0,
   voiceRooms: {},
   typing: {},
   view: 'guild',

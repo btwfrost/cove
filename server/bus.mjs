@@ -261,8 +261,9 @@ const lastGoodOnline = new Map();
 /**
  * Each id with the time its answer was true, and whether it comes from a kept
  * answer. A client must not show an older answer as if it were new: a presence
- * event that took a retry can arrive after the person already left.
- * @returns {Promise<Map<string, { at: number }>>}
+ * event that took a retry can arrive after the person already left, and a kept
+ * answer is shown as "last seen", not as a fresh green dot.
+ * @returns {Promise<Map<string, { at: number, stale: boolean }>>}
  */
 export async function remoteOnlineIds() {
   if (!BUS_ON) return new Map();
@@ -297,15 +298,19 @@ export async function remoteOnlineIds() {
   PEERS.forEach((peer, index) => {
     const fresh = answers[index];
     if (fresh) {
-      for (const id of fresh) ids.set(id, { at: now });
+      for (const id of fresh) ids.set(id, { at: now, stale: false });
       return;
     }
     const good = lastGoodOnline.get(peer);
     if (good && now - good.at <= KEEP_GOOD_MS) {
-      for (const id of good.ids) ids.set(id, { at: good.at });
+      for (const id of good.ids) ids.set(id, { at: good.at, stale: true });
     }
   });
-  onlineCache = { at: now, ids };
+  // A total miss is cached only for a second, so the next ask retries and a
+  // peer that comes back wakes its waiting events quickly. A partial answer
+  // still keeps the usual five seconds.
+  const missed = answers.every((answer) => answer === null);
+  onlineCache = { at: missed ? now - ONLINE_MS + 1_000 : now, ids };
   return ids;
 }
 
