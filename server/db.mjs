@@ -115,6 +115,17 @@ CREATE TABLE IF NOT EXISTS friendships (
   UNIQUE (requester_id, addressee_id)
 );
 
+-- One person's block of another. A block is private: the blocked person is
+-- not told, and either direction stops DMs, calls and friend requests.
+CREATE TABLE IF NOT EXISTS blocks (
+  blocker_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (blocker_id, blocked_id),
+  CHECK (blocker_id <> blocked_id)
+);
+CREATE INDEX IF NOT EXISTS idx_blocks_blocked ON blocks(blocked_id);
+
 CREATE TABLE IF NOT EXISTS dms (
   id         TEXT PRIMARY KEY,
   user_a     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

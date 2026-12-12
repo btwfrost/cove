@@ -269,19 +269,37 @@ function dispatch(payload: Record<string, unknown>) {
       // Notify for a channel that was never opened too. The message list is
       // loaded later, but the mention and its sound must not wait for that.
       if (author && author.id !== state.user?.id) {
-        const mentioned = state.user ? message.content.includes(`@${state.user.username}`) : false;
+        const handle = state.user?.username.toLowerCase() ?? '';
+        const mentioned = handle ? message.content.toLowerCase().includes(`@${handle}`) : false;
         const watching = !document.hidden && state.activeChannelId === message.channelId;
+        // A mention in a thread needs a notice even when the channel is open:
+        // the thread panel may be closed over that same channel.
+        const inThread = Boolean(message.replyTo);
         if (mentioned) playSound('mention');
         else if (!watching) playSound('message');
-        if (mentioned && !watching) {
+        if (mentioned && (!watching || inThread)) {
           const place = state.guilds
             .map((guild) => ({ guild, channel: guild.channels.find((one) => one.id === message.channelId) }))
             .find((entry) => entry.channel);
           if (place?.channel) {
             showNotice(
-              `#${place.channel.name}`,
+              inThread ? `#${place.channel.name} thread` : `#${place.channel.name}`,
               `${author.displayName}: ${short(message.content)}`,
-              () => setActiveChannel(place.guild.id, message.channelId),
+              () => {
+                setActiveChannel(place.guild.id, message.channelId);
+                if (message.replyTo) {
+                  // The thread is local to the chat pane, so ask it to open after
+                  // the channel has rendered. Without this a thread mention
+                  // lands in the main channel and the reply is easy to miss.
+                  window.setTimeout(() => {
+                    window.dispatchEvent(
+                      new CustomEvent('cove:open-thread', {
+                        detail: { channelId: message.channelId, messageId: message.replyTo?.id },
+                      }),
+                    );
+                  }, 150);
+                }
+              },
             );
           }
         }

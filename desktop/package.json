@@ -1,6 +1,6 @@
 {
   "name": "cove-desktop",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "private": true,
   "description": "Cove for Windows: the chat and voice app in its own window.",
   "author": {
@@ -42,6 +42,8 @@
       "login.css",
       "login.js",
       "login-preload.js",
+      "build/icon.ico",
+      "build/icon.png",
       "package.json"
     ],
     "win": {

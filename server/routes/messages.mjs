@@ -287,7 +287,14 @@ export function addMessageRoutes(router, deps) {
            JOIN users u ON u.id = gm.user_id
           WHERE gm.guild_id = $1
             AND lower(u.username) = ANY($2)
-            AND u.id <> $3`,
+            AND u.id <> $3
+            -- A blocked person must not ring the phone of the person who blocked
+            -- them, even in a shared server.
+            AND NOT EXISTS (
+              SELECT 1 FROM blocks b
+               WHERE (b.blocker_id = u.id AND b.blocked_id = $3)
+                  OR (b.blocker_id = $3 AND b.blocked_id = u.id)
+            )`,
         [channel.guild_id, handles, req.user.id],
       );
       for (const person of people) {

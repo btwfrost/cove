@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Bot, Headphones, LogOut, Mic, MicOff, Settings, VolumeX } from 'lucide-react';
+import { Headphones, LogOut, Mic, MicOff, Settings, VolumeX } from 'lucide-react';
 import { openModal, presenceOf, store, toast, useApp } from '../../lib/store';
 import { api } from '../../lib/api';
 import { setDeafened, setMuted } from '../../lib/voice';
@@ -81,7 +81,7 @@ export function UserPanel() {
           type="button"
           onClick={() => setMenuOpen((open) => !open)}
           className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 text-left md:min-h-0"
-          title="Set status"
+          title={`${user.displayName} (@${user.username}) — status and settings`}
         >
           <Avatar
             name={user.displayName}
@@ -90,7 +90,7 @@ export function UserPanel() {
             status={presence}
             src={user.avatarUrl}
           />
-          <span className="min-w-0">
+          <span className="min-w-0 flex-1">
             <span className="block truncate text-[0.82rem] font-semibold text-slate-100">
               {user.displayName}
             </span>
@@ -110,15 +110,6 @@ export function UserPanel() {
           active={voice.deafened}
         >
           {voice.deafened ? <VolumeX size={15} /> : <Headphones size={15} />}
-        </IconButton>
-        <IconButton
-          onClick={() => openModal({ kind: 'user-settings' })}
-          title="Account settings"
-        >
-          <Settings size={15} />
-        </IconButton>
-        <IconButton onClick={() => { window.location.href = '/bots'; }} title="Bots for developers">
-          <Bot size={15} />
         </IconButton>
       </div>
     </div>

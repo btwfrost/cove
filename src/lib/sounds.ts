@@ -16,7 +16,38 @@ export type SoundName =
   | 'undeafen'
   | 'error';
 
+export const SOUND_LABELS: Record<SoundName, string> = {
+  message: 'Channel message',
+  dm: 'Direct message',
+  mention: 'Mention',
+  friend: 'Friend request',
+  join: 'Someone joins voice',
+  leave: 'Someone leaves voice',
+  mute: 'Mute',
+  unmute: 'Unmute',
+  deafen: 'Deafen',
+  undeafen: 'Undeafen',
+  error: 'Error',
+};
+
+export const SOUND_ORDER: SoundName[] = [
+  'message',
+  'dm',
+  'mention',
+  'friend',
+  'join',
+  'leave',
+  'mute',
+  'unmute',
+  'deafen',
+  'undeafen',
+  'error',
+];
+
 const KEY = 'cove:sounds';
+const PREFS_KEY = 'cove:sound.preferences';
+
+type Preferences = Partial<Record<SoundName, boolean>>;
 
 function read(): boolean {
   try {
@@ -26,7 +57,19 @@ function read(): boolean {
   }
 }
 
+function readPreferences(): Preferences {
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    if (!raw) return {};
+    const value = JSON.parse(raw) as Preferences;
+    return value && typeof value === 'object' ? value : {};
+  } catch {
+    return {};
+  }
+}
+
 let enabled = read();
+let preferences: Preferences = readPreferences();
 let ctx: AudioContext | null = null;
 
 export function soundsEnabled(): boolean {
@@ -37,6 +80,20 @@ export function setSoundsEnabled(next: boolean) {
   enabled = next;
   try {
     localStorage.setItem(KEY, next ? 'on' : 'off');
+  } catch {
+    /* private mode: the choice lasts for this visit */
+  }
+}
+
+/** A single cue can be turned off without turning every cue off. */
+export function soundEnabled(name: SoundName): boolean {
+  return preferences[name] !== false;
+}
+
+export function setSoundEnabled(name: SoundName, next: boolean) {
+  preferences = { ...preferences, [name]: next };
+  try {
+    localStorage.setItem(PREFS_KEY, JSON.stringify(preferences));
   } catch {
     /* private mode: the choice lasts for this visit */
   }
@@ -72,76 +129,90 @@ function note(
   osc.stop(at + duration + 0.03);
 }
 
-/** Plays one sound. Silently does nothing when sounds are off or audio is blocked. */
-export function playSound(name: SoundName) {
-  if (!enabled) return;
-  const context = audio();
-  if (!context) return;
-  const t = context.currentTime + 0.01;
-
+function schedule(context: AudioContext, name: SoundName, t: number) {
   switch (name) {
     // Two rising notes, like a door opening.
     case 'join':
-      note(context, t, 523.25, 0.16, 0.055);
-      note(context, t + 0.09, 783.99, 0.24, 0.05);
-      note(context, t + 0.09, 1567.98, 0.18, 0.012);
+      note(context, t, 523.25, 0.16, 0.07);
+      note(context, t + 0.09, 783.99, 0.24, 0.06);
+      note(context, t + 0.09, 1567.98, 0.18, 0.014);
       break;
 
     // Two falling notes.
     case 'leave':
-      note(context, t, 659.25, 0.14, 0.045);
-      note(context, t + 0.09, 392.0, 0.24, 0.045);
+      note(context, t, 659.25, 0.14, 0.055);
+      note(context, t + 0.09, 392.0, 0.24, 0.05);
       break;
 
     // One soft tick.
     case 'message':
-      note(context, t, 880, 0.07, 0.028, 'triangle');
+      note(context, t, 880, 0.09, 0.045, 'triangle');
       break;
 
     // A direct message is softer and lower than a channel message.
     case 'dm':
-      note(context, t, 740, 0.09, 0.04, 'sine');
-      note(context, t + 0.1, 622.25, 0.17, 0.035, 'sine');
+      note(context, t, 740, 0.11, 0.055, 'sine');
+      note(context, t + 0.1, 622.25, 0.2, 0.045, 'sine');
       break;
 
     // Name called: a brighter pair.
     case 'mention':
-      note(context, t, 880, 0.09, 0.05, 'triangle');
-      note(context, t + 0.08, 1174.66, 0.14, 0.045, 'triangle');
+      note(context, t, 880, 0.11, 0.065, 'triangle');
+      note(context, t + 0.08, 1174.66, 0.17, 0.055, 'triangle');
       break;
 
     // A new friend request: three friendly rising notes.
     case 'friend':
-      note(context, t, 523.25, 0.1, 0.045, 'triangle');
-      note(context, t + 0.09, 659.25, 0.12, 0.045, 'triangle');
-      note(context, t + 0.18, 880, 0.18, 0.04, 'triangle');
+      note(context, t, 523.25, 0.1, 0.055, 'triangle');
+      note(context, t + 0.09, 659.25, 0.12, 0.05, 'triangle');
+      note(context, t + 0.18, 880, 0.2, 0.045, 'triangle');
       break;
 
     // Microphone and headphone cues, short so they never cover a voice.
     case 'mute':
-      note(context, t, 392, 0.08, 0.04, 'triangle');
-      note(context, t + 0.06, 261.63, 0.12, 0.035, 'triangle');
+      note(context, t, 392, 0.1, 0.07, 'triangle');
+      note(context, t + 0.07, 261.63, 0.16, 0.06, 'triangle');
       break;
 
     case 'unmute':
-      note(context, t, 261.63, 0.08, 0.035, 'triangle');
-      note(context, t + 0.06, 392, 0.12, 0.04, 'triangle');
+      note(context, t, 261.63, 0.1, 0.06, 'triangle');
+      note(context, t + 0.07, 392, 0.16, 0.07, 'triangle');
       break;
 
     case 'deafen':
-      note(context, t, 329.63, 0.1, 0.04, 'sine');
-      note(context, t + 0.08, 220, 0.16, 0.04, 'sine');
+      note(context, t, 329.63, 0.12, 0.07, 'sine');
+      note(context, t + 0.09, 220, 0.2, 0.06, 'sine');
       break;
 
     case 'undeafen':
-      note(context, t, 220, 0.1, 0.04, 'sine');
-      note(context, t + 0.08, 329.63, 0.16, 0.04, 'sine');
+      note(context, t, 220, 0.12, 0.06, 'sine');
+      note(context, t + 0.09, 329.63, 0.2, 0.07, 'sine');
       break;
 
     case 'error':
-      note(context, t, 196, 0.2, 0.05, 'sawtooth');
+      note(context, t, 196, 0.24, 0.06, 'sawtooth');
       break;
   }
+}
+
+/**
+ * Plays one sound. Silently does nothing when the cue or all sounds are off.
+ * A suspended context is resumed first: a note scheduled while suspended can
+ * be lost, which made the mute cue silent on a fresh page.
+ */
+export function playSound(name: SoundName, force = false) {
+  if (!force && (!enabled || !soundEnabled(name))) return;
+  const context = audio();
+  if (!context) return;
+  const start = () => schedule(context, name, context.currentTime + 0.01);
+  if (context.state === 'suspended') void context.resume().then(start).catch(() => undefined);
+  else start();
+}
+
+/** The settings test plays even when that cue is normally off. */
+export function testSound(name: SoundName) {
+  primeSounds();
+  playSound(name, true);
 }
 
 /* --------------------------------------------------------------- call ringing */
@@ -166,16 +237,20 @@ export function startRinging(kind: 'incoming' | 'outgoing') {
     }
     const context = audio();
     if (!context) return;
-    const t = context.currentTime + 0.01;
-    if (kind === 'incoming') {
-      // A phone-like pair, repeated every two seconds.
-      note(context, t, 659.25, 0.2, 0.055);
-      note(context, t + 0.24, 523.25, 0.26, 0.05);
-    } else {
-      // Ringback is quieter and slower, so it does not cover a voice.
-      note(context, t, 440, 0.16, 0.028);
-      note(context, t + 0.2, 480, 0.16, 0.028);
-    }
+    const start = () => {
+      const t = context.currentTime + 0.01;
+      if (kind === 'incoming') {
+        // A phone-like pair, repeated every two seconds.
+        note(context, t, 659.25, 0.2, 0.075);
+        note(context, t + 0.24, 523.25, 0.26, 0.065);
+      } else {
+        // Ringback is quieter and slower, so it does not cover a voice.
+        note(context, t, 440, 0.16, 0.045);
+        note(context, t + 0.2, 480, 0.16, 0.04);
+      }
+    };
+    if (context.state === 'suspended') void context.resume().then(start).catch(() => undefined);
+    else start();
   };
 
   play();

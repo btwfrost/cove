@@ -17,6 +17,7 @@ import {
 } from './hub.mjs';
 import { channelAccess } from './perms.mjs';
 import { dmById, dmForUser, otherMember } from './dm.mjs';
+import { isBlockedEither } from './friends.mjs';
 import { visitorAddressOf } from './client-ip.mjs';
 import { notifyUser } from './push.mjs';
 import {
@@ -390,6 +391,14 @@ export function attachRealtime(server) {
                 sendToUser(userId, { type: 'voice:error', message: 'That call is not yours to join.' });
               }
               return;
+            }
+
+            if (access.dm) {
+              const peerId = otherMember(access.dm, userId);
+              if (await isBlockedEither(userId, peerId)) {
+                sendToUser(userId, { type: 'voice:error', message: 'You cannot call this person.' });
+                return;
+              }
             }
 
             // A dm call is two people; a channel room holds eight. People in

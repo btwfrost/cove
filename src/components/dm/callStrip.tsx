@@ -58,6 +58,7 @@ export function CallBar({
   speaking = false,
   sharing,
   seconds,
+  connecting = false,
   onMute,
   onShare,
   onLeave,
@@ -67,6 +68,7 @@ export function CallBar({
   speaking?: boolean;
   sharing: boolean;
   seconds: string;
+  connecting?: boolean;
   onMute: () => void;
   onShare: () => void;
   onLeave: () => void;
@@ -81,8 +83,10 @@ export function CallBar({
         speaking={speaking && !muted}
       />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-xs font-semibold text-tide-100">In a call with {peer.displayName}</p>
-        <p className="text-[10px] text-slate-400">{seconds}</p>
+        <p className="truncate text-xs font-semibold text-tide-100">
+          {connecting ? `Calling ${peer.displayName}…` : `In a call with ${peer.displayName}`}
+        </p>
+        <p className="text-[10px] text-slate-400">{connecting ? 'Ringing…' : seconds}</p>
       </div>
       <button
         type="button"
@@ -97,10 +101,11 @@ export function CallBar({
       <button
         type="button"
         onClick={onShare}
+        disabled={connecting && !sharing}
         title={sharing ? 'Stop sharing' : 'Share screen'}
         aria-label={sharing ? 'Stop sharing' : 'Share screen'}
         aria-pressed={sharing}
-        className={`rounded-lg p-1.5 transition ${
+        className={`rounded-lg p-1.5 transition disabled:cursor-not-allowed disabled:opacity-40 ${
           sharing ? 'bg-tide-500/20 text-tide-200' : 'text-slate-400 hover:bg-ink-700'
         }`}
       >

@@ -1,0 +1,41 @@
+name: Desktop release
+
+# The installer already sits in desktop/builds (Git LFS). This publishes it as
+# a GitHub Release asset with a stable name, so the website can offer
+# releases/latest/download/Cove-setup.exe instead of a raw LFS URL. Release
+# assets are served from GitHub's CDN and do not use the LFS download quota.
+on:
+  push:
+    paths:
+      - 'desktop/builds/Cove-*-setup.exe'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the installer
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Read the version
+        id: version
+        run: echo "value=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+
+      - name: Use one stable asset name
+        run: cp "desktop/builds/Cove-${{ steps.version.outputs.value }}-setup.exe" Cove-setup.exe
+
+      - name: Publish the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.value }}
+          name: Cove ${{ steps.version.outputs.value }}
+          body: |
+            Windows installer for Cove ${{ steps.version.outputs.value }}.
+            The installed app updates itself from now on.
+          files: Cove-setup.exe
+          fail_on_unmatched_files: true
+          make_latest: true

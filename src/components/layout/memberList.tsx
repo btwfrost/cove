@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   AtSign,
+  Ban,
   Copy,
   Crown,
   Flag,
@@ -18,7 +19,7 @@ import { useNow } from '../../lib/useNow';
 import { useContextMenu, longPress, type MenuEntry } from '../contextMenu';
 import type { GuildMember } from '../../lib/types';
 import { Avatar, Banner, Button } from '../ui';
-import { copyText, openDmWith } from './actions';
+import { blockPerson, copyText, openDmWith } from './actions';
 
 /* --------------------------------------------------------------- members */
 
@@ -86,6 +87,13 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
               kind: 'report',
               target: { userId: member.id, label: `@${member.username}` },
             }),
+        },
+        {
+          kind: 'item',
+          label: 'Block',
+          icon: <Ban size={14} />,
+          danger: true,
+          run: () => void blockPerson(member.id, member.displayName),
         },
       );
     }
@@ -290,6 +298,19 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
             ) : null}
 
             <div className="mt-4 space-y-1.5">
+              {openFor.id !== me?.id ? (
+                <Button
+                  variant="ghost"
+                  className="w-full justify-start text-rose-300"
+                  onClick={() => {
+                    const person = openFor;
+                    setOpenFor(null);
+                    void blockPerson(person.id, person.displayName);
+                  }}
+                >
+                  <Ban size={15} /> Block {openFor.displayName}
+                </Button>
+              ) : null}
               {guild.role === 'owner' && openFor.role === 'member' ? (
                 <Button variant="ghost" className="w-full justify-start" onClick={() => void changeRole(openFor, 'admin')}>
                   <Shield size={15} /> Make admin

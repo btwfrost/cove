@@ -1463,6 +1463,36 @@ try {
   );
   aliceWs.send(JSON.stringify({ type: 'voice:leave', channelId: voiceChannel.id }));
 
+  /* -------------------------------------------------------------- blocking */
+
+  const block = await alice.request('POST', `/blocks/${bobId}`);
+  check('a person can be blocked', block.status === 200, JSON.stringify(block.data));
+
+  const blockList = await alice.request('GET', '/blocks');
+  check(
+    'the blocked person is listed for the blocker',
+    blockList.data.blocked?.some((entry) => entry.user.id === bobId),
+    JSON.stringify(blockList.data),
+  );
+
+  const blockedDmSend = await bob.request('POST', `/dms/${dmId}/messages`, {
+    content: 'should not arrive',
+  });
+  check('a blocked person cannot send in the old dm', blockedDmSend.status === 403);
+
+  const hiddenDm = await alice.request('GET', '/dms');
+  check(
+    'a blocked dm is hidden from the list',
+    !hiddenDm.data.dms?.some((entry) => entry.dm.id === dmId),
+    JSON.stringify(hiddenDm.data),
+  );
+
+  const blockedCall = await alice.request('POST', '/dms', { userId: bobId });
+  check('a blocked person cannot open a new dm', blockedCall.status === 403);
+
+  const unblock = await alice.request('DELETE', `/blocks/${bobId}`);
+  check('a person can be unblocked', unblock.status === 200);
+
   bobWs.close();
   aliceWs.close();
   const offline = await alice.wait('presence').catch(() => null);

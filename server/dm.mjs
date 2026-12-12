@@ -87,7 +87,12 @@ export async function dmList(userId) {
     `SELECT d.*,
             COALESCE((SELECT MAX(m.created_at) FROM dm_messages m WHERE m.dm_id = d.id), d.created_at) AS sort_at
        FROM dms d
-      WHERE d.user_a = $1 OR d.user_b = $1
+      WHERE (d.user_a = $1 OR d.user_b = $1)
+        AND NOT EXISTS (
+          SELECT 1 FROM blocks b
+           WHERE (b.blocker_id = $1 AND b.blocked_id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END)
+              OR (b.blocked_id = $1 AND b.blocker_id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END)
+        )
       ORDER BY sort_at DESC
       LIMIT 100`,
     [userId],

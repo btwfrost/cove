@@ -16,6 +16,7 @@ const {
   app,
   BrowserWindow,
   Menu,
+  Tray,
   dialog,
   session,
   shell,
@@ -35,9 +36,12 @@ const COOKIE_NAME = 'cove_session';
 let mainWindow = null;
 let loginWindow = null;
 let splashWindow = null;
+let tray = null;
+let trayHintShown = false;
 let splashOpenedAt = 0;
 let updater = null;
 let manualCheck = false;
+let quitting = false;
 // True while the login window hands over to the app, so closing it is not
 // mistaken for the user quitting.
 let switchingToApp = false;
@@ -176,6 +180,9 @@ async function storeSessionCookie(setCookie) {
       expirationDate: Math.floor(expires / 1000),
     });
   }
+  // Write the cookie to disk now, so a crash or a quick close does not lose
+  // the sign-in and make the person sign in again on the next launch.
+  await session.defaultSession.cookies.flushStore().catch(() => undefined);
 }
 
 async function storedSessionToken() {
@@ -545,6 +552,28 @@ function createMainWindow() {
     }, wait);
   });
 
+  // X hides the window and keeps Cove in the notification area. Calls, DMs and
+  // the live connection continue, and the session cookie stays on disk.
+  mainWindow.on('close', (event) => {
+    // Without a tray icon, hiding would leave an unreachable window. A real
+    // close is safer in that case.
+    if (quitting || !tray) return;
+    event.preventDefault();
+    mainWindow.hide();
+    if (tray && !trayHintShown) {
+      trayHintShown = true;
+      try {
+        tray.displayBalloon({
+          title: 'Cove is still running',
+          content: 'Cove sits in the notification area. Right-click the icon to quit.',
+          iconType: 'info',
+        });
+      } catch {
+        /* older Windows versions do not show balloons */
+      }
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -727,6 +756,53 @@ async function checkForUpdates(showWhenCurrent) {
   }
 }
 
+function showMainWindow() {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+    return;
+  }
+  if (loginWindow && !loginWindow.isDestroyed()) {
+    loginWindow.show();
+    loginWindow.focus();
+    return;
+  }
+  void openFirstWindow();
+}
+
+/**
+ * Cove keeps running in the Windows notification area when the window closes,
+ * so a call or a direct message still reaches the person. Quit from the tray
+ * menu (or the Cove menu) really ends the process.
+ */
+function createTray() {
+  if (SMOKE || tray) return;
+  try {
+    const icon = path.join(__dirname, 'build', 'icon.ico');
+    tray = new Tray(fs.existsSync(icon) ? icon : path.join(__dirname, 'build', 'icon.png'));
+    tray.setToolTip('Cove');
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: 'Open Cove', click: showMainWindow },
+        { label: 'Check for updates', click: () => void checkForUpdates(true) },
+        { type: 'separator' },
+        {
+          label: 'Quit Cove',
+          click: () => {
+            quitting = true;
+            app.quit();
+          },
+        },
+      ]),
+    );
+    tray.on('click', showMainWindow);
+    tray.on('double-click', showMainWindow);
+  } catch (error) {
+    logUpdate(`tray is unavailable: ${error.message}`);
+  }
+}
+
 /** A plain menu, so "Check for updates" is reachable with Alt. */
 function buildMenu() {
   Menu.setApplicationMenu(
@@ -739,7 +815,13 @@ function buildMenu() {
           { type: 'separator' },
           { label: 'Open covevoice.com in the browser', click: () => void shell.openExternal(SITE) },
           { type: 'separator' },
-          { role: 'quit', label: 'Quit Cove' },
+          {
+            label: 'Quit Cove',
+            click: () => {
+              quitting = true;
+              app.quit();
+            },
+          },
         ],
       },
     ]),
@@ -761,15 +843,12 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    // The window may still be the sign-in page, so focus whichever is open.
-    const window = mainWindow || loginWindow;
-    if (!window || window.isDestroyed()) return;
-    if (window.isMinimized()) window.restore();
-    window.focus();
+    showMainWindow();
   });
 
   app.whenReady().then(() => {
     buildMenu();
+    createTray();
     updater = setupUpdater();
     app.setAppUserModelId('com.cove.desktop');
     lockPermissions();
@@ -793,11 +872,25 @@ if (!gotLock) {
     }
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) void openFirstWindow();
+      showMainWindow();
     });
   });
 
+  app.on('before-quit', () => {
+    quitting = true;
+  });
+
+  app.on('will-quit', () => {
+    if (tray) {
+      tray.destroy();
+      tray = null;
+    }
+  });
+
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') app.quit();
+    // The tray keeps the process alive on Windows. A machine without a tray
+    // (or a smoke run) still exits, so the app can never become invisible and
+    // unstoppable.
+    if (process.platform !== 'darwin' && (!tray || SMOKE)) app.quit();
   });
 }

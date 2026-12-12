@@ -1,9 +1,10 @@
-import { ArrowLeft, Flag, Phone, PhoneOff } from 'lucide-react';
+import { ArrowLeft, Ban, Flag, Phone, PhoneOff } from 'lucide-react';
 import { lastSeenLabel } from '../../lib/presence';
 import { openFriends, openModal, store, useApp } from '../../lib/store';
 import type { User } from '../../lib/types';
 import { useNow } from '../../lib/useNow';
 import { Avatar } from '../ui';
+import { blockPerson } from '../layout/actions';
 
 type Props = {
   peer: User;
@@ -66,6 +67,15 @@ export function DmHeader({ peer, status, lastSeen, stale, inCall, onToggleCall }
           }`}
         >
           {inCall ? <PhoneOff size={14} /> : <Phone size={14} />}
+        </button>
+        <button
+          type="button"
+          onClick={() => void blockPerson(peer.id, peer.displayName)}
+          className="rounded-lg p-1.5 text-slate-500 transition hover:bg-rose-500/10 hover:text-rose-300"
+          aria-label="Block this person"
+          title="Block this person"
+        >
+          <Ban size={14} />
         </button>
         <button
           type="button"

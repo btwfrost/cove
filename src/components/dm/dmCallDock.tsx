@@ -14,6 +14,8 @@ import {
 import { Avatar } from '../ui';
 import { callTime } from './shared';
 
+const NO_ROOM: { userId: string; muted: boolean; deafened: boolean }[] = [];
+
 /**
  * Keeps a one-to-one call in sight when the conversation is not on screen.
  * The DM thread shows the full call bar itself, so this card stays away there.
@@ -23,12 +25,18 @@ export function DmCallDock() {
   const view = useApp((state) => state.view);
   const activeDmId = useApp((state) => state.activeDmId);
   const dms = useApp((state) => state.dms);
+  const selfId = useApp((state) => state.user?.id);
   const [now, setNow] = useState(Date.now());
   useSyncExternalStore(subscribeScreens, screensVersion, () => 0);
 
   const dmId = voice.channelId?.startsWith('dm:') ? voice.channelId.slice(3) : null;
   const peer = dmId ? dms.find((entry) => entry.dm.id === dmId)?.dm.peer : undefined;
+  const room = useApp((state) => (dmId ? (state.voiceRooms[`dm:${dmId}`] ?? NO_ROOM) : NO_ROOM));
   const inItsThread = view === 'dms' && activeDmId === dmId;
+  // Joined the room but the other person has not: this is still a ringing call.
+  const ringing =
+    Boolean(dmId) &&
+    (voice.connecting || room.every((entry) => entry.userId === selfId));
 
   useEffect(() => {
     if (!dmId || inItsThread) return;
@@ -62,12 +70,10 @@ export function DmCallDock() {
         />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-semibold text-white">
-            {voice.connecting ? 'Connecting…' : `In a call with ${peer.displayName}`}
+            {ringing ? `Calling ${peer.displayName}…` : `In a call with ${peer.displayName}`}
           </span>
           <span className="block text-[11px] text-slate-400">
-            {voice.connecting
-              ? 'Opening microphone'
-              : callTime(voice.connectedAt ? now - voice.connectedAt : 0)}
+            {ringing ? 'Ringing…' : callTime(voice.connectedAt ? now - voice.connectedAt : 0)}
             {' · '}
             Direct message
           </span>

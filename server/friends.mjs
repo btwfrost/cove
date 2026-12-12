@@ -25,6 +25,31 @@ export async function relationFor(viewerId, otherId) {
   return row.requester_id === viewerId ? 'outgoing' : 'incoming';
 }
 
+/** True when either person has blocked the other. */
+export async function isBlockedEither(a, b) {
+  if (a === b) return false;
+  const row = await one(
+    `SELECT 1 AS n FROM blocks
+      WHERE (blocker_id = $1 AND blocked_id = $2)
+         OR (blocker_id = $2 AND blocked_id = $1)
+      LIMIT 1`,
+    [a, b],
+  );
+  return Boolean(row);
+}
+
+/** The people this user has blocked, with the time of the block. */
+export async function blockedList(userId) {
+  const rows = await all(
+    `SELECT b.created_at AS blocked_at, u.*
+       FROM blocks b JOIN users u ON u.id = b.blocked_id
+      WHERE b.blocker_id = $1
+      ORDER BY b.created_at DESC`,
+    [userId],
+  );
+  return rows.map((row) => ({ user: publicUser(row), at: row.blocked_at }));
+}
+
 export async function friendIds(userId) {
   const rows = await all(
     `SELECT CASE WHEN requester_id = $1 THEN addressee_id ELSE requester_id END AS id

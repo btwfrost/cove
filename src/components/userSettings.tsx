@@ -1,7 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeft, LogOut, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowLeft, Bot, LogOut, ShieldCheck, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
-import { setSoundsEnabled, soundsEnabled } from '../lib/sounds';
 import { askNotifyPermission, notifyEnabled, setNotifyEnabled } from '../lib/notify';
 import { ACCENTS, applyAccent, closeModal, store, toast, useApp } from '../lib/store';
 import type { PresenceStatus } from '../lib/types';
@@ -12,13 +11,17 @@ import { LimitsCard } from './limits';
 import { VoiceControls } from './voiceControls';
 import { MicTest } from './micMeter';
 import { PushToggle } from './pushToggle';
+import { SoundSettings } from './soundSettings';
+import { BlockedPeople } from './blockedPeople';
 
-type Tab = 'profile' | 'account' | 'security' | 'legal';
+type Tab = 'profile' | 'account' | 'notifications' | 'privacy' | 'developer' | 'legal';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'profile', label: 'Profile' },
-  { id: 'account', label: 'Account' },
-  { id: 'security', label: 'Security' },
+  { id: 'account', label: 'Account and voice' },
+  { id: 'notifications', label: 'Notifications' },
+  { id: 'privacy', label: 'Privacy and safety' },
+  { id: 'developer', label: 'Developer' },
   { id: 'legal', label: 'Legal and about' },
 ];
 
@@ -28,7 +31,9 @@ const LOCAL_VERSION = __COVE_VERSION__;
 const TAB_SLUGS: Record<Tab, string> = {
   profile: '/settings',
   account: '/settings/account',
-  security: '/settings/security',
+  notifications: '/settings/notifications',
+  privacy: '/settings/privacy',
+  developer: '/settings/developer',
   legal: '/settings/legal',
 };
 
@@ -123,7 +128,9 @@ export function UserSettings({ initialTab }: { initialTab?: string }) {
           <div className="mx-auto w-full max-w-2xl">
             {tab === 'profile' ? <Profile /> : null}
             {tab === 'account' ? <Account /> : null}
-            {tab === 'security' ? <Security /> : null}
+            {tab === 'notifications' ? <Notifications /> : null}
+            {tab === 'privacy' ? <Privacy /> : null}
+            {tab === 'developer' ? <Developer /> : null}
             {tab === 'legal' ? <Legal /> : null}
           </div>
         </div>
@@ -281,8 +288,6 @@ function Profile() {
 function Account() {
   const user = useApp((state) => state.user)!;
   const [accent, setAccent] = useState(user.accent ?? ACCENTS[0]);
-  const [soundOn, setSoundOn] = useState(soundsEnabled());
-  const [noticesOn, setNoticesOn] = useState(notifyEnabled());
   const [busy, setBusy] = useState(false);
 
   async function saveAccent(value: string) {
@@ -321,36 +326,19 @@ function Account() {
         </div>
       </div>
 
-      <button
-        type="button"
-        aria-pressed={soundOn}
-        onClick={() => {
-          const next = !soundOn;
-          setSoundsEnabled(next);
-          setSoundOn(next);
-          toast(next ? 'Sounds on.' : 'Sounds off.', 'info');
-        }}
-        className="flex w-full items-center justify-between rounded-2xl border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-left transition hover:border-ink-500"
-      >
-        <span>
-          <span className="block text-sm font-medium text-slate-200">Sounds</span>
-          <span className="mt-0.5 block text-xs text-slate-500">
-            Messages, mentions, direct messages, friend requests, calls, and mute or deafen cues.
-          </span>
-        </span>
-        <span
-          className={`relative h-6 w-10 shrink-0 rounded-full transition-colors duration-200 ${
-            soundOn ? 'bg-tide-400' : 'bg-ink-600'
-          }`}
-        >
-          <span
-            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-ink-900 transition-transform duration-200 ease-out ${
-              soundOn ? 'translate-x-[16px]' : 'translate-x-0'
-            }`}
-          />
-        </span>
-      </button>
+      <VoiceControls />
+      <MicTest />
+      <LimitsCard />
+      <UpdateCard />
+    </div>
+  );
+}
 
+function Notifications() {
+  const [noticesOn, setNoticesOn] = useState(() => notifyEnabled());
+
+  return (
+    <div className="space-y-4">
       <button
         type="button"
         aria-pressed={noticesOn}
@@ -383,17 +371,15 @@ function Account() {
       </button>
 
       <PushToggle />
-      <VoiceControls />
-      <MicTest />
-      <LimitsCard />
-      <UpdateCard />
+      <SoundSettings />
     </div>
   );
 }
 
-function Security() {
+function Privacy() {
   return (
     <div className="space-y-4">
+      <BlockedPeople />
       <div className="flex items-start gap-3 rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
         <ShieldCheck size={18} className="mt-0.5 shrink-0 text-tide-300" />
         <div>
@@ -419,6 +405,39 @@ function Security() {
         >
           <LogOut size={15} /> Sign out
         </Button>
+      </div>
+    </div>
+  );
+}
+
+function Developer() {
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-4">
+        <p className="flex items-center gap-2 text-sm font-semibold text-slate-100">
+          <Bot size={17} className="text-tide-300" /> Bot dashboard
+        </p>
+        <p className="mt-1 text-xs leading-relaxed text-slate-500">
+          Make a bot, give it a token, and add it to a server. A bot can read and send messages
+          with the same permissions as a person.
+        </p>
+        <Button
+          type="button"
+          className="mt-3"
+          onClick={() => {
+            window.location.href = '/bots';
+          }}
+        >
+          Open bot dashboard
+        </Button>
+      </div>
+
+      <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-4">
+        <p className="text-sm font-medium text-slate-200">Bots in a server</p>
+        <p className="mt-1 text-xs leading-relaxed text-slate-500">
+          Ask a server owner or admin to add your bot from the bot dashboard. Bots show a BOT tag,
+          and people can @ mention them in channels and threads.
+        </p>
       </div>
     </div>
   );
@@ -468,7 +487,7 @@ function Legal() {
         <p className="text-sm font-medium text-slate-200">Where your data is</p>
         <ul className="mt-1 space-y-1 text-xs leading-relaxed text-slate-500">
           <li>Account, messages and pictures: Neon Postgres in London (eu-west-2).</li>
-          <li>The app server: one Fly machine in London.</li>
+          <li>The app server: Fly.io machines in the regions on the status page.</li>
           <li>Pictures are served from the same place as the site, behind a random link.</li>
           <li>Voice audio is never stored; it goes browser to browser.</li>
         </ul>

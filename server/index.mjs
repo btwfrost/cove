@@ -1,6 +1,9 @@
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import express from 'express';
 import { createApi } from './api.mjs';
 import { initDb } from './db.mjs';
@@ -13,7 +16,7 @@ import { visitorAddress } from './client-ip.mjs';
 import { createPolicy, initPolicy } from './policy.mjs';
 import { createPush } from './push.mjs';
 import { createBusRouter } from './internal.mjs';
-import { contentPages } from './pages.mjs';
+import { contentPages, installer } from './pages.mjs';
 import { landingPage } from './landing.mjs';
 import { startMediaPrune } from './mediaPrune.mjs';
 import { startHelperBot } from './helperBot.mjs';
@@ -320,6 +323,78 @@ function pageHtml(pathname) {
     .replace(/(<meta property="og:url" content=")[^"]*(")/, `$1${url}$2`)
     .replace(/(<link rel="canonical" href=")[^"]*(")/, `$1${url}$2`);
 }
+
+// A first-party download address. The browser sees covevoice.com, and the route
+// always reads latest.yml, so a new release needs no page edit. The first click
+// in a region fills a small disk cache; later clicks are served from the app
+// and do not depend on GitHub again. This also keeps an LFS quota or a short
+// GitHub outage from breaking the main download button.
+const DOWNLOAD_CACHE = path.join(os.tmpdir(), 'cove-downloads');
+
+app.get(['/download/windows', '/download/exe'], async (_req, res) => {
+  const latest = installer();
+  // The manifest is ours, but this keeps a hand-edited or damaged file name
+  // from becoming a path or a header injection.
+  const file = /^Cove-[A-Za-z0-9._-]+\.exe$/.test(latest.file)
+    ? latest.file
+    : 'Cove-1.0.8-setup.exe';
+  // The release asset has a stable name and is served from GitHub's CDN, not
+  // the LFS download quota. The raw build is a fallback for the first run of a
+  // new release, before its workflow has published the asset.
+  const release = 'https://github.com/btwfrost/cove/releases/latest/download/Cove-setup.exe';
+  const fallback = `https://github.com/btwfrost/cove/raw/main/desktop/builds/${file}`;
+  const cached = path.join(DOWNLOAD_CACHE, file);
+
+  // An 82 MB file is not a page. A dozen clicks an hour is plenty for one
+  // person and stops a script from turning the download into free egress.
+  if (!take(`download:${visitorAddress(req) ?? 'unknown'}`, 12, 60 * 60_000)) {
+    return res.status(429).send('Too many downloads. Try again later.');
+  }
+
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Content-Disposition', `attachment; filename="${file}"`);
+  res.setHeader('Cache-Control', 'public, max-age=300');
+
+  try {
+    const stat = await fs.promises.stat(cached);
+    if (stat.size > 0) {
+      res.setHeader('Content-Length', stat.size);
+      const file = fs.createReadStream(cached);
+      file.on('error', () => res.destroy());
+      return file.pipe(res);
+    }
+  } catch {
+    /* no cache yet */
+  }
+
+  try {
+    const get = (url) =>
+      fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(30_000) });
+    let remote = await get(release);
+    if (!remote.ok || !remote.body) {
+      await remote.body?.cancel().catch(() => undefined);
+      remote = await get(fallback);
+    }
+    if (!remote.ok || !remote.body) throw new Error(`download ${remote.status}`);
+    const length = remote.headers.get('content-length');
+    if (length) res.setHeader('Content-Length', length);
+
+    await fs.promises.mkdir(DOWNLOAD_CACHE, { recursive: true });
+    const temp = `${cached}.${process.pid}.${Date.now()}.part`;
+    const body = Readable.fromWeb(remote.body);
+    try {
+      await pipeline(body, fs.createWriteStream(temp), res);
+      await fs.promises.rename(temp, cached).catch(() => undefined);
+    } catch (error) {
+      await fs.promises.rm(temp, { force: true }).catch(() => undefined);
+      throw error;
+    }
+  } catch (error) {
+    console.error('[download]', error.message);
+    if (res.headersSent) res.destroy();
+    else res.redirect(302, release);
+  }
+});
 
 // Two pages with real text, so a search engine reads them without JavaScript.
 for (const content of contentPages()) {

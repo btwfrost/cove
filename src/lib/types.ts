@@ -122,6 +122,7 @@ export type Toast = {
 /* ------------------------------------------------------------------ friends */
 
 export type FriendLink = { user: User; at: number };
+export type BlockedPerson = { user: User; at: number };
 
 export type Friends = {
   friends: User[];

@@ -8,3 +8,8 @@ docs
 !.env.example
 .git
 *.log
+desktop/node_modules
+desktop/release
+desktop/test-update
+desktop/builds/*.exe
+desktop/builds/*.blockmap

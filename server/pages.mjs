@@ -12,7 +12,7 @@ const ORIGIN = 'https://covevoice.com';
  * needs no edit here: the page reads the file name and its size.
  */
 export function installer() {
-  const fallback = { file: 'Cove-1.0.7-setup.exe', version: '1.0.7', mb: 79 };
+  const fallback = { file: 'Cove-1.0.8-setup.exe', version: '1.0.8', mb: 79 };
   const dir = path.join(process.cwd(), 'desktop', 'builds');
   // The runtime image carries only latest.yml, not the 79 MB installer. Read
   // the same file the desktop updater reads, so the page cannot point at an
@@ -339,7 +339,7 @@ const DOWNLOAD = `
 
       <div class="card">
         <p>
-          <a href="https://github.com/btwfrost/cove/raw/main/desktop/builds/__EXE__">
+          <a href="/download/windows">
             Download Cove for Windows
           </a>
         </p>

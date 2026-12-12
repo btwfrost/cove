@@ -5,6 +5,14 @@ import { loadReplies, sendMessage } from '../../lib/chat';
 import { fullStamp, timeOfDay } from '../../lib/time';
 import type { GuildMember, Message } from '../../lib/types';
 import { Avatar } from '../ui';
+import {
+  MentionMenu,
+  filterMentions,
+  insertMention,
+  mentionAt,
+  type MentionPerson,
+  type MentionState,
+} from './mentionMenu';
 
 const NO_MESSAGES: Message[] = [];
 const NO_MEMBERS: GuildMember[] = [];
@@ -36,8 +44,21 @@ export function ThreadPanel({
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [missing, setMissing] = useState(false);
+  const [mention, setMention] = useState<MentionState>(null);
+  const [mentionIndex, setMentionIndex] = useState(0);
   const endRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const swipe = useRef<{ x: number; y: number; at: number } | null>(null);
+
+  const mentionPeople: MentionPerson[] = members
+    .filter((member) => member.id !== currentUserId)
+    .map((member) => ({
+      id: member.id,
+      username: member.username,
+      displayName: member.displayName,
+      isBot: member.isBot,
+    }));
+  const suggestions = mention ? filterMentions(mentionPeople, mention.query) : [];
 
   async function load() {
     const data = await loadReplies(messageId);
@@ -69,9 +90,17 @@ export function ThreadPanel({
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
+  function pickMention(person: MentionPerson) {
+    if (!mention) return;
+    insertMention(textareaRef.current, draft, mention, person.username, setDraft);
+    setMention(null);
+    setMentionIndex(0);
+  }
+
   async function send() {
     const content = draft.trim();
     if (!content || sending || !thread) return;
+    setMention(null);
     setSending(true);
     const parent = thread.parent;
     const sent = await sendMessage(channelId, content, {
@@ -179,13 +208,49 @@ export function ThreadPanel({
           )}
         </div>
 
-        <div className="shrink-0 border-t border-white/[0.045] p-2.5">
+        <div className="relative shrink-0 border-t border-white/[0.045] p-2.5">
+          {suggestions.length > 0 ? (
+            <MentionMenu
+              people={suggestions}
+              active={mentionIndex}
+              onPick={pickMention}
+            />
+          ) : null}
           <div className="flex items-end gap-2 rounded-xl border border-white/[0.045] bg-ink-800/50 px-2.5 py-1.5">
             <textarea
+              ref={textareaRef}
               value={draft}
               rows={1}
-              onChange={(event) => setDraft(event.target.value)}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                setMention(mentionAt(event.target.value, event.target.selectionStart ?? 0));
+                setMentionIndex(0);
+              }}
               onKeyDown={(event) => {
+                if (suggestions.length > 0) {
+                  if (event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    setMentionIndex((index) => (index + 1) % suggestions.length);
+                    return;
+                  }
+                  if (event.key === 'ArrowUp') {
+                    event.preventDefault();
+                    setMentionIndex(
+                      (index) => (index - 1 + suggestions.length) % suggestions.length,
+                    );
+                    return;
+                  }
+                  if (event.key === 'Enter' || event.key === 'Tab') {
+                    event.preventDefault();
+                    pickMention(suggestions[mentionIndex] ?? suggestions[0]);
+                    return;
+                  }
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    setMention(null);
+                    return;
+                  }
+                }
                 if (event.key === 'Enter' && !event.shiftKey) {
                   event.preventDefault();
                   void send();

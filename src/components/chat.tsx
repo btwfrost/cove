@@ -34,6 +34,15 @@ export function ChatView() {
   const guildId = useApp((state) => state.activeGuildId);
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
+
+  useEffect(() => {
+    function onOpenThread(event: Event) {
+      const detail = (event as CustomEvent<{ channelId?: string; messageId?: string }>).detail;
+      if (detail?.channelId === channel?.id && detail.messageId) setThreadId(detail.messageId);
+    }
+    window.addEventListener('cove:open-thread', onOpenThread);
+    return () => window.removeEventListener('cove:open-thread', onOpenThread);
+  }, [channel?.id]);
   const [findInChannel, setFindInChannel] = useState(false);
 
   // A reply target, an open thread and a channel search belong to one channel only.
@@ -216,7 +225,13 @@ function MessageList({
   useEffect(() => {
     const onLeave = () => saveScroll(`channel:${channelId}`, scrollRef.current);
     window.addEventListener('beforeunload', onLeave);
-    return () => window.removeEventListener('beforeunload', onLeave);
+    window.addEventListener('pagehide', onLeave);
+    document.addEventListener('visibilitychange', onLeave);
+    return () => {
+      window.removeEventListener('beforeunload', onLeave);
+      window.removeEventListener('pagehide', onLeave);
+      document.removeEventListener('visibilitychange', onLeave);
+    };
   }, [channelId]);
 
   useLayoutEffect(() => {

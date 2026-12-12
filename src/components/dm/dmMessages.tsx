@@ -48,7 +48,13 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
   useEffect(() => {
     const onLeave = () => saveScroll(`dm:${dmId}`, scrollRef.current);
     window.addEventListener('beforeunload', onLeave);
-    return () => window.removeEventListener('beforeunload', onLeave);
+    window.addEventListener('pagehide', onLeave);
+    document.addEventListener('visibilitychange', onLeave);
+    return () => {
+      window.removeEventListener('beforeunload', onLeave);
+      window.removeEventListener('pagehide', onLeave);
+      document.removeEventListener('visibilitychange', onLeave);
+    };
   }, [dmId]);
 
   useLayoutEffect(() => {

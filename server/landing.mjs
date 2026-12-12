@@ -617,7 +617,7 @@ const BODY = `
             </p>
           </div>
           <div class="l-dl-actions">
-            <a class="l-btn l-btn-primary" href="https://github.com/btwfrost/cove/raw/main/desktop/builds/__EXE__">Download for Windows</a>
+            <a class="l-btn l-btn-primary" href="/download/windows">Download for Windows</a>
             <a class="l-btn l-btn-ghost" href="/download">Install notes</a>
             <p class="l-note">Not signed with a paid certificate yet, so Windows shows one SmartScreen warning on the first install.</p>
           </div>

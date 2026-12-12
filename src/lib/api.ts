@@ -240,6 +240,11 @@ export const api = {
     request<{ ok: true }>('/contact', { method: 'POST', body: json(body) }),
 
   friends: () => request<Friends>('/friends'),
+  blocked: () => request<{ blocked: { user: User; at: number }[] }>('/blocks'),
+  blockUser: (userId: string) =>
+    request<{ ok: true }>(`/blocks/${userId}`, { method: 'POST' }),
+  unblockUser: (userId: string) =>
+    request<{ ok: true }>(`/blocks/${userId}`, { method: 'DELETE' }),
   requestFriend: (username: string) =>
     request<{ request: { user: User } }>('/friends/request', {
       method: 'POST',

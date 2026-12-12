@@ -21,8 +21,10 @@ import { cachedIceServers } from '../rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
 import {
   areFriends,
+  blockedList,
   friendList,
   friendshipBetween,
+  isBlockedEither,
   relationFor,
   requestsFor,
 } from '../friends.mjs';
@@ -109,6 +111,41 @@ export function addDmRoutes(router, deps) {
     res.json({ friends: await friendList(req.user.id), incoming, outgoing });
   });
 
+  /* ------------------------------------------------------------------ blocks */
+
+  router.get('/blocks', requireAuth, async (req, res) => {
+    res.json({ blocked: await blockedList(req.user.id) });
+  });
+
+  router.post('/blocks/:userId', requireAuth, async (req, res) => {
+    const targetId = String(req.params.userId ?? '');
+    if (!targetId) return fail(res, 400, 'Pick someone.');
+    if (targetId === req.user.id) return fail(res, 400, 'You cannot block yourself.');
+    const target = await one('SELECT id FROM users WHERE id = $1', [targetId]);
+    if (!target) return fail(res, 404, 'No such person.');
+
+    await run(
+      'INSERT INTO blocks (blocker_id, blocked_id, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+      [req.user.id, targetId, now()],
+    );
+    // A block ends the friendship and any pending request between the two.
+    await run(
+      'DELETE FROM friendships WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)',
+      [req.user.id, targetId],
+    );
+    sendToUser(req.user.id, { type: 'friend:remove', user: req.user, peer: req.user });
+    res.json({ ok: true });
+  });
+
+  router.delete('/blocks/:userId', requireAuth, async (req, res) => {
+    const targetId = String(req.params.userId ?? '');
+    await run('DELETE FROM blocks WHERE blocker_id = $1 AND blocked_id = $2', [
+      req.user.id,
+      targetId,
+    ]);
+    res.json({ ok: true });
+  });
+
   router.post('/friends/request', requireAuth, async (req, res) => {
     if (!rateLimit(`friend:${req.user.id}`, 30, 60 * 60_000))
       return fail(res, 429, 'Too many requests. Try again later.');
@@ -118,6 +155,8 @@ export function addDmRoutes(router, deps) {
     if (!target) return fail(res, 404, 'No one has that username.');
     if (target.id === req.user.id) return fail(res, 400, 'That is you.');
 
+    if (await isBlockedEither(req.user.id, target.id))
+      return fail(res, 403, 'You cannot send a request to this person.');
     const existing = await friendshipBetween(req.user.id, target.id);
     if (existing) {
       if (existing.status === 'accepted') return fail(res, 409, 'You are already friends.');
@@ -198,6 +237,8 @@ export function addDmRoutes(router, deps) {
     if (peerId === req.user.id) return fail(res, 400, 'You cannot message yourself.');
     const peer = await one('SELECT * FROM users WHERE id = $1', [peerId]);
     if (!peer) return fail(res, 404, 'No such person.');
+    if (await isBlockedEither(req.user.id, peerId))
+      return fail(res, 403, 'You cannot message this person.');
     if (!(await areFriends(req.user.id, peerId)))
       return fail(res, 403, 'You can only message friends.');
 
@@ -239,6 +280,8 @@ export function addDmRoutes(router, deps) {
   router.post('/dms/:dmId/messages', requireAuth, async (req, res) => {
     const dm = await dmForUser(req.params.dmId, req.user.id);
     if (!dm) return fail(res, 404, 'Conversation not found.');
+    if (await isBlockedEither(req.user.id, otherMember(dm, req.user.id)))
+      return fail(res, 403, 'You cannot message this person.');
     if (!rateLimit(`dm:${req.user.id}`, 12, 10_000)) return fail(res, 429, 'Slow down a moment.');
 
     const content = messageText(req.body?.content);

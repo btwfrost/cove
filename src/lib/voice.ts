@@ -667,7 +667,21 @@ export function onServerJoined(peersInRoom: string[]) {
     peers: peersInRoom.map((userId) => ({ userId, muted: false, deafened: false })),
     connectedAt: Date.now(),
   });
-  syncOwnEntry(muted, deafened);
+  // The people already in the room do not send a second join event for us, so
+  // seed the room list from the server snapshot. A caller who joins second can
+  // then see that the other person is already there.
+  const room = channelId;
+  const selfId = store.get().user?.id;
+  store.set((state) => {
+    const entries = new Map(
+      (state.voiceRooms[room] ?? []).map((entry) => [entry.userId, entry] as const),
+    );
+    for (const remoteId of peersInRoom) {
+      if (!entries.has(remoteId)) entries.set(remoteId, { userId: remoteId, muted: false, deafened: false });
+    }
+    if (selfId) entries.set(selfId, { userId: selfId, muted, deafened });
+    return { voiceRooms: { ...state.voiceRooms, [room]: [...entries.values()] } };
+  });
   for (const remoteId of peersInRoom) {
     if (!peers.has(remoteId)) createPeer(remoteId, true);
   }

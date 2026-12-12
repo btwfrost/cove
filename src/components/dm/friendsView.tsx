@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, MessageSquarePlus, UserMinus, Users, X } from 'lucide-react';
+import { ArrowLeft, Ban, Check, MessageSquarePlus, UserMinus, Users, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { refreshFriends, store, toast, useApp } from '../../lib/store';
 import type { User } from '../../lib/types';
 import { Avatar, Button, Field, inputClass } from '../ui';
+import { blockPerson } from '../layout/actions';
 import { startDm } from './shared';
 
 type Tab = 'all' | 'online' | 'pending' | 'add';
@@ -163,6 +164,15 @@ export function FriendsView() {
                       }
                     >
                       <X size={14} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      className="px-2 py-1.5 text-xs text-slate-500 hover:text-rose-300"
+                      title={`Block ${user.displayName}`}
+                      aria-label={`Block ${user.displayName}`}
+                      onClick={() => void blockPerson(user.id, user.displayName)}
+                    >
+                      <Ban size={14} />
                     </Button>
                   </div>
                 ))
