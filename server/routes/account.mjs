@@ -10,10 +10,12 @@ import {
   setSessionCookie,
   clearSessionCookie,
   changePasswordAndRevoke,
+  InvalidRecoveryCodeError,
   userByToken,
   verifyPassword,
 } from '../auth.mjs';
-import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
+import { broadcastGuild, closeUserSockets, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
+import { postEveryPeer } from '../bus.mjs';
 import { saveMedia } from '../mediaStore.mjs';
 import { getObject } from '../r2.mjs';
 import { notifyUser } from '../push.mjs';
@@ -446,7 +448,13 @@ export function addAccountRoutes(express, router, deps) {
       return fail(res, 400, 'That code did not work.');
     }
 
-    await changePasswordAndRevoke(row.id, password);
+    // An email reset must also kill every saved account recovery code. A code
+    // that was exposed is useless after the password is reset by email.
+    await changePasswordAndRevoke(row.id, password, { clearRecoveryCodes: true });
+    // A deleted session must not keep an already-open socket alive. Tell the
+    // other machines too; each one closes only its own connections.
+    closeUserSockets(row.id, 'password changed');
+    void postEveryPeer('/internal/revoke-user', { userId: row.id }).catch(() => undefined);
     res.json({ ok: true, message: 'Your password is changed. Sign in with the new one.' });
     // The password is already changed. Tell the account owner in the
     // background, so a slow mail service cannot hold up the reply.
@@ -459,6 +467,58 @@ export function addAccountRoutes(express, router, deps) {
       }).then((sent) => {
         if (!sent.ok) console.error('[mail] password change notice was not sent:', sent.error);
       });
+    }
+  });
+
+  // A recovery code is the fallback for an account with no verified email.
+  // The answer never says which half was wrong, and the code is single-use.
+  router.post('/auth/recovery', async (req, res) => {
+    const ip = req.clientIp ?? 'unknown';
+    if (!rateLimit(`account-recovery:${ip}`, 10, 15 * 60_000)) {
+      return fail(res, 429, 'Too many tries. Wait a few minutes.');
+    }
+    const identifier = String(req.body?.identifier ?? '').trim().slice(0, 254);
+    const code = String(req.body?.code ?? '').trim().slice(0, 64);
+    const password = String(req.body?.password ?? '');
+    if (password.length < 8) return fail(res, 400, 'Password must be at least 8 characters.');
+    if (password.length > 200) return fail(res, 400, 'Password is too long.');
+
+    const row = await one(FIND_ACCOUNT, [identifier]);
+    if (!row) {
+      // Spend the same password-hash time as a real account, so the reply does
+      // not reveal whether the account exists.
+      verifyPassword(password, DUMMY_HASH);
+      return fail(res, 400, 'That username or recovery code did not work.');
+    }
+
+    // This is a full recovery: the used code, all saved sessions and every
+    // other unused code go. Two-factor stays on, so the account keeps it.
+    try {
+      await changePasswordAndRevoke(row.id, password, {
+        clearRecoveryCodes: true,
+        consumeRecoveryCodeHash: hashRecovery(code),
+      });
+    } catch (error) {
+      if (error instanceof InvalidRecoveryCodeError) {
+        return fail(res, 400, 'That username or recovery code did not work.');
+      }
+      console.error('[account] recovery reset failed:', error);
+      return fail(res, 500, 'Could not change the password. Try again.');
+    }
+    closeUserSockets(row.id, 'password recovered');
+    void postEveryPeer('/internal/revoke-user', { userId: row.id }).catch(() => undefined);
+    res.json({
+      ok: true,
+      message: 'Your password is changed. Sign in with the new one.',
+      twoFactorRequired: Boolean(row.totp_enabled),
+    });
+    if (row.email && row.email_verified) {
+      const notice = passwordChangedEmail();
+      void sendMail({ to: row.email, subject: 'Your Cove password changed', ...notice }).then(
+        (sent) => {
+          if (!sent.ok) console.error('[mail] password change notice was not sent:', sent.error);
+        },
+      );
     }
   });
 
@@ -663,6 +723,13 @@ export function addAccountRoutes(express, router, deps) {
     }
 
     await changePasswordAndRevoke(row.id, next, { keepSessionToken: req.sessionToken });
+    // The other devices lose their session row and their open socket. This
+    // device keeps both, because this is the person who made the change.
+    closeUserSockets(row.id, 'password changed', { keepToken: req.sessionToken });
+    void postEveryPeer('/internal/revoke-user', {
+      userId: row.id,
+      keepToken: req.sessionToken,
+    }).catch(() => undefined);
 
     if (row.email && row.email_verified) {
       const notice = passwordChangedEmail();
@@ -673,6 +740,49 @@ export function addAccountRoutes(express, router, deps) {
       );
     }
     res.json({ ok: true });
+  });
+
+  // The settings page shows how many unused codes are saved, never the codes.
+  router.get('/me/recovery-codes', requireAuth, async (req, res) => {
+    const status = await one(
+      `SELECT COUNT(*)::int AS count, MAX(created_at) AS created_at
+         FROM account_recovery_codes WHERE user_id = $1`,
+      [req.user.id],
+    );
+    res.json({ count: Number(status?.count ?? 0), createdAt: status?.created_at ?? null });
+  });
+
+  // Codes are shown once. Replacing a set needs the current password, and the
+  // authenticator too when two-factor is on.
+  router.post('/me/recovery-codes', requireAuth, async (req, res) => {
+    if (!rateLimit(`recovery-codes:${req.user.id}`, 5, 15 * 60_000)) {
+      return fail(res, 429, 'Too many tries. Wait a few minutes.');
+    }
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
+    if (!row) return fail(res, 401, 'You are signed out.');
+    if (!verifyPassword(String(req.body?.password ?? '').slice(0, 200), row.password_hash)) {
+      return fail(res, 401, 'Wrong password.');
+    }
+    if (row.totp_enabled) {
+      const code = String(req.body?.code ?? '');
+      if (!code) return fail(res, 400, 'Type your authenticator code.');
+      if (!(await acceptSecondFactor(row, code))) {
+        return fail(res, 401, 'That authenticator code is wrong.');
+      }
+    }
+
+    const codes = recoveryCodes();
+    const createdAt = now();
+    await tx(async (client) => {
+      await client.query('DELETE FROM account_recovery_codes WHERE user_id = $1', [row.id]);
+      for (const code of codes) {
+        await client.query(
+          'INSERT INTO account_recovery_codes (user_id, code_hash, created_at) VALUES ($1, $2, $3)',
+          [row.id, hashRecovery(code), createdAt],
+        );
+      }
+    });
+    res.json({ codes, createdAt });
   });
 
   router.get('/config', (req, res) => {

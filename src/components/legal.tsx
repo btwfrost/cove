@@ -166,7 +166,8 @@ const PRIVACY: Doc = {
     {
       heading: 'What we store',
       body: [
-        'Account: username, display name, email address, a bcrypt hash of your password (never the password itself), avatar colour, status, accent colour, bio, and — if you turn it on — your two-factor secret and hashed recovery codes.',
+        'Account: username, display name, email address, a bcrypt hash of your password (never the password itself), avatar colour, status, accent colour, bio, and — if you turn it on — your two-factor secret and hashed two-factor recovery codes.',
+        'Account recovery: hashed single-use recovery codes and the time the set was made. The codes themselves are not stored.',
         'Email security: a hashed sign-in or password-reset code, its expiry time and the number of wrong tries. The code itself is not stored.',
         'Content: your messages, reactions, servers and channels, friend requests, direct messages, and voice room joins.',
         'Bots: a bot is an account with a profile picture, banner, bio, owner, server list, scopes, a hash of its token, and the time it was last used. The token itself is not stored.',
@@ -227,7 +228,8 @@ const PRIVACY: Doc = {
       body: [
         'You can change your display name, bio, email, password and colours at any time in Account settings. You can change a bot you own from the Bots page, or with its token.',
         'You can delete a bot you own. That revokes its token, removes it from its servers, and removes its bio and pictures. Its old messages stay, shown with the name they were sent under.',
-        'You can turn two-factor on or off, and see your recovery codes when you set it up.',
+        'You can turn two-factor on or off, and see your two-factor recovery codes when you set it up.',
+        'You can make a set of account recovery codes in Account settings. They work once and are replaced when you make a new set.',
         'To export or delete your account and its data, use the contact page and pick “Privacy”, or write to support@covevoice.com. This is done within 30 days.',
         'You may ask to correct your email or other account data. You may also complain to the data-protection authority where you live.',
       ],

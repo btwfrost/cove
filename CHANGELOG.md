@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Account recovery for normal users: eight single-use codes, made in Settings → Account with the current password and two-factor when it is on. They work without email, are stored as hashes, and a successful reset removes every unused code, revokes all sessions, closes live sockets and keeps two-factor on. The public reset page also has a recovery-code tab.
+- Recovery codes are consumed in the same transaction as the password change, so two simultaneous requests cannot both use one code. Email reset and the operator command also clear the code set. A password change now closes the other devices' live sockets and keeps the current one.
+- The home page carries `FAQPage` structured data and an `Organization` contact point alongside the existing application data; the sitemap was resubmitted and IndexNow received the ten public URLs.
 - `@` mentions open a keyboard menu of people and bots in channels and direct messages.
 - Separate sounds for a channel message, a direct message, a mention, a friend request, and mute or deafen, including voice rooms. The audio context is unlocked on the first click or key press.
 - A channel or conversation keeps its scroll position across a refresh.

@@ -8,7 +8,10 @@ const sockets = new Map();
 /** @type {Map<string, string>} */
 const presence = new Map();
 
-export function addSocket(userId, ws) {
+export function addSocket(userId, ws, sessionToken = null) {
+  // The session token lets a password change close the other devices without
+  // closing the browser that made the change.
+  ws.sessionToken = sessionToken;
   let set = sockets.get(userId);
   if (!set) {
     set = new Set();
@@ -34,11 +37,12 @@ export function removeSocket(userId, ws) {
  * connected; a recovery must also close those sockets. The client sees 4401
  * and returns to the sign-in screen instead of reconnecting with an old cookie.
  */
-export function closeUserSockets(userId, reason = 'session revoked') {
+export function closeUserSockets(userId, reason = 'session revoked', { keepToken = null } = {}) {
   const set = sockets.get(userId);
   if (!set) return 0;
   let closed = 0;
   for (const ws of [...set]) {
+    if (keepToken && ws.sessionToken === keepToken) continue;
     try {
       if (ws.readyState === 1) {
         ws.close(4401, reason);

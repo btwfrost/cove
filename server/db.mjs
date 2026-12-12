@@ -368,6 +368,15 @@ CREATE TABLE IF NOT EXISTS password_resets (
   attempts   INT NOT NULL DEFAULT 0,
   sent_at    BIGINT NOT NULL
 );
+-- Single-use recovery codes that work without an email address. Only the hash
+-- is stored. Making a new set replaces every old code in one transaction.
+CREATE TABLE IF NOT EXISTS account_recovery_codes (
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code_hash  TEXT NOT NULL,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (user_id, code_hash)
+);
+-- The primary key starts with user_id, so a separate user index is redundant.
 -- The last email send is shared by every machine, so a failure on one machine
 -- shows on the status page that another machine answers.
 CREATE TABLE IF NOT EXISTS mail_health (

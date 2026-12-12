@@ -38,19 +38,45 @@ export function verifyPassword(plain, hash) {
   }
 }
 
+/** A recovery code that another request already consumed, or one that never existed. */
+export class InvalidRecoveryCodeError extends Error {
+  constructor() {
+    super('invalid recovery code');
+    this.name = 'InvalidRecoveryCodeError';
+  }
+}
+
 /**
  * Changes a password and removes every saved session in one transaction.
  * `keepSessionToken` is for a signed-in change: that browser stays, the rest
  * go. A recovery has no token, so every saved session goes. Two-factor is
  * left alone unless a recovery explicitly clears it.
+ *
+ * `consumeRecoveryCodeHash` makes the recovery code single-use even when two
+ * requests arrive together: the delete and the password update share one
+ * transaction, so only one request can delete the row and commit.
  */
 export async function changePasswordAndRevoke(
   userId,
   password,
-  { keepSessionToken = null, clearTwoFactor = false } = {},
+  {
+    keepSessionToken = null,
+    clearTwoFactor = false,
+    clearRecoveryCodes = false,
+    consumeRecoveryCodeHash = null,
+  } = {},
 ) {
   const nextHash = hashPassword(password);
   await tx(async (client) => {
+    if (consumeRecoveryCodeHash) {
+      const consumed = await client.query(
+        `DELETE FROM account_recovery_codes
+          WHERE user_id = $1 AND code_hash = $2
+          RETURNING 1`,
+        [userId, consumeRecoveryCodeHash],
+      );
+      if (consumed.rowCount !== 1) throw new InvalidRecoveryCodeError();
+    }
     if (clearTwoFactor) {
       await client.query(
         `UPDATE users
@@ -71,6 +97,17 @@ export async function changePasswordAndRevoke(
     }
     await client.query('DELETE FROM login_challenges WHERE user_id = $1', [userId]);
     await client.query('DELETE FROM password_resets WHERE user_id = $1', [userId]);
+    if (clearRecoveryCodes) {
+      // The table arrives with the account-recovery release. An operator can
+      // run the recovery command before that release has booted once, so skip
+      // the delete instead of aborting the whole password change.
+      const table = await client.query(
+        "SELECT to_regclass('account_recovery_codes') AS name",
+      );
+      if (table.rows[0]?.name) {
+        await client.query('DELETE FROM account_recovery_codes WHERE user_id = $1', [userId]);
+      }
+    }
   });
 }
 

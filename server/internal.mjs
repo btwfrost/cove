@@ -80,8 +80,9 @@ export function createBusRouter(express) {
   // request is private, secret-checked and has no public proxy path.
   router.post('/internal/revoke-user', (req, res) => {
     const userId = String(req.body?.userId ?? '');
+    const keepToken = String(req.body?.keepToken ?? '').slice(0, 200);
     if (!userId || userId.length > 64) return res.status(400).json({ error: 'bad user' });
-    return res.json({ closed: closeUserSockets(userId) });
+    return res.json({ closed: closeUserSockets(userId, 'session revoked', { keepToken }) });
   });
 
   return router;

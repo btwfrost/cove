@@ -21,13 +21,25 @@ breach of the terms.
 There is no paid bug bounty. The operator will confirm the report, fix what is
 confirmed, and credit the reporter if they ask.
 
+## Account recovery
+
+A normal account can use a saved account recovery code at `/reset` when email
+reset is not available. Codes are made only while signed in, need the current
+password (and a second factor when two-factor is on), are stored as hashes, and
+work once. A successful reset changes the password, deletes every saved session, closes
+live sockets on the local machine and asks every configured peer to close its
+own, removes the remaining codes and leaves two-factor on. The public route has
+an IP rate limit and gives the same answer for a wrong account and a wrong code.
+
 ## Operator account recovery
 
-The operator account has no public reset route. Recovery needs shell access to
-a Cove machine. Read **[docs/OPERATOR_RECOVERY.md](docs/OPERATOR_RECOVERY.md)**
-before you use it. The command accepts only `OPERATOR_USERNAME` (default
-`hunter`), reads the password from stdin, deletes saved sessions and closes live
-sockets on every machine when the machine bus is on.
+The operator account has no special public reset route. If it has saved account
+recovery codes, the normal `/reset` flow works. Without them, recovery needs
+shell access to a Cove machine. Read
+**[docs/OPERATOR_RECOVERY.md](docs/OPERATOR_RECOVERY.md)** before you use it.
+The command accepts only `OPERATOR_USERNAME` (default `hunter`), reads the
+password from stdin, deletes saved sessions, clears account recovery codes and
+closes live sockets on every machine when the machine bus is on.
 
 ## Supported version
 

@@ -670,8 +670,9 @@ const BODY = `
           <details>
             <summary>Can I delete my account?</summary>
             <p>
-              Yes, in Account settings. Your messages and pictures go with it. A server
-              owner can also set an old-message limit of 30, 90 or 365 days.
+              Ask the operator from the contact page. Your profile, messages and pictures
+              go with the account. A server owner can also set an old-message limit of 30,
+              90 or 365 days.
             </p>
           </details>
           <details>
@@ -723,6 +724,12 @@ function structuredData(build) {
             height: 512,
           },
           sameAs: ['https://github.com/btwfrost/cove'],
+          contactPoint: {
+            '@type': 'ContactPoint',
+            contactType: 'customer support',
+            email: 'support@covevoice.com',
+            url: 'https://covevoice.com/contact',
+          },
         },
         {
           '@type': 'SoftwareApplication',
@@ -748,8 +755,62 @@ function structuredData(build) {
             'Screen share',
             'Pictures, GIFs and short clips',
             'A Windows app that updates itself',
+            'Two-factor sign-in and account recovery codes',
           ],
           offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+        },
+        {
+          '@type': 'FAQPage',
+          mainEntity: [
+            {
+              '@type': 'Question',
+              name: 'Is Cove really free?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Yes. There is no paid tier and no Nitro. Voice goes straight between browsers, so a call adds no per-minute bill. The code is MIT, so you can run your own copy too.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'How is this different from Discord?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Discord is a large company product with a paid tier. Cove is one small open source app: no phone number, no tracking, no heavy client, and you can host it yourself. It has fewer features, and it says so.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'Why choose Cove over Fluxer or Stoat?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Both are good projects, and both need far more services to run. Cove aims at the same chat and voice basics with one app and one database, so a small group can host it on a cheap machine and keep it quick. If you want a large public network, they are the better fit.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'Do you record calls?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'No. Audio passes between the browsers. The Cove app server only helps the two sides find each other. When a direct path is blocked, a Cloudflare relay carries the call; Cove does not record it.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'Can I delete my account?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'Ask the operator from the contact page. Your profile, messages and pictures go with the account. A server owner can also set an old-message limit of 30, 90 or 365 days.',
+              },
+            },
+            {
+              '@type': 'Question',
+              name: 'Can I run my own Cove?',
+              acceptedAnswer: {
+                '@type': 'Answer',
+                text: 'The MIT licence lets you. The repository does not include a full install guide and the operator does not support other deployments, so you work it out from the code and the deploy files. You need Node, PostgreSQL and a host that keeps a WebSocket open.',
+              },
+            },
+          ],
         },
       ],
     },

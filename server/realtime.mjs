@@ -258,7 +258,7 @@ export function attachRealtime(server) {
     });
 
     const first = !hasSockets(userId);
-    addSocket(userId, ws);
+    addSocket(userId, ws, token);
     // A bot is online while its socket is open, even though its saved status
     // stays offline so it does not look like a person who forgot to leave.
     if (first) setPresence(userId, isBot ? 'online' : user.status);

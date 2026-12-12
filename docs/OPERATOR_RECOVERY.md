@@ -1,6 +1,8 @@
 # Operator account recovery
 
-Cove has no public password reset for the operator account. A reset needs shell
+Cove has a public recovery flow for normal accounts that saved recovery codes.
+The operator account can use it too, but only if it made a set beforehand. When
+the codes are lost, a reset needs shell
 access to the service and the database connection that the service already has.
 
 ## Check the account
@@ -61,14 +63,16 @@ socket with code 4401.
 
 ## Why this is not a web route
 
-A web reset for the operator would need a second proof of ownership. The
-operator account usually has no email. A public route with a weaker proof would
-let an attacker take over the service. Shell access is already equal to full
-control, so the recovery command adds no new public path.
+A web reset for the operator without a saved code would need another proof of
+ownership. The operator account usually has no email, and a public route with a
+weaker proof would let an attacker take over the service. Account recovery
+codes are that proof when the operator makes them. Shell access is already equal
+to full control, so the command adds no new public path for the no-code case.
 
 ## Limits
 
 - The command does not restore deleted messages, servers or pictures.
 - It does not change the username, email or profile.
-- It cannot help a normal user without an email. That user must contact the
-  operator from a signed-in device or make a new account.
+- It cannot help a normal user without a recovery code. That user must contact
+  the operator from a signed-in device, use a saved account recovery code, or
+  make a new account.

@@ -161,6 +161,11 @@ export const api = {
       method: 'POST',
       body: json(body),
     }),
+  recoveryReset: (body: { identifier: string; code: string; password: string }) =>
+    request<{ ok: true; message: string; twoFactorRequired: boolean }>('/auth/recovery', {
+      method: 'POST',
+      body: json(body),
+    }),
   logout: () => request<{ ok: true }>('/auth/logout', { method: 'POST' }),
 
   updateMe: (body: {
@@ -189,6 +194,13 @@ export const api = {
     newPassword: string;
     code?: string;
   }) => request<{ ok: true }>('/me/password', { method: 'POST', body: json(body) }),
+  recoveryCodeStatus: () =>
+    request<{ count: number; createdAt: number | null }>('/me/recovery-codes'),
+  createRecoveryCodes: (body: { password: string; code?: string }) =>
+    request<{ codes: string[]; createdAt: number }>('/me/recovery-codes', {
+      method: 'POST',
+      body: json(body),
+    }),
 
   /** Sends the raw image or video bytes. The server checks the type and the size. */
   uploadImage: async (

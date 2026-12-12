@@ -162,6 +162,8 @@ async function main() {
 
   await changePasswordAndRevoke(row.id, password, {
     clearTwoFactor: Boolean(values['clear-2fa']),
+    // The old recovery set must die with the old password.
+    clearRecoveryCodes: true,
   });
   const changedAt = new Date().toISOString();
   await closeLiveSockets(row.id);

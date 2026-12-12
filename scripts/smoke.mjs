@@ -1989,6 +1989,138 @@ try {
     JSON.stringify(messagesAfterBotDelete.data.messages?.slice(-3)),
   );
 
+  /* ------------------------------------------------- account recovery codes */
+
+  // Alice has no verified email in this run, so a code is the only way back in.
+  const noCodesYet = await alice.request('GET', '/me/recovery-codes');
+  check(
+    'a new account starts with no recovery codes',
+    noCodesYet.status === 200 && noCodesYet.data?.count === 0,
+    JSON.stringify(noCodesYet.data),
+  );
+
+  const badCodePassword = await alice.request('POST', '/me/recovery-codes', {
+    password: 'not-the-password',
+  });
+  check('making recovery codes needs the current password', badCodePassword.status === 401);
+
+  const madeCodes = await alice.request('POST', '/me/recovery-codes', {
+    password: 'cove-test-123',
+  });
+  check(
+    'a signed-in person can make eight recovery codes',
+    madeCodes.status === 200 &&
+      Array.isArray(madeCodes.data?.codes) &&
+      madeCodes.data.codes.length === 8,
+    JSON.stringify(madeCodes.data),
+  );
+  const firstRecoveryCode = madeCodes.data?.codes?.[0] ?? '';
+
+  const replacedCodes = await alice.request('POST', '/me/recovery-codes', {
+    password: 'cove-test-123',
+  });
+  check(
+    'making a new set replaces the old set',
+    replacedCodes.status === 200 && replacedCodes.data?.codes?.length === 8,
+    JSON.stringify(replacedCodes.data),
+  );
+  const liveRecoveryCode = replacedCodes.data?.codes?.[0] ?? '';
+
+  const statusWithCodes = await alice.request('GET', '/me/recovery-codes');
+  check(
+    'the settings page can see eight unused codes without seeing them',
+    statusWithCodes.status === 200 && statusWithCodes.data?.count === 8,
+    JSON.stringify(statusWithCodes.data),
+  );
+
+  const recoveryClient = new Client('recovery');
+  const replacedCode = await recoveryClient.request('POST', '/auth/recovery', {
+    identifier: 'alice',
+    code: firstRecoveryCode,
+    password: 'cove-recovery-123',
+  });
+  check('a replaced recovery code is refused', replacedCode.status === 400);
+
+  const wrongRecovery = await recoveryClient.request('POST', '/auth/recovery', {
+    identifier: 'alice',
+    code: 'AAAAA-AAAAA',
+    password: 'cove-recovery-123',
+  });
+  check('a wrong recovery code gives the same answer', wrongRecovery.status === 400);
+
+  // The socket was open before the reset. A copied cookie must not keep it alive.
+  const socketClosed = new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(null), 2500);
+    aliceWs.once('close', (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
+
+  const recovered = await recoveryClient.request('POST', '/auth/recovery', {
+    identifier: 'alice',
+    code: liveRecoveryCode,
+    password: 'cove-recovery-123',
+  });
+  check(
+    'a valid recovery code changes the password without email',
+    recovered.status === 200 && recovered.data?.ok === true,
+    JSON.stringify(recovered.data),
+  );
+  check('a recovery reset says two-factor was kept', recovered.data?.twoFactorRequired === false);
+  check('the live socket is closed after recovery', (await socketClosed) === 4401);
+
+  const oldSession = await alice.request('GET', '/me');
+  check('a recovery reset revokes the old session', oldSession.status === 401);
+
+  const usedAgain = await recoveryClient.request('POST', '/auth/recovery', {
+    identifier: 'alice',
+    code: liveRecoveryCode,
+    password: 'cove-recovery-456',
+  });
+  check('a recovery code works only once', usedAgain.status === 400);
+
+  const recoveredClient = new Client('recovered');
+  const recoveredLogin = await recoveredClient.request('POST', '/auth/login', {
+    username: 'alice',
+    password: 'cove-recovery-123',
+    turnstileToken: 'good-token',
+  });
+  check('the new password signs in after recovery', recoveredLogin.status === 200, JSON.stringify(recoveredLogin.data));
+  const noCodesLeft = await recoveredClient.request('GET', '/me/recovery-codes');
+  check(
+    'a recovery reset removes the whole code set',
+    noCodesLeft.status === 200 && noCodesLeft.data?.count === 0,
+    JSON.stringify(noCodesLeft.data),
+  );
+
+  // Five requests hold the same code at once. The delete and password update
+  // share one transaction, so exactly one may win.
+  const raceCodes = await recoveredClient.request('POST', '/me/recovery-codes', {
+    password: 'cove-recovery-123',
+  });
+  const raceCode = raceCodes.data?.codes?.[0] ?? '';
+  check('a fresh set is made for the race test', raceCodes.status === 200 && Boolean(raceCode));
+  const raceAttempts = await Promise.all(
+    Array.from({ length: 5 }, () =>
+      fetch(`${base}/api/auth/recovery`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          identifier: 'alice',
+          code: raceCode,
+          password: 'cove-race-password-123',
+        }),
+      }).then(async (res) => ({ status: res.status, data: await res.text() })),
+    ),
+  );
+  check(
+    'only one of five concurrent recovery requests succeeds',
+    raceAttempts.filter((entry) => entry.status === 200).length === 1 &&
+      raceAttempts.filter((entry) => entry.status === 400).length === 4,
+    JSON.stringify(raceAttempts.map((entry) => entry.status)),
+  );
+
   bobWs.close();
   aliceWs.close();
   const offline = await alice.wait('presence').catch(() => null);
