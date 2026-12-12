@@ -776,11 +776,18 @@ function showMainWindow() {
  * so a call or a direct message still reaches the person. Quit from the tray
  * menu (or the Cove menu) really ends the process.
  */
-function createTray() {
+async function createTray() {
   if (SMOKE || tray) return;
   try {
-    const icon = path.join(__dirname, 'build', 'icon.ico');
-    tray = new Tray(fs.existsSync(icon) ? icon : path.join(__dirname, 'build', 'icon.png'));
+    const localIcons = [
+      path.join(__dirname, 'build', 'icon.ico'),
+      path.join(process.resourcesPath ?? '', 'icon.ico'),
+    ];
+    const found = localIcons.find((candidate) => fs.existsSync(candidate));
+    // The packaged app's own icon is always present, even if the build folder
+    // was left out. It is a reliable fallback for the notification area.
+    const image = found ?? (await app.getFileIcon(process.execPath, { size: 'small' }));
+    tray = new Tray(image);
     tray.setToolTip('Cove');
     tray.setContextMenu(
       Menu.buildFromTemplate([
@@ -846,9 +853,9 @@ if (!gotLock) {
     showMainWindow();
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     buildMenu();
-    createTray();
+    await createTray();
     updater = setupUpdater();
     app.setAppUserModelId('com.cove.desktop');
     lockPermissions();

@@ -1,6 +1,6 @@
 {
   "name": "cove-desktop",
-  "version": "1.0.8",
+  "version": "1.0.9",
   "private": true,
   "description": "Cove for Windows: the chat and voice app in its own window.",
   "author": {
@@ -28,6 +28,12 @@
       "output": "release",
       "buildResources": "build"
     },
+    "extraResources": [
+      {
+        "from": "build/icon.ico",
+        "to": "icon.ico"
+      }
+    ],
     "publish": [
       {
         "provider": "generic",
