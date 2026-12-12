@@ -4,8 +4,10 @@ import {
   Check,
   Clock,
   Copy,
+  Crown,
   Flag,
   Gavel,
+  Shield,
   MessageSquare,
   UserMinus,
   UserPlus,
@@ -52,7 +54,9 @@ export function moderationRights(
   const permissions = me?.permissions ?? [];
   const owner = guild.role === 'owner';
   const admin = guild.role === 'admin';
-  const above = owner || (admin && target.role === 'member');
+  // A made role can give a plain member timeout or ban power. It still may
+  // not act on an admin, and it never gets role or ownership control.
+  const above = owner || (target.role === 'member' && (admin || me?.role === 'member'));
 
   return {
     target,
@@ -94,10 +98,16 @@ export async function acceptFriendRequest(person: Person) {
 }
 
 export async function removeFriendLink(person: Person) {
+  const pending = friendRelation(person.id) === 'outgoing';
   try {
     await api.removeFriend(person.id);
     await refreshFriends();
-    toast(`${person.displayName} is no longer a friend.`, 'success');
+    toast(
+      pending
+        ? `Friend request to ${person.displayName} cancelled.`
+        : `${person.displayName} is no longer a friend.`,
+      'success',
+    );
   } catch (error) {
     toast(error instanceof Error ? error.message : 'Could not remove that friend.', 'error');
   }
@@ -293,6 +303,37 @@ export function userMenuEntries({
           : []),
       ],
     });
+  }
+  if (rights.canManageRole && guild && rights.target) {
+    const target = rights.target;
+    const roleEntries: MenuEntry[] = [];
+    if (target.role === 'member') {
+      roleEntries.push({
+        kind: 'item',
+        label: 'Make admin',
+        icon: <Shield size={14} />,
+        run: () => void setPersonRole(guild, target, 'admin'),
+      });
+    }
+    if (target.role === 'admin') {
+      roleEntries.push({
+        kind: 'item',
+        label: 'Make member',
+        icon: <Shield size={14} />,
+        run: () => void setPersonRole(guild, target, 'member'),
+      });
+    }
+    if (rights.canGiveServer) {
+      roleEntries.push({
+        kind: 'item',
+        label: 'Hand over the server',
+        icon: <Crown size={14} />,
+        run: () => void giveServerTo(guild, target),
+      });
+    }
+    if (roleEntries.length > 0) {
+      entries.push({ kind: 'submenu', label: 'Server role', icon: <Shield size={14} />, entries: roleEntries });
+    }
   }
   if (rights.canKick && guild && rights.target) {
     entries.push({

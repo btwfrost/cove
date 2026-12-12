@@ -290,7 +290,11 @@ function Menu({
       }
       if (!boxRef.current?.contains(target)) onClose();
     }
-    function onScroll() {
+    function onScroll(event: Event) {
+      // The menu is allowed to scroll itself. Only a scroll in the page behind
+      // it should dismiss the menu.
+      const target = event.target;
+      if (target instanceof Node && boxRef.current?.contains(target)) return;
       onClose();
     }
     window.addEventListener('mousedown', outside, true);
@@ -370,20 +374,45 @@ export function useContextMenu() {
  */
 export function longPress(openAt: (x: number, y: number) => void, delay = 520) {
   let timer: number | null = null;
+  let resetClick: number | null = null;
+  let fired = false;
   const cancel = () => {
     if (timer !== null) {
       window.clearTimeout(timer);
       timer = null;
     }
   };
+  const forgetClick = () => {
+    fired = false;
+    if (resetClick !== null) {
+      window.clearTimeout(resetClick);
+      resetClick = null;
+    }
+  };
   return {
     onTouchStart: (event: React.TouchEvent) => {
       const touch = event.touches[0];
       cancel();
-      timer = window.setTimeout(() => openAt(touch.clientX, touch.clientY), delay);
+      forgetClick();
+      timer = window.setTimeout(() => {
+        timer = null;
+        fired = true;
+        // Some browsers send no click after a long touch. Do not let the flag
+        // eat the reader's next real click.
+        resetClick = window.setTimeout(forgetClick, 1200);
+        openAt(touch.clientX, touch.clientY);
+      }, delay);
     },
     onTouchEnd: cancel,
     onTouchCancel: cancel,
     onTouchMove: cancel,
+    // A long touch still produces a click on release. Stop that click before
+    // the row's own onClick can open the profile under the new menu.
+    onClickCapture: (event: React.MouseEvent) => {
+      if (!fired) return;
+      event.preventDefault();
+      event.stopPropagation();
+      forgetClick();
+    },
   };
 }

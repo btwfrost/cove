@@ -5,7 +5,7 @@ import { refreshFriends, store, toast, useApp } from '../../lib/store';
 import type { User } from '../../lib/types';
 import { Avatar, Button, Field, inputClass } from '../ui';
 import { blockPerson } from '../layout/actions';
-import { openProfile } from '../userActions';
+import { acceptFriendRequest, openProfile, removeFriendLink } from '../userActions';
 import { startDm } from './shared';
 
 type Tab = 'all' | 'online' | 'pending' | 'add';
@@ -151,13 +151,7 @@ export function FriendsView() {
                     <Button
                       variant="primary"
                       className="px-3 py-1.5 text-xs"
-                      onClick={() =>
-                        void api
-                          .acceptFriend(user.id)
-                          .then(() => refreshFriends())
-                          .then(() => toast(`You and ${user.displayName} are friends.`, 'success'))
-                          .catch((error: Error) => toast(error.message, 'error'))
-                      }
+                      onClick={() => void acceptFriendRequest(user)}
                     >
                       <Check size={14} /> Accept
                     </Button>
@@ -221,12 +215,7 @@ export function FriendsView() {
                     <Button
                       variant="ghost"
                       className="px-3 py-1.5 text-xs"
-                      onClick={() =>
-                        void api
-                          .removeFriend(user.id)
-                          .then(() => refreshFriends())
-                          .catch((error: Error) => toast(error.message, 'error'))
-                      }
+                      onClick={() => void removeFriendLink(user)}
                     >
                       Cancel
                     </Button>

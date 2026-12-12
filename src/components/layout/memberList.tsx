@@ -1,13 +1,13 @@
 import { useMemo, useState } from 'react';
 import { Clock, Crown, Search, Shield } from 'lucide-react';
-import { guildById, openModal, useApp } from '../../lib/store';
+import { guildById, useApp } from '../../lib/store';
 import { lastSeenLabel } from '../../lib/presence';
 import { memberRoleColor } from '../../lib/roles';
 import { useNow } from '../../lib/useNow';
 import { useContextMenu, longPress } from '../contextMenu';
 import type { GuildMember } from '../../lib/types';
 import { Avatar } from '../ui';
-import { userMenuEntries } from '../userActions';
+import { openProfile, userMenuEntries } from '../userActions';
 
 /* --------------------------------------------------------------- members */
 
@@ -98,9 +98,11 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                 <button
                   key={member.id}
                   type="button"
-                  onClick={() =>
-                    openModal({ kind: 'user-profile', userId: member.id, guildId: guild.id })
-                  }
+                  onClick={() => {
+                    // A long press opens the menu; its release must not also
+                    // put a profile on top of that menu.
+                    if (!menu.isOpen) openProfile(member, guild);
+                  }}
                   onContextMenu={(event) => menu.openEvent(event, entriesFor(member))}
                   {...longPress((x, y) => menu.openAt(x, y, entriesFor(member)))}
                   className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition hover:bg-ink-800"

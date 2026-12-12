@@ -152,6 +152,9 @@ export function MessageRow({
   }
 
   const menu = useContextMenu();
+  const showProfile = () => {
+    if (!menu.isOpen && member) openProfile(member, guild);
+  };
   const personEntries = () =>
     member
       ? userMenuEntries({
@@ -194,7 +197,7 @@ export function MessageRow({
           ) : member ? (
             <button
               type="button"
-              onClick={() => openProfile(member, guild)}
+              onClick={showProfile}
               onContextMenu={openPersonMenu}
               aria-label={`Open ${name}'s profile`}
               className="rounded-full transition hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tide-400"
@@ -212,7 +215,7 @@ export function MessageRow({
               {member ? (
                 <button
                   type="button"
-                  onClick={() => openProfile(member, guild)}
+                  onClick={showProfile}
                   onContextMenu={openPersonMenu}
                   className="text-left text-[0.9rem] font-semibold text-slate-100 transition hover:underline"
                   style={roleColor ? { color: roleColor } : undefined}
