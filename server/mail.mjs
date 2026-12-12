@@ -2,8 +2,10 @@
 //
 // Mailjet needs two values: an API key (the username) and a secret key (the
 // password). Both are read from the environment, never from the repo.
-const API_KEY = String(process.env.MAILJET_API_KEY ?? '').trim();
-const SECRET_KEY = String(process.env.MAILJET_SECRET_KEY ?? '').trim();
+// The Fly secrets are named MAIL_API_KEY and MAIL_SECRET_API. The Mailjet
+// names still work for a self-hosted copy.
+const API_KEY = String(process.env.MAILJET_API_KEY ?? process.env.MAIL_API_KEY ?? '').trim();
+const SECRET_KEY = String(process.env.MAILJET_SECRET_KEY ?? process.env.MAIL_SECRET_API ?? '').trim();
 const FROM = String(process.env.MAIL_FROM ?? 'no-reply@covevoice.com').trim();
 const FROM_NAME = String(process.env.MAIL_FROM_NAME ?? 'Cove').trim();
 

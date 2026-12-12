@@ -9,6 +9,19 @@ import { invalidateGuildCache } from '../rooms.mjs';
 import { botFromRequest, botPayload, botScopes, hashBotToken, newBotToken } from '../bots.mjs';
 
 const USERNAME = /^[a-z0-9][a-z0-9._-]{2,23}$/;
+// Names that look official. A bot must not pretend to be Cove or a moderator.
+const RESERVED = new Set([
+  'admin',
+  'administrator',
+  'cove',
+  'support',
+  'mod',
+  'moderator',
+  'system',
+  'hunter',
+  'operator',
+  'staff',
+]);
 const MAX_CONTENT = 4000;
 
 function text(value, max) {
@@ -91,6 +104,7 @@ export function addBotRoutes(router, deps) {
     if (!USERNAME.test(username)) {
       return fail(res, 400, 'Use 3 to 24 letters, numbers, dots, dashes or underscores.');
     }
+    if (RESERVED.has(username)) return fail(res, 400, 'That username is reserved.');
     if (!rateLimit(`bot-create:${req.user.id}`, 10, 60 * 60_000)) {
       return fail(res, 429, 'Too many bots. Try again later.');
     }
@@ -105,7 +119,7 @@ export function addBotRoutes(router, deps) {
     const time = now();
     await run(
       `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at, is_bot)
-       VALUES ($1, $2, $3, $4, '#7c9cff', $5, 'offline', $6, TRUE)`,
+       VALUES ($1, $2, $3, $4, '#7c9cff', $5, 'online', $6, TRUE)`,
       [id, username, name, `bot:${crypto.randomBytes(24).toString('hex')}`, String(Math.floor(1000 + Math.random() * 9000)), time],
     );
     await run(

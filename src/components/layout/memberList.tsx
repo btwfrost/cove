@@ -148,7 +148,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
           member.username.toLowerCase().includes(wanted);
         if (!matches) continue;
       }
-      const status = presence[member.id] ?? 'offline';
+      const status = member.isBot ? 'online' : (presence[member.id] ?? 'offline');
       if (status === 'offline') offline.push(member);
       else online.push(member);
     }
@@ -198,7 +198,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
           </p>
           <div className="space-y-0.5">
             {group.members.map((member) => {
-              const status = presence[member.id] ?? 'offline';
+              const status = member.isBot ? 'online' : (presence[member.id] ?? 'offline');
               const kept = Boolean(stale[member.id]);
               const seen =
                 status === 'offline' || kept

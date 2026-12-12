@@ -432,6 +432,20 @@ export function BotsPage() {
           </div>
         </section>
 
+        <section className="rounded-xl border border-white/10 bg-ink-850 p-4">
+          <h2 className="text-sm font-semibold">Rules for bots</h2>
+          <ul className="mt-2 space-y-1 text-xs leading-relaxed text-slate-400">
+            <li>Follow the server rules and the Cove rules.</li>
+            <li>No spam, scams, harassment or illegal content.</li>
+            <li>The owner is responsible for what the bot says and does.</li>
+            <li>Keep the token private. A leaked token can post as the bot.</li>
+            <li>Bots that break the rules are removed. Report a bot message from its menu.</li>
+          </ul>
+          <a href="/rules" className="mt-3 inline-block text-xs text-tide-300 hover:text-tide-200">
+            Read the full rules
+          </a>
+        </section>
+
         <p className="text-center text-xs text-slate-400">
           Keep tokens private. Delete a bot to revoke every token it has.
         </p>

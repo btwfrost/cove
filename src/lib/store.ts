@@ -194,6 +194,11 @@ export function applyBootstrap(data: Bootstrap) {
     ...known.presence,
     [data.user.id]: data.user.status,
   };
+  // A bot is always shown as online. It has no browser session to keep a
+  // presence socket open, and its owner expects to see it in the server.
+  for (const guild of data.guilds) {
+    for (const member of guild.members) if (member.isBot) presence[member.id] = 'online';
+  }
   // Only a server answer carries a time. The browser clock never stamps a
   // presence, so a clock that is ahead cannot reject a real answer.
   const presenceAt: Record<string, number> = { ...known.presenceAt };

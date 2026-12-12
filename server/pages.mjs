@@ -381,7 +381,7 @@ const FAQ_ITEMS = [
     q: 'Is Cove free to use?',
     a: [
       'Yes. Every feature is free: servers, channels, roles, direct messages, voice rooms, screen share and the Windows app. There is no paid tier, no message limit you can buy your way out of, and no advertising.',
-      'The live site costs about three dollars a month to run. Voice is peer to peer, so a long call does not add to that bill.',
+      'The live site costs under fifteen dollars a month to run. Voice is peer to peer, so a long call does not add to that bill.',
     ],
   },
   {

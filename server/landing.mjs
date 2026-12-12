@@ -451,7 +451,7 @@ const BODY = `
 
       <section class="l-sec" id="servers" aria-labelledby="servers-title">
         <p class="l-label">Servers</p>
-        <h2 class="l-h2" id="servers-title">Three places. One room.</h2>
+        <h2 class="l-h2" id="servers-title">${regionList().length} places. One room.</h2>
         <p class="l-sub">
           Cove runs in __WHERE__. The closest one answers you, so a message does not cross
           the world twice. Everyone still shares the same servers, channels and voice rooms.

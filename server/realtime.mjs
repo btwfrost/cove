@@ -325,15 +325,19 @@ export function attachRealtime(server) {
           await announce(roomId, { type: 'voice:leave', channelId: roomId, userId });
           await endCallIfEmpty(roomId);
         }
-        setPresence(userId, 'offline');
         const leftAt = Date.now();
         await run('UPDATE users SET last_seen = $1 WHERE id = $2', [leftAt, userId]);
-        await sendToPeers(userId, {
-          type: 'presence',
-          userId,
-          status: 'offline',
-          at: leftAt,
-        });
+        // A bot stays online in the member list even when its socket closes:
+        // an owner expects it to be there, and it acts through the API anyway.
+        if (!isBot) {
+          setPresence(userId, 'offline');
+          await sendToPeers(userId, {
+            type: 'presence',
+            userId,
+            status: 'offline',
+            at: leftAt,
+          });
+        }
       })().catch((error) => console.error('[ws] close', error.message));
     });
 

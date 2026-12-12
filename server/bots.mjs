@@ -45,7 +45,7 @@ export function botPayload(row) {
     username: row.username,
     displayName: row.display_name,
     avatarColor: row.avatar_color,
-    status: 'offline',
+    status: row.status === 'invisible' ? 'online' : (row.status ?? 'online'),
     tag: row.tag,
     isBot: true,
     scopes: botScopes(row),
