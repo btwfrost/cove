@@ -183,6 +183,9 @@ function MessageList({
   const [editingId, setEditingId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  // Distance from the bottom before this render. This survives a missed
+  // scroll event, so a new picture does not pull a reader away from old text.
+  const lastDistance = useRef(0);
   const [showJump, setShowJump] = useState(false);
 
   useLayoutEffect(() => {
@@ -194,7 +197,10 @@ function MessageList({
 
   useLayoutEffect(() => {
     const node = scrollRef.current;
-    if (node && stick.current) node.scrollTop = node.scrollHeight;
+    if (!node) return;
+    const wasAtBottom = stick.current || lastDistance.current < 120;
+    stick.current = wasAtBottom;
+    if (wasAtBottom) node.scrollTop = node.scrollHeight;
   }, [messages]);
 
   // A picture or GIF grows after the first scroll. If the reader was at the
@@ -235,6 +241,12 @@ function MessageList({
   }
 
   const canModerate = role === 'owner' || role === 'admin';
+
+  const beforeRender = scrollRef.current;
+  if (beforeRender) {
+    lastDistance.current =
+      beforeRender.scrollHeight - beforeRender.scrollTop - beforeRender.clientHeight;
+  }
 
   return (
     <div className="relative min-h-0 flex-1">

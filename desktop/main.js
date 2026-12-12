@@ -12,7 +12,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
-const { app, BrowserWindow, Menu, dialog, session, shell, ipcMain } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  dialog,
+  session,
+  shell,
+  ipcMain,
+  desktopCapturer,
+} = require('electron');
 
 const SITE = (process.env.COVE_URL || 'https://covevoice.com').replace(/\/$/, '');
 const SITE_ORIGIN = new URL(SITE).origin;
@@ -502,12 +511,53 @@ function lockPermissions() {
     const cove = origin === SITE_ORIGIN || origin === 'https://www.covevoice.com';
     // 'media' is the microphone; 'notifications' lets a call or a mention show
     // a Windows notice while the window is behind another one.
-    callback(cove && (permission === 'media' || permission === 'notifications'));
+    callback(
+      cove &&
+        (permission === 'media' || permission === 'notifications' || permission === 'display-capture'),
+    );
   });
 
   session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
     const cove = requestingOrigin === SITE_ORIGIN || requestingOrigin === 'https://www.covevoice.com';
-    return cove && (permission === 'media' || permission === 'notifications');
+    return (
+      cove &&
+      (permission === 'media' || permission === 'notifications' || permission === 'display-capture')
+    );
+  });
+
+  // The web page asks for a screen. Electron has no picker of its own here, so
+  // show a small native list and hand back only the chosen screen or window.
+  session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    try {
+      const sources = await desktopCapturer.getSources({
+        types: ['screen', 'window'],
+        thumbnailSize: { width: 0, height: 0 },
+        fetchWindowIcons: false,
+      });
+      const shown = sources.slice(0, 8);
+      if (shown.length === 0) {
+        callback({});
+        return;
+      }
+      const labels = shown.map((source) => source.name?.trim() || 'Screen');
+      const options = {
+        type: 'question',
+        buttons: [...labels, 'Cancel'],
+        defaultId: 0,
+        cancelId: labels.length,
+        title: 'Share a screen',
+        message: 'Choose what to share',
+        detail: 'Only the selected screen or window is sent to the call.',
+      };
+      const choice =
+        mainWindow && !mainWindow.isDestroyed()
+          ? await dialog.showMessageBox(mainWindow, options)
+          : await dialog.showMessageBox(options);
+      const source = shown[choice.response];
+      callback(source ? { video: source } : {});
+    } catch {
+      callback({});
+    }
   });
 }
 

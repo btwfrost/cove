@@ -36,9 +36,12 @@ export async function sendMail({ to, subject, text, html }) {
         ],
       }),
     });
-    if (!response.ok) {
-      const body = await response.text().catch(() => '');
-      console.error('[mail] Mailjet said', response.status, body.slice(0, 300));
+    const body = await response.json().catch(() => null);
+    // Mailjet answers 200 even when a single message fails, so read the
+    // per-message status instead of trusting the HTTP code alone.
+    const status = body?.Messages?.[0]?.Status;
+    if (!response.ok || (status && status !== 'success')) {
+      console.error('[mail] Mailjet said', response.status, JSON.stringify(body).slice(0, 300));
       return { ok: false, error: 'The mail service did not accept the message.' };
     }
     return { ok: true };

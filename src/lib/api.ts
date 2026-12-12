@@ -257,6 +257,8 @@ export const api = {
     request<{ ok: true }>(`/dms/${dmId}/read`, { method: 'POST', body: json({ at }) }),
   dmTyping: (dmId: string) =>
     request<{ ok: true }>(`/dms/${dmId}/typing`, { method: 'POST' }),
+  declineCall: (dmId: string) =>
+    request<{ ok: true }>(`/dms/${dmId}/decline-call`, { method: 'POST' }),
 
   twoFactorSetup: (password: string) =>
     request<{ secret: string; otpauthUrl: string; recoveryCodes: string[] }>('/2fa/setup', {

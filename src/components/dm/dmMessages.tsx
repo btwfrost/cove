@@ -15,6 +15,9 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  // Distance from the bottom before this render. A programmatic scroll or a
+  // missed scroll event must not turn a reader into a jump-to-bottom.
+  const lastDistance = useRef(0);
 
   const members: GuildMember[] = own ? [asMember(own), asMember(peer)] : [asMember(peer)];
 
@@ -27,7 +30,10 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
 
   useLayoutEffect(() => {
     const node = scrollRef.current;
-    if (node && stick.current) node.scrollTop = node.scrollHeight;
+    if (!node) return;
+    const wasAtBottom = stick.current || lastDistance.current < 120;
+    stick.current = wasAtBottom;
+    if (wasAtBottom) node.scrollTop = node.scrollHeight;
   }, [messages]);
 
   // Keep the newest picture in view when it finishes loading.
@@ -47,6 +53,12 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
       observer.disconnect();
     };
   }, [dmId, messages.length]);
+
+  const beforeRender = scrollRef.current;
+  if (beforeRender) {
+    lastDistance.current =
+      beforeRender.scrollHeight - beforeRender.scrollTop - beforeRender.clientHeight;
+  }
 
   return (
     <div className="min-h-0 flex-1">

@@ -16,6 +16,7 @@ import { createBusRouter } from './internal.mjs';
 import { contentPages } from './pages.mjs';
 import { landingPage } from './landing.mjs';
 import { startMediaPrune } from './mediaPrune.mjs';
+import { startHelperBot } from './helperBot.mjs';
 
 // A failed request must never end the whole service. Express 4 does not catch a
 // rejected handler, so this is the last line of defence: log it and keep going.
@@ -71,7 +72,7 @@ app.use((req, res, next) => {
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader(
     'Permissions-Policy',
-    'microphone=(self), camera=(), geolocation=(), payment=(), usb=()',
+    'microphone=(self), display-capture=(self), camera=(), geolocation=(), payment=(), usb=()',
   );
   // req.secure already follows X-Forwarded-Proto when trust proxy is on.
   // Never trust the env flag alone: plain http must stay usable for local runs.
@@ -414,6 +415,7 @@ attachRealtime(server);
 
 server.listen(PORT, HOST, () => {
   console.log(`Cove listening on http://${HOST}:${PORT}`);
+  startHelperBot({ port: PORT });
 });
 
 function shutdown() {

@@ -218,6 +218,15 @@ export function addDmRoutes(router, deps) {
     res.json({ dms: await dmList(req.user.id) });
   });
 
+  // Ignore, or a ring that timed out, ends the call for both people. Without
+  // this the caller sits alone in an empty room until they leave by hand.
+  router.post('/dms/:dmId/decline-call', requireAuth, async (req, res) => {
+    const dm = await dmForUser(req.params.dmId, req.user.id);
+    if (!dm) return fail(res, 404, 'Conversation not found.');
+    for (const id of [dm.user_a, dm.user_b]) sendToUser(id, { type: 'dm:call-end', dmId: dm.id });
+    res.json({ ok: true });
+  });
+
   router.get('/dms/:dmId/messages', requireAuth, async (req, res) => {
     const dm = await dmForUser(req.params.dmId, req.user.id);
     if (!dm) return fail(res, 404, 'Conversation not found.');

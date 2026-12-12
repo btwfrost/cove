@@ -1,23 +1,38 @@
 import { useEffect, useRef } from 'react';
-import { dismissDmCall, toast, useApp } from '../../lib/store';
+import { Phone, PhoneOff } from 'lucide-react';
+import { dismissDmCall, setActiveDm, toast, useApp } from '../../lib/store';
+import { api } from '../../lib/api';
+import { joinVoice } from '../../lib/socket';
 import { startRinging, stopRinging } from '../../lib/sounds';
+import { Avatar } from '../ui';
 
 /**
  * Rings for any call, not only the conversation on screen. The timer for a
  * missed call also lives here, so a call cannot ring forever in a hidden tab.
+ * A small card names the caller and the conversation, with Join and Ignore,
+ * wherever the person is in the app.
  */
 export function CallRinger() {
   const calls = useApp((state) => state.dmCalls);
+  const dms = useApp((state) => state.dms);
   const voice = useApp((state) => state.voice);
   const timers = useRef(new Map<string, number>());
+  const live = Object.entries(calls).filter(([dmId]) => voice.channelId !== `dm:${dmId}`);
+  const [currentId, current] = live[0] ?? [];
 
   useEffect(() => {
-    const live = Object.keys(calls).filter((dmId) => voice.channelId !== `dm:${dmId}`);
     if (live.length > 0) startRinging('incoming');
     else if (voice.connecting && voice.channelId?.startsWith('dm:')) startRinging('outgoing');
     else stopRinging();
     return () => stopRinging();
-  }, [calls, voice.channelId, voice.connecting]);
+  }, [live.length, voice.channelId, voice.connecting]);
+
+  // A joined call is not a missed call. Dismiss it and clear its timer.
+  useEffect(() => {
+    for (const dmId of Object.keys(calls)) {
+      if (voice.channelId === `dm:${dmId}`) dismissDmCall(dmId);
+    }
+  }, [calls, voice.channelId]);
 
   useEffect(() => {
     for (const [dmId, call] of Object.entries(calls)) {
@@ -25,6 +40,7 @@ export function CallRinger() {
       const timer = window.setTimeout(() => {
         timers.current.delete(dmId);
         dismissDmCall(dmId);
+        void api.declineCall(dmId);
         toast(`Missed call from ${call.displayName}.`, 'info');
       }, 45_000);
       timers.current.set(dmId, timer);
@@ -45,5 +61,56 @@ export function CallRinger() {
     };
   }, []);
 
-  return null;
+  if (!currentId || !current) return null;
+  const peer = dms.find((entry) => entry.dm.id === currentId)?.dm.peer;
+
+  return (
+    <div className="fixed bottom-4 right-4 z-[70] w-[min(330px,calc(100vw-2rem))] rounded-2xl border border-tide-500/40 bg-ink-850/95 p-3 shadow-[0_18px_60px_rgba(0,0,0,0.55)] backdrop-blur">
+      <div className="flex items-center gap-3">
+        <span className="relative">
+          <Avatar
+            name={current.displayName}
+            color={current.avatarColor}
+            size={40}
+            src={current.avatarUrl}
+            speaking
+          />
+          <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 animate-pulse rounded-full border-2 border-ink-850 bg-tide-400" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold text-white">{current.displayName} is calling</p>
+          <p className="truncate text-[11px] text-slate-400">
+            Direct message{peer ? ` · @${peer.username}` : ''}
+          </p>
+        </div>
+      </div>
+      <div className="mt-3 flex gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            setActiveDm(currentId);
+            void joinVoice(`dm:${currentId}`);
+          }}
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-tide-400 px-3 py-2 text-xs font-semibold text-ink-900 transition hover:bg-tide-300"
+        >
+          <Phone size={13} /> Join
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            dismissDmCall(currentId);
+            void api.declineCall(currentId);
+          }}
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-ink-600 px-3 py-2 text-xs text-slate-300 transition hover:border-rose-500/50 hover:text-white"
+        >
+          <PhoneOff size={13} /> Ignore
+        </button>
+      </div>
+      {live.length > 1 ? (
+        <p className="mt-2 text-center text-[10px] text-slate-500">
+          {live.length - 1} more {live.length === 2 ? 'call is' : 'calls are'} waiting
+        </p>
+      ) : null}
+    </div>
+  );
 }

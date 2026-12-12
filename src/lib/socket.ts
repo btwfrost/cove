@@ -519,7 +519,11 @@ function dispatch(payload: Record<string, unknown>) {
 
     case 'dm:call-end': {
       const dmId = String(payload.dmId ?? '');
-      if (dmId) dismissDmCall(dmId);
+      if (!dmId) return;
+      dismissDmCall(dmId);
+      // The caller was waiting alone in the room. An ignore or a timeout ends
+      // the call, so leave it instead of showing a timer with no one there.
+      if (store.get().voice.channelId === `dm:${dmId}`) leaveVoice();
       return;
     }
 

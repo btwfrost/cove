@@ -1,5 +1,12 @@
 import { playSound } from './sounds';
 import { store, toast } from './store';
+import {
+  applySink,
+  preferredInput,
+  preferredOutput,
+  setPreferredInput,
+  setPreferredOutput,
+} from './audioDevices';
 
 type Send = (payload: Record<string, unknown>) => void;
 
@@ -7,6 +14,7 @@ type Signal =
   | { kind: 'offer'; sdp: RTCSessionDescriptionInit }
   | { kind: 'answer'; sdp: RTCSessionDescriptionInit }
   | { kind: 'ice'; candidate: RTCIceCandidateInit | null }
+  | { kind: 'screen'; sharing: boolean }
   | { kind: 'bye' };
 
 const FALLBACK_ICE: RTCIceServer[] = [
@@ -41,6 +49,9 @@ let analyserTimer: number | null = null;
 
 const peers = new Map<string, RTCPeerConnection>();
 const pendingIce = new Map<string, RTCIceCandidateInit[]>();
+// One offer at a time per peer. Adding a screen while an audio offer is still
+// in flight used to make createOffer throw and the share never appeared.
+const negotiations = new Map<string, Promise<void>>();
 const audioElements = new Map<string, HTMLAudioElement>();
 const audioContextRef: { ctx: AudioContext | null } = { ctx: null };
 const analysers = new Map<string, AnalyserNode>();
@@ -173,11 +184,9 @@ async function addScreenToPeers() {
   if (!track) return;
   for (const [remoteId, pc] of peers) {
     try {
-      pc.addTrack(track, screenStream);
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      if (!channelId) return;
-      send({ type: 'rtc', to: remoteId, channelId, data: { kind: 'offer', sdp: pc.localDescription } });
+      const already = pc.getSenders().some((sender) => sender.track === track);
+      if (!already) pc.addTrack(track, screenStream);
+      negotiate(remoteId, pc);
     } catch {
       /* one peer keeps working without the picture */
     }
@@ -190,10 +199,7 @@ async function removeScreenFromPeers() {
       const senders = pc.getSenders().filter((sender) => sender.track?.kind === 'video');
       if (senders.length === 0) continue;
       for (const sender of senders) pc.removeTrack(sender);
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
-      if (!channelId) return;
-      send({ type: 'rtc', to: remoteId, channelId, data: { kind: 'offer', sdp: pc.localDescription } });
+      negotiate(remoteId, pc);
     } catch {
       /* the peer drops the video on the next call anyway */
     }
@@ -212,17 +218,30 @@ export async function startScreenShare(): Promise<boolean> {
     return false;
   }
   try {
-    screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    screenStream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 30, max: 30 } },
+      audio: false,
+    });
   } catch (error) {
     const name = error instanceof Error ? error.name : '';
     toast(
-      name === 'NotAllowedError' ? 'Screen sharing was cancelled.' : 'Could not start screen sharing.',
+      name === 'NotAllowedError'
+        ? 'Screen sharing was cancelled.'
+        : 'Could not start screen sharing. Allow screen capture for Cove and try again.',
       'error',
     );
     return false;
   }
   const track = screenStream.getVideoTracks()[0];
-  if (track) track.onended = () => stopScreenShare();
+  if (track) {
+    // Keep text sharp when the window is resized or the viewer is full screen.
+    try {
+      track.contentHint = 'detail';
+    } catch {
+      /* older browsers do not know contentHint */
+    }
+    track.onended = () => stopScreenShare();
+  }
   changedScreens();
   await addScreenToPeers();
   return true;
@@ -230,6 +249,13 @@ export async function startScreenShare(): Promise<boolean> {
 
 export async function stopScreenShare() {
   if (!screenStream) return;
+  // Removing a sender does not reliably end the track on the other side, so
+  // say it plainly before the renegotiation.
+  if (channelId) {
+    for (const remoteId of peers.keys()) {
+      send({ type: 'rtc', to: remoteId, channelId, data: { kind: 'screen', sharing: false } });
+    }
+  }
   for (const track of screenStream.getTracks()) track.stop();
   screenStream = null;
   changedScreens();
@@ -432,6 +458,7 @@ function makeAudio(remoteId: string, stream: MediaStream) {
   }
   element.srcObject = stream;
   element.muted = deafened;
+  void applySink(element, preferredOutput());
   void element.play().catch(() => undefined);
 }
 
@@ -461,8 +488,8 @@ function createPeer(remoteId: string, initiator: boolean) {
   };
 
   pc.ontrack = (event) => {
-    const [stream] = event.streams;
-    if (!stream) return;
+    // Some browsers leave streams empty for a track that was added later.
+    const stream = event.streams[0] ?? new MediaStream([event.track]);
     if (event.track.kind === 'video') {
       remoteScreens.set(remoteId, stream);
       event.track.onended = () => {
@@ -486,19 +513,28 @@ function createPeer(remoteId: string, initiator: boolean) {
     }
   };
 
-  if (initiator) void makeOffer(remoteId, pc);
+  if (initiator) negotiate(remoteId, pc);
   return pc;
 }
 
-async function makeOffer(remoteId: string, pc: RTCPeerConnection) {
-  try {
-    const offer = await pc.createOffer({ offerToReceiveAudio: true });
-    await pc.setLocalDescription(offer);
-    if (!channelId) return;
-    send({ type: 'rtc', to: remoteId, channelId, data: { kind: 'offer', sdp: pc.localDescription } });
-  } catch {
-    /* retried when the peer connects */
-  }
+/** Sends one offer, after the offer already in flight for that peer. */
+function negotiate(remoteId: string, pc: RTCPeerConnection) {
+  const previous = negotiations.get(remoteId) ?? Promise.resolve();
+  const next = previous.then(async () => {
+    if (pc.signalingState !== 'stable') return;
+    try {
+      const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+      await pc.setLocalDescription(offer);
+      if (!channelId) return;
+      send({ type: 'rtc', to: remoteId, channelId, data: { kind: 'offer', sdp: pc.localDescription } });
+    } catch {
+      /* the peer retries on the next change */
+    }
+  });
+  negotiations.set(remoteId, next);
+  void next.finally(() => {
+    if (negotiations.get(remoteId) === next) negotiations.delete(remoteId);
+  });
 }
 
 export async function joinVoice(targetChannelId: string) {
@@ -523,6 +559,7 @@ export async function joinVoice(targetChannelId: string) {
       noiseSuppression: true,
       autoGainControl: true,
       channelCount: 1,
+      deviceId: preferredInput() ? { ideal: preferredInput() } : undefined,
     },
     video: false,
   });
@@ -606,6 +643,7 @@ export function onRemoteLeft(remoteId: string) {
     peers.delete(remoteId);
   }
   pendingIce.delete(remoteId);
+  negotiations.delete(remoteId);
   const element = audioElements.get(remoteId);
   if (element) {
     element.srcObject = null;
@@ -625,10 +663,20 @@ export function handleSignal(from: string, data: Signal) {
     return;
   }
 
+  if (data.kind === 'screen') {
+    if (!data.sharing && remoteScreens.delete(from)) changedScreens();
+    return;
+  }
+
   if (data.kind === 'offer') {
     const pc = createPeer(from, false);
     void (async () => {
       try {
+        // Two people can press Share screen at once. Roll back our own offer
+        // instead of dropping theirs, so both pictures still arrive.
+        if (pc.signalingState === 'have-local-offer') {
+          await pc.setLocalDescription({ type: 'rollback' }).catch(() => undefined);
+        }
         await pc.setRemoteDescription(data.sdp);
         const queued = pendingIce.get(from);
         if (queued) {
@@ -708,6 +756,54 @@ export function setDeafened(value: boolean) {
   }
   syncOwnEntry(value || muted, value);
   if (channelId) send({ type: 'voice:state', channelId, muted: value || muted, deafened: value });
+}
+
+export async function switchMicrophone(deviceId: string) {
+  setPreferredInput(deviceId);
+  if (!channelId) return;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        channelCount: 1,
+        deviceId: deviceId ? { exact: deviceId } : undefined,
+      },
+      video: false,
+    });
+    // Close the old gate before the new one is built, or stopGate would close
+    // the new audio context and the microphone would go silent.
+    stopGate();
+    const gated = noiseGateEnabled() ? buildGatedStream(stream) : null;
+    const next = gated ?? stream;
+    const track = next.getAudioTracks()[0];
+    if (!track) {
+      for (const old of stream.getTracks()) old.stop();
+      return;
+    }
+    track.enabled = !muted && !deafened;
+    for (const pc of peers.values()) {
+      for (const sender of pc.getSenders()) {
+        if (sender.track?.kind === 'audio') await sender.replaceTrack(track).catch(() => undefined);
+      }
+    }
+    for (const old of rawStream?.getTracks() ?? []) old.stop();
+    for (const old of localStream?.getTracks() ?? []) old.stop();
+    rawStream = stream;
+    localStream = next;
+    attachAnalyser('self', next);
+    startSpeakingLoop();
+    toast('Microphone changed.', 'info');
+  } catch {
+    toast('Could not open that microphone. Rejoin the call and try again.', 'error');
+  }
+}
+
+export async function switchOutputDevice(deviceId: string) {
+  setPreferredOutput(deviceId);
+  for (const element of audioElements.values()) await applySink(element, deviceId);
+  toast('Speaker changed.', 'info');
 }
 
 export function leaveVoice(notifyServer = true) {

@@ -1,12 +1,24 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { toast } from '../lib/store';
 import {
   BITRATE_CHOICES,
   noiseGateEnabled,
   setNoiseGate,
   setVoiceBitrate,
+  switchMicrophone,
+  switchOutputDevice,
   voiceBitrate,
 } from '../lib/voice';
+import {
+  listAudioDevices,
+  onDevicesChanged,
+  outputSupported,
+  preferredInput,
+  preferredOutput,
+  setPreferredInput,
+  setPreferredOutput,
+  type AudioChoice,
+} from '../lib/audioDevices';
 
 const QUALITY_LABEL: Record<number, string> = {
   24: 'Low',
@@ -14,13 +26,101 @@ const QUALITY_LABEL: Record<number, string> = {
   48: 'High',
 };
 
-/** Noise gate and voice quality. Mounted in the Account tab. */
+const selectClass =
+  'w-full rounded-xl border border-ink-700 bg-ink-900/70 px-3 py-2 text-sm text-slate-200 outline-none transition focus:border-tide-500';
+
+/** Microphone, speaker, noise gate and voice quality. Mounted in the Account tab. */
 export function VoiceControls() {
   const [gate, setGate] = useState(() => noiseGateEnabled());
   const [kbps, setKbps] = useState(() => voiceBitrate());
+  const [inputs, setInputs] = useState<AudioChoice[]>([]);
+  const [outputs, setOutputs] = useState<AudioChoice[]>([]);
+  const [micId, setMicId] = useState(() => preferredInput());
+  const [speakerId, setSpeakerId] = useState(() => preferredOutput());
+  const [named, setNamed] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const load = () => {
+      void listAudioDevices().then(({ inputs: nextInputs, outputs: nextOutputs }) => {
+        if (!alive) return;
+        setInputs(nextInputs);
+        setOutputs(nextOutputs);
+        setNamed(nextInputs.some((device) => !/^Microphone \d+$/.test(device.label)));
+      });
+    };
+    load();
+    const stop = onDevicesChanged(load);
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, []);
+
+  const micValue = inputs.some((device) => device.id === micId) ? micId : '';
+  const speakerValue = outputs.some((device) => device.id === speakerId) ? speakerId : '';
 
   return (
     <div className="space-y-4">
+      <div>
+        <p className="mb-2 text-[0.7rem] font-semibold uppercase tracking-[0.14em] text-slate-400">
+          Microphone
+        </p>
+        <select
+          value={micValue}
+          onChange={(event) => {
+            const value = event.target.value;
+            setMicId(value);
+            setPreferredInput(value);
+            void switchMicrophone(value);
+          }}
+          className={selectClass}
+          aria-label="Microphone"
+        >
+          <option value="">System default</option>
+          {inputs.map((device) => (
+            <option key={device.id} value={device.id}>
+              {device.label}
+            </option>
+          ))}
+        </select>
+        <p className="mt-1.5 text-[11px] text-slate-500">
+          Takes effect at once in a call. A headset is best.
+        </p>
+      </div>
+
+      <div>
+        <p className="mb-2 text-[0.7rem] font-semibold uppercase tracking-[0.14em] text-slate-400">
+          Speaker or headset
+        </p>
+        <select
+          value={speakerValue}
+          onChange={(event) => {
+            const value = event.target.value;
+            setSpeakerId(value);
+            setPreferredOutput(value);
+            void switchOutputDevice(value);
+          }}
+          className={selectClass}
+          aria-label="Speaker or headset"
+          disabled={!outputSupported()}
+        >
+          <option value="">System default</option>
+          {outputs.map((device) => (
+            <option key={device.id} value={device.id}>
+              {device.label}
+            </option>
+          ))}
+        </select>
+        <p className="mt-1.5 text-[11px] text-slate-500">
+          {outputSupported()
+            ? named || outputs.some((device) => !/^Speaker \d+$/.test(device.label))
+              ? 'Every voice in the call plays here.'
+              : 'Join or test a call once to see the names of your speakers.'
+            : 'This browser plays audio on the system speaker. The Windows app can choose one.'}
+        </p>
+      </div>
+
       <button
         type="button"
         aria-pressed={gate}

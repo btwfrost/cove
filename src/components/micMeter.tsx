@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Mic, MicOff } from 'lucide-react';
 import { Button } from './ui';
+import { preferredInput } from '../lib/audioDevices';
 
 /**
  * The loudness of a microphone stream, from 0 to 1, with a little smoothing so
@@ -116,7 +117,12 @@ export function MicTest() {
     }
     try {
       const next = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          deviceId: preferredInput() ? { ideal: preferredInput() } : undefined,
+        },
         video: false,
       });
       setStream(next);

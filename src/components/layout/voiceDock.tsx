@@ -162,8 +162,12 @@ function ScreenShareLayer() {
   const shares = screenShares();
   const me = useApp((state) => state.user);
   const guild = useApp((state) => guildById(state, state.activeGuildId));
+  const voice = useApp((state) => state.voice);
 
   if (shares.length === 0) return null;
+  // A DM already shows the picture in its own thread card. Two copies of the
+  // same screen, one labelled "Someone", looked like a glitch.
+  if (voice.channelId?.startsWith('dm:')) return null;
 
   function nameOf(userId: string) {
     const member = guild?.members.find((one) => one.id === userId);

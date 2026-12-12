@@ -19,6 +19,12 @@ const RESERVED = new Set([
   'moderator',
   'system',
   'hunter',
+  'grant',
+  'owner',
+  'staff',
+  'team',
+  'official',
+  'covevoice',
   'operator',
   'staff',
 ]);
@@ -104,7 +110,8 @@ export function addBotRoutes(router, deps) {
     if (!USERNAME.test(username)) {
       return fail(res, 400, 'Use 3 to 24 letters, numbers, dots, dashes or underscores.');
     }
-    if (RESERVED.has(username)) return fail(res, 400, 'That username is reserved.');
+    if (looksOfficial(username)) return fail(res, 400, 'That username is reserved.');
+    if (looksOfficial(name)) return fail(res, 400, 'That name looks official. Pick another.');
     if (!rateLimit(`bot-create:${req.user.id}`, 10, 60 * 60_000)) {
       return fail(res, 429, 'Too many bots. Try again later.');
     }
@@ -239,9 +246,11 @@ export function addBotRoutes(router, deps) {
 
   router.get('/bot/channels/:channelId/messages', needs('read'), async (req, res) => {
     const channel = await one('SELECT * FROM channels WHERE id = $1', [req.params.channelId]);
-    if (!channel || !(await mayViewGuild(channel.guild_id, req.bot.id))) {
+    if (!channel || channel.type !== 'text' || !(await mayViewGuild(channel.guild_id, req.bot.id))) {
       return fail(res, 404, 'No such channel.');
     }
+    const view = await channelAccess(channel.id, channel.guild_id, req.bot.id, 'viewChannel');
+    if (!view.ok) return fail(res, 403, 'The bot cannot read that channel.');
     const after = Number(req.query.after) || 0;
     const rows = await all(
       `SELECT m.*, u.display_name FROM messages m JOIN users u ON u.id = m.author_id
@@ -267,7 +276,7 @@ export function addBotRoutes(router, deps) {
       return fail(res, 429, 'Slow down.');
     }
     const channel = await one('SELECT * FROM channels WHERE id = $1', [req.params.channelId]);
-    if (!channel || !(await mayViewGuild(channel.guild_id, req.bot.id))) {
+    if (!channel || channel.type !== 'text' || !(await mayViewGuild(channel.guild_id, req.bot.id))) {
       return fail(res, 404, 'No such channel.');
     }
     const access = await channelAccess(channel.id, channel.guild_id, req.bot.id, 'sendMessages');
@@ -290,6 +299,15 @@ export function addBotRoutes(router, deps) {
     });
     res.status(201).json({ message });
   });
+
+  // A name that reads as staff or as Cove itself is refused, in username or
+  // display name, however it is spaced or punctuated.
+  function looksOfficial(value) {
+    const words = value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!words) return false;
+    if (words.startsWith('cove')) return true;
+    return words.split(/ +/).some((word) => RESERVED.has(word));
+  }
 
   async function mayViewGuild(guildId, userId) {
     const row = await one('SELECT 1 AS n FROM guild_members WHERE guild_id = $1 AND user_id = $2', [

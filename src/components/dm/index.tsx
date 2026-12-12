@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
 import { dismissDmCall, dmById, store, useApp } from '../../lib/store';
 import { joinVoice, leaveVoice } from '../../lib/socket';
 import {
   isScreenSharing,
+  screensVersion,
   setMuted,
   startScreenShare,
   stopScreenShare,
+  subscribeScreens,
 } from '../../lib/voice';
 import { loadDmMessages, markDmRead } from '../../lib/chat';
+import { api } from '../../lib/api';
 import type { User } from '../../lib/types';
 import { Button, EmptyState } from '../ui';
 import { CallBar, DmScreens, IncomingCall } from './callStrip';
@@ -75,6 +78,12 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
     return;
   }, [inCall]);
 
+  // The ring card and its 45-second timer belong to a call that is not joined.
+  // Clear both the moment this call connects, so a late timer cannot hang up.
+  useEffect(() => {
+    if (inCall) dismissDmCall(dmId);
+  }, [inCall, dmId]);
+
   function toggleCall() {
     if (inCall) {
       leaveVoice();
@@ -83,7 +92,9 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
     void joinVoice(`dm:${dmId}`);
   }
 
-  // A shared screen appears and disappears on its own; the title updates with it.
+  // A shared screen appears and disappears on its own; subscribe so the share
+  // button and the video card update without a second state change.
+  useSyncExternalStore(subscribeScreens, screensVersion, () => 0);
   const sharing = isScreenSharing();
 
   return (
@@ -101,7 +112,10 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
         <IncomingCall
           call={incomingCall}
           onJoin={() => void joinVoice(`dm:${dmId}`)}
-          onIgnore={() => dismissDmCall(dmId)}
+          onIgnore={() => {
+            dismissDmCall(dmId);
+            void api.declineCall(dmId);
+          }}
         />
       ) : null}
 
