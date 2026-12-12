@@ -121,10 +121,14 @@ export function addAccountRoutes(express, router, deps) {
   async function sendEmailCode(user, email) {
     const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
     await run(
-      `INSERT INTO email_codes (user_id, code_hash, expires_at, attempts, sent_at)
-       VALUES ($1, $2, $3, 0, $4)
-       ON CONFLICT (user_id) DO UPDATE SET code_hash = excluded.code_hash,
-         expires_at = excluded.expires_at, attempts = 0, sent_at = excluded.sent_at`,
+      `INSERT INTO email_codes (user_id, code_hash, expires_at, attempts, sent_at, extra_hashes)
+       VALUES ($1, $2, $3, 0, $4, '{}')
+       ON CONFLICT (user_id) DO UPDATE SET
+         extra_hashes = (ARRAY[email_codes.code_hash] || email_codes.extra_hashes)[1:4],
+         code_hash = excluded.code_hash,
+         expires_at = excluded.expires_at,
+         attempts = 0,
+         sent_at = excluded.sent_at`,
       [user.id, emailCodeHash(user.id, code), now() + 10 * 60_000, now()],
     );
     if (process.env.COVE_EMAIL_DEBUG === '1' && !mailConfigured()) {
@@ -220,8 +224,12 @@ export function addAccountRoutes(express, router, deps) {
     if (saved.attempts >= 6) return fail(res, 429, 'Too many wrong codes. Send a new one.');
 
     const given = Buffer.from(emailCodeHash(row.id, code));
-    const want = Buffer.from(saved.code_hash);
-    const good = given.length === want.length && crypto.timingSafeEqual(given, want);
+    // A resend can arrive out of order. Any recent code is valid until the
+    // newest one expires, so the message the person reads is not refused.
+    const good = [saved.code_hash, ...(saved.extra_hashes ?? [])].some((savedHash) => {
+      const want = Buffer.from(String(savedHash));
+      return given.length === want.length && crypto.timingSafeEqual(given, want);
+    });
     if (!good) {
       await run('UPDATE email_codes SET attempts = attempts + 1 WHERE user_id = $1', [row.id]);
       return fail(res, 400, 'That code did not work.');

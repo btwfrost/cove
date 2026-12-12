@@ -283,6 +283,9 @@ CREATE TABLE IF NOT EXISTS email_codes (
   attempts   INT NOT NULL DEFAULT 0,
   sent_at    BIGINT NOT NULL
 );
+-- Mailjet can deliver a resend before the code sent before it. Keep the last
+-- few hashes so the code a person actually reads still works.
+ALTER TABLE email_codes ADD COLUMN IF NOT EXISTS extra_hashes TEXT[] NOT NULL DEFAULT '{}';
 CREATE INDEX IF NOT EXISTS idx_channels_category ON channels(category_id);
 CREATE INDEX IF NOT EXISTS idx_categories_guild ON channel_categories(guild_id, position);
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS parent_id TEXT REFERENCES messages(id) ON DELETE CASCADE;

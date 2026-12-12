@@ -229,6 +229,15 @@ async function signInWithPassword(username, password) {
   if (reply.status === 200 && reply.json?.twoFactor && reply.json?.challenge) {
     return { twoFactor: true, challenge: String(reply.json.challenge) };
   }
+  // An email account that has not clicked its code cannot use the app yet.
+  // Send the person to the page that finishes that step.
+  if (reply.status === 200 && reply.json?.verifyEmail) {
+    return {
+      verifyEmail: true,
+      error:
+        'This email is not verified yet. Open covevoice.com in a browser, finish the code, then sign in here again.',
+    };
+  }
   return { error: failureMessage(reply) };
 }
 

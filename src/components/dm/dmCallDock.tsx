@@ -31,15 +31,16 @@ export function DmCallDock() {
   const inItsThread = view === 'dms' && activeDmId === dmId;
 
   useEffect(() => {
-    if (!dmId) return;
+    if (!dmId || inItsThread) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [dmId]);
+  }, [dmId, inItsThread]);
 
   if (!dmId || !peer || inItsThread) return null;
 
   const shares = screenShares();
   const sharing = isScreenSharing();
+  const canShare = Boolean(voice.channelId) && !voice.connecting;
 
   return (
     <div className="fixed bottom-4 right-4 z-[60] w-[min(330px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-tide-500/40 bg-ink-850/95 shadow-[0_18px_60px_rgba(0,0,0,0.55)] backdrop-blur">
@@ -91,11 +92,12 @@ export function DmCallDock() {
           type="button"
           onClick={() => {
             if (sharing) void stopScreenShare();
-            else void startScreenShare();
+            else if (canShare) void startScreenShare();
           }}
+          disabled={!canShare && !sharing}
           title={sharing ? 'Stop sharing' : 'Share screen'}
           aria-label={sharing ? 'Stop sharing' : 'Share screen'}
-          className={`rounded-lg p-2 transition ${
+          className={`rounded-lg p-2 transition disabled:cursor-not-allowed disabled:opacity-40 ${
             sharing ? 'bg-tide-500/20 text-tide-200' : 'text-slate-300 hover:bg-ink-700'
           }`}
         >
