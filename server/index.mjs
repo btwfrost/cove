@@ -331,7 +331,7 @@ function pageHtml(pathname) {
 // GitHub outage from breaking the main download button.
 const DOWNLOAD_CACHE = path.join(os.tmpdir(), 'cove-downloads');
 
-app.get(['/download/windows', '/download/exe'], async (_req, res) => {
+app.get(['/download/windows', '/download/exe'], async (req, res) => {
   const latest = installer();
   // The manifest is ours, but this keeps a hand-edited or damaged file name
   // from becoming a path or a header injection.
@@ -376,19 +376,23 @@ app.get(['/download/windows', '/download/exe'], async (_req, res) => {
       remote = await get(fallback);
     }
     if (!remote.ok || !remote.body) throw new Error(`download ${remote.status}`);
-    const length = remote.headers.get('content-length');
-    if (length) res.setHeader('Content-Length', length);
 
+    // Fetch the whole file to disk first. The next click in this region is a
+    // local read, and a client that cancels does not leave a half-written cache.
     await fs.promises.mkdir(DOWNLOAD_CACHE, { recursive: true });
     const temp = `${cached}.${process.pid}.${Date.now()}.part`;
-    const body = Readable.fromWeb(remote.body);
     try {
-      await pipeline(body, fs.createWriteStream(temp), res);
-      await fs.promises.rename(temp, cached).catch(() => undefined);
+      await pipeline(Readable.fromWeb(remote.body), fs.createWriteStream(temp));
+      await fs.promises.rename(temp, cached);
     } catch (error) {
       await fs.promises.rm(temp, { force: true }).catch(() => undefined);
       throw error;
     }
+    const stat = await fs.promises.stat(cached);
+    res.setHeader('Content-Length', stat.size);
+    const fileStream = fs.createReadStream(cached);
+    fileStream.on('error', () => res.destroy());
+    fileStream.pipe(res);
   } catch (error) {
     console.error('[download]', error.message);
     if (res.headersSent) res.destroy();
