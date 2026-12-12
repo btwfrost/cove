@@ -18,6 +18,7 @@ const ACTION_LABEL: Record<string, string> = {
   role_create: 'Made a role',
   role_edit: 'Changed a role',
   role_delete: 'Deleted a role',
+  directory_update: 'Changed the public listing',
 };
 
 const NOTE_LABEL: Record<string, string> = {

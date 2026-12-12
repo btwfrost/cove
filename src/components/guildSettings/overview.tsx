@@ -114,6 +114,8 @@ export function Overview({ guild }: { guild: Guild }) {
 
       <TwoFactorRow guild={guild} isOwner={guild.role === 'owner' && canEdit} />
 
+      <DirectoryRow guild={guild} isOwner={guild.role === 'owner' && canEdit} />
+
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-700 pt-3">
         <div className="flex flex-wrap gap-2">
           <Button type="button" variant="ghost" onClick={() => openModal({ kind: 'invite' })}>
@@ -139,6 +141,100 @@ export function Overview({ guild }: { guild: Guild }) {
         </Button>
       </div>
     </form>
+  );
+}
+
+/** The owner decides whether the public directory may show this server. */
+function DirectoryRow({ guild, isOwner }: { guild: Guild; isOwner: boolean }) {
+  const [listed, setListed] = useState(Boolean(guild.listed));
+  const [blurb, setBlurb] = useState(guild.directoryBlurb ?? '');
+  const [busy, setBusy] = useState(false);
+  if (!isOwner) return null;
+
+  async function save(next: boolean) {
+    setBusy(true);
+    try {
+      const { guild: updated } = await api.setDirectory(guild.id, {
+        listed: next,
+        blurb: blurb.trim(),
+      });
+      store.set((state) => ({
+        guilds: state.guilds.map((entry) =>
+          entry.id === updated.id ? { ...updated, role: entry.role } : entry,
+        ),
+      }));
+      setListed(Boolean(updated.listed));
+      setBlurb(updated.directoryBlurb ?? '');
+      toast(
+        next
+          ? 'This server is in the public directory now.'
+          : 'This server is private again.',
+        'success',
+      );
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not save.', 'error');
+    }
+    setBusy(false);
+  }
+
+  return (
+    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm font-medium text-slate-200">Public directory</p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {listed
+              ? 'Anyone with an account can find this server on the public page and join without an invite.'
+              : 'This server is private. People join with an invite code only.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={listed}
+          aria-label="List this server in the public directory"
+          disabled={busy}
+          onClick={() => void save(!listed)}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition disabled:opacity-40 ${
+            listed ? 'bg-tide-400' : 'bg-ink-600'
+          }`}
+        >
+          <span
+            className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition-all ${
+              listed ? 'left-[1.375rem]' : 'left-0.5'
+            }`}
+          />
+        </button>
+      </div>
+
+      {listed ? (
+        <div className="mt-3">
+          <Field label="Short description" hint={`${blurb.length}/160`}>
+            <input
+              className={inputClass}
+              value={blurb}
+              onChange={(event) => setBlurb(event.target.value)}
+              maxLength={160}
+              placeholder="Who is this server for?"
+            />
+          </Field>
+          <div className="mt-2 flex justify-end">
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => void save(true)}>
+              Save description
+            </Button>
+          </div>
+        </div>
+      ) : null}
+
+      <p className="mt-2 text-xs text-slate-500">
+        The list shows the name, the icon, the description and the member count. It never
+        shows channels or messages.{' '}
+        <a className="text-tide-300 hover:underline" href="/servers" target="_blank" rel="noreferrer">
+          See the public page
+        </a>
+        .
+      </p>
+    </div>
   );
 }
 

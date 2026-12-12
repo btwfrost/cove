@@ -259,6 +259,14 @@ function JoinInvite({ initialCode }: { initialCode: string }) {
           <p className="text-xs text-slate-500">Checking the invite…</p>
         ) : null}
 
+        <p className="text-xs text-slate-500">
+          No code?{' '}
+          <a className="text-tide-300 hover:underline" href="/servers">
+            Browse the public servers
+          </a>
+          .
+        </p>
+
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={closeModal}>
             Cancel

@@ -325,6 +325,9 @@ ALTER TABLE dm_messages ADD COLUMN IF NOT EXISTS media_id TEXT;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_id TEXT;
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS handled BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS retention_days INTEGER;
+-- A server is private until its owner lists it in the public directory.
+ALTER TABLE guilds ADD COLUMN IF NOT EXISTS listed BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE guilds ADD COLUMN IF NOT EXISTS directory_blurb TEXT;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS slowmode_seconds INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS category_id TEXT;
 ALTER TABLE media ADD COLUMN IF NOT EXISTS url TEXT;
@@ -406,6 +409,7 @@ CREATE INDEX IF NOT EXISTS idx_media_owner ON media(owner_id, kind);
 CREATE INDEX IF NOT EXISTS idx_invite_uses_code ON invite_uses(code);
 CREATE INDEX IF NOT EXISTS idx_contact_created ON contact_messages(created_at);
 CREATE INDEX IF NOT EXISTS idx_guild_roles_guild ON guild_roles(guild_id, position);
+CREATE INDEX IF NOT EXISTS idx_guilds_listed ON guilds(listed) WHERE listed;
 CREATE INDEX IF NOT EXISTS idx_member_roles_user ON guild_member_roles(guild_id, user_id);
 CREATE INDEX IF NOT EXISTS idx_messages_author ON messages(author_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_dm_messages_author ON dm_messages(author_id, created_at);

@@ -15,6 +15,7 @@ import {
 import { broadcastChannel, broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
 import { notifyUser } from '../push.mjs';
 import { invalidateGuildCache, leaveGuildRooms } from '../rooms.mjs';
+import { forgetDirectory } from '../directory.mjs';
 import { cachedIceServers } from '../rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
 import {
@@ -402,6 +403,109 @@ export function addGuildRoutes(router, deps) {
     }
 
     const guild = await guildPayload(invite.guild_id, req.user.id);
+    res.json({ guild });
+  });
+
+  /* -------------------------------------------------------------- directory */
+
+  // The public list. No account is needed to read it. When the caller is
+  // signed in, each row says whether they are already in that server.
+  router.get('/directory', async (req, res) => {
+    const token = readToken(req);
+    const user = token ? await userByToken(token) : null;
+    const rows = await all(
+      `SELECT g.id, g.name, g.icon_color, g.icon_media_id, g.directory_blurb,
+              (SELECT count(*)::int FROM guild_members m WHERE m.guild_id = g.id) AS member_count
+         FROM guilds g
+        WHERE g.listed = TRUE
+        ORDER BY member_count DESC, g.name ASC
+        LIMIT 60`,
+    );
+    let mine = new Set();
+    if (user) {
+      const list = await all('SELECT guild_id FROM guild_members WHERE user_id = $1', [user.id]);
+      mine = new Set(list.map((row) => row.guild_id));
+    }
+    res.json({
+      servers: rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        iconColor: row.icon_color,
+        iconUrl: row.icon_media_id ? `/api/media/${row.icon_media_id}` : null,
+        blurb: row.directory_blurb ?? '',
+        memberCount: row.member_count ?? 0,
+        joined: mine.has(row.id),
+      })),
+    });
+  });
+
+  // Join a server that its owner put in the public list. A private server is
+  // never joined this way, so its id alone gives nobody access.
+  router.post('/directory/:guildId/join', requireAuth, async (req, res) => {
+    if (!rateLimit(`join:${req.user.id}`, 10, 60_000)) {
+      return fail(res, 429, 'Slow down a moment.');
+    }
+    const guild = await one('SELECT id, name, listed FROM guilds WHERE id = $1', [
+      req.params.guildId,
+    ]);
+    if (!guild || !guild.listed) {
+      return fail(res, 404, 'That server is not in the public list.');
+    }
+    const banned = await one(
+      'SELECT 1 AS banned FROM guild_bans WHERE guild_id = $1 AND user_id = $2',
+      [guild.id, req.user.id],
+    );
+    if (banned) return fail(res, 403, 'You are banned from this server.');
+
+    if (!(await membership(guild.id, req.user.id))) {
+      await run(
+        "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3)",
+        [guild.id, req.user.id, now()],
+      );
+      await afterMembershipChange(guild.id);
+      await broadcastGuild(guild.id, { type: 'guild:members', guildId: guild.id });
+      const joined = await guildPayload(guild.id, req.user.id);
+      sendToUser(req.user.id, { type: 'guild:join', guild: joined });
+      await sendToPeers(req.user.id, {
+        type: 'presence',
+        userId: req.user.id,
+        status: req.user.status,
+        at: Date.now(),
+      });
+    }
+
+    const payload = await guildPayload(guild.id, req.user.id);
+    if (!payload) return fail(res, 404, 'That server is not in the public list.');
+    res.json({ guild: payload });
+  });
+
+  // Only the owner decides that a server can be found. A listed server shows
+  // its name, icon and short text, never its channels or messages.
+  router.patch('/guilds/:guildId/directory', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+    if (access.role !== ROLE_OWNER) {
+      return fail(res, 403, 'Only the owner can list this server.');
+    }
+    const listed = Boolean(req.body?.listed);
+    const blurb = clean(req.body?.blurb, 160) || null;
+    await run('UPDATE guilds SET listed = $1, directory_blurb = $2 WHERE id = $3', [
+      listed,
+      blurb,
+      guildId,
+    ]);
+    await auditLog(
+      guildId,
+      req.user.id,
+      'directory_update',
+      guildId,
+      null,
+      listed ? 'Listed in the public directory' : 'Removed from the public directory',
+    );
+    forgetDirectory();
+    const guild = await guildPayload(guildId, req.user.id);
+    await broadcastGuild(guildId, { type: 'guild:update', guildId });
     res.json({ guild });
   });
 

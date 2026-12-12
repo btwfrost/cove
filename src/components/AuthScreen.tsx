@@ -176,7 +176,7 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
           {[
             { icon: Gauge, title: 'Direct audio paths', body: 'Peer voice skips the middle hop.' },
             { icon: Waves, title: 'Live speaking rings', body: 'See who is talking at a glance.' },
-            { icon: ShieldCheck, title: 'Private by default', body: 'Invite-only servers, hashed keys.' },
+            { icon: ShieldCheck, title: 'Private by default', body: 'Private servers, hashed keys.' },
             { icon: Users, title: 'Up to 8 in a room', body: 'Fast mesh, zero per-minute cost.' },
           ].map((item) => (
             <li

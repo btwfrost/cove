@@ -5,6 +5,7 @@ import type {
   ChannelCategory,
   ChannelOverride,
   DirectMessage,
+  DirectoryServer,
   DmSummary,
   Friends,
   Guild,
@@ -391,6 +392,14 @@ export const api = {
       body: json({ userId }),
     }),
   joinInvite: (code: string) => request<{ guild: Guild }>(`/invites/${code}`, { method: 'POST' }),
+  directory: () => request<{ servers: DirectoryServer[] }>('/directory'),
+  joinDirectory: (id: string) =>
+    request<{ guild: Guild }>(`/directory/${id}/join`, { method: 'POST' }),
+  setDirectory: (id: string, body: { listed: boolean; blurb?: string }) =>
+    request<{ guild: Guild }>(`/guilds/${id}/directory`, {
+      method: 'PATCH',
+      body: json(body),
+    }),
 
   createChannel: (guildId: string, body: { name: string; type: 'text' | 'voice' }) =>
     request<{ channel: Channel }>(`/guilds/${guildId}/channels`, {

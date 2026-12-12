@@ -18,6 +18,7 @@ import { createPolicy, initPolicy } from './policy.mjs';
 import { createPush } from './push.mjs';
 import { createBusRouter } from './internal.mjs';
 import { contentPages, installer, notFoundPage } from './pages.mjs';
+import { directoryHtml, directoryPage } from './directory.mjs';
 import { landingPage } from './landing.mjs';
 import { startMediaPrune } from './mediaPrune.mjs';
 import { startHelperBot } from './helperBot.mjs';
@@ -99,6 +100,7 @@ app.use((req, res, next) => {
 const SITEMAP_PATHS = [
   '/',
   '/discord-alternative',
+  '/servers',
   '/about',
   '/faq',
   '/download',
@@ -113,6 +115,7 @@ const SITEMAP_PATHS = [
 const SITEMAP_PRIORITY = {
   '/': '1.0',
   '/discord-alternative': '0.8',
+  '/servers': '0.9',
   '/about': '0.7',
   '/faq': '0.7',
   '/download': '0.8',
@@ -132,7 +135,8 @@ function fileDate(...names) {
   }
   return null;
 }
-const CONTENT_LAST_MOD = fileDate('server/pages.mjs', 'server/landing.mjs') ?? '2026-12-12';
+const CONTENT_LAST_MOD =
+  fileDate('server/pages.mjs', 'server/landing.mjs', 'server/directory.mjs') ?? '2026-12-12';
 const DOWNLOAD_LAST_MOD = fileDate('desktop/builds/latest.yml') ?? CONTENT_LAST_MOD;
 
 function xmlEscape(value) {
@@ -157,7 +161,11 @@ app.get('/sitemap.xml', (_req, res) => {
   const urls = SITEMAP_PATHS.map((entry) => {
     const lastmod = entry === '/download' ? DOWNLOAD_LAST_MOD : CONTENT_LAST_MOD;
     const changefreq =
-      entry === '/' || entry === '/status' ? 'daily' : entry === '/download' ? 'weekly' : 'monthly';
+      entry === '/' || entry === '/status' || entry === '/servers'
+        ? 'daily'
+        : entry === '/download'
+          ? 'weekly'
+          : 'monthly';
     return `  <url>\n    <loc>${origin}${entry === '/' ? '/' : entry}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>${changefreq}</changefreq>\n    <priority>${SITEMAP_PRIORITY[entry] ?? '0.6'}</priority>\n  </url>`;
   }).join('\n');
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
@@ -537,6 +545,23 @@ app.get('/turnstile-embed', (_req, res) => {
     <script src="/turnstile-embed.js"></script>
   </body>
 </html>`);
+});
+
+// The public server directory. Its list changes when an owner lists a server,
+// so one answer serves every visit for a minute.
+app.get('/servers', async (_req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  try {
+    res.setHeader(
+      'Cache-Control',
+      'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
+    );
+    res.send(await directoryHtml());
+  } catch (error) {
+    console.error('[directory]', error.message);
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(directoryPage([], true));
+  }
 });
 
 // Two pages with real text, so a search engine reads them without JavaScript.

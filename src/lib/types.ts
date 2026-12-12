@@ -104,6 +104,22 @@ export type Guild = {
   members: GuildMember[];
   inviteCode: string | null;
   roles?: GuildRole[];
+  /** True when the owner put this server in the public directory. */
+  listed?: boolean;
+  /** The short line under the name in the public directory. */
+  directoryBlurb?: string;
+};
+
+/** One row of the public server directory. */
+export type DirectoryServer = {
+  id: string;
+  name: string;
+  iconColor: string;
+  iconUrl: string | null;
+  blurb: string;
+  memberCount: number;
+  /** True when the signed-in person is already in this server. */
+  joined: boolean;
 };
 
 export type Message = {

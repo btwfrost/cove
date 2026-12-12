@@ -44,6 +44,7 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 ## Features
 
 - Servers with invite codes and roles: the owner can make a member an admin (or take it back), hand over the server, and remove people; admins can manage channels and remove members but never change roles. Rename, colour, delete.
+- A public server directory at `/servers`: anyone can browse the servers that their owners chose to list and join one without an invite. A server is private until its owner turns the listing on, and the listing shows only the name, icon, short description and member count.
 - Text channels: live messages, edit, delete, reactions, unread badges, typing indicator, markdown, links, `@name`, `#channel`.
 - Direct messages and friends: find people by username, send a friend request, accept it, then talk one to one with delivery, edit, delete and unread counts.
 - Voice calls in a direct message: the phone button in the DM header rings the other person, with a call strip, a timer, mute and ignore. A call is only open to the two people in that conversation.
@@ -72,11 +73,11 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - Customisation: accent colour and a short bio, saved to your account.
 - User settings as a full page with tabs: Profile (picture, banner, name, status, bio), Account (accent colour, call sounds, updates), Security (two-factor, sign out) and Legal and about (where the data sits, links).
 - Bot profiles: the owner can change a bot's display name, bio, picture and banner from `/bots`, and a write-scoped token can do the same through `PATCH /api/bot/me`. Bot pictures use their own media kinds, so they do not replace the owner's personal avatar. Database usage is tracked in [`docs/DATABASE_USAGE.md`](docs/DATABASE_USAGE.md).
-- Server settings as a full page with tabs: overview (name, icon, colour), roles and what each one may do, a member list where the owner changes roles or hands the server over, invite codes with join counts, revoke and rotate, and a danger zone.
+- Server settings as a full page with tabs: overview (name, icon, colour, public-directory switch), roles and what each one may do, a member list where the owner changes roles or hands the server over, invite codes with join counts, revoke and rotate, and a danger zone.
 - Made roles colour the name of their holder in the member list and in messages.
 - Private contact page for a data request, a rules question or a security report. Only the operator can read it. Mail to support@, reports@, abuse@, privacy@, security@ and legal@ at covevoice.com reaches the operator through Cloudflare Email Routing. Other addresses at the domain are currently dropped by the catch-all rule.
 - Made roles: the owner can make up to 20 roles with chosen colours and permissions (send messages, react, invite, manage channels, mention everyone) and give them to members, on top of the fixed owner/admin/member roles.
-- Written pages at `/about` (what Cove is, who runs it, why voice is cheap), `/faq` (nine questions on cost, privacy, voice and the Windows app) and `/download` (the one Windows installer, the size, the SmartScreen note and three questions). The server sends them as plain HTML with their own title, description and question-and-answer data, so a search engine reads them without running the app.
+- Written pages at `/about` (what Cove is, who runs it, why voice is cheap), `/faq` (ten questions on cost, privacy, voice and the Windows app) and `/download` (the one Windows installer, the size, the SmartScreen note and three questions). The server sends them as plain HTML with their own title, description and question-and-answer data, so a search engine reads them without running the app.
 - Status page at `/status`: app, database, open connections and voice rooms, refreshed every 30 seconds.
 - Operator inbox at `/admin`: every report with the reporter, the target, the reason, the note and a handled button, plus the private contact messages. Only the operator account can open it; everyone else gets 403.
 - Updates inside the Windows app: it checks on start and every six hours, downloads the new build in the background and offers **Restart now**. The Cove menu has **Check for updates**. No second installer download.
@@ -147,7 +148,7 @@ What is on by default:
 - Sign-up can require a Cloudflare Turnstile token; the server checks it with the secret key, and the token check cannot be pointed at another host.
 - Every SQL statement is parameterised; message bodies are capped at 4,000 characters and request bodies at 96 KB (11 MB on the picture route only); errors return a short message with no stack trace.
 - Pictures: the real type is read from the file bytes, only PNG, JPEG, WebP and GIF are accepted, SVG is refused, the size is capped, and the bytes are served back with `nosniff` and a long cache. Image ids are random and long, so a picture cannot be found by guessing.
-- Servers are invite-only. Voice audio is never recorded, and the server does not relay it unless the operator adds TURN, which passes encrypted media through without storing it.
+- Servers are private by default: people join with an invite code. A server owner can list a server in the public directory at `/servers`, and then anyone with an account can join it. Voice audio is never recorded, and the server does not relay it unless the operator adds TURN, which passes encrypted media through without storing it.
 - Names: usernames are 3–20 characters of `a-z 0-9 . _ -`, display and server names 2–32, channels and roles 1–24. Reserved words (admin, owner, support, staff, cove and others) and a short list of slurs are refused, even when padded with dots, dashes or leetspeak.
 - Passwords are never logged. The database stores a bcrypt hash per account; nothing else keeps a copy of what you typed.
 

@@ -122,6 +122,7 @@ const HEADER = `
       <img src="/logo.svg" alt="Cove logo" width="32" height="32" />
       <a class="name" href="/">Cove</a>
       <nav>
+        <a href="/servers" class="hide-phone">Servers</a>
         <a href="/about" class="hide-phone">About</a>
         <a href="/faq" class="hide-phone">Questions</a>
         <a href="/app" class="app">Open Cove</a>
@@ -145,6 +146,7 @@ const LANDING_HEADER = `
           <a href="#servers">Servers</a>
           <a href="#features">Features</a>
           <a href="#compare">Compare</a>
+          <a href="/servers">Directory</a>
           <a href="#questions">Questions</a>
         </nav>
         <div class="l-bar-cta">
@@ -173,6 +175,7 @@ const LANDING_FOOTER = `
               <li><a href="/app?mode=register">Create free account</a></li>
               <li><a href="/download">Download for Windows</a></li>
               <li><a href="/discord-alternative">Discord alternative</a></li>
+              <li><a href="/servers">Public server list</a></li>
               <li><a href="/bots">Bots for developers</a></li>
               <li><a href="#features">Features</a></li>
               <li><a href="#compare">Compare</a></li>
@@ -217,6 +220,7 @@ const FOOTER = `
           <li><a href="/about">About</a></li>
           <li><a href="/faq">Questions</a></li>
           <li><a href="/discord-alternative">Discord alternative</a></li>
+          <li><a href="/servers">Public servers</a></li>
           <li><a href="/rules">Rules</a></li>
           <li><a href="/terms">Terms</a></li>
           <li><a href="/privacy">Privacy</a></li>
@@ -312,7 +316,8 @@ const ABOUT = `
 
       <h2>What you get</h2>
       <p>
-        Sign up with a username and a password, make a server, and invite people with a code.
+        Sign up with a username and a password, make a server, and invite people with a code, or
+        list the server in the public directory when you want new people to find it.
         Channels keep conversations apart. Roles decide who may invite, remove messages or change
         a channel. Direct messages and friend requests work for two people who want a quiet room.
         Voice rooms hold up to eight people, and any of them can share a screen.
@@ -476,10 +481,11 @@ const GUIDE = `
         read it, change it and run your own copy.
       </p>
       <p>
-        The trade is size and polish. Cove has no public server directory, no bot
-        marketplace, no Nitro tier and no automatic import from Discord. It also has no
-        native phone app; the browser works on a phone. Those limits keep the app small and
-        the live site cheap to run.
+        The trade is size and polish. Cove has a small public server directory, and a
+        server appears there only when its owner lists it. There is no bot marketplace,
+        no Nitro tier and no automatic import from Discord. It also has no native phone
+        app; the browser works on a phone. Those limits keep the app small and the live
+        site cheap to run.
       </p>
 
       <h2>Who it fits</h2>
@@ -501,7 +507,10 @@ const GUIDE = `
 
       <h2>What you give up</h2>
       <ul>
-        <li>No public discovery: a Cove server is joined by an invite code.</li>
+        <li>
+          Small reach: a server is private until its owner lists it in the
+          <a href="/servers">public directory</a>, and the list is for small communities.
+        </li>
         <li>No automatic Discord import, so old messages stay on Discord.</li>
         <li>No native iPhone or Android app; use the browser on a phone.</li>
         <li>No bot marketplace, animated stickers or Nitro-style paid extras.</li>
@@ -600,6 +609,13 @@ const FAQ_ITEMS = [
     a: [
       'The licence lets you. The repository includes a self-hosting guide with Docker Compose, a manual Node/Postgres install and Fly.io steps.',
       'You need Node, PostgreSQL and a host that can keep a WebSocket open. A small machine is enough, because audio does not go through the server.',
+    ],
+  },
+  {
+    q: 'Can I find a server without an invite?',
+    a: [
+      'Yes. The <a href="/servers">public server directory</a> lists the servers that their owners chose to show. Open one and you join it with your account; no invite code is needed.',
+      'A server that is not listed stays private: it takes an invite code to enter. Only the owner can list or unlist a server, and the listing never shows channels or messages.',
     ],
   },
   {
@@ -755,8 +771,8 @@ const NOT_FOUND_BODY = `
           <a href="/faq">Questions</a> · <a href="/download">Windows download</a>
         </p>
         <p>
-          Looking for a server or a conversation? Open the app and use the invite or the
-          direct message link that brought you here.
+          Looking for a server or a conversation? Open the app and use an invite code, the
+          <a href="/servers">public server list</a> or the direct message link that brought you here.
         </p>
       </div>
 `;

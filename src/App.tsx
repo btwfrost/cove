@@ -9,6 +9,7 @@ import {
   refreshDms,
   refreshFriends,
   store,
+  toast,
   unreadCount,
   useApp,
 } from './lib/store';
@@ -62,7 +63,30 @@ async function boot() {
     const data = await api.bootstrap();
     applyBootstrap(data);
 
-    const firstGuild = data.guilds[0] ?? null;
+    // A link from the public directory joins its server once, then opens it.
+    // The address is cleaned so a reload does not join again.
+    let guilds = data.guilds;
+    const joinId = new URLSearchParams(window.location.search).get('join');
+    if (joinId && /^[0-9a-fA-F-]{36}$/.test(joinId)) {
+      if (!guilds.some((guild) => guild.id === joinId)) {
+        try {
+          const { guild } = await api.joinDirectory(joinId);
+          guilds = [...guilds, guild];
+          store.set({ guilds });
+        } catch (error) {
+          toast(
+            error instanceof Error ? error.message : 'Could not join that server.',
+            'error',
+          );
+        }
+      }
+      const url = new URL(window.location.href);
+      url.searchParams.delete('join');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}`);
+    }
+
+    const opened = joinId ? guilds.find((guild) => guild.id === joinId) : null;
+    const firstGuild = opened ?? guilds[0] ?? null;
     const firstText = firstGuild?.channels.find((channel) => channel.type === 'text') ?? null;
     store.set({
       activeGuildId: firstGuild ? firstGuild.id : null,
@@ -80,7 +104,7 @@ async function boot() {
     // A link to a channel or a direct message opens exactly that place.
     const guildHit = GUILD_PATH.exec(window.location.pathname);
     const dmHit = DM_PATH.exec(window.location.pathname);
-    const wanted = guildHit ? data.guilds.find((guild) => guild.id === guildHit[1]) : null;
+    const wanted = guildHit ? guilds.find((guild) => guild.id === guildHit[1]) : null;
     const wantedChannel = wanted?.channels.find((channel) => channel.id === guildHit?.[2]);
     if (wanted && wantedChannel) {
       store.set({
