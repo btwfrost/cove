@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { ArrowLeft, Bot, CheckCircle2, Copy, KeyRound, LogOut, Mail, ShieldCheck, Sparkles } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowLeft, Bot, CheckCircle2, Copy, KeyRound, LogOut, Mail, ShieldAlert, ShieldCheck, Sparkles } from 'lucide-react';
 import { api } from '../lib/api';
 import { askNotifyPermission, notifyEnabled, setNotifyEnabled } from '../lib/notify';
 import { ACCENTS, applyAccent, closeModal, store, toast, useApp } from '../lib/store';
@@ -671,6 +671,7 @@ function RecoveryCodesPanel() {
   const [codes, setCodes] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const passwordRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     let alive = true;
@@ -737,6 +738,26 @@ function RecoveryCodesPanel() {
             : 'No recovery codes saved yet.'}
       </p>
 
+      {count === 0 ? (
+        <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2.5">
+          <ShieldAlert size={15} className="mt-0.5 shrink-0 text-amber-300" />
+          <div>
+            <p className="text-xs font-medium text-amber-100">You have no recovery codes</p>
+            <p className="mt-0.5 text-xs leading-relaxed text-amber-200/80">
+              If you forget your password and cannot get email, you could lose access. Make a set now
+              and keep it somewhere safe.
+            </p>
+            <button
+              type="button"
+              onClick={() => passwordRef.current?.focus()}
+              className="mt-1.5 text-xs font-semibold text-amber-200 underline decoration-amber-400/40 underline-offset-2 hover:text-amber-100"
+            >
+              Make codes now
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {codes ? (
         <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3">
           <p className="text-xs font-medium text-amber-200">
@@ -759,6 +780,7 @@ function RecoveryCodesPanel() {
       <form onSubmit={create} className="mt-3 space-y-3 border-t border-ink-700 pt-3">
         <Field label="Current password" hint="proves this is really you">
           <input
+            ref={passwordRef}
             className={inputClass}
             type="password"
             value={password}
