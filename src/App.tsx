@@ -25,6 +25,7 @@ import { ContactPage } from './components/contact';
 import { StatusPage } from './components/status';
 import { AdminPage } from './components/admin';
 import { BotsPage } from './components/bots';
+import { CallRinger } from './components/dm/callRinger';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
 import { Toasts } from './components/Toasts';
@@ -244,6 +245,7 @@ export default function App() {
   return (
     <>
       <Workspace />
+      <CallRinger />
       <Modals />
       <Toasts />
       {paletteOpen ? <Palette onClose={() => setPaletteOpen(false)} /> : null}

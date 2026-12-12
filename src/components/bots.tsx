@@ -13,16 +13,20 @@ export type DeveloperBot = {
   ownerId: string;
   createdAt: number;
   servers: BotServer[];
-  scopes?: string[];
+  scopes: string[];
 };
 
-const WS_EXAMPLE = `const ws = new WebSocket('wss://covevoice.com/ws?token=' + token);
+const WS_EXAMPLE = `import WebSocket from 'ws';
 
-ws.onmessage = (event) => {
-  const data = JSON.parse(event.data);
+const ws = new WebSocket('wss://covevoice.com/ws', {
+  headers: { authorization: 'Bearer ' + token },
+});
+
+ws.on('message', (raw) => {
+  const data = JSON.parse(String(raw));
   if (data.type !== 'message:create') return;
   console.log(data.author.displayName, data.message.content);
-};`;
+});`;
 
 const EXAMPLE = `const token = 'cove_...'; // shown once
 const base = location.origin + '/api/bot';
@@ -98,14 +102,8 @@ export function BotsPage() {
       return;
     }
     try {
-      // api.ts adds the third argument with the scopes.
-      const createBot = api.createBot as unknown as (
-        name: string,
-        username: string,
-        scopes: string[],
-      ) => Promise<{ bot: DeveloperBot; token: string }>;
-      const result = await createBot(name, username, scopes);
-      setBots((list) => [...list, { ...result.bot, scopes: result.bot.scopes ?? scopes }]);
+      const result = await api.createBot(name, username, scopes);
+      setBots((list) => [...list, result.bot]);
       setToken({ bot: result.bot.id, value: result.token });
       setName('');
       setUsername('');

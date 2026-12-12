@@ -81,12 +81,14 @@ async function answer(message, authorName) {
 }
 
 if (process.env.COVE_BOT_WS === '1') {
-  const url = base.replace(/^http/, 'ws') + '/ws?token=' + encodeURIComponent(token);
+  // The header keeps the token out of URLs and access logs. A browser socket
+  // cannot set headers; there, add ?token=<token> to the URL instead.
+  const url = base.replace(/^http/, 'ws') + '/ws';
   let stopped = false;
   let socket = null;
 
   function connect() {
-    socket = new WebSocket(url);
+    socket = new WebSocket(url, { headers });
     socket.on('open', () => console.log('websocket connected'));
     socket.on('message', (raw) => {
       let data;

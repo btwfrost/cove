@@ -19,6 +19,7 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
   const [botToken, setBotToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState('');
   const [challenge, setChallenge] = useState<string | null>(null);
   const [code, setCode] = useState('');
 
@@ -94,7 +95,13 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
     setBusy(true);
     setError(null);
     try {
-      await api.verifyEmail({ username: verify.username, code: code.trim() });
+      const result = await api.verifyEmail({ username: verify.username, code: code.trim() });
+      if (result.twoFactor && result.challenge) {
+        setChallenge(result.challenge);
+        setVerify(null);
+        setBusy(false);
+        return;
+      }
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'That code did not work.');
@@ -106,9 +113,10 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
     if (!verify || busy) return;
     setBusy(true);
     setError(null);
+    setNotice('');
     try {
       await api.resendEmailCode(verify.username);
-      setError('A new code is on its way.');
+      setNotice('A new code is on its way.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not send another code.');
     } finally {
@@ -122,6 +130,7 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
     setBotToken('');
     setChallenge(null);
     setVerify(null);
+    setNotice('');
     setCode('');
   }
 
@@ -229,9 +238,9 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
           ) : verify ? (
             <form onSubmit={submitVerify} className="space-y-4">
               <p className="rounded-xl border border-ink-700 bg-ink-900/60 px-3 py-2 text-xs leading-relaxed text-slate-400">
-                We sent a 6-digit code to{' '}
-                <span className="text-slate-200">{verify.email || 'your email'}</span>. Type it to
-                finish.
+                Type the 6-digit code sent to{' '}
+                <span className="text-slate-200">{verify.email || 'your email'}</span>. If it
+                expired, send a new one.
               </p>
               <Field label="Email code">
                 <input
@@ -247,6 +256,11 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
                 />
               </Field>
 
+              {notice ? (
+                <p className="rounded-xl border border-tide-500/30 bg-tide-500/10 px-3 py-2 text-sm text-tide-200">
+                  {notice}
+                </p>
+              ) : null}
               {error ? (
                 <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
                   {error}

@@ -229,6 +229,19 @@ export function addAccountRoutes(express, router, deps) {
 
     await run('UPDATE users SET email_verified = TRUE WHERE id = $1', [row.id]);
     await run('DELETE FROM email_codes WHERE user_id = $1', [row.id]);
+    // A second factor still applies after the email step. Do not swap one
+    // proof of ownership for the other.
+    if (row.totp_enabled) {
+      await run('DELETE FROM login_challenges WHERE expires_at < $1', [now()]);
+      const challenge = crypto.randomBytes(32).toString('base64url');
+      await run('INSERT INTO login_challenges (token, user_id, expires_at) VALUES ($1, $2, $3)', [
+        challenge,
+        row.id,
+        now() + 5 * 60_000,
+      ]);
+      res.json({ twoFactor: true, challenge });
+      return;
+    }
     const hasGuild = await one('SELECT 1 AS n FROM guild_members WHERE user_id = $1 LIMIT 1', [row.id]);
     if (!hasGuild) {
       await createGuildFor(row.id, `${row.display_name}'s Cove`, pickColor(row.id));
@@ -541,17 +554,14 @@ export function addAccountRoutes(express, router, deps) {
     const readRows = await all('SELECT channel_id, last_read_at FROM reads WHERE user_id = $1', [
       userId,
     ]);
+    const channelIds = guilds.flatMap((guild) => guild.channels.map((channel) => channel.id));
     // Only channels this member may still see. A read marker for a channel
     // that became private must not travel to the browser.
-    const visibleChannels = new Set(
-      guilds.flatMap((guild) => guild.channels.map((channel) => channel.id)),
-    );
+    const visibleChannels = new Set(channelIds);
     const readState = {};
     for (const row of readRows) {
       if (visibleChannels.has(row.channel_id)) readState[row.channel_id] = row.last_read_at;
     }
-
-    const channelIds = guilds.flatMap((guild) => guild.channels.map((channel) => channel.id));
     const channelMeta = {};
     if (channelIds.length) {
       const rows = await all(

@@ -119,7 +119,10 @@ export const api = {
       debugCode?: string;
     }>('/auth/register', { method: 'POST', body: json(body) }),
   verifyEmail: (body: { username: string; code: string }) =>
-    request<{ user: User }>('/auth/verify-email', { method: 'POST', body: json(body) }),
+    request<{ user?: User; twoFactor?: boolean; challenge?: string }>('/auth/verify-email', {
+      method: 'POST',
+      body: json(body),
+    }),
   resendEmailCode: (username: string) =>
     request<{ ok: true; debugCode?: string }>('/auth/resend-code', {
       method: 'POST',

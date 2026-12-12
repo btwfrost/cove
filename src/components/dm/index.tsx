@@ -1,13 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
-import {
-  dismissDmCall,
-  dmById,
-  store,
-  toast,
-  useApp,
-} from '../../lib/store';
-import { startRinging, stopRinging } from '../../lib/sounds';
+import { dismissDmCall, dmById, store, useApp } from '../../lib/store';
 import { joinVoice, leaveVoice } from '../../lib/socket';
 import {
   isScreenSharing,
@@ -66,32 +59,11 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
   const incomingCall = useApp((state) => state.dmCalls[dmId] ?? null);
   const inCall = voice.channelId === `dm:${dmId}`;
 
-  const [ignored, setIgnored] = useState(false);
   const [tick, setTick] = useState(Date.now());
   const startedAt = useRef<number | null>(null);
 
-  useEffect(() => {
-    setIgnored(false);
-  }, [dmId]);
-
-  // A ring that nobody answers stops showing after 45 seconds.
-  useEffect(() => {
-    if (!incomingCall || inCall) return;
-    const timer = window.setTimeout(() => {
-      dismissDmCall(dmId);
-      toast(`Missed call from ${incomingCall.displayName}.`, 'info');
-    }, 45_000);
-    return () => window.clearTimeout(timer);
-  }, [incomingCall, inCall, dmId]);
-
-  // One ring at a time: an incoming call rings, an outgoing call plays
-  // ringback until the other side answers. Leaving the thread stops it.
-  useEffect(() => {
-    if (incomingCall && !inCall && !ignored) startRinging('incoming');
-    else if (inCall && voice.connecting) startRinging('outgoing');
-    else stopRinging();
-    return () => stopRinging();
-  }, [incomingCall, inCall, ignored, voice.connecting]);
+  // The ring and the missed-call timer are global (see callRinger.tsx), so a
+  // call rings even when another conversation or a server is on screen.
 
   useEffect(() => {
     if (inCall) {
@@ -125,14 +97,11 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
         onToggleCall={toggleCall}
       />
 
-      {incomingCall && !inCall && !ignored ? (
+      {incomingCall && !inCall ? (
         <IncomingCall
           call={incomingCall}
           onJoin={() => void joinVoice(`dm:${dmId}`)}
-          onIgnore={() => {
-            setIgnored(true);
-            dismissDmCall(dmId);
-          }}
+          onIgnore={() => dismissDmCall(dmId)}
         />
       ) : null}
 

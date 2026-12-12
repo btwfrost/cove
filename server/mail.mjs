@@ -11,10 +11,6 @@ export function mailConfigured() {
   return Boolean(API_KEY && SECRET_KEY && FROM);
 }
 
-export function mailFrom() {
-  return FROM;
-}
-
 /** Sends one plain and HTML email. Returns { ok, error } and never throws. */
 export async function sendMail({ to, subject, text, html }) {
   if (!mailConfigured()) return { ok: false, error: 'Email is not set up.' };

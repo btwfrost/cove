@@ -27,10 +27,11 @@ function botView(row) {
 
 /** Keeps only the two scopes the API knows, in a stable order. */
 function cleanScopes(value) {
-  const wanted = Array.isArray(value) ? value : String(value ?? '').split(',');
+  // No value means an older client: keep the old behaviour, both scopes.
+  if (value === undefined || value === null) return ['read', 'write'];
+  const wanted = Array.isArray(value) ? value : String(value).split(',');
   const set = new Set(wanted.map((one) => String(one).trim()));
-  const list = ['read', 'write'].filter((one) => set.has(one));
-  return list.length ? list : ['read', 'write'];
+  return ['read', 'write'].filter((one) => set.has(one));
 }
 
 async function serversFor(botId) {
@@ -100,6 +101,7 @@ export function addBotRoutes(router, deps) {
     const id = crypto.randomUUID();
     const token = newBotToken();
     const scopes = cleanScopes(req.body?.scopes);
+    if (scopes.length === 0) return fail(res, 400, 'Pick at least one scope: read or write.');
     const time = now();
     await run(
       `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at, is_bot)
