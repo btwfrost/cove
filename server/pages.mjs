@@ -14,7 +14,7 @@ const ORIGIN = 'https://covevoice.com';
 export function installer() {
   const fallback = { file: 'Cove-1.0.12-setup.exe', version: '1.0.12', mb: 117 };
   const dir = path.join(process.cwd(), 'desktop', 'builds');
-  // The runtime image carries only latest.yml, not the 79 MB installer. Read
+  // The runtime image carries only latest.yml, not the 117 MB installer. Read
   // the same file the desktop updater reads, so the page cannot point at an
   // older build than the one users receive.
   try {
