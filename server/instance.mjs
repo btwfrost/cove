@@ -5,6 +5,14 @@
 // cards do not point people at the official operator.
 export const SITE_ORIGIN = String(process.env.SITE_ORIGIN ?? '').trim().replace(/\/+$/, '');
 export const PUBLIC_ORIGIN = SITE_ORIGIN || 'https://covevoice.com';
+// The same address without the scheme, for copy that names the service.
+export const PUBLIC_HOST = (() => {
+  try {
+    return new URL(PUBLIC_ORIGIN).host;
+  } catch {
+    return PUBLIC_ORIGIN;
+  }
+})();
 
 function defaultSupportEmail() {
   try {

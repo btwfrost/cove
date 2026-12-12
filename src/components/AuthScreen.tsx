@@ -7,10 +7,18 @@ import { Turnstile } from './Turnstile';
 
 type Mode = 'login' | 'register';
 
+/** A landing-page CTA can open the account form directly. */
+function initialMode(): Mode {
+  if (typeof window === 'undefined') return 'login';
+  return new URLSearchParams(window.location.search).get('mode') === 'register'
+    ? 'register'
+    : 'login';
+}
+
 export function AuthScreen({ onDone }: { onDone: () => void }) {
   const siteKey = useApp((state) => state.turnstileSiteKey);
   const emailSignup = useApp((state) => state.emailSignup);
-  const [mode, setMode] = useState<Mode>('login');
+  const [mode, setMode] = useState<Mode>(initialMode);
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');

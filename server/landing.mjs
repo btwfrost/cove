@@ -8,7 +8,7 @@
 // - no web font, no analytics, no script: the whole page is HTML and one inline
 //   stylesheet, so it paints in one round trip.
 import { installer, page } from './pages.mjs';
-import { PUBLIC_ORIGIN, SUPPORT_EMAIL } from './instance.mjs';
+import { PUBLIC_HOST, PUBLIC_ORIGIN, SUPPORT_EMAIL } from './instance.mjs';
 import { regionBlurb, regionList, regionSentence } from './regions.mjs';
 
 function escapeHtml(text) {
@@ -402,21 +402,22 @@ const BODY = `
 
       <section class="l-hero" id="content" tabindex="-1" aria-labelledby="hero-title">
         <div>
-          <p class="l-eyebrow"><span class="l-pip"></span>Free · Open source · MIT</p>
+          <p class="l-eyebrow"><span class="l-pip"></span>Free hosted · Open source · No install</p>
           <h1 class="l-h1" id="hero-title">Chat and voice, <em>without the weight</em>.</h1>
           <p class="l-lede">
-            A free, open source Discord alternative for friends, clubs and small teams.
-            Voice starts in one click, the page opens in a second, and one small app
-            runs the whole thing.
+            A free Discord alternative for friends, clubs and small teams. Use Cove in
+            your browser at ${PUBLIC_HOST}: no install and no server to run. Make a
+            server, send one invite, and talk.
           </p>
           <div class="l-cta">
-            <a class="l-btn l-btn-primary" href="/app">Create your server</a>
+            <a class="l-btn l-btn-primary" href="/app?mode=register">Create your free account</a>
             <a class="l-btn l-btn-ghost" href="/app">Sign in</a>
           </div>
           <ul class="l-trust">
             <li>No phone number</li>
             <li>No ads</li>
             <li>No Nitro</li>
+            <li>No server to run</li>
           </ul>
         </div>
 
@@ -646,18 +647,19 @@ const BODY = `
           <details>
             <summary>How is this different from Discord?</summary>
             <p>
-              Discord is a large company product with a paid tier. Cove is one
-              small open source app: no phone number, no tracking, no heavy client, and
-              you can host it yourself. It has fewer features, and it says so.
+              Discord is a large company product with a paid tier. Cove is a small
+              hosted service and an open source app: no phone number, no tracking and
+              no heavy client. Use ${PUBLIC_HOST}, or run your own copy. It has fewer
+              features, and it says so.
             </p>
           </details>
           <details>
             <summary>Why choose Cove over Fluxer or Stoat?</summary>
             <p>
               Both are good projects, and both need far more services to run. Cove aims
-              at the same chat and voice basics with one app and one database, so a small
-              group can host it on a cheap machine and keep it quick. If you want a large
-              public network, they are the better fit.
+              at the same chat and voice basics in one small app, so it stays quick and
+              cheap to run. It is a private room for a small group, not a large public
+              network.
             </p>
           </details>
           <details>
@@ -694,7 +696,7 @@ const BODY = `
             <p>Make an account, name your server, send the invite. It takes a minute.</p>
           </div>
           <div class="l-cta">
-            <a class="l-btn l-btn-primary" href="/app">Create your server</a>
+            <a class="l-btn l-btn-primary" href="/app?mode=register">Create your free account</a>
             <a class="l-btn l-btn-ghost" href="/app">Sign in</a>
           </div>
         </div>
@@ -824,9 +826,9 @@ export function landingPage() {
   const build = installer();
   return page({
     path: '/',
-    title: 'Cove — free open source Discord alternative for small groups',
+    title: 'Cove — free hosted Discord alternative for small groups',
     description:
-      'Cove is a free, open source Discord alternative for small groups. Servers, channels, roles, threads, DMs and peer-to-peer voice. No ads, no Nitro.',
+      'Cove is a free Discord alternative you can use in your browser now. Make a server, send one invite, and talk with fast voice. No install, no ads, no Nitro.',
     body: BODY.replace(/__EXE__/g, build.file)
       .replace(/__MB__/g, String(build.mb))
       .replace(/__WHERE__/g, escapeHtml(regionSentence()))

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The hosted service is the main path. The home page, header, footer and README now send new people to create a free account at the configured public address, and self-hosting is presented as the optional second path.
+- A `?mode=register` link opens the account form directly instead of the sign-in tab.
+- The README cost note now describes the five-region deployment and its roughly $14 monthly Fly bill, instead of the old one-machine $3 estimate.
 - Self-hosting: a Docker Compose stack, a full guide for Docker, manual and Fly.io installs, an operator setup command, and a complete environment template. The nginx example now allows 11 MB uploads, and the systemd unit can write backups.
 - The README, FAQ and landing page now point to the self-hosting guide instead of saying other deployments are unsupported.
 - On phones, the sign-in screen opens on the account form. The marketing panel is hidden below the large-screen breakpoint, so sign-in and account creation no longer sit below the fold.

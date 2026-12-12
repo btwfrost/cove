@@ -1,10 +1,11 @@
 # Cove
 
-**Cove is an open source chat platform with fast voice.** Servers, channels, reactions, presence and peer-to-peer voice rooms, in one small web app. The code is open source under the MIT licence: the server, the web app, the deploy files and the smoke tests. Read it, learn from it, fork it, build on it.
+**Cove is a hosted chat and voice service, and an open source app you can run yourself.** Use the hosted instance at the address in `SITE_ORIGIN` for free: servers, channels, reactions, presence and peer-to-peer voice rooms, in one small web app. The official instance is <https://covevoice.com>. The code is MIT licensed, so you can also read it, change it and host your own copy.
 
 | | |
 | --- | --- |
-| Live app | <https://covevoice.com> |
+| Use Cove (hosted) | The official instance is <https://covevoice.com> — free, no install and no server to run. A self-hosted copy uses its own `SITE_ORIGIN`. |
+| Create an account | <https://covevoice.com/app?mode=register> on the official instance |
 | Source code | <https://github.com/btwfrost/cove> |
 | Self-hosting | [Docker, manual and Fly.io guide](docs/SELF_HOSTING.md) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
@@ -15,7 +16,15 @@
 | Download page | <https://covevoice.com/download> — reads the newest installer and its size from `desktop/builds` |
 | Windows app | [Download the Windows installer](https://covevoice.com/download/windows) (x64, 117 MB). Install it once; after that the app updates itself. |
 
-The live app is run by the project owner. The source is public, and the same code runs what you see. You can run your own copy; see the [self-hosting guide](docs/SELF_HOSTING.md).
+The hosted service is the main product. The project owner runs it, and the same code is public. Self-hosting is the optional second path for people who want their own copy; see the [self-hosting guide](docs/SELF_HOSTING.md).
+
+## Use Cove
+
+1. Open the hosted instance. The official one is <https://covevoice.com>; a self-hosted copy uses its own `SITE_ORIGIN`.
+2. Make a free account with a username and a password. No phone number and no card.
+3. Name your server, send one invite, and talk in a text channel or a voice room.
+
+The browser works on a phone and a computer. The optional [Windows app](https://covevoice.com/download) uses the same account. Hosted Cove is free; there is no paid tier and no Nitro.
 
 ![Cove chat](docs/app.png)
 ![Direct messages and friends](docs/direct-messages.png)
@@ -23,10 +32,11 @@ The live app is run by the project owner. The source is public, and the same cod
 
 ## Open source and self-hostable
 
+- **Hosted first:** most people should use the hosted instance at `SITE_ORIGIN` (the official one is <https://covevoice.com>). It needs no install, no database and no server work. The rest of this section is for people who want their own copy.
 - **Licence:** MIT (see [LICENSE](LICENSE)). Keep the copyright notice and you may use, change and share the code.
 - **Everything is public:** `server/`, `src/`, `deploy/`, `scripts/`, plus `Dockerfile`, `compose.yaml` and `fly.toml`. There is no closed part and no paid tier of the code.
 - **Self-hosting:** [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) covers Docker Compose, a manual Node/Postgres install, and Fly.io. It includes the operator account, HTTPS, TURN, email, backups and upgrades. The same code runs the official instance and your own.
-- **Official instance:** the owner runs `covevoice.com`. A self-hosted copy is independent; its operator chooses the rules, the data location and the limits.
+- **Hosted service:** the owner runs the instance at `SITE_ORIGIN`. The official one is `covevoice.com`. A self-hosted copy is independent; its operator chooses the rules, the data location and the limits.
 - **Take part:** bugs about the code are welcome as issues at <https://github.com/btwfrost/cove/issues>. Read [CONTRIBUTING.md](CONTRIBUTING.md) before a pull request. Pull requests are read but not always merged, because the owner keeps the live instance on one known state.
 - **Brand:** the MIT licence covers the code, not the Cove name or logo. The name and logo identify the official instance. A public self-hosted copy should use its own name and logo unless you have permission, and must not present itself as the official service.
 - **No domain is hardcoded:** the origin comes from configuration, so the code is not tied to `covevoice.com`.
@@ -90,7 +100,9 @@ A picture or clip sent in a chat needs a signed-in member of that channel or tha
 
 ## What it costs
 
-The live instance runs on Fly machines (`shared-cpu-1x`) in London, with the database on Prisma Postgres in us-east-1, Cloudflare in front on the free plan, and Cloudflare TURN only when a call cannot go peer to peer. That is about **$3 a month** for the server and **nothing** for the rest at this size. Pictures live in the database, so there is no bucket or CDN bill. One machine is enough because voice is peer to peer and the API only passes small setup messages.
+**For people who use Cove: nothing.** There is no paid tier and no Nitro.
+
+The hosted instance runs on five small Fly machines (`shared-cpu-1x`, 256 MB) in `iad`, `lhr`, `fra`, `sin` and `sjc`. At current Fly list prices that is about **$14 a month before tax**, including the current extra-RAM charge, plus a yearly domain and any traffic above the small current amount. The database is Prisma Postgres on the free plan, Cloudflare is on the free plan, and Cloudflare TURN is optional at this size. Pictures live in the database, so there is no bucket or CDN bill. Voice is peer to peer and the API only passes small setup messages, so a long call adds no per-minute cost.
 
 ## How voice stays cheap
 

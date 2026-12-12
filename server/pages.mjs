@@ -4,15 +4,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { PUBLIC_ORIGIN } from './instance.mjs';
+import { PUBLIC_HOST, PUBLIC_ORIGIN } from './instance.mjs';
 
 const ORIGIN = PUBLIC_ORIGIN;
-let HOST = 'covevoice.com';
-try {
-  HOST = new URL(ORIGIN).host;
-} catch {
-  // SITE_ORIGIN is checked by the operator; keep the page readable if it is bad.
-}
+const HOST = PUBLIC_HOST;
 
 /**
  * The newest Windows build that really sits in this checkout. A new release
@@ -154,7 +149,7 @@ const LANDING_HEADER = `
         </nav>
         <div class="l-bar-cta">
           <a class="l-signin" href="/app">Sign in</a>
-          <a class="l-btn l-btn-primary l-btn-sm" href="/app">Create your server</a>
+          <a class="l-btn l-btn-primary l-btn-sm" href="/app?mode=register">Create free account</a>
         </div>
       </div>
     </header>`;
@@ -167,14 +162,15 @@ const LANDING_FOOTER = `
             <img src="/logo.svg" alt="" width="30" height="30" />
             <span>Cove</span>
           </a>
-          <p>Chat and voice for friends, clubs and small teams. Free, open source
-          and light enough to run on one small machine.</p>
+          <p>Chat and voice for friends, clubs and small teams. Use it free at
+          ${HOST}, or run your own copy. Open source and light enough for one small
+          machine.</p>
         </div>
         <nav class="l-foot-cols" aria-label="Footer">
           <div>
             <h2>Product</h2>
             <ul>
-              <li><a href="/app">Create a server</a></li>
+              <li><a href="/app?mode=register">Create free account</a></li>
               <li><a href="/download">Download for Windows</a></li>
               <li><a href="/discord-alternative">Discord alternative</a></li>
               <li><a href="/bots">Bots for developers</a></li>
@@ -446,12 +442,13 @@ const DOWNLOAD = `
 `;
 
 const GUIDE = `
-      <h1>An open source Discord alternative for small groups</h1>
+      <h1>A free Discord alternative for small groups</h1>
       <p class="lede">
-        Cove is a free, open source chat and voice app. It is made for a club, a class, a
-        project team or a group of friends that wants one calm place to talk, without a
-        large public network or a paid tier. This page explains what it keeps, where it
-        differs from Discord, and how to move a small group.
+        Cove is a free chat and voice service at <a href="${ORIGIN}">${HOST}</a>, and
+        an open source app you can run yourself. It is made for a club, a class, a project
+        team or a group of friends that wants one calm place to talk, without a large public
+        network or a paid tier. This page explains what it keeps, where it differs from
+        Discord, and how to move a small group.
       </p>
 
       <h2>What Cove keeps</h2>
@@ -495,7 +492,7 @@ const GUIDE = `
 
       <h2>How to move a small group</h2>
       <ol>
-        <li>Make a Cove account with a username and a password. No phone number is needed.</li>
+        <li>Make a free account at <a href="${ORIGIN}/app?mode=register">${HOST}</a>. No phone number is needed.</li>
         <li>Name your server, then add a text channel and a voice room. The starter server already has both.</li>
         <li>Invite one person with a code, and give them a role when you know what they need.</li>
         <li>Copy the conversations that matter, or start fresh. Cove does not import a Discord server for you.</li>
@@ -535,7 +532,8 @@ const GUIDE = `
 
       <div class="card">
         <p>
-          Try it with one small server. <a href="/app">Open Cove</a>, or read the
+          Try it with one small server. <a href="/app?mode=register">Create a free
+          account</a>, or read the
           <a href="/faq">questions</a> and the <a href="/download">Windows download</a>
           first. The <a href="/about">about page</a> explains who runs the site.
         </p>
@@ -548,9 +546,9 @@ const GUIDE_JSON_LD = JSON.stringify(
     '@graph': [
       {
         '@type': 'Article',
-        headline: 'An open source Discord alternative for small groups',
+        headline: 'A free Discord alternative for small groups',
         description:
-          'How Cove compares with Discord for a small private group: the core chat and voice features, the real limits, and how to move.',
+          'How the hosted Cove service compares with Discord for a small private group: the core chat and voice features, the real limits, and how to move.',
         datePublished: '2026-12-12',
         dateModified: '2026-12-12',
         inLanguage: 'en',
@@ -702,9 +700,9 @@ export function contentPages() {
       path: '/about',
       html: page({
         path: '/about',
-        title: 'About Cove — open source chat and voice, run by one person',
+        title: 'About Cove — free hosted chat and voice, run by one person',
         description:
-          'What Cove is, who runs it, why peer-to-peer voice stays cheap, what the MIT licence allows, what Cove does not do, and how to report a problem.',
+          'What Cove is, how to use the hosted service, who runs it, why peer-to-peer voice stays cheap, what the MIT licence allows, and how to report a problem.',
         body: ABOUT,
       }),
     },
@@ -712,9 +710,9 @@ export function contentPages() {
       path: '/discord-alternative',
       html: page({
         path: '/discord-alternative',
-        title: 'Open source Discord alternative for small groups — Cove',
+        title: 'Free hosted Discord alternative for small groups — Cove',
         description:
-          'Cove is a free, open source Discord alternative for small private groups. Compare chat, voice, roles, threads and search, see limits, and learn how to move.',
+          'Cove is a free hosted Discord alternative for small private groups. Use it in your browser, compare chat, voice, roles and search, see limits, and learn how to move.',
         body: GUIDE,
         jsonLd: GUIDE_JSON_LD,
       }),
