@@ -5,6 +5,8 @@ import type { User } from '../../lib/types';
 import { useNow } from '../../lib/useNow';
 import { Avatar } from '../ui';
 import { blockPerson } from '../layout/actions';
+import { useContextMenu } from '../contextMenu';
+import { openProfile, userMenuEntries } from '../userActions';
 
 type Props = {
   peer: User;
@@ -20,8 +22,12 @@ type Props = {
 export function DmHeader({ peer, status, lastSeen, stale, inCall, onToggleCall }: Props) {
   const now = useNow();
   const serverOffset = useApp((state) => state.serverOffset);
+  const currentUserId = useApp((state) => state.user?.id ?? null);
+  const menu = useContextMenu();
   const away = status === 'offline' || status === 'invisible';
   const seen = away || stale ? lastSeenLabel(lastSeen, now + serverOffset) : null;
+  const entries = () =>
+    userMenuEntries({ person: peer, guild: null, currentUserId });
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-ink-700/80 px-3 sm:px-4">
       <button
@@ -32,21 +38,29 @@ export function DmHeader({ peer, status, lastSeen, stale, inCall, onToggleCall }
       >
         <ArrowLeft size={18} />
       </button>
-      <Avatar
-        name={peer.displayName}
-        color={peer.avatarColor}
-        size={24}
-        status={status}
-        muted={stale}
-        src={peer.avatarUrl}
-      />
-      <div className="min-w-0">
-        <h1 className="truncate text-[0.95rem] font-semibold text-white">{peer.displayName}</h1>
-        <p className="truncate text-[11px] text-slate-500">
-          @{peer.username}
-          {seen ? ` · ${seen}` : ''}
-        </p>
-      </div>
+      <button
+        type="button"
+        onClick={() => openProfile(peer)}
+        onContextMenu={(event) => menu.openEvent(event, entries())}
+        className="flex min-w-0 items-center gap-2 rounded-lg text-left transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tide-400"
+        aria-label={`Open ${peer.displayName}'s profile`}
+      >
+        <Avatar
+          name={peer.displayName}
+          color={peer.avatarColor}
+          size={24}
+          status={status}
+          muted={stale}
+          src={peer.avatarUrl}
+        />
+        <div className="min-w-0">
+          <h1 className="truncate text-[0.95rem] font-semibold text-white">{peer.displayName}</h1>
+          <p className="truncate text-[11px] text-slate-500">
+            @{peer.username}
+            {seen ? ` · ${seen}` : ''}
+          </p>
+        </div>
+      </button>
       <div className="ml-auto flex items-center gap-1">
         <button
           type="button"
@@ -92,6 +106,7 @@ export function DmHeader({ peer, status, lastSeen, stale, inCall, onToggleCall }
           <Flag size={14} />
         </button>
       </div>
+      {menu.element}
     </header>
   );
 }

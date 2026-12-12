@@ -206,6 +206,7 @@ export type ModalState =
   | { kind: 'channel-settings'; channelId: string }
   | { kind: 'channel-permissions'; channelId: string }
   | { kind: 'user-settings' }
+  | { kind: 'user-profile'; userId: string; guildId?: string }
   | { kind: 'join-invite'; code?: string }
   | { kind: 'new-dm' }
   | {

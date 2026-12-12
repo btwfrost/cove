@@ -8,7 +8,14 @@ import {
   type ReplyTarget,
 } from '../lib/chat';
 import type { GuildMember, Message } from '../lib/types';
-import { holdAnchor, readScroll, saveScroll, type SavedScroll } from '../lib/scrollMemory';
+import {
+  holdAnchor,
+  holdBottom,
+  readScroll,
+  saveScroll,
+  savedAtBottom,
+  type SavedScroll,
+} from '../lib/scrollMemory';
 import { fullStamp } from '../lib/time';
 import { useNow } from '../lib/useNow';
 import { EmptyState, Logo } from './ui';
@@ -264,9 +271,9 @@ function MessageList({
     savedRef.current = saved;
     olderRun.current = null;
     loadingOlder.current = false;
-    stick.current = !saved;
+    stick.current = !saved || savedAtBottom(saved);
     // Keep the next message effect from pulling a restored reader to the end.
-    lastDistance.current = saved ? Math.max(saved.bottom, 500) : 0;
+    lastDistance.current = saved && !savedAtBottom(saved) ? Math.max(saved.bottom, 500) : 0;
     restoring.current = Boolean(saved);
     if (!saved) {
       restored.current = true;
@@ -295,8 +302,9 @@ function MessageList({
       restoring.current = false;
     };
     const applySaved = () => {
-      if (saved.bottom < 120) {
-        node.scrollTop = node.scrollHeight;
+      if (savedAtBottom(saved)) {
+        stick.current = true;
+        holdBottom(node);
         finish();
         return true;
       }
@@ -325,8 +333,12 @@ function MessageList({
       if (cancelled) return;
       // The message was deleted or is too far back. Keep the old pixel position
       // clamped to what is loaded, rather than silently jumping to the bottom.
-      if (saved.bottom < 120) node.scrollTop = node.scrollHeight;
-      else node.scrollTop = Math.min(saved.top, Math.max(0, node.scrollHeight - node.clientHeight));
+      if (savedAtBottom(saved)) {
+        stick.current = true;
+        holdBottom(node);
+      } else {
+        node.scrollTop = Math.min(saved.top, Math.max(0, node.scrollHeight - node.clientHeight));
+      }
       finish();
     })();
 
@@ -340,7 +352,7 @@ function MessageList({
   // settled. Any real input cancels this, so it never fights the reader.
   useEffect(() => {
     const saved = savedRef.current;
-    if (!saved?.anchorId || saved.bottom < 120) return;
+    if (!saved?.anchorId || savedAtBottom(saved)) return;
     let stopped = false;
     let tries = 0;
     const stop = () => {

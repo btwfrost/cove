@@ -5,6 +5,7 @@ import { refreshFriends, store, toast, useApp } from '../../lib/store';
 import type { User } from '../../lib/types';
 import { Avatar, Button, Field, inputClass } from '../ui';
 import { blockPerson } from '../layout/actions';
+import { openProfile } from '../userActions';
 import { startDm } from './shared';
 
 type Tab = 'all' | 'online' | 'pending' | 'add';
@@ -127,19 +128,26 @@ export function FriendsView() {
                     key={user.id}
                     className="flex items-center gap-3 border-t border-ink-700/60 py-2.5"
                   >
-                    <Avatar
-                      name={user.displayName}
-                      color={user.avatarColor}
-                      size={34}
-                      status={statusOf(user)}
-                      src={user.avatarUrl}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-slate-100">
-                        {user.displayName}
-                      </p>
-                      <p className="truncate text-xs text-slate-500">@{user.username}</p>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openProfile(user)}
+                      className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tide-400"
+                      aria-label={`Open ${user.displayName}'s profile`}
+                    >
+                      <Avatar
+                        name={user.displayName}
+                        color={user.avatarColor}
+                        size={34}
+                        status={statusOf(user)}
+                        src={user.avatarUrl}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-slate-100">
+                          {user.displayName}
+                        </p>
+                        <p className="truncate text-xs text-slate-500">@{user.username}</p>
+                      </div>
+                    </button>
                     <Button
                       variant="primary"
                       className="px-3 py-1.5 text-xs"
@@ -191,18 +199,25 @@ export function FriendsView() {
                     key={user.id}
                     className="flex items-center gap-3 border-t border-ink-700/60 py-2.5"
                   >
-                    <Avatar
-                      name={user.displayName}
-                      color={user.avatarColor}
-                      size={34}
-                      src={user.avatarUrl}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-slate-100">
-                        {user.displayName}
-                      </p>
-                      <p className="truncate text-xs text-slate-500">Waiting for them</p>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() => openProfile(user)}
+                      className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tide-400"
+                      aria-label={`Open ${user.displayName}'s profile`}
+                    >
+                      <Avatar
+                        name={user.displayName}
+                        color={user.avatarColor}
+                        size={34}
+                        src={user.avatarUrl}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-slate-100">
+                          {user.displayName}
+                        </p>
+                        <p className="truncate text-xs text-slate-500">Waiting for them</p>
+                      </div>
+                    </button>
                     <Button
                       variant="ghost"
                       className="px-3 py-1.5 text-xs"
@@ -234,19 +249,26 @@ export function FriendsView() {
                   key={user.id}
                   className="flex items-center gap-3 border-t border-ink-700/60 py-2.5 first:border-t-0"
                 >
-                  <Avatar
-                    name={user.displayName}
-                    color={user.avatarColor}
-                    size={34}
-                    status={statusOf(user)}
-                    src={user.avatarUrl}
-                  />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-semibold text-slate-100">
-                      {user.displayName}
-                    </p>
-                    <p className="truncate text-xs text-slate-500">@{user.username}</p>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openProfile(user)}
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tide-400"
+                    aria-label={`Open ${user.displayName}'s profile`}
+                  >
+                    <Avatar
+                      name={user.displayName}
+                      color={user.avatarColor}
+                      size={34}
+                      status={statusOf(user)}
+                      src={user.avatarUrl}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-semibold text-slate-100">
+                        {user.displayName}
+                      </p>
+                      <p className="truncate text-xs text-slate-500">@{user.username}</p>
+                    </div>
+                  </button>
                   <Button
                     variant="subtle"
                     className="px-3 py-1.5 text-xs"

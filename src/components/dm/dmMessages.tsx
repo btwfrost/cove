@@ -7,8 +7,10 @@ import { MessageRow, sameDay } from '../chat';
 import { NO_MESSAGES, asMember } from './shared';
 import {
   holdAnchor,
+  holdBottom,
   readScroll,
   saveScroll,
+  savedAtBottom,
   type SavedScroll,
 } from '../../lib/scrollMemory';
 
@@ -97,8 +99,8 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
     olderRun.current = null;
     const saved = readScroll(`dm:${dmId}`);
     savedRef.current = saved;
-    stick.current = !saved;
-    lastDistance.current = saved ? Math.max(saved.bottom, 500) : 0;
+    stick.current = !saved || savedAtBottom(saved);
+    lastDistance.current = saved && !savedAtBottom(saved) ? Math.max(saved.bottom, 500) : 0;
     restoring.current = Boolean(saved);
     if (!saved) {
       restored.current = true;
@@ -127,8 +129,9 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
       restoring.current = false;
     };
     const applySaved = () => {
-      if (saved.bottom < 120) {
-        node.scrollTop = node.scrollHeight;
+      if (savedAtBottom(saved)) {
+        stick.current = true;
+        holdBottom(node);
         finish();
         return true;
       }
@@ -153,8 +156,12 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
         if (node.scrollHeight === height) break;
       }
       if (cancelled) return;
-      if (saved.bottom < 120) node.scrollTop = node.scrollHeight;
-      else node.scrollTop = Math.min(saved.top, Math.max(0, node.scrollHeight - node.clientHeight));
+      if (savedAtBottom(saved)) {
+        stick.current = true;
+        holdBottom(node);
+      } else {
+        node.scrollTop = Math.min(saved.top, Math.max(0, node.scrollHeight - node.clientHeight));
+      }
       finish();
     })();
 
@@ -167,7 +174,7 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
   // slow restore, put it back once. Real input cancels it.
   useEffect(() => {
     const saved = savedRef.current;
-    if (!saved?.anchorId || saved.bottom < 120) return;
+    if (!saved?.anchorId || savedAtBottom(saved)) return;
     let stopped = false;
     let tries = 0;
     const stop = () => {

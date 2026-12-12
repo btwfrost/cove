@@ -20,6 +20,8 @@ export type SavedScroll = {
   anchorId?: string;
   /** That message's top edge, in pixels from the top of the scroll box. */
   anchorOffset?: number;
+  /** The reader was at the newest message when this was saved. */
+  atBottom?: boolean;
 };
 
 function key(id: string) {
@@ -74,6 +76,7 @@ export function readScroll(id: string): SavedScroll | null {
       bottom: Math.max(0, value.bottom),
       at: value.at,
     };
+    if (value.atBottom === true) saved.atBottom = true;
     if (
       typeof value.anchorId === 'string' &&
       value.anchorId.length > 0 &&
@@ -125,11 +128,15 @@ export function saveScroll(id: string, node: HTMLElement | null) {
   try {
     const box = node.getBoundingClientRect();
     const anchor = visibleAnchor(node);
+    const bottom = node.scrollHeight - node.scrollTop - node.clientHeight;
     const value: SavedScroll = {
       top: node.scrollTop,
-      bottom: node.scrollHeight - node.scrollTop - node.clientHeight,
+      bottom,
       at: Date.now(),
     };
+    // A reader at the newest message wants the newest message after a reload,
+    // not the first visible row from the old layout.
+    if (bottom <= 24) value.atBottom = true;
     if (anchor?.dataset.messageId) {
       value.anchorId = anchor.dataset.messageId;
       value.anchorOffset = Math.round(anchor.getBoundingClientRect().top - box.top);
@@ -161,6 +168,46 @@ export function applyAnchor(node: HTMLElement | null, saved: SavedScroll): boole
  * timestamp above it finish laying out. A real wheel, touch, key or pointer
  * input stops the corrections, so the reader is never pulled back.
  */
+export function savedAtBottom(saved: SavedScroll): boolean {
+  return saved.atBottom === true || saved.bottom <= 24;
+}
+
+/**
+ * Pins the newest message to the bottom while pictures, fonts and the message
+ * rows finish laying out. Real input that moves away stops the corrections.
+ */
+export function holdBottom(node: HTMLElement | null): boolean {
+  if (!node) return false;
+  let stopped = false;
+  const pin = () => {
+    if (!stopped) node.scrollTop = node.scrollHeight;
+  };
+  const timers: number[] = [];
+  const stop = () => {
+    stopped = true;
+    node.removeEventListener('scroll', onFar);
+    window.removeEventListener('wheel', stop);
+    window.removeEventListener('touchstart', stop);
+    window.removeEventListener('pointerdown', stop);
+    window.removeEventListener('keydown', stop);
+    for (const timer of timers) clearTimeout(timer);
+  };
+  const onFar = () => {
+    if (node.scrollHeight - node.scrollTop - node.clientHeight > 4) stop();
+  };
+  pin();
+  node.addEventListener('scroll', onFar, { passive: true });
+  window.addEventListener('wheel', stop, { passive: true, once: true });
+  window.addEventListener('touchstart', stop, { passive: true, once: true });
+  window.addEventListener('pointerdown', stop, { passive: true, once: true });
+  window.addEventListener('keydown', stop, { once: true });
+  for (const delay of [40, 120, 300, 650, 1000, 1500]) {
+    timers.push(window.setTimeout(pin, delay));
+  }
+  timers.push(window.setTimeout(stop, 1800));
+  return true;
+}
+
 export function holdAnchor(node: HTMLElement | null, saved: SavedScroll): boolean {
   if (!applyAnchor(node, saved)) return false;
   let stopped = false;

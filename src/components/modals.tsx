@@ -8,6 +8,7 @@ import { Button, Field, Modal, inputClass } from './ui';
 import { NewDmModal } from './direct';
 import { GuildSettings } from './guildSettings';
 import { UserSettings } from './userSettings';
+import { UserProfileModal } from './userProfile';
 
 const COLORS = ['#3ee0bb', '#7c9cff', '#f7a3ff', '#ffb86b', '#ff7a8a', '#9fe870', '#8cd6ff', '#c6a4ff'];
 
@@ -49,6 +50,8 @@ export function Modals() {
       return <ChannelPermissions channelId={modal.channelId} />;
     case 'user-settings':
       return <UserSettings />;
+    case 'user-profile':
+      return <UserProfileModal userId={modal.userId} guildId={modal.guildId} />;
     case 'join-invite':
       return <JoinInvite initialCode={modal.code ?? ''} />;
     case 'new-dm':
