@@ -182,8 +182,9 @@ export function applyBootstrap(data: Bootstrap) {
     ...known.presence,
     [data.user.id]: data.user.status,
   };
+  // Only a server answer carries a time. The browser clock never stamps a
+  // presence, so a clock that is ahead cannot reject a real answer.
   const presenceAt: Record<string, number> = { ...known.presenceAt };
-  if (!presenceAt[data.user.id]) presenceAt[data.user.id] = Date.now();
   store.set({
     phase: 'ready',
     user: data.user,

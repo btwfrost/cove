@@ -9,27 +9,47 @@ import type { Guild, Message, User } from './types';
  */
 export async function loadMessages(channelId: string, refresh = false) {
   const state = store.get();
-  if (state.messages[channelId] && !refresh) {
+  const known = state.messages[channelId];
+  if (known && !refresh) {
     markRead(channelId);
     return;
   }
   try {
     const data = await api.messages(channelId);
+    let fetched = data.messages;
+    // A reconnect after a long outage can miss more than one page. Walk back
+    // until a page overlaps the messages already on screen, so the hole is
+    // closed, not just the newest page. Twelve pages is a safe limit.
+    if (refresh && known && known.length > 0) {
+      const oldestKnown = known[0].createdAt;
+      let cursor = fetched[0]?.createdAt;
+      let more = data.hasMore;
+      let pages = 1;
+      while (more && cursor && cursor > oldestKnown && pages < 12) {
+        const page = await api.messages(channelId, cursor);
+        if (!page.messages.length) break;
+        fetched = [...page.messages, ...fetched];
+        cursor = page.messages[0].createdAt;
+        more = page.hasMore;
+        pages += 1;
+      }
+    }
     store.set((current) => {
       const before = current.messages[channelId];
       const list =
         refresh && before
-          ? [...new Map([...before, ...data.messages].map((message) => [message.id, message])).values()].sort(
+          ? [...new Map([...before, ...fetched].map((message) => [message.id, message])).values()].sort(
               (a, b) => a.createdAt - b.createdAt,
             )
-          : data.messages;
+          : fetched;
       return {
         messages: { ...current.messages, [channelId]: list },
         hasMore:
           refresh && before ? current.hasMore : { ...current.hasMore, [channelId]: data.hasMore },
       };
     });
-    markRead(channelId);
+    // A tab in the background must not mark messages it never showed as read.
+    if (!refresh || !document.hidden) markRead(channelId);
   } catch (error) {
     toast(error instanceof Error ? error.message : 'Could not load messages.', 'error');
   }

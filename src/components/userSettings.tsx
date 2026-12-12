@@ -151,7 +151,6 @@ function Profile() {
         ),
       })),
       presence: { ...state.presence, [updated.id]: updated.status },
-      presenceAt: { ...state.presenceAt, [updated.id]: Date.now() },
     }));
   }
 

@@ -55,6 +55,10 @@ const EVENT_CHUNK = 1_000;
 // Must stay under the 96 KB request body limit of the app.
 const MAX_BODY = 90_000;
 const MAX_QUEUE = 400;
+// The queue and the waiting retries share one cap. A peer can be away for ten
+// minutes, and without this bound a busy server would keep every event in
+// memory for that whole time.
+const MAX_PENDING = 500;
 const MAX_INFLIGHT = 4;
 // First try plus ten more, spread over about ten minutes. A region that
 // pauses, or a machine that restarts, still gets the event, so an open tab
@@ -69,6 +73,14 @@ const MAX_AGE_MS = 10 * 60_000;
 const queue = [];
 /** Jobs that wait for their peer, so a real answer can wake them at once. */
 const waitingByPeer = new Map();
+let waitingJobs = 0;
+
+function forgetWaiting(entry) {
+  if (!entry.waiting) return false;
+  entry.waiting = false;
+  waitingJobs -= 1;
+  return true;
+}
 let inflight = 0;
 let dropped = 0;
 let sent = 0;
@@ -76,15 +88,21 @@ let failed = 0;
 let retried = 0;
 
 function scheduleRetry(job, tries) {
+  if (queue.length + waitingJobs >= MAX_PENDING) {
+    dropped += 1;
+    if (dropped % 100 === 1) console.warn('[bus] too many pending events, dropped a retry');
+    return;
+  }
   retried += 1;
   const delay = RETRY_MS[Math.min(tries - 1, RETRY_MS.length - 1)];
-  const entry = { job: { ...job, tries }, timer: null };
+  const entry = { job: { ...job, tries }, timer: null, waiting: true };
   const drop = () => {
     const set = waitingByPeer.get(job.peer);
     set?.delete(entry);
     if (set?.size === 0) waitingByPeer.delete(job.peer);
   };
   entry.timer = setTimeout(() => {
+    if (!forgetWaiting(entry)) return;
     drop();
     if (Date.now() - job.firstAt > MAX_AGE_MS) {
       failed += 1;
@@ -107,6 +125,7 @@ function scheduleRetry(job, tries) {
     waitingByPeer.set(job.peer, set);
   }
   set.add(entry);
+  waitingJobs += 1;
 }
 
 /**
@@ -122,6 +141,7 @@ function wakePeer(peer) {
   let moved = 0;
   for (const entry of set) {
     clearTimeout(entry.timer);
+    forgetWaiting(entry);
     if (Date.now() - entry.job.firstAt > MAX_AGE_MS) {
       failed += 1;
       continue;
@@ -242,7 +262,7 @@ const lastGoodOnline = new Map();
  * Each id with the time its answer was true, and whether it comes from a kept
  * answer. A client must not show an older answer as if it were new: a presence
  * event that took a retry can arrive after the person already left.
- * @returns {Promise<Map<string, { at: number, stale: boolean }>>}
+ * @returns {Promise<Map<string, { at: number }>>}
  */
 export async function remoteOnlineIds() {
   if (!BUS_ON) return new Map();
@@ -277,12 +297,12 @@ export async function remoteOnlineIds() {
   PEERS.forEach((peer, index) => {
     const fresh = answers[index];
     if (fresh) {
-      for (const id of fresh) ids.set(id, { at: now, stale: false });
+      for (const id of fresh) ids.set(id, { at: now });
       return;
     }
     const good = lastGoodOnline.get(peer);
     if (good && now - good.at <= KEEP_GOOD_MS) {
-      for (const id of good.ids) ids.set(id, { at: good.at, stale: true });
+      for (const id of good.ids) ids.set(id, { at: good.at });
     }
   });
   onlineCache = { at: now, ids };

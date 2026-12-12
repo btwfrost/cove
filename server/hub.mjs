@@ -49,7 +49,7 @@ export function presenceSnapshot(userIds) {
   const at = Date.now();
   return userIds
     .filter((id) => sockets.has(id))
-    .map((id) => ({ userId: id, status: getPresence(id), at, stale: false }));
+    .map((id) => ({ userId: id, status: getPresence(id), at }));
 }
 
 /**
@@ -63,7 +63,7 @@ export async function onlineSnapshot(userIds) {
   for (const id of userIds) {
     if (local.has(id)) continue;
     const seen = remote.get(id);
-    if (seen) local.set(id, { userId: id, status: 'online', at: seen.at, stale: seen.stale });
+    if (seen) local.set(id, { userId: id, status: 'online', at: seen.at });
   }
   return [...local.values()];
 }

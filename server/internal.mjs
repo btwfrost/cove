@@ -13,7 +13,9 @@ import { forgetLocalPermissions } from './perms.mjs';
 
 /** Event ids already delivered, so a bounced copy is dropped, not shown twice. */
 const seen = new Map();
-const SEEN_MAX = 5_000;
+// The bus retries for ten minutes; at the busiest allowed rate that is about
+// 9,600 events. Keep enough ids that a late copy is still recognised.
+const SEEN_MAX = 20_000;
 
 function firstTime(id) {
   if (typeof id !== 'string' || id.length === 0 || id.length > 64) return true;
