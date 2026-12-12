@@ -1,6 +1,6 @@
 {
   "name": "cove-desktop",
-  "version": "1.0.10",
+  "version": "1.0.11",
   "private": true,
   "description": "Cove for Windows: the chat and voice app in its own window.",
   "author": {

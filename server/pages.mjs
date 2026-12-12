@@ -12,7 +12,7 @@ const ORIGIN = 'https://covevoice.com';
  * needs no edit here: the page reads the file name and its size.
  */
 export function installer() {
-  const fallback = { file: 'Cove-1.0.10-setup.exe', version: '1.0.10', mb: 79 };
+  const fallback = { file: 'Cove-1.0.11-setup.exe', version: '1.0.11', mb: 79 };
   const dir = path.join(process.cwd(), 'desktop', 'builds');
   // The runtime image carries only latest.yml, not the 79 MB installer. Read
   // the same file the desktop updater reads, so the page cannot point at an

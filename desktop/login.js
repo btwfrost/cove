@@ -81,9 +81,6 @@ function loadBotCheck() {
   botFrame.src = `${siteOrigin}/turnstile-embed?retry=${Date.now()}`;
 }
 
-loadBotCheck();
-botRetry?.addEventListener('click', loadBotCheck);
-
 function resetBotCheck() {
   turnstileToken = '';
   if (!turnstileOn || !botFrame || !siteOrigin) return;
@@ -119,6 +116,11 @@ window.addEventListener('message', (event) => {
     showBotError();
   }
 });
+
+// Start the frame only after the listener is ready. A local frame can answer
+// very fast, and a message sent before this point would be lost.
+loadBotCheck();
+botRetry?.addEventListener('click', loadBotCheck);
 
 const FORMS = {
   login: { form: loginForm, button: submitButton, label: submitLabel, spin: spinner, idle: 'Sign in', work: 'Signing in…' },
