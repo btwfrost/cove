@@ -17,6 +17,7 @@
     "smoke": "node --env-file-if-exists=.env scripts/smoke.mjs",
     "check:live": "node scripts/checks/live-check.mjs",
     "check:security": "node --env-file-if-exists=.env scripts/checks/security.mjs",
+    "check:operator-recovery": "node --env-file-if-exists=.env scripts/checks/operator-recovery.mjs",
     "check:health": "node --test scripts/checks/mail-health.mjs",
     "check:regressions": "node --experimental-strip-types --test scripts/checks/regressions.mjs scripts/checks/bus-retry.mjs",
     "check:live:roles": "node scripts/checks/live-roles.mjs",

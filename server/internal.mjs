@@ -6,7 +6,7 @@
 // secret leaks. Without the secret the routes answer 404, like a path that does
 // not exist.
 import { BUS_ON, MACHINE_ID, busSecretMatches } from './bus.mjs';
-import { deliverLocal, localOnlineIds } from './hub.mjs';
+import { closeUserSockets, deliverLocal, localOnlineIds } from './hub.mjs';
 import { roomSnapshot } from './rooms.mjs';
 import { ownRegion } from './regions.mjs';
 import { forgetLocalPermissions } from './perms.mjs';
@@ -74,6 +74,14 @@ export function createBusRouter(express) {
   router.post('/internal/forget', (_req, res) => {
     forgetLocalPermissions();
     return res.status(204).end();
+  });
+
+  // A password recovery closes the account's sockets on every machine. The
+  // request is private, secret-checked and has no public proxy path.
+  router.post('/internal/revoke-user', (req, res) => {
+    const userId = String(req.body?.userId ?? '');
+    if (!userId || userId.length > 64) return res.status(400).json({ error: 'bad user' });
+    return res.json({ closed: closeUserSockets(userId) });
   });
 
   return router;

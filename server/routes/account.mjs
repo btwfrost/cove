@@ -9,7 +9,7 @@ import {
   requireAuth,
   setSessionCookie,
   clearSessionCookie,
-  hashPassword,
+  changePasswordAndRevoke,
   userByToken,
   verifyPassword,
 } from '../auth.mjs';
@@ -446,13 +446,7 @@ export function addAccountRoutes(express, router, deps) {
       return fail(res, 400, 'That code did not work.');
     }
 
-    const nextHash = hashPassword(password);
-    await tx(async (client) => {
-      await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [nextHash, row.id]);
-      await client.query('DELETE FROM sessions WHERE user_id = $1', [row.id]);
-      await client.query('DELETE FROM login_challenges WHERE user_id = $1', [row.id]);
-      await client.query('DELETE FROM password_resets WHERE user_id = $1', [row.id]);
-    });
+    await changePasswordAndRevoke(row.id, password);
     res.json({ ok: true, message: 'Your password is changed. Sign in with the new one.' });
     // The password is already changed. Tell the account owner in the
     // background, so a slow mail service cannot hold up the reply.
@@ -668,18 +662,7 @@ export function addAccountRoutes(express, router, deps) {
       }
     }
 
-    await tx(async (client) => {
-      await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [
-        hashPassword(next),
-        row.id,
-      ]);
-      await client.query('DELETE FROM sessions WHERE user_id = $1 AND token <> $2', [
-        row.id,
-        req.sessionToken ?? '',
-      ]);
-      await client.query('DELETE FROM login_challenges WHERE user_id = $1', [row.id]);
-      await client.query('DELETE FROM password_resets WHERE user_id = $1', [row.id]);
-    });
+    await changePasswordAndRevoke(row.id, next, { keepSessionToken: req.sessionToken });
 
     if (row.email && row.email_verified) {
       const notice = passwordChangedEmail();

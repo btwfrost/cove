@@ -1,6 +1,18 @@
 # Check scripts
 
-These scripts talk to the live site at <https://covevoice.com>. They are not part of the build or the normal test run. Use them when you change something that only a real deploy can show.
+Most of these scripts talk to the live site at <https://covevoice.com>. They are not part of the build or the normal test run. The operator recovery test uses a local throwaway database instead.
+
+## `operator-recovery.mjs` - local recovery test
+
+```bash
+npm run check:operator-recovery
+```
+
+Makes a throwaway database named `cove_operator_recovery`, starts a local
+server, and runs the real operator recovery command. It checks a wrong
+confirmation, a short password, a new-password sign-in, session deletion,
+`--clear-2fa`, and closure of a live socket. It needs `DATABASE_URL` and
+removes the database afterwards.
 
 ## `live-check.mjs` — the whole app over HTTP
 

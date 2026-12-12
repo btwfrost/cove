@@ -132,10 +132,17 @@ function connect() {
     dispatch(payload);
   };
 
-  socket.onclose = () => {
+  socket.onclose = (event) => {
     store.set({ socketState: 'closed', ping: null });
     if (pingTimer) window.clearInterval(pingTimer);
     pingTimer = null;
+    // A password recovery closes the old socket with this private code. Do not
+    // reconnect with the deleted cookie: show the sign-in screen instead.
+    if (event.code === 4401) {
+      stopSocket();
+      store.set({ phase: 'anon' });
+      return;
+    }
     if (!started) return;
     leaveVoice(false);
     attempts += 1;

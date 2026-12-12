@@ -28,6 +28,37 @@ export function removeSocket(userId, ws) {
   return false;
 }
 
+/**
+ * Ends every live socket for one account. A deleted session row stops new
+ * HTTP requests, but an already-open socket authenticated only when it
+ * connected; a recovery must also close those sockets. The client sees 4401
+ * and returns to the sign-in screen instead of reconnecting with an old cookie.
+ */
+export function closeUserSockets(userId, reason = 'session revoked') {
+  const set = sockets.get(userId);
+  if (!set) return 0;
+  let closed = 0;
+  for (const ws of [...set]) {
+    try {
+      if (ws.readyState === 1) {
+        ws.close(4401, reason);
+        closed += 1;
+        const timer = setTimeout(() => {
+          try {
+            ws.terminate();
+          } catch {
+            /* already gone */
+          }
+        }, 2_000);
+        timer.unref?.();
+      }
+    } catch {
+      /* one broken socket must not stop the others */
+    }
+  }
+  return closed;
+}
+
 export function isOnline(userId) {
   return sockets.has(userId);
 }

@@ -429,6 +429,41 @@ export async function peerHealth() {
   return value;
 }
 
+/**
+ * Calls an internal route on every machine and waits for the answers. A
+ * recovery must know that each machine closed the account's live sockets
+ * before it reports success, so this bypasses the background event queue.
+ * The secret is sent only on the private network and is never returned.
+ */
+export async function postEveryPeer(path, body, { timeout = 2_500, tries = 2 } = {}) {
+  if (!BUS_ON) return { on: false, results: [] };
+  const payload = JSON.stringify(body);
+  const results = await Promise.all(
+    PEERS.map(async (peer) => {
+      let last = 'no answer';
+      for (let attempt = 1; attempt <= tries; attempt += 1) {
+        try {
+          const res = await fetch(`${peer}${path}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-cove-bus': SECRET },
+            body: payload,
+            signal: AbortSignal.timeout(timeout),
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok) return { peer, ok: true, closed: Number(data?.closed ?? 0) || 0 };
+          last = `status ${res.status}`;
+        } catch (err) {
+          last = failureReason(err);
+        }
+        if (attempt < tries) await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      notePeerFailure('revoke', peer, last);
+      return { peer, ok: false, error: last };
+    }),
+  );
+  return { on: true, results };
+}
+
 /** Compares the shared secret without leaking its length or timing. */
 export function busSecretMatches(value) {
   const given = Buffer.from(String(value ?? ''), 'utf8');

@@ -12,6 +12,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY server ./server
+COPY scripts/operator-recover.mjs ./scripts/operator-recover.mjs
 COPY desktop/builds/latest.yml ./desktop/builds/latest.yml
 COPY --from=build /app/dist ./dist
 USER node

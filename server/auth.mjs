@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
-import { one, pickColor, run } from './db.mjs';
+import { one, pickColor, run, tx } from './db.mjs';
 
 export const COOKIE_NAME = 'cove_session';
 const SESSION_DAYS = 30;
@@ -36,6 +36,42 @@ export function verifyPassword(plain, hash) {
   } catch {
     return false;
   }
+}
+
+/**
+ * Changes a password and removes every saved session in one transaction.
+ * `keepSessionToken` is for a signed-in change: that browser stays, the rest
+ * go. A recovery has no token, so every saved session goes. Two-factor is
+ * left alone unless a recovery explicitly clears it.
+ */
+export async function changePasswordAndRevoke(
+  userId,
+  password,
+  { keepSessionToken = null, clearTwoFactor = false } = {},
+) {
+  const nextHash = hashPassword(password);
+  await tx(async (client) => {
+    if (clearTwoFactor) {
+      await client.query(
+        `UPDATE users
+            SET password_hash = $1, totp_secret = NULL, totp_enabled = FALSE, recovery_codes = NULL
+          WHERE id = $2`,
+        [nextHash, userId],
+      );
+    } else {
+      await client.query('UPDATE users SET password_hash = $1 WHERE id = $2', [nextHash, userId]);
+    }
+    if (keepSessionToken) {
+      await client.query('DELETE FROM sessions WHERE user_id = $1 AND token <> $2', [
+        userId,
+        keepSessionToken,
+      ]);
+    } else {
+      await client.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
+    }
+    await client.query('DELETE FROM login_challenges WHERE user_id = $1', [userId]);
+    await client.query('DELETE FROM password_resets WHERE user_id = $1', [userId]);
+  });
 }
 
 export async function createSession(userId) {
