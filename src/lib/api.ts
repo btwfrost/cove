@@ -128,7 +128,7 @@ export const api = {
       method: 'POST',
       body: json({ username }),
     }),
-  login: (body: { username: string; password: string }) =>
+  login: (body: { username: string; password: string; turnstileToken?: string }) =>
     request<{
       user?: User;
       twoFactor?: boolean;

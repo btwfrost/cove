@@ -17,6 +17,7 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
   const [password, setPassword] = useState('');
   const [verify, setVerify] = useState<{ username: string; email: string } | null>(null);
   const [botToken, setBotToken] = useState('');
+  const [botReset, setBotReset] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
@@ -26,14 +27,19 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
   const botChecked = siteKey ? Boolean(botToken) : true;
   const onToken = useCallback((token: string) => {
     setBotToken(token);
-    setError(null);
+    setError((current) => (current === 'Finish the bot check first.' ? null : current));
   }, []);
   const onExpire = useCallback(() => setBotToken(''), []);
+
+  const resetBotCheck = useCallback(() => {
+    setBotToken('');
+    setBotReset((value) => value + 1);
+  }, []);
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
-    if (mode === 'register' && !botChecked) {
+    if (!botChecked) {
       setError('Finish the bot check first.');
       return;
     }
@@ -57,7 +63,11 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
         return;
       }
 
-      const result = await api.login({ username: username.trim(), password });
+      const result = await api.login({
+        username: username.trim(),
+        password,
+        turnstileToken: botToken || undefined,
+      });
       if (result.verifyEmail && result.username) {
         setVerify({ username: result.username, email: result.email ?? '' });
         setBusy(false);
@@ -71,6 +81,7 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
       onDone();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.');
+      resetBotCheck();
       setBusy(false);
     }
   }
@@ -127,7 +138,7 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
   function switchMode(next: Mode) {
     setMode(next);
     setError(null);
-    setBotToken('');
+    resetBotCheck();
     setChallenge(null);
     setVerify(null);
     setNotice('');
@@ -229,6 +240,7 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
                   setChallenge(null);
                   setCode('');
                   setError(null);
+                  resetBotCheck();
                 }}
                 className="w-full text-center text-xs text-slate-500 transition hover:text-slate-300"
               >
@@ -286,6 +298,7 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
                     setVerify(null);
                     setCode('');
                     setError(null);
+                    resetBotCheck();
                   }}
                   className="text-slate-500 transition hover:text-slate-300"
                 >
@@ -361,9 +374,14 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
               </p>
             ) : null}
 
-            {mode === 'register' && siteKey ? (
+            {siteKey ? (
               <div>
-                <Turnstile siteKey={siteKey} onToken={onToken} onExpire={onExpire} />
+                <Turnstile
+                  key={botReset}
+                  siteKey={siteKey}
+                  onToken={onToken}
+                  onExpire={onExpire}
+                />
                 <p className="mt-1 text-center text-[10px] text-slate-600">
                   Protected by Cloudflare Turnstile
                 </p>
@@ -387,11 +405,11 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
             >
               {busy
                 ? 'One moment…'
-                : mode === 'login'
-                  ? 'Sign in'
-                  : botChecked
-                    ? 'Create my account'
-                    : 'Finish the bot check'}
+                : !botChecked
+                  ? 'Finish the bot check'
+                  : mode === 'login'
+                    ? 'Sign in'
+                    : 'Create my account'}
             </Button>
           </form>
           )}

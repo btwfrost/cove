@@ -6,7 +6,7 @@
          happens in the main process, which owns the cookie jar. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'none'"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; frame-src https: http:; form-action 'none'; base-uri 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="dark" />
@@ -61,6 +61,19 @@
               required
             />
           </label>
+
+          <div class="bot-check" id="bot-check" hidden>
+            <iframe
+              id="bot-frame"
+              title="Security check"
+              referrerpolicy="no-referrer"
+            ></iframe>
+            <p class="bot-note">Protected by Cloudflare Turnstile</p>
+          </div>
+          <div class="bot-error" id="bot-error" role="status" hidden>
+            <span>The security check did not load.</span>
+            <button class="link" id="bot-retry" type="button">Try again</button>
+          </div>
 
           <p class="notice" id="notice" role="status" hidden></p>
           <p class="error" id="error" role="alert" hidden></p>

@@ -23,7 +23,7 @@ jobs:
 
       - name: Read the version
         id: version
-        run: echo "value=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+        run: echo "value=$(node -p "require('./desktop/package.json').version")" >> "$GITHUB_OUTPUT"
 
       - name: Use one stable asset name
         run: cp "desktop/builds/Cove-${{ steps.version.outputs.value }}-setup.exe" Cove-setup.exe

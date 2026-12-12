@@ -39,12 +39,86 @@ const resetBack = document.getElementById('reset-back');
 const resendButton = document.getElementById('resend');
 const forgotLink = document.getElementById('forgot');
 const versionLabel = document.getElementById('version');
+const botCheck = document.getElementById('bot-check');
+const botFrame = document.getElementById('bot-frame');
+const botError = document.getElementById('bot-error');
+const botRetry = document.getElementById('bot-retry');
 
 let challenge = null;
 let resetIdentifier = '';
 let busy = false;
+let turnstileToken = '';
+let botConfigured = false;
+let botTimer = null;
+const siteOrigin = /^https?:\/\/[^/]+$/i.test(String(bridge?.siteOrigin ?? ''))
+  ? String(bridge.siteOrigin).replace(/\/$/, '')
+  : '';
+let turnstileOn = Boolean(siteOrigin);
 
 if (versionLabel && bridge?.version) versionLabel.textContent = bridge.version;
+
+function showBotError() {
+  if (turnstileToken) return;
+  turnstileOn = Boolean(siteOrigin);
+  if (botCheck) botCheck.hidden = true;
+  if (botError) botError.hidden = false;
+}
+
+function loadBotCheck() {
+  if (!botFrame || !siteOrigin) {
+    showBotError();
+    return;
+  }
+  turnstileToken = '';
+  botConfigured = false;
+  turnstileOn = true;
+  if (botCheck) botCheck.hidden = false;
+  if (botError) botError.hidden = true;
+  clearTimeout(botTimer);
+  botTimer = setTimeout(() => {
+    if (!botConfigured) showBotError();
+  }, 12_000);
+  botFrame.src = `${siteOrigin}/turnstile-embed?retry=${Date.now()}`;
+}
+
+loadBotCheck();
+botRetry?.addEventListener('click', loadBotCheck);
+
+function resetBotCheck() {
+  turnstileToken = '';
+  if (!turnstileOn || !botFrame || !siteOrigin) return;
+  try {
+    botFrame.contentWindow?.postMessage({ type: 'cove:turnstile-reset' }, siteOrigin);
+  } catch {
+    /* the frame is still loading */
+  }
+}
+
+window.addEventListener('message', (event) => {
+  if (!siteOrigin || event.origin !== siteOrigin) return;
+  if (event.source !== botFrame?.contentWindow) return;
+  const data = event.data;
+  if (data?.type === 'cove:turnstile-config') {
+    botConfigured = true;
+    clearTimeout(botTimer);
+    turnstileOn = Boolean(data.enabled);
+    if (botCheck) botCheck.hidden = !turnstileOn;
+    if (botError) botError.hidden = true;
+    if (!turnstileOn) turnstileToken = '';
+    return;
+  }
+  if (data?.type === 'cove:turnstile') {
+    turnstileToken = typeof data.token === 'string' ? data.token : '';
+    if (turnstileToken && errorBox?.textContent === 'Finish the security check first.') {
+      setError(errorBox, null);
+    }
+    return;
+  }
+  if (data?.type === 'cove:turnstile-error') {
+    turnstileToken = '';
+    showBotError();
+  }
+});
 
 const FORMS = {
   login: { form: loginForm, button: submitButton, label: submitLabel, spin: spinner, idle: 'Sign in', work: 'Signing in…' },
@@ -102,6 +176,7 @@ function showCodeStep() {
 
 function showLoginStep(message) {
   challenge = null;
+  resetBotCheck();
   showOnly(loginForm);
   setError(codeErrorBox, null);
   setError(forgotErrorBox, null);
@@ -159,13 +234,17 @@ async function signIn(event) {
     passwordInput?.focus();
     return;
   }
+  if (turnstileOn && !turnstileToken) {
+    setError(errorBox, 'Finish the security check first.');
+    return;
+  }
 
   setError(errorBox, null);
   setNotice(null);
   setBusy('login', true);
 
   try {
-    const result = await bridge.signIn({ username, password });
+    const result = await bridge.signIn({ username, password, turnstileToken });
     if (result?.ok) {
       // The main process closes this window and opens the app. Keep the button
       // busy so a second click cannot send the password again.
@@ -183,6 +262,8 @@ async function signIn(event) {
   } catch {
     setError(errorBox, 'The app could not reach Cove. Check your connection.');
   }
+  // A Turnstile token works once. Get a fresh one before the next try.
+  resetBotCheck();
   setBusy('login', false);
   passwordInput?.focus();
 }

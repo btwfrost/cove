@@ -221,14 +221,17 @@ function failureMessage(reply) {
 }
 
 /** The password goes to the server once and is not kept anywhere. */
-async function signInWithPassword(username, password) {
+async function signInWithPassword(username, password, turnstileToken) {
   const name = String(username ?? '').trim();
   const secret = String(password ?? '');
+  const token = String(turnstileToken ?? '').slice(0, 4096);
   if (!name) return { error: 'Type your username or email.' };
   if (!secret) return { error: 'Type your password.' };
   if (name.length > 254 || secret.length > 200) return { error: 'That is too long.' };
 
-  const reply = await requestJson('/api/auth/login', { body: { username: name, password: secret } });
+  const reply = await requestJson('/api/auth/login', {
+    body: { username: name, password: secret, turnstileToken: token },
+  });
   if (reply.status === 200 && reply.json?.user) {
     await storeSessionCookie(reply.setCookie);
     return { ok: true };
@@ -320,7 +323,11 @@ function finishSignIn() {
 function registerLoginBridge() {
   ipcMain.handle('cove:sign-in', async (_event, payload) => {
     try {
-      const result = await signInWithPassword(payload?.username, payload?.password);
+      const result = await signInWithPassword(
+        payload?.username,
+        payload?.password,
+        payload?.turnstileToken,
+      );
       if (result.ok) finishSignIn();
       return result;
     } catch (error) {
@@ -387,7 +394,10 @@ function createLoginWindow() {
     webPreferences: {
       preload: path.join(__dirname, 'login-preload.js'),
       // The local page shows the real installed version, not a hard-coded one.
-      additionalArguments: [`--cove-version=${app.getVersion()}`],
+      additionalArguments: [
+        `--cove-version=${app.getVersion()}`,
+        `--cove-site=${SITE_ORIGIN}`,
+      ],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -417,7 +427,9 @@ function createLoginWindow() {
     setTimeout(() => app.quit(), 1200);
   });
 
-  loginWindow.webContents.on('did-fail-load', (_event, code, description) => {
+  loginWindow.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+    // A failing Turnstile subframe must not take down the sign-in window.
+    if (isMainFrame === false) return;
     console.error(`[cove] sign-in page failed to load (${code} ${description})`);
     if (SMOKE) app.exit(1);
   });
@@ -527,7 +539,9 @@ function createMainWindow() {
     }
   });
 
-  mainWindow.webContents.on('did-fail-load', (_event, code, description) => {
+  mainWindow.webContents.on('did-fail-load', (_event, code, description, _url, isMainFrame) => {
+    // Subframes can fail on their own; the app window only cares about itself.
+    if (isMainFrame === false) return;
     console.error(`[cove] page failed to load (${code} ${description})`);
     if (SMOKE) {
       app.exit(1);
@@ -805,6 +819,7 @@ async function createTray() {
     );
     tray.on('click', showMainWindow);
     tray.on('double-click', showMainWindow);
+    logUpdate(`tray ready icon=${found ? 'file' : 'app'}`);
   } catch (error) {
     logUpdate(`tray is unavailable: ${error.message}`);
   }

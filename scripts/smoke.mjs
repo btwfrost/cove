@@ -446,6 +446,25 @@ try {
     (await verifyTurnstile('', '127.0.0.1', {})).skipped === true,
   );
 
+  const turnstileFrame = await fetch(`${base}/turnstile-embed`);
+  const turnstileHtml = await turnstileFrame.text();
+  check(
+    'desktop turnstile frame can load in the sign-in window',
+    turnstileFrame.status === 200 &&
+      turnstileFrame.headers.get('x-frame-options') === null &&
+      (turnstileFrame.headers.get('content-security-policy') ?? '').includes(
+        "frame-ancestors 'self' file:",
+      ) &&
+      turnstileHtml.includes('test-site-key'),
+  );
+  const turnstileScript = await fetch(`${base}/turnstile-embed.js`);
+  check(
+    'desktop turnstile script is served',
+    turnstileScript.status === 200 &&
+      (turnstileScript.headers.get('content-type') ?? '').includes('javascript'),
+  );
+  await turnstileScript.text();
+
   const anonRtc = await fetch(`${base}/api/rtc-config`);
   check('rtc config needs a session', anonRtc.status === 401);
   await anonRtc.text();
@@ -480,10 +499,34 @@ try {
   );
   await plainHealth.text();
 
+  const noBotLogin = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'alice', password: 'cove-test-123' }),
+  });
+  check('sign-in refuses a missing bot token', noBotLogin.status === 400);
+  await noBotLogin.text();
+
+  const badBotLogin = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      username: 'alice',
+      password: 'cove-test-123',
+      turnstileToken: 'bad-token',
+    }),
+  });
+  check('sign-in refuses a bad bot token', badBotLogin.status === 400);
+  await badBotLogin.text();
+
   const secureLogin = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-forwarded-proto': 'https' },
-    body: JSON.stringify({ username: 'alice', password: 'cove-test-123' }),
+    body: JSON.stringify({
+      username: 'alice',
+      password: 'cove-test-123',
+      turnstileToken: 'good-token',
+    }),
   });
   check(
     'session cookie is Secure behind tls',
@@ -494,7 +537,11 @@ try {
   const plainLogin = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'alice', password: 'cove-test-123' }),
+    body: JSON.stringify({
+      username: 'alice',
+      password: 'cove-test-123',
+      turnstileToken: 'good-token',
+    }),
   });
   check(
     'session cookie stays usable on plain http',
@@ -513,7 +560,11 @@ try {
   const wrongPassword = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'alice', password: 'wrong-password' }),
+    body: JSON.stringify({
+      username: 'alice',
+      password: 'wrong-password',
+      turnstileToken: 'good-token',
+    }),
   });
   check('a wrong password is refused', wrongPassword.status === 401);
   await wrongPassword.text();
@@ -521,7 +572,11 @@ try {
   const unknownUser = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'nobody-here', password: 'wrong-password' }),
+    body: JSON.stringify({
+      username: 'nobody-here',
+      password: 'wrong-password',
+      turnstileToken: 'good-token',
+    }),
   });
   check('an unknown username gives the same 401', unknownUser.status === 401);
   await unknownUser.text();
@@ -674,7 +729,11 @@ try {
   const challengeLogin = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'alice', password: 'cove-test-123' }),
+    body: JSON.stringify({
+      username: 'alice',
+      password: 'cove-test-123',
+      turnstileToken: 'good-token',
+    }),
   });
   const challengeBody = await challengeLogin.json();
   check(
@@ -708,7 +767,11 @@ try {
   const recoveryLogin = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'alice', password: 'cove-test-123' }),
+    body: JSON.stringify({
+      username: 'alice',
+      password: 'cove-test-123',
+      turnstileToken: 'good-token',
+    }),
   });
   const recoveryChallenge = await recoveryLogin.json();
 
@@ -726,7 +789,11 @@ try {
   const reuseLogin = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ username: 'alice', password: 'cove-test-123' }),
+    body: JSON.stringify({
+      username: 'alice',
+      password: 'cove-test-123',
+      turnstileToken: 'good-token',
+    }),
   });
   const reuseChallenge = await reuseLogin.json();
   const reuse = await fetch(`${base}/api/auth/2fa`, {
@@ -1422,6 +1489,7 @@ try {
   const outsiderLogin = await outsider.request('POST', '/auth/login', {
     username: 'carol',
     password: 'cove-test-123',
+    turnstileToken: 'good-token',
   });
   check(
     'the outsider signs in for the call test',

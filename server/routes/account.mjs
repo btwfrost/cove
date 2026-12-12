@@ -295,6 +295,11 @@ export function addAccountRoutes(express, router, deps) {
     if (!rateLimit(`login:${ip}`, 25, 10 * 60_000))
       return fail(res, 429, 'Too many attempts. Wait a few minutes.');
 
+    // The bot check comes before the password check, so a script cannot use
+    // this route to guess passwords even when it knows a username.
+    const bot = await verifyTurnstile(String(req.body?.turnstileToken ?? ''), ip);
+    if (!bot.ok) return fail(res, 400, 'Please finish the bot check and try again.');
+
     const username = String(req.body?.username ?? '').trim().toLowerCase();
     const password = String(req.body?.password ?? '');
     const row = await one(FIND_ACCOUNT, [username]);

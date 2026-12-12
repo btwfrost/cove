@@ -35,6 +35,10 @@ function loadTurnstile() {
     script.onload = () => resolve();
     script.onerror = () => reject(new Error('Turnstile did not load.'));
     document.head.appendChild(script);
+  }).catch((error) => {
+    // A short network drop must not poison every later attempt on this page.
+    scriptPromise = null;
+    throw error;
   });
   return scriptPromise;
 }

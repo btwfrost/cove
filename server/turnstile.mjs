@@ -2,7 +2,7 @@
  * Cloudflare Turnstile bot check.
  *
  * Off unless TURNSTILE_SECRET_KEY is set. The browser gets the site key from
- * /api/config, solves the widget, and posts the token with the sign-up form.
+ * /api/config, solves the widget, and posts the token with sign-up or sign-in.
  */
 
 const VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';

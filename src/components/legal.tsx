@@ -198,7 +198,7 @@ const PRIVACY: Doc = {
       heading: 'Cookies and children',
       body: [
         'Cove sets one cookie: the session cookie. It is HttpOnly, SameSite=Lax, and Secure on https. There are no tracking cookies.',
-        'The Cloudflare Turnstile widget may set its own cookie on the sign-up page to tell people from bots.',
+        'The Cloudflare Turnstile widget may set its own cookie on the sign-up and sign-in pages to tell people from bots.',
         'Cove is not for children under 13. If you believe a child made an account, report it and it will be closed.',
       ],
     },

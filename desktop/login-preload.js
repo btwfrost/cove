@@ -6,12 +6,15 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 const versionArg = process.argv.find((arg) => arg.startsWith('--cove-version='));
+const siteArg = process.argv.find((arg) => arg.startsWith('--cove-site='));
 
 contextBridge.exposeInMainWorld('coveLogin', {
   version: versionArg ? versionArg.slice('--cove-version='.length) : '0.0.0',
+  siteOrigin: siteArg ? siteArg.slice('--cove-site='.length) : '',
   signIn: (payload) => ipcRenderer.invoke('cove:sign-in', {
     username: String(payload?.username ?? ''),
     password: String(payload?.password ?? ''),
+    turnstileToken: String(payload?.turnstileToken ?? '').slice(0, 4096),
   }),
   twoFactor: (payload) => ipcRenderer.invoke('cove:two-factor', {
     challenge: String(payload?.challenge ?? ''),
