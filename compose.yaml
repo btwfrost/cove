@@ -1,0 +1,94 @@
+# One-command Cove: Postgres and the app.
+#
+#   cp .env.example .env
+#   # set POSTGRES_PASSWORD, SITE_ORIGIN and OPERATOR_USERNAME in .env
+#   docker compose up -d --build
+#
+# The full guide is docs/SELF_HOSTING.md. The database is private to this
+# Compose network; only the app port is published.
+name: cove
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "cove"
+      POSTGRES_USER: "cove"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}"
+    volumes:
+      - cove-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cove -d cove"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+
+  app:
+    build: .
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-8787}:8787"
+    environment:
+      NODE_ENV: "production"
+      COVE_PORT: "8787"
+      HOST: "0.0.0.0"
+      DATABASE_URL: "postgres://cove:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/cove"
+      SITE_ORIGIN: "${SITE_ORIGIN:-http://localhost:8787}"
+      TRUST_PROXY: "${TRUST_PROXY:-false}"
+      COVE_TRUST_FORWARDED: "${COVE_TRUST_FORWARDED:-off}"
+      ALLOW_SIGNUP: "${ALLOW_SIGNUP:-true}"
+      OPERATOR_USERNAME: "${OPERATOR_USERNAME:-hunter}"
+      OPERATOR_NAME: "${OPERATOR_NAME:-}"
+      SUPPORT_EMAIL: "${SUPPORT_EMAIL:-}"
+      COVE_REGIONS: "${COVE_REGIONS:-local}"
+      FLY_REGION: "local"
+      STUN_URLS: "${STUN_URLS:-stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302}"
+      TURN_URLS: "${TURN_URLS:-}"
+      TURN_USERNAME: "${TURN_USERNAME:-}"
+      TURN_PASSWORD: "${TURN_PASSWORD:-}"
+      CF_TURN_KEY_ID: "${CF_TURN_KEY_ID:-}"
+      CF_TURN_KEY_API_TOKEN: "${CF_TURN_KEY_API_TOKEN:-}"
+      CF_TURN_TTL: "${CF_TURN_TTL:-86400}"
+      TURNSTILE_SITE_KEY: "${TURNSTILE_SITE_KEY:-}"
+      TURNSTILE_SECRET_KEY: "${TURNSTILE_SECRET_KEY:-}"
+      MAILJET_API_KEY: "${MAILJET_API_KEY:-}"
+      MAILJET_SECRET_KEY: "${MAILJET_SECRET_KEY:-}"
+      MAIL_FROM: "${MAIL_FROM:-no-reply@localhost}"
+      MAIL_FROM_NAME: "${MAIL_FROM_NAME:-Cove}"
+      MAIL_ALERT_WEBHOOK: "${MAIL_ALERT_WEBHOOK:-}"
+      COVE_EMAIL_DEBUG: "${COVE_EMAIL_DEBUG:-}"
+      GIF_API_KEY: "${GIF_API_KEY:-}"
+      VAPID_PUBLIC_KEY: "${VAPID_PUBLIC_KEY:-}"
+      VAPID_PRIVATE_KEY: "${VAPID_PRIVATE_KEY:-}"
+      VAPID_SUBJECT: "${VAPID_SUBJECT:-mailto:admin@localhost}"
+      R2_ACCOUNT_ID: "${R2_ACCOUNT_ID:-}"
+      R2_ACCESS_KEY_ID: "${R2_ACCESS_KEY_ID:-}"
+      R2_SECRET_ACCESS_KEY: "${R2_SECRET_ACCESS_KEY:-}"
+      R2_BUCKET: "${R2_BUCKET:-}"
+      R2_ENDPOINT: "${R2_ENDPOINT:-}"
+      DATABASE_CA_CERT: "${DATABASE_CA_CERT:-}"
+      DB_POOL: "${DB_POOL:-}"
+      COVE_RATE_LIMIT: "${COVE_RATE_LIMIT:-}"
+      COVE_BUS_SECRET: "${COVE_BUS_SECRET:-}"
+      COVE_PEERS: "${COVE_PEERS:-}"
+    volumes:
+      - cove-backups:/app/backups
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8787/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 10s
+
+volumes:
+  cove-db:
+  cove-backups:

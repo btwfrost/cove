@@ -8,6 +8,7 @@
 // - no web font, no analytics, no script: the whole page is HTML and one inline
 //   stylesheet, so it paints in one round trip.
 import { installer, page } from './pages.mjs';
+import { PUBLIC_ORIGIN, SUPPORT_EMAIL } from './instance.mjs';
 import { regionBlurb, regionList, regionSentence } from './regions.mjs';
 
 function escapeHtml(text) {
@@ -486,7 +487,7 @@ const BODY = `
               <ul>
                 <li>Eight people per room, with a speaking ring on each name</li>
                 <li>Screen share with a window for every shared screen</li>
-                <li>When a network blocks the direct path, a Cloudflare relay steps in</li>
+                <li>When a network blocks the direct path, a TURN relay steps in</li>
               </ul>
             </div>
           </div>
@@ -663,7 +664,7 @@ const BODY = `
             <summary>Do you record calls?</summary>
             <p>
               No. Audio passes between the browsers. The Cove app server only helps the two
-              sides find each other. When a direct path is blocked, a Cloudflare relay
+              sides find each other. When a direct path is blocked, a TURN relay
               carries the call; Cove does not record it.
             </p>
           </details>
@@ -678,10 +679,9 @@ const BODY = `
           <details>
             <summary>Can I run my own Cove?</summary>
             <p>
-              The MIT licence lets you. The repository does not include a full install
-              guide and the operator does not support other deployments, so you work it
-              out from the code and the deploy files. You need Node, PostgreSQL and a
-              host that keeps a WebSocket open.
+              The MIT licence lets you. The repository includes a self-hosting guide with
+              Docker Compose, a manual Node/Postgres install and Fly.io steps. You need
+              Node, PostgreSQL and a host that keeps a WebSocket open.
             </p>
           </details>
         </div>
@@ -708,7 +708,7 @@ function structuredData(build) {
         {
           '@type': 'WebSite',
           name: 'Cove',
-          url: 'https://covevoice.com/',
+          url: `${PUBLIC_ORIGIN}/`,
           description:
             'A free, open source chat and voice app for small groups, with servers, channels, roles and peer-to-peer voice.',
           inLanguage: 'en',
@@ -716,10 +716,10 @@ function structuredData(build) {
         {
           '@type': 'Organization',
           name: 'Cove',
-          url: 'https://covevoice.com/',
+          url: `${PUBLIC_ORIGIN}/`,
           logo: {
             '@type': 'ImageObject',
-            url: 'https://covevoice.com/icon-512.png',
+            url: `${PUBLIC_ORIGIN}/icon-512.png`,
             width: 512,
             height: 512,
           },
@@ -727,21 +727,21 @@ function structuredData(build) {
           contactPoint: {
             '@type': 'ContactPoint',
             contactType: 'customer support',
-            email: 'support@covevoice.com',
-            url: 'https://covevoice.com/contact',
+            email: SUPPORT_EMAIL,
+            url: `${PUBLIC_ORIGIN}/contact`,
           },
         },
         {
           '@type': 'SoftwareApplication',
           name: 'Cove',
-          url: 'https://covevoice.com/',
+          url: `${PUBLIC_ORIGIN}/`,
           description:
             'Open source chat and voice app with servers, roles, channels, direct messages, screen share and peer-to-peer voice.',
           applicationCategory: 'CommunicationApplication',
           operatingSystem: 'Web, Windows 10, Windows 11',
           softwareVersion: build.version,
-          screenshot: 'https://covevoice.com/landing-app.webp',
-          downloadUrl: 'https://covevoice.com/download/windows',
+          screenshot: `${PUBLIC_ORIGIN}/landing-app.webp`,
+          downloadUrl: `${PUBLIC_ORIGIN}/download/windows`,
           fileSize: `${build.mb}MB`,
           license: 'https://github.com/btwfrost/cove/blob/main/LICENSE',
           codeRepository: 'https://github.com/btwfrost/cove',
@@ -791,7 +791,7 @@ function structuredData(build) {
               name: 'Do you record calls?',
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: 'No. Audio passes between the browsers. The Cove app server only helps the two sides find each other. When a direct path is blocked, a Cloudflare relay carries the call; Cove does not record it.',
+                text: 'No. Audio passes between the browsers. The Cove app server only helps the two sides find each other. When a direct path is blocked, a TURN relay carries the call; Cove does not record it.',
               },
             },
             {
@@ -807,7 +807,7 @@ function structuredData(build) {
               name: 'Can I run my own Cove?',
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: 'The MIT licence lets you. The repository does not include a full install guide and the operator does not support other deployments, so you work it out from the code and the deploy files. You need Node, PostgreSQL and a host that keeps a WebSocket open.',
+                text: 'The MIT licence lets you. The repository includes a self-hosting guide with Docker Compose, a manual Node/Postgres install and Fly.io steps. You need Node, PostgreSQL and a host that keeps a WebSocket open.',
               },
             },
           ],

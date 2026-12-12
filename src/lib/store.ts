@@ -22,6 +22,8 @@ export type State = {
   readState: Record<string, number>;
   channelMeta: Record<string, number>;
   siteOrigin: string | null;
+  supportEmail: string;
+  operatorName: string;
   turnstileSiteKey: string;
   /** True when the server can send email codes. */
   emailSignup: boolean;
@@ -82,6 +84,8 @@ export const initialState: State = {
   readState: {},
   channelMeta: {},
   siteOrigin: null,
+  supportEmail: 'support@covevoice.com',
+  operatorName: 'the operator',
   turnstileSiteKey: '',
   emailSignup: false,
   desktopVersion: '',

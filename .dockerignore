@@ -3,6 +3,8 @@ dist
 data
 brand
 docs
+private
+backups
 .env
 .env.*
 !.env.example

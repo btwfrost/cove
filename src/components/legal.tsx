@@ -1,9 +1,9 @@
 import { useEffect } from 'react';
 import { ArrowLeft } from 'lucide-react';
+import { useApp } from '../lib/store';
 import { Logo } from './ui';
 
 const UPDATED = '12 December 2026';
-const SITE = 'https://covevoice.com';
 const CONTACT = '/contact';
 const EMAIL = 'support@covevoice.com';
 
@@ -64,7 +64,7 @@ const RULES: Doc = {
 
 const TERMS: Doc = {
   title: 'Terms of service',
-  intro: `These terms cover your use of Cove at ${SITE}. By making an account you agree to them. Last updated ${UPDATED}.`,
+  intro: `These terms cover your use of this Cove instance. By making an account you agree to them. Last updated ${UPDATED}.`,
   sections: [
     {
       heading: 'The service',
@@ -198,18 +198,15 @@ const PRIVACY: Doc = {
       heading: 'Who can see it',
       body: [
         'Your profile picture, banner, bot profile pictures and server icons are shown to anyone who can see you, the bot or the server. Each one sits behind a long random link, so it cannot be found by guessing or by searching.',
-        'Your email address is not shown on your profile and is not given to other users. The operator and Mailjet use it to send service email.',
+        'Your email address is not shown on your profile and is not given to other users. The operator and the mail provider use it to send service email.',
         'Your contact messages go to the operator only. They are never shown on your profile or to another user.',
       ],
     },
     {
       heading: 'Who processes it',
       body: [
-        'Cloudflare: DNS, the CDN in front of the site, the Turnstile bot check, and the optional TURN relay.',
-        'Fly.io: the server that runs the app.',
-        'Prisma Postgres: the database that holds the data above (us-east-1).',
-        'Mailjet: sends sign-in and password-reset email. It receives the email address and the message.',
-        'Google Fonts: your browser sends its IP address to Google when the page loads a font.',
+        'Depending on how this instance is run, these services may process data: Cloudflare (DNS, the CDN, the Turnstile bot check and an optional TURN relay), Fly.io or another host (the app server), a PostgreSQL database provider, Mailjet (email) and Google Fonts (font files).',
+        'The operator of this instance can name the exact providers and data locations.',
       ],
     },
     {
@@ -238,17 +235,17 @@ const PRIVACY: Doc = {
       heading: 'Cookies and children',
       body: [
         'Cove sets one cookie: the session cookie. It is HttpOnly, SameSite=Lax, and Secure on https. There are no tracking cookies.',
-        'The Cloudflare Turnstile widget may set its own cookie on the sign-up and sign-in pages to tell people from bots.',
+        'The Turnstile widget, when the operator enables it, may set its own cookie on the sign-up and sign-in pages to tell people from bots.',
         'Cove is not for children under 13. If you believe a child made an account, report it and it will be closed.',
       ],
     },
     {
       heading: 'Where the data is',
       body: [
-        'The database is in the United States (AWS us-east-1, Virginia), run by Prisma Postgres. The app runs on Fly.io machines in the regions listed on the status page, currently London, Virginia, Singapore, Frankfurt and San Jose.',
+        'This instance keeps its data where its operator runs it. The operator can tell you the country and the provider.',
         'By using Cove you agree that your data may be handled outside your own country, with the safeguards these providers offer.',
         'You may ask for a copy of your data, or for it to be corrected or deleted.',
-        'The controller for this instance is the person who operates covevoice.com. Use the contact page or write to support@covevoice.com for privacy requests.',
+        'The controller for this instance is its operator. Use the contact page or write to support@covevoice.com for privacy requests.',
       ],
     },
   ],
@@ -262,6 +259,8 @@ const DOCS: Record<string, Doc> = {
 
 export function LegalPage({ path }: { path: string }) {
   const doc = DOCS[path] ?? TERMS;
+  const supportEmail = useApp((state) => state.supportEmail) || EMAIL;
+  const withEmail = (line: string) => line.replaceAll(EMAIL, supportEmail);
 
   useEffect(() => {
     document.title = `${doc.title} — Cove`;
@@ -281,7 +280,9 @@ export function LegalPage({ path }: { path: string }) {
         <h1 className="mt-8 font-display text-3xl font-semibold tracking-tight text-white">
           {doc.title}
         </h1>
-        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-400">{doc.intro}</p>
+        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-400">
+          {withEmail(doc.intro)}
+        </p>
 
         <div className="mt-8 space-y-7">
           {doc.sections.map((section) => (
@@ -291,7 +292,7 @@ export function LegalPage({ path }: { path: string }) {
                 {section.body.map((line) => (
                   <li key={line} className="flex gap-2 text-sm leading-relaxed text-slate-400">
                     <span className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-tide-400" />
-                    <span>{line}</span>
+                    <span>{withEmail(line)}</span>
                   </li>
                 ))}
               </ul>
@@ -315,8 +316,8 @@ export function LegalPage({ path }: { path: string }) {
               contact page
             </a>{' '}
             ·{' '}
-            <a className="text-slate-300 hover:text-white" href={`mailto:${EMAIL}`}>
-              {EMAIL}
+            <a className="text-slate-300 hover:text-white" href={`mailto:${supportEmail}`}>
+              {supportEmail}
             </a>
           </span>
           <a href="/status" className="transition hover:text-slate-200">

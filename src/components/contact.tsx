@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ArrowLeft, Send } from 'lucide-react';
 import { api } from '../lib/api';
-import { toast } from '../lib/store';
+import { toast, useApp } from '../lib/store';
 import { Button, Field, Logo, inputClass } from './ui';
 
 const TOPICS = [
@@ -17,6 +17,8 @@ export function ContactPage() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
+  const supportEmail = useApp((state) => state.supportEmail);
+  const operatorName = useApp((state) => state.operatorName);
 
   useEffect(() => {
     document.title = 'Contact the operator — Cove';
@@ -52,11 +54,14 @@ export function ContactPage() {
           Contact the operator
         </h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-400">
-          This instance is run by Hunter, the data controller. This is a private message that only
-          the operator can read. No other user can see it, and it is never shown on your profile. You
-          can also write to{' '}
-          <a className="text-slate-200 underline decoration-slate-600 hover:text-white" href="mailto:support@covevoice.com">
-            support@covevoice.com
+          This instance is run by {operatorName}, the data controller. This is a private message
+          that only the operator can read. No other user can see it, and it is never shown on your
+          profile. You can also write to{' '}
+          <a
+            className="text-slate-200 underline decoration-slate-600 hover:text-white"
+            href={`mailto:${supportEmail}`}
+          >
+            {supportEmail}
           </a>
           .
         </p>

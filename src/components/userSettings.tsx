@@ -927,6 +927,7 @@ function Developer() {
 
 function Legal() {
   const isOperator = useApp((state) => state.user?.isOperator);
+  const supportEmail = useApp((state) => state.supportEmail);
 
   return (
     <div className="space-y-4">
@@ -935,8 +936,7 @@ function Legal() {
           <Sparkles size={15} className="text-tide-300" /> Cove {LOCAL_VERSION}
         </p>
         <p className="mt-1 text-xs leading-relaxed text-slate-500">
-          The live instance is run by the project owner. The code is open source under the MIT
-          licence.
+          This instance is run by its operator. The code is open source under the MIT licence.
         </p>
         <div className="mt-3 flex flex-wrap gap-3 text-xs text-slate-400">
           <a href="/rules" className="hover:text-white">
@@ -968,8 +968,8 @@ function Legal() {
       <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-4">
         <p className="text-sm font-medium text-slate-200">Where your data is</p>
         <ul className="mt-1 space-y-1 text-xs leading-relaxed text-slate-500">
-          <li>Account, messages and pictures: Prisma Postgres in us-east-1.</li>
-          <li>The app server: Fly.io machines in the regions on the status page.</li>
+          <li>Account, messages and pictures: the database chosen by this instance's operator.</li>
+          <li>The app server: the host and regions shown on the status page.</li>
           <li>Pictures are served from the same place as the site, behind a random link.</li>
           <li>Voice audio is never stored; it goes browser to browser.</li>
         </ul>
@@ -978,7 +978,7 @@ function Legal() {
           <a href="/contact" className="text-slate-300 hover:text-white">
             contact page
           </a>{' '}
-          or write to support@covevoice.com.
+          or write to {supportEmail}.
         </p>
       </div>
 

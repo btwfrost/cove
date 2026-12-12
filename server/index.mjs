@@ -22,6 +22,7 @@ import { landingPage } from './landing.mjs';
 import { startMediaPrune } from './mediaPrune.mjs';
 import { startHelperBot } from './helperBot.mjs';
 import { turnstileEnabled, turnstileSiteKey } from './turnstile.mjs';
+import { PUBLIC_ORIGIN, SITE_ORIGIN } from './instance.mjs';
 
 // A failed request must never end the whole service. Express 4 does not catch a
 // rejected handler, so this is the last line of defence: log it and keep going.
@@ -35,7 +36,6 @@ process.on('unhandledRejection', (reason) => {
 const PORT = Number(process.env.COVE_PORT || process.env.PORT) || 8787;
 const HOST = process.env.HOST || '127.0.0.1';
 const root = process.cwd();
-const SITE_ORIGIN = (process.env.SITE_ORIGIN || '').replace(/\/$/, '');
 
 const app = express();
 app.disable('x-powered-by');
@@ -96,7 +96,6 @@ app.use((req, res, next) => {
 
 // Public pages that search engines ask for. They come before the SPA catch-all
 // so they answer with their own content, never the app shell.
-const PUBLIC_ORIGIN = SITE_ORIGIN || 'https://covevoice.com';
 const SITEMAP_PATHS = [
   '/',
   '/discord-alternative',
@@ -354,6 +353,10 @@ const PAGE_META = {
 let shellHtml = null;
 try {
   shellHtml = fs.readFileSync(indexFile, 'utf8');
+  // The shell is built once, but the same image can run at any public origin.
+  // Replace the official origin at runtime so canonical, share and noscript
+  // links point at the address this copy really uses.
+  if (SITE_ORIGIN) shellHtml = shellHtml.replaceAll('https://covevoice.com', SITE_ORIGIN);
 } catch {
   // No build on disk; express.static below serves what exists.
 }
@@ -371,10 +374,18 @@ function setNoIndex(res) {
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
 }
 
+function sendShell(res) {
+  if (shellHtml) {
+    res.type('html').send(shellHtml);
+    return;
+  }
+  res.sendFile(indexFile);
+}
+
 function pageHtml(pathname) {
   const meta = PAGE_META[pathname];
   if (!meta || !shellHtml) return null;
-  const url = `https://covevoice.com${pathname}`;
+  const url = `${PUBLIC_ORIGIN}${pathname}`;
   return shellHtml
     .replace(/<title>[^<]*<\/title>/, `<title>${meta.title}</title>`)
     .replace(/(<meta\s+name="description"[^>]*content=")[^"]*(")/, `$1${meta.description}$2`)
@@ -567,14 +578,14 @@ if (fs.existsSync(indexFile)) {
   app.get('/app', (_req, res) => {
     setNoIndex(res);
     res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
-    res.sendFile(indexFile);
+    sendShell(res);
   });
 
   app.get('/', (req, res) => {
     if (String(req.headers.cookie ?? '').includes('cove_session=')) {
       setNoIndex(res);
       res.setHeader('Cache-Control', 'private, no-store');
-      res.sendFile(indexFile);
+      sendShell(res);
       return;
     }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -593,7 +604,7 @@ if (fs.existsSync(indexFile)) {
     if (isPrivateAppPath(req.path)) {
       setNoIndex(res);
       res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
-      res.sendFile(indexFile);
+      sendShell(res);
       return;
     }
     // A missing file is not a page. A missing page gets a real 404 and useful

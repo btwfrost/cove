@@ -1,6 +1,7 @@
 # Cove on Fly.io — one app serves the site, the API and the WebSocket.
-# Secrets are not here: set DATABASE_URL, SITE_ORIGIN, TURNSTILE_* and CF_TURN_*
-# with `fly secrets set`. See README → Deploy.
+# For your own app, change `app` and `primary_region`. Secrets are not here:
+# set DATABASE_URL, SITE_ORIGIN, OPERATOR_USERNAME, OPERATOR_NAME, SUPPORT_EMAIL,
+# TURNSTILE_* and CF_TURN_* with `fly secrets set`. See docs/SELF_HOSTING.md.
 app = "covevoice"
 primary_region = "lhr"
 
@@ -16,6 +17,8 @@ primary_region = "lhr"
   COVE_PORT = "8787"
   TRUST_PROXY = "true"
   ALLOW_SIGNUP = "true"
+  OPERATOR_NAME = "Hunter"
+  SUPPORT_EMAIL = "support@covevoice.com"
 
 [http_service]
   internal_port = 8787

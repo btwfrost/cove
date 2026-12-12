@@ -59,6 +59,8 @@ export const api = {
     request<{
       turnstileSiteKey: string;
       siteOrigin: string | null;
+      supportEmail?: string;
+      operatorName?: string;
       emailSignup?: boolean;
       desktopVersion?: string;
       desktopMinimum?: string;

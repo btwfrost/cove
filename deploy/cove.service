@@ -9,10 +9,12 @@ User=cove
 Group=cove
 WorkingDirectory=/opt/cove
 EnvironmentFile=/opt/cove/.env
+Environment=NODE_ENV=production
 ExecStart=/usr/bin/node server/index.mjs
 Restart=always
 RestartSec=2
-# Hardening: Cove only reads its own folder; the database lives on Prisma Postgres.
+# Hardening: Cove only reads its own folder. Backups are the one writable path.
+# The database can be local or on a managed host.
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
@@ -22,6 +24,7 @@ ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+ReadWritePaths=/opt/cove/backups
 LimitNOFILE=65535
 
 [Install]

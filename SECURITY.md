@@ -6,6 +6,9 @@ Do not open a public issue for a security problem. Send it to
 <support@covevoice.com> with the subject **Security**, or use the private
 contact form at <https://covevoice.com/contact> and choose **Security**.
 
+For a self-hosted copy, send the report to that instance's operator. The
+address above belongs to the official instance.
+
 Include:
 
 - what you found, and the address or feature it affects;

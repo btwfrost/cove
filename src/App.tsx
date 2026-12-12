@@ -47,6 +47,8 @@ async function boot() {
       store.set({
         turnstileSiteKey: config.turnstileSiteKey ?? '',
         siteOrigin: config.siteOrigin ?? null,
+        supportEmail: config.supportEmail || 'support@covevoice.com',
+        operatorName: config.operatorName || 'the operator',
         emailSignup: Boolean(config.emailSignup),
         desktopVersion: config.desktopVersion ?? '',
         desktopMinimum: config.desktopMinimum ?? '1.0.11',

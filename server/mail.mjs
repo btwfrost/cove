@@ -6,6 +6,7 @@
 // names still work for a self-hosted copy.
 import { one, run } from './db.mjs';
 import { mailState, senderIsActive } from './mail-health.mjs';
+import { PUBLIC_ORIGIN, SUPPORT_EMAIL } from './instance.mjs';
 
 export { mailHealthFallback } from './mail-health.mjs';
 
@@ -187,6 +188,14 @@ export async function sendMail({ to, subject, text, html }) {
   }
 }
 
+function localizeEmail(mail) {
+  const replace = (value) =>
+    value
+      .replaceAll('https://covevoice.com', PUBLIC_ORIGIN)
+      .replaceAll('support@covevoice.com', SUPPORT_EMAIL);
+  return { text: replace(mail.text), html: replace(mail.html) };
+}
+
 export function passwordResetEmail(code) {
   const text = [
     `Your Cove password reset code is ${code}.`,
@@ -206,7 +215,7 @@ export function passwordResetEmail(code) {
       <p style="margin:0;color:#6b7a90;font-size:12px">This is a service message about your Cove account. <a href="https://covevoice.com/privacy" style="color:#7ff0d4">Privacy</a></p>
     </div>
   </body></html>`;
-  return { text, html };
+  return localizeEmail({ text, html });
 }
 
 function escapeHtml(value) {
@@ -246,7 +255,7 @@ export function emailChangedEmail(oldEmail, newEmail) {
       <p style="margin:0;color:#6b7a90;font-size:12px">This is a service message about your Cove account. <a href="https://covevoice.com/privacy" style="color:#7ff0d4">Privacy</a></p>
     </div>
   </body></html>`;
-  return { text, html };
+  return localizeEmail({ text, html });
 }
 
 export function passwordChangedEmail() {
@@ -267,7 +276,7 @@ export function passwordChangedEmail() {
       <p style="margin:0;color:#6b7a90;font-size:12px">This is a service message about your Cove account. <a href="https://covevoice.com/privacy" style="color:#7ff0d4">Privacy</a></p>
     </div>
   </body></html>`;
-  return { text, html };
+  return localizeEmail({ text, html });
 }
 
 export function verificationEmail(code) {
@@ -290,5 +299,5 @@ export function verificationEmail(code) {
       <p style="margin:0;color:#6b7a90;font-size:12px">This is a service message about your Cove account. <a href="https://covevoice.com/privacy" style="color:#7ff0d4">Privacy</a></p>
     </div>
   </body></html>`;
-  return { text, html };
+  return localizeEmail({ text, html });
 }

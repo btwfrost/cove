@@ -7,9 +7,20 @@ access to the service and the database connection that the service already has.
 
 ## Check the account
 
+On a self-hosted Docker install:
+
+```sh
+docker compose exec -T app node scripts/operator-recover.mjs status
+```
+
+On the official Fly app:
+
 ```sh
 flyctl ssh console -a covevoice -C "node scripts/operator-recover.mjs status"
 ```
+
+For a manual install, run the same command from the Cove folder with
+`node --env-file=.env scripts/operator-recover.mjs status`.
 
 The status shows whether an email is set, whether two-factor sign-in is on, and
 how many sessions are active. It does not show a password hash or a secret.
@@ -19,6 +30,24 @@ how many sessions are active. It does not show a password hash or a secret.
 Write the new password to a temporary file on your own computer and restrict
 it first. The command reads it from stdin, so it does not appear in the remote
 command line or shell history.
+
+For a self-hosted Docker install:
+
+```sh
+chmod 600 new-password.txt
+docker compose exec -T app node scripts/operator-recover.mjs --set-password --confirm yourname < new-password.txt
+```
+
+For a manual install:
+
+```sh
+chmod 600 new-password.txt
+node --env-file=.env scripts/operator-recover.mjs --set-password --confirm yourname < new-password.txt
+```
+
+Replace `yourname` with the value of `OPERATOR_USERNAME` in `.env`. The Fly
+commands below use the official app name; replace `covevoice` with your own
+app.
 
 ```sh
 chmod 600 new-password.txt

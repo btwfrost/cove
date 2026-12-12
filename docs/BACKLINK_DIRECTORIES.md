@@ -61,9 +61,12 @@ Use the same description everywhere. Do not stuff keywords into the name.
 ## Important prerequisite
 
 Awesome Selfhosted, selfh.st and the Free Software Directory need working
-install instructions. Cove's README says the repository does not include a full
-install guide. Do not submit to those three until a real guide exists. A
-rejected listing wastes the editor's time and gives no link.
+install instructions. Cove now has a self-hosting guide at
+[`docs/SELF_HOSTING.md`](SELF_HOSTING.md). Awesome Selfhosted still needs a
+release older than four months and a human-written pull request; selfh.st and
+the Free Software Directory still review the guide. Do not submit until the
+release age is met. A rejected listing wastes the editor's time and gives no
+link.
 
 ## Avoid
 

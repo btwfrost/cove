@@ -4,8 +4,15 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { PUBLIC_ORIGIN } from './instance.mjs';
 
-const ORIGIN = 'https://covevoice.com';
+const ORIGIN = PUBLIC_ORIGIN;
+let HOST = 'covevoice.com';
+try {
+  HOST = new URL(ORIGIN).host;
+} catch {
+  // SITE_ORIGIN is checked by the operator; keep the page readable if it is bad.
+}
 
 /**
  * The newest Windows build that really sits in this checkout. A new release
@@ -317,23 +324,23 @@ const ABOUT = `
 
       <h2>Who runs it</h2>
       <p>
-        One person runs the live site, <a href="https://covevoice.com">covevoice.com</a>. The same
-        person answers the contact form, reads the reports and pays the bill. There is no company
-        behind Cove and no paid tier. The code is public, so you can read exactly what the server
-        does with your messages.
+        One person runs this instance, <a href="${ORIGIN}">${HOST}</a>. The same person answers
+        the contact form, reads the reports and pays the bill. There is no company behind Cove and
+        no paid tier. The code is public, so you can read exactly what the server does with your
+        messages.
       </p>
 
       <h2>Why voice is cheap here</h2>
       <p>
         Voice in Cove goes straight from one browser to the other. That is called peer to peer. The
         Cove app server passes only small setup notes, so it never carries the audio and there is
-        no per-minute charge. When two networks block the direct path, a Cloudflare relay carries
-        the call and it still connects.
+        no per-minute charge. When two networks block the direct path, a TURN relay carries the
+        call and it still connects.
       </p>
       <p>
         The trade is simple: a room holds eight people, because each browser sends its audio to the
         other seven. That keeps quality high and delay low. When two networks block the direct path,
-        Cove borrows a relay from Cloudflare, and the call still works.
+        Cove uses a TURN relay, and the call still works.
       </p>
 
       <h2>The licence</h2>
@@ -513,10 +520,10 @@ const GUIDE = `
 
       <h2>Can I run my own Cove server?</h2>
       <p>
-        The MIT licence lets you. You need Node, PostgreSQL and a host that keeps a
-        WebSocket open. The repository does not include a full install guide and the
-        operator does not support other deployments, so you work it out from the code and
-        the deploy files.
+        The MIT licence lets you. The repository includes a self-hosting guide with
+        Docker Compose, a manual Node/Postgres install and Fly.io steps. You need Node,
+        PostgreSQL and a host that keeps a WebSocket open. A small machine is enough,
+        because audio does not go through the server.
       </p>
 
       <h2>Is it really free?</h2>
@@ -593,7 +600,7 @@ const FAQ_ITEMS = [
   {
     q: 'Can I run my own Cove server?',
     a: [
-      'The licence lets you. The repository does not include an install guide, and the operator does not support other deployments, so you work it out from the code and the deploy files.',
+      'The licence lets you. The repository includes a self-hosting guide with Docker Compose, a manual Node/Postgres install and Fly.io steps.',
       'You need Node, PostgreSQL and a host that can keep a WebSocket open. A small machine is enough, because audio does not go through the server.',
     ],
   },
@@ -601,7 +608,7 @@ const FAQ_ITEMS = [
     q: 'How good is the voice, and how many people fit in a room?',
     a: [
       'Voice goes straight between browsers, so the delay is one hop, not two. You can pick 24, 32 or 48 kbps in Account, and a noise gate cuts background hiss when you are not talking.',
-      'A room holds eight people. That limit keeps the upload from each browser small and the quality high. When a network blocks the direct path, Cove uses a relay from Cloudflare and the call still connects.',
+      'A room holds eight people. That limit keeps the upload from each browser small and the quality high. When a network blocks the direct path, Cove uses a TURN relay and the call still connects.',
     ],
   },
   {

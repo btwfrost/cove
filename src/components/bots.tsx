@@ -31,9 +31,11 @@ export type DeveloperBot = {
   scopes: string[];
 };
 
+const WS_URL = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`;
+
 const WS_EXAMPLE = `import WebSocket from 'ws';
 
-const ws = new WebSocket('wss://covevoice.com/ws', {
+const ws = new WebSocket('${WS_URL}', {
   headers: { authorization: 'Bearer ' + token },
 });
 
@@ -657,7 +659,7 @@ export function BotsPage() {
           </pre>
           <h3 className="mt-4 text-xs font-semibold text-slate-200">Live events</h3>
           <p className="mt-1 text-xs text-slate-400">
-            Connect to <code className="text-white">wss://covevoice.com/ws?token=&lt;token&gt;</code>{' '}
+            Connect to <code className="text-white">{WS_URL}?token=&lt;token&gt;</code>{' '}
             and read <code className="text-white">message:create</code> events. The socket needs the
             read scope. A bot socket only gets events for servers and channels it can see.
           </p>

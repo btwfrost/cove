@@ -22,6 +22,7 @@ import { notifyUser } from '../push.mjs';
 import { invalidateGuildCache } from '../rooms.mjs';
 import { cachedIceServers } from '../rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
+import { OPERATOR_NAME, SUPPORT_EMAIL } from '../instance.mjs';
 import {
   areFriends,
   friendList,
@@ -790,6 +791,8 @@ export function addAccountRoutes(express, router, deps) {
     res.json({
       turnstileSiteKey: turnstileEnabled() ? turnstileSiteKey() : '',
       siteOrigin: process.env.SITE_ORIGIN || null,
+      supportEmail: SUPPORT_EMAIL,
+      operatorName: OPERATOR_NAME,
       emailSignup: emailSignupOn(),
       desktopVersion: installer().version,
       desktopMinimum: DESKTOP_MINIMUM,
