@@ -9,10 +9,13 @@ type Mode = 'login' | 'register';
 
 export function AuthScreen({ onDone }: { onDone: () => void }) {
   const siteKey = useApp((state) => state.turnstileSiteKey);
+  const emailSignup = useApp((state) => state.emailSignup);
   const [mode, setMode] = useState<Mode>('login');
   const [username, setUsername] = useState('');
   const [displayName, setDisplayName] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [verify, setVerify] = useState<{ username: string; email: string } | null>(null);
   const [botToken, setBotToken] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -37,17 +40,28 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
     setError(null);
     try {
       if (mode === 'register') {
-        await api.register({
+        const result = await api.register({
           username: username.trim(),
           displayName: displayName.trim(),
           password,
+          email: emailSignup ? email.trim() : undefined,
           turnstileToken: botToken || undefined,
         });
+        if (result.verify && result.username) {
+          setVerify({ username: result.username, email: result.email ?? email.trim() });
+          setBusy(false);
+          return;
+        }
         onDone();
         return;
       }
 
       const result = await api.login({ username: username.trim(), password });
+      if (result.verifyEmail && result.username) {
+        setVerify({ username: result.username, email: result.email ?? '' });
+        setBusy(false);
+        return;
+      }
       if (api.needsTwoFactor(result) && result.challenge) {
         setChallenge(result.challenge);
         setBusy(false);
@@ -74,11 +88,40 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
     }
   }
 
+  async function submitVerify(event: React.FormEvent) {
+    event.preventDefault();
+    if (!verify || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.verifyEmail({ username: verify.username, code: code.trim() });
+      onDone();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'That code did not work.');
+      setBusy(false);
+    }
+  }
+
+  async function resend() {
+    if (!verify || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.resendEmailCode(verify.username);
+      setError('A new code is on its way.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not send another code.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function switchMode(next: Mode) {
     setMode(next);
     setError(null);
     setBotToken('');
     setChallenge(null);
+    setVerify(null);
     setCode('');
   }
 
@@ -183,6 +226,59 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
                 Use a different account
               </button>
             </form>
+          ) : verify ? (
+            <form onSubmit={submitVerify} className="space-y-4">
+              <p className="rounded-xl border border-ink-700 bg-ink-900/60 px-3 py-2 text-xs leading-relaxed text-slate-400">
+                We sent a 6-digit code to{' '}
+                <span className="text-slate-200">{verify.email || 'your email'}</span>. Type it to
+                finish.
+              </p>
+              <Field label="Email code">
+                <input
+                  className={`${inputClass} tracking-[0.3em]`}
+                  value={code}
+                  onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  placeholder="123456"
+                  maxLength={6}
+                  autoFocus
+                  required
+                />
+              </Field>
+
+              {error ? (
+                <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+                  {error}
+                </p>
+              ) : null}
+
+              <Button type="submit" className="w-full" disabled={busy || code.trim().length < 6}>
+                {busy ? 'Checking…' : 'Verify and continue'}
+              </Button>
+
+              <div className="flex items-center justify-between text-xs">
+                <button
+                  type="button"
+                  onClick={() => void resend()}
+                  disabled={busy}
+                  className="text-slate-400 transition hover:text-slate-200 disabled:opacity-50"
+                >
+                  Send a new code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVerify(null);
+                    setCode('');
+                    setError(null);
+                  }}
+                  className="text-slate-500 transition hover:text-slate-300"
+                >
+                  Use another account
+                </button>
+              </div>
+            </form>
           ) : (
           <form onSubmit={submit} className="space-y-4">
             <Field label="Username" hint="letters, numbers, . or _">
@@ -208,6 +304,21 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
                   onChange={(event) => setDisplayName(event.target.value)}
                   placeholder="Tide Walker"
                   maxLength={32}
+                />
+              </Field>
+            ) : null}
+
+            {mode === 'register' && emailSignup ? (
+              <Field label="Email" hint="we send a 6-digit code">
+                <input
+                  className={inputClass}
+                  type="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  required
+                  maxLength={254}
                 />
               </Field>
             ) : null}
@@ -240,7 +351,15 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
               </p>
             ) : null}
 
-            <Button type="submit" className="w-full" disabled={busy || !botChecked}>
+            <Button
+              type="submit"
+              className="w-full"
+              disabled={
+                busy ||
+                !botChecked ||
+                (mode === 'register' && emailSignup && !email.trim())
+              }
+            >
               {busy
                 ? 'One moment…'
                 : mode === 'login'

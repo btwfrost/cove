@@ -23,6 +23,8 @@ export type State = {
   channelMeta: Record<string, number>;
   siteOrigin: string | null;
   turnstileSiteKey: string;
+  /** True when the server can send email codes. */
+  emailSignup: boolean;
   activeGuildId: string | null;
   activeChannelId: string | null;
   messages: Record<string, Message[]>;
@@ -73,6 +75,7 @@ export const initialState: State = {
   channelMeta: {},
   siteOrigin: null,
   turnstileSiteKey: '',
+  emailSignup: false,
   activeGuildId: null,
   activeChannelId: null,
   messages: {},

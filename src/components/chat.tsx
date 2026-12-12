@@ -197,6 +197,25 @@ function MessageList({
     if (node && stick.current) node.scrollTop = node.scrollHeight;
   }, [messages]);
 
+  // A picture or GIF grows after the first scroll. If the reader was at the
+  // bottom, keep them there instead of hiding the new picture below the fold.
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const keepBottom = () => {
+      if (stick.current) node.scrollTop = node.scrollHeight;
+    };
+    node.addEventListener('load', keepBottom, true);
+    node.addEventListener('loadedmetadata', keepBottom, true);
+    const observer = new ResizeObserver(keepBottom);
+    for (const child of Array.from(node.children)) observer.observe(child);
+    return () => {
+      node.removeEventListener('load', keepBottom, true);
+      node.removeEventListener('loadedmetadata', keepBottom, true);
+      observer.disconnect();
+    };
+  }, [channelId, messages.length]);
+
   function onScroll() {
     const node = scrollRef.current;
     if (!node) return;

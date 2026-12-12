@@ -36,6 +36,7 @@ import {
   shapeDmMessage,
 } from '../dm.mjs';
 import { mediaUrl, publicUser } from '../public.mjs';
+import { mailConfigured, sendMail, verificationEmail } from '../mail.mjs';
 import {
   NAME_POLICY,
   cleanChannelName,
@@ -107,6 +108,34 @@ export function addAccountRoutes(express, router, deps) {
 
   router.get('/health', (_req, res) => res.json({ ok: true, at: now() }));
 
+  /* ------------------------------------------------------------- email codes */
+
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  const emailSignupOn = () => mailConfigured() || process.env.COVE_EMAIL_DEBUG === '1';
+
+  function emailCodeHash(userId, code) {
+    return crypto.createHash('sha256').update(`${userId}:${code}`).digest('hex');
+  }
+
+  /** Makes a fresh 6-digit code, stores its hash and mails the code. */
+  async function sendEmailCode(user, email) {
+    const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+    await run(
+      `INSERT INTO email_codes (user_id, code_hash, expires_at, attempts, sent_at)
+       VALUES ($1, $2, $3, 0, $4)
+       ON CONFLICT (user_id) DO UPDATE SET code_hash = excluded.code_hash,
+         expires_at = excluded.expires_at, attempts = 0, sent_at = excluded.sent_at`,
+      [user.id, emailCodeHash(user.id, code), now() + 10 * 60_000, now()],
+    );
+    if (process.env.COVE_EMAIL_DEBUG === '1' && !mailConfigured()) {
+      console.log(`[mail] debug code for ${email}: ${code}`);
+      return { ok: true, code };
+    }
+    const body = verificationEmail(code);
+    const sent = await sendMail({ to: email, subject: 'Your Cove code', ...body });
+    return { ok: sent.ok, code, error: sent.error };
+  }
+
   /* ------------------------------------------------------------------ auth */
 
   router.post('/auth/register', async (req, res) => {
@@ -138,12 +167,92 @@ export function addAccountRoutes(express, router, deps) {
     const exists = await one('SELECT 1 AS taken FROM users WHERE username = $1', [username]);
     if (exists) return fail(res, 409, 'That username is taken.');
 
-    const user = await createUser({ username, displayName, password });
-    await createGuildFor(user.id, `${displayName}'s Cove`, pickColor(user.id));
+    // With Mailjet set up, a new account must prove it owns its email before
+    // it gets a session. Without mail, the old username-only flow still works.
+    const wantsEmail = emailSignupOn();
+    const email = String(req.body?.email ?? '').trim().toLowerCase();
+    if (wantsEmail) {
+      if (!EMAIL_RE.test(email) || email.length > 254) {
+        return fail(res, 400, 'Enter a real email address.');
+      }
+      const emailTaken = await one('SELECT 1 AS taken FROM users WHERE lower(email) = $1', [email]);
+      if (emailTaken) return fail(res, 409, 'That email is already used.');
+    }
 
-    const token = await createSession(user.id);
+    const user = await createUser({ username, displayName, password, email: wantsEmail ? email : null });
+
+    if (!wantsEmail) {
+      await createGuildFor(user.id, `${displayName}'s Cove`, pickColor(user.id));
+      const token = await createSession(user.id);
+      setSessionCookie(req, res, token);
+      res.status(201).json({ user });
+      return;
+    }
+
+    const sent = await sendEmailCode(user, email);
+    if (!sent.ok) {
+      await run('DELETE FROM users WHERE id = $1', [user.id]);
+      return fail(res, 502, 'We could not send the email. Try again in a minute.');
+    }
+    res.status(201).json({
+      verify: true,
+      username,
+      email,
+      ...(process.env.COVE_EMAIL_DEBUG === '1' && !mailConfigured() ? { debugCode: sent.code } : {}),
+    });
+  });
+
+  // The code from the email finishes the account and starts the session.
+  router.post('/auth/verify-email', async (req, res) => {
+    const ip = req.clientIp ?? 'unknown';
+    if (!rateLimit(`verify:${ip}`, 20, 10 * 60_000))
+      return fail(res, 429, 'Too many tries. Wait a few minutes.');
+    const username = String(req.body?.username ?? '').trim().toLowerCase();
+    const code = String(req.body?.code ?? '').replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(code)) return fail(res, 400, 'Type the 6-digit code.');
+
+    const row = await one('SELECT * FROM users WHERE username = $1', [username]);
+    if (!row || !row.email) return fail(res, 400, 'That code did not work.');
+    if (row.email_verified) return fail(res, 400, 'This email is already verified. Sign in.');
+
+    const saved = await one('SELECT * FROM email_codes WHERE user_id = $1', [row.id]);
+    if (!saved || saved.expires_at < now()) return fail(res, 400, 'That code expired. Send a new one.');
+    if (saved.attempts >= 6) return fail(res, 429, 'Too many wrong codes. Send a new one.');
+
+    const given = Buffer.from(emailCodeHash(row.id, code));
+    const want = Buffer.from(saved.code_hash);
+    const good = given.length === want.length && crypto.timingSafeEqual(given, want);
+    if (!good) {
+      await run('UPDATE email_codes SET attempts = attempts + 1 WHERE user_id = $1', [row.id]);
+      return fail(res, 400, 'That code did not work.');
+    }
+
+    await run('UPDATE users SET email_verified = TRUE WHERE id = $1', [row.id]);
+    await run('DELETE FROM email_codes WHERE user_id = $1', [row.id]);
+    const hasGuild = await one('SELECT 1 AS n FROM guild_members WHERE user_id = $1 LIMIT 1', [row.id]);
+    if (!hasGuild) {
+      await createGuildFor(row.id, `${row.display_name}'s Cove`, pickColor(row.id));
+    }
+    const token = await createSession(row.id);
     setSessionCookie(req, res, token);
-    res.status(201).json({ user });
+    res.json({ user: { ...publicUser(row), email: row.email, emailVerified: true } });
+  });
+
+  router.post('/auth/resend-code', async (req, res) => {
+    const username = String(req.body?.username ?? '').trim().toLowerCase();
+    const row = await one('SELECT * FROM users WHERE username = $1', [username]);
+    if (!row || !row.email || row.email_verified) {
+      return fail(res, 400, 'There is no code to send for that account.');
+    }
+    if (!rateLimit(`resend:${row.id}`, 3, 10 * 60_000)) {
+      return fail(res, 429, 'Wait a few minutes before asking for another code.');
+    }
+    const sent = await sendEmailCode(row, row.email);
+    if (!sent.ok) return fail(res, 502, 'We could not send the email. Try again in a minute.');
+    res.json({
+      ok: true,
+      ...(process.env.COVE_EMAIL_DEBUG === '1' && !mailConfigured() ? { debugCode: sent.code } : {}),
+    });
   });
 
   router.post('/auth/login', async (req, res) => {
@@ -160,6 +269,12 @@ export function addAccountRoutes(express, router, deps) {
     const valid = verifyPassword(password.slice(0, 200), row ? row.password_hash : DUMMY_HASH);
     if (!row || !valid) {
       return fail(res, 401, 'Wrong username or password.');
+    }
+
+    // An account made with an email must prove it owns that email first.
+    if (row.email && !row.email_verified) {
+      res.json({ verifyEmail: true, username: row.username, email: row.email });
+      return;
     }
 
     // A second factor means no cookie yet: the browser gets a short challenge
@@ -216,13 +331,15 @@ export function addAccountRoutes(express, router, deps) {
   router.get('/me', async (req, res) => {
     const user = await userByToken(readToken(req));
     if (!user) return fail(res, 401, 'You are signed out.');
-    res.json({ user });
+    const row = await one('SELECT email, email_verified FROM users WHERE id = $1', [user.id]);
+    res.json({ user: { ...user, email: row?.email ?? null, emailVerified: Boolean(row?.email_verified) } });
   });
 
   router.get('/config', (_req, res) => {
     res.json({
       turnstileSiteKey: turnstileEnabled() ? turnstileSiteKey() : '',
       siteOrigin: process.env.SITE_ORIGIN || null,
+      emailSignup: emailSignupOn(),
     });
   });
 
@@ -424,8 +541,15 @@ export function addAccountRoutes(express, router, deps) {
     const readRows = await all('SELECT channel_id, last_read_at FROM reads WHERE user_id = $1', [
       userId,
     ]);
+    // Only channels this member may still see. A read marker for a channel
+    // that became private must not travel to the browser.
+    const visibleChannels = new Set(
+      guilds.flatMap((guild) => guild.channels.map((channel) => channel.id)),
+    );
     const readState = {};
-    for (const row of readRows) readState[row.channel_id] = row.last_read_at;
+    for (const row of readRows) {
+      if (visibleChannels.has(row.channel_id)) readState[row.channel_id] = row.last_read_at;
+    }
 
     const channelIds = guilds.flatMap((guild) => guild.channels.map((channel) => channel.id));
     const channelMeta = {};

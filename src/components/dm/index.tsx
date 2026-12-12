@@ -4,8 +4,10 @@ import {
   dismissDmCall,
   dmById,
   store,
+  toast,
   useApp,
 } from '../../lib/store';
+import { startRinging, stopRinging } from '../../lib/sounds';
 import { joinVoice, leaveVoice } from '../../lib/socket';
 import {
   isScreenSharing,
@@ -74,10 +76,22 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
 
   // A ring that nobody answers stops showing after 45 seconds.
   useEffect(() => {
-    if (!incomingCall) return;
-    const timer = window.setTimeout(() => dismissDmCall(dmId), 45_000);
+    if (!incomingCall || inCall) return;
+    const timer = window.setTimeout(() => {
+      dismissDmCall(dmId);
+      toast(`Missed call from ${incomingCall.displayName}.`, 'info');
+    }, 45_000);
     return () => window.clearTimeout(timer);
-  }, [incomingCall, dmId]);
+  }, [incomingCall, inCall, dmId]);
+
+  // One ring at a time: an incoming call rings, an outgoing call plays
+  // ringback until the other side answers. Leaving the thread stops it.
+  useEffect(() => {
+    if (incomingCall && !inCall && !ignored) startRinging('incoming');
+    else if (inCall && voice.connecting) startRinging('outgoing');
+    else stopRinging();
+    return () => stopRinging();
+  }, [incomingCall, inCall, ignored, voice.connecting]);
 
   useEffect(() => {
     if (inCall) {
@@ -128,6 +142,7 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
         <CallBar
           peer={peer}
           muted={voice.muted}
+          speaking={Boolean(voice.speaking[peer.id])}
           sharing={sharing}
           seconds={callTime(voice.connecting ? 0 : tick - (startedAt.current ?? tick))}
           onMute={() => setMuted(!voice.muted)}

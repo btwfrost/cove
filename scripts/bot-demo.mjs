@@ -9,6 +9,9 @@
 //   COVE_BOT_CHANNEL   optional channel id; default: first text channel
 //   COVE_BOT_SECONDS   how long to run, default 3600
 //   COVE_BOT_GREETING  set to 1 to post one hello on start
+//   COVE_BOT_WS        set to 1 to use live WebSocket events instead of polling
+import WebSocket from 'ws';
+
 const base = (process.env.COVE_URL ?? 'https://covevoice.com').replace(/\/+$/, '');
 const token = String(process.env.COVE_BOT_TOKEN ?? '');
 const seconds = Number(process.env.COVE_BOT_SECONDS ?? 3600);
@@ -66,24 +69,60 @@ if (greeting) {
   console.log('sent the hello');
 }
 
-let after = Date.now();
-const until = Date.now() + seconds * 1000;
-while (Date.now() < until) {
-  await new Promise((resolve) => setTimeout(resolve, 3000));
-  try {
-    const { messages } = await call(`/channels/${channel}/messages?after=${after}`);
-    for (const message of messages) {
-      after = Math.max(after, message.createdAt);
-      if (message.authorId === me.bot.id) continue;
-      if (message.content.trim() === '!ping') {
-        await call(`/channels/${channel}/messages`, {
-          method: 'POST',
-          body: JSON.stringify({ content: 'pong' }),
-        });
-        console.log(`pong -> @${message.authorName}`);
+async function answer(message) {
+  if (!message || message.channelId !== channel) return;
+  if (message.authorId === me.bot.id) return;
+  if (String(message.content ?? '').trim() !== '!ping') return;
+  await call(`/channels/${channel}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ content: 'pong' }),
+  });
+  console.log(`pong -> @${message.authorName ?? 'someone'}`);
+}
+
+if (process.env.COVE_BOT_WS === '1') {
+  const url = base.replace(/^http/, 'ws') + '/ws?token=' + encodeURIComponent(token);
+  let stopped = false;
+  let socket = null;
+
+  function connect() {
+    socket = new WebSocket(url);
+    socket.on('open', () => console.log('websocket connected'));
+    socket.on('message', (raw) => {
+      let data;
+      try {
+        data = JSON.parse(String(raw));
+      } catch {
+        return;
       }
+      if (data.type !== 'message:create') return;
+      void answer(data.message).catch((error) =>
+        console.error(String(error instanceof Error ? error.message : error)),
+      );
+    });
+    socket.on('close', () => {
+      if (!stopped) setTimeout(connect, 2000);
+    });
+    socket.on('error', (error) => console.error('ws:', error.message));
+  }
+
+  connect();
+  await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+  stopped = true;
+  socket?.close();
+} else {
+  let after = Date.now();
+  const until = Date.now() + seconds * 1000;
+  while (Date.now() < until) {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    try {
+      const { messages } = await call(`/channels/${channel}/messages?after=${after}`);
+      for (const message of messages) {
+        after = Math.max(after, message.createdAt);
+        await answer(message);
+      }
+    } catch (error) {
+      console.error(String(error instanceof Error ? error.message : error));
     }
-  } catch (error) {
-    console.error(String(error instanceof Error ? error.message : error));
   }
 }

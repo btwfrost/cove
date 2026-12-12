@@ -112,16 +112,16 @@ export function clearSessionCookie(res) {
   res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
 }
 
-export async function createUser({ username, displayName, password }) {
+export async function createUser({ username, displayName, password, email = null }) {
   const id = crypto.randomUUID();
   const color = pickColor(username);
   const tag = String(Math.floor(1000 + Math.random() * 9000));
   await run(
-    `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
-     VALUES ($1, $2, $3, $4, $5, $6, 'online', $7)`,
-    [id, username, displayName, hashPassword(password), color, tag, Date.now()],
+    `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at, email, email_verified)
+     VALUES ($1, $2, $3, $4, $5, $6, 'online', $7, $8, FALSE)`,
+    [id, username, displayName, hashPassword(password), color, tag, Date.now(), email],
   );
-  return { id, username, displayName, avatarColor: color, tag, status: 'online' };
+  return { id, username, displayName, avatarColor: color, tag, status: 'online', email };
 }
 
 export async function requireAuth(req, res, next) {

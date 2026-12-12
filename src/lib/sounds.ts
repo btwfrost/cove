@@ -99,6 +99,53 @@ export function playSound(name: SoundName) {
   }
 }
 
+/* --------------------------------------------------------------- call ringing */
+
+let ringTimer: number | null = null;
+let ringKind: 'incoming' | 'outgoing' | null = null;
+
+/**
+ * Starts a repeating ring. Incoming calls use a bright two-tone ring; an
+ * outgoing call uses a softer ringback. Safe to call twice with the same kind.
+ */
+export function startRinging(kind: 'incoming' | 'outgoing') {
+  if (!enabled) return;
+  if (ringKind === kind && ringTimer !== null) return;
+  stopRinging();
+  ringKind = kind;
+
+  const play = () => {
+    if (!enabled) {
+      stopRinging();
+      return;
+    }
+    const context = audio();
+    if (!context) return;
+    const t = context.currentTime + 0.01;
+    if (kind === 'incoming') {
+      // A phone-like pair, repeated every two seconds.
+      note(context, t, 659.25, 0.2, 0.055);
+      note(context, t + 0.24, 523.25, 0.26, 0.05);
+    } else {
+      // Ringback is quieter and slower, so it does not cover a voice.
+      note(context, t, 440, 0.16, 0.028);
+      note(context, t + 0.2, 480, 0.16, 0.028);
+    }
+  };
+
+  play();
+  ringTimer = window.setInterval(play, kind === 'incoming' ? 2000 : 3000);
+}
+
+/** Stops a ring and clears its timer. Safe to call when nothing rings. */
+export function stopRinging() {
+  if (ringTimer !== null) {
+    window.clearInterval(ringTimer);
+    ringTimer = null;
+  }
+  ringKind = null;
+}
+
 /** Plays a sound only once the browser has been unlocked by a click or a key press. */
 export function primeSounds() {
   const context = audio();

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { dayLabel } from '../../lib/time';
 import type { GuildMember, User } from '../../lib/types';
 import { useApp } from '../../lib/store';
@@ -29,6 +29,24 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
     const node = scrollRef.current;
     if (node && stick.current) node.scrollTop = node.scrollHeight;
   }, [messages]);
+
+  // Keep the newest picture in view when it finishes loading.
+  useEffect(() => {
+    const node = scrollRef.current;
+    if (!node) return;
+    const keepBottom = () => {
+      if (stick.current) node.scrollTop = node.scrollHeight;
+    };
+    node.addEventListener('load', keepBottom, true);
+    node.addEventListener('loadedmetadata', keepBottom, true);
+    const observer = new ResizeObserver(keepBottom);
+    for (const child of Array.from(node.children)) observer.observe(child);
+    return () => {
+      node.removeEventListener('load', keepBottom, true);
+      node.removeEventListener('loadedmetadata', keepBottom, true);
+      observer.disconnect();
+    };
+  }, [dmId, messages.length]);
 
   return (
     <div className="min-h-0 flex-1">

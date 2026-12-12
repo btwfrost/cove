@@ -13,7 +13,16 @@ export type DeveloperBot = {
   ownerId: string;
   createdAt: number;
   servers: BotServer[];
+  scopes?: string[];
 };
+
+const WS_EXAMPLE = `const ws = new WebSocket('wss://covevoice.com/ws?token=' + token);
+
+ws.onmessage = (event) => {
+  const data = JSON.parse(event.data);
+  if (data.type !== 'message:create') return;
+  console.log(data.author.displayName, data.message.content);
+};`;
 
 const EXAMPLE = `const token = 'cove_...'; // shown once
 const base = location.origin + '/api/bot';
@@ -57,6 +66,8 @@ export function BotsPage() {
   const [servers, setServers] = useState<BotServer[]>([]);
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
+  const [canRead, setCanRead] = useState(true);
+  const [canWrite, setCanWrite] = useState(true);
   const [token, setToken] = useState<{ bot: string; value: string } | null>(null);
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -78,9 +89,23 @@ export function BotsPage() {
     setBusy(true);
     setError('');
     setNotice('');
+    const scopes = [canRead ? 'read' : null, canWrite ? 'write' : null].filter(
+      (one): one is string => Boolean(one),
+    );
+    if (!scopes.length) {
+      setError('Pick at least one scope.');
+      setBusy(false);
+      return;
+    }
     try {
-      const result = await api.createBot(name, username);
-      setBots((list) => [...list, result.bot]);
+      // api.ts adds the third argument with the scopes.
+      const createBot = api.createBot as unknown as (
+        name: string,
+        username: string,
+        scopes: string[],
+      ) => Promise<{ bot: DeveloperBot; token: string }>;
+      const result = await createBot(name, username, scopes);
+      setBots((list) => [...list, { ...result.bot, scopes: result.bot.scopes ?? scopes }]);
       setToken({ bot: result.bot.id, value: result.token });
       setName('');
       setUsername('');
@@ -231,6 +256,26 @@ export function BotsPage() {
               Create bot
             </button>
           </form>
+          <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-slate-400">
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={canRead}
+                onChange={(event) => setCanRead(event.target.checked)}
+                className="accent-tide-500"
+              />
+              Read messages
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={canWrite}
+                onChange={(event) => setCanWrite(event.target.checked)}
+                className="accent-tide-500"
+              />
+              Send messages
+            </label>
+          </div>
           <p className="mt-2 text-xs text-slate-400">
             3 to 24 letters, numbers, dots, dashes or underscores.
           </p>
@@ -262,6 +307,16 @@ export function BotsPage() {
                   <p className="truncate text-xs text-slate-400">
                     @{bot.username} · made {timeAgo(bot.createdAt)}
                   </p>
+                  <div className="mt-1 flex gap-1">
+                    {(bot.scopes ?? ['read', 'write']).map((scope) => (
+                      <span
+                        key={scope}
+                        className="rounded bg-tide-500/10 px-1.5 py-0.5 text-[10px] font-medium text-tide-300"
+                      >
+                        {scope === 'read' ? 'Read' : 'Write'}
+                      </span>
+                    ))}
+                  </div>
                 </div>
                 <div className="flex gap-2">
                   <button
@@ -355,10 +410,20 @@ export function BotsPage() {
             The bot API is HTTPS + JSON. Every call sends{' '}
             <code className="text-white">Authorization: Bearer &lt;token&gt;</code>. There is no
             gateway and no library to install. A bot can read its servers and channels, read new
-            messages, and send messages. Poll for new messages every few seconds.
+            messages, and send messages. Poll every few seconds, or keep a WebSocket open for
+            events as they happen.
           </p>
           <pre className="mt-3 overflow-x-auto rounded-lg bg-black/40 p-3 text-[11px] leading-relaxed text-slate-200">
             <code>{EXAMPLE}</code>
+          </pre>
+          <h3 className="mt-4 text-xs font-semibold text-slate-200">Live events</h3>
+          <p className="mt-1 text-xs text-slate-400">
+            Connect to <code className="text-white">wss://covevoice.com/ws?token=&lt;token&gt;</code>{' '}
+            and read <code className="text-white">message:create</code> events. The socket needs the
+            read scope. A bot socket only gets events for servers and channels it can see.
+          </p>
+          <pre className="mt-2 overflow-x-auto rounded-lg bg-black/40 p-3 text-[11px] leading-relaxed text-slate-200">
+            <code>{WS_EXAMPLE}</code>
           </pre>
           <div className="mt-3 grid gap-1 text-xs text-slate-400">
             <p><code className="text-white">GET /api/bot/me</code> — the bot and its servers</p>

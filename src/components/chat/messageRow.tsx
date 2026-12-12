@@ -331,7 +331,7 @@ export function MessageRow({
         ) : null}
         {canDelete && !editing ? (
           <ToolButton
-            title={confirming ? 'Click again to delete' : 'Delete'}
+            title={confirming ? 'Click again to delete this message' : 'Delete message'}
             onClick={() => {
               if (confirming) {
                 removeThis();
@@ -343,7 +343,11 @@ export function MessageRow({
             }}
             danger={confirming}
           >
-            <Trash2 size={14} />
+            {confirming ? (
+              <span className="px-0.5 text-[10px] font-semibold leading-none">Delete?</span>
+            ) : (
+              <Trash2 size={14} />
+            )}
           </ToolButton>
         ) : null}
       </div>

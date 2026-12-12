@@ -52,7 +52,10 @@ const json = (body: unknown) => JSON.stringify(body);
 export const api = {
   me: () => request<{ user: User }>('/me'),
   bootstrap: () => request<Bootstrap>('/bootstrap'),
-  config: () => request<{ turnstileSiteKey: string; siteOrigin: string | null }>('/config'),
+  config: () =>
+    request<{ turnstileSiteKey: string; siteOrigin: string | null; emailSignup?: boolean }>(
+      '/config',
+    ),
 
   report: (body: {
     userId?: string;
@@ -105,10 +108,32 @@ export const api = {
     username: string;
     displayName: string;
     password: string;
+    email?: string;
     turnstileToken?: string;
-  }) => request<{ user: User }>('/auth/register', { method: 'POST', body: json(body) }),
+  }) =>
+    request<{
+      user?: User;
+      verify?: boolean;
+      username?: string;
+      email?: string;
+      debugCode?: string;
+    }>('/auth/register', { method: 'POST', body: json(body) }),
+  verifyEmail: (body: { username: string; code: string }) =>
+    request<{ user: User }>('/auth/verify-email', { method: 'POST', body: json(body) }),
+  resendEmailCode: (username: string) =>
+    request<{ ok: true; debugCode?: string }>('/auth/resend-code', {
+      method: 'POST',
+      body: json({ username }),
+    }),
   login: (body: { username: string; password: string }) =>
-    request<{ user?: User; twoFactor?: boolean; challenge?: string }>('/auth/login', {
+    request<{
+      user?: User;
+      twoFactor?: boolean;
+      challenge?: string;
+      verifyEmail?: boolean;
+      username?: string;
+      email?: string;
+    }>('/auth/login', {
       method: 'POST',
       body: json(body),
     }),
@@ -346,11 +371,12 @@ export const api = {
         avatarColor: string;
         ownerId: string;
         createdAt: number;
+        scopes: string[];
         servers: { id: string; name: string }[];
       }[];
       servers: { id: string; name: string }[];
     }>('/bots'),
-  createBot: (name: string, username: string) =>
+  createBot: (name: string, username: string, scopes: string[] = ['read', 'write']) =>
     request<{
       bot: {
         id: string;
@@ -359,10 +385,11 @@ export const api = {
         avatarColor: string;
         ownerId: string;
         createdAt: number;
+        scopes: string[];
         servers: { id: string; name: string }[];
       };
       token: string;
-    }>('/bots', { method: 'POST', body: json({ name, username }) }),
+    }>('/bots', { method: 'POST', body: json({ name, username, scopes }) }),
   rotateBotToken: (id: string) =>
     request<{ token: string }>(`/bots/${id}/token`, { method: 'POST' }),
   deleteBot: (id: string) => request<void>(`/bots/${id}`, { method: 'DELETE' }),

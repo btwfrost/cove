@@ -5,7 +5,8 @@ import { requireAuth } from '../auth.mjs';
 import { broadcastChannel, broadcastGuild } from '../hub.mjs';
 import { publicUser } from '../public.mjs';
 import { channelAccess, ROLE_ADMIN, ROLE_OWNER } from '../perms.mjs';
-import { botFromRequest, botPayload, hashBotToken, newBotToken } from '../bots.mjs';
+import { invalidateGuildCache } from '../rooms.mjs';
+import { botFromRequest, botPayload, botScopes, hashBotToken, newBotToken } from '../bots.mjs';
 
 const USERNAME = /^[a-z0-9][a-z0-9._-]{2,23}$/;
 const MAX_CONTENT = 4000;
@@ -22,6 +23,14 @@ function botView(row) {
     createdAt: row.created_at,
     servers: [],
   };
+}
+
+/** Keeps only the two scopes the API knows, in a stable order. */
+function cleanScopes(value) {
+  const wanted = Array.isArray(value) ? value : String(value ?? '').split(',');
+  const set = new Set(wanted.map((one) => String(one).trim()));
+  const list = ['read', 'write'].filter((one) => set.has(one));
+  return list.length ? list : ['read', 'write'];
 }
 
 async function serversFor(botId) {
@@ -43,7 +52,7 @@ async function mayManage(guildId, userId) {
 
 async function ownBot(botId, ownerId) {
   return one(
-    `SELECT b.user_id, b.owner_id, b.created_at, u.username, u.display_name, u.avatar_color, u.tag
+    `SELECT b.user_id, b.owner_id, b.created_at, b.scopes, u.username, u.display_name, u.avatar_color, u.tag
        FROM bots b JOIN users u ON u.id = b.user_id
       WHERE b.user_id = $1 AND b.owner_id = $2`,
     [botId, ownerId],
@@ -57,7 +66,7 @@ export function addBotRoutes(router, deps) {
 
   router.get('/bots', requireAuth, async (req, res) => {
     const rows = await all(
-      `SELECT b.user_id, b.owner_id, b.created_at, u.username, u.display_name, u.avatar_color, u.tag
+      `SELECT b.user_id, b.owner_id, b.created_at, b.scopes, u.username, u.display_name, u.avatar_color, u.tag
          FROM bots b JOIN users u ON u.id = b.user_id
         WHERE b.owner_id = $1 ORDER BY b.created_at`,
       [req.user.id],
@@ -90,6 +99,7 @@ export function addBotRoutes(router, deps) {
 
     const id = crypto.randomUUID();
     const token = newBotToken();
+    const scopes = cleanScopes(req.body?.scopes);
     const time = now();
     await run(
       `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at, is_bot)
@@ -97,8 +107,8 @@ export function addBotRoutes(router, deps) {
       [id, username, name, `bot:${crypto.randomBytes(24).toString('hex')}`, String(Math.floor(1000 + Math.random() * 9000)), time],
     );
     await run(
-      'INSERT INTO bots (user_id, owner_id, token_hash, created_at) VALUES ($1, $2, $3, $4)',
-      [id, req.user.id, hashBotToken(token), time],
+      'INSERT INTO bots (user_id, owner_id, token_hash, created_at, scopes) VALUES ($1, $2, $3, $4, $5)',
+      [id, req.user.id, hashBotToken(token), time, scopes.join(',')],
     );
     const row = await ownBot(id, req.user.id);
     res.status(201).json({ bot: botView(row), token });
@@ -120,6 +130,7 @@ export function addBotRoutes(router, deps) {
     if (!bot) return fail(res, 404, 'No such bot.');
     const guilds = await all('SELECT guild_id FROM guild_members WHERE user_id = $1', [bot.user_id]);
     await run('DELETE FROM users WHERE id = $1', [bot.user_id]);
+    invalidateGuildCache(bot.user_id);
     for (const entry of guilds) {
       await broadcastGuild(entry.guild_id, { type: 'guild:members', guildId: entry.guild_id });
     }
@@ -137,6 +148,7 @@ export function addBotRoutes(router, deps) {
       "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3) ON CONFLICT DO NOTHING",
       [guildId, bot.user_id, now()],
     );
+    invalidateGuildCache(bot.user_id);
     await broadcastGuild(guildId, { type: 'guild:members', guildId });
     res.json({ servers: await serversFor(bot.user_id) });
   });
@@ -151,6 +163,7 @@ export function addBotRoutes(router, deps) {
       req.params.guildId,
       bot.user_id,
     ]);
+    invalidateGuildCache(bot.user_id);
     await broadcastGuild(req.params.guildId, {
       type: 'guild:members',
       guildId: req.params.guildId,
@@ -176,15 +189,25 @@ export function addBotRoutes(router, deps) {
 
   router.use('/bot', withBot);
 
-  router.get('/bot/me', async (req, res) => {
+  /** A token can be read-only or write-only; the route says which it needs. */
+  function needs(scope) {
+    return (req, res, next) => {
+      if (!botScopes(req.bot).includes(scope)) {
+        return fail(res, 403, `This bot token does not have the ${scope} scope.`);
+      }
+      next();
+    };
+  }
+
+  router.get('/bot/me', needs('read'), async (req, res) => {
     res.json({ bot: botPayload(req.bot), guilds: await serversFor(req.bot.id) });
   });
 
-  router.get('/bot/guilds', async (req, res) => {
+  router.get('/bot/guilds', needs('read'), async (req, res) => {
     res.json({ guilds: await serversFor(req.bot.id) });
   });
 
-  router.get('/bot/guilds/:guildId/channels', async (req, res) => {
+  router.get('/bot/guilds/:guildId/channels', needs('read'), async (req, res) => {
     if (!(await mayViewGuild(req.params.guildId, req.bot.id))) return fail(res, 404, 'No such server.');
     const rows = await all(
       "SELECT id, name, type, topic FROM channels WHERE guild_id = $1 AND type = 'text' ORDER BY position, created_at",
@@ -198,7 +221,7 @@ export function addBotRoutes(router, deps) {
     res.json({ channels });
   });
 
-  router.get('/bot/channels/:channelId/messages', async (req, res) => {
+  router.get('/bot/channels/:channelId/messages', needs('read'), async (req, res) => {
     const channel = await one('SELECT * FROM channels WHERE id = $1', [req.params.channelId]);
     if (!channel || !(await mayViewGuild(channel.guild_id, req.bot.id))) {
       return fail(res, 404, 'No such channel.');
@@ -221,7 +244,7 @@ export function addBotRoutes(router, deps) {
     });
   });
 
-  router.post('/bot/channels/:channelId/messages', async (req, res) => {
+  router.post('/bot/channels/:channelId/messages', needs('write'), async (req, res) => {
     const content = text(req.body?.content, MAX_CONTENT);
     if (!content) return fail(res, 400, 'Write a message.');
     if (!rateLimit(`bot-send:${req.bot.id}`, 30, 10_000)) {

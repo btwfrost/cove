@@ -1,6 +1,7 @@
 import { WebSocketServer } from 'ws';
 import { all, run } from './db.mjs';
 import { readToken, userByToken } from './auth.mjs';
+import { botFromRequest, botScopes } from './bots.mjs';
 import {
   addSocket,
   broadcastGuild,
@@ -33,6 +34,14 @@ import {
   updateRoomState,
 } from './rooms.mjs';
 import { forgetRemoteVoice } from './bus.mjs';
+
+function queryToken(request) {
+  try {
+    return new URL(String(request.url ?? ''), 'http://cove.local').searchParams.get('token');
+  } catch {
+    return null;
+  }
+}
 
 function cookieToken(request) {
   const raw = request.headers.cookie;
@@ -174,9 +183,28 @@ export function attachRealtime(server) {
     }
 
     const token = cookieToken(request) ?? readToken(request);
-    const user = await userByToken(token).catch(() => null);
+    let user = await userByToken(token).catch(() => null);
+    let isBot = false;
+    // A bot has no cookie. It may send its token in the Authorization header
+    // or in the query string, because a browser WebSocket cannot set headers.
+    if (!user) {
+      const fromQuery = queryToken(request);
+      const botRequest = fromQuery
+        ? { headers: { authorization: `Bearer ${fromQuery}` } }
+        : request;
+      const bot = await botFromRequest(botRequest).catch(() => null);
+      if (bot) {
+        user = bot;
+        isBot = true;
+      }
+    }
     if (!user) {
       ws.close(4401, 'signed out');
+      return;
+    }
+    // A write-only bot may send messages but may not listen to them.
+    if (isBot && !botScopes(user).includes('read')) {
+      ws.close(4403, 'read scope required');
       return;
     }
 
@@ -204,7 +232,9 @@ export function attachRealtime(server) {
 
     const first = !hasSockets(userId);
     addSocket(userId, ws);
-    if (first) setPresence(userId, user.status);
+    // A bot is online while its socket is open, even though its saved status
+    // stays offline so it does not look like a person who forgot to leave.
+    if (first) setPresence(userId, isBot ? 'online' : user.status);
 
     const peers = await peersOf(userId);
     // Ask the other machines straight away, but do not hold the first frame
@@ -258,6 +288,8 @@ export function attachRealtime(server) {
     let joinsInWindow = 0;
 
     const onMessage = (raw) => {
+      // Bots listen. They act through the HTTPS API, which checks scopes.
+      if (isBot) return;
       const now = Date.now();
       if (now - windowStartedAt >= MESSAGE_WINDOW_MS) {
         windowStartedAt = now;

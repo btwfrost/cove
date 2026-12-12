@@ -270,6 +270,19 @@ CREATE TABLE IF NOT EXISTS bots (
   last_used_at BIGINT
 );
 CREATE INDEX IF NOT EXISTS idx_bots_owner ON bots(owner_id);
+-- Bot scopes: read and write are separate so a bot can be read-only.
+ALTER TABLE bots ADD COLUMN IF NOT EXISTS scopes TEXT NOT NULL DEFAULT 'read,write';
+-- Email sign-up. Existing accounts keep a null email and sign in by username.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT FALSE;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users (lower(email)) WHERE email IS NOT NULL;
+CREATE TABLE IF NOT EXISTS email_codes (
+  user_id    TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  code_hash  TEXT NOT NULL,
+  expires_at BIGINT NOT NULL,
+  attempts   INT NOT NULL DEFAULT 0,
+  sent_at    BIGINT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_channels_category ON channels(category_id);
 CREATE INDEX IF NOT EXISTS idx_categories_guild ON channel_categories(guild_id, position);
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS parent_id TEXT REFERENCES messages(id) ON DELETE CASCADE;

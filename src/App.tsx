@@ -44,6 +44,7 @@ async function boot() {
       store.set({
         turnstileSiteKey: config.turnstileSiteKey ?? '',
         siteOrigin: config.siteOrigin ?? null,
+        emailSignup: Boolean(config.emailSignup),
       });
     })
     .catch(() => undefined);

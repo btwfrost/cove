@@ -22,12 +22,21 @@ export async function botFromRequest(req) {
   const match = /^Bearer\s+(\S+)$/.exec(header);
   if (!match || !TOKEN_SHAPE.test(match[1])) return null;
   const row = await one(
-    `SELECT u.*, b.owner_id, b.last_used_at
+    `SELECT u.*, b.owner_id, b.last_used_at, b.scopes
        FROM bots b JOIN users u ON u.id = b.user_id
       WHERE b.token_hash = $1 AND u.is_bot = TRUE`,
     [hashBotToken(match[1])],
   );
   return row ?? null;
+}
+
+/** The scopes a bot has. Old rows without the column value get both. */
+export function botScopes(row) {
+  const list = String(row?.scopes ?? 'read,write')
+    .split(',')
+    .map((one) => one.trim())
+    .filter((one) => one === 'read' || one === 'write');
+  return list.length ? list : ['read', 'write'];
 }
 
 export function botPayload(row) {
@@ -39,5 +48,6 @@ export function botPayload(row) {
     status: 'offline',
     tag: row.tag,
     isBot: true,
+    scopes: botScopes(row),
   };
 }

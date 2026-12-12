@@ -1,5 +1,5 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { Mic, MicOff, MonitorUp, PhoneOff } from 'lucide-react';
+import { Maximize2, Mic, MicOff, MonitorUp, PhoneOff } from 'lucide-react';
 import {
   screenShares,
   screensVersion,
@@ -55,6 +55,7 @@ export function IncomingCall({
 export function CallBar({
   peer,
   muted,
+  speaking = false,
   sharing,
   seconds,
   onMute,
@@ -63,6 +64,7 @@ export function CallBar({
 }: {
   peer: User;
   muted: boolean;
+  speaking?: boolean;
   sharing: boolean;
   seconds: string;
   onMute: () => void;
@@ -71,7 +73,13 @@ export function CallBar({
 }) {
   return (
     <div className="mx-3 mb-1 flex items-center gap-2 rounded-xl border border-tide-500/30 bg-tide-500/[0.07] px-3 py-2 sm:mx-5">
-      <Avatar name={peer.displayName} color={peer.avatarColor} size={26} src={peer.avatarUrl} />
+      <Avatar
+        name={peer.displayName}
+        color={peer.avatarColor}
+        size={26}
+        src={peer.avatarUrl}
+        speaking={speaking && !muted}
+      />
       <div className="min-w-0 flex-1">
         <p className="truncate text-xs font-semibold text-tide-100">In a call with {peer.displayName}</p>
         <p className="text-[10px] text-slate-400">{seconds}</p>
@@ -119,13 +127,49 @@ export function DmScreens() {
   return (
     <div className="mx-3 mb-1 space-y-2 sm:mx-5">
       {shares.map((share) => (
-        <div key={share.userId} className="overflow-hidden rounded-xl border border-ink-700 bg-black">
-          <p className="px-2 py-1 text-[11px] text-slate-400">
-            {share.local ? 'You are sharing your screen' : 'Their screen'}
-          </p>
-          <ScreenVideo stream={share.stream} />
-        </div>
+        <ScreenCard key={share.userId} share={share} />
       ))}
+    </div>
+  );
+}
+
+function ScreenCard({ share }: { share: ReturnType<typeof screenShares>[number] }) {
+  const box = useRef<HTMLDivElement>(null);
+
+  function toggleFullscreen() {
+    const node = box.current;
+    if (!node) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen().catch(() => undefined);
+      return;
+    }
+    void node.requestFullscreen?.().catch(() => undefined);
+  }
+
+  return (
+    <div
+      ref={box}
+      className="overflow-hidden rounded-xl border border-ink-700 bg-black [&:fullscreen_video]:max-h-[calc(100vh-2.5rem)]"
+    >
+      <div className="flex items-center gap-2 px-2 py-1">
+        <p className="min-w-0 flex-1 truncate text-[11px] text-slate-400">
+          {share.local ? 'You are sharing your screen' : 'Their screen'}
+        </p>
+        <span className="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-rose-300">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
+          LIVE
+        </span>
+        <button
+          type="button"
+          onClick={toggleFullscreen}
+          title="Full screen"
+          aria-label="Full screen"
+          className="rounded p-1 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+        >
+          <Maximize2 size={13} />
+        </button>
+      </div>
+      <ScreenVideo stream={share.stream} />
     </div>
   );
 }

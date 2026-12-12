@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Check, Copy, Flag, Minus, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Check, Copy, Flag, Minus, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { closeModal, store, toast, useApp } from '../lib/store';
 import { upsertGuild } from '../lib/chat';
@@ -143,9 +143,52 @@ function revealGuild(guild: Guild) {
 
 /* --------------------------------------------------------------- join invite */
 
+type InvitePreview = {
+  guild: {
+    id: string;
+    name: string;
+    iconColor: string;
+    iconUrl?: string | null;
+    memberCount: number;
+  };
+  alreadyMember: boolean;
+};
+
 function JoinInvite({ initialCode }: { initialCode: string }) {
   const [code, setCode] = useState(initialCode);
   const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState<InvitePreview | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  // Show what the code leads to before anyone joins. A short pause keeps the
+  // preview from firing on every key press.
+  useEffect(() => {
+    const trimmed = code.trim().replace(/.*\//, '');
+    setPreview(null);
+    if (trimmed.length < 6) {
+      setChecking(false);
+      return;
+    }
+    let alive = true;
+    setChecking(true);
+    const timer = window.setTimeout(() => {
+      api
+        .inviteInfo(trimmed)
+        .then((data) => {
+          if (alive) setPreview(data as InvitePreview);
+        })
+        .catch(() => {
+          if (alive) setPreview(null);
+        })
+        .finally(() => {
+          if (alive) setChecking(false);
+        });
+    }, 350);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [code]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -183,12 +226,42 @@ function JoinInvite({ initialCode }: { initialCode: string }) {
             required
           />
         </Field>
+
+        {preview ? (
+          <div className="flex items-center gap-3 rounded-2xl border border-tide-500/30 bg-tide-500/[0.06] p-3">
+            {preview.guild.iconUrl ? (
+              <img
+                src={preview.guild.iconUrl}
+                alt=""
+                className="h-11 w-11 shrink-0 rounded-xl object-cover"
+              />
+            ) : (
+              <div
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-base font-bold text-ink-900"
+                style={{ background: preview.guild.iconColor }}
+              >
+                {preview.guild.name.slice(0, 1).toUpperCase()}
+              </div>
+            )}
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-white">{preview.guild.name}</p>
+              <p className="flex items-center gap-1 text-xs text-slate-400">
+                <Users size={12} />
+                {preview.guild.memberCount} {preview.guild.memberCount === 1 ? 'member' : 'members'}
+                {preview.alreadyMember ? ' · you are already in' : ''}
+              </p>
+            </div>
+          </div>
+        ) : checking ? (
+          <p className="text-xs text-slate-500">Checking the invite…</p>
+        ) : null}
+
         <div className="flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={closeModal}>
             Cancel
           </Button>
           <Button type="submit" disabled={busy || !code.trim()}>
-            {busy ? 'Joining…' : 'Join server'}
+            {busy ? 'Joining…' : preview?.alreadyMember ? 'Open server' : 'Join server'}
           </Button>
         </div>
       </form>
@@ -239,6 +312,26 @@ function InviteModal() {
       onClose={closeModal}
     >
       <div className="space-y-4">
+        <div className="flex items-center gap-3 rounded-2xl border border-ink-700 bg-ink-900/60 p-3">
+          {guild.iconUrl ? (
+            <img src={guild.iconUrl} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" />
+          ) : (
+            <div
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-base font-bold text-ink-900"
+              style={{ background: guild.iconColor }}
+            >
+              {guild.name.slice(0, 1).toUpperCase()}
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-semibold text-white">{guild.name}</p>
+            <p className="flex items-center gap-1 text-xs text-slate-400">
+              <Users size={12} />
+              {guild.members.length} {guild.members.length === 1 ? 'member' : 'members'}
+            </p>
+          </div>
+        </div>
+
         <Field label="Invite code">
           <div className="flex gap-2">
             <input className={`${inputClass} font-mono tracking-widest`} value={code ?? '…'} readOnly />
