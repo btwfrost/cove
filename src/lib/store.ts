@@ -59,6 +59,8 @@ export type State = {
     peers: VoicePeer[];
     speaking: Record<string, boolean>;
     error: string | null;
+    /** When the server put this client in the room, for the call timer. */
+    connectedAt: number | null;
   };
   toasts: Toast[];
   modal: ModalState;
@@ -102,6 +104,7 @@ export const initialState: State = {
     peers: [],
     speaking: {},
     error: null,
+    connectedAt: null,
   },
   toasts: [],
   modal: { kind: 'none' },

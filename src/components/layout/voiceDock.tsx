@@ -64,6 +64,9 @@ export function VoiceDock() {
   }, [inCall, others]);
 
   if (!voice.channelId && !voice.connecting) return null;
+  // A direct call has its own card in the conversation, and a global card when
+  // the conversation is elsewhere. This dock is for server voice rooms.
+  if (voice.channelId?.startsWith('dm:')) return null;
 
   return (
     <div className="mx-2 mb-2 rounded-xl border border-tide-500/25 bg-tide-500/[0.07] p-3">

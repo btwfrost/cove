@@ -25,6 +25,7 @@ import { StatusPage } from './components/status';
 import { AdminPage } from './components/admin';
 import { BotsPage } from './components/bots';
 import { CallRinger } from './components/dm/callRinger';
+import { DmCallDock } from './components/dm/dmCallDock';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
 import { Toasts } from './components/Toasts';
@@ -144,6 +145,7 @@ async function showDmFromLink(dmId: string) {
 
 export default function App() {
   const phase = useApp((state) => state.phase);
+  const view = useApp((state) => state.view);
   const [paletteOpen, setPaletteOpen] = useState(false);
   // A background tab still needs its badge. An open channel or conversation is
   // only "read" while this window has focus.
@@ -181,11 +183,13 @@ export default function App() {
   const activeDmUnread = useApp(
     (state) => state.dms.find((entry) => entry.dm.id === state.activeDmId)?.unread ?? 0,
   );
+  // An open channel or conversation is only read while its own view is in
+  // front. Reading DMs must not hide a guild channel that is still unread.
   const unread =
     unreadChannels -
-    (focused ? activeChannelUnread : 0) +
+    (focused && view === 'guild' ? activeChannelUnread : 0) +
     unreadDirect -
-    (focused ? Math.max(0, activeDmUnread) : 0);
+    (focused && view === 'dms' ? Math.max(0, activeDmUnread) : 0);
 
   useEffect(() => {
     document.title = unread > 0 ? `(${unread}) Cove` : 'Cove — voice that keeps up';
@@ -198,7 +202,6 @@ export default function App() {
   useEffect(() => () => stopSocket(), []);
 
   // Keep the address bar honest: /g/<server>/<channel> and /dm/<id> follow you.
-  const view = useApp((state) => state.view);
   const activeGuildId = useApp((state) => state.activeGuildId);
   const activeChannelId = useApp((state) => state.activeChannelId);
   const activeDmId = useApp((state) => state.activeDmId);
@@ -274,6 +277,7 @@ export default function App() {
     <>
       <Workspace />
       <CallRinger />
+      <DmCallDock />
       <Modals />
       <Toasts />
       {paletteOpen ? <Palette onClose={() => setPaletteOpen(false)} /> : null}

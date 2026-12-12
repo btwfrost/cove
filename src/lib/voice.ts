@@ -576,7 +576,7 @@ export async function joinVoice(targetChannelId: string) {
     leaveVoice(false);
   }
 
-  setVoiceState({ connecting: true, error: null, channelId: null, peers: [] });
+  setVoiceState({ connecting: true, error: null, channelId: null, peers: [], connectedAt: null });
 
   let stream: MediaStream;
   let timedOut = false;
@@ -651,7 +651,12 @@ function syncOwnEntry(nextMuted: boolean, nextDeafened: boolean) {
 
 export function onServerJoined(peersInRoom: string[]) {
   if (!channelId) return;
-  setVoiceState({ connecting: false, channelId, peers: peersInRoom.map((userId) => ({ userId, muted: false, deafened: false })) });
+  setVoiceState({
+    connecting: false,
+    channelId,
+    peers: peersInRoom.map((userId) => ({ userId, muted: false, deafened: false })),
+    connectedAt: Date.now(),
+  });
   syncOwnEntry(muted, deafened);
   for (const remoteId of peersInRoom) {
     if (!peers.has(remoteId)) createPeer(remoteId, true);
@@ -873,5 +878,13 @@ export function leaveVoice(notifyServer = true) {
       },
     }));
   }
-  setVoiceState({ channelId: null, peers: [], connecting: false, muted: false, deafened: false, speaking: {} });
+  setVoiceState({
+    channelId: null,
+    peers: [],
+    connecting: false,
+    muted: false,
+    deafened: false,
+    speaking: {},
+    connectedAt: null,
+  });
 }

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
 import { dismissDmCall, dmById, store, useApp } from '../../lib/store';
 import { joinVoice, leaveVoice } from '../../lib/socket';
@@ -77,19 +77,14 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
   const inCall = voice.channelId === `dm:${dmId}`;
 
   const [tick, setTick] = useState(Date.now());
-  const startedAt = useRef<number | null>(null);
 
   // The ring and the missed-call timer are global (see callRinger.tsx), so a
   // call rings even when another conversation or a server is on screen.
 
   useEffect(() => {
-    if (inCall) {
-      if (!startedAt.current) startedAt.current = Date.now();
-      const timer = window.setInterval(() => setTick(Date.now()), 1000);
-      return () => window.clearInterval(timer);
-    }
-    startedAt.current = null;
-    return;
+    if (!inCall) return;
+    const timer = window.setInterval(() => setTick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
   }, [inCall]);
 
   // The ring card and its 45-second timer belong to a call that is not joined.
@@ -141,7 +136,7 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
           muted={voice.muted}
           speaking={Boolean(voice.speaking[peer.id])}
           sharing={sharing}
-          seconds={callTime(voice.connecting ? 0 : tick - (startedAt.current ?? tick))}
+          seconds={callTime(voice.connectedAt ? tick - voice.connectedAt : 0)}
           onMute={() => setMuted(!voice.muted)}
           onShare={() => {
             if (sharing) void stopScreenShare();

@@ -315,6 +315,8 @@ function createLoginWindow() {
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'login-preload.js'),
+      // The local page shows the real installed version, not a hard-coded one.
+      additionalArguments: [`--cove-version=${app.getVersion()}`],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

@@ -5,8 +5,10 @@
 // and is never stored.
 const { contextBridge, ipcRenderer } = require('electron');
 
+const versionArg = process.argv.find((arg) => arg.startsWith('--cove-version='));
+
 contextBridge.exposeInMainWorld('coveLogin', {
-  version: process.env.npm_package_version || '1.0.3',
+  version: versionArg ? versionArg.slice('--cove-version='.length) : '0.0.0',
   signIn: (payload) => ipcRenderer.invoke('cove:sign-in', {
     username: String(payload?.username ?? ''),
     password: String(payload?.password ?? ''),

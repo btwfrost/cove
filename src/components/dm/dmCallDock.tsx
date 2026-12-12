@@ -1,0 +1,152 @@
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Mic, MicOff, MonitorUp, PhoneOff } from 'lucide-react';
+import { setActiveDm, store, useApp } from '../../lib/store';
+import { leaveVoice } from '../../lib/socket';
+import {
+  isScreenSharing,
+  screenShares,
+  screensVersion,
+  setMuted,
+  startScreenShare,
+  stopScreenShare,
+  subscribeScreens,
+} from '../../lib/voice';
+import { Avatar } from '../ui';
+import { callTime } from './shared';
+
+/**
+ * Keeps a one-to-one call in sight when the conversation is not on screen.
+ * The DM thread shows the full call bar itself, so this card stays away there.
+ */
+export function DmCallDock() {
+  const voice = useApp((state) => state.voice);
+  const view = useApp((state) => state.view);
+  const activeDmId = useApp((state) => state.activeDmId);
+  const dms = useApp((state) => state.dms);
+  const [now, setNow] = useState(Date.now());
+  useSyncExternalStore(subscribeScreens, screensVersion, () => 0);
+
+  const dmId = voice.channelId?.startsWith('dm:') ? voice.channelId.slice(3) : null;
+  const peer = dmId ? dms.find((entry) => entry.dm.id === dmId)?.dm.peer : undefined;
+  const inItsThread = view === 'dms' && activeDmId === dmId;
+
+  useEffect(() => {
+    if (!dmId) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [dmId]);
+
+  if (!dmId || !peer || inItsThread) return null;
+
+  const shares = screenShares();
+  const sharing = isScreenSharing();
+
+  return (
+    <div className="fixed bottom-4 right-4 z-[60] w-[min(330px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-tide-500/40 bg-ink-850/95 shadow-[0_18px_60px_rgba(0,0,0,0.55)] backdrop-blur">
+      <button
+        type="button"
+        onClick={() => {
+          store.set({ view: 'dms' });
+          setActiveDm(dmId);
+        }}
+        className="flex w-full items-center gap-3 px-3 pt-3 text-left transition hover:bg-white/[0.03]"
+        title="Open this conversation"
+      >
+        <Avatar
+          name={peer.displayName}
+          color={peer.avatarColor}
+          size={38}
+          src={peer.avatarUrl}
+          speaking={Boolean(voice.speaking[peer.id])}
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-sm font-semibold text-white">
+            {voice.connecting ? 'Connecting…' : `In a call with ${peer.displayName}`}
+          </span>
+          <span className="block text-[11px] text-slate-400">
+            {voice.connecting
+              ? 'Opening microphone'
+              : callTime(voice.connectedAt ? now - voice.connectedAt : 0)}
+            {' · '}
+            Direct message
+          </span>
+        </span>
+      </button>
+
+      <div className="flex items-center justify-end gap-1 px-3 py-2">
+        <button
+          type="button"
+          onClick={() => setMuted(!voice.muted)}
+          title={voice.muted ? 'Unmute' : 'Mute'}
+          aria-label={voice.muted ? 'Unmute' : 'Mute'}
+          className={`rounded-lg p-2 transition ${
+            voice.muted || voice.deafened
+              ? 'text-amber-300 hover:bg-ink-700'
+              : 'text-slate-300 hover:bg-ink-700'
+          }`}
+        >
+          {voice.muted || voice.deafened ? <MicOff size={16} /> : <Mic size={16} />}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (sharing) void stopScreenShare();
+            else void startScreenShare();
+          }}
+          title={sharing ? 'Stop sharing' : 'Share screen'}
+          aria-label={sharing ? 'Stop sharing' : 'Share screen'}
+          className={`rounded-lg p-2 transition ${
+            sharing ? 'bg-tide-500/20 text-tide-200' : 'text-slate-300 hover:bg-ink-700'
+          }`}
+        >
+          <MonitorUp size={16} />
+        </button>
+        <button
+          type="button"
+          onClick={() => leaveVoice()}
+          title="Leave call"
+          aria-label="Leave call"
+          className="rounded-lg bg-rose-500/90 p-2 text-white transition hover:bg-rose-500"
+        >
+          <PhoneOff size={16} />
+        </button>
+      </div>
+
+      {shares.length > 0 ? (
+        <div className="max-h-[42vh] space-y-2 overflow-y-auto border-t border-white/5 p-2">
+          {shares.map((share) => (
+            <div key={share.userId} className="overflow-hidden rounded-lg border border-ink-700 bg-black">
+              <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] text-slate-400">
+                <MonitorUp size={11} className="text-tide-300" />
+                <span className="truncate">
+                  {share.local ? 'Your screen' : `${peer.displayName}'s screen`}
+                </span>
+                <span className="ml-auto flex items-center gap-1 font-semibold text-rose-300">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
+                  LIVE
+                </span>
+              </div>
+              <DockScreen stream={share.stream} muted={share.local} />
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function DockScreen({ stream, muted }: { stream: MediaStream; muted: boolean }) {
+  return (
+    <video
+      autoPlay
+      playsInline
+      muted={muted}
+      className="max-h-[30vh] w-full bg-black object-contain"
+      ref={(element) => {
+        if (!element) return;
+        if (element.srcObject !== stream) element.srcObject = stream;
+        void element.play().catch(() => undefined);
+      }}
+    />
+  );
+}

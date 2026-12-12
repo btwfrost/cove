@@ -561,7 +561,12 @@ function dispatch(payload: Record<string, unknown>) {
         if (loaded) replaceDmMessage(dmId, { ...message, dmId });
         // An open conversation is only read while the tab is in front. A
         // background tab still gets its count and shows it when the person returns.
-        if (state.activeDmId === dmId && document.hasFocus() && author?.id !== state.user?.id) {
+        if (
+          state.view === 'dms' &&
+          state.activeDmId === dmId &&
+          document.hasFocus() &&
+          author?.id !== state.user?.id
+        ) {
           markDmRead(dmId);
         }
         if (!state.dms.some((entry) => entry.dm.id === dmId) && author) {
@@ -569,7 +574,10 @@ function dispatch(payload: Record<string, unknown>) {
             dms: [
               {
                 dm: { id: dmId, peer: author },
-                unread: snapshot.activeDmId === dmId && document.hasFocus() ? 0 : 1,
+                unread:
+                  snapshot.view === 'dms' && snapshot.activeDmId === dmId && document.hasFocus()
+                    ? 0
+                    : 1,
               },
               ...snapshot.dms,
             ],
@@ -580,7 +588,9 @@ function dispatch(payload: Record<string, unknown>) {
           store.set((snapshot) => ({
             dms: snapshot.dms.map((entry) =>
               entry.dm.id === dmId &&
-              (snapshot.activeDmId !== dmId || !document.hasFocus())
+              (snapshot.view !== 'dms' ||
+                snapshot.activeDmId !== dmId ||
+                !document.hasFocus())
                 ? { ...entry, unread: entry.unread + 1 }
                 : entry,
             ),
