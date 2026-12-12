@@ -1,11 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { dayLabel } from '../../lib/time';
-import type { GuildMember, User } from '../../lib/types';
-import { useApp } from '../../lib/store';
+import type { GuildMember, Message, User } from '../../lib/types';
+import { store, useApp } from '../../lib/store';
 import { Avatar, Banner } from '../ui';
 import { MessageRow, sameDay } from '../chat';
 import { NO_MESSAGES, asMember } from './shared';
-import { readScroll, saveScroll } from '../../lib/scrollMemory';
+import {
+  holdAnchor,
+  readScroll,
+  saveScroll,
+  type SavedScroll,
+} from '../../lib/scrollMemory';
 
 /** The messages of one conversation, with pictures, edit and delete. */
 export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
@@ -20,30 +25,187 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
   // missed scroll event must not turn a reader into a jump-to-bottom.
   const lastDistance = useRef(0);
   const restored = useRef(false);
+  const restoring = useRef(false);
+  const savedRef = useRef<SavedScroll | null>(null);
+  const hasMore = useRef(true);
+  const loadingOlder = useRef(false);
+  const olderRun = useRef<Promise<boolean> | null>(null);
+  const hasMessages = messages.length > 0;
 
   const members: GuildMember[] = own ? [asMember(own), asMember(peer)] : [asMember(peer)];
+
+  /** One page of older direct messages. */
+  async function fetchOlderDm() {
+    const current = store.get().dmMessages[dmId] ?? [];
+    const before = current[0]?.createdAt;
+    if (!before || !hasMore.current) return false;
+    try {
+      const response = await fetch(`/api/dms/${dmId}/messages?before=${before}`, {
+        credentials: 'same-origin',
+      });
+      if (!response.ok) return false;
+      const data = (await response.json()) as { messages: Message[]; hasMore?: boolean };
+      const older = (data.messages ?? []).map((message) => ({ ...message, dmId }));
+      if (!older.length) {
+        hasMore.current = false;
+        return false;
+      }
+      store.set((snapshot) => ({
+        dmMessages: {
+          ...snapshot.dmMessages,
+          [dmId]: [...older, ...(snapshot.dmMessages[dmId] ?? [])],
+        },
+      }));
+      if (data.hasMore === false) hasMore.current = false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function loadOlderDm() {
+    if (olderRun.current) return olderRun.current;
+    loadingOlder.current = true;
+    const run = fetchOlderDm().finally(() => {
+      loadingOlder.current = false;
+      if (olderRun.current === run) olderRun.current = null;
+    });
+    olderRun.current = run;
+    return run;
+  }
+
+  async function loadOlderOnScroll() {
+    if (restoring.current || loadingOlder.current || !hasMore.current) return;
+    const node = scrollRef.current;
+    if (!node) return;
+    loadingOlder.current = true;
+    const previous = node.scrollHeight;
+    const loaded = await loadOlderDm();
+    loadingOlder.current = false;
+    if (!loaded) return;
+    requestAnimationFrame(() => {
+      const target = scrollRef.current;
+      if (target) target.scrollTop += target.scrollHeight - previous;
+    });
+  }
 
   useLayoutEffect(() => {
     setEditingId(null);
     restored.current = false;
+    hasMore.current = true;
+    loadingOlder.current = false;
+    olderRun.current = null;
     const saved = readScroll(`dm:${dmId}`);
+    savedRef.current = saved;
     stick.current = !saved;
     lastDistance.current = saved ? Math.max(saved.bottom, 500) : 0;
-    const node = scrollRef.current;
-    if (!saved && node) node.scrollTop = node.scrollHeight;
+    restoring.current = Boolean(saved);
+    if (!saved) {
+      restored.current = true;
+      const node = scrollRef.current;
+      if (node) node.scrollTop = node.scrollHeight;
+    }
   }, [dmId]);
 
   useLayoutEffect(() => {
-    if (restored.current || messages.length === 0) return;
+    if (restored.current || !hasMessages) return;
+    const saved = savedRef.current;
     const node = scrollRef.current;
-    if (!node) return;
-    const saved = readScroll(`dm:${dmId}`);
-    if (saved && saved.bottom >= 120) node.scrollTop = saved.top;
-    else node.scrollTop = node.scrollHeight;
-    stick.current = !saved || saved.bottom < 120;
-    lastDistance.current = node.scrollHeight - node.scrollTop - node.clientHeight;
-    restored.current = true;
-  }, [dmId, messages.length]);
+    if (!saved || !node) {
+      restored.current = true;
+      restoring.current = false;
+      return;
+    }
+
+    let cancelled = false;
+    const finish = () => {
+      if (cancelled) return;
+      const bottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+      stick.current = bottom < 120;
+      lastDistance.current = bottom;
+      restored.current = true;
+      restoring.current = false;
+    };
+    const applySaved = () => {
+      if (saved.bottom < 120) {
+        node.scrollTop = node.scrollHeight;
+        finish();
+        return true;
+      }
+      if (holdAnchor(node, saved)) {
+        finish();
+        return true;
+      }
+      return false;
+    };
+
+    void (async () => {
+      if (applySaved()) return;
+      let pages = 0;
+      while (!cancelled && pages < 12) {
+        const height = node.scrollHeight;
+        const loaded = await loadOlderDm();
+        pages += 1;
+        if (!loaded) break;
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        if (cancelled) return;
+        if (applySaved()) return;
+        if (node.scrollHeight === height) break;
+      }
+      if (cancelled) return;
+      if (saved.bottom < 120) node.scrollTop = node.scrollHeight;
+      else node.scrollTop = Math.min(saved.top, Math.max(0, node.scrollHeight - node.clientHeight));
+      finish();
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [dmId, hasMessages]);
+
+  // The same safety net as a channel: if the saved message is present after a
+  // slow restore, put it back once. Real input cancels it.
+  useEffect(() => {
+    const saved = savedRef.current;
+    if (!saved?.anchorId || saved.bottom < 120) return;
+    let stopped = false;
+    let tries = 0;
+    const stop = () => {
+      stopped = true;
+      window.clearTimeout(first);
+      window.clearInterval(timer);
+      window.removeEventListener('wheel', stop);
+      window.removeEventListener('touchstart', stop);
+      window.removeEventListener('pointerdown', stop);
+      window.removeEventListener('keydown', stop);
+    };
+    const tick = () => {
+      if (stopped) return;
+      if (restored.current) {
+        stop();
+        return;
+      }
+      const node = scrollRef.current;
+      if (!node) return;
+      if (holdAnchor(node, saved)) {
+        const bottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+        stick.current = bottom < 120;
+        lastDistance.current = bottom;
+        restored.current = true;
+        restoring.current = false;
+        stop();
+      } else if (++tries > 14) {
+        stop();
+      }
+    };
+    window.addEventListener('wheel', stop, { passive: true, once: true });
+    window.addEventListener('touchstart', stop, { passive: true, once: true });
+    window.addEventListener('pointerdown', stop, { passive: true, once: true });
+    window.addEventListener('keydown', stop, { once: true });
+    const first = window.setTimeout(tick, 300);
+    const timer = window.setInterval(tick, 350);
+    return stop;
+  }, [dmId]);
 
   useEffect(() => {
     const onLeave = () => saveScroll(`dm:${dmId}`, scrollRef.current);
@@ -58,9 +220,11 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
   }, [dmId]);
 
   useLayoutEffect(() => {
+    if (restoring.current || loadingOlder.current) return;
     const node = scrollRef.current;
     if (!node) return;
-    const wasAtBottom = stick.current || lastDistance.current < 120;
+    const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
+    const wasAtBottom = stick.current && (distance < 120 || lastDistance.current < 120);
     stick.current = wasAtBottom;
     if (wasAtBottom) node.scrollTop = node.scrollHeight;
   }, [messages]);
@@ -84,7 +248,7 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
   }, [dmId, messages.length]);
 
   const beforeRender = scrollRef.current;
-  if (beforeRender) {
+  if (beforeRender && !restoring.current) {
     lastDistance.current =
       beforeRender.scrollHeight - beforeRender.scrollTop - beforeRender.clientHeight;
   }
@@ -94,10 +258,14 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
       <div
         ref={scrollRef}
         onScroll={() => {
+          if (restoring.current) return;
           const node = scrollRef.current;
           if (!node) return;
-          stick.current = node.scrollHeight - node.scrollTop - node.clientHeight < 120;
+          const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
+          stick.current = distance < 120;
+          lastDistance.current = distance;
           saveScroll(`dm:${dmId}`, node);
+          if (node.scrollTop < 60 && !loadingOlder.current) void loadOlderOnScroll();
         }}
         className="h-full overflow-y-auto overflow-x-hidden px-3 pb-4 pt-4 sm:px-5"
       >
@@ -129,7 +297,7 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
             const member = members.find((entry) => entry.id === message.authorId) ?? null;
 
             return (
-              <div key={message.id}>
+              <div key={message.id} data-message-id={message.id}>
                 {newDay ? (
                   <div className="my-4 flex items-center gap-3">
                     <div className="h-px flex-1 bg-ink-700" />

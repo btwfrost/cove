@@ -16,7 +16,7 @@ import { visitorAddress } from './client-ip.mjs';
 import { createPolicy, initPolicy } from './policy.mjs';
 import { createPush } from './push.mjs';
 import { createBusRouter } from './internal.mjs';
-import { contentPages, installer } from './pages.mjs';
+import { contentPages, installer, notFoundPage } from './pages.mjs';
 import { landingPage } from './landing.mjs';
 import { startMediaPrune } from './mediaPrune.mjs';
 import { startHelperBot } from './helperBot.mjs';
@@ -98,6 +98,7 @@ app.use((req, res, next) => {
 const PUBLIC_ORIGIN = SITE_ORIGIN || 'https://covevoice.com';
 const SITEMAP_PATHS = [
   '/',
+  '/discord-alternative',
   '/about',
   '/faq',
   '/download',
@@ -107,10 +108,32 @@ const SITEMAP_PATHS = [
   '/contact',
   '/status',
 ];
-// Every address but the front page is a monthly page. The two written pages are
+// Every address but the front page is a monthly page. The written pages are
 // worth a little more than the legal small print.
-const SITEMAP_PRIORITY = { '/': '1.0', '/about': '0.7', '/faq': '0.7' };
-const SITEMAP_LAST_MOD = '2026-12-11';
+const SITEMAP_PRIORITY = {
+  '/': '1.0',
+  '/discord-alternative': '0.8',
+  '/about': '0.7',
+  '/faq': '0.7',
+  '/download': '0.8',
+};
+
+/**
+ * The served source changes when a page changes. In the deploy image the copy
+ * time is the build time, so the sitemap date follows the content instead of a
+ * hand-edited string that goes stale.
+ */
+function fileDate(...names) {
+  try {
+    const newest = Math.max(...names.map((name) => fs.statSync(path.join(process.cwd(), name)).mtimeMs));
+    if (Number.isFinite(newest) && newest > 0) return new Date(newest).toISOString().slice(0, 10);
+  } catch {
+    /* a source file can be absent in a slim runtime image */
+  }
+  return null;
+}
+const CONTENT_LAST_MOD = fileDate('server/pages.mjs', 'server/landing.mjs') ?? '2026-12-12';
+const DOWNLOAD_LAST_MOD = fileDate('desktop/builds/latest.yml') ?? CONTENT_LAST_MOD;
 
 function xmlEscape(value) {
   return String(value)
@@ -131,10 +154,12 @@ app.get('/favicon.ico', (_req, res) => {
 
 app.get('/sitemap.xml', (_req, res) => {
   const origin = xmlEscape(PUBLIC_ORIGIN);
-  const urls = SITEMAP_PATHS.map(
-    (entry) =>
-      `  <url>\n    <loc>${origin}${entry === '/' ? '/' : entry}</loc>\n    <lastmod>${SITEMAP_LAST_MOD}</lastmod>\n    <changefreq>${entry === '/' ? 'daily' : 'monthly'}</changefreq>\n    <priority>${SITEMAP_PRIORITY[entry] ?? '0.6'}</priority>\n  </url>`,
-  ).join('\n');
+  const urls = SITEMAP_PATHS.map((entry) => {
+    const lastmod = entry === '/download' ? DOWNLOAD_LAST_MOD : CONTENT_LAST_MOD;
+    const changefreq =
+      entry === '/' || entry === '/status' ? 'daily' : entry === '/download' ? 'weekly' : 'monthly';
+    return `  <url>\n    <loc>${origin}${entry === '/' ? '/' : entry}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>${changefreq}</changefreq>\n    <priority>${SITEMAP_PRIORITY[entry] ?? '0.6'}</priority>\n  </url>`;
+  }).join('\n');
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
   res.send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
@@ -144,7 +169,27 @@ app.get('/robots.txt', (_req, res) => {
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
   res.send(
-            `User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\nDisallow: /g/\nDisallow: /dm/\nDisallow: /app\nDisallow: /admin\n\nSitemap: ${PUBLIC_ORIGIN}/sitemap.xml\n`,
+    [
+      'User-agent: *',
+      'Allow: /',
+      'Disallow: /api/',
+      'Disallow: /ws',
+      'Disallow: /app',
+      'Disallow: /invite/',
+      'Disallow: /g/',
+      'Disallow: /dm/',
+      'Disallow: /settings',
+      'Disallow: /friends',
+      'Disallow: /dms',
+      'Disallow: /reset',
+      'Disallow: /bots',
+      'Disallow: /admin',
+      'Disallow: /turnstile-embed',
+      'Disallow: /download/windows',
+      '',
+      `Sitemap: ${PUBLIC_ORIGIN}/sitemap.xml`,
+      '',
+    ].join('\n'),
   );
 });
 
@@ -312,6 +357,19 @@ try {
   // No build on disk; express.static below serves what exists.
 }
 
+// The app shell is private. These addresses must still answer 200 so the app
+// can open, but search engines must not index them or their invite codes.
+const PRIVATE_APP_PATH =
+  /^\/(?:app|reset|friends|dms|bots|admin|settings(?:\/.*)?|invite\/[a-zA-Z0-9]+|g\/[0-9a-fA-F-]{36}\/[0-9a-fA-F-]{36}|dm\/[0-9a-fA-F-]{36})\/?$/i;
+
+function isPrivateAppPath(pathname) {
+  return PRIVATE_APP_PATH.test(pathname);
+}
+
+function setNoIndex(res) {
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+}
+
 function pageHtml(pathname) {
   const meta = PAGE_META[pathname];
   if (!meta || !shellHtml) return null;
@@ -319,9 +377,12 @@ function pageHtml(pathname) {
   return shellHtml
     .replace(/<title>[^<]*<\/title>/, `<title>${meta.title}</title>`)
     .replace(/(<meta\s+name="description"[^>]*content=")[^"]*(")/, `$1${meta.description}$2`)
+    .replace(/(<meta\s+name="robots" content=")[^"]*(")/, '$1index, follow, max-image-preview:large$2')
     .replace(/(<meta property="og:title" content=")[^"]*(")/, `$1${meta.title}$2`)
     .replace(/(<meta property="og:description" content=")[^"]*(")/, `$1${meta.description}$2`)
     .replace(/(<meta property="og:url" content=")[^"]*(")/, `$1${url}$2`)
+    .replace(/(<meta name="twitter:title" content=")[^"]*(")/, `$1${meta.title}$2`)
+    .replace(/(<meta name="twitter:description" content=")[^"]*(")/, `$1${meta.description}$2`)
     .replace(/(<link rel="canonical" href=")[^"]*(")/, `$1${url}$2`);
 }
 
@@ -483,12 +544,18 @@ if (fs.existsSync(indexFile)) {
   // already signed in. `/app` always opens the app, so the sign-in screen is
   // one click away from the home page.
   app.get('/app', (_req, res) => {
+    setNoIndex(res);
     res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
     res.sendFile(indexFile);
   });
 
-  app.get('/', (req, res, next) => {
-    if (String(req.headers.cookie ?? '').includes('cove_session=')) return next();
+  app.get('/', (req, res) => {
+    if (String(req.headers.cookie ?? '').includes('cove_session=')) {
+      setNoIndex(res);
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.sendFile(indexFile);
+      return;
+    }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600');
     res.send(landingPage());
@@ -496,13 +563,27 @@ if (fs.existsSync(indexFile)) {
 
   app.get('*', (req, res, next) => {
     if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
-    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
     const html = pageHtml(req.path);
     if (html) {
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
       res.type('html').send(html);
       return;
     }
-    res.sendFile(indexFile);
+    if (isPrivateAppPath(req.path)) {
+      setNoIndex(res);
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+      res.sendFile(indexFile);
+      return;
+    }
+    // A missing file is not a page. A missing page gets a real 404 and useful
+    // links, never a 200 copy of the app shell.
+    if (path.extname(req.path)) {
+      res.status(404).type('text/plain').send('Not found');
+      return;
+    }
+    setNoIndex(res);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(404).type('html').send(notFoundPage());
   });
 } else {
   app.get('/', (_req, res) => {

@@ -404,8 +404,9 @@ const BODY = `
           <p class="l-eyebrow"><span class="l-pip"></span>Free · Open source · MIT</p>
           <h1 class="l-h1" id="hero-title">Chat and voice, <em>without the weight</em>.</h1>
           <p class="l-lede">
-            A small room for friends, clubs and teams. Voice starts in one click, the
-            page opens in a second, and one cheap machine runs the whole thing.
+            A free, open source Discord alternative for friends, clubs and small teams.
+            Voice starts in one click, the page opens in a second, and one small app
+            runs the whole thing.
           </p>
           <div class="l-cta">
             <a class="l-btn l-btn-primary" href="/app">Create your server</a>
@@ -497,11 +498,12 @@ const BODY = `
               <p>
                 Give a role the rights it needs and nothing more. Set a channel so one
                 role can read it and another cannot. Slow mode keeps a busy channel
-                readable, and the audit log shows who changed what.
+                readable, and a report reaches the owner in a private inbox.
               </p>
               <ul>
                 <li>Roles, per-channel permissions and folders</li>
-                <li>Threads, message search and an old-message limit per server</li>
+                <li>Replies, threads and message search</li>
+                <li>An old-message limit per server</li>
                 <li>Reports reach the owner, in a private inbox</li>
               </ul>
             </div>
@@ -531,17 +533,18 @@ const BODY = `
         <h2 class="l-h2" id="features-title">Everything a small group needs, and little else.</h2>
         <p class="l-sub">No add-ons, no locked row in a settings page. This is the whole list.</p>
         <div class="l-grid">
-          <div class="l-card"><span class="l-tick"></span><span><b>Text channels</b><span>Topics, categories and pins</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Text channels</b><span>Topics, categories and folders</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Voice rooms</b><span>One click, eight seats, screen share</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Direct messages</b><span>Friends, calls and quiet one-to-one chats</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Roles and rights</b><span>Per-channel access for each role</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Threads</b><span>Move a side talk out of the main room</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Search</b><span>Find an old message by word or by person</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Pinned messages</b><span>Keep the rules and links one click away</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Pictures, GIFs, clips</b><span>Send a picture, a GIF or a short clip</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Notifications</b><span>Desktop push, even with the app closed</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Two-factor sign-in</b><span>Any authenticator app, plus recovery codes</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Invites</b><span>A code for the door, and you can revoke it</span></span></div>
-          <div class="l-card"><span class="l-tick"></span><span><b>Moderation</b><span>Slow mode, timeouts, reports and an audit log</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Moderation</b><span>Slow mode, reports and account blocking</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Windows app</b><span>The same Cove in its own window, self-updating</span></span></div>
         </div>
       </section>
@@ -577,7 +580,10 @@ const BODY = `
             </tbody>
           </table>
         </div>
-        <p class="l-fine">Checked by hand in December 2026. Tell us if a line is wrong.</p>
+        <p class="l-fine">
+          Checked by hand in December 2026. Tell us if a line is wrong. Read the
+          <a href="/discord-alternative">full comparison and switching guide</a>.
+        </p>
       </section>
 
       <section class="l-sec" aria-labelledby="free-title">
@@ -632,14 +638,14 @@ const BODY = `
             <summary>Is Cove really free?</summary>
             <p>
               Yes. There is no paid tier and no Nitro. Voice goes straight between
-              browsers, so a call costs the server almost nothing, and the site runs on
-              one small machine. The code is MIT, so you can run your own copy too.
+              browsers, so a call adds no per-minute bill. The code is MIT, so you can
+              run your own copy too.
             </p>
           </details>
           <details>
             <summary>How is this different from Discord?</summary>
             <p>
-              Discord is a large company product with ads and a paid tier. Cove is one
+              Discord is a large company product with a paid tier. Cove is one
               small open source app: no phone number, no tracking, no heavy client, and
               you can host it yourself. It has fewer features, and it says so.
             </p>
@@ -656,8 +662,9 @@ const BODY = `
           <details>
             <summary>Do you record calls?</summary>
             <p>
-              No. Audio passes between the browsers. The server only helps the two sides
-              find each other and never carries the sound.
+              No. Audio passes between the browsers. The Cove app server only helps the two
+              sides find each other. When a direct path is blocked, a Cloudflare relay
+              carries the call; Cove does not record it.
             </p>
           </details>
           <details>
@@ -692,48 +699,73 @@ const BODY = `
         </div>
       </section>`;
 
-const JSON_LD = JSON.stringify(
-  {
-    '@context': 'https://schema.org',
-    '@graph': [
-      {
-        '@type': 'WebSite',
-        name: 'Cove',
-        url: 'https://covevoice.com/',
-        potentialAction: {
-          '@type': 'SearchAction',
-          target: 'https://covevoice.com/?q={search_term_string}',
-          'query-input': 'required name=search_term_string',
+function structuredData(build) {
+  return JSON.stringify(
+    {
+      '@context': 'https://schema.org',
+      '@graph': [
+        {
+          '@type': 'WebSite',
+          name: 'Cove',
+          url: 'https://covevoice.com/',
+          description:
+            'A free, open source chat and voice app for small groups, with servers, channels, roles and peer-to-peer voice.',
+          inLanguage: 'en',
         },
-      },
-      {
-        '@type': 'Organization',
-        name: 'Cove',
-        url: 'https://covevoice.com/',
-        logo: 'https://covevoice.com/icon-512.png',
-        sameAs: ['https://github.com/btwfrost/cove'],
-      },
-      {
-        '@type': 'SoftwareApplication',
-        name: 'Cove',
-        applicationCategory: 'CommunicationApplication',
-        operatingSystem: 'Windows, macOS, Web',
-        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
-      },
-    ],
-  },
-  null,
-  2,
-).replace(/</g, '\\u003c');
+        {
+          '@type': 'Organization',
+          name: 'Cove',
+          url: 'https://covevoice.com/',
+          logo: {
+            '@type': 'ImageObject',
+            url: 'https://covevoice.com/icon-512.png',
+            width: 512,
+            height: 512,
+          },
+          sameAs: ['https://github.com/btwfrost/cove'],
+        },
+        {
+          '@type': 'SoftwareApplication',
+          name: 'Cove',
+          url: 'https://covevoice.com/',
+          description:
+            'Open source chat and voice app with servers, roles, channels, direct messages, screen share and peer-to-peer voice.',
+          applicationCategory: 'CommunicationApplication',
+          operatingSystem: 'Web, Windows 10, Windows 11',
+          softwareVersion: build.version,
+          screenshot: 'https://covevoice.com/landing-app.webp',
+          downloadUrl: 'https://covevoice.com/download/windows',
+          fileSize: `${build.mb}MB`,
+          license: 'https://github.com/btwfrost/cove/blob/main/LICENSE',
+          codeRepository: 'https://github.com/btwfrost/cove',
+          sameAs: ['https://github.com/btwfrost/cove'],
+          featureList: [
+            'Servers, text channels and folders',
+            'Roles and per-channel permissions',
+            'Threads, replies, message search and pinned messages',
+            'Direct messages and calls',
+            'Peer-to-peer voice rooms for up to eight people',
+            'Screen share',
+            'Pictures, GIFs and short clips',
+            'A Windows app that updates itself',
+          ],
+          offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+        },
+      ],
+    },
+    null,
+    2,
+  ).replace(/</g, '\\u003c');
+}
 
 /** The page a visitor sees at `/` before they sign in. */
 export function landingPage() {
   const build = installer();
   return page({
     path: '/',
-    title: 'Cove — free chat and voice for small groups',
+    title: 'Cove — free open source Discord alternative for small groups',
     description:
-      'Cove is a free, open source chat and voice app for friends and small teams. Voice in one click, roles and per-channel permissions, a phone-friendly page, and one small server to run it all.',
+      'Cove is a free, open source Discord alternative for small groups. Servers, channels, roles, threads, DMs and peer-to-peer voice. No ads, no Nitro.',
     body: BODY.replace(/__EXE__/g, build.file)
       .replace(/__MB__/g, String(build.mb))
       .replace(/__WHERE__/g, escapeHtml(regionSentence()))
@@ -746,7 +778,7 @@ export function landingPage() {
           )
           .join(''),
       ),
-    jsonLd: JSON_LD,
+    jsonLd: structuredData(build),
     preload: '/landing-app.webp',
     css: CSS,
     chrome: 'landing',

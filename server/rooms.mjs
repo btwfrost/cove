@@ -44,6 +44,19 @@ export async function roomSnapshotAll() {
   return out;
 }
 
+/** Leaves voice only in one server. A kick elsewhere must not drop other calls. */
+export async function leaveGuildRooms(userId, guildId) {
+  const left = [];
+  for (const [channelId, users] of voiceRooms) {
+    if (!users.has(userId)) continue;
+    if ((await guildIdForChannel(channelId)) !== guildId) continue;
+    users.delete(userId);
+    if (users.size === 0) voiceRooms.delete(channelId);
+    left.push(channelId);
+  }
+  return left;
+}
+
 export function leaveAllRooms(userId) {
   const left = [];
   for (const [channelId, users] of voiceRooms) {

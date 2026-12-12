@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Download, X } from 'lucide-react';
 import { api, ApiError } from './lib/api';
 import {
   applyBootstrap,
@@ -31,6 +31,7 @@ import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
 import { Toasts } from './components/Toasts';
 import { Logo } from './components/ui';
+import { useDesktopOutdated } from './lib/desktopVersion';
 
 const INVITE_PATH = /^\/invite\/([a-zA-Z0-9]+)\/?$/;
 const GUILD_PATH = /^\/g\/([0-9a-fA-F-]{36})\/([0-9a-fA-F-]{36})\/?$/;
@@ -47,6 +48,10 @@ async function boot() {
         turnstileSiteKey: config.turnstileSiteKey ?? '',
         siteOrigin: config.siteOrigin ?? null,
         emailSignup: Boolean(config.emailSignup),
+        desktopVersion: config.desktopVersion ?? '',
+        desktopMinimum: config.desktopMinimum ?? '1.0.11',
+        downloadUrl: config.downloadUrl ?? '/download/windows',
+        desktopOutdated: Boolean(config.desktopOutdated),
       });
     })
     .catch(() => undefined);
@@ -272,7 +277,13 @@ export default function App() {
   if (legalPath === '/reset') return <ResetPage />;
   if (legalPath === '/admin') return <AdminPage />;
 
-  if (phase === 'anon') return <AuthScreen onDone={() => void boot()} />;
+  if (phase === 'anon')
+    return (
+      <>
+        <AuthScreen onDone={() => void boot()} />
+        <DesktopNotice />
+      </>
+    );
   if (legalPath === '/bots') return <BotsPage />;
 
   return (
@@ -319,8 +330,49 @@ function NoConnection({ onRetry }: { onRetry: () => void }) {
   );
 }
 
+/** A fixed reminder for a Windows build that cannot sign in any more. */
+function DesktopNotice() {
+  const outdated = useDesktopOutdated();
+  const downloadUrl = useApp((state) => state.downloadUrl);
+  const [closed, setClosed] = useState(false);
+  if (!outdated || closed) return null;
+
+  return (
+    <div
+      role="status"
+      className="fixed bottom-0 left-0 right-0 z-[70] border-t border-amber-400/30 bg-ink-850/98 px-3 py-2 text-amber-100 shadow-panel backdrop-blur"
+    >
+      <div className="mx-auto flex max-w-3xl items-center gap-2">
+        <Download size={15} className="shrink-0 text-amber-300" />
+        <p className="min-w-0 flex-1 text-xs leading-snug">
+          <span className="font-semibold">Update Cove.</span>{' '}
+          {outdated.current === 'older'
+            ? 'This build is out of date.'
+            : `This build is ${outdated.current}.`}{' '}
+          {outdated.latest} is ready. Update to get the newest fixes.
+        </p>
+        <a
+          href={downloadUrl || '/download/windows'}
+          className="shrink-0 rounded-lg bg-amber-300 px-2.5 py-1 text-xs font-semibold text-ink-900 hover:bg-amber-200"
+        >
+          Download
+        </a>
+        <button
+          type="button"
+          onClick={() => setClosed(true)}
+          aria-label="Close update notice"
+          className="shrink-0 rounded-md p-1 text-amber-200/70 hover:bg-white/10 hover:text-amber-100"
+        >
+          <X size={14} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function Workspace() {
   const mobile = useApp((state) => state.mobile);
+  const desktopOutdated = useDesktopOutdated();
   const voiceChannel = useApp((state) => state.voice.channelId);
   const socketState = useApp((state) => state.socketState);
   const view = useApp((state) => state.view);
@@ -355,7 +407,8 @@ function Workspace() {
   }, []);
 
   return (
-    <div className="flex h-[100dvh] w-full overflow-hidden bg-ink-900 pt-[env(safe-area-inset-top)] text-slate-200">
+    <div className={`flex h-[100dvh] w-full flex-col overflow-hidden bg-ink-900 pt-[env(safe-area-inset-top)] text-slate-200 ${desktopOutdated ? 'pb-9' : ''}`}>
+      <div className="relative flex min-h-0 flex-1">
       <div
         onClick={() => store.set({ mobile: 'chat' })}
         aria-hidden="true"
@@ -421,6 +474,8 @@ function Workspace() {
           </div>
         </div>
       ) : null}
+      </div>
+      <DesktopNotice />
     </div>
   );
 }

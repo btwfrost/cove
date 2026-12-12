@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Flag, Pencil, Reply, SmilePlus, Trash2 } from 'lucide-react';
-import { openModal, useApp } from '../../lib/store';
+import { Flag, Pencil, Pin, Reply, SmilePlus, Trash2 } from 'lucide-react';
+import { api } from '../../lib/api';
+import { openModal, toast, useApp } from '../../lib/store';
 import {
   deleteDmMessage,
   deleteMessage,
   editDmMessage,
   editMessage,
   reactTo,
+  replaceMessage,
 } from '../../lib/chat';
 import { fullStamp, timeOfDay } from '../../lib/time';
 import { memberRoleColor } from '../../lib/roles';
@@ -41,6 +43,7 @@ export function MessageRow({
   grouped,
   isOwn,
   canDelete,
+  canPin,
   presences,
   currentUserId,
   editing,
@@ -56,6 +59,7 @@ export function MessageRow({
   grouped: boolean;
   isOwn: boolean;
   canDelete: boolean;
+  canPin?: boolean;
   presences: Record<string, string>;
   currentUserId: string | null;
   editing: boolean;
@@ -106,6 +110,22 @@ export function MessageRow({
   }, [guild, dmPeer]);
   const offline = (presences[message.authorId] ?? 'offline') === 'offline';
   const reactions = Object.entries(message.reactions ?? {});
+
+  async function togglePin() {
+    try {
+      if (message.pinned) {
+        await api.unpinMessage(message.id);
+        replaceMessage({ ...message, pinned: false });
+        toast('Message unpinned.', 'success');
+      } else {
+        const result = await api.pinMessage(message.id);
+        replaceMessage(result.message);
+        toast('Message pinned.', 'success');
+      }
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not change the pin.', 'error');
+    }
+  }
 
   async function saveEdit() {
     const next = draft.trim();
@@ -160,6 +180,11 @@ export function MessageRow({
               <span className="text-[10px] text-slate-500" title={fullStamp(message.createdAt)}>
                 {fullStamp(message.createdAt)}
               </span>
+              {message.pinned ? (
+                <span className="text-tide-300" title="Pinned message">
+                  <Pin size={11} />
+                </span>
+              ) : null}
             </div>
           )}
 
@@ -304,6 +329,14 @@ export function MessageRow({
           ) : null}
         </div>
         )}
+        {!message.dmId && canPin && !editing && !message.pending ? (
+          <ToolButton
+            title={message.pinned ? 'Unpin message' : 'Pin message'}
+            onClick={() => void togglePin()}
+          >
+            <Pin size={14} />
+          </ToolButton>
+        ) : null}
         {!message.dmId && !editing && !message.pending && onReply ? (
           <ToolButton title="Reply" onClick={onReply}>
             <Reply size={14} />

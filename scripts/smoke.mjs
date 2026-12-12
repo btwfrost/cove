@@ -282,6 +282,28 @@ try {
   check('bootstrap without a session is 401', unauth.status === 401);
   await unauth.text();
 
+  // An old Windows shell gets a clear update message, not a wrong-password
+  // answer it can never fix.
+  const oldDesktop = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'user-agent': 'CoveDesktop/1.0.9' },
+    body: JSON.stringify({
+      username: 'alice',
+      password: 'cove-test-123',
+      turnstileToken: 'good-token',
+    }),
+  });
+  const oldDesktopBody = await oldDesktop.json();
+  check(
+    'an old desktop build is told to update',
+    oldDesktop.status === 426 && /update to 1\.0\.11/i.test(String(oldDesktopBody.error)),
+    JSON.stringify(oldDesktopBody),
+  );
+
+  const gifUnauth = await fetch(`${base}/api/gifs/trending`);
+  check('GIF search needs a session', gifUnauth.status === 401);
+  await gifUnauth.text();
+
   const boot = await alice.request('GET', '/bootstrap');
   check('bootstrap returns a starter server', boot.data.guilds?.length === 1);
   const guild = boot.data.guilds[0];
@@ -359,6 +381,61 @@ try {
 
   const read = await bob.request('POST', `/channels/${textChannel.id}/read`, { at: Date.now() });
   check('read marker saves', read.status === 200);
+
+  /* ------------------------------------------------------------------ pins */
+
+  const pinTarget = await alice.request('POST', `/channels/${textChannel.id}/messages`, {
+    content: 'keep this rule close',
+    id: 'smoke-pin-1',
+  });
+  check('a message can be prepared for pinning', pinTarget.status === 201);
+
+  const memberPin = await bob.request('PUT', '/messages/smoke-pin-1/pin');
+  check('a plain member cannot pin', memberPin.status === 403);
+
+  const ownerPin = await alice.request('PUT', '/messages/smoke-pin-1/pin');
+  check(
+    'the owner can pin',
+    ownerPin.status === 200 && ownerPin.data.message?.pinned === true,
+    JSON.stringify(ownerPin.data),
+  );
+  const pinEvent = await alice.wait('message:pin');
+  check('a pin is pushed to the channel', pinEvent?.messageId === 'smoke-pin-1');
+
+  const duplicatePin = await alice.request('PUT', '/messages/smoke-pin-1/pin');
+  const pinnedList = await alice.request('GET', `/channels/${textChannel.id}/pins`);
+  check(
+    'a duplicate pin is harmless',
+    duplicatePin.status === 200 &&
+      pinnedList.status === 200 &&
+      pinnedList.data.pins?.filter((one) => one.id === 'smoke-pin-1').length === 1,
+    JSON.stringify(pinnedList.data),
+  );
+
+  const unpin = await alice.request('DELETE', '/messages/smoke-pin-1/pin');
+  const emptyPins = await alice.request('GET', `/channels/${textChannel.id}/pins`);
+  check(
+    'the owner can unpin',
+    unpin.status === 200 &&
+      emptyPins.status === 200 &&
+      emptyPins.data.pins?.every((one) => one.id !== 'smoke-pin-1'),
+  );
+
+  const repin = await alice.request('PUT', '/messages/smoke-pin-1/pin');
+  check('a message can be pinned again', repin.status === 200);
+  const removePinned = await alice.request('DELETE', '/messages/smoke-pin-1');
+  const afterPinDelete = await alice.request('GET', `/channels/${textChannel.id}/pins`);
+  check(
+    'deleting a message removes its pin',
+    removePinned.status === 200 &&
+      afterPinDelete.status === 200 &&
+      afterPinDelete.data.pins?.every((one) => one.id !== 'smoke-pin-1'),
+  );
+
+  const privateGuild = await alice.request('POST', '/guilds', { name: 'Pin private' });
+  const privateChannel = privateGuild.data.guild?.channels?.find((one) => one.type === 'text');
+  const hiddenPins = await bob.request('GET', `/channels/${privateChannel?.id}/pins`);
+  check('a hidden channel hides its pins', hiddenPins.status === 404);
 
   aliceWs.send(JSON.stringify({ type: 'voice:join', channelId: voiceChannel.id }));
   const voiceJoined = await alice.wait('voice:joined');
@@ -599,7 +676,11 @@ try {
 
   const deleted = await alice.request('DELETE', `/messages/smoke-message-1`);
   check('author can delete a message', deleted.status === 200);
-  const deletedEvent = await bob.wait('message:delete');
+  const deletedEvent = await waitForEvent(
+    bob,
+    'message:delete',
+    (event) => event.messageId === 'smoke-message-1',
+  );
   check('delete is pushed', deletedEvent?.messageId === 'smoke-message-1');
 
   /* ------------------------------------------------------------- friends */
@@ -981,6 +1062,111 @@ try {
 
   const back = await bob.request('POST', `/guilds/${guild.id}/transfer`, { userId: aliceId });
   check('ownership can be handed back', back.status === 200);
+
+  /* ------------------------------------------------------- moderation tools */
+
+  const daveAgain = await dave.request('POST', `/invites/${guild.inviteCode}`);
+  const daveAgainId = daveAgain.data.guild?.members?.find((member) => member.username === 'dave')?.id;
+  check('a member returns for the moderation tests', daveAgain.status === 200 && Boolean(daveAgainId));
+
+  const modMessage = await alice.request('POST', `/channels/${textChannel.id}/messages`, {
+    content: 'moderation target',
+    id: 'smoke-moderation-1',
+  });
+  const timed = await alice.request(
+    'PATCH',
+    `/guilds/${guild.id}/members/${daveAgainId}/timeout`,
+    { minutes: 60, reason: 'smoke timeout' },
+  );
+  check(
+    'the owner can time a member out',
+    timed.status === 200 && Number(timed.data.timeoutUntil) > Date.now(),
+    JSON.stringify(timed.data),
+  );
+  const daveTimedBoot = await dave.request('GET', '/bootstrap');
+  const daveTimed = daveTimedBoot.data.guilds
+    ?.find((entry) => entry.id === guild.id)
+    ?.members?.find((member) => member.id === daveAgainId);
+  check(
+    'the timeout is shown on the member',
+    Number(daveTimed?.timeoutUntil) > Date.now(),
+    JSON.stringify(daveTimed?.timeoutUntil),
+  );
+  const timedPost = await dave.request('POST', `/channels/${textChannel.id}/messages`, {
+    content: 'should not post',
+  });
+  check('a timed-out member cannot post', timedPost.status === 403, JSON.stringify(timedPost.data));
+  const timedRead = await dave.request('GET', `/channels/${textChannel.id}/messages`);
+  check('a timed-out member can still read', timedRead.status === 200);
+  const timedReact = await dave.request('POST', `/messages/${modMessage.data.message.id}/reactions`, {
+    emoji: '👍',
+  });
+  check('a timed-out member cannot react', timedReact.status === 403);
+  const timedTyping = await dave.request('POST', `/channels/${textChannel.id}/typing`);
+  check('a timed-out member cannot type', timedTyping.status === 403);
+  const selfTimeout = await bob.request(
+    'PATCH',
+    `/guilds/${guild.id}/members/${bobId}/timeout`,
+    { minutes: 60 },
+  );
+  check('a moderator cannot time themselves out', selfTimeout.status === 400);
+  const ownerTimeout = await bob.request(
+    'PATCH',
+    `/guilds/${guild.id}/members/${aliceId}/timeout`,
+    { minutes: 60 },
+  );
+  check('an admin cannot time the owner out', ownerTimeout.status === 400);
+  const timeoutCleared = await alice.request(
+    'PATCH',
+    `/guilds/${guild.id}/members/${daveAgainId}/timeout`,
+    { minutes: 0 },
+  );
+  check(
+    'a timeout can be cleared',
+    timeoutCleared.status === 200 && timeoutCleared.data.timeoutUntil === null,
+  );
+  const afterTimeout = await dave.request('POST', `/channels/${textChannel.id}/messages`, {
+    content: 'back after timeout',
+  });
+  check('a member can post after the timeout ends', afterTimeout.status === 201);
+
+  const banned = await bob.request('PUT', `/guilds/${guild.id}/bans/${daveAgainId}`, {
+    reason: 'smoke ban',
+  });
+  check('an admin can ban a member', banned.status === 200, JSON.stringify(banned.data));
+  const daveBannedBoot = await dave.request('GET', '/bootstrap');
+  check(
+    'a banned person loses the server',
+    !(daveBannedBoot.data.guilds ?? []).some((entry) => entry.id === guild.id),
+  );
+  const bannedRejoin = await dave.request('POST', `/invites/${guild.inviteCode}`);
+  check('a banned person cannot join again', bannedRejoin.status === 403, JSON.stringify(bannedRejoin.data));
+  const banList = await alice.request('GET', `/guilds/${guild.id}/bans`);
+  check(
+    'the ban list names the person and the reason',
+    banList.data.bans?.some(
+      (entry) => entry.userId === daveAgainId && entry.reason === 'smoke ban',
+    ),
+    JSON.stringify(banList.data),
+  );
+  const audit = await bob.request('GET', `/guilds/${guild.id}/audit`);
+  const actions = new Set((audit.data.entries ?? []).map((entry) => entry.action));
+  check(
+    'the audit log records timeout and ban',
+    audit.status === 200 && actions.has('timeout') && actions.has('ban'),
+    JSON.stringify([...actions]),
+  );
+  const unban = await alice.request('DELETE', `/guilds/${guild.id}/bans/${daveAgainId}`);
+  check('the owner can lift a ban', unban.status === 200);
+  const returnJoin = await dave.request('POST', `/invites/${guild.inviteCode}`);
+  check('a person can join after the ban is lifted', returnJoin.status === 200);
+  const daveMemberAudit = await dave.request('GET', `/guilds/${guild.id}/audit`);
+  check('a plain member cannot read the audit log', daveMemberAudit.status === 403);
+  const auditAfter = await alice.request('GET', `/guilds/${guild.id}/audit`);
+  check(
+    'the audit log records the unban',
+    (auditAfter.data.entries ?? []).some((entry) => entry.action === 'unban'),
+  );
 
   const badInvite = await bob.request('POST', '/invites/deadbeef');
   check('an unknown invite code is refused', badInvite.status === 404);

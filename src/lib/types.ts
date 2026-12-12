@@ -38,7 +38,9 @@ export type PermissionName =
   | 'manageChannels'
   | 'manageGuild'
   | 'kickMembers'
-  | 'mentionEveryone';
+  | 'mentionEveryone'
+  | 'timeoutMembers'
+  | 'banMembers';
 
 export type ChannelCategory = {
   id: string;
@@ -61,6 +63,28 @@ export type GuildMember = User & {
   permissions?: PermissionName[];
   /** Saved when the server last saw this member online. */
   lastSeenAt?: number | null;
+  /** End of a server timeout, or null when the member can speak freely. */
+  timeoutUntil?: number | null;
+};
+
+export type GuildBan = {
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarColor: string;
+  avatarUrl?: string | null;
+  reason: string | null;
+  bannedBy: string | null;
+  createdAt: number;
+};
+
+export type AuditEntry = {
+  id: string;
+  action: string;
+  actor: { id: string | null; name: string };
+  target: { id: string | null; name: string } | null;
+  note: string | null;
+  createdAt: number;
 };
 
 export type Guild = {
@@ -93,9 +117,25 @@ export type Message = {
   replyTo?: { id: string; authorName: string; content: string } | null;
   /** How many replies hang under this message. */
   replyCount?: number;
+  /** True when this message is in the channel's pinned list. */
+  pinned?: boolean;
   /** A picture or a clip sent with this message, served from /api/media. */
   mediaUrl?: string | null;
   /** Which element to draw for `mediaUrl`. */
+  mediaType?: 'image' | 'video' | null;
+};
+
+export type PinnedMessage = {
+  id: string;
+  channelId: string;
+  authorId: string;
+  authorName: string;
+  authorColor: string;
+  authorAvatarUrl?: string | null;
+  content: string;
+  createdAt: number;
+  pinnedAt: number;
+  mediaUrl?: string | null;
   mediaType?: 'image' | 'video' | null;
 };
 

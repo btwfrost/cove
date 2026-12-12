@@ -12,9 +12,9 @@ import {
   userByToken,
   verifyPassword,
 } from '../auth.mjs';
-import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
+import { broadcastChannel, broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
 import { notifyUser } from '../push.mjs';
-import { invalidateGuildCache } from '../rooms.mjs';
+import { invalidateGuildCache, leaveGuildRooms } from '../rooms.mjs';
 import { cachedIceServers } from '../rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
 import {
@@ -105,6 +105,7 @@ export function addGuildRoutes(router, deps) {
     membership,
     afterMembershipChange,
     memberPayload,
+    auditLog,
     channelFor,
     acceptSecondFactor,
     reactionsFor,
@@ -136,6 +137,34 @@ export function addGuildRoutes(router, deps) {
     return 'This server asks admins to turn on two-factor sign-in first. Account, then Security.';
   }
 
+  /**
+   * The person a moderator may act on, with the same limits as a kick: not
+   * themselves, not the owner, and an admin or made-role moderator may only
+   * act on plain members.
+   */
+  async function moderationTarget(guildId, actorId, targetId, permission, actor) {
+    const access = await guildAccess(guildId, actorId, permission);
+    if (!access.ok) return { error: { status: access.status, message: access.error } };
+    const blocked = await adminNeedsTwoFactor(guildId, access, actor);
+    if (blocked) return { error: { status: 403, message: blocked } };
+    if (targetId === actorId) return { error: { status: 400, message: 'You cannot moderate yourself.' } };
+
+    const target = await one(
+      `SELECT m.role, m.timeout_until, u.display_name, u.username, u.is_bot
+         FROM guild_members m JOIN users u ON u.id = m.user_id
+        WHERE m.guild_id = $1 AND m.user_id = $2`,
+      [guildId, targetId],
+    );
+    if (!target) return { error: { status: 404, message: 'That person is not in this server.' } };
+    if (target.role === ROLE_OWNER) {
+      return { error: { status: 400, message: 'The owner cannot be moderated.' } };
+    }
+    if (access.role !== ROLE_OWNER && target.role !== ROLE_MEMBER) {
+      return { error: { status: 403, message: 'Only the owner can moderate another admin.' } };
+    }
+    return { access, target };
+  }
+
   /* ----------------------------------------------------------------- guilds */
 
   router.post('/guilds', requireAuth, async (req, res) => {
@@ -162,6 +191,8 @@ export function addGuildRoutes(router, deps) {
     const { guildId } = req.params;
     const access = await guildAccess(guildId, req.user.id, 'manageGuild');
     if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(guildId, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
 
     let name = null;
     if (String(req.body?.name ?? '').trim() !== '') {
@@ -244,12 +275,16 @@ export function addGuildRoutes(router, deps) {
     const mine = await membership(guildId, req.user.id);
     if (!mine) return fail(res, 404, 'Server not found.');
 
+    // A bot must never become the owner by accident. Only people count when
+    // the owner leaves and the server picks the next owner.
     const members = await all(
-      'SELECT user_id FROM guild_members WHERE guild_id = $1 ORDER BY joined_at',
+      `SELECT m.user_id, u.is_bot FROM guild_members m JOIN users u ON u.id = m.user_id
+        WHERE m.guild_id = $1 ORDER BY m.joined_at`,
       [guildId],
     );
+    const people = members.filter((member) => !member.is_bot);
 
-    if (members.length <= 1) {
+    if (people.length <= 1) {
       await broadcastGuild(guildId, { type: 'guild:delete', guildId });
       await run('DELETE FROM guilds WHERE id = $1', [guildId]);
     } else {
@@ -257,8 +292,12 @@ export function addGuildRoutes(router, deps) {
         guildId,
         req.user.id,
       ]);
+      await run('DELETE FROM guild_member_roles WHERE guild_id = $1 AND user_id = $2', [
+        guildId,
+        req.user.id,
+      ]);
       if (mine.role === 'owner') {
-        const next = members.find((m) => m.user_id !== req.user.id);
+        const next = people.find((m) => m.user_id !== req.user.id);
         await run(
           "UPDATE guild_members SET role = 'owner' WHERE guild_id = $1 AND user_id = $2",
           [guildId, next.user_id],
@@ -281,6 +320,8 @@ export function addGuildRoutes(router, deps) {
       // the server. A plain member could otherwise lock everyone out.
       const manage = await guildAccess(guildId, req.user.id, 'manageGuild');
       if (!manage.ok) return fail(res, manage.status, manage.error);
+      const needsTwoFactor = await adminNeedsTwoFactor(guildId, manage, req.user);
+      if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
       await run('DELETE FROM invites WHERE guild_id = $1', [guildId]);
       const rotated = await newInvite(guildId, req.user.id);
       await broadcastGuild(guildId, { type: 'guild:members', guildId });
@@ -301,6 +342,11 @@ export function addGuildRoutes(router, deps) {
     ]);
     if (!invite) return fail(res, 404, 'That invite is not valid.');
 
+    const banned = await one('SELECT 1 AS banned FROM guild_bans WHERE guild_id = $1 AND user_id = $2', [
+      invite.guild_id,
+      req.user.id,
+    ]);
+
     const guild = await one('SELECT * FROM guilds WHERE id = $1', [invite.guild_id]);
     if (!guild) return fail(res, 404, 'That invite is not valid.');
 
@@ -316,6 +362,7 @@ export function addGuildRoutes(router, deps) {
         memberCount: count?.n ?? 0,
       },
       alreadyMember: Boolean(await membership(guild.id, req.user.id)),
+      banned: Boolean(banned),
     });
   });
 
@@ -326,6 +373,12 @@ export function addGuildRoutes(router, deps) {
       req.params.code.toLowerCase(),
     ]);
     if (!invite) return fail(res, 404, 'That invite is not valid.');
+
+    const banned = await one('SELECT 1 AS banned FROM guild_bans WHERE guild_id = $1 AND user_id = $2', [
+      invite.guild_id,
+      req.user.id,
+    ]);
+    if (banned) return fail(res, 403, 'You are banned from this server.');
 
     if (!(await membership(invite.guild_id, req.user.id))) {
       await run(
@@ -374,6 +427,15 @@ export function addGuildRoutes(router, deps) {
       guildId,
       userId,
     ]);
+    const named = await one('SELECT display_name FROM users WHERE id = $1', [userId]);
+    await auditLog(
+      guildId,
+      req.user.id,
+      'role_update',
+      userId,
+      named?.display_name ?? null,
+      `${target.role} to ${role}`,
+    );
     await afterMembershipChange(guildId);
 
     const row = await one(
@@ -410,9 +472,159 @@ export function addGuildRoutes(router, deps) {
       return fail(res, 403, 'Only the owner can remove another admin.');
     }
 
+    const named = await one('SELECT display_name FROM users WHERE id = $1', [userId]);
     await run('DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2', [guildId, userId]);
+    await auditLog(guildId, req.user.id, 'kick', userId, named?.display_name ?? null);
     await afterMembershipChange(guildId, userId);
     res.json({ ok: true });
+  });
+
+  /* -------------------------------------------------------------- moderation */
+
+  const TIMEOUT_CHOICES = [0, 60, 300, 1440, 10080, 40320];
+
+  router.patch('/guilds/:guildId/members/:userId/timeout', requireAuth, async (req, res) => {
+    if (!rateLimit(`moderate:${req.user.id}`, 60, 60_000)) {
+      return fail(res, 429, 'Slow down a moment.');
+    }
+    const { guildId, userId } = req.params;
+    const found = await moderationTarget(guildId, req.user.id, userId, 'timeoutMembers', req.user);
+    if (found.error) return fail(res, found.error.status, found.error.message);
+
+    const minutes = Number(req.body?.minutes);
+    if (!TIMEOUT_CHOICES.includes(minutes)) {
+      return fail(res, 400, 'Pick 1 hour, 5 hours, 1 day, 1 week or 4 weeks.');
+    }
+    const until = minutes === 0 ? null : now() + minutes * 60_000;
+    await run('UPDATE guild_members SET timeout_until = $1 WHERE guild_id = $2 AND user_id = $3', [
+      until,
+      guildId,
+      userId,
+    ]);
+
+    // A timed-out person must also leave voice. They can rejoin when it ends.
+    if (until) {
+      for (const roomId of await leaveGuildRooms(userId, guildId)) {
+        await broadcastChannel(roomId, guildId, {
+          type: 'voice:leave',
+          channelId: roomId,
+          userId,
+        });
+      }
+    }
+
+    const reason = clean(req.body?.reason, 200) || null;
+    await auditLog(
+      guildId,
+      req.user.id,
+      minutes === 0 ? 'timeout_clear' : 'timeout',
+      userId,
+      found.target.display_name,
+      minutes === 0 ? null : reason || `${minutes} minutes`,
+    );
+    await broadcastGuild(guildId, { type: 'guild:members', guildId });
+    res.json({ ok: true, timeoutUntil: until });
+  });
+
+  router.get('/guilds/:guildId/bans', requireAuth, async (req, res) => {
+    const access = await guildAccess(req.params.guildId, req.user.id, 'banMembers');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const rows = await all(
+      `SELECT b.user_id, b.reason, b.created_at, b.banned_by,
+              u.username, u.display_name, u.avatar_color, u.avatar_media_id,
+              actor.display_name AS actor_name
+         FROM guild_bans b
+         JOIN users u ON u.id = b.user_id
+         LEFT JOIN users actor ON actor.id = b.banned_by
+        WHERE b.guild_id = $1
+        ORDER BY b.created_at DESC LIMIT 100`,
+      [req.params.guildId],
+    );
+    res.json({
+      bans: rows.map((row) => ({
+        userId: row.user_id,
+        username: row.username,
+        displayName: row.display_name,
+        avatarColor: row.avatar_color,
+        avatarUrl: mediaUrl(row.avatar_media_id),
+        reason: row.reason ?? null,
+        bannedBy: row.actor_name ?? null,
+        createdAt: row.created_at,
+      })),
+    });
+  });
+
+  router.put('/guilds/:guildId/bans/:userId', requireAuth, async (req, res) => {
+    if (!rateLimit(`moderate:${req.user.id}`, 60, 60_000)) {
+      return fail(res, 429, 'Slow down a moment.');
+    }
+    const { guildId, userId } = req.params;
+    const found = await moderationTarget(guildId, req.user.id, userId, 'banMembers', req.user);
+    if (found.error) return fail(res, found.error.status, found.error.message);
+
+    const reason = clean(req.body?.reason, 300) || null;
+    await run(
+      `INSERT INTO guild_bans (guild_id, user_id, banned_by, reason, created_at)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (guild_id, user_id) DO UPDATE SET
+         banned_by = $3, reason = $4, created_at = $5`,
+      [guildId, userId, req.user.id, reason, now()],
+    );
+    await run('DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2', [guildId, userId]);
+    await auditLog(guildId, req.user.id, 'ban', userId, found.target.display_name, reason);
+    // This removes them from voice and tells them the server is gone.
+    await afterMembershipChange(guildId, userId);
+    res.json({ ok: true });
+  });
+
+  router.delete('/guilds/:guildId/bans/:userId', requireAuth, async (req, res) => {
+    if (!rateLimit(`moderate:${req.user.id}`, 60, 60_000)) {
+      return fail(res, 429, 'Slow down a moment.');
+    }
+    const { guildId, userId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'banMembers');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const blocked = await adminNeedsTwoFactor(guildId, access, req.user);
+    if (blocked) return fail(res, 403, blocked);
+
+    const row = await one(
+      `SELECT b.user_id, u.display_name FROM guild_bans b
+         JOIN users u ON u.id = b.user_id
+        WHERE b.guild_id = $1 AND b.user_id = $2`,
+      [guildId, userId],
+    );
+    if (!row) return fail(res, 404, 'That person is not banned.');
+    await run('DELETE FROM guild_bans WHERE guild_id = $1 AND user_id = $2', [guildId, userId]);
+    await auditLog(guildId, req.user.id, 'unban', userId, row.display_name);
+    res.json({ ok: true });
+  });
+
+  router.get('/guilds/:guildId/audit', requireAuth, async (req, res) => {
+    const access = await guildAccess(req.params.guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const before = Number(req.query.before);
+    const rows = await all(
+      `SELECT a.*, u.display_name AS actor_name
+         FROM guild_audit a
+         LEFT JOIN users u ON u.id = a.actor_id
+        WHERE a.guild_id = $1${Number.isFinite(before) && before > 0 ? ' AND a.created_at < $2' : ''}
+        ORDER BY a.created_at DESC LIMIT 100`,
+      Number.isFinite(before) && before > 0
+        ? [req.params.guildId, before]
+        : [req.params.guildId],
+    );
+    res.json({
+      entries: rows.map((row) => ({
+        id: row.id,
+        action: row.action,
+        actor: { id: row.actor_id ?? null, name: row.actor_name ?? 'Someone' },
+        target: row.target_name
+          ? { id: row.target_id ?? null, name: row.target_name }
+          : null,
+        note: row.note ?? null,
+        createdAt: row.created_at,
+      })),
+    });
   });
 
   router.post('/guilds/:guildId/transfer', requireAuth, async (req, res) => {
@@ -427,6 +639,8 @@ export function addGuildRoutes(router, deps) {
     if (userId === req.user.id) return fail(res, 400, 'You already own this server.');
     const target = await membership(guildId, userId);
     if (!target) return fail(res, 400, 'Pick someone who is in this server.');
+    const targetUser = await one('SELECT is_bot, display_name FROM users WHERE id = $1', [userId]);
+    if (targetUser?.is_bot) return fail(res, 400, 'A bot cannot own a server.');
 
     await tx(async (client) => {
       await client.query(
@@ -439,6 +653,7 @@ export function addGuildRoutes(router, deps) {
       );
       await client.query('UPDATE guilds SET owner_id = $1 WHERE id = $2', [userId, guildId]);
     });
+    await auditLog(guildId, req.user.id, 'transfer', userId, targetUser?.display_name ?? null);
     await afterMembershipChange(guildId);
 
     const mine = await guildPayload(guildId, req.user.id);
@@ -478,6 +693,7 @@ export function addGuildRoutes(router, deps) {
       'INSERT INTO guild_roles (id, guild_id, name, color, permissions, position, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
       [id, guildId, name, roleColor(req.body?.color), bitsFromNames(parsed.names), (top?.top ?? 100) + 10, now()],
     );
+    await auditLog(guildId, req.user.id, 'role_create', id, name);
     await afterMembershipChange(guildId);
 
     const row = await one('SELECT * FROM guild_roles WHERE id = $1', [id]);
@@ -510,6 +726,7 @@ export function addGuildRoutes(router, deps) {
       bitsFromNames(parsed.names),
       roleId,
     ]);
+    await auditLog(guildId, req.user.id, 'role_edit', roleId, name);
     await afterMembershipChange(guildId);
 
     const used = await one(
@@ -525,8 +742,13 @@ export function addGuildRoutes(router, deps) {
     const access = await guildAccess(guildId, req.user.id, 'manageRoles');
     if (!access.ok) return fail(res, access.status, access.error);
 
-    const removed = await run('DELETE FROM guild_roles WHERE id = $1 AND guild_id = $2', [roleId, guildId]);
-    if (!removed) return fail(res, 404, 'That role is not in this server.');
+    const role = await one('SELECT name FROM guild_roles WHERE id = $1 AND guild_id = $2', [
+      roleId,
+      guildId,
+    ]);
+    if (!role) return fail(res, 404, 'That role is not in this server.');
+    await run('DELETE FROM guild_roles WHERE id = $1 AND guild_id = $2', [roleId, guildId]);
+    await auditLog(guildId, req.user.id, 'role_delete', roleId, role.name);
     await afterMembershipChange(guildId);
     res.json({ ok: true });
   });
@@ -562,6 +784,15 @@ export function addGuildRoutes(router, deps) {
         );
       }
     });
+    const named = await one('SELECT display_name FROM users WHERE id = $1', [userId]);
+    await auditLog(
+      guildId,
+      req.user.id,
+      'roles_update',
+      userId,
+      named?.display_name ?? null,
+      `${wanted.length} role${wanted.length === 1 ? '' : 's'}`,
+    );
     await afterMembershipChange(guildId);
     res.json({ ok: true, roleIds: wanted });
   });
@@ -593,6 +824,8 @@ export function addGuildRoutes(router, deps) {
     const { guildId } = req.params;
     const access = await guildAccess(guildId, req.user.id, 'manageGuild');
     if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(guildId, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
 
     const removed = await run('DELETE FROM invites WHERE guild_id = $1 AND code = $2', [
       guildId,
@@ -608,6 +841,8 @@ export function addGuildRoutes(router, deps) {
     const { guildId } = req.params;
     const access = await guildAccess(guildId, req.user.id, 'manageChannels');
     if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(guildId, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
 
     const name = clean(req.body?.name, 40);
     if (name.length < 1) return fail(res, 400, 'Give the category a name.');
@@ -636,6 +871,8 @@ export function addGuildRoutes(router, deps) {
     if (!category) return fail(res, 404, 'Category not found.');
     const access = await guildAccess(category.guild_id, req.user.id, 'manageChannels');
     if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(category.guild_id, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
 
     if (typeof req.body?.name === 'string') {
       const name = clean(req.body.name, 40);
@@ -663,6 +900,8 @@ export function addGuildRoutes(router, deps) {
     if (!category) return fail(res, 404, 'Category not found.');
     const access = await guildAccess(category.guild_id, req.user.id, 'manageChannels');
     if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(category.guild_id, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
 
     // The channels stay; they only lose their heading.
     await run('UPDATE channels SET category_id = NULL WHERE category_id = $1', [category.id]);
@@ -677,6 +916,8 @@ export function addGuildRoutes(router, deps) {
     const { guildId } = req.params;
     const access = await guildAccess(guildId, req.user.id, 'manageChannels');
     if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(guildId, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
 
     const type = req.body?.type === 'voice' ? 'voice' : 'text';
     const checkedName = type === 'voice' ? cleanVoiceName(req.body?.name) : cleanChannelName(req.body?.name);
@@ -706,6 +947,7 @@ export function addGuildRoutes(router, deps) {
       [channel.id, guildId, name, type, '', position, categoryId, now()],
     );
 
+    await auditLog(guildId, req.user.id, 'channel_create', channel.id, name);
     await broadcastGuild(guildId, { type: 'channel:create', guildId, channel });
     res.status(201).json({ channel });
   });
@@ -715,6 +957,8 @@ export function addGuildRoutes(router, deps) {
     if (!channel) return fail(res, 404, 'Channel not found.');
     const access = await guildAccess(channel.guild_id, req.user.id, 'manageChannels');
     if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(channel.guild_id, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
 
     const topic = clean(req.body?.topic, 200);
     if (String(req.body?.name ?? '').trim() !== '') {
@@ -793,6 +1037,8 @@ export function addGuildRoutes(router, deps) {
     if (!channel) return fail(res, 404, 'Channel not found.');
     const access = await guildAccess(channel.guild_id, req.user.id, 'manageChannels');
     if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(channel.guild_id, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
 
     const roleId = String(req.body?.roleId ?? '').trim();
     if (roleId !== ROLE_MEMBER && roleId !== ROLE_ADMIN) {
@@ -848,12 +1094,13 @@ export function addGuildRoutes(router, deps) {
       if (texts.n <= 1) return fail(res, 400, 'Keep at least one text channel.');
     }
 
+    await run('DELETE FROM channels WHERE id = $1', [channel.id]);
+    await auditLog(channel.guild_id, req.user.id, 'channel_delete', channel.id, channel.name);
     await broadcastGuild(channel.guild_id, {
       type: 'channel:delete',
       guildId: channel.guild_id,
       channelId: channel.id,
     });
-    await run('DELETE FROM channels WHERE id = $1', [channel.id]);
     res.json({ ok: true });
   });
 }

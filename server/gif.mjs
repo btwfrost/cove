@@ -3,6 +3,7 @@
 // minute.
 import { take } from './rate.mjs';
 import { plainText } from './text.mjs';
+import { requireAuth } from './auth.mjs';
 
 const TTL_MS = 10 * 60 * 1000;
 const cache = new Map();
@@ -83,11 +84,11 @@ export function createGifRouter(express) {
     }
   }
 
-  router.get('/gifs/trending', async (req, res) => {
+  router.get('/gifs/trending', requireAuth, async (req, res) => {
     await ask('trending', 'trending', {}, res, `giftrend:${who(req)}`);
   });
 
-  router.get('/gifs', async (req, res) => {
+  router.get('/gifs', requireAuth, async (req, res) => {
     const query = plainText(req.query.q, 60);
     if (query.length < 2) return res.status(400).json({ error: 'Type at least two letters.' });
     await ask('search', `q:${query.toLowerCase()}`, { q: query }, res, `gif:${who(req)}`);

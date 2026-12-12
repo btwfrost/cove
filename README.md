@@ -37,7 +37,9 @@ The live app is run by the project owner. The source is public, and the same cod
 - Voice rooms: one click to join, mute, deafen, leave, live speaking rings, participant list, 8 people per room, and **screen share** with a picture window for every shared screen.
 - Noise gate and a voice quality picker (24, 32 or 48 kbps) in Account.
 - Replies and threads: reply to any message, see the quoted line, and open `N replies` in a 340 px panel on the right with its own composer. Reply counts update live.
+- Pinned messages: an owner or admin can pin a channel message, see it in the pinned panel and unpin it. Up to 50 per channel; a deleted message loses its pin.
 - Slow mode per text channel (off, 5, 10, 30 or 60 seconds) and an old-message limit per server (off, 30, 90 or 365 days).
+- Moderation: owners and admins can time a member out for a set period, ban and unban them with a reason, and read an audit log of role, channel and membership changes. A timeout lets the person read but blocks posting, reactions, typing and voice.
 - Right-click a channel for open, mark as read, copy link, rename, slow mode, edit and delete; right-click a person for message, mention, copy username and report. Long-press does the same on a touch screen.
 - Message search in Ctrl K over a year of messages you can read, with arrow keys and Enter; the magnifier in a channel header searches only that channel.
 - A push when someone says `@yourname` in a channel and you have no tab open. Direct messages, pictures, calls and mentions all wake a closed app.

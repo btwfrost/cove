@@ -133,6 +133,16 @@ export function addDmRoutes(router, deps) {
       'DELETE FROM friendships WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)',
       [req.user.id, targetId],
     );
+    // A block must stop a call that is already ringing or open, not only
+    // future messages.
+    const call = await one(
+      'SELECT id FROM dms WHERE (user_a = $1 AND user_b = $2) OR (user_a = $2 AND user_b = $1)',
+      [req.user.id, targetId],
+    );
+    if (call) {
+      for (const id of [req.user.id, targetId])
+        sendToUser(id, { type: 'dm:call-end', dmId: call.id });
+    }
     sendToUser(req.user.id, { type: 'friend:remove', user: req.user, peer: req.user });
     res.json({ ok: true });
   });
@@ -426,6 +436,8 @@ export function addDmRoutes(router, deps) {
       return fail(res, 429, 'Slow down a moment.');
     const dm = await dmForUser(req.params.dmId, req.user.id);
     if (!dm) return fail(res, 404, 'Conversation not found.');
+    if (await isBlockedEither(req.user.id, otherMember(dm, req.user.id)))
+      return fail(res, 403, 'You cannot message this person.');
     sendToUser(otherMember(dm, req.user.id), {
       type: 'dm:typing',
       dmId: dm.id,

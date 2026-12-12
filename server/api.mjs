@@ -14,7 +14,7 @@ import {
 } from './auth.mjs';
 import { broadcastChannel, broadcastGuild, hasSockets, sendToPeers, sendToUser } from './hub.mjs';
 import { notifyUser } from './push.mjs';
-import { invalidateGuildCache, leaveAllRooms } from './rooms.mjs';
+import { invalidateGuildCache, leaveGuildRooms } from './rooms.mjs';
 import { cachedIceServers } from './rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from './turnstile.mjs';
 import {
@@ -195,11 +195,19 @@ function membership(guildId, userId) {
 
 /** Clears the room caches and tells the guild (and the person who left) about it. */
 async function afterMembershipChange(guildId, removedUserId) {
+  if (removedUserId) {
+    // A removed person must not get their old made roles back on a later join.
+    await run('DELETE FROM guild_member_roles WHERE guild_id = $1 AND user_id = $2', [
+      guildId,
+      removedUserId,
+    ]);
+  }
   invalidateGuildCache(removedUserId ?? undefined);
   await broadcastGuild(guildId, { type: 'guild:members', guildId });
   if (removedUserId) {
-    // A kicked member must leave voice too, or the room still lists them.
-    for (const roomId of leaveAllRooms(removedUserId)) {
+    // A kicked member must leave this server's voice, but a call in another
+    // server stays open.
+    for (const roomId of await leaveGuildRooms(removedUserId, guildId)) {
       await broadcastChannel(roomId, guildId, {
         type: 'voice:leave',
         channelId: roomId,
@@ -218,7 +226,40 @@ function memberPayload(row, roleIds = [], bits = null) {
     roleIds,
     permissions: namesFromBits(total),
     lastSeenAt: row.last_seen ?? null,
+    timeoutUntil: Number(row.timeout_until) || null,
   };
+}
+
+/** The end of a member's timeout, or 0 when they have none. */
+async function memberTimeout(guildId, userId) {
+  const row = await one(
+    'SELECT timeout_until FROM guild_members WHERE guild_id = $1 AND user_id = $2',
+    [guildId, userId],
+  );
+  return Number(row?.timeout_until) || 0;
+}
+
+/** Writes one moderation action. A logging failure must not undo the action. */
+async function auditLog(guildId, actorId, action, targetId = null, targetName = null, note = null) {
+  try {
+    await run(
+      `INSERT INTO guild_audit
+         (id, guild_id, actor_id, action, target_id, target_name, note, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        crypto.randomUUID(),
+        guildId,
+        actorId,
+        action,
+        targetId,
+        targetName ? String(targetName).slice(0, 80) : null,
+        note ? String(note).slice(0, 300) : null,
+        now(),
+      ],
+    );
+  } catch {
+    /* the action already happened; a missing log row is not worth a 500 */
+  }
 }
 
 async function channelFor(channelId, userId) {
@@ -273,6 +314,7 @@ function shapeMessage(row, reactions, extra = {}) {
     reactions: grouped,
     replyTo: extra.replyTo ?? null,
     replyCount: extra.replyCount ?? 0,
+    pinned: Boolean(extra.pinned),
     mediaUrl: mediaUrl(row.media_id),
     // "image" or "video", so the row knows which element to draw. Older rows
     // have no picture at all, and answer null.
@@ -315,9 +357,19 @@ async function replyInfoFor(rows) {
     for (const entry of grouped) counts.set(entry.parent_id, entry.n);
   }
 
+  const pinnedIds = new Set();
+  if (ids.length) {
+    const pinnedRows = await all(
+      'SELECT message_id FROM message_pins WHERE message_id = ANY($1::text[])',
+      [ids],
+    );
+    for (const entry of pinnedRows) pinnedIds.add(entry.message_id);
+  }
+
   return (row) => ({
     replyTo: row.parent_id ? parents.get(row.parent_id) ?? null : null,
     replyCount: counts.get(row.id) ?? 0,
+    pinned: pinnedIds.has(row.id),
   });
 }
 
@@ -367,7 +419,7 @@ async function guildPayload(guildId, userId) {
 
   const members = (
     await all(
-      `SELECT u.*, m.role FROM guild_members m JOIN users u ON u.id = m.user_id
+      `SELECT u.*, m.role, m.timeout_until FROM guild_members m JOIN users u ON u.id = m.user_id
         WHERE m.guild_id = $1 ORDER BY m.joined_at`,
       [guildId],
     )
@@ -494,6 +546,8 @@ export function createApi(express) {
     membership,
     afterMembershipChange,
     memberPayload,
+    memberTimeout,
+    auditLog,
     channelFor,
     acceptSecondFactor,
     reactionsFor,

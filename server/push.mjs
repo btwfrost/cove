@@ -25,6 +25,31 @@ const MAX_PER_ACCOUNT = 10;
 const SUBSCRIBE_MAX_PER_HOUR = 20;
 const SUBSCRIBE_WINDOW_MS = 60 * 60_000;
 
+// A subscription is a URL the server later calls. Only the push services that
+// real browsers use may be stored, or an account could make Cove probe its own
+// network (SSRF). The suffix check also stops `evil-example.com` tricks.
+const PUSH_HOSTS = [
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'push.services.mozilla.com',
+  'notify.windows.com',
+  'push.apple.com',
+  'web.push.apple.com',
+];
+
+function pushEndpoint(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:') return null;
+    const host = url.hostname.toLowerCase();
+    if (!PUSH_HOSTS.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
 function allowed(ip) {
   return take(`push:${ip}`, SUBSCRIBE_MAX_PER_HOUR, SUBSCRIBE_WINDOW_MS);
 }
@@ -58,12 +83,20 @@ export async function notifyUser(userId, payload) {
   let sent = 0;
   await Promise.all(
     rows.map(async (row) => {
+      const endpoint = pushEndpoint(row.endpoint);
+      if (!endpoint) {
+        await run('DELETE FROM push_subscriptions WHERE endpoint = $1', [row.endpoint]).catch(
+          () => undefined,
+        );
+        return;
+      }
       const subscription = {
-        endpoint: row.endpoint,
+        endpoint,
         keys: { p256dh: row.p256dh, auth: row.auth },
       };
       try {
-        await webpush.sendNotification(subscription, body, { TTL: 300 });
+        // A dead push host must not hold the request for a minute.
+        await webpush.sendNotification(subscription, body, { TTL: 300, timeout: 5000 });
         sent += 1;
       } catch (error) {
         const status = error?.statusCode;
@@ -102,10 +135,10 @@ export function createPush(express) {
       return;
     }
 
-    const endpoint = text(req.body?.endpoint, 500);
+    const endpoint = pushEndpoint(text(req.body?.endpoint, 500));
     const p256dh = text(req.body?.keys?.p256dh, 200);
     const auth = text(req.body?.keys?.auth, 100);
-    if (!endpoint.startsWith('https://') || !p256dh || !auth) {
+    if (!endpoint || !p256dh || !auth) {
       res.status(400).json({ error: 'That subscription is not valid.' });
       return;
     }

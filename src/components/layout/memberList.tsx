@@ -2,9 +2,11 @@ import { useMemo, useState } from 'react';
 import {
   AtSign,
   Ban,
+  Clock,
   Copy,
   Crown,
   Flag,
+  Gavel,
   LogOut,
   MessageSquare,
   PanelRight,
@@ -20,6 +22,7 @@ import { useContextMenu, longPress, type MenuEntry } from '../contextMenu';
 import type { GuildMember } from '../../lib/types';
 import { Avatar, Banner, Button } from '../ui';
 import { blockPerson, copyText, openDmWith } from './actions';
+import { TIMEOUT_CHOICES } from '../guildSettings/shared';
 
 /* --------------------------------------------------------------- members */
 
@@ -39,6 +42,10 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
   const [query, setQuery] = useState('');
   const menu = useContextMenu();
   const bigServer = (guild?.members.length ?? 0) > 8;
+  const myMember = guild?.members.find((member) => member.id === me?.id);
+  const myPermissions = myMember?.permissions ?? [];
+  const canTimeoutAny = guild?.role === 'owner' || guild?.role === 'admin' || myPermissions.includes('timeoutMembers');
+  const canBanAny = guild?.role === 'owner' || guild?.role === 'admin' || myPermissions.includes('banMembers');
   const openKept = openFor ? Boolean(stale[openFor.id]) : false;
   const openSeen = openFor
     ? (presence[openFor.id] ?? 'offline') === 'offline' || openKept
@@ -97,6 +104,42 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
         },
       );
     }
+    if (guild && !self && member.role !== 'owner' && (guild.role === 'owner' || member.role === 'member')) {
+      if (canTimeoutAny) {
+        const timedOut = (member.timeoutUntil ?? 0) > Date.now();
+        entries.push({ kind: 'separator' });
+        entries.push({
+          kind: 'submenu',
+          label: timedOut ? 'Change timeout' : 'Timeout',
+          icon: <Clock size={14} />,
+          entries: [
+            ...TIMEOUT_CHOICES.map((choice) => ({
+              kind: 'item' as const,
+              label: choice.label,
+              run: () => void timeoutMember(member, choice.minutes),
+            })),
+            ...(timedOut
+              ? [
+                  {
+                    kind: 'item' as const,
+                    label: 'Clear timeout',
+                    run: () => void timeoutMember(member, 0),
+                  },
+                ]
+              : []),
+          ],
+        });
+      }
+      if (canBanAny) {
+        entries.push({
+          kind: 'item',
+          label: 'Ban from server',
+          icon: <Gavel size={14} />,
+          danger: true,
+          run: () => void banMember(member),
+        });
+      }
+    }
     entries.push({
       kind: 'item',
       label: 'Copy username',
@@ -104,6 +147,37 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
       run: () => void copyText(member.username, 'Username copied.'),
     });
     return entries;
+  }
+
+  async function timeoutMember(member: GuildMember, minutes: number) {
+    if (!guild) return;
+    try {
+      await api.timeoutMember(guild.id, member.id, minutes);
+      toast(
+        minutes === 0
+          ? `${member.displayName} can speak again.`
+          : `${member.displayName} is timed out.`,
+        'success',
+      );
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not time them out.', 'error');
+    }
+  }
+
+  async function banMember(member: GuildMember) {
+    if (!guild) return;
+    if (!window.confirm(`Ban ${member.displayName} from ${guild.name}? They cannot join again.`)) {
+      return;
+    }
+    const reason = window.prompt('Why? This is optional and goes in the ban list.', '');
+    if (reason === null) return;
+    try {
+      await api.banMember(guild.id, member.id, reason);
+      toast(`${member.displayName} is banned.`, 'success');
+      setOpenFor(null);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not ban them.', 'error');
+    }
   }
 
   async function changeRole(member: GuildMember, role: 'admin' | 'member') {
@@ -248,6 +322,11 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                       <p className="flex items-center gap-1 text-[10px] text-slate-500">
                         {member.role === 'owner' ? <Crown size={10} /> : <Shield size={10} />}
                         {member.role === 'owner' ? 'Owner' : 'Admin'}
+                      </p>
+                    ) : null}
+                    {(member.timeoutUntil ?? 0) > Date.now() ? (
+                      <p className="flex items-center gap-1 text-[10px] text-amber-300/80">
+                        <Clock size={10} /> Timed out
                       </p>
                     ) : null}
                     {seen ? <p className="truncate text-[10px] text-slate-600">{seen}</p> : null}

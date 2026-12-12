@@ -318,7 +318,13 @@ export function addModerationRoutes(router, deps) {
          FROM users u
         ORDER BY u.created_at ASC`,
     );
-    const cell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
+    // A spreadsheet treats a leading =, +, - or @ as a formula. A name is
+    // data, not code, so those cells get a harmless apostrophe first.
+    const cell = (value) => {
+      const raw = String(value ?? '');
+      const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const lines = ['username,display_name,joined_at,guilds,messages,two_factor'];
     for (const row of rows) {
       lines.push(

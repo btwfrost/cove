@@ -336,9 +336,30 @@ function dispatch(payload: Record<string, unknown>) {
       return;
     }
 
+    case 'message:pin': {
+      const channelId = String(payload.channelId);
+      const messageId = String(payload.messageId);
+      const pinned = Boolean(payload.pinned);
+      store.set((state) => {
+        const list = state.messages[channelId];
+        if (!list) return {};
+        return {
+          messages: {
+            ...state.messages,
+            [channelId]: list.map((message) =>
+              message.id === messageId ? { ...message, pinned } : message,
+            ),
+          },
+        };
+      });
+      window.dispatchEvent(new CustomEvent('cove:pins-changed', { detail: { channelId } }));
+      return;
+    }
+
     case 'message:delete': {
       const channelId = String(payload.channelId);
       removeMessage(channelId, String(payload.messageId));
+      window.dispatchEvent(new CustomEvent('cove:pins-changed', { detail: { channelId } }));
       if (payload.latestAt !== undefined) {
         const latestAt = Number(payload.latestAt) || 0;
         // The fallback count reads this time, so a closed channel stops

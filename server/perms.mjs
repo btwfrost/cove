@@ -31,6 +31,8 @@ export const BITS = {
   kickMembers: 32,
   mentionEveryone: 64,
   viewChannel: 128,
+  timeoutMembers: 256,
+  banMembers: 512,
 };
 
 export const PERMISSION_NAMES = Object.keys(BITS);
@@ -42,6 +44,8 @@ export const CUSTOM_PERMISSIONS = [
   'createInvites',
   'manageChannels',
   'mentionEveryone',
+  'timeoutMembers',
+  'banMembers',
 ];
 
 const BASE_BITS = {
@@ -53,7 +57,9 @@ const BASE_BITS = {
     BITS.manageChannels |
     BITS.manageGuild |
     BITS.kickMembers |
-    BITS.mentionEveryone,
+    BITS.mentionEveryone |
+    BITS.timeoutMembers |
+    BITS.banMembers,
   member: BITS.sendMessages | BITS.addReactions | BITS.createInvites | BITS.viewChannel,
 };
 
@@ -67,6 +73,8 @@ const MATRIX = {
     'manageChannels',
     'manageRoles',
     'kickMembers',
+    'timeoutMembers',
+    'banMembers',
     'createInvite',
     'sendMessages',
     'mentionEveryone',
@@ -76,6 +84,8 @@ const MATRIX = {
     'manageGuild',
     'manageChannels',
     'kickMembers',
+    'timeoutMembers',
+    'banMembers',
     'createInvite',
     'sendMessages',
     'mentionEveryone',
@@ -89,6 +99,8 @@ const LEGACY_BITS = {
   manageGuild: BITS.manageGuild,
   manageChannels: BITS.manageChannels,
   kickMembers: BITS.kickMembers,
+  timeoutMembers: BITS.timeoutMembers,
+  banMembers: BITS.banMembers,
   createInvite: BITS.createInvites,
   sendMessages: BITS.sendMessages,
   mentionEveryone: BITS.mentionEveryone,
@@ -101,6 +113,8 @@ const DENIED = {
   manageChannels: 'Only admins can change channels.',
   manageRoles: 'Only the owner can change roles.',
   kickMembers: 'Only admins can remove members.',
+  timeoutMembers: 'You cannot time people out here.',
+  banMembers: 'You cannot ban people here.',
   createInvite: 'You cannot create invites here.',
   sendMessages: 'You cannot post in this server.',
   mentionEveryone: 'You cannot ping everyone here.',

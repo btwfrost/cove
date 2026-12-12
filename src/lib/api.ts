@@ -1,4 +1,5 @@
 import type {
+  AuditEntry,
   Bootstrap,
   Channel,
   ChannelCategory,
@@ -7,9 +8,11 @@ import type {
   DmSummary,
   Friends,
   Guild,
+  GuildBan,
   GuildRole,
   Message,
   PermissionName,
+  PinnedMessage,
   SearchUser,
   User,
 } from './types';
@@ -53,9 +56,15 @@ export const api = {
   me: () => request<{ user: User }>('/me'),
   bootstrap: () => request<Bootstrap>('/bootstrap'),
   config: () =>
-    request<{ turnstileSiteKey: string; siteOrigin: string | null; emailSignup?: boolean }>(
-      '/config',
-    ),
+    request<{
+      turnstileSiteKey: string;
+      siteOrigin: string | null;
+      emailSignup?: boolean;
+      desktopVersion?: string;
+      desktopMinimum?: string;
+      downloadUrl?: string;
+      desktopOutdated?: boolean;
+    }>('/config'),
 
   report: (body: {
     userId?: string;
@@ -318,6 +327,29 @@ export const api = {
     }),
   kickMember: (guildId: string, userId: string) =>
     request<{ ok: true }>(`/guilds/${guildId}/members/${userId}`, { method: 'DELETE' }),
+  timeoutMember: (
+    guildId: string,
+    userId: string,
+    minutes: number,
+    reason?: string,
+  ) =>
+    request<{ ok: true; timeoutUntil: number | null }>(
+      `/guilds/${guildId}/members/${userId}/timeout`,
+      { method: 'PATCH', body: json({ minutes, reason: reason ?? '' }) },
+    ),
+  banMember: (guildId: string, userId: string, reason?: string) =>
+    request<{ ok: true }>(`/guilds/${guildId}/bans/${userId}`, {
+      method: 'PUT',
+      body: json({ reason: reason ?? '' }),
+    }),
+  guildBans: (guildId: string) =>
+    request<{ bans: GuildBan[] }>(`/guilds/${guildId}/bans`),
+  unbanMember: (guildId: string, userId: string) =>
+    request<{ ok: true }>(`/guilds/${guildId}/bans/${userId}`, { method: 'DELETE' }),
+  auditLog: (guildId: string, before?: number) =>
+    request<{ entries: AuditEntry[] }>(
+      `/guilds/${guildId}/audit${before ? `?before=${before}` : ''}`,
+    ),
   transferOwnership: (guildId: string, userId: string) =>
     request<{ ok: true; guild: Guild }>(`/guilds/${guildId}/transfer`, {
       method: 'POST',
@@ -378,6 +410,12 @@ export const api = {
       method: 'POST',
       body: json({ emoji }),
     }),
+  pins: (channelId: string) =>
+    request<{ pins: PinnedMessage[] }>(`/channels/${channelId}/pins`),
+  pinMessage: (id: string) =>
+    request<{ message: Message }>(`/messages/${id}/pin`, { method: 'PUT' }),
+  unpinMessage: (id: string) =>
+    request<{ ok: true }>(`/messages/${id}/pin`, { method: 'DELETE' }),
 
   markRead: (channelId: string, at: number) =>
     request<{ ok: true }>(`/channels/${channelId}/read`, { method: 'POST', body: json({ at }) }),

@@ -1,5 +1,5 @@
 import { WebSocketServer } from 'ws';
-import { all, run } from './db.mjs';
+import { all, one, run } from './db.mjs';
 import { readToken, userByToken } from './auth.mjs';
 import { botFromRequest, botScopes } from './bots.mjs';
 import {
@@ -115,11 +115,20 @@ function dmIdOf(roomId) {
 async function roomContext(roomId, userId) {
   if (isDmRoom(roomId)) {
     const dm = await dmForUser(dmIdOf(roomId), userId);
-    return dm ? { dm } : null;
+    if (!dm) return null;
+    // A block also ends calling: neither person may join or stay in the call.
+    if (await isBlockedEither(userId, otherMember(dm, userId))) return null;
+    return { dm };
   }
   const guildId = await guildIdForChannel(roomId);
   if (!guildId) return null;
   if (!(await guildIdsForUser(userId)).includes(guildId)) return null;
+  // A timeout keeps a person out of voice until it ends.
+  const member = await one(
+    'SELECT timeout_until FROM guild_members WHERE guild_id = $1 AND user_id = $2',
+    [guildId, userId],
+  );
+  if ((Number(member?.timeout_until) || 0) > Date.now()) return { timeout: true };
   // A voice room in a hidden channel is as private as the channel itself.
   const seen = await channelAccess(roomId, guildId, userId, 'viewChannel');
   if (!seen.ok) return null;
@@ -162,7 +171,19 @@ export function attachRealtime(server) {
     // Hold frames from the first millisecond. The lookups below take a few
     // awaits, and a frame with no listener is dropped by the socket library.
     const earlyFrames = [];
-    const holdEarly = (raw) => earlyFrames.push(raw);
+    let earlyClosed = false;
+    const holdEarly = (raw) => {
+      // A client that talks before it is authorised cannot queue an unlimited
+      // amount of work. Eight small frames is plenty for a real browser.
+      if (earlyFrames.length >= 8) {
+        if (!earlyClosed) {
+          earlyClosed = true;
+          ws.close(1008, 'Too much before ready');
+        }
+        return;
+      }
+      earlyFrames.push(raw);
+    };
     ws.on('message', holdEarly);
 
     // A browser always sends Origin on a WebSocket handshake. Refuse sockets
@@ -386,6 +407,13 @@ export function attachRealtime(server) {
             }
 
             const access = await roomContext(roomId, userId);
+            if (access?.timeout) {
+              sendToUser(userId, {
+                type: 'voice:error',
+                message: 'You are timed out in this server.',
+              });
+              return;
+            }
             if (!access) {
               if (isDmRoom(roomId)) {
                 sendToUser(userId, { type: 'voice:error', message: 'That call is not yours to join.' });
@@ -484,7 +512,8 @@ export function attachRealtime(server) {
 
           case 'voice:state': {
             const roomId = String(msg.channelId ?? '');
-            if (!(await roomContext(roomId, userId))) return;
+            const context = await roomContext(roomId, userId);
+            if (!context || context.timeout) return;
             const patch = {};
             if (typeof msg.muted === 'boolean') patch.muted = msg.muted;
             if (typeof msg.deafened === 'boolean') patch.deafened = msg.deafened;
@@ -497,7 +526,7 @@ export function attachRealtime(server) {
             const to = String(msg.to ?? '');
             if (!to || !msg.data) return;
             const mine = await roomContext(String(msg.channelId ?? ''), userId);
-            if (!mine) return;
+            if (!mine || mine.timeout) return;
             // The receiver must be in the same room, or any user could push
             // call setup into someone else's conversation.
             if (!(await roomContext(String(msg.channelId ?? ''), to))) return;

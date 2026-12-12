@@ -11,12 +11,18 @@ if (!connectionString) {
   );
 }
 
+// A private CA can be supplied for a self-hosted database. Neon and other
+// public hosts chain to a normal system root, so the certificate is verified
+// by default; turning verification off would let a network attacker read or
+// change every message.
+const databaseCa = String(process.env.DATABASE_CA_CERT ?? '').replace(/\\n/g, '\n');
+
 export const pool = new pg.Pool({
   connectionString,
   max: Number(process.env.DB_POOL) || 6,
   // Neon needs TLS. A local Postgres usually does not.
-  ssl: /sslmode=require|neon\.tech/.test(connectionString)
-    ? { rejectUnauthorized: false }
+  ssl: /sslmode=(require|verify-ca|verify-full)|neon\.tech/.test(connectionString)
+    ? { rejectUnauthorized: true, ...(databaseCa ? { ca: databaseCa } : {}) }
     : undefined,
 });
 
@@ -61,6 +67,34 @@ CREATE TABLE IF NOT EXISTS guild_members (
   joined_at BIGINT NOT NULL,
   PRIMARY KEY (guild_id, user_id)
 );
+-- A timeout is a per-server mute. The row stays; only the end time changes.
+ALTER TABLE guild_members ADD COLUMN IF NOT EXISTS timeout_until BIGINT;
+
+-- A ban blocks the invite route, not the whole account. The person can still
+-- use other servers and direct messages.
+CREATE TABLE IF NOT EXISTS guild_bans (
+  guild_id  TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  banned_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  reason    TEXT,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (guild_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_guild_bans_guild ON guild_bans(guild_id, created_at DESC);
+
+-- Who did what in a server. The target name is copied so the row still reads
+-- after the account or message is gone.
+CREATE TABLE IF NOT EXISTS guild_audit (
+  id          TEXT PRIMARY KEY,
+  guild_id    TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  actor_id    TEXT REFERENCES users(id) ON DELETE SET NULL,
+  action      TEXT NOT NULL,
+  target_id   TEXT,
+  target_name TEXT,
+  note        TEXT,
+  created_at  BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_guild_audit_guild ON guild_audit(guild_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS channels (
   id                TEXT PRIMARY KEY,
@@ -83,6 +117,14 @@ CREATE TABLE IF NOT EXISTS messages (
   edited_at  BIGINT,
   media_id   TEXT
 );
+
+CREATE TABLE IF NOT EXISTS message_pins (
+  message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  pinned_by  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  pinned_at  BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_message_pins_channel ON message_pins(channel_id, pinned_at DESC);
 
 CREATE TABLE IF NOT EXISTS reactions (
   message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,

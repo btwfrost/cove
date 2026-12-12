@@ -7,15 +7,31 @@ const SESSION_DAYS = 30;
 const SESSION_MS = SESSION_DAYS * 24 * 60 * 60 * 1000;
 const BCRYPT_ROUNDS = 12;
 
+const PREHASH_PREFIX = 'sha256$';
+
 /** A real hash used to spend the same time on unknown usernames. */
-export const DUMMY_HASH = bcrypt.hashSync('cove-timing-equaliser', BCRYPT_ROUNDS);
+export const DUMMY_HASH = `${PREHASH_PREFIX}${bcrypt.hashSync(
+  crypto.createHash('sha256').update('cove-timing-equaliser').digest('base64'),
+  BCRYPT_ROUNDS,
+)}`;
+
+// bcrypt silently cuts at 72 bytes. Hashing the password with SHA-256 first
+// gives every byte a say, so two long passwords cannot share a first 72 bytes.
+function preparePassword(plain) {
+  return crypto.createHash('sha256').update(String(plain), 'utf8').digest('base64');
+}
 
 export function hashPassword(plain) {
-  return bcrypt.hashSync(plain, BCRYPT_ROUNDS);
+  return `${PREHASH_PREFIX}${bcrypt.hashSync(preparePassword(plain), BCRYPT_ROUNDS)}`;
 }
 
 export function verifyPassword(plain, hash) {
   try {
+    // The prefix marks a new pre-hashed row. An older row has none, so it is
+    // compared the old way and keeps working until a reset replaces it.
+    if (String(hash).startsWith(PREHASH_PREFIX)) {
+      return bcrypt.compareSync(preparePassword(plain), String(hash).slice(PREHASH_PREFIX.length));
+    }
     return bcrypt.compareSync(plain, hash);
   } catch {
     return false;

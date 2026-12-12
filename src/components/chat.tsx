@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Hash, Search, UserPlus, Users, Volume2 } from 'lucide-react';
+import { ArrowLeft, Hash, Pin, Search, UserPlus, Users, Volume2 } from 'lucide-react';
 import { channelById, guildById, openModal, store, useApp } from '../lib/store';
 import {
   loadMessages,
@@ -8,12 +8,15 @@ import {
   type ReplyTarget,
 } from '../lib/chat';
 import type { GuildMember, Message } from '../lib/types';
-import { readScroll, saveScroll } from '../lib/scrollMemory';
+import { holdAnchor, readScroll, saveScroll, type SavedScroll } from '../lib/scrollMemory';
+import { fullStamp } from '../lib/time';
+import { useNow } from '../lib/useNow';
 import { EmptyState, Logo } from './ui';
 import { MessageRow } from './chat/messageRow';
 import { DayDivider, sameDay } from './chat/dayDivider';
 import { Composer } from './chat/composer';
 import { ThreadPanel } from './chat/threadPanel';
+import { PinnedPanel } from './chat/pinnedPanel';
 import { VoiceStage } from './chat/voiceStage';
 import { Palette } from './Palette';
 
@@ -32,8 +35,14 @@ export function ChatView() {
   const channel = useApp((state) => channelById(state, state.activeChannelId)?.channel ?? null);
   const guild = useApp((state) => guildById(state, state.activeGuildId));
   const guildId = useApp((state) => state.activeGuildId);
+  const me = useApp((state) => state.user);
+  const now = useNow();
+  const myMember = guild?.members.find((member) => member.id === me?.id);
+  const timeoutUntil = myMember?.timeoutUntil ?? 0;
+  const timedOut = timeoutUntil > now;
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
+  const [pinsOpen, setPinsOpen] = useState(false);
 
   useEffect(() => {
     function onOpenThread(event: Event) {
@@ -49,6 +58,7 @@ export function ChatView() {
   useEffect(() => {
     setReplyTo(null);
     setThreadId(null);
+    setPinsOpen(false);
     setFindInChannel(false);
   }, [channel?.id]);
 
@@ -98,6 +108,17 @@ export function ChatView() {
           {channel.type === 'text' ? (
             <button
               type="button"
+              onClick={() => setPinsOpen(true)}
+              className="rounded-lg p-2 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+              title="Pinned messages"
+              aria-label="Pinned messages"
+            >
+              <Pin size={16} />
+            </button>
+          ) : null}
+          {channel.type === 'text' ? (
+            <button
+              type="button"
               onClick={() => setFindInChannel(true)}
               className="rounded-lg p-2 text-slate-400 transition hover:bg-ink-700 hover:text-white"
               title={`Search in #${channel.name}`}
@@ -143,15 +164,23 @@ export function ChatView() {
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <MessageList
               channelId={channel.id}
+              canPin={guild?.role === 'owner' || guild?.role === 'admin'}
               onReply={setReplyTo}
               onOpenThread={(message) => setThreadId(message.id)}
             />
-            <Composer
-              channelId={channel.id}
-              channelName={channel.name}
-              replyTo={replyTo}
-              onCancelReply={() => setReplyTo(null)}
-            />
+            {timedOut ? (
+              <div className="border-t border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-xs leading-relaxed text-amber-200">
+                You are timed out in this server until {fullStamp(timeoutUntil)}. You can still
+                read, but you cannot post, react or join voice.
+              </div>
+            ) : (
+              <Composer
+                channelId={channel.id}
+                channelName={channel.name}
+                replyTo={replyTo}
+                onCancelReply={() => setReplyTo(null)}
+              />
+            )}
           </div>
           {threadId ? (
             <ThreadPanel
@@ -162,6 +191,13 @@ export function ChatView() {
           ) : null}
         </div>
       )}
+      {pinsOpen && channel ? (
+        <PinnedPanel
+          channelId={channel.id}
+          canPin={guild?.role === 'owner' || guild?.role === 'admin'}
+          onClose={() => setPinsOpen(false)}
+        />
+      ) : null}
       {findInChannel && channel ? (
         <Palette
           scope={{ id: channel.id, name: channel.name }}
@@ -176,10 +212,12 @@ export function ChatView() {
 
 function MessageList({
   channelId,
+  canPin,
   onReply,
   onOpenThread,
 }: {
   channelId: string;
+  canPin: boolean;
   onReply: (target: ReplyTarget) => void;
   onOpenThread: (message: Message) => void;
 }) {
@@ -197,30 +235,150 @@ function MessageList({
   // scroll event, so a new picture does not pull a reader away from old text.
   const lastDistance = useRef(0);
   const restored = useRef(false);
+  const restoring = useRef(false);
+  const savedRef = useRef<SavedScroll | null>(null);
+  const olderRun = useRef<Promise<boolean> | null>(null);
+  const loadingOlder = useRef(false);
   const [showJump, setShowJump] = useState(false);
+  const hasMessages = messages.length > 0;
+
+  // One older-page request at a time. A restore and a scroll to the top can
+  // ask together; two answers would prepend the same page twice.
+  function loadOlderOnce() {
+    if (olderRun.current) return olderRun.current;
+    loadingOlder.current = true;
+    const run = loadOlder(channelId)
+      .then(() => true)
+      .finally(() => {
+        loadingOlder.current = false;
+        if (olderRun.current === run) olderRun.current = null;
+      });
+    olderRun.current = run;
+    return run;
+  }
 
   useLayoutEffect(() => {
     setEditingId(null);
     restored.current = false;
     const saved = readScroll(`channel:${channelId}`);
+    savedRef.current = saved;
+    olderRun.current = null;
+    loadingOlder.current = false;
     stick.current = !saved;
     // Keep the next message effect from pulling a restored reader to the end.
     lastDistance.current = saved ? Math.max(saved.bottom, 500) : 0;
-    const node = scrollRef.current;
-    if (!saved && node) node.scrollTop = node.scrollHeight;
+    restoring.current = Boolean(saved);
+    if (!saved) {
+      restored.current = true;
+      const node = scrollRef.current;
+      if (node) node.scrollTop = node.scrollHeight;
+    }
   }, [channelId]);
 
   useLayoutEffect(() => {
-    if (restored.current || messages.length === 0) return;
+    if (restored.current || !hasMessages) return;
+    const saved = savedRef.current;
     const node = scrollRef.current;
-    if (!node) return;
-    const saved = readScroll(`channel:${channelId}`);
-    if (saved && saved.bottom >= 120) node.scrollTop = saved.top;
-    else node.scrollTop = node.scrollHeight;
-    stick.current = !saved || saved.bottom < 120;
-    lastDistance.current = node.scrollHeight - node.scrollTop - node.clientHeight;
-    restored.current = true;
-  }, [channelId, messages.length]);
+    if (!saved || !node) {
+      restored.current = true;
+      restoring.current = false;
+      return;
+    }
+
+    let cancelled = false;
+    const finish = () => {
+      if (cancelled) return;
+      const bottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+      stick.current = bottom < 120;
+      lastDistance.current = bottom;
+      restored.current = true;
+      restoring.current = false;
+    };
+    const applySaved = () => {
+      if (saved.bottom < 120) {
+        node.scrollTop = node.scrollHeight;
+        finish();
+        return true;
+      }
+      if (holdAnchor(node, saved)) {
+        finish();
+        return true;
+      }
+      return false;
+    };
+
+    void (async () => {
+      if (applySaved()) return;
+      // The saved message can be older than the newest page. Walk back until it
+      // is in the DOM, so the reader lands on the same words, not a clamped pixel.
+      let pages = 0;
+      while (!cancelled && pages < 12) {
+        if (store.get().hasMore[channelId] === false) break;
+        const height = node.scrollHeight;
+        await loadOlderOnce();
+        pages += 1;
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        if (cancelled) return;
+        if (applySaved()) return;
+        if (node.scrollHeight === height) break;
+      }
+      if (cancelled) return;
+      // The message was deleted or is too far back. Keep the old pixel position
+      // clamped to what is loaded, rather than silently jumping to the bottom.
+      if (saved.bottom < 120) node.scrollTop = node.scrollHeight;
+      else node.scrollTop = Math.min(saved.top, Math.max(0, node.scrollHeight - node.clientHeight));
+      finish();
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [channelId, hasMessages]);
+
+  // A safety net for a cancelled or slow restore: if the saved message is in
+  // the list but the view is still elsewhere, put it back once the layout has
+  // settled. Any real input cancels this, so it never fights the reader.
+  useEffect(() => {
+    const saved = savedRef.current;
+    if (!saved?.anchorId || saved.bottom < 120) return;
+    let stopped = false;
+    let tries = 0;
+    const stop = () => {
+      stopped = true;
+      window.clearTimeout(first);
+      window.clearInterval(timer);
+      window.removeEventListener('wheel', stop);
+      window.removeEventListener('touchstart', stop);
+      window.removeEventListener('pointerdown', stop);
+      window.removeEventListener('keydown', stop);
+    };
+    const tick = () => {
+      if (stopped) return;
+      if (restored.current) {
+        stop();
+        return;
+      }
+      const node = scrollRef.current;
+      if (!node) return;
+      if (holdAnchor(node, saved)) {
+        const bottom = node.scrollHeight - node.scrollTop - node.clientHeight;
+        stick.current = bottom < 120;
+        lastDistance.current = bottom;
+        restored.current = true;
+        restoring.current = false;
+        stop();
+      } else if (++tries > 14) {
+        stop();
+      }
+    };
+    window.addEventListener('wheel', stop, { passive: true, once: true });
+    window.addEventListener('touchstart', stop, { passive: true, once: true });
+    window.addEventListener('pointerdown', stop, { passive: true, once: true });
+    window.addEventListener('keydown', stop, { once: true });
+    const first = window.setTimeout(tick, 300);
+    const timer = window.setInterval(tick, 350);
+    return stop;
+  }, [channelId]);
 
   useEffect(() => {
     const onLeave = () => saveScroll(`channel:${channelId}`, scrollRef.current);
@@ -235,9 +393,11 @@ function MessageList({
   }, [channelId]);
 
   useLayoutEffect(() => {
+    if (restoring.current || loadingOlder.current) return;
     const node = scrollRef.current;
     if (!node) return;
-    const wasAtBottom = stick.current || lastDistance.current < 120;
+    const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
+    const wasAtBottom = stick.current && (distance < 120 || lastDistance.current < 120);
     stick.current = wasAtBottom;
     if (wasAtBottom) node.scrollTop = node.scrollHeight;
   }, [messages]);
@@ -262,15 +422,17 @@ function MessageList({
   }, [channelId, messages.length]);
 
   function onScroll() {
+    if (restoring.current) return;
     const node = scrollRef.current;
     if (!node) return;
     const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
     stick.current = distance < 120;
+    lastDistance.current = distance;
     setShowJump(distance > 420);
     saveScroll(`channel:${channelId}`, node);
-    if (node.scrollTop < 60 && hasMore) {
+    if (node.scrollTop < 60 && hasMore && !loadingOlder.current) {
       const previous = node.scrollHeight;
-      void loadOlder(channelId).then(() => {
+      void loadOlderOnce().then(() => {
         requestAnimationFrame(() => {
           const target = scrollRef.current;
           if (!target) return;
@@ -283,7 +445,7 @@ function MessageList({
   const canModerate = role === 'owner' || role === 'admin';
 
   const beforeRender = scrollRef.current;
-  if (beforeRender) {
+  if (beforeRender && !restoring.current) {
     lastDistance.current =
       beforeRender.scrollHeight - beforeRender.scrollTop - beforeRender.clientHeight;
   }
@@ -318,7 +480,7 @@ function MessageList({
             const isOwn = currentUserId === message.authorId;
 
             return (
-              <div key={message.id}>
+              <div key={message.id} data-message-id={message.id}>
                 {newDay ? <DayDivider at={message.createdAt} /> : null}
                 <MessageRow
                   message={message}
@@ -326,6 +488,7 @@ function MessageList({
                   grouped={grouped}
                   isOwn={isOwn}
                   canDelete={isOwn || canModerate}
+                  canPin={canPin}
                   presences={presence}
                   currentUserId={currentUserId}
                   editing={editingId === message.id}

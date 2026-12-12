@@ -58,14 +58,29 @@ export async function saveGif(gifUrl, ownerId) {
   const stated = Number(answer.headers.get('content-length') ?? 0);
   if (stated > MAX_GIF_BYTES) return { ok: false, status: 400, error: 'That GIF is too large.' };
 
+  // A host may omit Content-Length, so count while reading and stop as soon as
+  // the cap is passed. Buffering first would let a huge response use the RAM.
   let bytes;
   try {
-    bytes = Buffer.from(await answer.arrayBuffer());
+    const reader = answer.body?.getReader();
+    if (!reader) throw new Error('No body');
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_GIF_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, status: 400, error: 'That GIF is too large.' };
+      }
+      chunks.push(Buffer.from(value));
+    }
+    bytes = Buffer.concat(chunks, total);
   } catch {
     return { ok: false, status: 400, error: 'That GIF could not be fetched.' };
   }
   if (bytes.length === 0) return { ok: false, status: 400, error: 'That GIF was empty.' };
-  if (bytes.length > MAX_GIF_BYTES) return { ok: false, status: 400, error: 'That GIF is too large.' };
 
   const id = crypto.randomUUID();
   await saveMedia({ id, ownerId, kind: 'message', mime, bytes, createdAt: Date.now() });

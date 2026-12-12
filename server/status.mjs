@@ -64,8 +64,19 @@ async function counts() {
  * Public health answer for monitors and the status page. No secrets, no
  * hostnames: only whether the database answers and how busy the app is.
  */
+let cachedStatus = null;
+let cachedAt = 0;
+const STATUS_CACHE_MS = 5000;
+
 export async function statusHandler(_req, res) {
   const empty = { users: 0, guilds: 0, messages: 0 };
+  // The public page polls this route. A short cache keeps a crowd from turning
+  // every poll into three full table counts.
+  if (cachedStatus && Date.now() - cachedAt < STATUS_CACHE_MS) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json(cachedStatus);
+    return;
+  }
   // Ask the other machines before saying anything about their place. A region
   // with no answer stays unknown instead of painted green.
   const [data, peers, email] = await Promise.all([
@@ -92,7 +103,7 @@ export async function statusHandler(_req, res) {
   const emailBroken = mail.state !== 'ok' && mail.state !== 'off';
 
   res.setHeader('Cache-Control', 'no-store');
-  res.status(200).json({
+  const body = {
     ok: database === 'up' && !emailBroken,
     version,
     // Which machine answered, and every place this deployment covers.
@@ -112,5 +123,8 @@ export async function statusHandler(_req, res) {
       checkedAt: mail.checkedAt,
     },
     checkedAt: Date.now(),
-  });
+  };
+  cachedStatus = body;
+  cachedAt = Date.now();
+  res.status(200).json(body);
 }

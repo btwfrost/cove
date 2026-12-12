@@ -15,6 +15,15 @@ export const COLORS = [
 
 export const BASE_ROLE_IDS = ['owner', 'admin', 'member'];
 
+/** The timeout lengths the server accepts. 0 clears an active timeout. */
+export const TIMEOUT_CHOICES = [
+  { minutes: 60, label: '1 hour' },
+  { minutes: 300, label: '5 hours' },
+  { minutes: 1440, label: '1 day' },
+  { minutes: 10080, label: '1 week' },
+  { minutes: 40320, label: '4 weeks' },
+];
+
 /** The bits a made role may hold. Matches what the server accepts. */
 export const MADE_ROLE_PERMISSIONS: { id: PermissionName; label: string; hint: string }[] = [
   { id: 'sendMessages', label: 'Send messages', hint: 'Talk in text channels' },
@@ -22,6 +31,8 @@ export const MADE_ROLE_PERMISSIONS: { id: PermissionName; label: string; hint: s
   { id: 'createInvites', label: 'Create invites', hint: 'Make invite links' },
   { id: 'manageChannels', label: 'Manage channels', hint: 'Create, rename, delete channels' },
   { id: 'mentionEveryone', label: 'Mention everyone', hint: 'Use @everyone and @here' },
+  { id: 'timeoutMembers', label: 'Time people out', hint: 'Stop a member from posting for a while' },
+  { id: 'banMembers', label: 'Ban people', hint: 'Remove a member and block their return' },
 ];
 
 export const PERMISSION_LABEL: Record<string, string> = Object.fromEntries(
@@ -50,6 +61,8 @@ export const ROLE_ROWS: { label: string; owner: string; admin: string; member: s
   { label: 'Make admins and take admin away', owner: 'Yes', admin: 'No', member: 'No' },
   { label: 'Remove members', owner: 'Everyone', admin: 'Members', member: 'No' },
   { label: 'Remove another admin', owner: 'Yes', admin: 'No', member: 'No' },
+  { label: 'Time people out', owner: 'Everyone', admin: 'Members', member: 'No' },
+  { label: 'Ban people', owner: 'Everyone', admin: 'Members', member: 'No' },
   { label: 'Create invite codes', owner: 'Yes', admin: 'Yes', member: 'Yes' },
   { label: 'Hand over the server', owner: 'Yes', admin: 'No', member: 'No' },
   { label: 'Delete the server', owner: 'Yes', admin: 'No', member: 'No' },

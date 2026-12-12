@@ -508,6 +508,8 @@ function createMainWindow() {
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
+      // The web app reads this to tell the user when a newer build is ready.
+      additionalArguments: [`--cove-version=${app.getVersion()}`],
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,

@@ -25,6 +25,12 @@ export type State = {
   turnstileSiteKey: string;
   /** True when the server can send email codes. */
   emailSignup: boolean;
+  /** Newest Windows build the server offers, and the oldest it will sign in. */
+  desktopVersion: string;
+  desktopMinimum: string;
+  downloadUrl: string;
+  /** The server saw an old desktop agent, even if the shell cannot name it. */
+  desktopOutdated: boolean;
   activeGuildId: string | null;
   activeChannelId: string | null;
   messages: Record<string, Message[]>;
@@ -78,6 +84,10 @@ export const initialState: State = {
   siteOrigin: null,
   turnstileSiteKey: '',
   emailSignup: false,
+  desktopVersion: '',
+  desktopMinimum: '1.0.11',
+  downloadUrl: '/download/windows',
+  desktopOutdated: false,
   activeGuildId: null,
   activeChannelId: null,
   messages: {},

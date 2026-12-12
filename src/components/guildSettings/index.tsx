@@ -5,14 +5,18 @@ import { Overview } from './overview';
 import { Roles } from './roles';
 import { Members } from './members';
 import { Invites } from './invites';
+import { Bans } from './bans';
+import { Audit } from './audit';
 import { Danger } from './danger';
 
-type Tab = 'overview' | 'roles' | 'members' | 'invites' | 'danger';
+type Tab = 'overview' | 'roles' | 'members' | 'bans' | 'audit' | 'invites' | 'danger';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'roles', label: 'Roles' },
   { id: 'members', label: 'Members' },
+  { id: 'bans', label: 'Bans' },
+  { id: 'audit', label: 'Audit log' },
   { id: 'invites', label: 'Invites' },
   { id: 'danger', label: 'Danger zone' },
 ];
@@ -21,6 +25,8 @@ const TAB_SLUGS: Record<Tab, string> = {
   overview: '/settings/server',
   roles: '/settings/server/roles',
   members: '/settings/server/members',
+  bans: '/settings/server/bans',
+  audit: '/settings/server/audit',
   invites: '/settings/server/invites',
   danger: '/settings/server/danger',
 };
@@ -71,6 +77,10 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
   }, []);
 
   if (!guild) return null;
+  const canModerate = guild.role === 'owner' || guild.role === 'admin';
+  const tabs = TABS.filter((entry) =>
+    entry.id === 'bans' || entry.id === 'audit' ? canModerate : true,
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-ink-900">
@@ -94,7 +104,7 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
 
       <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
         <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-ink-800 p-2 sm:w-56 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:border-r sm:p-3">
-          {TABS.map((entry) => (
+          {tabs.map((entry) => (
             <button
               key={entry.id}
               type="button"
@@ -117,6 +127,8 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
             {tab === 'overview' ? <Overview guild={guild} /> : null}
             {tab === 'roles' ? <Roles guild={guild} /> : null}
             {tab === 'members' ? <Members guild={guild} /> : null}
+            {tab === 'bans' ? <Bans guild={guild} /> : null}
+            {tab === 'audit' ? <Audit guild={guild} /> : null}
             {tab === 'invites' ? <Invites guild={guild} /> : null}
             {tab === 'danger' ? <Danger guild={guild} /> : null}
           </div>

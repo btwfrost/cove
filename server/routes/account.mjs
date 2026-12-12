@@ -75,6 +75,28 @@ import {
   takeRecovery,
   verifyTotp,
 } from '../totp.mjs';
+import { installer } from '../pages.mjs';
+
+// The first build with the Turnstile sign-in and the current updater. Older
+// desktop builds cannot finish a login, so they get a clear update message
+// instead of a misleading "wrong password".
+const DESKTOP_MINIMUM = '1.0.11';
+
+function desktopVersionOf(request) {
+  const match = /CoveDesktop\/(\d+(?:\.\d+){1,3})/.exec(String(request.headers['user-agent'] ?? ''));
+  return match ? match[1] : null;
+}
+
+function versionOlder(given, minimum) {
+  const left = given.split('.').map(Number);
+  const right = minimum.split('.').map(Number);
+  for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
+    const a = left[i] ?? 0;
+    const b = right[i] ?? 0;
+    if (a !== b) return a < b;
+  }
+  return false;
+}
 
 
 /** Routes in this file receive the shared helpers from `api.mjs`. */
@@ -295,6 +317,15 @@ export function addAccountRoutes(express, router, deps) {
     if (!rateLimit(`login:${ip}`, 25, 10 * 60_000))
       return fail(res, 429, 'Too many attempts. Wait a few minutes.');
 
+    const desktop = desktopVersionOf(req);
+    if (desktop && versionOlder(desktop, DESKTOP_MINIMUM)) {
+      return fail(
+        res,
+        426,
+        `This Cove is ${desktop}. Update to ${DESKTOP_MINIMUM} or newer to sign in: covevoice.com/download/windows`,
+      );
+    }
+
     // The bot check comes before the password check, so a script cannot use
     // this route to guess passwords even when it knows a username.
     const bot = await verifyTurnstile(String(req.body?.turnstileToken ?? ''), ip);
@@ -472,11 +503,19 @@ export function addAccountRoutes(express, router, deps) {
     res.json({ user: { ...user, email: row?.email ?? null, emailVerified: Boolean(row?.email_verified) } });
   });
 
-  router.get('/config', (_req, res) => {
+  router.get('/config', (req, res) => {
+    const desktop = desktopVersionOf(req);
     res.json({
       turnstileSiteKey: turnstileEnabled() ? turnstileSiteKey() : '',
       siteOrigin: process.env.SITE_ORIGIN || null,
       emailSignup: emailSignupOn(),
+      desktopVersion: installer().version,
+      desktopMinimum: DESKTOP_MINIMUM,
+      downloadUrl: '/download/windows',
+      // Old shells do not report a usable version to the page. Their own user
+      // agent still names the build, so an already signed-in window can show
+      // the update banner too.
+      desktopOutdated: Boolean(desktop && versionOlder(desktop, DESKTOP_MINIMUM)),
     });
   });
 

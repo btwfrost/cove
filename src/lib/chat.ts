@@ -9,40 +9,55 @@ import type { Guild, Message, PresenceStatus, User } from './types';
  * what is already on screen and adds the messages that arrived while the tab
  * was cut off, in time order, so a long outage leaves no hole.
  */
-export async function loadMessages(channelId: string, refresh = false) {
+// Two parts of the app ask for the first page at the same time (boot and the
+// open channel). Sharing one request stops a late answer from replacing older
+// pages that the reader's restore already loaded.
+const initialLoads = new Map<string, Promise<void>>();
+
+export function loadMessages(channelId: string, refresh = false): Promise<void> {
+  const running = initialLoads.get(channelId);
+  if (running) return running;
+
   const state = store.get();
   const known = state.messages[channelId];
   if (known && !refresh) {
     markRead(channelId);
-    return;
+    return Promise.resolve();
   }
-  try {
-    const data = await api.messages(channelId);
-    let fetched = data.messages;
-    // A reconnect after a long outage can miss more than one page. Walk back
-    // until a page overlaps the messages already on screen, so the hole is
-    // closed, not just the newest page. Twelve pages is a safe limit.
-    if (refresh && known && known.length > 0) {
-      fetched = await collectBackfill(
-        { messages: fetched, hasMore: data.hasMore },
-        known[0].createdAt,
-        (before) => api.messages(channelId, before),
-      );
+
+  const task = (async () => {
+    try {
+      const data = await api.messages(channelId);
+      let fetched = data.messages;
+      // A reconnect after a long outage can miss more than one page. Walk back
+      // until a page overlaps the messages already on screen, so the hole is
+      // closed, not just the newest page. Twelve pages is a safe limit.
+      if (refresh && known && known.length > 0) {
+        fetched = await collectBackfill(
+          { messages: fetched, hasMore: data.hasMore },
+          known[0].createdAt,
+          (before) => api.messages(channelId, before),
+        );
+      }
+      store.set((current) => {
+        const before = current.messages[channelId];
+        const list = refresh && before ? mergeInTimeOrder(before, fetched) : fetched;
+        return {
+          messages: { ...current.messages, [channelId]: list },
+          hasMore:
+            refresh && before ? current.hasMore : { ...current.hasMore, [channelId]: data.hasMore },
+        };
+      });
+      // A tab in the background must not mark messages it never showed as read.
+      if (!refresh || !document.hidden) markRead(channelId);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not load messages.', 'error');
+    } finally {
+      initialLoads.delete(channelId);
     }
-    store.set((current) => {
-      const before = current.messages[channelId];
-      const list = refresh && before ? mergeInTimeOrder(before, fetched) : fetched;
-      return {
-        messages: { ...current.messages, [channelId]: list },
-        hasMore:
-          refresh && before ? current.hasMore : { ...current.hasMore, [channelId]: data.hasMore },
-      };
-    });
-    // A tab in the background must not mark messages it never showed as read.
-    if (!refresh || !document.hidden) markRead(channelId);
-  } catch (error) {
-    toast(error instanceof Error ? error.message : 'Could not load messages.', 'error');
-  }
+  })();
+  initialLoads.set(channelId, task);
+  return task;
 }
 
 export async function loadOlder(channelId: string) {
