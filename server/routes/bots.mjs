@@ -2,9 +2,16 @@
 import crypto from 'node:crypto';
 import { all, one, run } from '../db.mjs';
 import { requireAuth } from '../auth.mjs';
-import { broadcastChannel, broadcastGuild } from '../hub.mjs';
+import { broadcastChannel, broadcastGuild, sendToUser } from '../hub.mjs';
 import { publicUser } from '../public.mjs';
-import { channelAccess, ROLE_ADMIN, ROLE_OWNER } from '../perms.mjs';
+import {
+  ROLE_ADMIN,
+  ROLE_OWNER,
+  channelAccess,
+  viewableChannelIds,
+} from '../perms.mjs';
+import { cleanDisplayName } from '../names.mjs';
+import { saveMedia } from '../mediaStore.mjs';
 import { invalidateGuildCache } from '../rooms.mjs';
 import { botFromRequest, botPayload, botScopes, hashBotToken, newBotToken } from '../bots.mjs';
 
@@ -29,10 +36,28 @@ const RESERVED = new Set([
   'staff',
 ]);
 const MAX_CONTENT = 4000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// A bot updates `last_used_at` on every call. A busy bot would turn that into
+// two database writes a request, so the touch is shared by a whole minute.
+const BOT_ACTIVITY_MS = 60_000;
+const botActivity = new Map();
+
+const BOT_COLUMNS = `u.id, b.user_id, b.owner_id, b.created_at, b.scopes,
+  u.username, u.display_name, u.avatar_color, u.tag, u.status, u.bio,
+  u.avatar_media_id, u.banner_media_id`;
 
 function text(value, max) {
   if (typeof value !== 'string') return '';
   return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim().slice(0, max);
+}
+
+// A name that reads as staff or as Cove itself is refused, in username or
+// display name, however it is spaced or punctuated.
+function looksOfficial(value) {
+  const words = value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  if (!words) return false;
+  if (words.startsWith('cove')) return true;
+  return words.split(/ +/).some((word) => RESERVED.has(word));
 }
 
 function botView(row) {
@@ -72,27 +97,132 @@ async function mayManage(guildId, userId) {
 
 async function ownBot(botId, ownerId) {
   return one(
-    `SELECT b.user_id, b.owner_id, b.created_at, b.scopes, u.username, u.display_name, u.avatar_color, u.tag
+    `SELECT ${BOT_COLUMNS}
        FROM bots b JOIN users u ON u.id = b.user_id
       WHERE b.user_id = $1 AND b.owner_id = $2`,
     [botId, ownerId],
   );
 }
 
-export function addBotRoutes(router, deps) {
-  const { fail, rateLimit, now, shapeMessage } = deps;
+async function botById(botId) {
+  return one(
+    `SELECT ${BOT_COLUMNS}
+       FROM bots b JOIN users u ON u.id = b.user_id
+      WHERE b.user_id = $1`,
+    [botId],
+  );
+}
+
+/** One profile edit, used by the owner route and the bot-token route. */
+async function editBotProfile(bot, body, owners) {
+  const sets = [];
+  const params = [];
+  const set = (column, value) => {
+    params.push(value);
+    sets.push(`${column} = $${params.length}`);
+  };
+
+  if (body?.displayName !== undefined) {
+    const checked = cleanDisplayName(body.displayName);
+    if (!checked.ok) return { status: 400, error: checked.error };
+    if (looksOfficial(checked.value)) {
+      return { status: 400, error: 'That name looks official. Pick another.' };
+    }
+    set('display_name', checked.value);
+  }
+  if (typeof body?.bio === 'string') set('bio', text(body.bio, 190) || null);
+
+  const media = [];
+  for (const [field, column, kind, allowed] of [
+    ['avatarMediaId', 'avatar_media_id', 'avatar', ['avatar', 'bot-avatar']],
+    ['bannerMediaId', 'banner_media_id', 'banner', ['banner', 'bot-banner']],
+  ]) {
+    if (!body || !(field in body)) continue;
+    const value = body[field];
+    if (value === null || value === '') {
+      set(column, null);
+      continue;
+    }
+    if (typeof value !== 'string' || !UUID.test(value)) {
+      return { status: 400, error: 'That image is not valid.' };
+    }
+    set(column, value);
+    media.push({ id: value, kind, allowed });
+  }
+
+  if (sets.length === 0) return { status: 400, error: 'Change something first.' };
+
+  // One ownership check covers the avatar and the banner. A bot may point at a
+  // picture its owner uploaded, which is how the owner sets it in the app;
+  // the token route may also use a picture the bot uploaded itself.
+  if (media.length > 0) {
+    const rows = await all(
+      'SELECT id, kind FROM media WHERE id = ANY($1::text[]) AND owner_id = ANY($2::text[])',
+      [media.map((entry) => entry.id), owners],
+    );
+    const owned = new Map(rows.map((row) => [row.id, row.kind]));
+    for (const entry of media) {
+      const found = owned.get(entry.id);
+      if (!found) return { status: 400, error: 'That image is not yours.' };
+      if (!entry.allowed.includes(found)) {
+        return { status: 400, error: `That image is not a bot ${entry.kind}.` };
+      }
+    }
+  }
+
+  const botId = bot.user_id ?? bot.id;
+  params.push(botId);
+  await run(
+    `UPDATE users SET ${sets.join(', ')} WHERE id = $${params.length} AND is_bot = TRUE`,
+    params,
+  );
+  return { bot: await botById(botId) };
+}
+
+/** Tell the servers that hold the bot about its new name, picture and bio. */
+async function announceBotProfile(row) {
+  if (!row) return;
+  const guilds = await all('SELECT guild_id FROM guild_members WHERE user_id = $1', [row.user_id]);
+  const user = publicUser(row);
+  for (const entry of guilds) {
+    await broadcastGuild(entry.guild_id, { type: 'user:update', user });
+  }
+  sendToUser(row.user_id, { type: 'user:update', user });
+}
+
+export function addBotRoutes(express, router, deps) {
+  const { fail, rateLimit, now, shapeMessage, imageMime, MAX_IMAGE } = deps;
 
   /* ------------------------------------------------------------ developer */
 
   router.get('/bots', requireAuth, async (req, res) => {
     const rows = await all(
-      `SELECT b.user_id, b.owner_id, b.created_at, b.scopes, u.username, u.display_name, u.avatar_color, u.tag
+      `SELECT ${BOT_COLUMNS}
          FROM bots b JOIN users u ON u.id = b.user_id
         WHERE b.owner_id = $1 ORDER BY b.created_at`,
       [req.user.id],
     );
-    const bots = [];
-    for (const row of rows) bots.push({ ...botView(row), servers: await serversFor(row.user_id) });
+    // One query for every bot's servers, not one query per bot. The old loop
+    // made a page of 20 bots send 20 extra statements before it could answer.
+    const ids = rows.map((row) => row.user_id);
+    const serverRows = ids.length
+      ? await all(
+          `SELECT m.user_id, g.id, g.name
+             FROM guild_members m JOIN guilds g ON g.id = m.guild_id
+            WHERE m.user_id = ANY($1::text[]) ORDER BY g.name`,
+          [ids],
+        )
+      : [];
+    const byBot = new Map();
+    for (const entry of serverRows) {
+      const list = byBot.get(entry.user_id) ?? [];
+      list.push({ id: entry.id, name: entry.name });
+      byBot.set(entry.user_id, list);
+    }
+    const bots = rows.map((row) => ({
+      ...botView(row),
+      servers: byBot.get(row.user_id) ?? [],
+    }));
     res.json({
       bots,
       servers: await all(
@@ -137,6 +267,25 @@ export function addBotRoutes(router, deps) {
     res.status(201).json({ bot: botView(row), token });
   });
 
+  router.patch('/bots/:id', requireAuth, async (req, res) => {
+    const bot = await ownBot(req.params.id, req.user.id);
+    if (!bot) return fail(res, 404, 'No such bot.');
+    if (!rateLimit(`bot-profile:${bot.user_id}`, 30, 60_000)) {
+      return fail(res, 429, 'Too many profile changes. Try again in a minute.');
+    }
+    try {
+      const result = await editBotProfile(bot, req.body, [req.user.id]);
+      if (result.error) return fail(res, result.status, result.error);
+      await announceBotProfile(result.bot);
+      res.json({
+        bot: { ...botView(result.bot), servers: await serversFor(bot.user_id) },
+      });
+    } catch (error) {
+      console.error('[bots] profile', error.message);
+      fail(res, 500, 'Could not save the bot profile.');
+    }
+  });
+
   router.post('/bots/:id/token', requireAuth, async (req, res) => {
     const bot = await ownBot(req.params.id, req.user.id);
     if (!bot) return fail(res, 404, 'No such bot.');
@@ -151,13 +300,47 @@ export function addBotRoutes(router, deps) {
   router.delete('/bots/:id', requireAuth, async (req, res) => {
     const bot = await ownBot(req.params.id, req.user.id);
     if (!bot) return fail(res, 404, 'No such bot.');
-    const guilds = await all('SELECT guild_id FROM guild_members WHERE user_id = $1', [bot.user_id]);
-    await run('DELETE FROM users WHERE id = $1', [bot.user_id]);
-    invalidateGuildCache(bot.user_id);
-    for (const entry of guilds) {
-      await broadcastGuild(entry.guild_id, { type: 'guild:members', guildId: entry.guild_id });
+    try {
+      const guilds = await all('SELECT guild_id FROM guild_members WHERE user_id = $1', [
+        bot.user_id,
+      ]);
+      // A bot's messages must stay readable. Deleting the user row would
+      // cascade them away, so revoke the bot row and turn the account into a
+      // name on old messages: no token, no servers, no bio and no pictures.
+      await run('DELETE FROM bots WHERE user_id = $1', [bot.user_id]);
+      const retiredName = `dbot_${bot.user_id.replace(/-/g, '').slice(0, 12)}`;
+      await run(
+        `UPDATE users
+            SET username = $2, bio = NULL, avatar_media_id = NULL,
+                banner_media_id = NULL, status = 'offline'
+          WHERE id = $1`,
+        [bot.user_id, retiredName],
+      );
+      await run('DELETE FROM guild_member_roles WHERE user_id = $1', [bot.user_id]);
+      await run('DELETE FROM guild_members WHERE user_id = $1', [bot.user_id]);
+
+      // Remove this bot's uploads and any unreferenced bot pictures its owner
+      // uploaded. A picture still used by another bot is kept.
+      await run(
+        `DELETE FROM media
+          WHERE owner_id = ANY($1::text[])
+            AND kind IN ('bot-avatar', 'bot-banner')
+            AND NOT EXISTS (
+              SELECT 1 FROM users
+               WHERE avatar_media_id = media.id OR banner_media_id = media.id
+            )`,
+        [[bot.user_id, bot.owner_id]],
+      );
+
+      invalidateGuildCache(bot.user_id);
+      for (const entry of guilds) {
+        await broadcastGuild(entry.guild_id, { type: 'guild:members', guildId: entry.guild_id });
+      }
+      res.status(204).end();
+    } catch (error) {
+      console.error('[bots] delete', error.message);
+      fail(res, 500, 'Could not delete the bot.');
     }
-    res.status(204).end();
   });
 
   router.post('/bots/:id/servers', requireAuth, async (req, res) => {
@@ -201,12 +384,21 @@ export function addBotRoutes(router, deps) {
     if (!bot) return fail(res, 401, 'Bad bot token.');
     req.bot = bot;
     const time = now();
-    void run('UPDATE bots SET last_used_at = $1 WHERE user_id = $2', [time, bot.id]).catch(
-      () => undefined,
-    );
-    void run('UPDATE users SET last_seen = $1 WHERE id = $2', [time, bot.id]).catch(
-      () => undefined,
-    );
+    // A polling bot calls this route many times a minute. The owner UI only
+    // needs a recent time, so one statement a minute is enough. A CTE keeps
+    // both timestamps in that one statement instead of two.
+    const last = botActivity.get(bot.id) ?? 0;
+    if (time - last >= BOT_ACTIVITY_MS) {
+      if (botActivity.size > 10_000) botActivity.clear();
+      botActivity.set(bot.id, time);
+      void run(
+        `WITH touched AS (
+           UPDATE bots SET last_used_at = $1 WHERE user_id = $2 RETURNING user_id
+         )
+         UPDATE users SET last_seen = $1 WHERE id = $2`,
+        [time, bot.id],
+      ).catch(() => undefined);
+    }
     next();
   }
 
@@ -226,6 +418,58 @@ export function addBotRoutes(router, deps) {
     res.json({ bot: botPayload(req.bot), guilds: await serversFor(req.bot.id) });
   });
 
+  // A bot token can update the same profile fields as its owner. Display name,
+  // bio and pictures are public; scopes, ownership and username stay fixed.
+  router.patch('/bot/me', needs('write'), async (req, res) => {
+    if (!rateLimit(`bot-self-profile:${req.bot.id}`, 30, 60_000)) {
+      return fail(res, 429, 'Too many profile changes. Try again in a minute.');
+    }
+    try {
+      const result = await editBotProfile(req.bot, req.body, [req.bot.owner_id, req.bot.id]);
+      if (result.error) return fail(res, result.status, result.error);
+      await announceBotProfile(result.bot);
+      res.json({ bot: botPayload(result.bot) });
+    } catch (error) {
+      console.error('[bots] self profile', error.message);
+      fail(res, 500, 'Could not save the bot profile.');
+    }
+  });
+
+  // A token can upload its own picture or banner, then point the profile at
+  // the returned id. This is the missing half of Discord-style bot profiles:
+  // the bot can change its appearance without its owner's browser session.
+  router.post(
+    '/bot/media',
+    needs('write'),
+    express.raw({ type: ['image/*', 'application/octet-stream'], limit: '11mb' }),
+    async (req, res) => {
+      if (!rateLimit(`bot-media:${req.bot.id}`, 20, 60 * 60_000)) {
+        return fail(res, 429, 'Too many uploads. Try again later.');
+      }
+      const kind = String(req.query.kind ?? '');
+      if (kind !== 'bot-avatar' && kind !== 'bot-banner') {
+        return fail(res, 400, 'Pick bot-avatar or bot-banner.');
+      }
+      const body = Buffer.isBuffer(req.body) ? req.body : null;
+      if (!body || body.length === 0) return fail(res, 400, 'Send a file.');
+      if (body.length > MAX_IMAGE) {
+        return fail(res, 413, 'That image is too large. Keep it under 10 MB.');
+      }
+      const mime = imageMime(body);
+      if (!mime) return fail(res, 415, 'Use a PNG, JPEG, WebP or GIF image.');
+      const id = crypto.randomUUID();
+      await saveMedia({
+        id,
+        ownerId: req.bot.id,
+        kind,
+        mime,
+        bytes: body,
+        createdAt: now(),
+      });
+      res.status(201).json({ media: { id, url: `/api/media/${id}`, mime } });
+    },
+  );
+
   router.get('/bot/guilds', needs('read'), async (req, res) => {
     res.json({ guilds: await serversFor(req.bot.id) });
   });
@@ -236,11 +480,14 @@ export function addBotRoutes(router, deps) {
       "SELECT id, name, type, topic FROM channels WHERE guild_id = $1 AND type = 'text' ORDER BY position, created_at",
       [req.params.guildId],
     );
-    const channels = [];
-    for (const row of rows) {
-      const access = await channelAccess(row.id, req.params.guildId, req.bot.id, 'viewChannel');
-      if (access.ok) channels.push({ id: row.id, name: row.name, topic: row.topic ?? '' });
-    }
+    const visible = await viewableChannelIds(
+      rows.map((row) => row.id),
+      req.params.guildId,
+      req.bot.id,
+    );
+    const channels = rows
+      .filter((row) => visible.has(row.id))
+      .map((row) => ({ id: row.id, name: row.name, topic: row.topic ?? '' }));
     res.json({ channels });
   });
 
@@ -307,15 +554,6 @@ export function addBotRoutes(router, deps) {
     });
     res.status(201).json({ message });
   });
-
-  // A name that reads as staff or as Cove itself is refused, in username or
-  // display name, however it is spaced or punctuated.
-  function looksOfficial(value) {
-    const words = value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
-    if (!words) return false;
-    if (words.startsWith('cove')) return true;
-    return words.split(/ +/).some((word) => RESERVED.has(word));
-  }
 
   async function mayViewGuild(guildId, userId) {
     const row = await one('SELECT 1 AS n FROM guild_members WHERE guild_id = $1 AND user_id = $2', [

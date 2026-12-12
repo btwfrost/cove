@@ -4,6 +4,7 @@
 // hash is stored, so a database read cannot be used to act as a bot.
 import crypto from 'node:crypto';
 import { one } from './db.mjs';
+import { mediaUrl } from './public.mjs';
 
 export const BOT_TOKEN_PREFIX = 'cove_';
 const TOKEN_SHAPE = /^cove_[A-Za-z0-9_-]{30,}$/;
@@ -45,6 +46,9 @@ export function botPayload(row) {
     username: row.username,
     displayName: row.display_name,
     avatarColor: row.avatar_color,
+    avatarUrl: mediaUrl(row.avatar_media_id),
+    bannerUrl: mediaUrl(row.banner_media_id),
+    bio: row.bio ?? null,
     status: row.status === 'invisible' ? 'online' : (row.status ?? 'online'),
     tag: row.tag,
     isBot: true,

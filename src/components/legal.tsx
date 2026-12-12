@@ -43,6 +43,14 @@ const RULES: Doc = {
       ],
     },
     {
+      heading: 'Bots',
+      body: [
+        'A bot must show that it is a bot. Do not use one to pretend to be a person, a moderator, or Cove staff.',
+        'The owner of a bot is responsible for its code, its token, its profile and everything it posts.',
+        'Do not use a bot to spam, scrape, evade a rate limit or a ban, or send unwanted direct messages.',
+      ],
+    },
+    {
       heading: 'Reporting',
       body: [
         'Use the Report button on a message, or report a person from Account settings.',
@@ -83,11 +91,37 @@ const TERMS: Doc = {
       ],
     },
     {
+      heading: 'Bots and automation',
+      body: [
+        'You may make a bot and give it a profile, a picture, a banner and a bio. A bot is an account controlled by its owner, and the owner is responsible for what it says and does.',
+        'Keep a bot token private. A token acts as the bot, and anyone who has it can post as the bot until you rotate or delete it.',
+        'A bot must not pretend to be a person, a moderator, Cove staff, or another user. Do not use one to evade a ban, a rate limit or a block.',
+        'The bot API may be rate-limited, changed or stopped. Do not use it to scrape the service or to send bulk unsolicited messages.',
+        'Bot profiles are public to the people who can see the bot. Upload only a picture or banner you have the right to use.',
+      ],
+    },
+    {
       heading: 'Acceptable use',
       body: [
         'The community rules are part of these terms.',
         'Do not attack the service, other users, or the network it runs on.',
         'Do not use Cove for illegal activity.',
+      ],
+    },
+    {
+      heading: 'Copyright and illegal content',
+      body: [
+        'Post only content you own or have permission to use. This includes pictures, banners, server icons, bots and streamed media.',
+        'To report copyright infringement or other illegal content, use the contact page or write to support@covevoice.com. Include the address of the content, what it is, and why you say it is unlawful. For copyright, also say what work you own and how the content uses it.',
+        'The operator may remove or disable content while a report is checked. Accounts that repeatedly post infringing content may be closed.',
+        'Knowingly false or abusive reports break these rules and may end the reporting account.',
+      ],
+    },
+    {
+      heading: 'Security',
+      body: [
+        'Do not probe, scan, flood or break into Cove, its users or its providers. If you find a security problem, report it privately through the contact page instead of using it.',
+        'The operator may remove a message, restrict an account or block an address to protect the service and the people on it.',
       ],
     },
     {
@@ -109,7 +143,7 @@ const TERMS: Doc = {
       heading: 'Limits of responsibility',
       body: [
         'The service is provided “as is”. As far as the law allows, the operator is not liable for lost data, lost messages, or damage from using Cove.',
-        'Voice runs peer to peer. Audio travels between the browsers in a room, and the operator does not control that path.',
+        'Voice normally runs peer to peer. If two browsers cannot make a direct path, an encrypted TURN relay passes the packets. The relay does not record the audio, and the operator does not control the path between the browsers.',
         'Nothing here removes rights you have under consumer law that cannot be excluded.',
       ],
     },
@@ -135,8 +169,9 @@ const PRIVACY: Doc = {
         'Account: username, display name, email address, a bcrypt hash of your password (never the password itself), avatar colour, status, accent colour, bio, and — if you turn it on — your two-factor secret and hashed recovery codes.',
         'Email security: a hashed sign-in or password-reset code, its expiry time and the number of wrong tries. The code itself is not stored.',
         'Content: your messages, reactions, servers and channels, friend requests, direct messages, and voice room joins.',
+        'Bots: a bot is an account with a profile picture, banner, bio, owner, server list, scopes, a hash of its token, and the time it was last used. The token itself is not stored.',
         'Safety: reports you send, with the reason, the time, and the ids involved, and private messages you send the operator from the contact page.',
-        'Pictures: your profile picture, banner and server icons. The site makes a small copy for the avatar and the banner, and keeps GIFs as they are so they stay animated.',
+        'Pictures: your profile picture, banner, bot pictures and server icons. The site makes a small copy for the avatar and the banner, and keeps GIFs as they are so they stay animated.',
         'Sign-in: a random session token in a cookie. It is not linked to your IP address.',
       ],
     },
@@ -153,6 +188,7 @@ const PRIVACY: Doc = {
       body: [
         'To run the service: show your messages, keep you signed in, and let friends find you by username.',
         'To protect your account: send sign-in and password-reset codes to your verified email, and warn you when the password changes.',
+        'To run bots: let a bot sign in with its token, show its profile, and let its owner see when it was last used.',
         'To keep people safe: catch spam and abuse, act on reports, and stop attacks with rate limits and a bot check.',
         'We do not sell your data and we run no advertising.',
       ],
@@ -160,7 +196,7 @@ const PRIVACY: Doc = {
     {
       heading: 'Who can see it',
       body: [
-        'Your profile picture, banner and server icons are shown to anyone who can see you or the server. Each one sits behind a long random link, so it cannot be found by guessing or by searching.',
+        'Your profile picture, banner, bot profile pictures and server icons are shown to anyone who can see you, the bot or the server. Each one sits behind a long random link, so it cannot be found by guessing or by searching.',
         'Your email address is not shown on your profile and is not given to other users. The operator and Mailjet use it to send service email.',
         'Your contact messages go to the operator only. They are never shown on your profile or to another user.',
       ],
@@ -179,6 +215,7 @@ const PRIVACY: Doc = {
       heading: 'How long',
       body: [
         'Messages stay until you delete them, or until your account or the server that holds them is deleted.',
+        'Bot messages stay under the same rule, and deleting a bot keeps them under its last display name. A bot token stops working when it is rotated; deleting the bot removes its token hash, bio, pictures and server memberships.',
         'Sessions expire after 30 days, or as soon as you sign out.',
         'Reports are kept as a safety record, so a pattern of abuse can be seen. Reports you sent are deleted with your account.',
         'Expired sessions and login challenges are removed automatically. A sign-in or reset code stops working when it expires, and its row is deleted or replaced on the next use or request.',
@@ -188,7 +225,8 @@ const PRIVACY: Doc = {
     {
       heading: 'Your choices',
       body: [
-        'You can change your display name, bio, email, password and colours at any time in Account settings.',
+        'You can change your display name, bio, email, password and colours at any time in Account settings. You can change a bot you own from the Bots page, or with its token.',
+        'You can delete a bot you own. That revokes its token, removes it from its servers, and removes its bio and pictures. Its old messages stay, shown with the name they were sent under.',
         'You can turn two-factor on or off, and see your recovery codes when you set it up.',
         'To export or delete your account and its data, use the contact page and pick “Privacy”, or write to support@covevoice.com. This is done within 30 days.',
         'You may ask to correct your email or other account data. You may also complain to the data-protection authority where you live.',
@@ -208,7 +246,7 @@ const PRIVACY: Doc = {
         'The database is in the United States (AWS us-east-1, Virginia), run by Prisma Postgres. The app runs on Fly.io machines in the regions listed on the status page, currently London, Virginia, Singapore, Frankfurt and San Jose.',
         'By using Cove you agree that your data may be handled outside your own country, with the safeguards these providers offer.',
         'You may ask for a copy of your data, or for it to be corrected or deleted.',
-        'The controller for this instance is the operator named on the contact page. Write to support@covevoice.com for privacy requests.',
+        'The controller for this instance is the person who operates covevoice.com. Use the contact page or write to support@covevoice.com for privacy requests.',
       ],
     },
   ],

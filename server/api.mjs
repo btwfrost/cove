@@ -57,6 +57,7 @@ import {
   guildAccess,
   namesFromBits,
   permissionsFor,
+  viewableChannelIds,
 } from './perms.mjs';
 import {
   generateSecret,
@@ -74,7 +75,17 @@ const MAX_VIDEO = 8 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // `message` is a picture inside a chat and `video` is a clip in a chat, so
 // both are kept instead of being replaced by the next upload.
-const IMAGE_KINDS = new Set(['avatar', 'banner', 'icon', 'message', 'video']);
+const IMAGE_KINDS = new Set([
+  'avatar',
+  'banner',
+  'icon',
+  'message',
+  'video',
+  // Bot pictures use their own kinds so uploading one does not replace the
+  // owner's personal avatar or banner (the route keeps one live image per kind).
+  'bot-avatar',
+  'bot-banner',
+]);
 const CONTACT_TOPICS = new Set(['privacy', 'terms', 'rules', 'security', 'other']);
 const MAX_NOTE = 500;
 /** The only reasons a report can carry. */
@@ -382,19 +393,20 @@ async function guildPayload(guildId, userId) {
     'SELECT * FROM channels WHERE guild_id = $1 ORDER BY position, created_at',
     [guildId],
   );
-  const channels = [];
-  for (const c of channelRows) {
-    const access = await channelAccess(c.id, guildId, userId, 'viewChannel');
-    if (access.ok) {
-      channels.push({
-        id: c.id,
-        name: c.name,
-        type: c.type,
-        topic: c.topic ?? '',
-        categoryId: c.category_id ?? null,
-      });
-    }
-  }
+  const visible = await viewableChannelIds(
+    channelRows.map((c) => c.id),
+    guildId,
+    userId,
+  );
+  const channels = channelRows
+    .filter((c) => visible.has(c.id))
+    .map((c) => ({
+      id: c.id,
+      name: c.name,
+      type: c.type,
+      topic: c.topic ?? '',
+      categoryId: c.category_id ?? null,
+    }));
   const categories = (
     await all(
       'SELECT * FROM channel_categories WHERE guild_id = $1 ORDER BY position, created_at',
@@ -575,7 +587,7 @@ export function createApi(express) {
   addMessageRoutes(router, deps);
   addDmRoutes(router, deps);
   addModerationRoutes(router, deps);
-  addBotRoutes(router, deps);
+  addBotRoutes(express, router, deps);
 
   router.use((_req, res) => fail(res, 404, 'Not found.'));
   return router;

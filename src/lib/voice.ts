@@ -23,19 +23,26 @@ const FALLBACK_ICE: RTCIceServer[] = [
 
 let iceServers: RTCIceServer[] = FALLBACK_ICE;
 let iceLoaded = false;
+let iceLoadedAt = 0;
+// A TURN password is temporary. Keeping the first answer for the life of the
+// tab meant a call made hours later could try a dead relay and then stall on
+// "connecting". Thirty minutes is shorter than every provider's lifetime.
+const ICE_TTL_MS = 30 * 60_000;
 
 async function loadIceServers() {
-  if (iceLoaded) return;
-  iceLoaded = true;
+  if (iceLoaded && Date.now() - iceLoadedAt < ICE_TTL_MS) return;
   try {
     const response = await fetch('/api/rtc-config', { credentials: 'same-origin' });
-    if (!response.ok) return;
+    if (!response.ok) throw new Error(`rtc-config ${response.status}`);
     const data = (await response.json()) as { iceServers?: RTCIceServer[] };
     if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
       iceServers = data.iceServers;
+      iceLoadedAt = Date.now();
+      iceLoaded = true;
     }
   } catch {
-    /* keep the public STUN servers */
+    // A temporary failure must not lock the tab to STUN forever.
+    iceLoaded = false;
   }
 }
 
@@ -49,10 +56,14 @@ let analyserTimer: number | null = null;
 
 const peers = new Map<string, RTCPeerConnection>();
 const pendingIce = new Map<string, RTCIceCandidateInit[]>();
+const reconnectTimers = new Map<string, number>();
+const reconnectAttempts = new Map<string, number>();
 // One offer at a time per peer. Adding a screen while an audio offer is still
 // in flight used to make createOffer throw and the share never appeared.
 const negotiations = new Map<string, Promise<void>>();
 const audioElements = new Map<string, HTMLAudioElement>();
+let audioHost: HTMLDivElement | null = null;
+let playRetryInstalled = false;
 const audioContextRef: { ctx: AudioContext | null } = { ctx: null };
 const analysers = new Map<string, AnalyserNode>();
 const analyserSources = new Map<string, MediaStreamAudioSourceNode>();
@@ -332,6 +343,13 @@ function buildGatedStream(source: MediaStream): MediaStream | null {
 }
 
 let gateRef: { ctx: AudioContext; timer: number } | null = null;
+// Bumped whenever the user joins or leaves a room. A socket that dropped must
+// not resume an old room after the user has chosen another one.
+let roomEpoch = 0;
+
+export function voiceRoomEpoch() {
+  return roomEpoch;
+}
 
 function stopGate() {
   if (!gateRef) return;
@@ -372,6 +390,23 @@ function swapMicTracks(track: MediaStreamTrack | undefined) {
 
 export function initVoice(sendFn: Send) {
   send = sendFn;
+  // A tab that was hidden can have its audio context and its players paused.
+  // Resume both when it comes back, without a new join.
+  if (typeof document !== 'undefined' && !playRetryInstalled) {
+    playRetryInstalled = true;
+    const resume = () => {
+      const ctx = audioContextRef.ctx;
+      if (ctx && ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+      for (const element of audioElements.values()) {
+        void element.play().catch(() => undefined);
+      }
+    };
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') resume();
+    });
+    window.addEventListener('pointerdown', resume, { passive: true });
+    window.addEventListener('keydown', resume);
+  }
 }
 
 export function voiceChannelId() {
@@ -470,12 +505,30 @@ function makeAudio(remoteId: string, stream: MediaStream) {
     element = document.createElement('audio');
     element.autoplay = true;
     element.setAttribute('playsinline', 'true');
+    element.style.display = 'none';
     audioElements.set(remoteId, element);
+    // A detached player works in Chrome but not in every browser or in the
+    // desktop shell. Keep it in the page, hidden, so play() is reliable.
+    if (!audioHost) {
+      audioHost = document.createElement('div');
+      audioHost.hidden = true;
+      audioHost.setAttribute('aria-hidden', 'true');
+      document.body.append(audioHost);
+    }
+    audioHost.append(element);
   }
   element.srcObject = stream;
   element.muted = deafened;
   void applySink(element, preferredOutput());
-  void element.play().catch(() => undefined);
+  void element.play().catch(() => {
+    // Autoplay can be blocked after a tab switch. The next click or key press
+    // resumes every player, not just the one that failed.
+    const retry = () => {
+      for (const player of audioElements.values()) void player.play().catch(() => undefined);
+    };
+    window.addEventListener('pointerdown', retry, { once: true, passive: true });
+    window.addEventListener('keydown', retry, { once: true });
+  });
 }
 
 function createPeer(remoteId: string, initiator: boolean) {
@@ -515,16 +568,37 @@ function createPeer(remoteId: string, initiator: boolean) {
       changedScreens();
       return;
     }
+    // The browser defaults to a large jitter buffer: smooth on a bad network,
+    // but it adds a quarter of a second or more to every reply. Ask for a
+    // shorter one; the browser still grows it when packets arrive late.
+    try {
+      event.receiver.jitterBufferTarget = 100;
+    } catch {
+      /* older browser: keep its default */
+    }
     makeAudio(remoteId, stream);
     attachAnalyser(remoteId, stream);
     startSpeakingLoop();
   };
 
   pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') {
+      clearReconnect(remoteId);
+      reconnectAttempts.delete(remoteId);
+      return;
+    }
     if (pc.connectionState === 'failed') {
-      pc.restartIce();
+      scheduleReconnect(remoteId, pc, 0);
+      return;
+    }
+    if (pc.connectionState === 'disconnected') {
+      // A short network change often repairs itself. Give it three seconds,
+      // then restart ICE and send a fresh offer, instead of waiting forever.
+      scheduleReconnect(remoteId, pc, 3_000);
+      return;
     }
     if (pc.connectionState === 'closed') {
+      clearReconnect(remoteId);
       peers.delete(remoteId);
     }
   };
@@ -533,8 +607,35 @@ function createPeer(remoteId: string, initiator: boolean) {
   return pc;
 }
 
+function clearReconnect(remoteId: string) {
+  const timer = reconnectTimers.get(remoteId);
+  if (timer !== undefined) {
+    window.clearTimeout(timer);
+    reconnectTimers.delete(remoteId);
+  }
+}
+
+function scheduleReconnect(remoteId: string, pc: RTCPeerConnection, delay: number) {
+  clearReconnect(remoteId);
+  const attempt = (reconnectAttempts.get(remoteId) ?? 0) + 1;
+  // A dead peer must not make the browser send offers forever. Six attempts
+  // cover about half a minute of a bad handover.
+  if (attempt > 6) return;
+  reconnectAttempts.set(remoteId, attempt);
+  const timer = window.setTimeout(() => {
+    reconnectTimers.delete(remoteId);
+    if (!channelId || peers.get(remoteId) !== pc) return;
+    if (pc.connectionState === 'connected' || pc.connectionState === 'closed') return;
+    // An ICE restart alone updates the local description but sends nothing.
+    // The offer is what tells the other side to gather a new path too.
+    negotiate(remoteId, pc, true);
+    scheduleReconnect(remoteId, pc, 6_000);
+  }, delay);
+  reconnectTimers.set(remoteId, timer);
+}
+
 /** Sends one offer, after the offer already in flight for that peer. */
-function negotiate(remoteId: string, pc: RTCPeerConnection) {
+function negotiate(remoteId: string, pc: RTCPeerConnection, iceRestart = false) {
   const previous = negotiations.get(remoteId) ?? Promise.resolve();
   const next = previous.then(async () => {
     // A share can start while the other side's offer is still being answered.
@@ -556,7 +657,11 @@ function negotiate(remoteId: string, pc: RTCPeerConnection) {
     }
     if (pc.signalingState !== 'stable') return;
     try {
-      const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+      const offer = await pc.createOffer({
+        offerToReceiveAudio: true,
+        offerToReceiveVideo: true,
+        iceRestart,
+      });
       await pc.setLocalDescription(offer);
       if (!channelId) return;
       send({ type: 'rtc', to: remoteId, channelId, data: { kind: 'offer', sdp: pc.localDescription } });
@@ -572,6 +677,7 @@ function negotiate(remoteId: string, pc: RTCPeerConnection) {
 
 export async function joinVoice(targetChannelId: string) {
   if (channelId === targetChannelId) return;
+  roomEpoch += 1;
 
   // Stop the ring and its 45-second timer before the mic prompt, not after the
   // server answers. A slow prompt must never hang up the call being joined.
@@ -596,6 +702,7 @@ export async function joinVoice(targetChannelId: string) {
       noiseSuppression: true,
       autoGainControl: true,
       channelCount: 1,
+      sampleRate: { ideal: 48_000 },
       deviceId: preferredInput() ? { ideal: preferredInput() } : undefined,
     },
     video: false,
@@ -700,6 +807,8 @@ export function onRemoteLeft(remoteId: string) {
   }
   pendingIce.delete(remoteId);
   negotiations.delete(remoteId);
+  clearReconnect(remoteId);
+  reconnectAttempts.delete(remoteId);
   const element = audioElements.get(remoteId);
   if (element) {
     element.srcObject = null;
@@ -828,6 +937,7 @@ export async function switchMicrophone(deviceId: string) {
         noiseSuppression: true,
         autoGainControl: true,
         channelCount: 1,
+        sampleRate: { ideal: 48_000 },
         deviceId: deviceId ? { exact: deviceId } : undefined,
       },
       video: false,
@@ -866,10 +976,14 @@ export async function switchOutputDevice(deviceId: string) {
   toast('Speaker changed.', 'info');
 }
 
-export function leaveVoice(notifyServer = true) {
-  if (channelId) playSound('leave');
+export function leaveVoice(notifyServer = true, silent = false) {
+  if (channelId) roomEpoch += 1;
+  if (channelId && !silent) playSound('leave');
   if (channelId && notifyServer) send({ type: 'voice:leave', channelId });
   for (const remoteId of [...peers.keys()]) onRemoteLeft(remoteId);
+  for (const timer of reconnectTimers.values()) window.clearTimeout(timer);
+  reconnectTimers.clear();
+  reconnectAttempts.clear();
   if (screenStream) {
     for (const track of screenStream.getTracks()) track.stop();
     screenStream = null;

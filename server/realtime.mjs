@@ -15,7 +15,7 @@ import {
   sendToUser,
   setPresence,
 } from './hub.mjs';
-import { channelAccess } from './perms.mjs';
+import { channelAccess, viewableChannelIds } from './perms.mjs';
 import { dmById, dmForUser, otherMember } from './dm.mjs';
 import { isBlockedEither } from './friends.mjs';
 import { visitorAddressOf } from './client-ip.mjs';
@@ -273,10 +273,12 @@ export function attachRealtime(server) {
       const rows = await all("SELECT id FROM channels WHERE guild_id = $1 AND type = 'voice'", [
         guildId,
       ]);
-      for (const row of rows) {
-        const seen = await channelAccess(row.id, guildId, userId, 'viewChannel');
-        if (seen.ok) visibleChannels.add(row.id);
-      }
+      const seen = await viewableChannelIds(
+        rows.map((row) => row.id),
+        guildId,
+        userId,
+      );
+      for (const id of seen) visibleChannels.add(id);
     }
 
     // Local state goes out first, with no network calls in front of it.

@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Bot, Check, Copy, KeyRound, Plus, Server, Trash2, TriangleAlert } from 'lucide-react';
+import {
+  Bot,
+  Check,
+  Copy,
+  Image as ImageIcon,
+  KeyRound,
+  Pencil,
+  Plus,
+  Server,
+  Trash2,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 
@@ -10,6 +22,9 @@ export type DeveloperBot = {
   username: string;
   displayName: string;
   avatarColor: string;
+  avatarUrl: string | null;
+  bannerUrl: string | null;
+  bio: string | null;
   ownerId: string;
   createdAt: number;
   servers: BotServer[];
@@ -64,6 +79,190 @@ function timeAgo(at: number) {
   return `${Math.round(hours / 24)}d ago`;
 }
 
+/** Discord-style profile editor for one bot: picture, banner, name and bio. */
+function BotProfileEditor({
+  bot,
+  onSave,
+  onCancel,
+}: {
+  bot: DeveloperBot;
+  onSave: (bot: DeveloperBot) => void;
+  onCancel: () => void;
+}) {
+  const [displayName, setDisplayName] = useState(bot.displayName);
+  const [bio, setBio] = useState(bot.bio ?? '');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(bot.avatarUrl);
+  const [bannerUrl, setBannerUrl] = useState<string | null>(bot.bannerUrl);
+  const [avatarMediaId, setAvatarMediaId] = useState<string | null | undefined>(undefined);
+  const [bannerMediaId, setBannerMediaId] = useState<string | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function upload(kind: 'bot-avatar' | 'bot-banner', file: File | undefined) {
+    if (!file) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api.uploadImage(file, kind);
+      if (kind === 'bot-avatar') {
+        setAvatarMediaId(result.media.id);
+        setAvatarUrl(result.media.url);
+      } else {
+        setBannerMediaId(result.media.id);
+        setBannerUrl(result.media.url);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not upload that picture.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api.updateBot(bot.id, {
+        displayName: displayName.trim(),
+        bio,
+        ...(avatarMediaId !== undefined ? { avatarMediaId } : {}),
+        ...(bannerMediaId !== undefined ? { bannerMediaId } : {}),
+      });
+      onSave(result.bot);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the bot profile.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="mt-4 overflow-hidden rounded-xl border border-tide-500/30 bg-black/20">
+      <div
+        className="relative h-24 bg-gradient-to-r from-tide-500/25 via-ink-700 to-indigo-500/20"
+        style={
+          bannerUrl
+            ? { backgroundImage: `url(${bannerUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
+            : undefined
+        }
+      >
+        <div className="absolute bottom-3 left-4 flex items-end gap-3">
+          {avatarUrl ? (
+            <img
+              src={avatarUrl}
+              alt=""
+              className="h-16 w-16 rounded-full border-4 border-ink-900 object-cover"
+            />
+          ) : (
+            <span
+              className="grid h-16 w-16 place-items-center rounded-full border-4 border-ink-900 text-xl font-bold text-white"
+              style={{ background: bot.avatarColor }}
+            >
+              {displayName.slice(0, 1).toUpperCase() || 'B'}
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-3 p-4">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 hover:bg-white/5">
+            <ImageIcon size={14} /> Change picture
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="sr-only"
+              onChange={(event) => void upload('bot-avatar', event.target.files?.[0])}
+              disabled={busy}
+            />
+          </label>
+          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs text-slate-300 hover:bg-white/5">
+            <ImageIcon size={14} /> Change banner
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="sr-only"
+              onChange={(event) => void upload('bot-banner', event.target.files?.[0])}
+              disabled={busy}
+            />
+          </label>
+        </div>
+        {(avatarUrl || bannerUrl) && (
+          <div className="flex flex-wrap gap-3 text-xs text-slate-400">
+            {avatarUrl ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setAvatarMediaId(null);
+                  setAvatarUrl(null);
+                }}
+                className="hover:text-red-300"
+              >
+                Remove picture
+              </button>
+            ) : null}
+            {bannerUrl ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setBannerMediaId(null);
+                  setBannerUrl(null);
+                }}
+                className="hover:text-red-300"
+              >
+                Remove banner
+              </button>
+            ) : null}
+          </div>
+        )}
+
+        <label className="block text-xs text-slate-400">
+          Display name
+          <input
+            value={displayName}
+            onChange={(event) => setDisplayName(event.target.value)}
+            maxLength={40}
+            className="mt-1 block w-full rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-tide-500/60"
+          />
+        </label>
+        <label className="block text-xs text-slate-400">
+          Bio <span className="text-slate-500">({bio.length}/190)</span>
+          <textarea
+            value={bio}
+            onChange={(event) => setBio(event.target.value.slice(0, 190))}
+            rows={3}
+            placeholder="What does this bot do?"
+            className="mt-1 block w-full resize-y rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-tide-500/60"
+          />
+        </label>
+        {error ? (
+          <p className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-200">
+            <TriangleAlert size={14} className="mt-0.5 shrink-0" />
+            {error}
+          </p>
+        ) : null}
+        <div className="flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onCancel}
+            disabled={busy}
+            className="flex items-center gap-1 rounded-lg border border-white/10 px-3 py-1.5 text-xs hover:bg-white/5 disabled:opacity-50"
+          >
+            <X size={13} /> Cancel
+          </button>
+          <button
+            disabled={busy || !displayName.trim()}
+            className="rounded-lg bg-tide-500 px-4 py-1.5 text-xs font-semibold text-ink-900 disabled:opacity-50"
+          >
+            {busy ? 'Saving…' : 'Save profile'}
+          </button>
+        </div>
+      </div>
+    </form>
+  );
+}
+
 export function BotsPage() {
   const user = useApp((state) => state.user);
   const [bots, setBots] = useState<DeveloperBot[]>([]);
@@ -74,6 +273,7 @@ export function BotsPage() {
   const [canWrite, setCanWrite] = useState(true);
   const [token, setToken] = useState<{ bot: string; value: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -131,7 +331,12 @@ export function BotsPage() {
   }
 
   async function remove(bot: DeveloperBot) {
-    if (!confirm(`Delete ${bot.displayName}? Its messages stay. This cannot be undone.`)) return;
+    if (
+      !confirm(
+        `Delete ${bot.displayName}? Its token stops and it leaves its servers. Old messages stay with its name. This cannot be undone.`,
+      )
+    )
+      return;
     setBusy(true);
     setError('');
     try {
@@ -289,12 +494,20 @@ export function BotsPage() {
           {bots.map((bot) => (
             <article key={bot.id} className="rounded-xl border border-white/10 bg-ink-850 p-4">
               <div className="flex flex-wrap items-center gap-3">
-                <span
-                  className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-sm font-bold text-white"
-                  style={{ background: bot.avatarColor }}
-                >
-                  {bot.displayName.slice(0, 1).toUpperCase()}
-                </span>
+                {bot.avatarUrl ? (
+                  <img
+                    src={bot.avatarUrl}
+                    alt=""
+                    className="h-10 w-10 shrink-0 rounded-full object-cover"
+                  />
+                ) : (
+                  <span
+                    className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-sm font-bold text-white"
+                    style={{ background: bot.avatarColor }}
+                  >
+                    {bot.displayName.slice(0, 1).toUpperCase()}
+                  </span>
+                )}
                 <div className="min-w-0 flex-1">
                   <p className="flex items-center gap-2 truncate text-sm font-semibold">
                     {bot.displayName}
@@ -305,6 +518,9 @@ export function BotsPage() {
                   <p className="truncate text-xs text-slate-400">
                     @{bot.username} · made {timeAgo(bot.createdAt)}
                   </p>
+                  {bot.bio ? (
+                    <p className="mt-1 line-clamp-2 max-w-xl text-xs text-slate-300">{bot.bio}</p>
+                  ) : null}
                   <div className="mt-1 flex gap-1">
                     {(bot.scopes ?? ['read', 'write']).map((scope) => (
                       <span
@@ -316,7 +532,14 @@ export function BotsPage() {
                     ))}
                   </div>
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    onClick={() => setEditingId(editingId === bot.id ? null : bot.id)}
+                    disabled={busy}
+                    className="flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs hover:bg-white/5 disabled:opacity-50"
+                  >
+                    <Pencil size={13} /> Edit profile
+                  </button>
                   <button
                     onClick={() => rotate(bot)}
                     disabled={busy}
@@ -333,6 +556,24 @@ export function BotsPage() {
                   </button>
                 </div>
               </div>
+
+              {editingId === bot.id ? (
+                <BotProfileEditor
+                  bot={bot}
+                  onCancel={() => setEditingId(null)}
+                  onSave={(updated) => {
+                    setBots((list) =>
+                      list.map((item) =>
+                        item.id === updated.id
+                          ? { ...item, ...updated, servers: updated.servers ?? item.servers }
+                          : item,
+                      ),
+                    );
+                    setEditingId(null);
+                    setNotice('Bot profile updated.');
+                  }}
+                />
+              ) : null}
 
               {token?.bot === bot.id ? (
                 <div className="mt-3 rounded-lg border border-tide-500/40 bg-tide-500/5 p-3">
@@ -424,7 +665,9 @@ export function BotsPage() {
             <code>{WS_EXAMPLE}</code>
           </pre>
           <div className="mt-3 grid gap-1 text-xs text-slate-400">
-            <p><code className="text-white">GET /api/bot/me</code> — the bot and its servers</p>
+            <p><code className="text-white">GET /api/bot/me</code> — the bot profile and its servers</p>
+            <p><code className="text-white">PATCH /api/bot/me</code> — set <code>{'{ displayName, bio, avatarMediaId, bannerMediaId }'}</code></p>
+            <p><code className="text-white">POST /api/bot/media?kind=bot-avatar</code> — raw image bytes; returns a media id</p>
             <p><code className="text-white">GET /api/bot/guilds</code> — servers it is in</p>
             <p><code className="text-white">GET /api/bot/guilds/:id/channels</code> — channels it can see</p>
             <p><code className="text-white">GET /api/bot/channels/:id/messages?after=MS</code> — new messages</p>
@@ -438,7 +681,8 @@ export function BotsPage() {
             <li>Follow the server rules and the Cove rules.</li>
             <li>No spam, scams, harassment or illegal content.</li>
             <li>The owner is responsible for what the bot says and does.</li>
-            <li>Keep the token private. A leaked token can post as the bot.</li>
+            <li>Keep the token private. A leaked token can post as the bot and change its profile.</li>
+            <li>Use Edit profile to set the picture, banner, name and bio. The same fields work through the bot API.</li>
             <li>Bots that break the rules are removed. Report a bot message from its menu.</li>
           </ul>
           <a href="/rules" className="mt-3 inline-block text-xs text-tide-300 hover:text-tide-200">

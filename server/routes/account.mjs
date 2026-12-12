@@ -740,8 +740,10 @@ export function addAccountRoutes(express, router, deps) {
       const id = crypto.randomUUID();
       await saveMedia({ id, ownerId: req.user.id, kind, mime, bytes: body, createdAt: now() });
       // One live image per person per kind: drop the ones this replaces. A
-      // picture or a clip in a chat is different — the older ones stay readable.
-      if (kind !== 'message') {
+      // picture or a clip in a chat is different — the older ones stay
+      // readable. Bot pictures are also kept: their kind is shared by every bot
+      // the owner has, so pruning would break another bot's picture.
+      if (kind !== 'message' && kind !== 'bot-avatar' && kind !== 'bot-banner') {
         await run('DELETE FROM media WHERE owner_id = $1 AND kind = $2 AND id <> $3', [
           req.user.id,
           kind,

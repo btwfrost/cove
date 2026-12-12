@@ -368,51 +368,71 @@ export function useContextMenu() {
   return { openAt, openEvent, close, element, isOpen: Boolean(menu) };
 }
 
+type PressState = {
+  timer: number | null;
+  startX: number;
+  startY: number;
+  firedAt: number;
+};
+
+// The state belongs to the DOM node, not to the render. The menu that opens on
+// a long press causes a re-render, and closure variables would be reset before
+// the release, letting the click open a profile under the menu.
+const pressStates = new WeakMap<Element, PressState>();
+
 /**
  * Long-press for a touch screen. The menu opens after about half a second and
- * a move cancels it, so scrolling still scrolls.
+ * a move of more than 10px cancels it, so scrolling still scrolls and a shaky
+ * thumb still counts as a press.
  */
 export function longPress(openAt: (x: number, y: number) => void, delay = 520) {
-  let timer: number | null = null;
-  let resetClick: number | null = null;
-  let fired = false;
-  const cancel = () => {
-    if (timer !== null) {
-      window.clearTimeout(timer);
-      timer = null;
+  const stateFor = (element: Element): PressState => {
+    let state = pressStates.get(element);
+    if (!state) {
+      state = { timer: null, startX: 0, startY: 0, firedAt: 0 };
+      pressStates.set(element, state);
     }
+    return state;
   };
-  const forgetClick = () => {
-    fired = false;
-    if (resetClick !== null) {
-      window.clearTimeout(resetClick);
-      resetClick = null;
-    }
+  const cancel = (element: Element) => {
+    const state = pressStates.get(element);
+    if (!state || state.timer === null) return;
+    window.clearTimeout(state.timer);
+    state.timer = null;
   };
   return {
     onTouchStart: (event: React.TouchEvent) => {
       const touch = event.touches[0];
-      cancel();
-      forgetClick();
-      timer = window.setTimeout(() => {
-        timer = null;
-        fired = true;
-        // Some browsers send no click after a long touch. Do not let the flag
-        // eat the reader's next real click.
-        resetClick = window.setTimeout(forgetClick, 1200);
+      if (!touch) return;
+      const state = stateFor(event.currentTarget);
+      cancel(event.currentTarget);
+      state.firedAt = 0;
+      state.startX = touch.clientX;
+      state.startY = touch.clientY;
+      state.timer = window.setTimeout(() => {
+        state.timer = null;
+        state.firedAt = Date.now();
         openAt(touch.clientX, touch.clientY);
       }, delay);
     },
-    onTouchEnd: cancel,
-    onTouchCancel: cancel,
-    onTouchMove: cancel,
+    onTouchEnd: (event: React.TouchEvent) => cancel(event.currentTarget),
+    onTouchCancel: (event: React.TouchEvent) => cancel(event.currentTarget),
+    onTouchMove: (event: React.TouchEvent) => {
+      const state = pressStates.get(event.currentTarget);
+      const touch = event.touches[0];
+      if (!state || !touch) return;
+      if (Math.hypot(touch.clientX - state.startX, touch.clientY - state.startY) > 10) {
+        cancel(event.currentTarget);
+      }
+    },
     // A long touch still produces a click on release. Stop that click before
     // the row's own onClick can open the profile under the new menu.
     onClickCapture: (event: React.MouseEvent) => {
-      if (!fired) return;
+      const state = pressStates.get(event.currentTarget);
+      if (!state || !state.firedAt || Date.now() - state.firedAt > 1200) return;
+      state.firedAt = 0;
       event.preventDefault();
       event.stopPropagation();
-      forgetClick();
     },
   };
 }

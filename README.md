@@ -57,6 +57,7 @@ The live app is run by the project owner. The source is public, and the same cod
 - Profile pictures and banners, plus a server icon: PNG, JPEG, WebP or GIF, so animated avatars work. Pictures are cropped and shrunk in the browser before they are sent.
 - Customisation: accent colour and a short bio, saved to your account.
 - User settings as a full page with tabs: Profile (picture, banner, name, status, bio), Account (accent colour, call sounds, updates), Security (two-factor, sign out) and Legal and about (where the data sits, links).
+- Bot profiles: the owner can change a bot's display name, bio, picture and banner from `/bots`, and a write-scoped token can do the same through `PATCH /api/bot/me`. Bot pictures use their own media kinds, so they do not replace the owner's personal avatar. Database usage is tracked in [`docs/DATABASE_USAGE.md`](docs/DATABASE_USAGE.md).
 - Server settings as a full page with tabs: overview (name, icon, colour), roles and what each one may do, a member list where the owner changes roles or hands the server over, invite codes with join counts, revoke and rotate, and a danger zone.
 - Made roles colour the name of their holder in the member list and in messages.
 - Private contact page for a data request, a rules question or a security report. Only the operator can read it. Mail to support@, reports@, abuse@, privacy@, security@ and legal@ at covevoice.com reaches the operator through Cloudflare Email Routing. Other addresses at the domain are currently dropped by the catch-all rule.
@@ -69,11 +70,13 @@ The live app is run by the project owner. The source is public, and the same cod
 - A person who is offline, or known only from an old answer from a slow place, shows **Last seen …** with a grey dot in the member list, the profile card and a direct conversation. The label uses the server clock, so a wrong computer clock does not change it. A reload starts with no invented time.
 - Reporting: a Report button on every message and in every conversation, seven reasons, an optional note, a private report log for the operator, and a 5-per-hour limit so the button cannot be used to flood.
 - Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone access for voice and notices only. One installer sits in `desktop/builds/` (Git LFS). After that first install, `electron-updater` reads `desktop/builds/latest.yml`, downloads the new build and swaps it on restart; the Cove menu has **Check for updates**.
-  - The app is **unsigned**, so the first install asks SmartScreen for **More info → Run anyway**. Later updates come from this repository, not from a store.
+  - The app is currently **unsigned**, so the first install asks SmartScreen for **More info → Run anyway**. Later updates come from this repository, not from a store. Signing options and the cheap route (SignPath Foundation, then Certum Open Source at €49/year) are in [`docs/CODE_SIGNING.md`](docs/CODE_SIGNING.md). The policy for a signing application is [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).
   - A new release means: raise the version in `desktop/package.json`, run `npm run dist`, and copy the new exe, its `.blockmap` and `latest.yml` into `desktop/builds/`.
 - Error boundaries: a broken view shows a retry card instead of a blank page.
 
 ## Security
+
+Report a vulnerability privately as described in [`SECURITY.md`](SECURITY.md).
 
 A picture or clip sent in a chat needs a signed-in member of that channel or that conversation; a face, banner or icon stays public. Uploads are typed from their bytes, not their name. `npm run check:security` boots the app and asserts 21 cases: the operator inbox answers 401 signed out and 403 to a member, an outsider cannot read or write a DM or another server's channel, an upload with the wrong bytes is refused, HTML stays text, the session cookie is `HttpOnly` and `SameSite`, the token dies on sign-out, and six security headers are present on `/`. It runs in CI.
 

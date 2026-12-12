@@ -29,6 +29,8 @@ import {
   onRemoteJoined,
   onRemoteLeft,
   onServerJoined,
+  voiceChannelId,
+  voiceRoomEpoch,
 } from './voice';
 import type { Bootstrap, Channel, Guild, GuildMember, Message, User, VoicePeer } from './types';
 
@@ -38,6 +40,10 @@ let started = false;
 let timer: number | null = null;
 let pingTimer: number | null = null;
 let pingSentAt = 0;
+// A socket can close for a second during a Wi-Fi handover. Remember the room
+// briefly so the call comes back by itself instead of leaving the user in a
+// silent screen with a "reconnect" button.
+let interruptedVoice: { channelId: string; at: number; epoch: number } | null = null;
 
 export function send(payload: Record<string, unknown>) {
   if (socket && socket.readyState === WebSocket.OPEN) {
@@ -93,6 +99,7 @@ export function startSocket() {
 
 export function stopSocket() {
   started = false;
+  interruptedVoice = null;
   if (timer) window.clearTimeout(timer);
   timer = null;
   if (socket) {
@@ -114,7 +121,21 @@ function connect() {
     store.set({ socketState: 'open' });
     const user = store.get().user;
     if (user) send({ type: 'status', status: user.status });
-    if (wasOffline) void resync();
+    if (wasOffline) {
+      if (
+        interruptedVoice &&
+        Date.now() - interruptedVoice.at < 15_000 &&
+        interruptedVoice.epoch === voiceRoomEpoch() &&
+        !voiceChannelId()
+      ) {
+        const room = interruptedVoice.channelId;
+        interruptedVoice = null;
+        void joinVoice(room);
+      } else {
+        interruptedVoice = null;
+      }
+      void resync();
+    }
     if (pingTimer) window.clearInterval(pingTimer);
     pingTimer = window.setInterval(() => {
       pingSentAt = performance.now();
@@ -144,7 +165,14 @@ function connect() {
       return;
     }
     if (!started) return;
-    leaveVoice(false);
+    const room = voiceChannelId();
+    // The server already removed us from the room. Keep the log quiet and
+    // rejoin after the socket returns; 15 seconds is long enough for a normal
+    // network handover and short enough not to rejoin a call that ended.
+    leaveVoice(false, true);
+    if (room) {
+      interruptedVoice = { channelId: room, at: Date.now(), epoch: voiceRoomEpoch() };
+    }
     attempts += 1;
     const delay = Math.min(1000 * 2 ** Math.min(attempts, 5), 15_000);
     timer = window.setTimeout(connect, delay);

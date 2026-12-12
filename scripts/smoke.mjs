@@ -1158,6 +1158,30 @@ try {
   const botToken = botMade.data.token;
   const botAdded = await bob.request('POST', `/bots/${botId}/servers`, { guildId: guild.id });
   check('the bot joins the server', botAdded.status === 200);
+  const botProfile = await bob.request('PATCH', `/bots/${botId}`, {
+    displayName: 'Smoke helper two',
+    bio: 'Runs the smoke checks.',
+  });
+  check(
+    'a bot owner can change the bot name and bio',
+    botProfile.status === 200 &&
+      botProfile.data.bot?.displayName === 'Smoke helper two' &&
+      botProfile.data.bot?.bio === 'Runs the smoke checks.',
+    JSON.stringify(botProfile.data),
+  );
+  const botSelfProfile = await fetch(`${base}/api/bot/me`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${botToken}` },
+    body: JSON.stringify({ displayName: 'Smoke helper three', bio: 'Changed by its token.' }),
+  });
+  const botSelfData = await botSelfProfile.json().catch(() => null);
+  check(
+    'a bot token can change its own display name and bio',
+    botSelfProfile.status === 200 &&
+      botSelfData?.bot?.displayName === 'Smoke helper three' &&
+      botSelfData?.bot?.bio === 'Changed by its token.',
+    JSON.stringify(botSelfData),
+  );
   const botAdmin = await alice.request('PATCH', `/guilds/${guild.id}/members/${botId}`, {
     role: 'admin',
   });
@@ -1323,6 +1347,68 @@ try {
 
   const fakeImage = await upload(alice, 'avatar', Buffer.from('this is not an image'), 'image/png');
   check('a fake image is refused', fakeImage.status === 415, JSON.stringify(fakeImage.data));
+
+  const bobFace = await upload(bob, 'avatar', png, 'image/png');
+  await bob.request('PATCH', '/me', { avatarMediaId: bobFace.data.media.id });
+  const botPicture = await upload(bob, 'bot-avatar', png, 'image/png');
+  const botBanner = await upload(bob, 'bot-banner', gifBytes, 'image/gif');
+  const botAvatar = await bob.request('PATCH', `/bots/${botId}`, {
+    avatarMediaId: botPicture.data.media.id,
+    bannerMediaId: botBanner.data.media.id,
+  });
+  check(
+    'a bot owner can set the bot picture and banner',
+    botAvatar.status === 200 &&
+      Boolean(botAvatar.data.bot?.avatarUrl) &&
+      Boolean(botAvatar.data.bot?.bannerUrl),
+    JSON.stringify(botAvatar.data),
+  );
+  const bobMe = await bob.request('GET', '/me');
+  check(
+    'a bot picture does not replace the owner avatar',
+    bobMe.data.user?.avatarUrl === bobFace.data.media.url,
+    JSON.stringify(bobMe.data.user),
+  );
+  const stolenBotAvatar = await bob.request('PATCH', `/bots/${botId}`, {
+    avatarMediaId: avatar.data.media.id,
+  });
+  check(
+    'a bot cannot use a picture owned by someone else',
+    stolenBotAvatar.status === 400,
+    JSON.stringify(stolenBotAvatar.data),
+  );
+
+  const botOwnPicture = await fetch(`${base}/api/bot/media?kind=bot-avatar`, {
+    method: 'POST',
+    headers: { 'content-type': 'image/png', authorization: `Bearer ${botToken}` },
+    body: png,
+  });
+  const botOwnPictureData = await botOwnPicture.json().catch(() => null);
+  check(
+    'a bot token can upload its own picture',
+    botOwnPicture.status === 201 && Boolean(botOwnPictureData?.media?.id),
+    JSON.stringify(botOwnPictureData),
+  );
+  const botSetOwnPictureResponse = await fetch(`${base}/api/bot/me`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${botToken}` },
+    body: JSON.stringify({ avatarMediaId: botOwnPictureData.media.id }),
+  });
+  const botSetOwnPicture = await botSetOwnPictureResponse.json().catch(() => null);
+  check(
+    'a bot token can set the picture it uploaded',
+    botSetOwnPictureResponse.status === 200 &&
+      Boolean(botSetOwnPicture?.bot?.avatarUrl),
+    JSON.stringify(botSetOwnPicture),
+  );
+
+  const botMessage = await fetch(`${base}/api/bot/channels/${textChannel.id}/messages`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${botToken}` },
+    body: JSON.stringify({ content: 'a bot message that outlives the bot' }),
+  });
+  check('a bot can post before it is deleted', botMessage.status === 201);
+  await botMessage.text();
 
   const setAvatar = await alice.request('PATCH', '/me', { avatarMediaId: avatar.data.media.id });
   check(
@@ -1871,6 +1957,37 @@ try {
     turnstileToken: 'good-token',
   });
   check('the new password signs in', newLogin.status === 200, JSON.stringify(newLogin.data));
+
+  // The bot stayed in the server through every role and timeout test. Delete
+  // it at the end, after checking that its token, pictures and messages behave.
+  const finalBotMessage = await fetch(`${base}/api/bot/channels/${textChannel.id}/messages`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${botToken}` },
+    body: JSON.stringify({ content: 'a recent bot message that outlives the bot' }),
+  });
+  check('the bot can still post before deletion', finalBotMessage.status === 201);
+  await finalBotMessage.text();
+  const botDelete = await bob.request('DELETE', `/bots/${botId}`);
+  check('a bot owner can delete the bot', botDelete.status === 204);
+  const deletedToken = await fetch(`${base}/api/bot/me`, {
+    headers: { authorization: `Bearer ${botToken}` },
+  });
+  check('a deleted bot token is refused', deletedToken.status === 401);
+  await deletedToken.text();
+  const botMediaAfterDelete = await fetch(`${base}${botOwnPictureData.media.url}`);
+  check('a deleted bot picture is removed', botMediaAfterDelete.status === 404);
+  await botMediaAfterDelete.text();
+  const messagesAfterBotDelete = await alice.request(
+    'GET',
+    `/channels/${textChannel.id}/messages`,
+  );
+  check(
+    'a deleted bot leaves its old messages readable',
+    (messagesAfterBotDelete.data.messages ?? []).some(
+      (message) => message.content === 'a recent bot message that outlives the bot',
+    ),
+    JSON.stringify(messagesAfterBotDelete.data.messages?.slice(-3)),
+  );
 
   bobWs.close();
   aliceWs.close();

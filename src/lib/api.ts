@@ -191,7 +191,10 @@ export const api = {
   }) => request<{ ok: true }>('/me/password', { method: 'POST', body: json(body) }),
 
   /** Sends the raw image or video bytes. The server checks the type and the size. */
-  uploadImage: async (file: Blob, kind: 'avatar' | 'banner' | 'icon' | 'message' | 'video') => {
+  uploadImage: async (
+    file: Blob,
+    kind: 'avatar' | 'banner' | 'icon' | 'message' | 'video' | 'bot-avatar' | 'bot-banner',
+  ) => {
     const response = await fetch(`/api/media?kind=${kind}`, {
       method: 'POST',
       credentials: 'same-origin',
@@ -450,6 +453,9 @@ export const api = {
         username: string;
         displayName: string;
         avatarColor: string;
+        avatarUrl: string | null;
+        bannerUrl: string | null;
+        bio: string | null;
         ownerId: string;
         createdAt: number;
         scopes: string[];
@@ -464,6 +470,9 @@ export const api = {
         username: string;
         displayName: string;
         avatarColor: string;
+        avatarUrl: string | null;
+        bannerUrl: string | null;
+        bio: string | null;
         ownerId: string;
         createdAt: number;
         scopes: string[];
@@ -471,6 +480,30 @@ export const api = {
       };
       token: string;
     }>('/bots', { method: 'POST', body: json({ name, username, scopes }) }),
+  updateBot: (
+    id: string,
+    body: {
+      displayName?: string;
+      bio?: string;
+      avatarMediaId?: string | null;
+      bannerMediaId?: string | null;
+    },
+  ) =>
+    request<{
+      bot: {
+        id: string;
+        username: string;
+        displayName: string;
+        avatarColor: string;
+        avatarUrl: string | null;
+        bannerUrl: string | null;
+        bio: string | null;
+        ownerId: string;
+        createdAt: number;
+        scopes: string[];
+        servers: { id: string; name: string }[];
+      };
+    }>(`/bots/${id}`, { method: 'PATCH', body: json(body) }),
   rotateBotToken: (id: string) =>
     request<{ token: string }>(`/bots/${id}/token`, { method: 'POST' }),
   deleteBot: (id: string) => request<void>(`/bots/${id}`, { method: 'DELETE' }),

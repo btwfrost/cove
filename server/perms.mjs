@@ -289,6 +289,46 @@ async function loadChannelBits(channelId, guildId, userId) {
 }
 
 /**
+ * The channels this member can see, in one pass. `channelAccess` asks the
+ * database for every channel; a guild with 20 channels made 40 queries before
+ * the first screen. This loads the same rules as one override query.
+ */
+export async function viewableChannelIds(channelIds, guildId, userId) {
+  const ids = [...new Set(channelIds.filter(Boolean))];
+  if (ids.length === 0) return new Set();
+  const mine = await permissionsFor(guildId, userId);
+  if (!mine) return new Set();
+  if (mine.role === ROLE_OWNER || mine.role === ROLE_ADMIN) return new Set(ids);
+
+  const rows = await all(
+    `SELECT o.channel_id, o.role_id, o.allow, o.deny
+       FROM channel_overrides o
+       LEFT JOIN guild_roles r ON r.id = o.role_id AND r.guild_id = $3
+      WHERE o.channel_id = ANY($1::text[])
+        AND (o.role_id = $2
+          OR o.role_id IN (
+            SELECT role_id FROM guild_member_roles WHERE guild_id = $3 AND user_id = $4
+          ))
+      ORDER BY o.channel_id,
+        CASE WHEN o.role_id = $2 THEN 0 ELSE 1 END,
+        r.position ASC, r.created_at ASC`,
+    [ids, mine.role, guildId, userId],
+  );
+
+  const started = new Map(ids.map((id) => [id, mine.bits]));
+  for (const row of rows) {
+    const bits = started.get(row.channel_id);
+    if (bits === undefined) continue;
+    started.set(row.channel_id, (bits | row.allow) & ~row.deny);
+  }
+  const visible = new Set();
+  for (const [id, bits] of started) {
+    if ((bits & BITS.viewChannel) !== 0) visible.add(id);
+  }
+  return visible;
+}
+
+/**
  * Checks one channel permission. Same shape as guildAccess, so routes can use
  * either one without extra care.
  */
