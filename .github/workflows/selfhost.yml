@@ -1,0 +1,48 @@
+name: Self-host check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  docker:
+    name: Build and start the Compose stack
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      POSTGRES_PASSWORD: ci-selfhost-password
+      SITE_ORIGIN: http://127.0.0.1:8787
+      APP_BIND: 127.0.0.1
+      OPERATOR_USERNAME: ci_operator
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate compose.yaml
+        run: docker compose config --quiet
+
+      - name: Build the Docker image
+        run: docker compose build
+
+      - name: Start the stack
+        run: docker compose up -d --no-build
+
+      - name: Wait for health
+        run: |
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8787/api/health > /dev/null; then
+              echo "Cove is healthy."
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "Cove did not become healthy."
+          docker compose logs
+          exit 1
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v
