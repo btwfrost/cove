@@ -1,0 +1,364 @@
+// End-to-end feature checks against a throwaway server and database.
+//
+//   npm run check:features
+//
+// The test makes its own database on the configured Postgres, starts the real
+// server on a free port, and removes the database afterwards. A remote database
+// needs COVE_FEATURE_TEST=1, so a stray .env cannot change production by
+// accident.
+
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import net from 'node:net';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const BASE_URL = String(process.env.DATABASE_URL ?? '').trim();
+const LOCAL = /@(localhost|127\.0\.0\.1|\[::1\])(:|\/)/.test(BASE_URL);
+const ALLOWED = Boolean(BASE_URL) && (LOCAL || process.env.COVE_FEATURE_TEST === '1');
+const SKIP = !BASE_URL
+  ? 'Set DATABASE_URL to a disposable Postgres.'
+  : 'DATABASE_URL is not local. Set COVE_FEATURE_TEST=1 to allow this test.';
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      server.close(() => resolve(address.port));
+    });
+  });
+}
+
+function adminClient(url) {
+  const ssl = /sslmode=(require|verify-ca|verify-full)|neon\.tech|prisma\.io/.test(url)
+    ? { rejectUnauthorized: true }
+    : undefined;
+  return new pg.Client({ connectionString: url, ssl });
+}
+
+async function apiFetch(base, pathname, { method = 'GET', body, cookie } = {}) {
+  const response = await fetch(`${base}${pathname}`, {
+    method,
+    headers: {
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      ...(cookie ? { cookie } : {}),
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const text = await response.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  const fresh = (response.headers.getSetCookie?.() ?? []).map((value) => value.split(';')[0]);
+  return { status: response.status, data, cookie: fresh.join('; ') || cookie };
+}
+
+async function login(base, username, password) {
+  const result = await apiFetch(base, '/api/auth/login', {
+    method: 'POST',
+    body: { username, password },
+  });
+  assert.equal(result.status, 200, `login ${username}: ${JSON.stringify(result.data)}`);
+  assert.ok(result.cookie, 'login sets a session cookie');
+  return result.cookie;
+}
+
+async function runTest(t) {
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const dbName = `cove_features_${process.pid}`;
+  const testUrl = new URL(BASE_URL);
+  testUrl.pathname = `/${dbName}`;
+  const admin = adminClient(BASE_URL);
+  let child = null;
+  let db = null;
+
+  t.after(async () => {
+    if (child) {
+      const exited = new Promise((resolve) => child.once('exit', resolve));
+      child.kill('SIGTERM');
+      await Promise.race([exited, sleep(1200)]);
+      if (child.exitCode === null) child.kill('SIGKILL');
+    }
+    if (db) await db.closeDb().catch(() => undefined);
+    await admin.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`).catch(() => undefined);
+    await admin.end().catch(() => undefined);
+  });
+
+  await admin.connect();
+  await admin.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
+  await admin.query(`CREATE DATABASE "${dbName}"`);
+
+  process.env.DATABASE_URL = testUrl.toString();
+  db = await import('../../server/db.mjs');
+  await db.initDb();
+  const { hashPassword } = await import('../../server/auth.mjs');
+
+  const now = Date.now();
+  const ownerId = crypto.randomUUID();
+  const memberId = crypto.randomUUID();
+  const password = 'cove-test-123';
+  for (const [id, username, name] of [
+    [ownerId, 'feature_owner', 'Feature Owner'],
+    [memberId, 'feature_member', 'Feature Member'],
+  ]) {
+    await db.run(
+      `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
+       VALUES ($1, $2, $3, $4, '#3ee0bb', '1000', 'online', $5)`,
+      [id, username, name, hashPassword(password), now],
+    );
+  }
+
+  let logs = '';
+  child = spawn(process.execPath, ['server/index.mjs'], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      DATABASE_URL: testUrl.toString(),
+      COVE_PORT: String(port),
+      HOST: '127.0.0.1',
+      NODE_ENV: 'test',
+      COVE_PERM_CACHE_MS: '0',
+      SITE_ORIGIN: base,
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', (chunk) => {
+    logs += String(chunk);
+  });
+  child.stderr.on('data', (chunk) => {
+    logs += String(chunk);
+  });
+
+  let ready = false;
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    try {
+      const response = await fetch(`${base}/api/config`);
+      if (response.ok) {
+        ready = true;
+        break;
+      }
+    } catch {
+      /* still starting */
+    }
+    await sleep(100);
+  }
+  assert.ok(ready, `the test server did not start:\n${logs}`);
+
+  const owner = await login(base, 'feature_owner', password);
+  const member = await login(base, 'feature_member', password);
+
+  const created = await apiFetch(base, '/api/guilds', {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'Feature Test', iconColor: '#3ee0bb' },
+  });
+  assert.ok([200, 201].includes(created.status), `create guild: ${JSON.stringify(created.data)}`);
+  const guild = created.data.guild;
+  const welcome = guild.channels.find((channel) => channel.name === 'welcome');
+  const general = guild.channels.find((channel) => channel.name === 'general');
+  assert.ok(welcome, 'a new server has #welcome');
+  assert.ok(general, 'a new server has #general');
+  let invite = guild.inviteCode;
+  if (!invite) {
+    const settings = await apiFetch(base, `/api/guilds/${guild.id}/settings`, { cookie: owner });
+    invite = settings.data.invites?.[0]?.code;
+  }
+  assert.ok(invite, 'the new server has an invite code');
+
+  const joined = await apiFetch(base, `/api/invites/${invite}`, { method: 'POST', cookie: member });
+  assert.equal(joined.status, 200, `join: ${JSON.stringify(joined.data)}`);
+
+  const memberBoot = await apiFetch(base, '/api/bootstrap', { cookie: member });
+  assert.equal(memberBoot.data.user.id, memberId);
+
+  const welcomePage = await apiFetch(base, `/api/channels/${welcome.id}/messages`, {
+    cookie: member,
+  });
+  const greeting = welcomePage.data.messages.filter((row) => row.authorId === memberId);
+  assert.equal(greeting.length, 1, 'one welcome message');
+  assert.match(greeting[0].content, /joined the server/);
+  assert.equal(welcomePage.data.canSend, true);
+
+  const again = await apiFetch(base, `/api/invites/${invite}`, { method: 'POST', cookie: member });
+  assert.equal(again.status, 200);
+  const welcomeAgain = await apiFetch(base, `/api/channels/${welcome.id}/messages`, {
+    cookie: member,
+  });
+  assert.equal(
+    welcomeAgain.data.messages.filter((row) => row.content.includes('joined the server')).length,
+    1,
+    'joining again does not post a second welcome message',
+  );
+
+  const roleResult = await apiFetch(base, `/api/guilds/${guild.id}/roles`, {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'Test Role', color: '#ff7a8a', permissions: [] },
+  });
+  assert.ok([200, 201].includes(roleResult.status), `create role: ${JSON.stringify(roleResult.data)}`);
+  const role = roleResult.data.role;
+
+  const parent = await apiFetch(base, `/api/channels/${general.id}/messages`, {
+    method: 'POST',
+    cookie: owner,
+    body: { content: 'React for Test Role', id: crypto.randomUUID() },
+  });
+  assert.ok([200, 201].includes(parent.status), `post: ${JSON.stringify(parent.data)}`);
+  const target = parent.data.message;
+
+  const configured = await apiFetch(base, `/api/messages/${target.id}/reaction-roles`, {
+    method: 'PUT',
+    cookie: owner,
+    body: { emoji: '✅', roleId: role.id },
+  });
+  assert.equal(configured.status, 200, `configure: ${JSON.stringify(configured.data)}`);
+
+  const listed = await apiFetch(base, `/api/channels/${general.id}/reaction-roles`, {
+    cookie: member,
+  });
+  assert.equal(listed.data.roles.length, 1);
+  assert.equal(listed.data.roles[0].roleName, 'Test Role');
+
+  const reacted = await apiFetch(base, `/api/messages/${target.id}/reactions`, {
+    method: 'POST',
+    cookie: member,
+    body: { emoji: '✅' },
+  });
+  assert.equal(reacted.status, 200, `react: ${JSON.stringify(reacted.data)}`);
+  assert.equal(reacted.data.role?.name, 'Test Role');
+  assert.equal(reacted.data.granted, true);
+
+  let boot = await apiFetch(base, '/api/bootstrap', { cookie: member });
+  let guildNow = boot.data.guilds.find((entry) => entry.id === guild.id);
+  assert.ok(
+    guildNow.members.find((entry) => entry.id === memberId)?.roleIds.includes(role.id),
+    'the reaction granted the role',
+  );
+
+  const unreacted = await apiFetch(base, `/api/messages/${target.id}/reactions`, {
+    method: 'POST',
+    cookie: member,
+    body: { emoji: '✅' },
+  });
+  assert.equal(unreacted.data.granted, false);
+  boot = await apiFetch(base, '/api/bootstrap', { cookie: member });
+  guildNow = boot.data.guilds.find((entry) => entry.id === guild.id);
+  assert.ok(
+    !guildNow.members.find((entry) => entry.id === memberId)?.roleIds.includes(role.id),
+    'removing the reaction takes the role back',
+  );
+
+  // A reply count and a pin flag come from the same read now. Check both.
+  const firstReply = await apiFetch(base, `/api/channels/${general.id}/messages`, {
+    method: 'POST',
+    cookie: owner,
+    body: {
+      content: 'A reply under the parent.',
+      id: crypto.randomUUID(),
+      replyTo: target.id,
+    },
+  });
+  assert.ok([200, 201].includes(firstReply.status), `reply: ${JSON.stringify(firstReply.data)}`);
+  const pinned = await apiFetch(base, `/api/messages/${target.id}/pin`, {
+    method: 'PUT',
+    cookie: owner,
+  });
+  assert.equal(pinned.status, 200, `pin: ${JSON.stringify(pinned.data)}`);
+
+  const generalPage = await apiFetch(base, `/api/channels/${general.id}/messages`, {
+    cookie: member,
+  });
+  const parentRow = generalPage.data.messages.find((row) => row.id === target.id);
+  assert.equal(parentRow.replyCount, 1);
+  assert.equal(parentRow.pinned, true);
+  const replyRow = generalPage.data.messages.find((row) => row.replyTo?.id === target.id);
+  assert.ok(replyRow, 'the reply quotes its parent');
+  assert.equal(replyRow.pinned, false, 'a reply is not pinned just because its parent is');
+  assert.equal(replyRow.replyCount, 0);
+
+  const removedConfig = await apiFetch(
+    base,
+    `/api/messages/${target.id}/reaction-roles/${encodeURIComponent('✅')}`,
+    { method: 'DELETE', cookie: owner },
+  );
+  assert.equal(removedConfig.status, 200, `remove config: ${JSON.stringify(removedConfig.data)}`);
+  const listedAfter = await apiFetch(base, `/api/channels/${general.id}/reaction-roles`, {
+    cookie: member,
+  });
+  assert.equal(listedAfter.data.roles.length, 0);
+
+  await db.run(
+    "INSERT INTO friendships (id, requester_id, addressee_id, status, created_at) VALUES ($1, $2, $3, 'accepted', $4)",
+    [crypto.randomUUID(), ownerId, memberId, now],
+  );
+  const dm = await apiFetch(base, '/api/dms', {
+    method: 'POST',
+    cookie: owner,
+    body: { userId: memberId },
+  });
+  assert.ok([200, 201].includes(dm.status), `open dm: ${JSON.stringify(dm.data)}`);
+  const dmId = dm.data.dm.id;
+  const sent = await apiFetch(base, `/api/dms/${dmId}/messages`, {
+    method: 'POST',
+    cookie: owner,
+    body: { content: 'Hello from the feature test.', id: crypto.randomUUID() },
+  });
+  assert.ok([200, 201].includes(sent.status), `dm: ${JSON.stringify(sent.data)}`);
+  const dmList = await apiFetch(base, '/api/dms', { cookie: owner });
+  assert.equal(
+    dmList.data.dms.filter((entry) => entry.dm.id === dmId).length,
+    1,
+    'one conversation, not a duplicate',
+  );
+
+  // The server still refuses a send after the channel is read-only.
+  const locked = await apiFetch(base, `/api/channels/${general.id}/permissions`, {
+    method: 'PUT',
+    cookie: owner,
+    body: { roleId: 'member', allow: [], deny: ['sendMessages'] },
+  });
+  assert.equal(locked.status, 200, `lock: ${JSON.stringify(locked.data)}`);
+  const readOnly = await apiFetch(base, `/api/channels/${general.id}/messages`, {
+    cookie: member,
+  });
+  assert.equal(readOnly.data.canSend, false);
+  const accessLocked = await apiFetch(base, `/api/channels/${general.id}/access`, {
+    cookie: member,
+  });
+  assert.equal(accessLocked.data.canSend, false);
+  const refused = await apiFetch(base, `/api/channels/${general.id}/messages`, {
+    method: 'POST',
+    cookie: member,
+    body: { content: 'This must not land.', id: crypto.randomUUID() },
+  });
+  assert.equal(refused.status, 403, `refused send: ${JSON.stringify(refused.data)}`);
+
+  const unlocked = await apiFetch(base, `/api/channels/${general.id}/permissions`, {
+    method: 'PUT',
+    cookie: owner,
+    body: { roleId: 'member', allow: [], deny: [] },
+  });
+  assert.equal(unlocked.status, 200, `unlock: ${JSON.stringify(unlocked.data)}`);
+  const accessOpen = await apiFetch(base, `/api/channels/${general.id}/access`, {
+    cookie: member,
+  });
+  assert.equal(accessOpen.data.canSend, true);
+}
+
+test('server features', ALLOWED ? {} : { skip: SKIP }, async (t) => {
+  await runTest(t);
+});

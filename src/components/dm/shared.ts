@@ -1,6 +1,7 @@
 import { api } from '../../lib/api';
 import { setActiveDm, store, toast } from '../../lib/store';
 import type { GuildMember, Message, User } from '../../lib/types';
+import { markRecentDm } from '../../lib/dmList';
 
 export const NO_MESSAGES: Message[] = [];
 export const NO_TYPERS: { userId: string; displayName: string; until: number }[] = [];
@@ -9,6 +10,7 @@ export const NO_TYPERS: { userId: string; displayName: string; until: number }[]
 export async function startDm(userId: string) {
   try {
     const { dm } = await api.openDm(userId);
+    markRecentDm(dm.id);
     store.set((state) => ({
       dms: state.dms.some((entry) => entry.dm.id === dm.id)
         ? state.dms

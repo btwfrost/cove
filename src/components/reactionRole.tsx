@@ -67,7 +67,7 @@ export function ReactionRoleModal({
         await api.deleteReactionRole(messageId, existing.emoji);
       }
       await api.setReactionRole(messageId, { emoji: cleanEmoji, roleId });
-      await loadReactionRoles(channelId);
+      await loadReactionRoles(channelId, true);
       toast('Reaction role saved.', 'success');
       closeModal();
     } catch (err) {
@@ -82,7 +82,7 @@ export function ReactionRoleModal({
     setError(null);
     try {
       await api.deleteReactionRole(messageId, existing.emoji);
-      await loadReactionRoles(channelId);
+      await loadReactionRoles(channelId, true);
       toast('Reaction role removed.', 'success');
       closeModal();
     } catch (err) {

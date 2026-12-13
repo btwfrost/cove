@@ -367,37 +367,42 @@ async function replyInfoFor(rows) {
   const ids = rows.map((row) => row.id);
   const parentIds = [...new Set(rows.map((row) => row.parent_id).filter(Boolean))];
 
-  if (parentIds.length) {
-    const found = await all(
-      `SELECT m.id, m.content, u.display_name FROM messages m
-         JOIN users u ON u.id = m.author_id
-        WHERE m.id = ANY($1::text[])`,
-      [parentIds],
-    );
-    for (const parent of found) {
-      parents.set(parent.id, {
-        id: parent.id,
-        authorName: parent.display_name,
-        content: String(parent.content).slice(0, 80),
-      });
-    }
-  }
-
-  if (ids.length) {
-    const grouped = await all(
-      'SELECT parent_id, COUNT(*)::int AS n FROM messages WHERE parent_id = ANY($1::text[]) GROUP BY parent_id',
-      [ids],
-    );
-    for (const entry of grouped) counts.set(entry.parent_id, entry.n);
-  }
+  // Two independent reads. Running them together saves two round trips on
+  // every channel open, which matters when the database is far away. The reply
+  // count and the pin flag share one query, so a normal page needs two waits.
+  const [found, meta] = await Promise.all([
+    parentIds.length
+      ? all(
+          `SELECT m.id, m.content, u.display_name FROM messages m
+             JOIN users u ON u.id = m.author_id
+            WHERE m.id = ANY($1::text[])`,
+          [parentIds],
+        )
+      : Promise.resolve([]),
+    ids.length
+      ? all(
+          `SELECT m.id,
+                  (SELECT count(*)::int FROM messages r WHERE r.parent_id = m.id) AS replies,
+                  (p.message_id IS NOT NULL) AS pinned
+             FROM messages m
+             LEFT JOIN message_pins p ON p.message_id = m.id
+            WHERE m.id = ANY($1::text[])`,
+          [ids],
+        )
+      : Promise.resolve([]),
+  ]);
 
   const pinnedIds = new Set();
-  if (ids.length) {
-    const pinnedRows = await all(
-      'SELECT message_id FROM message_pins WHERE message_id = ANY($1::text[])',
-      [ids],
-    );
-    for (const entry of pinnedRows) pinnedIds.add(entry.message_id);
+  for (const parent of found) {
+    parents.set(parent.id, {
+      id: parent.id,
+      authorName: parent.display_name,
+      content: String(parent.content).slice(0, 80),
+    });
+  }
+  for (const entry of meta) {
+    counts.set(entry.id, entry.replies);
+    if (entry.pinned) pinnedIds.add(entry.id);
   }
 
   return (row) => ({

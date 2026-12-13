@@ -184,22 +184,31 @@ export function addMessageRoutes(router, deps) {
           );
 
     rows.reverse();
-    await withMedia(rows);
-    const reactions = await reactionsFor(rows.map((r) => r.id));
-    const info = await replyInfoFor(rows);
-    // The open channel needs to know this before it draws the message box, so
-    // a read-only channel shows a lock instead of a box that refuses sends.
-    const sendAccess = await channelAccess(
-      channel.id,
-      channel.guild_id,
-      req.user.id,
-      'sendMessages',
-    );
+    const ids = rows.map((row) => row.id);
+    // These answers do not need each other. One wait is shorter than four on a
+    // database across the network, which is what a channel switch feels like.
+    const [, reactions, info, sendAccess] = await Promise.all([
+      withMedia(rows),
+      reactionsFor(ids),
+      replyInfoFor(rows),
+      // The open channel needs this before it draws the box, so a read-only
+      // channel shows a lock instead of a box that refuses the send.
+      channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages'),
+    ]);
     res.json({
       messages: rows.map((row) => shapeMessage(row, reactions.get(row.id), info(row))),
       hasMore: rows.length === limit,
       canSend: sendAccess.ok,
     });
+  });
+
+  // The composer asks this after another admin changes a channel override.
+  // It is one permission check, not a whole page of messages.
+  router.get('/channels/:channelId/access', requireAuth, async (req, res) => {
+    const channel = await channelVisible(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const send = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
+    res.json({ canSend: send.ok });
   });
 
   // One thread: the parent and its replies, oldest first.

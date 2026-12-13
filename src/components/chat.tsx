@@ -9,6 +9,7 @@ import {
   type ReplyTarget,
 } from '../lib/chat';
 import type { GuildMember, Message, ReactionRole } from '../lib/types';
+import { buildMentionSet } from '../lib/mentions';
 import {
   holdAnchor,
   holdBottom,
@@ -86,7 +87,7 @@ export function ChatView() {
       void loadMessages(channel.id);
       markRead(channel.id);
     }
-  }, [channel]);
+  }, [channel?.id, channel?.type]);
 
   useEffect(() => {
     if (channel?.type === 'text') void loadReactionRoles(channel.id);
@@ -256,10 +257,20 @@ function MessageList({
 }) {
   const messages = useApp((state) => state.messages[channelId] ?? NO_MESSAGES);
   const hasMore = useApp((state) => state.hasMore[channelId] ?? false);
-  const members = useApp((state) => guildById(state, state.activeGuildId)?.members ?? NO_MEMBERS);
-  const role = useApp((state) => guildById(state, state.activeGuildId)?.role ?? 'member');
+  const guild = useApp((state) => guildById(state, state.activeGuildId));
+  const members = guild?.members ?? NO_MEMBERS;
+  const role = guild?.role ?? 'member';
   const currentUserId = useApp((state) => state.user?.id ?? null);
   const presence = useApp((state) => state.presence);
+  // One lookup and one mention set per channel, not one of each per row.
+  const memberById = useMemo(
+    () => new Map(members.map((member) => [member.id, member])),
+    [members],
+  );
+  const knownMentions = useMemo(
+    () => buildMentionSet(guild?.roles, members),
+    [guild?.roles, members],
+  );
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -514,7 +525,7 @@ function MessageList({
               !newDay &&
               previous.authorId === message.authorId &&
               message.createdAt - previous.createdAt < 5 * 60_000;
-            const member = members.find((entry) => entry.id === message.authorId) ?? null;
+            const member = memberById.get(message.authorId) ?? null;
             const isOwn = currentUserId === message.authorId;
 
             return (
@@ -528,7 +539,8 @@ function MessageList({
                   canDelete={isOwn || canModerate}
                   canPin={canPin}
                   reactionRoles={reactionRoles[message.id] ?? NO_REACTION_ROLES}
-                  presences={presence}
+                  knownMentions={knownMentions}
+                  offline={(presence[message.authorId] ?? 'offline') === 'offline'}
                   currentUserId={currentUserId}
                   editing={editingId === message.id}
                   onStartEdit={() => setEditingId(message.id)}

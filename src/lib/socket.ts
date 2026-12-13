@@ -1,4 +1,5 @@
 import { api } from './api';
+import { markRecentDm, touchDmList } from './dmList';
 import { playSound } from './sounds';
 import { short, showNotice } from './notify';
 import {
@@ -14,6 +15,7 @@ import {
 } from './store';
 import {
   markDmRead,
+  refreshChannelAccess,
   replaceDmMessage,
   replaceMessage,
   removeGuild,
@@ -472,10 +474,20 @@ function dispatch(payload: Record<string, unknown>) {
       return;
     }
 
-    case 'channel:permissions':
+    case 'channel:permissions': {
+      // The override may have changed this member's write access while the
+      // channel was already cached. Read the one flag, then the sidebar.
+      void refreshChannelAccess(String(payload.channelId ?? ''));
+      void api
+        .bootstrap()
+        .then((data) => applyBootstrap(data))
+        .catch(() => undefined);
+      return;
+    }
+
     case 'guild:layout': {
-      // Permissions or the channel folders changed: fetch the guild again so
-      // the sidebar matches the server without a reload.
+      // The channel folders changed: fetch the guild again so the sidebar
+      // matches the server without a reload.
       void api
         .bootstrap()
         .then((data) => applyBootstrap(data))
@@ -636,6 +648,17 @@ function dispatch(payload: Record<string, unknown>) {
       const dmId = String(payload.dmId);
       const message = payload.message as Message | undefined;
       const author = payload.author as User | undefined;
+      const dm = payload.dm as { id: string; peer: User } | undefined;
+      if (dmId && !message && dm?.peer) {
+        // Opening a conversation sends no message. The peer still needs the
+        // row, or their first reply has nowhere to appear.
+        const known = store.get().dms.some((entry) => entry.dm.id === dm.id);
+        if (!known) {
+          markRecentDm(dm.id);
+          store.set((state) => ({ dms: [{ dm, unread: 0 }, ...state.dms] }));
+        }
+        return;
+      }
       if (dmId && message) {
         const state = store.get();
         if (author && author.id !== state.user?.id && (!document.hasFocus() || state.activeDmId !== dmId)) {
@@ -657,12 +680,14 @@ function dispatch(payload: Record<string, unknown>) {
           markDmRead(dmId);
         }
         if (!state.dms.some((entry) => entry.dm.id === dmId) && author) {
+          markRecentDm(dmId);
           store.set((snapshot) => ({
             dms: [
               {
                 dm: { id: dmId, peer: author },
                 unread:
-                  snapshot.view === 'dms' && snapshot.activeDmId === dmId && document.hasFocus()
+                  author.id === snapshot.user?.id ||
+                  (snapshot.view === 'dms' && snapshot.activeDmId === dmId && document.hasFocus())
                     ? 0
                     : 1,
               },
@@ -673,16 +698,21 @@ function dispatch(payload: Record<string, unknown>) {
           void refreshDms();
         } else {
           store.set((snapshot) => ({
-            dms: snapshot.dms.map((entry) =>
-              entry.dm.id === dmId &&
-              (snapshot.view !== 'dms' ||
-                snapshot.activeDmId !== dmId ||
-                !document.hasFocus())
-                ? { ...entry, unread: entry.unread + 1 }
-                : entry,
+            dms: touchDmList(
+              snapshot.dms.map((entry) =>
+                entry.dm.id === dmId &&
+                author.id !== snapshot.user?.id &&
+                (snapshot.view !== 'dms' ||
+                  snapshot.activeDmId !== dmId ||
+                  !document.hasFocus())
+                  ? { ...entry, unread: entry.unread + 1 }
+                  : entry,
+              ),
+              dmId,
             ),
           }));
-          void refreshDms();
+          // The row is moved and updated here. Asking for the whole list again
+          // made the sidebar refetch on every single message.
         }
       }
       return;

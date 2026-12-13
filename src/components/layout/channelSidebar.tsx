@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   CheckCheck,
   ChevronDown,
@@ -28,7 +28,7 @@ import {
 } from '../../lib/store';
 import { api } from '../../lib/api';
 import { joinVoice } from '../../lib/socket';
-import { markRead } from '../../lib/chat';
+import { markRead, prefetchChannel } from '../../lib/chat';
 import { useContextMenu, longPress, type MenuEntry } from '../contextMenu';
 import type { ChannelCategory, Guild } from '../../lib/types';
 import { Avatar, Logo } from '../ui';
@@ -678,6 +678,28 @@ function TextChannelItem({ guildId, channelId }: { guildId: string; channelId: s
   const me = useApp((state) => state.user);
   const menu = useContextMenu();
   const [renaming, setRenaming] = useState(false);
+  const prefetchTimer = useRef<number | null>(null);
+
+  // A short hover starts the read before the click. A sweep across the list
+  // does not start a request for every channel it crosses.
+  useEffect(
+    () => () => {
+      if (prefetchTimer.current) window.clearTimeout(prefetchTimer.current);
+    },
+    [],
+  );
+  function startPrefetch() {
+    if (active || prefetchTimer.current) return;
+    prefetchTimer.current = window.setTimeout(() => {
+      prefetchTimer.current = null;
+      prefetchChannel(channelId);
+    }, 120);
+  }
+  function stopPrefetch() {
+    if (!prefetchTimer.current) return;
+    window.clearTimeout(prefetchTimer.current);
+    prefetchTimer.current = null;
+  }
 
   if (!channel || !guild) return null;
 
@@ -756,6 +778,10 @@ function TextChannelItem({ guildId, channelId }: { guildId: string; channelId: s
       <button
         type="button"
         onClick={() => setActiveChannel(guildId, channelId)}
+        onPointerEnter={startPrefetch}
+        onPointerLeave={stopPrefetch}
+        onFocus={startPrefetch}
+        onBlur={stopPrefetch}
         onContextMenu={(event) => menu.openEvent(event, entries)}
         {...longPress((x, y) => menu.openAt(x, y, entries))}
         className={`group flex min-h-[44px] w-full items-center gap-2 rounded-xl px-2.5 py-[7px] text-left text-sm transition md:min-h-0 ${

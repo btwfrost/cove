@@ -1,4 +1,5 @@
 import { api } from '../../lib/api';
+import { markRecentDm } from '../../lib/dmList';
 import { refreshDms, refreshFriends, setActiveDm, store, toast } from '../../lib/store';
 import { leaveVoice } from '../../lib/socket';
 
@@ -20,6 +21,7 @@ export function channelLink(guildId: string, channelId: string) {
 export async function openDmWith(userId: string) {
   try {
     const { dm } = await api.openDm(userId);
+    markRecentDm(dm.id);
     store.set((state) => ({
       dms: state.dms.some((entry) => entry.dm.id === dm.id)
         ? state.dms

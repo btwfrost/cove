@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BadgeCheck, Flag, Pencil, Pin, Reply, ShieldEllipsis, SmilePlus, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { openModal, toast, useApp } from '../../lib/store';
@@ -48,7 +48,8 @@ export function MessageRow({
   canDelete,
   canPin,
   reactionRoles = [],
-  presences,
+  knownMentions,
+  offline,
   currentUserId,
   editing,
   onStartEdit,
@@ -65,7 +66,9 @@ export function MessageRow({
   canDelete: boolean;
   canPin?: boolean;
   reactionRoles?: ReactionRole[];
-  presences: Record<string, string>;
+  /** Names that may light up in the text. Built once per channel. */
+  knownMentions: Set<string>;
+  offline: boolean;
   currentUserId: string | null;
   editing: boolean;
   onStartEdit: () => void;
@@ -96,30 +99,6 @@ export function MessageRow({
   const guild = message.dmId ? null : activeGuild;
   const roleColor = memberRoleColor(guild, member);
 
-
-  // A direct message has no guild, so its people are the only names that can
-  // light up. A made-up @name stays plain in both places.
-  const dmPeer = useApp((state) =>
-    state.activeGuildId
-      ? null
-      : (state.dms.find((entry) => entry.dm.id === state.activeDmId)?.dm.peer ?? null),
-  );
-
-  // Only these names may light up in the text. A made-up @name stays plain.
-  const knownMentions = useMemo(() => {
-    const names = new Set<string>();
-    for (const role of guild?.roles ?? []) names.add(role.name.toLowerCase());
-    for (const person of guild?.members ?? []) {
-      names.add(person.displayName.toLowerCase());
-      if (person.username) names.add(person.username.toLowerCase());
-    }
-    if (dmPeer) {
-      names.add(dmPeer.displayName.toLowerCase());
-      names.add(dmPeer.username.toLowerCase());
-    }
-    return names;
-  }, [guild, dmPeer]);
-  const offline = (presences[message.authorId] ?? 'offline') === 'offline';
   const reactions = Object.entries(message.reactions ?? {});
 
   async function togglePin() {

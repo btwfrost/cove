@@ -8,6 +8,8 @@ import {
   mergeInTimeOrder,
   withOrderedMessage,
 } from '../../src/lib/messageOrder.ts';
+import { buildMentionSet } from '../../src/lib/mentions.ts';
+import { mergeDmList, touchDmList } from '../../src/lib/dmList.ts';
 
 test('a presence answer older than the one shown is ignored', () => {
   const now = 1_000_000;
@@ -99,6 +101,49 @@ test('the reconnect walk stops at twelve pages', async () => {
   );
   assert.equal(calls, 11);
   assert.equal(all.length, 12);
+});
+
+test('mention names are built once from roles, members and a peer', () => {
+  const names = buildMentionSet(
+    [{ name: 'Moderator' }],
+    [{ displayName: 'Riley', username: 'riley' }, { displayName: 'Sam', username: null }],
+    { displayName: 'Alex', username: 'alex' },
+  );
+  assert.deepEqual(
+    [...names].sort(),
+    ['alex', 'moderator', 'riley', 'sam'].sort(),
+  );
+});
+
+test('a DM list merge keeps a conversation the server answer missed', () => {
+  const peer = (id) => ({ id, displayName: id, username: id });
+  const current = [
+    { dm: { id: 'new', peer: peer('new') }, unread: 1 },
+    { dm: { id: 'old', peer: peer('old') }, unread: 0 },
+  ];
+  const incoming = [
+    { dm: { id: 'old', peer: peer('old') }, unread: 2 },
+    { dm: { id: 'other', peer: peer('other') }, unread: 0 },
+  ];
+  const merged = mergeDmList(current, incoming, new Set(['new']));
+  assert.deepEqual(merged.map((entry) => entry.dm.id), ['new', 'old', 'other']);
+  assert.equal(merged.find((entry) => entry.dm.id === 'old').unread, 2);
+  // A conversation the server has removed (a block, for example) must not
+  // stay on the list for the rest of the session.
+  assert.deepEqual(mergeDmList(current, [], new Set()), []);
+  assert.deepEqual(
+    mergeDmList(current, [], new Set(['new'])).map((entry) => entry.dm.id),
+    ['new'],
+  );
+});
+
+test('a new DM message moves that row to the top without a refetch', () => {
+  const entries = ['a', 'b', 'c'].map((id) => ({
+    dm: { id, peer: { id, displayName: id, username: id } },
+    unread: 0,
+  }));
+  assert.deepEqual(touchDmList(entries, 'c').map((entry) => entry.dm.id), ['c', 'a', 'b']);
+  assert.equal(touchDmList(entries, 'missing'), entries);
 });
 
 test('the last seen label stays short and honest', () => {

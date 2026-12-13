@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { dayLabel } from '../../lib/time';
 import type { GuildMember, Message, User } from '../../lib/types';
+import { buildMentionSet } from '../../lib/mentions';
 import { store, useApp } from '../../lib/store';
 import { Avatar, Banner } from '../ui';
 import { MessageRow, sameDay } from '../chat';
@@ -35,6 +36,7 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
   const hasMessages = messages.length > 0;
 
   const members: GuildMember[] = own ? [asMember(own), asMember(peer)] : [asMember(peer)];
+  const knownMentions = useMemo(() => buildMentionSet(null, null, peer), [peer]);
 
   /** One page of older direct messages. */
   async function fetchOlderDm() {
@@ -320,7 +322,8 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
                   grouped={grouped}
                   isOwn={currentUserId === message.authorId}
                   canDelete={currentUserId === message.authorId}
-                  presences={presence}
+                  knownMentions={knownMentions}
+                  offline={(presence[message.authorId] ?? 'offline') === 'offline'}
                   currentUserId={currentUserId}
                   editing={editingId === message.id}
                   onStartEdit={() => setEditingId(message.id)}

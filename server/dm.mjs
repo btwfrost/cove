@@ -137,9 +137,9 @@ export async function dmList(userId) {
       LIMIT 100`,
     [userId],
   );
-  const out = [];
-  for (const row of rows) out.push(await dmPayload(row, userId));
-  return out;
+  // Each row needs a peer, a read marker, a last message and a count. Running
+  // the rows together turns one long chain into a few short waits.
+  return Promise.all(rows.map((row) => dmPayload(row, userId)));
 }
 
 export async function recentDmMessages(dmId, before, limit) {

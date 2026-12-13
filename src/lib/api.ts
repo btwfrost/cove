@@ -510,6 +510,8 @@ export const api = {
     request<{ messages: Message[]; hasMore: boolean; canSend: boolean }>(
       `/channels/${channelId}/messages${before ? `?before=${before}` : ''}`,
     ),
+  channelAccess: (channelId: string) =>
+    request<{ canSend: boolean }>(`/channels/${channelId}/access`),
   sendMessage: (channelId: string, body: { content: string; id: string; mediaIds?: string[] }) =>
     request<{ message: Message }>(`/channels/${channelId}/messages`, {
       method: 'POST',

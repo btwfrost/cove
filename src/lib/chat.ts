@@ -1,7 +1,8 @@
 import { api } from './api';
+import { touchDmList } from './dmList';
 import { collectBackfill, mergeInTimeOrder, withOrderedMessage } from './messageOrder';
 import { nextLastSeen, nextPresence } from './presence';
-import { refreshDms, store, toast } from './store';
+import { store, toast } from './store';
 import type { Guild, Message, PresenceStatus, User } from './types';
 
 /**
@@ -14,24 +15,29 @@ import type { Guild, Message, PresenceStatus, User } from './types';
 // pages that the reader's restore already loaded.
 const initialLoads = new Map<string, Promise<void>>();
 
-export function loadMessages(channelId: string, refresh = false): Promise<void> {
+export function loadMessages(
+  channelId: string,
+  refresh = false,
+  markReadAfter = true,
+): Promise<void> {
   const running = initialLoads.get(channelId);
-  if (running) return running;
+  if (running) {
+    // A click can land while its own hover prefetch is still running. The
+    // prefetch must not mark the channel read, but the open one must.
+    if (markReadAfter) {
+      void running
+        .then(() => {
+          if (store.get().activeChannelId === channelId) markRead(channelId);
+        })
+        .catch(() => undefined);
+    }
+    return running;
+  }
 
   const state = store.get();
   const known = state.messages[channelId];
   if (known && !refresh) {
-    markRead(channelId);
-    // The send right can change while the channel is closed. Ask again, so a
-    // read-only channel does not hand back an open message box.
-    void api
-      .channelPermissions(channelId)
-      .then(({ me }) =>
-        store.set((current) => ({
-          canSend: { ...current.canSend, [channelId]: me.permissions.includes('sendMessages') },
-        })),
-      )
-      .catch(() => undefined);
+    if (markReadAfter) markRead(channelId);
     return Promise.resolve();
   }
 
@@ -60,7 +66,7 @@ export function loadMessages(channelId: string, refresh = false): Promise<void> 
         };
       });
       // A tab in the background must not mark messages it never showed as read.
-      if (!refresh || !document.hidden) markRead(channelId);
+      if (markReadAfter && (!refresh || !document.hidden)) markRead(channelId);
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not load messages.', 'error');
     } finally {
@@ -69,6 +75,26 @@ export function loadMessages(channelId: string, refresh = false): Promise<void> 
   })();
   initialLoads.set(channelId, task);
   return task;
+}
+
+/** A permission change can arrive while a cached channel is open. One tiny
+ * read keeps the composer and the server in agreement. */
+export async function refreshChannelAccess(channelId: string) {
+  if (!channelId) return;
+  try {
+    const { canSend } = await api.channelAccess(channelId);
+    store.set((state) => ({ canSend: { ...state.canSend, [channelId]: canSend } }));
+  } catch {
+    /* keep the last value; the next open reads it again */
+  }
+}
+
+/** Loads a channel before the click, so its messages are already in hand. */
+export function prefetchChannel(channelId: string) {
+  if (store.get().messages[channelId]) return;
+  // Hovering is not opening: never clear an unread badge from a prefetch.
+  void loadMessages(channelId, false, false);
+  void loadReactionRoles(channelId);
 }
 
 export async function loadOlder(channelId: string) {
@@ -260,7 +286,7 @@ export async function sendDmGif(dmId: string, gifUrl: string): Promise<boolean> 
   try {
     const message = await postGif(`/dms/${dmId}/messages`, { gif: gifUrl, id });
     replaceDmMessage(dmId, { ...message, dmId });
-    void refreshDms();
+    store.set((state) => ({ dms: touchDmList(state.dms, dmId) }));
     return true;
   } catch (error) {
     store.set((snapshot) => ({
@@ -354,7 +380,8 @@ export async function reactTo(messageId: string, emoji: string) {
 }
 
 /** Reads the reaction roles of one channel. A missing list means none. */
-export async function loadReactionRoles(channelId: string) {
+export async function loadReactionRoles(channelId: string, force = false) {
+  if (!force && store.get().reactionRoles[channelId]) return;
   try {
     const { roles } = await api.channelReactionRoles(channelId);
     store.set((current) => ({
@@ -418,20 +445,43 @@ export function addMemberToGuild(guildId: string, user: User & { role: Guild['ro
 
 /* --------------------------------------------------------------------- dms */
 
-export async function loadDmMessages(dmId: string) {
+const dmLoads = new Map<string, Promise<void>>();
+
+export function loadDmMessages(dmId: string, markReadAfter = true): Promise<void> {
   if (store.get().dmMessages[dmId]) {
-    markDmRead(dmId);
-    return;
+    if (markReadAfter) markDmRead(dmId);
+    return Promise.resolve();
   }
-  try {
-    const { messages } = await api.dmMessages(dmId);
-    store.set((state) => ({
-      dmMessages: { ...state.dmMessages, [dmId]: messages.map((m) => ({ ...m, dmId })) },
-    }));
-    markDmRead(dmId);
-  } catch (error) {
-    toast(error instanceof Error ? error.message : 'Could not load this conversation.', 'error');
+  const running = dmLoads.get(dmId);
+  if (running) {
+    if (markReadAfter) {
+      void running.then(() => {
+        if (store.get().activeDmId === dmId) markDmRead(dmId);
+      });
+    }
+    return running;
   }
+  const task = (async () => {
+    try {
+      const { messages } = await api.dmMessages(dmId);
+      store.set((state) => ({
+        dmMessages: { ...state.dmMessages, [dmId]: messages.map((m) => ({ ...m, dmId })) },
+      }));
+      // A hover must not clear a badge; a click during the hover still should.
+      if (markReadAfter) markDmRead(dmId);
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not load this conversation.', 'error');
+    }
+  })();
+  dmLoads.set(dmId, task);
+  void task.finally(() => dmLoads.delete(dmId));
+  return task;
+}
+
+/** Loads a conversation on a short hover, without clearing its unread badge. */
+export function prefetchDm(dmId: string) {
+  if (store.get().dmMessages[dmId]) return;
+  void loadDmMessages(dmId, false);
 }
 
 const dmReadTimers = new Map<string, number>();
@@ -491,7 +541,7 @@ export async function sendDmMessage(
       mediaIds: files.map((file) => file.id),
     });
     replaceDmMessage(dmId, { ...message, dmId });
-    void refreshDms();
+    store.set((state) => ({ dms: touchDmList(state.dms, dmId) }));
     return true;
   } catch (error) {
     store.set((snapshot) => ({

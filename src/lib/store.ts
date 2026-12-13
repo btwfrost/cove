@@ -1,4 +1,5 @@
 import { useRef, useSyncExternalStore } from 'react';
+import { mergeDmList, recentDmIds } from './dmList';
 import { api } from './api';
 import type {
   Bootstrap,
@@ -282,7 +283,9 @@ export function dmById(state: State, id: string | null) {
 export function openDms() {
   store.set({ view: 'dms', mobile: 'channels' });
   void refreshFriends();
-  void refreshDms();
+  // The cached list is enough for the first paint. A recent answer is reused,
+  // so opening the tab does not look like a refresh.
+  void refreshDms(false);
 }
 
 export function openFriends() {
@@ -304,13 +307,29 @@ export async function refreshFriends() {
   }
 }
 
-export async function refreshDms() {
-  try {
-    const { dms } = await api.dms();
-    store.set({ dms });
-  } catch {
-    /* the socket event will retry */
-  }
+let dmsRun: Promise<void> | null = null;
+let dmsAt = 0;
+const DMS_FRESH_MS = 30_000;
+
+/**
+ * Reads the conversation list. Callers share one request, and a recent answer
+ * is reused. A fresh answer never drops a conversation the socket just added.
+ */
+export function refreshDms(force = true): Promise<void> {
+  if (!force && Date.now() - dmsAt < DMS_FRESH_MS) return Promise.resolve();
+  if (dmsRun) return dmsRun;
+  dmsRun = (async () => {
+    try {
+      const { dms } = await api.dms();
+      dmsAt = Date.now();
+      store.set((state) => ({ dms: mergeDmList(state.dms, dms, recentDmIds()) }));
+    } catch {
+      /* the socket event will retry */
+    } finally {
+      dmsRun = null;
+    }
+  })();
+  return dmsRun;
 }
 
 export function setActiveDm(dmId: string) {

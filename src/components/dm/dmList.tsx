@@ -1,8 +1,30 @@
 import { useEffect } from 'react';
 import { MessageSquarePlus, Users } from 'lucide-react';
 import { openFriends, refreshDms, setActiveDm, store, useApp } from '../../lib/store';
+import { prefetchDm } from '../../lib/chat';
 import { Avatar } from '../ui';
 import { UserPanel } from '../panels';
+
+// One row is hovered at a time, so one shared timer is enough. A short hover
+// starts the read before the click; a sweep across the list starts nothing.
+let dmPrefetchTimer: number | null = null;
+let dmPrefetchId: string | null = null;
+function startDmPrefetch(dmId: string) {
+  if (dmPrefetchTimer && dmPrefetchId === dmId) return;
+  stopDmPrefetch();
+  dmPrefetchId = dmId;
+  dmPrefetchTimer = window.setTimeout(() => {
+    const target = dmPrefetchId;
+    dmPrefetchTimer = null;
+    dmPrefetchId = null;
+    if (target) prefetchDm(target);
+  }, 120);
+}
+function stopDmPrefetch() {
+  if (dmPrefetchTimer) window.clearTimeout(dmPrefetchTimer);
+  dmPrefetchTimer = null;
+  dmPrefetchId = null;
+}
 
 /** The left column of the direct-message view: friends, conversations, you. */
 export function DmSidebar() {
@@ -15,6 +37,7 @@ export function DmSidebar() {
 
   useEffect(() => {
     if (!store.get().dms.length) void refreshDms();
+    return stopDmPrefetch;
   }, []);
 
   return (
@@ -68,10 +91,11 @@ export function DmSidebar() {
               <button
                 key={entry.dm.id}
                 type="button"
-                onClick={() => {
-                  store.set({ view: 'dms' });
-                  setActiveDm(entry.dm.id);
-                }}
+                onClick={() => setActiveDm(entry.dm.id)}
+                onPointerEnter={() => startDmPrefetch(entry.dm.id)}
+                onPointerLeave={stopDmPrefetch}
+                onFocus={() => startDmPrefetch(entry.dm.id)}
+                onBlur={stopDmPrefetch}
                 className={`group flex w-full items-center gap-2 rounded-lg px-2 py-[6px] text-left text-sm transition ${
                   active
                     ? 'bg-ink-700 text-white'

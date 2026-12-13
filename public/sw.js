@@ -20,8 +20,8 @@ self.addEventListener('activate', (event) => {
           .filter((name) => name !== SHELL_CACHE && name !== ASSET_CACHE)
           .map((name) => caches.delete(name)),
       );
-      // Open tabs hear about the new worker through the page's own
-      // controllerchange listener, so no message is posted here.
+      // Open tabs are not reloaded on purpose: a deploy must not interrupt a
+      // message or a call. The next visit loads the new shell.
       await self.clients.claim();
     })(),
   );
