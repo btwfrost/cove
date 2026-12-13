@@ -549,7 +549,7 @@ const GUIDE = `
       <h2>Is it really free?</h2>
       <p>
         Yes. There is no paid tier and no message limit to buy. The live site has technical
-        limits: eight people per voice room, pictures up to 10 MB, clips up to 8 MB, and
+        limits: eight people per voice room, pictures and files up to 10 MB, clips up to 8 MB, and
         rate limits that stop floods. The <a href="/faq">questions page</a> lists them.
       </p>
 

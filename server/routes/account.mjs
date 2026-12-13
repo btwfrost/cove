@@ -842,7 +842,7 @@ export function addAccountRoutes(express, router, deps) {
       }
       const kind = String(req.query.kind ?? '');
       if (!IMAGE_KINDS.has(kind)) {
-        return fail(res, 400, 'Pick avatar, banner, icon, message or video.');
+        return fail(res, 400, 'Pick avatar, banner, icon, message, video or file.');
       }
 
       const body = Buffer.isBuffer(req.body) ? req.body : null;
@@ -1153,7 +1153,7 @@ export function addAccountRoutes(express, router, deps) {
         // The message guard is 12 in ten seconds, which is 72 a minute.
         window('messages', 'Messages sent', messageRow?.n, 72, 'minute'),
         window('reports', 'Reports sent', reportRow?.n, 5, 'hour'),
-        window('media', 'Pictures uploaded', mediaRow?.n, 20, 'hour'),
+        window('media', 'Pictures and files uploaded', mediaRow?.n, 20, 'hour'),
         window('contact', 'Messages to the operator', contactRow?.n, 3, 'day'),
       ],
     });

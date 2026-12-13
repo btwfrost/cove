@@ -25,6 +25,7 @@ export function Onboarding() {
   const user = useApp((state) => state.user);
   const guilds = useApp((state) => state.guilds);
   const messages = useApp((state) => state.messages);
+  const dmMessages = useApp((state) => state.dmMessages);
   const [, bump] = useState(0);
 
   useEffect(() => {
@@ -50,9 +51,13 @@ export function Onboarding() {
     },
     {
       label: 'Send your first message',
-      done: Object.values(messages).some((list) =>
-        list.some((message) => message.authorId === user.id && !message.pending),
-      ),
+      done:
+        Object.values(messages).some((list) =>
+          list.some((message) => message.authorId === user.id && !message.pending),
+        ) ||
+        Object.values(dmMessages).some((list) =>
+          list.some((message) => message.authorId === user.id && !message.pending),
+        ),
       action: 'Write one',
       run: () => document.querySelector<HTMLTextAreaElement>('textarea')?.focus(),
     },

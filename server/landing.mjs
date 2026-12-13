@@ -477,7 +477,7 @@ const BODY = `
         <ul>
           <li><b>8 seats</b><span>per voice room, peer to peer</span></li>
           <li><b>1 small app</b><span>serves the site, chat and voice signalling</span></li>
-          <li><b>10 MB · 8 MB</b><span>pictures and short clips</span></li>
+          <li><b>10 MB · 8 MB</b><span>pictures, files and short clips</span></li>
           <li><b>MIT</b><span>all of the code, no paid tier</span></li>
         </ul>
       </section>
@@ -574,7 +574,7 @@ __COMMUNITY__
           <div class="l-card"><span class="l-tick"></span><span><b>Threads</b><span>Move a side talk out of the main room</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Search</b><span>Find an old message by word or by person</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Pinned messages</b><span>Keep the rules and links one click away</span></span></div>
-          <div class="l-card"><span class="l-tick"></span><span><b>Pictures, GIFs, clips</b><span>Send a picture, a GIF or a short clip</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Pictures, GIFs, clips, files</b><span>Send a picture, a clip or any file up to 10 MB</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Notifications</b><span>Desktop push, even with the app closed</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Two-factor sign-in</b><span>Any authenticator app, plus recovery codes</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Invites</b><span>A code for the door, and you can revoke it</span></span></div>
@@ -639,8 +639,8 @@ __COMMUNITY__
           </ul>
         </div>
         <p class="l-fine">
-          The real limits: eight people per voice room, pictures up to 10 MB, clips up to
-          8 MB, and rate limits that stop floods and scrapers. Details on the
+          The real limits: eight people per voice room, pictures and files up to 10 MB,
+          clips up to 8 MB, and rate limits that stop floods and scrapers. Details on the
           <a href="/faq">questions page</a>.
         </p>
       </section>
@@ -787,7 +787,7 @@ function structuredData(build) {
             'Direct messages and calls',
             'Peer-to-peer voice rooms for up to eight people',
             'Screen share',
-            'Pictures, GIFs and short clips',
+            'Pictures, GIFs, files and short clips',
             'A Windows app that updates itself',
             'Two-factor sign-in and account recovery codes',
           ],

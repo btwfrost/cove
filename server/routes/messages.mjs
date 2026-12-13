@@ -194,7 +194,6 @@ export function addMessageRoutes(router, deps) {
     // A picture or a clip may go on its own, with no words.
     const mediaIn = String(req.body?.mediaId ?? '');
     let mediaId = null;
-    let mediaMime = null;
     if (mediaIn) {
       if (!UUID.test(mediaIn)) return fail(res, 400, 'That file is not valid.');
       if (!(await ownsMedia(mediaIn, req.user.id))) return fail(res, 400, 'That file is not yours.');
@@ -205,7 +204,6 @@ export function addMessageRoutes(router, deps) {
         return fail(res, 415, 'That upload cannot go in a message.');
       }
       mediaId = mediaIn;
-      mediaMime = mime;
     }
     // A GIF from the picker arrives as an address; it becomes a picture below.
     const gifIn = String(req.body?.gif ?? '').trim();
@@ -231,7 +229,6 @@ export function addMessageRoutes(router, deps) {
       const saved = await saveGif(gifIn, req.user.id);
       if (!saved.ok) return fail(res, saved.status, saved.error);
       mediaId = saved.id;
-      mediaMime = saved.mime;
     }
 
     const requested = String(req.body?.id ?? '');
@@ -265,21 +262,20 @@ export function addMessageRoutes(router, deps) {
       'INSERT INTO messages (id, channel_id, author_id, content, parent_id, created_at, media_id) VALUES ($1, $2, $3, $4, $5, $6, $7)',
       [id, channel.id, req.user.id, content, parentId, time, mediaId],
     );
-    const message = shapeMessage(
-      {
-        id,
-        channel_id: channel.id,
-        author_id: req.user.id,
-        content,
-        parent_id: parentId,
-        created_at: time,
-        edited_at: null,
-        media_id: mediaId,
-        media_mime: mediaMime,
-      },
-      [],
-      { replyTo, replyCount: 0 },
-    );
+    // Read the stored type, name and size back, so the sender and everyone
+    // else get the same row the next page load gives them.
+    const fresh = {
+      id,
+      channel_id: channel.id,
+      author_id: req.user.id,
+      content,
+      parent_id: parentId,
+      created_at: time,
+      edited_at: null,
+      media_id: mediaId,
+    };
+    await withMedia([fresh]);
+    const message = shapeMessage(fresh, [], { replyTo, replyCount: 0 });
     await broadcastChannel(channel.id, channel.guild_id, {
       type: 'message:create',
       message,
@@ -424,6 +420,7 @@ export function addMessageRoutes(router, deps) {
       );
     }
 
+    await withMedia([row]);
     const reactions = await reactionsFor([row.id]);
     const info = await replyInfoFor([row]);
     const message = shapeMessage(row, reactions.get(row.id), info(row));
