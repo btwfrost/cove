@@ -340,7 +340,10 @@ export function addDmRoutes(router, deps) {
       [row.id, dm.id, req.user.id, content, row.created_at, mediaId],
     );
 
-    const message = shapeDmMessage(row);
+    const meta = mediaId
+      ? await one('SELECT mime, name, size FROM media WHERE id = $1', [mediaId])
+      : null;
+    const message = shapeDmMessage(row, meta);
     const payload = { type: 'dm:create', dmId: dm.id, message, author: req.user };
     sendToUser(req.user.id, payload);
     const peerId = otherMember(dm, req.user.id);
@@ -349,7 +352,11 @@ export function addDmRoutes(router, deps) {
     if (!hasSockets(peerId)) {
       void notifyUser(peerId, {
         title: req.user.displayName || req.user.username,
-        body: content ? content.slice(0, 80) : 'Sent a picture.',
+        body: content
+          ? content.slice(0, 80)
+          : message.mediaType === 'file'
+            ? 'Sent a file.'
+            : 'Sent a picture.',
         url: `/dm/${dm.id}`,
         tag: `dm-${dm.id}`,
       });
@@ -378,7 +385,10 @@ export function addDmRoutes(router, deps) {
       edited,
       existing.id,
     ]);
-    const message = shapeDmMessage({ ...existing, content, edited_at: edited });
+    const meta = existing.media_id
+      ? await one('SELECT mime, name, size FROM media WHERE id = $1', [existing.media_id])
+      : null;
+    const message = shapeDmMessage({ ...existing, content, edited_at: edited }, meta);
     const payload = { type: 'dm:update', dmId: dm.id, message };
     sendToUser(req.user.id, payload);
     sendToUser(otherMember(dm, req.user.id), payload);

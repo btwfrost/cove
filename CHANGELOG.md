@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Channels and direct messages carry files, not only pictures and clips. Any file up to 10 MB goes as a download card with its name and size; the server stores it privately, serves it only to people in that chat, and always sends it as an attachment, never as a page. One file per message.
+
+- A new account sees a small "Get started" checklist above the conversation: add a picture, send a message, join a voice room and find a community. It hides itself when the four are done, or on request, and is not shown after the first month.
+
+- The home page shows up to four official servers, linked to their public pages, above the regions list.
+
 - The public directory can be filtered by tag, official servers come first, and each listed server has its own page at `/servers/<id>` in the sitemap. Owners pick up to three tags in server settings. `npm run seed:official <username>` creates four official servers.
 
 - Servers can invite people by email: a one-use link, a pending list with cancel, and the link works after sign-in or account creation.

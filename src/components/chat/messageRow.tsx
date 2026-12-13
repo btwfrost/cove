@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Flag, Pencil, Pin, Reply, ShieldEllipsis, SmilePlus, Trash2 } from 'lucide-react';
+import { FileText, Flag, Pencil, Pin, Reply, ShieldEllipsis, SmilePlus, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { openModal, toast, useApp } from '../../lib/store';
 import {
@@ -19,6 +19,14 @@ import type { GuildMember, Message } from '../../lib/types';
 import { Avatar } from '../ui';
 
 const EMOJI = ['👍', '🔥', '😂', '❤️', '🎉', '👀', '🙌', '✅'];
+
+/** "2.4 MB" for a download card. */
+function formatBytes(size?: number | null): string {
+  if (!size || size <= 0) return 'File';
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 /**
  * A message that is only an https link to a .gif plays in place. Nothing else
@@ -303,7 +311,25 @@ export function MessageRow({
                   className="mt-1.5 block max-h-[260px] w-full max-w-[360px] rounded-xl border border-ink-700 bg-black"
                 />
               ) : null}
-              {message.mediaUrl && message.mediaType !== 'video' ? (
+              {message.mediaUrl && message.mediaType === 'file' ? (
+                <a
+                  href={message.mediaUrl}
+                  download={message.mediaName ?? undefined}
+                  title="Download this file"
+                  className="mt-1.5 flex max-w-[320px] items-center gap-2.5 rounded-xl border border-ink-700 bg-ink-900 px-3 py-2.5 transition hover:border-tide-400/40 hover:bg-ink-850"
+                >
+                  <FileText size={20} className="shrink-0 text-tide-300" />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium text-slate-200">
+                      {message.mediaName || 'File'}
+                    </span>
+                    <span className="text-[11px] text-slate-500">
+                      {formatBytes(message.mediaSize)}
+                    </span>
+                  </span>
+                </a>
+              ) : null}
+              {message.mediaUrl && message.mediaType !== 'video' && message.mediaType !== 'file' ? (
                 <button
                   type="button"
                   onClick={() => window.open(message.mediaUrl ?? '', '_blank', 'noopener')}

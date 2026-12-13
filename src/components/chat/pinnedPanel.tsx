@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Pin, X } from 'lucide-react';
+import { FileText, Pin, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { toast } from '../../lib/store';
 import { fullStamp } from '../../lib/time';
@@ -145,6 +145,16 @@ export function PinnedPanel({
                     loading="lazy"
                     className="mt-2 max-h-40 w-auto max-w-full rounded-lg border border-ink-700"
                   />
+                ) : null}
+                {message.mediaUrl && message.mediaType === 'file' ? (
+                  <a
+                    href={message.mediaUrl}
+                    download={message.mediaName ?? undefined}
+                    className="mt-2 flex items-center gap-2 rounded-lg border border-ink-700 bg-ink-900 px-2.5 py-2 text-xs text-slate-300"
+                  >
+                    <FileText size={14} className="shrink-0 text-tide-300" />
+                    <span className="truncate">{message.mediaName || 'File'}</span>
+                  </a>
                 ) : null}
                 {message.mediaUrl && message.mediaType === 'video' ? (
                   <video

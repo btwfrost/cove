@@ -18,7 +18,13 @@ import { createPolicy, initPolicy } from './policy.mjs';
 import { createPush } from './push.mjs';
 import { createBusRouter } from './internal.mjs';
 import { contentPages, installer, notFoundPage } from './pages.mjs';
-import { directoryHtml, directoryPage, publicServer, serverPage } from './directory.mjs';
+import {
+  directoryHtml,
+  directoryPage,
+  pinnedServers,
+  publicServer,
+  serverPage,
+} from './directory.mjs';
 import { invitePage } from './invitePage.mjs';
 import { botDirectoryHtml } from './botDirectory.mjs';
 import { landingPage } from './landing.mjs';
@@ -672,16 +678,24 @@ if (fs.existsSync(indexFile)) {
     sendShell(res);
   });
 
-  app.get('/', (req, res) => {
+  app.get('/', async (req, res) => {
     if (String(req.headers.cookie ?? '').includes('cove_session=')) {
       setNoIndex(res);
       res.setHeader('Cache-Control', 'private, no-store');
       sendShell(res);
       return;
     }
+    // The home page shows the official servers. A database that cannot answer
+    // must not stop the page: it simply has no pinned list today.
+    let pinned = [];
+    try {
+      pinned = await pinnedServers(4);
+    } catch (error) {
+      console.error('[landing]', error.message);
+    }
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600');
-    res.send(landingPage());
+    res.send(landingPage(pinned));
   });
 
   app.get('*', (req, res, next) => {

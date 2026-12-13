@@ -224,6 +224,36 @@ const CSS = `
   .l-place-foot { margin: 0.9rem 0 0; color: #8b9cb2; font-size: 0.86rem; }
   .l-place-foot a { color: #9df8e2; border-bottom: 1px solid rgba(157,248,226,0.35); }
 
+  /* ------------------------------------------------------------- community */
+  .l-community-list {
+    list-style: none; margin: 1.5rem 0 0; padding: 0;
+    display: grid; gap: 0.7rem; grid-template-columns: 1fr;
+  }
+  @media (min-width: 720px) {
+    .l-community-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  .l-community-card {
+    display: block; height: 100%; padding: 1.15rem 1.2rem;
+    border: 1px solid var(--line); border-radius: 14px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.035), rgba(255,255,255,0.012));
+    transition: border-color 0.16s ease, background 0.16s ease;
+  }
+  .l-community-card:hover {
+    border-color: rgba(62,224,187,0.4); background: rgba(62,224,187,0.06);
+  }
+  .l-community-card b {
+    display: block; color: #f2f8ff; font-size: 1.05rem; letter-spacing: -0.01em;
+  }
+  .l-community-card span {
+    display: block; margin-top: 0.35rem; color: var(--muted); font-size: 0.9rem;
+  }
+  .l-community-card em {
+    display: inline-block; margin-top: 0.8rem; font-style: normal; font-size: 0.7rem;
+    letter-spacing: 0.08em; text-transform: uppercase; color: #7ee9d2;
+    border: 1px solid rgba(62,224,187,0.28); background: rgba(62,224,187,0.1);
+    border-radius: 999px; padding: 0.18rem 0.5rem;
+  }
+
   /* --------------------------------------------------------------- sections */
   .l-sec { padding: clamp(2.75rem, 5vw, 4rem) 0; }
   .l-label {
@@ -451,6 +481,8 @@ const BODY = `
           <li><b>MIT</b><span>all of the code, no paid tier</span></li>
         </ul>
       </section>
+
+__COMMUNITY__
 
       <section class="l-sec" id="servers" aria-labelledby="servers-title">
         <p class="l-label">Servers</p>
@@ -821,15 +853,51 @@ function structuredData(build) {
   ).replace(/</g, '\\u003c');
 }
 
+/**
+ * The official servers, drawn as cards on the home page. Empty when the
+ * operator has not pinned any, so the page keeps its shape.
+ */
+function communitySection(servers) {
+  if (!Array.isArray(servers) || servers.length === 0) return '';
+  const cards = servers
+    .map((row) => {
+      const name = escapeHtml(String(row.name ?? 'Cove server').slice(0, 60));
+      const id = encodeURIComponent(String(row.id ?? ''));
+      const blurb = String(row.directory_blurb ?? '').trim();
+      const line = escapeHtml((blurb || 'A public Cove server.').slice(0, 120));
+      const count = Number(row.member_count) || 0;
+      return `          <li>
+            <a class="l-community-card" href="/servers/${id}">
+              <b>${name}</b>
+              <span>${line}</span>
+              <em>${count} ${count === 1 ? 'member' : 'members'} · Official</em>
+            </a>
+          </li>`;
+    })
+    .join('\n');
+  return `      <section class="l-sec l-community" id="community" aria-labelledby="community-title">
+        <p class="l-label">Community</p>
+        <h2 class="l-h2" id="community-title">Official servers</h2>
+        <p class="l-sub">
+          Servers the Cove team runs. Open one, look around, and say hello.
+        </p>
+        <ul class="l-community-list">
+${cards}
+        </ul>
+        <p class="l-place-foot"><a href="/servers">See all public servers</a>.</p>
+      </section>`;
+}
+
 /** The page a visitor sees at `/` before they sign in. */
-export function landingPage() {
+export function landingPage(servers = []) {
   const build = installer();
   return page({
     path: '/',
     title: 'Cove — free hosted Discord alternative for small groups',
     description:
       'Cove is a free Discord alternative you can use in your browser now. Make a server, send one invite, and talk with fast voice. No install, no ads, no Nitro.',
-    body: BODY.replace(/__EXE__/g, build.file)
+    body: BODY.replace(/__COMMUNITY__/g, communitySection(servers))
+      .replace(/__EXE__/g, build.file)
       .replace(/__MB__/g, String(build.mb))
       .replace(/__WHERE__/g, escapeHtml(regionSentence()))
       .replace(

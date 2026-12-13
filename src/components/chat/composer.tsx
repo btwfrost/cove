@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus, Reply, Send, Smile, X } from 'lucide-react';
+import { FileText, Paperclip, Reply, Send, Smile, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { guildById, toast, useApp } from '../../lib/store';
 import { prepareImage } from '../../lib/image';
@@ -18,11 +18,12 @@ import {
 const NO_TYPERS: { userId: string; displayName: string; until: number }[] = [];
 const MAX_IMAGE = 10 * 1024 * 1024;
 const MAX_VIDEO = 8 * 1024 * 1024;
+const MAX_FILE = 10 * 1024 * 1024;
 
 /** The event another part of the app sends to put "@name " in the message box. */
 export type MentionDetail = { name: string };
 
-type Attached = { id: string; url: string; type: 'image' | 'video' };
+type Attached = { id: string; url: string; type: 'image' | 'video' | 'file'; name?: string; size?: number };
 
 export function Composer({
   channelId,
@@ -140,10 +141,6 @@ export function Composer({
     if (!file) return;
     const image = file.type.startsWith('image/');
     const video = file.type === 'video/mp4' || file.type === 'video/webm';
-    if (!image && !video) {
-      toast('Pick a PNG, JPEG, WebP or GIF picture, or an MP4 or WebM video.', 'error');
-      return;
-    }
     if (image && file.size > MAX_IMAGE) {
       toast('That picture is too large. Keep it under 10 MB.', 'error');
       return;
@@ -152,16 +149,33 @@ export function Composer({
       toast('That video is too large. Keep it under 8 MB.', 'error');
       return;
     }
+    if (!image && !video && file.size > MAX_FILE) {
+      toast('That file is too large. Keep it under 10 MB.', 'error');
+      return;
+    }
     if (media) {
       toast('Send the file you picked first.', 'error');
       return;
     }
     setUploading(true);
     try {
-      // Large still pictures shrink in the browser. A GIF keeps its animation.
-      const upload = image ? await prepareImage(file, 'message') : file;
-      const { media: uploaded } = await api.uploadImage(upload, video ? 'video' : 'message');
-      setMedia({ ...uploaded, type: video ? 'video' : 'image' });
+      if (image) {
+        // Large still pictures shrink in the browser. A GIF keeps its animation.
+        const upload = await prepareImage(file, 'message');
+        const { media: uploaded } = await api.uploadImage(upload, 'message');
+        setMedia({ ...uploaded, type: 'image', name: file.name, size: upload.size });
+      } else if (video) {
+        const { media: uploaded } = await api.uploadImage(file, 'video');
+        setMedia({ ...uploaded, type: 'video', name: file.name, size: file.size });
+      } else {
+        const { media: uploaded } = await api.uploadFile(file);
+        setMedia({
+          ...uploaded,
+          type: 'file',
+          name: uploaded.name ?? file.name,
+          size: uploaded.size ?? file.size,
+        });
+      }
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not upload that file.', 'error');
     }
@@ -213,10 +227,20 @@ export function Composer({
         <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-ink-650 bg-ink-750/80 px-2.5 py-1.5 text-[11px] text-slate-300">
           {media.type === 'video' ? (
             <video src={media.url} muted className="h-9 w-14 rounded object-cover" />
+          ) : media.type === 'file' ? (
+            <span className="flex h-9 w-9 items-center justify-center rounded bg-ink-900 text-slate-400">
+              <FileText size={16} />
+            </span>
           ) : (
             <img src={media.url} alt="" className="h-9 w-9 rounded object-cover" />
           )}
-          <span>{media.type === 'video' ? 'Video ready' : 'Picture ready'}</span>
+          <span className="min-w-0 truncate">
+            {media.type === 'video'
+              ? 'Video ready'
+              : media.type === 'file'
+                ? media.name || 'File ready'
+                : 'Picture ready'}
+          </span>
           <button
             type="button"
             onClick={() => setMedia(null)}
@@ -232,7 +256,7 @@ export function Composer({
         <input
           ref={fileRef}
           type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm"
+
           onChange={(event) => void attach(event.target.files?.[0])}
           className="hidden"
         />
@@ -240,11 +264,11 @@ export function Composer({
           type="button"
           onClick={() => fileRef.current?.click()}
           disabled={uploading}
-          title="Send a picture or a video"
-          aria-label="Send a picture or a video"
+          title="Send a picture, a video or a file"
+          aria-label="Send a picture, a video or a file"
           className="mb-0.5 shrink-0 rounded-lg p-1.5 text-slate-400 transition hover:bg-ink-700 hover:text-white disabled:opacity-50"
         >
-          <ImagePlus size={17} />
+          <Paperclip size={17} />
         </button>
         <div className="relative shrink-0">
           <button

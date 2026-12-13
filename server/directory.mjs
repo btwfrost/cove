@@ -40,6 +40,17 @@ export async function publicServers(limit = 60, tag = null) {
   );
 }
 
+/** The official servers the home page pins, in the owner's order. */
+export async function pinnedServers(limit = 4) {
+  return all(
+    `${SERVER_SELECT}
+      WHERE g.listed = TRUE AND g.directory_blocked = FALSE AND g.directory_official = TRUE
+      ORDER BY g.directory_featured DESC, member_count DESC, g.name ASC
+      LIMIT $1`,
+    [limit],
+  );
+}
+
 /** One listed server, or null. Used by the server page. */
 export async function publicServer(id) {
   const row = await one(

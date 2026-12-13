@@ -18,6 +18,8 @@ export type User = {
   email?: string | null;
   emailVerified?: boolean;
   pendingEmail?: string | null;
+  /** When the account was made, in ms. Used to greet new people. */
+  joinedAt?: number | null;
   /** True only for the operator account that reads reports and contact mail. */
   isOperator?: boolean;
   /** A bot account: it acts with a token and never signs in. */
@@ -167,10 +169,14 @@ export type Message = {
   replyCount?: number;
   /** True when this message is in the channel's pinned list. */
   pinned?: boolean;
-  /** A picture or a clip sent with this message, served from /api/media. */
+  /** A picture, a clip or a file sent with this message, served from /api/media. */
   mediaUrl?: string | null;
   /** Which element to draw for `mediaUrl`. */
-  mediaType?: 'image' | 'video' | null;
+  mediaType?: 'image' | 'video' | 'file' | null;
+  /** Original name of a file attachment. */
+  mediaName?: string | null;
+  /** Size in bytes of a file attachment. */
+  mediaSize?: number | null;
 };
 
 export type PinnedMessage = {
@@ -184,7 +190,9 @@ export type PinnedMessage = {
   createdAt: number;
   pinnedAt: number;
   mediaUrl?: string | null;
-  mediaType?: 'image' | 'video' | null;
+  mediaType?: 'image' | 'video' | 'file' | null;
+  mediaName?: string | null;
+  mediaSize?: number | null;
 };
 
 export type Bootstrap = {

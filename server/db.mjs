@@ -243,6 +243,8 @@ CREATE TABLE IF NOT EXISTS media (
   size       INTEGER NOT NULL,
   created_at BIGINT NOT NULL
 );
+-- The original file name for an attachment. Pictures ignore it.
+ALTER TABLE media ADD COLUMN IF NOT EXISTS name TEXT;
 
 -- One row per person who joined with a code, so the settings screen can show
 -- how many people used each invite.

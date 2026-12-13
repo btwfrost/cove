@@ -12,12 +12,12 @@ export function storageName() {
  * Saves the bytes and the row. Returns the media record the client uses; the
  * address always points at this app, so the permission checks still run.
  */
-export async function saveMedia({ id, ownerId, kind, mime, bytes, createdAt }) {
+export async function saveMedia({ id, ownerId, kind, mime, bytes, createdAt, name = null }) {
   const config = r2Config();
   if (!config) {
     await run(
-      'INSERT INTO media (id, owner_id, kind, mime, bytes, size, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-      [id, ownerId, kind, mime, bytes, bytes.length, createdAt],
+      'INSERT INTO media (id, owner_id, kind, mime, bytes, size, created_at, name) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+      [id, ownerId, kind, mime, bytes, bytes.length, createdAt, name],
     );
     return { id, url: `/api/media/${id}`, mime };
   }
@@ -27,9 +27,9 @@ export async function saveMedia({ id, ownerId, kind, mime, bytes, createdAt }) {
   const key = `media/${id}`;
   await putObject(key, bytes, { contentType: mime });
   await run(
-    `INSERT INTO media (id, owner_id, kind, mime, bytes, url, size, created_at)
-     VALUES ($1, $2, $3, $4, NULL, $5, $6, $7)`,
-    [id, ownerId, kind, mime, key, bytes.length, createdAt],
+    `INSERT INTO media (id, owner_id, kind, mime, bytes, url, size, created_at, name)
+     VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8)`,
+    [id, ownerId, kind, mime, key, bytes.length, createdAt, name],
   );
   return { id, url: `/api/media/${id}`, mime };
 }

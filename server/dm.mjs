@@ -42,7 +42,8 @@ export function otherMember(dm, userId) {
   return dm.user_a === userId ? dm.user_b : dm.user_a;
 }
 
-export function shapeDmMessage(row) {
+export function shapeDmMessage(row, meta = null) {
+  const mime = String(meta?.mime ?? '');
   return {
     id: row.id,
     dmId: row.dm_id,
@@ -51,7 +52,25 @@ export function shapeDmMessage(row) {
     createdAt: row.created_at,
     editedAt: row.edited_at ?? null,
     mediaUrl: mediaUrl(row.media_id),
+    // Without metadata an older row is a picture. New rows carry the type.
+    mediaType: row.media_id
+      ? mime.startsWith('video/')
+        ? 'video'
+        : mime.startsWith('image/')
+          ? 'image'
+          : meta
+            ? 'file'
+            : 'image'
+      : null,
+    mediaName: meta?.name ?? null,
+    mediaSize: meta?.size ?? null,
   };
+}
+
+/** The type, name and size of one upload. */
+async function mediaMeta(mediaId) {
+  if (!mediaId) return null;
+  return one('SELECT mime, name, size FROM media WHERE id = $1', [mediaId]);
 }
 
 export async function dmPayload(dm, viewerId) {
@@ -66,6 +85,7 @@ export async function dmPayload(dm, viewerId) {
     'SELECT * FROM dm_messages WHERE dm_id = $1 ORDER BY created_at DESC LIMIT 1',
     [dm.id],
   );
+  const lastMedia = await mediaMeta(last?.media_id);
   const unread = await one(
     `SELECT COUNT(*)::int AS n FROM dm_messages
       WHERE dm_id = $1 AND author_id <> $2 AND created_at > $3`,
@@ -76,7 +96,7 @@ export async function dmPayload(dm, viewerId) {
       id: dm.id,
       peer: peer ? publicUser(peer) : null,
       lastReadAt,
-      lastMessage: last ? shapeDmMessage(last) : null,
+      lastMessage: last ? shapeDmMessage(last, lastMedia) : null,
     },
     unread: unread?.n ?? 0,
   };
@@ -114,5 +134,11 @@ export async function recentDmMessages(dmId, before, limit) {
           [dmId, limit],
         );
   rows.reverse();
-  return rows.map(shapeDmMessage);
+  const ids = rows.map((row) => row.media_id).filter(Boolean);
+  const metas = new Map();
+  if (ids.length) {
+    const found = await all('SELECT id, mime, name, size FROM media WHERE id = ANY($1::text[])', [ids]);
+    for (const row of found) metas.set(row.id, row);
+  }
+  return rows.map((row) => shapeDmMessage(row, metas.get(row.media_id) ?? null));
 }

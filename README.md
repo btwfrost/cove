@@ -59,7 +59,9 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - Right-click a channel for open, mark as read, copy link, rename, slow mode, edit and delete; right-click a person for message, mention, copy username and report. Long-press does the same on a touch screen.
 - Message search in Ctrl K over a year of messages you can read, with arrow keys and Enter; the magnifier in a channel header searches only that channel.
 - A push when someone says `@yourname` in a channel and you have no tab open. Direct messages, pictures, calls and mentions all wake a closed app.
-- Pictures in channel and direct messages, short MP4/WebM clips that play in place, and a GIF that shows when a message is only a link to one (https image hosts only).
+- Pictures, short MP4/WebM clips and other files in channel and direct messages. A picture or clip shows in place; any other file up to 10 MB becomes a download card with its name and size, served only to people in that conversation. One file per message. A GIF that is only a link to one shows in place (https image hosts only).
+- A "Get started" checklist for a new account: picture, first message, a voice room and a community. It hides itself when done or on request.
+- Up to four official servers on the home page, each linked to its public page.
 - An emoji picker beside the message box: about 180 characters in seven groups, search by name, arrows and Enter.
 - GIF search beside it. It needs a free Giphy key in `GIF_API_KEY` on the server; without one the panel says so and a GIF link still works.
 - A live microphone meter in a voice room and a **Test your microphone** card in Account.

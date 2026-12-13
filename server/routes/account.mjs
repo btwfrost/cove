@@ -818,11 +818,24 @@ export function addAccountRoutes(express, router, deps) {
 
   /* ---------------------------------------------------------------- images */
 
+  const chatMedia = (kind) => kind === 'message' || kind === 'video' || kind === 'file';
+
+  /** A download name that cannot break the header or the file system. */
+  function attachmentHeader(name) {
+    const clean = String(name ?? 'file')
+      .replace(/[\r\n"\\/]/g, '')
+      .trim()
+      .slice(0, 120) || 'file';
+    const ascii = clean.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '');
+    return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(clean)}`;
+  }
+
   // Raw image bytes, not JSON: the body limit here is only for this route.
   router.post(
     '/media',
     requireAuth,
-    express.raw({ type: ['image/*', 'video/*', 'application/octet-stream'], limit: '11mb' }),
+    // Any type can arrive: the `file` kind is a download, never shown inline.
+    express.raw({ type: () => true, limit: '11mb' }),
     async (req, res) => {
       if (!rateLimit(`media:${req.user.id}`, 20, 60 * 60_000)) {
         return fail(res, 429, 'Too many uploads. Try again later.');
@@ -846,6 +859,30 @@ export function addAccountRoutes(express, router, deps) {
         return;
       }
 
+      if (kind === 'file') {
+        if (body.length > MAX_IMAGE) {
+          return fail(res, 413, 'That file is too large. Keep it under 10 MB.');
+        }
+        const raw = String(req.query.name ?? '')
+          .replace(/[\u0000-\u001f\u007f]/g, '')
+          .replace(/[\\/]/g, ' ')
+          .trim()
+          .slice(0, 120);
+        const id = crypto.randomUUID();
+        const mime = 'application/octet-stream';
+        await saveMedia({
+          id,
+          ownerId: req.user.id,
+          kind,
+          mime,
+          bytes: body,
+          createdAt: now(),
+          name: raw || 'file',
+        });
+        res.status(201).json({ media: { id, url: `/api/media/${id}`, mime, name: raw || 'file', size: body.length } });
+        return;
+      }
+
       if (body.length > MAX_IMAGE) return fail(res, 413, 'That image is too large. Keep it under 10 MB.');
       const mime = imageMime(body);
       if (!mime) return fail(res, 415, 'Use a PNG, JPEG, WebP or GIF image.');
@@ -856,7 +893,7 @@ export function addAccountRoutes(express, router, deps) {
       // picture or a clip in a chat is different — the older ones stay
       // readable. Bot pictures are also kept: their kind is shared by every bot
       // the owner has, so pruning would break another bot's picture.
-      if (kind !== 'message' && kind !== 'bot-avatar' && kind !== 'bot-banner') {
+      if (kind !== 'message' && kind !== 'file' && kind !== 'bot-avatar' && kind !== 'bot-banner') {
         await run('DELETE FROM media WHERE owner_id = $1 AND kind = $2 AND id <> $3', [
           req.user.id,
           kind,
@@ -871,14 +908,14 @@ export function addAccountRoutes(express, router, deps) {
   // because a new upload gets a new id.
   router.get('/media/:id', async (req, res) => {
     if (!UUID.test(req.params.id)) return fail(res, 404, 'No such file.');
-    const row = await one('SELECT mime, bytes, url, kind, owner_id FROM media WHERE id = $1', [
+    const row = await one('SELECT mime, bytes, url, kind, owner_id, name FROM media WHERE id = $1', [
       req.params.id,
     ]);
     if (!row) return fail(res, 404, 'No such file.');
     // A picture or clip sent in a chat is private: a signed-out visitor who
     // guesses the id must not read it. Faces, banners and icons stay public so
     // an <img> on the landing page still works.
-    if (row.kind === 'message' || row.kind === 'video') {
+    if (chatMedia(row.kind)) {
       const viewer = await userByToken(readToken(req));
       if (!viewer) return fail(res, 401, 'Sign in first.');
       // Being signed in is not enough: the viewer must be in the channel or the
@@ -910,11 +947,14 @@ export function addAccountRoutes(express, router, deps) {
         if (object.status === 404) return fail(res, 404, 'No such file.');
         return fail(res, 502, 'The picture store did not answer.');
       }
-      const chatMedia = row.kind === 'message' || row.kind === 'video';
+      const privateMedia = chatMedia(row.kind);
       res.status(object.status === 206 ? 206 : 200);
       res.setHeader('Content-Type', row.mime);
-      res.setHeader('Cache-Control', chatMedia ? 'private, max-age=86400' : 'public, max-age=31536000, immutable');
-      res.setHeader('Content-Disposition', 'inline');
+      res.setHeader(
+        'Cache-Control',
+        privateMedia ? 'private, max-age=86400' : 'public, max-age=31536000, immutable',
+      );
+      res.setHeader('Content-Disposition', row.kind === 'file' ? attachmentHeader(row.name) : 'inline');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
       res.setHeader('Accept-Ranges', 'bytes');
@@ -950,11 +990,9 @@ export function addAccountRoutes(express, router, deps) {
     // A chat picture is private, so a shared cache must not keep it.
     res.setHeader(
       'Cache-Control',
-      row.kind === 'message' || row.kind === 'video'
-        ? 'private, max-age=86400'
-        : 'public, max-age=31536000, immutable',
+      chatMedia(row.kind) ? 'private, max-age=86400' : 'public, max-age=31536000, immutable',
     );
-    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Content-Disposition', row.kind === 'file' ? attachmentHeader(row.name) : 'inline');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('Accept-Ranges', 'bytes');
@@ -1023,8 +1061,13 @@ export function addAccountRoutes(express, router, deps) {
     }
 
     const operatorName = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    const account = await one('SELECT created_at FROM users WHERE id = $1', [userId]);
     res.json({
-      user: { ...req.user, isOperator: req.user.username === operatorName },
+      user: {
+        ...req.user,
+        joinedAt: account?.created_at ?? null,
+        isOperator: req.user.username === operatorName,
+      },
       guilds,
       readState,
       channelMeta,

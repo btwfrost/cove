@@ -81,6 +81,8 @@ const IMAGE_KINDS = new Set([
   'icon',
   'message',
   'video',
+  // A document or any other file sent in a chat.
+  'file',
   // Bot pictures use their own kinds so uploading one does not replace the
   // owner's personal avatar or banner (the route keeps one live image per kind).
   'bot-avatar',
@@ -143,13 +145,13 @@ function videoMime(buffer) {
   return null;
 }
 
-/** The stored type for a set of pictures and videos, so a row can say which. */
+/** The stored type, name and size for a set of uploads, so a row can say what it holds. */
 async function mediaTypes(ids) {
   const wanted = [...new Set(ids.filter(Boolean))];
   const map = new Map();
   if (!wanted.length) return map;
-  const rows = await all('SELECT id, mime FROM media WHERE id = ANY($1::text[])', [wanted]);
-  for (const row of rows) map.set(row.id, row.mime);
+  const rows = await all('SELECT id, mime, name, size FROM media WHERE id = ANY($1::text[])', [wanted]);
+  for (const row of rows) map.set(row.id, row);
   return map;
 }
 
@@ -327,13 +329,17 @@ function shapeMessage(row, reactions, extra = {}) {
     replyCount: extra.replyCount ?? 0,
     pinned: Boolean(extra.pinned),
     mediaUrl: mediaUrl(row.media_id),
-    // "image" or "video", so the row knows which element to draw. Older rows
-    // have no picture at all, and answer null.
+    // "image", "video" or "file", so the row knows which element to draw.
+    // Older rows have no upload at all, and answer null.
     mediaType: row.media_id
       ? String(row.media_mime ?? '').startsWith('video/')
         ? 'video'
-        : 'image'
+        : String(row.media_mime ?? '').startsWith('image/')
+          ? 'image'
+          : 'file'
       : null,
+    mediaName: row.media_name ?? null,
+    mediaSize: row.media_size ?? null,
   };
 }
 

@@ -26,6 +26,7 @@ import { ThreadPanel } from './chat/threadPanel';
 import { PinnedPanel } from './chat/pinnedPanel';
 import { VoiceStage } from './chat/voiceStage';
 import { Palette } from './Palette';
+import { Onboarding } from './onboarding';
 
 export { sameDay } from './chat/dayDivider';
 export { MessageRow } from './chat/messageRow';
@@ -169,6 +170,7 @@ export function ChatView() {
       ) : (
         <div className="flex min-h-0 flex-1">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <Onboarding />
             <MessageList
               channelId={channel.id}
               canPin={guild?.role === 'owner' || guild?.role === 'admin'}

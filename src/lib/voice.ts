@@ -805,6 +805,17 @@ export async function joinVoice(targetChannelId: string) {
     return;
   }
 
+  // The microphone opened, so the new-account checklist can mark this step.
+  const me = store.get().user?.id;
+  if (me) {
+    try {
+      localStorage.setItem(`cove:onboard-voice:${me}`, '1');
+    } catch {
+      /* storage can be blocked */
+    }
+    window.dispatchEvent(new CustomEvent('cove:onboard'));
+  }
+
   rawStream = stream;
   const gated = noiseGateEnabled() ? buildGatedStream(stream) : null;
   const micStream = gated ?? stream;

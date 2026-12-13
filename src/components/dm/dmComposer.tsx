@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ImagePlus, Send, X } from 'lucide-react';
+import { FileText, Paperclip, Send, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { sendDmGif, sendDmMessage } from '../../lib/chat';
 import { toast, useApp } from '../../lib/store';
@@ -20,7 +20,13 @@ import { NO_TYPERS } from './shared';
 export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
   const [value, setValue] = useState('');
   const [sending, setSending] = useState(false);
-  const [media, setMedia] = useState<{ id: string; url: string } | null>(null);
+  const [media, setMedia] = useState<{
+    id: string;
+    url: string;
+    type: 'image' | 'video' | 'file';
+    name?: string;
+    size?: number;
+  } | null>(null);
   const [uploading, setUploading] = useState(false);
   const [gifOpen, setGifOpen] = useState(false);
   const [mention, setMention] = useState<MentionState>(null);
@@ -48,22 +54,41 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
 
   async function attach(file: File | undefined) {
     if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      toast('Pick a PNG, JPEG, WebP or GIF picture.', 'error');
+    const image = file.type.startsWith('image/');
+    const video = file.type === 'video/mp4' || file.type === 'video/webm';
+    if (image && file.size > 10 * 1024 * 1024) {
+      toast('That picture is too large. Keep it under 10 MB.', 'error');
       return;
     }
-    if (file.size > 10 * 1024 * 1024) {
-      toast('That picture is too large. Keep it under 10 MB.', 'error');
+    if (video && file.size > 8 * 1024 * 1024) {
+      toast('That video is too large. Keep it under 8 MB.', 'error');
+      return;
+    }
+    if (!image && !video && file.size > 10 * 1024 * 1024) {
+      toast('That file is too large. Keep it under 10 MB.', 'error');
       return;
     }
     setUploading(true);
     try {
-      // The browser fits a large picture to a chat size before it is sent.
-      const upload = await prepareImage(file, 'message');
-      const { media: uploaded } = await api.uploadImage(upload, 'message');
-      setMedia(uploaded);
+      if (image) {
+        // The browser fits a large picture to a chat size before it is sent.
+        const upload = await prepareImage(file, 'message');
+        const { media: uploaded } = await api.uploadImage(upload, 'message');
+        setMedia({ ...uploaded, type: 'image', name: file.name, size: upload.size });
+      } else if (video) {
+        const { media: uploaded } = await api.uploadImage(file, 'video');
+        setMedia({ ...uploaded, type: 'video', name: file.name, size: file.size });
+      } else {
+        const { media: uploaded } = await api.uploadFile(file);
+        setMedia({
+          ...uploaded,
+          type: 'file',
+          name: uploaded.name ?? file.name,
+          size: uploaded.size ?? file.size,
+        });
+      }
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not upload that picture.', 'error');
+      toast(error instanceof Error ? error.message : 'Could not upload that file.', 'error');
     }
     setUploading(false);
     if (fileRef.current) fileRef.current.value = '';
@@ -96,7 +121,7 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
     if ((!content && !media) || sending || uploading) return;
     setSending(true);
     // Keep the words when the send is refused.
-    const sent = await sendDmMessage(dmId, content, media?.id ?? null);
+    const sent = await sendDmMessage(dmId, content, media);
     if (sent) {
       setValue('');
       setMedia(null);
@@ -117,16 +142,32 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
       {media || uploading ? (
         <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-ink-650 bg-ink-750/80 px-2.5 py-1.5">
           {media ? (
-            <img
-              src={media.url}
-              alt="Picture ready to send"
-              className="h-10 w-10 rounded-lg border border-ink-600 object-cover"
-            />
+            media.type === 'file' ? (
+              <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-ink-600 bg-ink-900 text-slate-400">
+                <FileText size={16} />
+              </span>
+            ) : media.type === 'video' ? (
+              <video
+                src={media.url}
+                muted
+                className="h-10 w-14 rounded-lg border border-ink-600 object-cover"
+              />
+            ) : (
+              <img
+                src={media.url}
+                alt="Picture ready to send"
+                className="h-10 w-10 rounded-lg border border-ink-600 object-cover"
+              />
+            )
           ) : (
             <span className="text-[11px] text-slate-400">Uploading…</span>
           )}
           <span className="min-w-0 flex-1 truncate text-[11px] text-slate-400">
-            {media ? 'Picture ready. Add words or press send.' : ''}
+            {media
+              ? media.type === 'file'
+                ? `${media.name || 'File'} ready. Add words or press send.`
+                : 'Picture ready. Add words or press send.'
+              : ''}
           </span>
           {media ? (
             <button
@@ -145,7 +186,6 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
         <input
           ref={fileRef}
           type="file"
-          accept="image/png,image/jpeg,image/webp,image/gif"
           className="hidden"
           onChange={(event) => void attach(event.target.files?.[0])}
         />
@@ -153,11 +193,11 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
           type="button"
           onClick={() => fileRef.current?.click()}
           disabled={uploading}
-          title="Send a picture"
-          aria-label="Send a picture"
+          title="Send a picture, a video or a file"
+          aria-label="Send a picture, a video or a file"
           className="mb-0.5 rounded-lg p-1.5 text-slate-500 transition hover:bg-ink-650 hover:text-white disabled:opacity-50"
         >
-          <ImagePlus size={17} />
+          <Paperclip size={17} />
         </button>
         <div className="relative mb-0.5 shrink-0">
           <button

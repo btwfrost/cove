@@ -226,6 +226,30 @@ export const api = {
       body: json(body),
     }),
 
+  /** Sends any file as a download attachment. The server keeps the name. */
+  uploadFile: async (file: File) => {
+    const name = encodeURIComponent(file.name.slice(0, 120));
+    const response = await fetch(`/api/media?kind=file&name=${name}`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': file.type || 'application/octet-stream' },
+      body: file,
+    });
+    const text = await response.text();
+    let payload: { media?: { id: string; url: string; name?: string; size?: number }; error?: string } = {};
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = {};
+      }
+    }
+    if (!response.ok || !payload.media) {
+      throw new ApiError(response.status, payload.error ?? 'Could not upload that file.');
+    }
+    return payload as { media: { id: string; url: string; name?: string; size?: number } };
+  },
+
   /** Sends the raw image or video bytes. The server checks the type and the size. */
   uploadImage: async (
     file: Blob,

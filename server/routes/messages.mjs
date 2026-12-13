@@ -120,10 +120,15 @@ export function addMessageRoutes(router, deps) {
 
   /* --------------------------------------------------------------- messages */
 
-  /** Adds the stored type to each row, so `shapeMessage` can name a video. */
+  /** Adds the stored type, name and size to each row, so a row can draw it. */
   async function withMedia(rows) {
-    const kinds = await mediaTypes(rows.map((row) => row.media_id));
-    for (const row of rows) row.media_mime = kinds.get(row.media_id) ?? null;
+    const metas = await mediaTypes(rows.map((row) => row.media_id));
+    for (const row of rows) {
+      const meta = metas.get(row.media_id) ?? null;
+      row.media_mime = meta?.mime ?? null;
+      row.media_name = meta?.name ?? null;
+      row.media_size = meta?.size ?? null;
+    }
     return rows;
   }
 
@@ -193,10 +198,11 @@ export function addMessageRoutes(router, deps) {
     if (mediaIn) {
       if (!UUID.test(mediaIn)) return fail(res, 400, 'That file is not valid.');
       if (!(await ownsMedia(mediaIn, req.user.id))) return fail(res, 400, 'That file is not yours.');
-      const row = await one('SELECT mime FROM media WHERE id = $1', [mediaIn]);
+      const row = await one('SELECT mime, kind FROM media WHERE id = $1', [mediaIn]);
       const mime = String(row?.mime ?? '');
-      if (!mime.startsWith('image/') && !mime.startsWith('video/')) {
-        return fail(res, 415, 'That file is not a picture or a video.');
+      const isFile = row?.kind === 'file';
+      if (!isFile && !mime.startsWith('image/') && !mime.startsWith('video/')) {
+        return fail(res, 415, 'That upload cannot go in a message.');
       }
       mediaId = mediaIn;
       mediaMime = mime;
@@ -461,8 +467,12 @@ export function addMessageRoutes(router, deps) {
         mediaType: row.media_id
           ? String(row.media_mime ?? '').startsWith('video/')
             ? 'video'
-            : 'image'
+            : String(row.media_mime ?? '').startsWith('image/')
+              ? 'image'
+              : 'file'
           : null,
+        mediaName: row.media_name ?? null,
+        mediaSize: row.media_size ?? null,
       })),
     });
   });
