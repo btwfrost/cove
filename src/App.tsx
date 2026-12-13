@@ -14,7 +14,6 @@ import {
   useApp,
 } from './lib/store';
 import { startSocket, stopSocket } from './lib/socket';
-import { loadMessages } from './lib/chat';
 import { AuthScreen } from './components/AuthScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ChannelSidebar, GuildRail, MemberSidebar, VoiceDock } from './components/panels';
@@ -124,7 +123,6 @@ async function boot() {
       activeChannelId: openChannel ? openChannel.id : null,
       activeDmId: null,
     });
-    if (openChannel) void loadMessages(openChannel.id);
 
     startSocket();
     void refreshDms();
@@ -159,7 +157,6 @@ async function boot() {
           activeChannelId: firstText ? firstText.id : null,
           phase: 'ready',
         });
-        if (firstText) void loadMessages(firstText.id);
         startSocket();
         void refreshDms();
         void refreshFriends();

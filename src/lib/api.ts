@@ -506,11 +506,16 @@ export const api = {
       body: json(body),
     }),
 
-  messages: (channelId: string, before?: number) =>
+  messages: (channelId: string, before?: number, cancel?: AbortSignal) =>
     request<{ messages: Message[]; hasMore: boolean; canSend: boolean }>(
       `/channels/${channelId}/messages${before ? `?before=${before}` : ''}`,
-      // A hung request must end in an error and a retry, not a spinner for ever.
-      { signal: AbortSignal.timeout(12_000) },
+      {
+        // A hung request must end in an error and a retry, not a spinner for ever.
+        // A newer open click can also cancel an older one at once.
+        signal: cancel
+          ? AbortSignal.any([cancel, AbortSignal.timeout(12_000)])
+          : AbortSignal.timeout(12_000),
+      },
     ),
   channelAccess: (channelId: string) =>
     request<{ canSend: boolean }>(`/channels/${channelId}/access`),

@@ -10,7 +10,59 @@ import {
 } from '../../src/lib/messageOrder.ts';
 import { buildMentionSet } from '../../src/lib/mentions.ts';
 import { mergeDmList, touchDmList } from '../../src/lib/dmList.ts';
+import { ChannelLoadGate } from '../../src/lib/loadGate.ts';
+import { quotaPercent, quotaState } from './quota-rules.mjs';
 import { roleEventTouchesMe } from '../../src/lib/roleEvent.ts';
+
+test('quota percent turns compute seconds into CU-hours', () => {
+  assert.equal(quotaPercent(180_000), 50);
+  assert.equal(quotaPercent(360_000), 100);
+});
+
+test('quota state warns at 75 and critical at 90', () => {
+  assert.equal(quotaState(74.9), 'ok');
+  assert.equal(quotaState(75), 'warn');
+  assert.equal(quotaState(90), 'critical');
+});
+
+test('an open channel read cancels a slow hover read', () => {
+  const gate = new ChannelLoadGate();
+  const hover = gate.start('general', false);
+  assert.equal(hover.reused, false);
+  const open = gate.start('general', true);
+  assert.equal(open.reused, false);
+  assert.equal(hover.claim.controller.signal.aborted, true);
+  assert.equal(gate.isCurrent('general', hover.claim), false);
+  assert.equal(gate.isCurrent('general', open.claim), true);
+});
+
+test('a second open click starts a fresh read', () => {
+  const gate = new ChannelLoadGate();
+  const first = gate.start('general', true);
+  const second = gate.start('general', true);
+  assert.equal(second.reused, false);
+  assert.equal(first.claim.controller.signal.aborted, true);
+  assert.equal(gate.isCurrent('general', first.claim), false);
+  assert.equal(gate.isCurrent('general', second.claim), true);
+});
+
+test('a background read shares an open read', () => {
+  const gate = new ChannelLoadGate();
+  const open = gate.start('general', true);
+  const background = gate.start('general', false);
+  assert.equal(background.reused, true);
+  assert.equal(background.claim, open.claim);
+});
+
+test('a late old read cannot clear the newer one', () => {
+  const gate = new ChannelLoadGate();
+  const old = gate.start('general', true);
+  const fresh = gate.start('general', true);
+  assert.equal(gate.finish('general', old.claim), false);
+  assert.equal(gate.has('general'), true);
+  assert.equal(gate.finish('general', fresh.claim), true);
+  assert.equal(gate.has('general'), false);
+});
 
 test('a role change for me refreshes access', () => {
   assert.equal(roleEventTouchesMe({ roleChange: true, userId: 'me' }, 'me'), true);

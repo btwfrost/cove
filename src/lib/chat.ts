@@ -1,4 +1,5 @@
 import { api } from './api';
+import { ChannelLoadGate } from './loadGate';
 import { touchDmList } from './dmList';
 import { collectBackfill, mergeInTimeOrder, withOrderedMessage } from './messageOrder';
 import { nextLastSeen, nextPresence } from './presence';
@@ -10,16 +11,11 @@ import type { Guild, Message, PresenceStatus, User } from './types';
  * what is already on screen and adds the messages that arrived while the tab
  * was cut off, in time order, so a long outage leaves no hole.
  */
-// Two parts of the app ask for the first page at the same time (boot and the
-// open channel). Sharing one request stops a late answer from replacing older
-// pages that the reader's restore already loaded.
-type LoadRecord = { promise: Promise<boolean>; open: boolean };
-const initialLoads = new Map<string, LoadRecord>();
-const loadTickets = new Map<string, number>();
-// Pages read in the background while another channel was open. The time lets
-// a later open skip a fresh read when the page is still young.
-const warmedChannels = new Map<string, number>();
-const WARM_FRESH_MS = 30_000;
+const loads = new ChannelLoadGate();
+// The time the first page landed. An open with a page on screen shows it at
+// once and refreshes in the background only when that page is old.
+const loadedAt = new Map<string, number>();
+const CACHE_REFRESH_MS = 30_000;
 
 function clearMessagesError(channelId: string) {
   store.set((state) => {
@@ -30,54 +26,52 @@ function clearMessagesError(channelId: string) {
   });
 }
 
+function setLoading(channelId: string, loading: boolean) {
+  store.set((state) => {
+    if (Boolean(state.messagesLoading[channelId]) === loading) return {};
+    const messagesLoading = { ...state.messagesLoading };
+    if (loading) messagesLoading[channelId] = true;
+    else delete messagesLoading[channelId];
+    return { messagesLoading };
+  });
+}
+
 export function loadMessages(
   channelId: string,
   refresh = false,
   markReadAfter = true,
 ): Promise<boolean> {
-  const running = initialLoads.get(channelId);
-  if (running) {
-    // A hover or a background warm read that is slow must never hold up an
-    // open click. An open read waits only for another open read.
-    if (!markReadAfter || running.open) return running.promise;
-  }
-
   const state = store.get();
   const known = state.messages[channelId];
-  // An empty cached page can belong to a warm read that is still running. It
-  // must not leave the open channel on its skeleton, so start a real open read.
-  const emptyWarmCache = Boolean(known && known.length === 0 && markReadAfter && running && !running.open);
-  if (known && !refresh && !emptyWarmCache) {
-    // A role change can make a cached composer wrong. Read the one flag.
+  if (known && !refresh) {
+    // The page is already here. Show it now; never cover it with a skeleton.
     if (state.canSendStale[channelId]) void refreshChannelAccess(channelId);
-    if (markReadAfter) markRead(channelId);
-    const warmedAt = warmedChannels.get(channelId);
-    if (warmedAt !== undefined) {
-      warmedChannels.delete(channelId);
-      // Socket updates keep a warm page current. Only an older one needs a
-      // catch-up read, and it must not delay the words already on screen.
-      if (Date.now() - warmedAt > WARM_FRESH_MS) {
-        void loadMessages(channelId, true, false).then((loaded) => {
-          if (loaded && store.get().activeChannelId === channelId) markRead(channelId);
-        });
-      }
+    if (markReadAfter) {
+      clearMessagesError(channelId);
+      markRead(channelId);
+    }
+    if (Date.now() - (loadedAt.get(channelId) ?? 0) > CACHE_REFRESH_MS) {
+      void loadMessages(channelId, true, false).then((loaded) => {
+        if (loaded && markReadAfter && store.get().activeChannelId === channelId && !document.hidden) {
+          markRead(channelId);
+        }
+      });
     }
     return Promise.resolve(true);
   }
 
+  const { claim, reused } = loads.start(channelId, markReadAfter);
+  if (reused) return claim.promise;
+
   const accessVersionAtStart = accessVersions.get(channelId) ?? 0;
-  const loadTicket = (loadTickets.get(channelId) ?? 0) + 1;
-  loadTickets.set(channelId, loadTicket);
-  if (markReadAfter) clearMessagesError(channelId);
-  store.set((current) => ({
-    messagesLoading: { ...current.messagesLoading, [channelId]: true },
-  }));
+  if (markReadAfter) {
+    clearMessagesError(channelId);
+    setLoading(channelId, true);
+  }
   const task = (async () => {
     try {
-      const data = await api.messages(channelId);
-      // A newer open read for this channel makes this answer stale. It must
-      // not replace the words the newer read is about to show.
-      if (loadTickets.get(channelId) !== loadTicket) return false;
+      const data = await api.messages(channelId, undefined, claim.controller.signal);
+      if (!loads.isCurrent(channelId, claim)) return false;
       let fetched = data.messages;
       // A reconnect after a long outage can miss more than one page. Walk back
       // until a page overlaps the messages already on screen, so the hole is
@@ -86,8 +80,9 @@ export function loadMessages(
         fetched = await collectBackfill(
           { messages: fetched, hasMore: data.hasMore },
           known[0].createdAt,
-          (before) => api.messages(channelId, before),
+          (before) => api.messages(channelId, before, claim.controller.signal),
         );
+        if (!loads.isCurrent(channelId, claim)) return false;
       }
       store.set((current) => {
         const before = current.messages[channelId];
@@ -108,15 +103,18 @@ export function loadMessages(
           canSendStale: accessChanged ? current.canSendStale : canSendStale,
         };
       });
-      if (loadTickets.get(channelId) === loadTicket) clearMessagesError(channelId);
+      loadedAt.set(channelId, Date.now());
+      clearMessagesError(channelId);
       // A tab in the background must not mark messages it never showed as read.
       if (markReadAfter && (!refresh || !document.hidden)) markRead(channelId);
       return true;
     } catch (error) {
+      // A newer read has taken over. Its answer, not this error, is the one
+      // the reader should see.
+      if (!loads.isCurrent(channelId, claim)) return false;
       const message = error instanceof Error ? error.message : 'Could not load messages.';
       // A hover prefetch or a background warm read is allowed to fail quietly.
-      // An open click shows the error and offers a retry.
-      if (markReadAfter && loadTickets.get(channelId) === loadTicket) {
+      if (markReadAfter) {
         store.set((current) => ({
           messagesError: { ...current.messagesError, [channelId]: message },
         }));
@@ -124,22 +122,10 @@ export function loadMessages(
       }
       return false;
     } finally {
-      if (loadTickets.get(channelId) === loadTicket) {
-        store.set((current) => {
-          const messagesLoading = { ...current.messagesLoading };
-          delete messagesLoading[channelId];
-          return { messagesLoading };
-        });
-      }
+      if (loads.finish(channelId, claim) && markReadAfter) setLoading(channelId, false);
     }
   })();
-  const record: LoadRecord = { promise: task, open: markReadAfter };
-  initialLoads.set(channelId, record);
-  task.finally(() => {
-    // A click can replace a prefetch record before the prefetch ends. The old
-    // read must not delete the newer one.
-    if (initialLoads.get(channelId) === record) initialLoads.delete(channelId);
-  });
+  claim.promise = task;
   return task;
 }
 
@@ -240,23 +226,19 @@ export function warmGuildChannels(guildId: string) {
       return;
     }
     // Let the open channel finish first; a slow link must not feel the warm reads.
-    if (state.activeChannelId && initialLoads.has(state.activeChannelId)) {
+    if (state.activeChannelId && loads.has(state.activeChannelId)) {
       warmTimer = window.setTimeout(next, 400);
       return;
     }
     const channel = queue[index++];
     if (!channel) return;
-    if (state.messages[channel.id] || initialLoads.has(channel.id)) {
+    if (state.messages[channel.id] || loads.has(channel.id)) {
       warmTimer = window.setTimeout(next, 250);
       return;
     }
-    void loadMessages(channel.id, false, false)
-      .then((loaded) => {
-        if (loaded) warmedChannels.set(channel.id, Date.now());
-      })
-      .finally(() => {
-        if (run === warmRun) warmTimer = window.setTimeout(next, 250);
-      });
+    void loadMessages(channel.id, false, false).finally(() => {
+      if (run === warmRun) warmTimer = window.setTimeout(next, 250);
+    });
   };
 
   // Give the open channel the connection first.

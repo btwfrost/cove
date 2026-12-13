@@ -28,7 +28,7 @@ import {
 } from '../../lib/store';
 import { api } from '../../lib/api';
 import { joinVoice } from '../../lib/socket';
-import { markRead, prefetchChannel } from '../../lib/chat';
+import { loadMessages, markRead, prefetchChannel } from '../../lib/chat';
 import { useContextMenu, longPress, type MenuEntry } from '../contextMenu';
 import type { ChannelCategory, Guild } from '../../lib/types';
 import { Avatar, Logo } from '../ui';
@@ -700,6 +700,18 @@ function TextChannelItem({ guildId, channelId }: { guildId: string; channelId: s
     window.clearTimeout(prefetchTimer.current);
     prefetchTimer.current = null;
   }
+  function openChannel() {
+    if (!active) {
+      setActiveChannel(guildId, channelId);
+      return;
+    }
+    // A click on the open channel is also a retry. It must not be a no-op
+    // when the first read is still slow or has failed.
+    const state = store.get();
+    if (!state.messages[channelId]?.length || state.messagesError[channelId]) {
+      void loadMessages(channelId);
+    }
+  }
   if (!channel || !guild) return null;
 
   const mine = guild.members.find((member) => member.id === me?.id);
@@ -776,7 +788,7 @@ function TextChannelItem({ guildId, channelId }: { guildId: string; channelId: s
     <>
       <button
         type="button"
-        onClick={() => setActiveChannel(guildId, channelId)}
+        onClick={openChannel}
         onPointerEnter={startPrefetch}
         onPointerLeave={stopPrefetch}
         onFocus={startPrefetch}

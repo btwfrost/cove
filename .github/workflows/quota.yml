@@ -1,0 +1,32 @@
+name: Neon quota alert
+
+# Checks the free Neon allowance once a day. At 75% it opens one GitHub issue;
+# at 90% the issue is updated again. Add NEON_API_KEY as a repository secret.
+# The running app is not queried, so this check does not wake the database.
+
+on:
+  schedule:
+    - cron: '15 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  quota:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check Neon compute use
+        env:
+          NEON_API_KEY: ${{ secrets.NEON_API_KEY }}
+          NEON_PROJECT_ID: misty-art-10077132
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node scripts/checks/quota-alert.mjs
