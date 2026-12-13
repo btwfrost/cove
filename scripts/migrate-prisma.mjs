@@ -1,4 +1,4 @@
-// One-off: copy every Cove table from the current database to the Prisma
+// One-off: copy every Cove table from the current database to the target
 // database. It refuses to run unless both URLs are set, and it checks the row
 // counts at the end. Credentials stay in the environment and never print.
 import pg from 'pg';
@@ -26,6 +26,12 @@ const sourceTables = new Set(
 );
 for (const table of TABLES) {
   if (!sourceTables.has(table)) throw new Error(`The source has no ${table} table.`);
+}
+// A new table that is not in TABLES would be copied by nobody and lost after
+// the switch. Fail before touching the target instead.
+const extraTables = [...sourceTables].filter((table) => !TABLES.includes(table)).sort();
+if (extraTables.length) {
+  throw new Error(`The source has tables not in TABLES: ${extraTables.join(', ')}`);
 }
 
 // One repeatable-read snapshot on the source, and one transaction on the
