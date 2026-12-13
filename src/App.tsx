@@ -85,7 +85,29 @@ async function boot() {
       window.history.replaceState({}, '', `${url.pathname}${url.search}`);
     }
 
-    const opened = joinId ? guilds.find((guild) => guild.id === joinId) : null;
+    // An invitation sent by email joins once, then the address is cleaned so a
+    // reload does not try the dead link again.
+    let emailGuild: (typeof guilds)[number] | null = null;
+    const emailCode = new URLSearchParams(window.location.search).get('emailInvite');
+    if (emailCode && /^[a-f0-9]{16,64}$/i.test(emailCode)) {
+      try {
+        const { guild } = await api.acceptEmailInvite(emailCode);
+        emailGuild = guild;
+        if (!guilds.some((entry) => entry.id === guild.id)) guilds = [...guilds, guild];
+        store.set({ guilds });
+        toast(`You joined ${guild.name}.`, 'success');
+      } catch (error) {
+        toast(
+          error instanceof Error ? error.message : 'That invitation did not work.',
+          'error',
+        );
+      }
+      const url = new URL(window.location.href);
+      url.searchParams.delete('emailInvite');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}`);
+    }
+
+    const opened = (joinId ? guilds.find((guild) => guild.id === joinId) : null) ?? emailGuild;
     const firstGuild = opened ?? guilds[0] ?? null;
     const firstText = firstGuild?.channels.find((channel) => channel.type === 'text') ?? null;
     store.set({

@@ -110,6 +110,10 @@ export type Guild = {
   directoryBlocked?: boolean;
   /** The short line under the name in the public directory. */
   directoryBlurb?: string;
+  /** Tags the owner chose for the public directory. */
+  directoryTags?: string[];
+  /** True for a server the operator runs. */
+  directoryOfficial?: boolean;
 };
 
 /** One row of the public server directory. */
@@ -122,6 +126,28 @@ export type DirectoryServer = {
   memberCount: number;
   /** True when the signed-in person is already in this server. */
   joined: boolean;
+  /** Tags the owner chose. */
+  tags: string[];
+  /** True for a server the operator runs. */
+  official: boolean;
+};
+
+/** One invitation that was sent by email. */
+export type EmailInvite = {
+  id: string;
+  email: string;
+  createdAt: number;
+  acceptedAt: number | null;
+};
+
+/** One row of the public bot directory. */
+export type BotListing = {
+  id: string;
+  username: string;
+  displayName: string;
+  description: string;
+  avatarUrl: string | null;
+  listed: boolean;
 };
 
 export type Message = {

@@ -44,7 +44,9 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 ## Features
 
 - Servers with invite codes and roles: the owner can make a member an admin (or take it back), hand over the server, and remove people; admins can manage channels and remove members but never change roles. Rename, colour, delete.
-- A public server directory at `/servers`: anyone can browse the servers that their owners chose to list and join one without an invite. A server is private until its owner turns the listing on, and the listing shows only the name, icon, short description and member count.
+- A public server directory at `/servers`: anyone can browse the servers that their owners chose to list and join one without an invite. A server is private until its owner turns the listing on, and the listing shows only the name, icon, short description, tags and member count.
+- Tags and official servers in the directory: a listed server carries up to three tags from a fixed list (gaming, music, tech, art, study, sports, community, voice), the page filters by one, and servers the operator runs appear first. Each listed server also has a page at `/servers/<id>` with its name, note and member count, and the sitemap lists it so a search engine can read it.
+- Invite people by email: an owner or admin types an address, Cove sends a one-use link, and the link works after sign-in or account creation. Pending invitations are listed in the server's Invites tab and can be cancelled. `npm run seed:official <username>` fills the directory with four official servers for a topic; run it again to refresh their text and tags.
 - Text channels: live messages, edit, delete, reactions, unread badges, typing indicator, markdown, links, `@name`, `#channel`.
 - Direct messages and friends: find people by username, send a friend request, accept it, then talk one to one with delivery, edit, delete and unread counts.
 - Voice calls in a direct message: the phone button in the DM header rings the other person, with a call strip, a timer, mute and ignore. A call is only open to the two people in that conversation.
@@ -64,6 +66,8 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - Screen share inside a direct-message call, with the same picker as a voice room.
 - Server setting: **Require two-factor for admins**. The owner turns it on; an admin without two-factor is refused on kick, channel delete and role change until they turn it on.
 - A downloadable people list for the operator: `/api/admin/users.csv`, linked on the operator inbox.
+- Account data in Settings → Account: **Download a copy** writes a JSON file with the account, its servers and the messages it wrote, and **Delete account** removes the account after the password and the typed word DELETE. A server owner must delete or hand over every server first, and the operator account cannot be deleted this way.
+- Voice says whether a relay is configured, and a call that cannot connect shows the reason with a **Try again** button. On a phone, Account explains how to add Cove to the Home Screen, with the browser's install button on Android.
 - Notices when Cove is closed, through the browser push service.
 - Call sounds: a chime when you join or someone drops into your room, and a soft tick for new messages. Made in the browser, no files to download, and you can switch them off in Account.
 - Presence: online, away, do not disturb, invisible.
@@ -72,7 +76,7 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - Profile pictures and banners, plus a server icon: PNG, JPEG, WebP or GIF, so animated avatars work. Pictures are cropped and shrunk in the browser before they are sent.
 - Customisation: accent colour and a short bio, saved to your account.
 - User settings as a full page with tabs: Profile (picture, banner, name, status, bio), Account (accent colour, call sounds, updates), Security (two-factor, sign out) and Legal and about (where the data sits, links).
-- Bot profiles: the owner can change a bot's display name, bio, picture and banner from `/bots`, and a write-scoped token can do the same through `PATCH /api/bot/me`. Bot pictures use their own media kinds, so they do not replace the owner's personal avatar. Database usage is tracked in [`docs/DATABASE_USAGE.md`](docs/DATABASE_USAGE.md).
+- Bot profiles: the owner can change a bot's display name, bio, picture and banner from `/bots`, and a write-scoped token can do the same through `PATCH /api/bot/me`. A bot with a short description can be published to `/bots/directory`, and its owner can turn the listing off at any time. Bot pictures use their own media kinds, so they do not replace the owner's personal avatar. Database usage is tracked in [`docs/DATABASE_USAGE.md`](docs/DATABASE_USAGE.md).
 - Server settings as a full page with tabs: overview (name, icon, colour, public-directory switch), roles and what each one may do, a member list where the owner changes roles or hands the server over, invite codes with join counts, revoke and rotate, and a danger zone.
 - Made roles colour the name of their holder in the member list and in messages.
 - Private contact page for a data request, a rules question or a security report. Only the operator can read it. Mail to support@, reports@, abuse@, privacy@, security@ and legal@ at covevoice.com reaches the operator through Cloudflare Email Routing. Other addresses at the domain are currently dropped by the catch-all rule.
@@ -185,7 +189,8 @@ src/components/  auth, rail, sidebar, chat, voice stage, modals, error boundary
 brand/      logo, app icon and social card sources (SVG)
 desktop/    the Windows app (Electron) and its installer build
 deploy/     systemd unit, nginx site, coturn config, Pages worker
-docs/       self-hosting, operator recovery, database usage and signing notes
+docs/       self-hosting, operator recovery, database usage, signing notes,
+            the Windows Store plan and the Discord import plan
 scripts/    dev runner, demo seed, operator setup, backups, smoke test
 scripts/checks/  manual checks and screenshots against the live site
                 (live-check, live-roles, live-abuse, visual-seed, visual-shots)

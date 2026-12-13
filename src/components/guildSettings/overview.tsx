@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Hash, Volume2 } from 'lucide-react';
 import { api } from '../../lib/api';
+import { DIRECTORY_TAGS, tagLabel } from '../../lib/directoryTags';
 import { openModal, store, toast } from '../../lib/store';
 import type { Guild } from '../../lib/types';
 import { Avatar, Banner, Button, Field, inputClass } from '../ui';
@@ -147,6 +148,7 @@ export function Overview({ guild }: { guild: Guild }) {
 /** The owner decides whether the public directory may show this server. */
 function DirectoryRow({ guild, isOwner }: { guild: Guild; isOwner: boolean }) {
   const [blurb, setBlurb] = useState(guild.directoryBlurb ?? '');
+  const [tags, setTags] = useState<string[]>(guild.directoryTags ?? []);
   const [busy, setBusy] = useState(false);
   const blocked = Boolean(guild.directoryBlocked);
   // The switch follows the server, not a copy, so a block from the operator
@@ -160,6 +162,7 @@ function DirectoryRow({ guild, isOwner }: { guild: Guild; isOwner: boolean }) {
       const { guild: updated } = await api.setDirectory(guild.id, {
         listed: next,
         blurb: blurb.trim(),
+        tags,
       });
       store.set((state) => ({
         guilds: state.guilds.map((entry) =>
@@ -167,6 +170,7 @@ function DirectoryRow({ guild, isOwner }: { guild: Guild; isOwner: boolean }) {
         ),
       }));
       setBlurb(updated.directoryBlurb ?? '');
+      setTags(updated.directoryTags ?? []);
       toast(
         next
           ? 'This server is in the public directory now.'
@@ -231,9 +235,37 @@ function DirectoryRow({ guild, isOwner }: { guild: Guild; isOwner: boolean }) {
               placeholder="Who is this server for?"
             />
           </Field>
+          <div className="mt-3">
+            <p className="mb-1 text-xs font-medium text-slate-400">Tags (up to three)</p>
+            <div className="flex flex-wrap gap-1.5">
+              {DIRECTORY_TAGS.map((tag) => {
+                const on = tags.includes(tag);
+                return (
+                  <button
+                    key={tag}
+                    type="button"
+                    aria-pressed={on}
+                    disabled={busy || (!on && tags.length >= 3)}
+                    onClick={() =>
+                      setTags((current) =>
+                        on ? current.filter((entry) => entry !== tag) : [...current, tag],
+                      )
+                    }
+                    className={`rounded-full border px-2.5 py-1 text-xs transition disabled:opacity-40 ${
+                      on
+                        ? 'border-tide-400 bg-tide-400/15 text-tide-200'
+                        : 'border-ink-600 text-slate-400 hover:border-ink-500 hover:text-slate-200'
+                    }`}
+                  >
+                    {tagLabel(tag)}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
           <div className="mt-2 flex justify-end">
             <Button type="button" variant="ghost" disabled={busy} onClick={() => void save(true)}>
-              Save description
+              Save description and tags
             </Button>
           </div>
         </div>

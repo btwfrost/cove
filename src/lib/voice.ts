@@ -29,16 +29,80 @@ let iceLoadedAt = 0;
 // "connecting". Thirty minutes is shorter than every provider's lifetime.
 const ICE_TTL_MS = 30 * 60_000;
 
+/**
+ * What the call can tell the person about a connection that is not working.
+ * `relay` says whether this server hands out a TURN relay at all, so "no direct
+ * path" can be told apart from "a relay is configured but the call still failed".
+ */
+export type VoiceHealth = {
+  relay: 'unknown' | 'on' | 'off';
+  failed: boolean;
+  reason: string | null;
+  retrying: boolean;
+};
+
+let health: VoiceHealth = { relay: 'unknown', failed: false, reason: null, retrying: false };
+const healthListeners = new Set<() => void>();
+// A peer that reports `connected` is a working call. The set lets the 12s
+// check stay quiet when one of several peers is fine.
+const connectedPeers = new Set<string>();
+let connectTimer: number | null = null;
+
+export function voiceHealthSnapshot(): VoiceHealth {
+  return health;
+}
+
+export function subscribeVoiceHealth(listener: () => void) {
+  healthListeners.add(listener);
+  return () => {
+    healthListeners.delete(listener);
+  };
+}
+
+function setHealth(patch: Partial<VoiceHealth>) {
+  health = { ...health, ...patch };
+  for (const listener of healthListeners) listener();
+}
+
+function connectReason(): string {
+  return health.relay === 'on'
+    ? 'The call could not connect. Try again, or ask the operator to check the relay.'
+    : 'No direct path. A relay is needed.';
+}
+
+function clearConnectTimer() {
+  if (connectTimer !== null) {
+    window.clearTimeout(connectTimer);
+    connectTimer = null;
+  }
+}
+
+/** After a join, give the peers 12 seconds to connect before saying so. */
+function scheduleConnectCheck() {
+  if (connectTimer !== null || !channelId) return;
+  connectTimer = window.setTimeout(() => {
+    connectTimer = null;
+    if (!channelId || peers.size === 0) return;
+    if (connectedPeers.size > 0) return;
+    setHealth({ failed: true, reason: connectReason() });
+  }, 12_000);
+}
+
 async function loadIceServers() {
   if (iceLoaded && Date.now() - iceLoadedAt < ICE_TTL_MS) return;
   try {
     const response = await fetch('/api/rtc-config', { credentials: 'same-origin' });
     if (!response.ok) throw new Error(`rtc-config ${response.status}`);
-    const data = (await response.json()) as { iceServers?: RTCIceServer[] };
+    const data = (await response.json()) as { iceServers?: RTCIceServer[]; provider?: string };
     if (Array.isArray(data.iceServers) && data.iceServers.length > 0) {
       iceServers = data.iceServers;
       iceLoadedAt = Date.now();
       iceLoaded = true;
+    }
+    if (typeof data.provider === 'string' && data.provider) {
+      setHealth({
+        relay: data.provider === 'cloudflare' || data.provider === 'turn' ? 'on' : 'off',
+      });
     }
   } catch {
     // A temporary failure must not lock the tab to STUN forever.
@@ -583,11 +647,16 @@ function createPeer(remoteId: string, initiator: boolean) {
 
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === 'connected') {
+      connectedPeers.add(remoteId);
       clearReconnect(remoteId);
       reconnectAttempts.delete(remoteId);
+      clearConnectTimer();
+      setHealth({ failed: false, reason: null, retrying: false });
       return;
     }
     if (pc.connectionState === 'failed') {
+      connectedPeers.delete(remoteId);
+      if (connectedPeers.size === 0) setHealth({ failed: true, reason: connectReason() });
       scheduleReconnect(remoteId, pc, 0);
       return;
     }
@@ -598,6 +667,7 @@ function createPeer(remoteId: string, initiator: boolean) {
       return;
     }
     if (pc.connectionState === 'closed') {
+      connectedPeers.delete(remoteId);
       clearReconnect(remoteId);
       peers.delete(remoteId);
     }
@@ -792,11 +862,13 @@ export function onServerJoined(peersInRoom: string[]) {
   for (const remoteId of peersInRoom) {
     if (!peers.has(remoteId)) createPeer(remoteId, true);
   }
+  if (peersInRoom.length) scheduleConnectCheck();
 }
 
 export function onRemoteJoined(remoteId: string) {
   if (!channelId) return;
   if (!peers.has(remoteId)) createPeer(remoteId, false);
+  scheduleConnectCheck();
 }
 
 export function onRemoteLeft(remoteId: string) {
@@ -891,6 +963,33 @@ export function handleSignal(from: string, data: Signal) {
   }
 }
 
+/**
+ * Tries the call again after a failure: restarts ICE for each peer, or leaves
+ * and rejoins the same room when no peer exists yet.
+ */
+export async function retryVoice() {
+  if (health.retrying) return;
+  setHealth({ retrying: true, failed: false, reason: null });
+  const room = channelId;
+  const list = [...peers.entries()];
+  if (list.length) {
+    for (const [remoteId, pc] of list) {
+      reconnectAttempts.delete(remoteId);
+      negotiate(remoteId, pc, true);
+    }
+    window.setTimeout(() => setHealth({ retrying: false }), 1500);
+    scheduleConnectCheck();
+    return;
+  }
+  if (!room) {
+    setHealth({ retrying: false });
+    return;
+  }
+  leaveVoice(true);
+  setHealth({ retrying: false });
+  await joinVoice(room);
+}
+
 export function setMuted(value: boolean) {
   const changed = muted !== value;
   muted = value;
@@ -977,6 +1076,9 @@ export async function switchOutputDevice(deviceId: string) {
 }
 
 export function leaveVoice(notifyServer = true, silent = false) {
+  clearConnectTimer();
+  connectedPeers.clear();
+  setHealth({ failed: false, reason: null, retrying: false });
   if (channelId) roomEpoch += 1;
   if (channelId && !silent) playSound('leave');
   if (channelId && notifyServer) send({ type: 'voice:leave', channelId });

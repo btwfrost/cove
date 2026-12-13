@@ -7,7 +7,7 @@ import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import express from 'express';
 import { createApi } from './api.mjs';
-import { initDb } from './db.mjs';
+import { all, initDb } from './db.mjs';
 import { attachRealtime } from './realtime.mjs';
 import { purgeSessions } from './auth.mjs';
 import { statusHandler } from './status.mjs';
@@ -18,7 +18,9 @@ import { createPolicy, initPolicy } from './policy.mjs';
 import { createPush } from './push.mjs';
 import { createBusRouter } from './internal.mjs';
 import { contentPages, installer, notFoundPage } from './pages.mjs';
-import { directoryHtml, directoryPage } from './directory.mjs';
+import { directoryHtml, directoryPage, publicServer, serverPage } from './directory.mjs';
+import { invitePage } from './invitePage.mjs';
+import { botDirectoryHtml } from './botDirectory.mjs';
 import { landingPage } from './landing.mjs';
 import { startMediaPrune } from './mediaPrune.mjs';
 import { startHelperBot } from './helperBot.mjs';
@@ -156,7 +158,7 @@ app.get('/favicon.ico', (_req, res) => {
   res.sendFile(path.join(dist, 'icon-192.png'));
 });
 
-app.get('/sitemap.xml', (_req, res) => {
+app.get('/sitemap.xml', async (_req, res) => {
   const origin = xmlEscape(PUBLIC_ORIGIN);
   const urls = SITEMAP_PATHS.map((entry) => {
     const lastmod = entry === '/download' ? DOWNLOAD_LAST_MOD : CONTENT_LAST_MOD;
@@ -168,9 +170,28 @@ app.get('/sitemap.xml', (_req, res) => {
           : 'monthly';
     return `  <url>\n    <loc>${origin}${entry === '/' ? '/' : entry}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>${changefreq}</changefreq>\n    <priority>${SITEMAP_PRIORITY[entry] ?? '0.6'}</priority>\n  </url>`;
   }).join('\n');
+  // Every listed server is its own page, so a search engine can find it.
+  let servers = '';
+  try {
+    const rows = await all(
+      'SELECT id FROM guilds WHERE listed = TRUE AND directory_blocked = FALSE ORDER BY name LIMIT 500',
+    );
+    servers = rows
+      .map(
+        (row) =>
+          `  <url>\n    <loc>${origin}/servers/${xmlEscape(row.id)}</loc>\n    <lastmod>${CONTENT_LAST_MOD}</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.7</priority>\n  </url>`,
+      )
+      .join('\n');
+  } catch {
+    /* a database that cannot answer still sends the static pages */
+  }
   res.setHeader('Content-Type', 'application/xml; charset=utf-8');
   res.setHeader('Cache-Control', 'public, max-age=3600');
-  res.send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
+  res.send(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}${
+      servers ? `\n${servers}` : ''
+    }\n</urlset>\n`,
+  );
 });
 
 app.get('/robots.txt', (_req, res) => {
@@ -549,18 +570,63 @@ app.get('/turnstile-embed', (_req, res) => {
 
 // The public server directory. Its list changes when an owner lists a server,
 // so one answer serves every visit for a minute.
-app.get('/servers', async (_req, res) => {
+app.get('/servers', async (req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   try {
     res.setHeader(
       'Cache-Control',
       'public, max-age=60, s-maxage=300, stale-while-revalidate=600',
     );
-    res.send(await directoryHtml());
+    res.send(await directoryHtml(String(req.query?.tag ?? '')));
   } catch (error) {
     console.error('[directory]', error.message);
     res.setHeader('Cache-Control', 'no-store');
     res.send(directoryPage([], true));
+  }
+});
+
+// One page for each listed server, written so a search engine and a person
+// both read it without running the app.
+app.get('/servers/:guildId', async (req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  try {
+    const row = await publicServer(String(req.params.guildId ?? ''));
+    if (!row) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.redirect(302, '/servers');
+      return;
+    }
+    res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=900, stale-while-revalidate=3600');
+    res.send(serverPage(row));
+  } catch (error) {
+    console.error('[server page]', error.message);
+    res.setHeader('Cache-Control', 'no-store');
+    res.redirect(302, '/servers');
+  }
+});
+
+// The page behind an invitation that arrived by email.
+app.get('/invite/:code', async (req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  try {
+    res.send(await invitePage(String(req.params.code ?? '')));
+  } catch (error) {
+    console.error('[invite page]', error.message);
+    res.redirect(302, '/app');
+  }
+});
+
+// Bots that their owners publish for other servers.
+app.get('/bots/directory', async (_req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  try {
+    res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
+    res.send(await botDirectoryHtml());
+  } catch (error) {
+    console.error('[bot directory]', error.message);
+    res.setHeader('Cache-Control', 'no-store');
+    res.redirect(302, '/bots');
   }
 });
 

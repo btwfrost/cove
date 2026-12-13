@@ -331,6 +331,23 @@ ALTER TABLE guilds ADD COLUMN IF NOT EXISTS directory_blurb TEXT;
 -- The operator can take a server off the public list for good. Its owner
 -- cannot list it again until the operator clears this flag.
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS directory_blocked BOOLEAN NOT NULL DEFAULT FALSE;
+-- Tags help a person find a server, and an official server is one the operator
+-- runs. Featured order is a tie-break above the member count.
+ALTER TABLE guilds ADD COLUMN IF NOT EXISTS directory_tags TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE guilds ADD COLUMN IF NOT EXISTS directory_official BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE guilds ADD COLUMN IF NOT EXISTS directory_featured INTEGER NOT NULL DEFAULT 0;
+-- An invitation sent by email. It works once, then it is kept as history.
+CREATE TABLE IF NOT EXISTS email_invites (
+  id          TEXT PRIMARY KEY,
+  guild_id    TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  email       TEXT NOT NULL,
+  code        TEXT NOT NULL UNIQUE,
+  invited_by  TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at  BIGINT NOT NULL,
+  accepted_at BIGINT,
+  accepted_by TEXT REFERENCES users(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_email_invites_guild ON email_invites(guild_id);
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS slowmode_seconds INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS category_id TEXT;
 ALTER TABLE media ADD COLUMN IF NOT EXISTS url TEXT;
@@ -347,6 +364,9 @@ CREATE TABLE IF NOT EXISTS bots (
   last_used_at BIGINT
 );
 CREATE INDEX IF NOT EXISTS idx_bots_owner ON bots(owner_id);
+-- A bot can ask the operator to appear in the public bot directory.
+ALTER TABLE bots ADD COLUMN IF NOT EXISTS listed BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE bots ADD COLUMN IF NOT EXISTS description TEXT;
 -- Bot scopes: read and write are separate so a bot can be read-only.
 ALTER TABLE bots ADD COLUMN IF NOT EXISTS scopes TEXT NOT NULL DEFAULT 'read,write';
 -- Email sign-up. Existing accounts keep a null email and sign in by username.

@@ -485,6 +485,8 @@ async function guildPayload(guildId, userId) {
     listed: Boolean(guild.listed),
     directoryBlocked: Boolean(guild.directory_blocked),
     directoryBlurb: guild.directory_blurb ?? '',
+    directoryTags: guild.directory_tags ?? [],
+    directoryOfficial: Boolean(guild.directory_official),
   };
 }
 
@@ -545,6 +547,9 @@ import { addMessageRoutes } from './routes/messages.mjs';
 import { addDmRoutes } from './routes/dms.mjs';
 import { addModerationRoutes } from './routes/moderation.mjs';
 import { addBotRoutes } from './routes/bots.mjs';
+import { addEmailInviteRoutes } from './routes/emailInvites.mjs';
+import { addPrivacyRoutes } from './routes/privacy.mjs';
+import { addBotDirectoryRoutes } from './routes/botDirectory.mjs';
 
 export function createApi(express) {
   const router = express.Router();
@@ -590,7 +595,11 @@ export function createApi(express) {
   addMessageRoutes(router, deps);
   addDmRoutes(router, deps);
   addModerationRoutes(router, deps);
+  // The directory route must answer before /bots/:id, so it is added first.
+  addBotDirectoryRoutes(express, router, deps);
   addBotRoutes(express, router, deps);
+  addEmailInviteRoutes(express, router, deps);
+  addPrivacyRoutes(express, router, deps);
 
   router.use((_req, res) => fail(res, 404, 'Not found.'));
   return router;

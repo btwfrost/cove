@@ -3,6 +3,7 @@ import {
   Bot,
   Check,
   Copy,
+  Globe,
   Image as ImageIcon,
   KeyRound,
   Pencil,
@@ -265,6 +266,110 @@ function BotProfileEditor({
   );
 }
 
+type Listing = { description: string; listed: boolean };
+
+/** The directory switch for one bot. The description is public, so keep it short. */
+function BotDirectoryEditor({
+  bot,
+  current,
+  onSaved,
+  onCancel,
+}: {
+  bot: DeveloperBot;
+  current?: Listing;
+  onSaved: (entry: Listing) => void;
+  onCancel: () => void;
+}) {
+  const [description, setDescription] = useState(current?.description ?? '');
+  const [listed, setListed] = useState(current?.listed ?? false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    if (listed && !description.trim()) {
+      setError('Write a description before you list this bot.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api.setBotListing(bot.id, {
+        description: description.trim(),
+        listed,
+      });
+      onSaved({ description: result.bot.description, listed: result.bot.listed });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save the listing.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form
+      onSubmit={save}
+      className="mt-3 rounded-xl border border-tide-500/30 bg-black/20 p-3"
+    >
+      <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+        <Globe size={13} /> Public bot directory
+      </p>
+      <label className="mt-2 block text-xs text-slate-400">
+        What does it do?{' '}
+        <span className="text-slate-500">({description.length}/200)</span>
+        <textarea
+          value={description}
+          onChange={(event) => setDescription(event.target.value.slice(0, 200))}
+          rows={2}
+          maxLength={200}
+          placeholder="Replies to !ping with pong."
+          className="mt-1 block w-full resize-y rounded-lg border border-white/10 bg-black/30 px-3 py-2 text-sm text-white outline-none focus:border-tide-500/60"
+        />
+      </label>
+      <div className="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-400">
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={listed}
+            onChange={(event) => setListed(event.target.checked)}
+            disabled={busy}
+            className="accent-tide-500"
+          />
+          List in the public directory
+        </label>
+        <a
+          href="/bots/directory"
+          target="_blank"
+          rel="noreferrer"
+          className="text-tide-300 hover:text-tide-200"
+        >
+          See the directory
+        </a>
+      </div>
+      {listed && !description.trim() ? (
+        <p className="mt-1 text-xs text-amber-300">Write a description before you list it.</p>
+      ) : null}
+      {error ? <p className="mt-2 text-xs text-red-300">{error}</p> : null}
+      <div className="mt-2 flex justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          disabled={busy}
+          className="rounded-lg border border-white/10 px-3 py-1.5 text-xs hover:bg-white/5 disabled:opacity-50"
+        >
+          Cancel
+        </button>
+        <button
+          disabled={busy || (listed && !description.trim())}
+          className="rounded-lg bg-tide-500 px-4 py-1.5 text-xs font-semibold text-ink-900 disabled:opacity-50"
+        >
+          {busy ? 'Saving…' : 'Save listing'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export function BotsPage() {
   const user = useApp((state) => state.user);
   const [bots, setBots] = useState<DeveloperBot[]>([]);
@@ -279,6 +384,8 @@ export function BotsPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [listings, setListings] = useState<Record<string, Listing>>({});
+  const [directoryFor, setDirectoryFor] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const data = await api.developerBots();
@@ -289,6 +396,28 @@ export function BotsPage() {
   useEffect(() => {
     load().catch((err: unknown) => setError(err instanceof Error ? err.message : 'Could not load bots.'));
   }, [load]);
+
+  // The listing state lives on the bots table, so read it once for the switch.
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/bots/listing', { credentials: 'same-origin' })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { listings?: Array<{ id: string; description?: string; listed?: boolean }> } | null) => {
+        if (!alive || !Array.isArray(data?.listings)) return;
+        const next: Record<string, Listing> = {};
+        for (const entry of data.listings) {
+          next[entry.id] = {
+            description: entry.description ?? '',
+            listed: Boolean(entry.listed),
+          };
+        }
+        setListings(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   async function create(event: React.FormEvent) {
     event.preventDefault();
@@ -516,6 +645,11 @@ export function BotsPage() {
                     <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-slate-400">
                       BOT
                     </span>
+                    {listings[bot.id]?.listed ? (
+                      <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-emerald-300">
+                        LISTED
+                      </span>
+                    ) : null}
                   </p>
                   <p className="truncate text-xs text-slate-400">
                     @{bot.username} · made {timeAgo(bot.createdAt)}
@@ -541,6 +675,13 @@ export function BotsPage() {
                     className="flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs hover:bg-white/5 disabled:opacity-50"
                   >
                     <Pencil size={13} /> Edit profile
+                  </button>
+                  <button
+                    onClick={() => setDirectoryFor(directoryFor === bot.id ? null : bot.id)}
+                    disabled={busy}
+                    className="flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs hover:bg-white/5 disabled:opacity-50"
+                  >
+                    <Globe size={13} /> Directory
                   </button>
                   <button
                     onClick={() => rotate(bot)}
@@ -573,6 +714,23 @@ export function BotsPage() {
                     );
                     setEditingId(null);
                     setNotice('Bot profile updated.');
+                  }}
+                />
+              ) : null}
+
+              {directoryFor === bot.id ? (
+                <BotDirectoryEditor
+                  bot={bot}
+                  current={listings[bot.id]}
+                  onCancel={() => setDirectoryFor(null)}
+                  onSaved={(entry) => {
+                    setListings((current) => ({ ...current, [bot.id]: entry }));
+                    setDirectoryFor(null);
+                    setNotice(
+                      entry.listed
+                        ? 'Bot listed in the public directory.'
+                        : 'Bot removed from the public directory.',
+                    );
                   }}
                 />
               ) : null}

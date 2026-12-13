@@ -1,8 +1,14 @@
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Headphones, Mic, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-react';
 import { guildById, useApp } from '../../lib/store';
 import { joinVoice, leaveVoice } from '../../lib/socket';
-import { setDeafened, setMuted } from '../../lib/voice';
+import {
+  retryVoice,
+  setDeafened,
+  setMuted,
+  subscribeVoiceHealth,
+  voiceHealthSnapshot,
+} from '../../lib/voice';
 import type { GuildMember } from '../../lib/types';
 import { Avatar, StatusDot } from '../ui';
 
@@ -47,6 +53,7 @@ export function VoiceStage({
   const voice = useApp((state) => state.voice);
   const own = useApp((state) => state.user);
   const [busy, setBusy] = useState(false);
+  const health = useSyncExternalStore(subscribeVoiceHealth, voiceHealthSnapshot);
   // The talker's own ring, so the button shows the microphone is live.
   const speakingNow = Boolean(own?.id && voice.speaking[own.id]);
 
@@ -195,11 +202,33 @@ export function VoiceStage({
             {voice.error}
           </p>
         ) : null}
+
+        {health.failed ? (
+          <div
+            role="alert"
+            className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-center text-xs text-amber-100"
+          >
+            <p>{health.reason ?? 'The call could not connect.'}</p>
+            <button
+              type="button"
+              disabled={health.retrying}
+              onClick={() => void retryVoice()}
+              className="mt-2 rounded-full bg-amber-300 px-2.5 py-1 text-xs font-semibold text-ink-900 transition hover:bg-amber-200 disabled:opacity-60"
+            >
+              {health.retrying ? 'Trying…' : 'Try again'}
+            </button>
+          </div>
+        ) : null}
       </div>
 
-      <p className="flex items-center gap-1.5 text-[11px] text-slate-600">
+      <p className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-600">
         <StatusDot status="online" ring={false} size={6} />
-        Audio goes straight between browsers. Nothing is recorded.
+        {health.relay === 'on' ? (
+          <span className="text-slate-500">Relay: on.</span>
+        ) : health.relay === 'off' ? (
+          <span className="text-slate-500">Relay: not configured.</span>
+        ) : null}
+        <span>Audio goes straight between browsers. Nothing is recorded.</span>
       </p>
     </div>
   );

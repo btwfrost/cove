@@ -333,7 +333,88 @@ function Account() {
       <MicTest />
       <LimitsCard />
       <UpdateCard />
+      <YourDataCard />
     </div>
+  );
+}
+
+/** A copy of the account, and the one button that removes it. */
+function YourDataCard() {
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState('');
+  const [word, setWord] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function remove() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api.deleteAccount(password);
+      localStorage.clear();
+      sessionStorage.clear();
+      window.location.assign('/app');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not delete the account.', 'error');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+      <p className="text-sm font-medium text-slate-200">Your data</p>
+      <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+        Download a copy of your profile, messages and pictures, or delete the account.
+      </p>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => window.open('/api/account/export', '_blank', 'noopener')}
+        >
+          Download a copy
+        </Button>
+        <Button type="button" variant="ghost" onClick={() => setOpen((value) => !value)}>
+          {open ? 'Keep my account' : 'Delete account'}
+        </Button>
+      </div>
+
+      {open ? (
+        <div className="mt-3 space-y-2 rounded-xl border border-red-400/30 bg-red-500/5 p-3">
+          <p className="text-xs leading-relaxed text-slate-400">
+            Your messages, pictures and memberships go with the account. A server you own
+            must be deleted or handed over first. This cannot be undone.
+          </p>
+          <Field label="Password">
+            <input
+              className={inputClass}
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+              autoComplete="current-password"
+              maxLength={200}
+            />
+          </Field>
+          <Field label="Type DELETE to confirm">
+            <input
+              className={inputClass}
+              value={word}
+              onChange={(event) => setWord(event.target.value)}
+              autoComplete="off"
+              maxLength={6}
+            />
+          </Field>
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              disabled={busy || !password || word !== 'DELETE'}
+              onClick={() => void remove()}
+            >
+              {busy ? 'Deleting…' : 'Delete my account'}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </section>
   );
 }
 

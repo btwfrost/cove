@@ -1,5 +1,6 @@
 import type {
   AuditEntry,
+  BotListing,
   Bootstrap,
   Channel,
   ChannelCategory,
@@ -7,6 +8,7 @@ import type {
   DirectMessage,
   DirectoryServer,
   DmSummary,
+  EmailInvite,
   Friends,
   Guild,
   GuildBan,
@@ -414,11 +416,32 @@ export const api = {
   directory: () => request<{ servers: DirectoryServer[] }>('/directory'),
   joinDirectory: (id: string) =>
     request<{ guild: Guild }>(`/directory/${id}/join`, { method: 'POST' }),
-  setDirectory: (id: string, body: { listed: boolean; blurb?: string }) =>
+  setDirectory: (id: string, body: { listed: boolean; blurb?: string; tags?: string[] }) =>
     request<{ guild: Guild }>(`/guilds/${id}/directory`, {
       method: 'PATCH',
       body: json(body),
     }),
+
+  emailInvites: (guildId: string) =>
+    request<{ invites: EmailInvite[] }>(`/guilds/${guildId}/email-invites`),
+  createEmailInvite: (guildId: string, email: string) =>
+    request<{ invite: EmailInvite }>(`/guilds/${guildId}/email-invites`, {
+      method: 'POST',
+      body: json({ email }),
+    }),
+  cancelEmailInvite: (guildId: string, id: string) =>
+    request<{ ok: true }>(`/guilds/${guildId}/email-invites/${id}`, { method: 'DELETE' }),
+  emailInvitePreview: (code: string) =>
+    request<{ guildName: string; inviter: string; joined: boolean }>(`/invite-email/${code}`),
+  acceptEmailInvite: (code: string) =>
+    request<{ guild: Guild }>(`/invite-email/${code}/accept`, { method: 'POST' }),
+
+  deleteAccount: (password: string) =>
+    request<{ ok: true }>('/account', { method: 'DELETE', body: json({ password }) }),
+
+  botDirectory: () => request<{ bots: BotListing[] }>('/bots/directory'),
+  setBotListing: (id: string, body: { listed?: boolean; description?: string }) =>
+    request<{ bot: BotListing }>(`/bots/${id}/listing`, { method: 'PATCH', body: json(body) }),
 
   createChannel: (guildId: string, body: { name: string; type: 'text' | 'voice' }) =>
     request<{ channel: Channel }>(`/guilds/${guildId}/channels`, {

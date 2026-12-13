@@ -1,15 +1,18 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { api } from '../../lib/api';
 import { store, toast } from '../../lib/store';
-import type { Guild } from '../../lib/types';
-import { Button } from '../ui';
+import type { EmailInvite, Guild } from '../../lib/types';
+import { Button, inputClass } from '../ui';
 
 /** Live invite codes with their join counts. */
 export function Invites({ guild }: { guild: Guild }) {
   const [invites, setInvites] = useState<{ code: string; uses: number; createdAt: number }[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [emails, setEmails] = useState<EmailInvite[] | null>(null);
+  const [address, setAddress] = useState('');
+  const [sending, setSending] = useState(false);
   const canManage = guild.role === 'owner' || guild.role === 'admin';
 
   useEffect(() => {
@@ -26,6 +29,22 @@ export function Invites({ guild }: { guild: Guild }) {
       alive = false;
     };
   }, [guild.id]);
+
+  useEffect(() => {
+    if (!canManage) return;
+    let alive = true;
+    api
+      .emailInvites(guild.id)
+      .then(({ invites: list }) => {
+        if (alive) setEmails(list);
+      })
+      .catch(() => {
+        if (alive) setEmails([]);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [guild.id, canManage]);
 
   async function rotate() {
     if (!window.confirm('Make a new code? The old one stops working at once.')) return;
@@ -56,6 +75,35 @@ export function Invites({ guild }: { guild: Guild }) {
       toast(error instanceof Error ? error.message : 'Could not revoke it.', 'error');
     }
     setBusy(false);
+  }
+
+  async function sendByEmail(event: FormEvent) {
+    event.preventDefault();
+    const email = address.trim();
+    if (sending || !email) return;
+    setSending(true);
+    try {
+      const { invite } = await api.createEmailInvite(guild.id, email);
+      setEmails((list) => [invite, ...(list ?? [])]);
+      setAddress('');
+      toast(`Invitation sent to ${invite.email}.`, 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not send it.', 'error');
+    }
+    setSending(false);
+  }
+
+  async function cancelEmail(id: string) {
+    if (!window.confirm('Cancel this invitation? The link stops working.')) return;
+    setSending(true);
+    try {
+      await api.cancelEmailInvite(guild.id, id);
+      setEmails((list) => (list ?? []).filter((entry) => entry.id !== id));
+      toast('Invitation cancelled.', 'info');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not cancel it.', 'error');
+    }
+    setSending(false);
   }
 
   async function copy(code: string) {
@@ -134,6 +182,65 @@ export function Invites({ guild }: { guild: Guild }) {
           ))}
         </ul>
       )}
+
+      {canManage ? (
+        <div className="rounded-xl border border-ink-700 bg-ink-900/50 p-3">
+          <p className="text-sm font-medium text-slate-200">Invite by email</p>
+          <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+            The invitee gets a link. It works once, then it stops. Email needs the mail
+            service on this server.
+          </p>
+          <form className="mt-2 flex gap-2" onSubmit={(event) => void sendByEmail(event)}>
+            <input
+              type="email"
+              className={inputClass}
+              value={address}
+              onChange={(event) => setAddress(event.target.value)}
+              maxLength={254}
+              placeholder="name@example.com"
+              aria-label="Email address to invite"
+              disabled={sending}
+            />
+            <Button type="submit" disabled={sending || !address.trim()}>
+              {sending ? 'Sending…' : 'Send'}
+            </Button>
+          </form>
+          {emails === null ? (
+            <p className="mt-2 text-xs text-slate-500">Loading invitations…</p>
+          ) : emails.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-500">No email invitation yet.</p>
+          ) : (
+            <ul className="mt-2 space-y-1.5">
+              {emails.map((entry) => (
+                <li
+                  key={entry.id}
+                  className="flex items-center gap-2 rounded-lg border border-ink-700/70 px-2.5 py-1.5"
+                >
+                  <span className="min-w-0 flex-1 truncate text-xs text-slate-300">
+                    {entry.email}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-slate-500">
+                    {entry.acceptedAt ? 'Joined' : 'Pending'}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-slate-600">
+                    {new Date(entry.createdAt).toLocaleDateString()}
+                  </span>
+                  {entry.acceptedAt ? null : (
+                    <button
+                      type="button"
+                      disabled={sending}
+                      onClick={() => void cancelEmail(entry.id)}
+                      className="shrink-0 rounded-lg border border-ink-600 px-2 py-1 text-[11px] text-rose-300 transition hover:border-rose-500/40 disabled:opacity-50"
+                    >
+                      Cancel
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
 
       <p className="text-[11px] leading-relaxed text-slate-500">
         A member can still make a code from the invite dialog. Revoking here stops the old one.

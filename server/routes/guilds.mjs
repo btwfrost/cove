@@ -16,6 +16,7 @@ import { broadcastChannel, broadcastGuild, hasSockets, sendToPeers, sendToUser }
 import { notifyUser } from '../push.mjs';
 import { invalidateGuildCache, leaveGuildRooms } from '../rooms.mjs';
 import { forgetDirectory } from '../directory.mjs';
+import { DIRECTORY_TAGS, cleanTags } from '../directoryTags.mjs';
 import { cachedIceServers } from '../rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
 import {
@@ -413,13 +414,20 @@ export function addGuildRoutes(router, deps) {
   router.get('/directory', async (req, res) => {
     const token = readToken(req);
     const user = token ? await userByToken(token) : null;
+    const wantedTag = DIRECTORY_TAGS.includes(String(req.query?.tag ?? ''))
+      ? String(req.query.tag)
+      : null;
     const rows = await all(
       `SELECT g.id, g.name, g.icon_color, g.icon_media_id, g.directory_blurb,
+              g.directory_tags, g.directory_official, g.directory_featured,
               (SELECT count(*)::int FROM guild_members m WHERE m.guild_id = g.id) AS member_count
          FROM guilds g
         WHERE g.listed = TRUE AND g.directory_blocked = FALSE
-        ORDER BY member_count DESC, g.name ASC
+          AND ($1::text IS NULL OR $1 = ANY(g.directory_tags))
+        ORDER BY g.directory_official DESC, g.directory_featured DESC,
+                 member_count DESC, g.name ASC
         LIMIT 60`,
+      [wantedTag],
     );
     let mine = new Set();
     if (user) {
@@ -435,6 +443,8 @@ export function addGuildRoutes(router, deps) {
         blurb: row.directory_blurb ?? '',
         memberCount: row.member_count ?? 0,
         joined: mine.has(row.id),
+        tags: row.directory_tags ?? [],
+        official: Boolean(row.directory_official),
       })),
     });
   });
@@ -491,6 +501,7 @@ export function addGuildRoutes(router, deps) {
     }
     const listed = Boolean(req.body?.listed);
     const blurb = clean(req.body?.blurb, 160) || null;
+    const tags = cleanTags(req.body?.tags);
     const current = await one('SELECT directory_blocked FROM guilds WHERE id = $1', [guildId]);
     if (!current) return fail(res, 404, 'That server is gone.');
     if (listed && current.directory_blocked) {
@@ -500,11 +511,10 @@ export function addGuildRoutes(router, deps) {
         'The operator removed this server from the public list. Ask the operator to restore it first.',
       );
     }
-    await run('UPDATE guilds SET listed = $1, directory_blurb = $2 WHERE id = $3', [
-      listed,
-      blurb,
-      guildId,
-    ]);
+    await run(
+      'UPDATE guilds SET listed = $1, directory_blurb = $2, directory_tags = $3 WHERE id = $4',
+      [listed, blurb, tags, guildId],
+    );
     await auditLog(
       guildId,
       req.user.id,

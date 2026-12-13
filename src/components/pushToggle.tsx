@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Bell } from 'lucide-react';
 import { toast } from '../lib/store';
 import { disablePush, enablePush, pushState, pushSupported, type PushState } from '../lib/push';
+import { InstallCard } from './installCard';
 
 /** One row in Account: notices that arrive while Cove is closed. */
 export function PushToggle() {
@@ -64,6 +65,7 @@ export function PushToggle() {
           This browser cannot show notices. On an iPhone, add Cove to the Home Screen first.
         </p>
       )}
+      <InstallCard />
     </div>
   );
 }

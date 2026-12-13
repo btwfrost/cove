@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- The public directory can be filtered by tag, official servers come first, and each listed server has its own page at `/servers/<id>` in the sitemap. Owners pick up to three tags in server settings. `npm run seed:official <username>` creates four official servers.
+
+- Servers can invite people by email: a one-use link, a pending list with cancel, and the link works after sign-in or account creation.
+
+- Settings → Account can download a JSON copy of the account and delete the account. Owners must remove or hand over their servers first; the operator account is refused.
+
+- Bots can be published to `/bots/directory` with a description, and the owner controls the listing.
+
+- A voice room shows whether a relay is configured and offers **Try again** when a call cannot connect. On phones, Account explains how to add Cove to the Home Screen.
+
+- A scheduled workflow asks `/api/status` every ten minutes and opens one issue when the site stops answering.
+
 - A public server directory at `/servers`. Anyone can read it without an account, open a listed server and join it without an invite code. A server is private by default; only its owner can list it, from Server settings → Overview, with an optional 160-character description. The listing shows the name, icon, description and member count, never channels or messages, and the owner can unlist it at any time. `/app?join=<id>` joins the server after sign-in. The landing page, footer and join dialog link to the list, and the FAQ and comparison page are corrected: they no longer say Cove has no public discovery.
 
 - The operator can remove any server from the public directory from the operator inbox, even without owner access. The removal sticks: the owner cannot list the server again until the operator restores it from the same tab. Both changes appear in the server's audit log, and a note in the inbox explains the power.

@@ -1,8 +1,9 @@
 // The public server directory. Anyone can read this page without an account.
 // A server appears here only when its owner lists it.
 
-import { all } from './db.mjs';
+import { all, one } from './db.mjs';
 import { PUBLIC_HOST } from './instance.mjs';
+import { DIRECTORY_TAGS } from './directoryTags.mjs';
 import { page } from './pages.mjs';
 
 const HOST = PUBLIC_HOST;
@@ -16,30 +17,56 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-/** Every server whose owner opened it to the public, largest first. */
-export async function publicServers(limit = 60) {
+function tagLabel(tag) {
+  return tag.charAt(0).toUpperCase() + tag.slice(1);
+}
+
+const SERVER_SELECT = `
+  SELECT g.id, g.name, g.icon_color, g.icon_media_id, g.directory_blurb,
+         g.directory_tags, g.directory_official, g.directory_featured,
+         (SELECT count(*)::int FROM guild_members m WHERE m.guild_id = g.id) AS member_count
+    FROM guilds g`;
+
+/** Every server whose owner opened it to the public, official ones first. */
+export async function publicServers(limit = 60, tag = null) {
   return all(
-    `SELECT g.id, g.name, g.icon_color, g.icon_media_id, g.directory_blurb,
-            (SELECT count(*)::int FROM guild_members m WHERE m.guild_id = g.id) AS member_count
-       FROM guilds g
+    `${SERVER_SELECT}
       WHERE g.listed = TRUE AND g.directory_blocked = FALSE
-      ORDER BY member_count DESC, g.name ASC
+        AND ($2::text IS NULL OR $2 = ANY(g.directory_tags))
+      ORDER BY g.directory_official DESC, g.directory_featured DESC,
+               member_count DESC, g.name ASC
       LIMIT $1`,
-    [limit],
+    [limit, tag],
   );
+}
+
+/** One listed server, or null. Used by the server page. */
+export async function publicServer(id) {
+  const row = await one(
+    `${SERVER_SELECT}
+      WHERE g.id = $1 AND g.listed = TRUE AND g.directory_blocked = FALSE`,
+    [id],
+  );
+  return row ?? null;
 }
 
 // One page serves every visit for a minute, so a burst of traffic costs one
 // query. A change to a listing clears it on this machine at once.
-let cached = { html: '', at: 0 };
+let cached = { key: '', html: '', at: 0 };
 
 export function forgetDirectory() {
-  cached = { html: '', at: 0 };
+  cached = { key: '', html: '', at: 0 };
 }
 
-export async function directoryHtml() {
-  if (!cached.html || Date.now() - cached.at > 60_000) {
-    cached = { html: directoryPage(await publicServers()), at: Date.now() };
+export async function directoryHtml(tag = null) {
+  const wanted = DIRECTORY_TAGS.includes(String(tag)) ? String(tag) : null;
+  const key = wanted ?? '';
+  if (!cached.html || cached.key !== key || Date.now() - cached.at > 60_000) {
+    cached = {
+      key,
+      html: directoryPage(await publicServers(60, wanted), false, wanted),
+      at: Date.now(),
+    };
   }
   return cached.html;
 }
@@ -67,18 +94,54 @@ const DIRECTORY_CSS = `
       .dir-main h2 a:hover { color: #5eead4; }
       .dir-blurb { margin: 0.15rem 0 0; font-size: 0.88rem; color: #94a3b8; }
       .dir-meta { margin: 0.3rem 0 0; font-size: 0.78rem; color: #64748b; }
+      .dir-tags { margin: 0.35rem 0 0; display: flex; flex-wrap: wrap; gap: 0.3rem; }
+      .dir-tag {
+        font-size: 0.7rem; letter-spacing: 0.02em; text-transform: uppercase;
+        color: #7dd3c7; border: 1px solid #1d3b3a; border-radius: 999px;
+        padding: 0.1rem 0.45rem; text-decoration: none;
+      }
+      .dir-tag.official { color: #05221b; background: #3ee0bb; border-color: #3ee0bb; }
       .dir-join {
         flex: none; font-size: 0.85rem; font-weight: 600;
         color: #05221b; background: #3ee0bb; border-radius: 999px;
         padding: 0.45rem 0.85rem; text-decoration: none;
       }
       .dir-join:hover { background: #6ceacb; color: #05221b; }
+      .dir-filter { margin: 1.1rem 0 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
+      .dir-filter a {
+        font-size: 0.82rem; color: #94a3b8; text-decoration: none;
+        border: 1px solid #1b2433; border-radius: 999px; padding: 0.25rem 0.7rem;
+      }
+      .dir-filter a:hover { color: #f8fafc; border-color: #2b3a52; }
+      .dir-filter a[aria-current='page'] { color: #05221b; background: #3ee0bb; border-color: #3ee0bb; }
       .dir-empty {
         border: 1px dashed #263248; border-radius: 14px;
         padding: 1.25rem; margin: 1.5rem 0; color: #94a3b8;
       }
       .dir-empty p { margin: 0; }
-    `;
+      .dir-big { display: inline-block; margin-top: 0.4rem; }
+      .dir-crumb { margin: 0 0 0.4rem; font-size: 0.85rem; }
+`;
+
+function badge(row) {
+  return row.directory_official
+    ? '<span class="dir-tag official">Official</span>'
+    : '';
+}
+
+function tagChips(row, linkTags = false) {
+  const tags = Array.isArray(row.directory_tags) ? row.directory_tags : [];
+  if (!tags.length) return '';
+  const chips = tags
+    .filter((tag) => DIRECTORY_TAGS.includes(tag))
+    .map((tag) =>
+      linkTags
+        ? `<a class="dir-tag" href="/servers?tag=${encodeURIComponent(tag)}">${escapeHtml(tagLabel(tag))}</a>`
+        : `<span class="dir-tag">${escapeHtml(tagLabel(tag))}</span>`,
+    )
+    .join('');
+  return chips;
+}
 
 function card(row) {
   const id = encodeURIComponent(row.id);
@@ -95,16 +158,28 @@ function card(row) {
             <h2><a href="/app?join=${id}">${name}</a></h2>
             ${blurb ? `<p class="dir-blurb">${blurb}</p>` : ''}
             <p class="dir-meta">${count} ${count === 1 ? 'member' : 'members'}</p>
+            ${badge(row) || tagChips(row, true) ? `<p class="dir-tags">${badge(row)}${tagChips(row, true)}</p>` : ''}
           </div>
           <a class="dir-join" href="/app?join=${id}">Join</a>
         </li>`;
+}
+
+function filters(activeTag) {
+  const all = `<a href="/servers"${activeTag ? '' : ' aria-current="page"'}>All</a>`;
+  const rest = DIRECTORY_TAGS.map(
+    (tag) =>
+      `<a href="/servers?tag=${encodeURIComponent(tag)}"${
+        activeTag === tag ? ' aria-current="page"' : ''
+      }>${escapeHtml(tagLabel(tag))}</a>`,
+  ).join('');
+  return `      <nav class="dir-filter" aria-label="Filter servers by topic">${all}${rest}</nav>`;
 }
 
 /**
  * The written page. `unavailable` is a database that could not answer: show
  * the page with a note rather than a 500, so a visitor still learns what it is.
  */
-export function directoryPage(servers, unavailable = false) {
+export function directoryPage(servers, unavailable = false, activeTag = null) {
   const list =
     servers.length === 0
       ? ''
@@ -114,7 +189,11 @@ export function directoryPage(servers, unavailable = false) {
         <p>The list cannot load right now. Try again in a minute.</p>
       </div>`
     : `      <div class="dir-empty">
-        <p>No server is listed yet. Make a server, then list it from its settings.</p>
+        <p>${
+          activeTag
+            ? 'No server uses this tag yet. Try another topic, or All.'
+            : 'No server is listed yet. Make a server, then list it from its settings.'
+        }</p>
       </div>`;
 
   const body = `
@@ -124,15 +203,16 @@ export function directoryPage(servers, unavailable = false) {
         free account can join. A server that is not on this page is private: it needs an
         invite code.
       </p>
+${filters(activeTag)}
 ${servers.length ? list : empty}
 
       <h2>Run a server?</h2>
       <p>
         Open your server, then <strong>Server settings</strong>, <strong>Overview</strong>,
         and turn on <strong>List in the public directory</strong>. The listing shows the
-        name, the icon, a short description and the member count. Your channels and
-        messages stay inside the server. Turn the setting off at any time and the server
-        leaves this page.
+        name, the icon, a short description, the tags you choose and the member count.
+        Your channels and messages stay inside the server. Turn the setting off at any
+        time and the server leaves this page.
       </p>
 
       <div class="card">
@@ -144,10 +224,57 @@ ${servers.length ? list : empty}
 `;
 
   return page({
-    path: '/servers',
+    path: activeTag ? `/servers?tag=${encodeURIComponent(activeTag)}` : '/servers',
     title: 'Cove server directory — find a community to join',
     description:
-      'Browse Cove servers that their owners opened to everyone. See the name, a short note and the member count, then join without an invite code.',
+      'Browse Cove servers that their owners opened to everyone. See the name, a short note, the tags and the member count, then join without an invite code.',
+    body,
+    css: DIRECTORY_CSS,
+  });
+}
+
+/** One listed server, written as a page that a search engine can read. */
+export function serverPage(row) {
+  const id = encodeURIComponent(row.id);
+  const name = escapeHtml(row.name);
+  const blurb = escapeHtml(row.directory_blurb ?? '');
+  const count = Number(row.member_count) || 0;
+  const color = /^#[0-9a-fA-F]{6}$/.test(row.icon_color) ? row.icon_color : '#3ee0bb';
+  const icon = row.icon_media_id
+    ? `<img src="/api/media/${encodeURIComponent(row.icon_media_id)}" alt="" />`
+    : escapeHtml(String(row.name ?? '?').slice(0, 1).toUpperCase());
+  const body = `
+      <p class="dir-crumb"><a href="/servers">All public servers</a></p>
+      <div class="dir-card" style="max-width:34rem">
+        <span class="dir-icon" style="background:${color}">${icon}</span>
+        <div class="dir-main">
+          <h1 style="margin:0;font-size:1.35rem">${name}</h1>
+          <p class="dir-meta">${count} ${count === 1 ? 'member' : 'members'}${
+            row.directory_official ? ' · Official Cove server' : ''
+          }</p>
+        </div>
+      </div>
+      ${blurb ? `<p class="lede">${blurb}</p>` : ''}
+      ${tagChips(row, true) ? `<p class="dir-tags">${tagChips(row, true)}</p>` : ''}
+      <p>
+        <a class="dir-join dir-big" href="/app?join=${id}">Join ${name}</a>
+      </p>
+      <p>
+        A free Cove account is needed. Joining opens the server, and you can leave it at
+        any time. The listing shows the name, the icon, a short note and the member count.
+        Channels and messages stay inside the server.
+      </p>
+      <p><a href="/servers">Find more communities</a></p>
+`;
+
+  return page({
+    path: `/servers/${id}`,
+    title: `${String(row.name).slice(0, 60)} — a Cove server`,
+    description:
+      (row.directory_blurb
+        ? String(row.directory_blurb).slice(0, 150)
+        : `Join ${String(row.name).slice(0, 60)} on Cove`) +
+      ` ${count} ${count === 1 ? 'member' : 'members'}.`,
     body,
     css: DIRECTORY_CSS,
   });
