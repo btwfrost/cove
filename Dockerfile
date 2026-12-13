@@ -27,6 +27,7 @@ COPY scripts/backup.mjs ./scripts/backup.mjs
 COPY scripts/backup-rotate.mjs ./scripts/backup-rotate.mjs
 COPY scripts/tables.mjs ./scripts/tables.mjs
 COPY scripts/seed.mjs ./scripts/seed.mjs
+COPY scripts/seed-official.mjs ./scripts/seed-official.mjs
 COPY desktop/builds/latest.yml ./desktop/builds/latest.yml
 COPY --from=build /app/dist ./dist
 RUN mkdir -p /app/backups && chown node:node /app/backups
