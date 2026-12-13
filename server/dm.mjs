@@ -123,23 +123,86 @@ export async function dmPayload(dm, viewerId) {
 }
 
 export async function dmList(userId) {
+  // One read for the whole list: peer, read marker, last message and unread
+  // count come back together. The old loop opened four queries per row, so a
+  // full sidebar could wait on hundreds of round trips.
   const rows = await all(
-    `SELECT d.*,
-            COALESCE((SELECT MAX(m.created_at) FROM dm_messages m WHERE m.dm_id = d.id), d.created_at) AS sort_at
+    `SELECT d.id AS dm_id,
+            u.*,
+            COALESCE(r.last_read_at, 0) AS last_read_at,
+            lm.id AS last_message_id,
+            lm.author_id AS last_author_id,
+            lm.content AS last_content,
+            lm.created_at AS last_created_at,
+            lm.edited_at AS last_edited_at,
+            lm.media_id AS last_media_id,
+            lm.media_ids AS last_media_ids,
+            COALESCE(un.n, 0) AS unread
        FROM dms d
+       JOIN users u ON u.id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END
+       LEFT JOIN dm_reads r ON r.dm_id = d.id AND r.user_id = $1
+       LEFT JOIN LATERAL (
+         SELECT m.id, m.author_id, m.content, m.created_at, m.edited_at, m.media_id, m.media_ids
+           FROM dm_messages m
+          WHERE m.dm_id = d.id
+          ORDER BY m.created_at DESC
+          LIMIT 1
+       ) lm ON TRUE
+       LEFT JOIN LATERAL (
+         SELECT count(*)::int AS n
+           FROM dm_messages m
+          WHERE m.dm_id = d.id AND m.author_id <> $1 AND m.created_at > COALESCE(r.last_read_at, 0)
+       ) un ON TRUE
       WHERE (d.user_a = $1 OR d.user_b = $1)
         AND NOT EXISTS (
           SELECT 1 FROM blocks b
            WHERE (b.blocker_id = $1 AND b.blocked_id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END)
               OR (b.blocked_id = $1 AND b.blocker_id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END)
         )
-      ORDER BY sort_at DESC
+      ORDER BY COALESCE(lm.created_at, d.created_at) DESC
       LIMIT 100`,
     [userId],
   );
-  // Each row needs a peer, a read marker, a last message and a count. Running
-  // the rows together turns one long chain into a few short waits.
-  return Promise.all(rows.map((row) => dmPayload(row, userId)));
+
+  const lastMessages = rows.flatMap((row) =>
+    row.last_message_id
+      ? [
+          {
+            media_id: row.last_media_id,
+            media_ids: row.last_media_ids,
+          },
+        ]
+      : [],
+  );
+  const mediaMap = await mediaItemsByIds(lastMessages.flatMap(mediaIdsOf));
+  return rows.map((row) => {
+    const last = row.last_message_id
+      ? shapeDmMessage(
+          {
+            id: row.last_message_id,
+            dm_id: row.dm_id,
+            author_id: row.last_author_id,
+            content: row.last_content,
+            created_at: row.last_created_at,
+            edited_at: row.last_edited_at,
+            media_id: row.last_media_id,
+            media_ids: row.last_media_ids,
+          },
+          mediaIdsOf({ media_id: row.last_media_id, media_ids: row.last_media_ids }).flatMap(
+            (id) => (mediaMap.has(id) ? [mediaMap.get(id)] : []),
+          ),
+        )
+      : null;
+    return {
+      dm: {
+        id: row.dm_id,
+        peer: publicUser(row),
+        lastReadAt: row.last_read_at,
+        lastMessage: last,
+      },
+      unread: row.unread,
+    };
+  });
 }
 
 export async function recentDmMessages(dmId, before, limit) {

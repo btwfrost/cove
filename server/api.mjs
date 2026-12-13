@@ -206,8 +206,10 @@ function membership(guildId, userId) {
   ]);
 }
 
-/** Clears the room caches and tells the guild (and the person who left) about it. */
-async function afterMembershipChange(guildId, removedUserId) {
+/** Clears the room caches and tells the guild (and the person who left) about it.
+ * `roleChangeFor` is true for a role edit that affects everyone, or a user id
+ * when only that person's roles changed. Omit it for a join, kick or ban. */
+async function afterMembershipChange(guildId, removedUserId, roleChangeFor) {
   if (removedUserId) {
     // A removed person must not get their old made roles back on a later join.
     await run('DELETE FROM guild_member_roles WHERE guild_id = $1 AND user_id = $2', [
@@ -216,7 +218,12 @@ async function afterMembershipChange(guildId, removedUserId) {
     ]);
   }
   invalidateGuildCache(removedUserId ?? undefined);
-  await broadcastGuild(guildId, { type: 'guild:members', guildId });
+  await broadcastGuild(guildId, {
+    type: 'guild:members',
+    guildId,
+    ...(roleChangeFor ? { roleChange: true } : {}),
+    ...(typeof roleChangeFor === 'string' ? { userId: roleChangeFor } : {}),
+  });
   if (removedUserId) {
     // A kicked member must leave this server's voice, but a call in another
     // server stays open.

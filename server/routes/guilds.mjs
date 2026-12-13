@@ -566,7 +566,7 @@ export function addGuildRoutes(router, deps) {
       named?.display_name ?? null,
       `${target.role} to ${role}`,
     );
-    await afterMembershipChange(guildId);
+    await afterMembershipChange(guildId, undefined, userId);
 
     const row = await one(
       `SELECT u.*, m.role FROM guild_members m JOIN users u ON u.id = m.user_id
@@ -795,7 +795,7 @@ export function addGuildRoutes(router, deps) {
       await client.query('UPDATE guilds SET owner_id = $1 WHERE id = $2', [userId, guildId]);
     });
     await auditLog(guildId, req.user.id, 'transfer', userId, targetUser?.display_name ?? null);
-    await afterMembershipChange(guildId);
+    await afterMembershipChange(guildId, undefined, true);
 
     const mine = await guildPayload(guildId, req.user.id);
     res.json({ ok: true, guild: mine });
@@ -868,7 +868,7 @@ export function addGuildRoutes(router, deps) {
       roleId,
     ]);
     await auditLog(guildId, req.user.id, 'role_edit', roleId, name);
-    await afterMembershipChange(guildId);
+    await afterMembershipChange(guildId, undefined, true);
 
     const used = await one(
       'SELECT COUNT(*)::int AS n FROM guild_member_roles WHERE guild_id = $1 AND role_id = $2',
@@ -890,7 +890,7 @@ export function addGuildRoutes(router, deps) {
     if (!role) return fail(res, 404, 'That role is not in this server.');
     await run('DELETE FROM guild_roles WHERE id = $1 AND guild_id = $2', [roleId, guildId]);
     await auditLog(guildId, req.user.id, 'role_delete', roleId, role.name);
-    await afterMembershipChange(guildId);
+    await afterMembershipChange(guildId, undefined, true);
     res.json({ ok: true });
   });
 
@@ -938,7 +938,7 @@ export function addGuildRoutes(router, deps) {
       named?.display_name ?? null,
       `${wanted.length} role${wanted.length === 1 ? '' : 's'}`,
     );
-    await afterMembershipChange(guildId);
+    await afterMembershipChange(guildId, undefined, userId);
     res.json({ ok: true, roleIds: wanted });
   });
 

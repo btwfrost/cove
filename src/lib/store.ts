@@ -41,6 +41,8 @@ export type State = {
   hasMore: Record<string, boolean>;
   /** Whether the open member may write in each channel. Missing means yes. */
   canSend: Record<string, boolean>;
+  /** Channels whose write access changed and must be read again. */
+  canSendStale: Record<string, boolean>;
   /** Reaction roles in each channel, by the message they hang on. */
   reactionRoles: Record<string, ReactionRole[]>;
   presence: Record<string, PresenceStatus>;
@@ -103,6 +105,7 @@ export const initialState: State = {
   messages: {},
   hasMore: {},
   canSend: {},
+  canSendStale: {},
   reactionRoles: {},
   presence: {},
   presenceAt: {},

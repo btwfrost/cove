@@ -14,6 +14,7 @@ import {
   toast,
 } from './store';
 import {
+  markChannelAccessStale,
   markDmRead,
   refreshChannelAccess,
   replaceDmMessage,
@@ -434,6 +435,20 @@ function dispatch(payload: Record<string, unknown>) {
       const guildId = String(payload.guildId);
       const state = store.get();
       if (payload.type === 'guild:members' && state.guilds.some((g) => g.id === guildId)) {
+        // Only a role change can alter write access. A join, kick or ban does
+        // not, so it must not cost an access read. A role edit with no user id
+        // affects everyone; a user id affects only that person.
+        const affected = String(payload.userId ?? '');
+        const roleChange =
+          payload.roleChange === true && (!affected || affected === state.user?.id);
+        if (roleChange) {
+          const guild = state.guilds.find((g) => g.id === guildId);
+          const channelIds = guild?.channels.map((channel) => channel.id) ?? [];
+          markChannelAccessStale(channelIds);
+          if (state.activeChannelId && channelIds.includes(state.activeChannelId)) {
+            void refreshChannelAccess(state.activeChannelId);
+          }
+        }
         void refreshGuild(guildId);
         return;
       }

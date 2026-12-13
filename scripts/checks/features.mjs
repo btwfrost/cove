@@ -319,11 +319,22 @@ async function runTest(t) {
   });
   assert.ok([200, 201].includes(sent.status), `dm: ${JSON.stringify(sent.data)}`);
   const dmList = await apiFetch(base, '/api/dms', { cookie: owner });
-  assert.equal(
-    dmList.data.dms.filter((entry) => entry.dm.id === dmId).length,
-    1,
-    'one conversation, not a duplicate',
-  );
+  const dmEntry = dmList.data.dms.find((entry) => entry.dm.id === dmId);
+  assert.ok(dmEntry, 'the conversation is in the list');
+  assert.equal(dmEntry.dm.peer.id, memberId);
+  assert.equal(dmEntry.dm.lastMessage.content, 'Hello from the feature test.');
+  assert.equal(dmEntry.unread, 0, 'your own message is not unread');
+
+  const dmReply = await apiFetch(base, `/api/dms/${dmId}/messages`, {
+    method: 'POST',
+    cookie: member,
+    body: { content: 'A reply from the member.', id: crypto.randomUUID() },
+  });
+  assert.ok([200, 201].includes(dmReply.status), `dm reply: ${JSON.stringify(dmReply.data)}`);
+  const ownerList = await apiFetch(base, '/api/dms', { cookie: owner });
+  const ownerEntry = ownerList.data.dms.find((entry) => entry.dm.id === dmId);
+  assert.equal(ownerEntry.unread, 1, 'a message from the other person is unread');
+  assert.equal(ownerEntry.dm.lastMessage.content, 'A reply from the member.');
 
   // The server still refuses a send after the channel is read-only.
   const locked = await apiFetch(base, `/api/channels/${general.id}/permissions`, {
@@ -340,6 +351,30 @@ async function runTest(t) {
     cookie: member,
   });
   assert.equal(accessLocked.data.canSend, false);
+
+  // A base role change must change the answer too. Promote to admin, then put
+  // the member role back, with the channel still locked for members.
+  const promoted = await apiFetch(base, `/api/guilds/${guild.id}/members/${memberId}`, {
+    method: 'PATCH',
+    cookie: owner,
+    body: { role: 'admin' },
+  });
+  assert.equal(promoted.status, 200, `promote: ${JSON.stringify(promoted.data)}`);
+  const accessAdmin = await apiFetch(base, `/api/channels/${general.id}/access`, {
+    cookie: member,
+  });
+  assert.equal(accessAdmin.data.canSend, true, 'an admin is not blocked by the member override');
+  const demoted = await apiFetch(base, `/api/guilds/${guild.id}/members/${memberId}`, {
+    method: 'PATCH',
+    cookie: owner,
+    body: { role: 'member' },
+  });
+  assert.equal(demoted.status, 200, `demote: ${JSON.stringify(demoted.data)}`);
+  const accessDemoted = await apiFetch(base, `/api/channels/${general.id}/access`, {
+    cookie: member,
+  });
+  assert.equal(accessDemoted.data.canSend, false);
+
   const refused = await apiFetch(base, `/api/channels/${general.id}/messages`, {
     method: 'POST',
     cookie: member,

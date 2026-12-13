@@ -55,6 +55,12 @@ jobs:
       - name: Regression checks
         run: npm run check:regressions
 
+      - name: Feature checks
+        run: npm run check:features
+
+      - name: Seed checks
+        run: npm run check:seed
+
   desktop:
     runs-on: ubuntu-latest
     steps:

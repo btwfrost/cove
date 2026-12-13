@@ -37,10 +37,13 @@ export function loadMessages(
   const state = store.get();
   const known = state.messages[channelId];
   if (known && !refresh) {
+    // A role change can make a cached composer wrong. Read the one flag.
+    if (state.canSendStale[channelId]) void refreshChannelAccess(channelId);
     if (markReadAfter) markRead(channelId);
     return Promise.resolve();
   }
 
+  const accessVersionAtStart = accessVersions.get(channelId) ?? 0;
   const task = (async () => {
     try {
       const data = await api.messages(channelId);
@@ -58,11 +61,20 @@ export function loadMessages(
       store.set((current) => {
         const before = current.messages[channelId];
         const list = refresh && before ? mergeInTimeOrder(before, fetched) : fetched;
+        // A role change may have happened while this page was on its way.
+        // Then the access answer is newer than this page, and must win.
+        const accessChanged =
+          (accessVersions.get(channelId) ?? 0) !== accessVersionAtStart;
+        const canSendStale = { ...current.canSendStale };
+        if (!accessChanged) delete canSendStale[channelId];
         return {
           messages: { ...current.messages, [channelId]: list },
           hasMore:
             refresh && before ? current.hasMore : { ...current.hasMore, [channelId]: data.hasMore },
-          canSend: { ...current.canSend, [channelId]: data.canSend !== false },
+          canSend: accessChanged
+            ? current.canSend
+            : { ...current.canSend, [channelId]: data.canSend !== false },
+          canSendStale: accessChanged ? current.canSendStale : canSendStale,
         };
       });
       // A tab in the background must not mark messages it never showed as read.
@@ -77,21 +89,54 @@ export function loadMessages(
   return task;
 }
 
+let accessTicket = 0;
+const accessVersions = new Map<string, number>();
+
+/** Marks a channel's write access as needing a fresh read. */
+export function markChannelAccessStale(channelIds: string[]) {
+  if (!channelIds.length) return;
+  store.set((state) => {
+    const next = { ...state.canSendStale };
+    for (const id of channelIds) {
+      next[id] = true;
+      // An answer that is already on its way may be older than this change.
+      accessVersions.set(id, ++accessTicket);
+    }
+    return { canSendStale: next };
+  });
+}
+
 /** A permission change can arrive while a cached channel is open. One tiny
- * read keeps the composer and the server in agreement. */
-export async function refreshChannelAccess(channelId: string) {
-  if (!channelId) return;
-  try {
-    const { canSend } = await api.channelAccess(channelId);
-    store.set((state) => ({ canSend: { ...state.canSend, [channelId]: canSend } }));
-  } catch {
-    /* keep the last value; the next open reads it again */
-  }
+ * read keeps the composer and the server in agreement. Only the newest read
+ * may write, so a late answer cannot bring back an old permission. */
+export function refreshChannelAccess(channelId: string): Promise<void> {
+  if (!channelId) return Promise.resolve();
+  const version = ++accessTicket;
+  accessVersions.set(channelId, version);
+  return (async () => {
+    try {
+      const { canSend } = await api.channelAccess(channelId);
+      if (accessVersions.get(channelId) !== version) return;
+      store.set((state) => {
+        const canSendStale = { ...state.canSendStale };
+        delete canSendStale[channelId];
+        return {
+          canSend: { ...state.canSend, [channelId]: canSend },
+          canSendStale,
+        };
+      });
+    } catch {
+      /* keep the last value; the next open reads it again */
+    }
+  })();
 }
 
 /** Loads a channel before the click, so its messages are already in hand. */
 export function prefetchChannel(channelId: string) {
-  if (store.get().messages[channelId]) return;
+  if (store.get().messages[channelId]) {
+    if (store.get().canSendStale[channelId]) void refreshChannelAccess(channelId);
+    return;
+  }
   // Hovering is not opening: never clear an unread badge from a prefetch.
   void loadMessages(channelId, false, false);
   void loadReactionRoles(channelId);

@@ -509,6 +509,8 @@ export function addMessageRoutes(router, deps) {
       await broadcastGuild(channel.guild_id, {
         type: 'guild:members',
         guildId: channel.guild_id,
+        roleChange: true,
+        userId: req.user.id,
       });
     }
 

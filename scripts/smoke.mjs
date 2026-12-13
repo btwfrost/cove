@@ -377,7 +377,11 @@ try {
   check('members cannot delete another user message', noDelete.status === 403);
 
   const history = await bob.request('GET', `/channels/${textChannel.id}/messages`);
-  check('history returns the message', history.data.messages.length === 1);
+  // The first text channel is #welcome, which also holds the join greeting.
+  check(
+    'history returns the message',
+    history.data.messages?.some((message) => message.id === 'smoke-message-1') === true,
+  );
 
   /* ----------------------------------------------------------- attachments */
 
