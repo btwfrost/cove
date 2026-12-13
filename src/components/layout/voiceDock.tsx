@@ -67,6 +67,9 @@ export function VoiceDock() {
   // A direct call has its own card in the conversation, and a global card when
   // the conversation is elsewhere. This dock is for server voice rooms.
   if (voice.channelId?.startsWith('dm:')) return null;
+  // A hangout call has its own bar in the hangout, so the server dock stays out
+  // of the way and there is never a second leave button.
+  if (voice.channelId?.startsWith('hangout:')) return null;
 
   return (
     <div className="mx-2 mb-2 rounded-xl border border-tide-500/25 bg-tide-500/[0.07] p-3">
@@ -169,8 +172,10 @@ function ScreenShareLayer() {
 
   if (shares.length === 0) return null;
   // A DM already shows the picture in its own thread card. Two copies of the
-  // same screen, one labelled "Someone", looked like a glitch.
+  // same screen, one labelled "Someone", looked like a glitch. A hangout shows
+  // its own call bar and has no share button yet.
   if (voice.channelId?.startsWith('dm:')) return null;
+  if (voice.channelId?.startsWith('hangout:')) return null;
 
   function nameOf(userId: string) {
     const member = guild?.members.find((one) => one.id === userId);

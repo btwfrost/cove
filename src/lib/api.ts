@@ -435,6 +435,7 @@ export const api = {
   deleteGuild: (id: string) => request<{ ok: true }>(`/guilds/${id}`, { method: 'DELETE' }),
   leaveGuild: (id: string) => request<{ ok: true }>(`/guilds/${id}/leave`, { method: 'POST' }),
   invite: (id: string) => request<{ code: string }>(`/guilds/${id}/invite`, { method: 'POST' }),
+  markInviteShared: () => request<{ ok: true; at: number }>('/invites/shared', { method: 'POST' }),
   inviteInfo: (code: string) =>
     request<{
       guild: { id: string; name: string; iconColor: string; memberCount: number };
@@ -543,6 +544,27 @@ export const api = {
       method: 'POST',
       body: json({ amountCents }),
     }),
+
+  notificationPrefs: () =>
+    request<{
+      levels: { guildId: string; channelId: string | null; level: string }[];
+    }>('/notification-prefs'),
+  setNotificationPref: (body: { guildId: string; channelId?: string; level: string }) =>
+    request<{ ok: true; guildId: string; channelId: string | null; level: string }>(
+      '/notification-prefs',
+      { method: 'PUT', body: json(body) },
+    ),
+  mentions: () =>
+    request<{ unread: number; mentions: import('./types').MentionItem[] }>('/mentions'),
+  markMentionsRead: (ids?: string[]) =>
+    request<{ ok: true }>('/mentions/read', {
+      method: 'POST',
+      body: json(ids && ids.length ? { ids } : {}),
+    }),
+  adminMetrics: (days = 14) =>
+    request<{ days: string[]; rows: { day: string; name: string; count: number }[] }>(
+      `/admin/metrics?days=${days}`,
+    ),
 
   hangouts: () => request<{ hangouts: Hangout[] }>('/hangouts'),
   createHangout: (body: { name: string; memberIds: string[] }) =>

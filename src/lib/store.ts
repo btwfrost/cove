@@ -45,6 +45,8 @@ export type State = {
   hasMore: Record<string, boolean>;
   /** Whether the open member may write in each channel. Missing means yes. */
   canSend: Record<string, boolean>;
+  /** Notice choices: channel wins over server; missing means all. */
+  notificationPrefs: { guilds: Record<string, string>; channels: Record<string, string> };
   /** Channels whose write access changed and must be read again. */
   canSendStale: Record<string, boolean>;
   /** Reaction roles in each channel, by the message they hang on. */
@@ -110,8 +112,9 @@ export const initialState: State = {
   messagesLoading: {},
   messagesError: {},
   hasMore: {},
-  canSend: {},
-  canSendStale: {},
+      canSend: {},
+    canSendStale: {},
+    notificationPrefs: { guilds: {}, channels: {} },
   reactionRoles: {},
   presence: {},
   presenceAt: {},
@@ -250,6 +253,7 @@ export function applyBootstrap(data: Bootstrap) {
     guilds: data.guilds,
     readState: data.readState,
     channelMeta: data.channelMeta ?? {},
+    notificationPrefs: data.notificationPrefs ?? { guilds: {}, channels: {} },
     siteOrigin: data.siteOrigin ?? null,
     presence,
     presenceAt,
@@ -275,6 +279,13 @@ export const ACCENTS = [
   '#8cd6ff',
   '#c6a4ff',
 ];
+
+/** True when a server or channel asked for no notice and no sound. */
+export function noticeMuted(guildId: string | null, channelId: string) {
+  const prefs = store.get().notificationPrefs;
+  const level = prefs.channels[channelId] ?? (guildId ? prefs.guilds[guildId] : undefined) ?? 'all';
+  return level === 'none';
+}
 
 export function incomingRequests(state: State) {
   return state.friends?.incoming.length ?? 0;

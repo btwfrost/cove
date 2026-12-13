@@ -6,6 +6,7 @@ import {
   applyBootstrap,
   dismissDmCall,
   markDmLocal,
+  noticeMuted,
   refreshDms,
   setActiveChannel,
   setActiveDm,
@@ -314,12 +315,17 @@ function dispatch(payload: Record<string, unknown>) {
         // A mention in a thread needs a notice even when the channel is open:
         // the thread panel may be closed over that same channel.
         const inThread = Boolean(message.replyTo);
-        if (mentioned) playSound('mention');
-        else if (!watching) playSound('message');
-        if (mentioned && (!watching || inThread)) {
-          const place = state.guilds
-            .map((guild) => ({ guild, channel: guild.channels.find((one) => one.id === message.channelId) }))
-            .find((entry) => entry.channel);
+        const place = state.guilds
+          .map((guild) => ({ guild, channel: guild.channels.find((one) => one.id === message.channelId) }))
+          .find((entry) => entry.channel);
+        // A person who set this server or channel to "none" hears and sees
+        // nothing here. The unread count still works.
+        const silenced = place ? noticeMuted(place.guild.id, message.channelId) : false;
+        if (!silenced) {
+          if (mentioned) playSound('mention');
+          else if (!watching) playSound('message');
+        }
+        if (!silenced && mentioned && (!watching || inThread)) {
           if (place?.channel) {
             showNotice(
               inThread ? `#${place.channel.name} thread` : `#${place.channel.name}`,

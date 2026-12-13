@@ -16,6 +16,7 @@ import {
 } from '../auth.mjs';
 import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
 import { notifyUser } from '../push.mjs';
+import { bumpOnce } from '../metrics.mjs';
 import { invalidateGuildCache } from '../rooms.mjs';
 import { cachedIceServers } from '../rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
@@ -356,6 +357,7 @@ export function addDmRoutes(router, deps) {
       'INSERT INTO dm_messages (id, dm_id, author_id, content, created_at, media_id, media_ids) VALUES ($1, $2, $3, $4, $5, $6, $7)',
       [row.id, dm.id, req.user.id, content, row.created_at, mediaId, mediaIds],
     );
+    void bumpOnce('first_message', req.user.id, { lifetime: true });
 
     const message = shapeDmMessage(row, await mediaItemsFor(mediaIds));
     const payload = { type: 'dm:create', dmId: dm.id, message, author: req.user };

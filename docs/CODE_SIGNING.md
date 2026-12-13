@@ -91,3 +91,69 @@ Get-AuthenticodeSignature .\Cove-1.0.13-setup.exe
 
 The status should be `Valid`. The signer should be the expected publisher, not
 `Unknown`.
+
+## Sign a build today
+
+Cove ships **unsigned** today. Until a certificate exists, Windows shows
+**Unknown publisher** and SmartScreen may ask for **More info → Run anyway** on
+the first install. This section is ready for a certificate; it does not contain
+one, and nothing here makes the current installer signed.
+
+### 1. Set two environment variables
+
+Use PowerShell on the build machine. Keep both values out of git, out of chat and
+out of CI logs.
+
+```powershell
+$env:CSC_LINK = "C:\keys\cove.pfx"        # a file path, or the base64 of the .pfx
+$env:CSC_KEY_PASSWORD = "the-pfx-password"
+```
+
+`electron-builder` reads these two names. `CSC_LINK` accepts a path or a base64
+string. Do not put a certificate path or a password in `package.json`.
+
+### 2. Build
+
+```powershell
+npm --prefix desktop run dist
+```
+
+The installer lands in `desktop/release/`. The `win.signingHashAlgorithms`
+setting uses SHA-256. When the two variables are missing, the same command still
+builds an unsigned installer; it does not fail.
+
+### 3. Check the signature
+
+```powershell
+signtool verify /pa .\desktop\release\Cove-1.0.14-setup.exe
+```
+
+Or:
+
+```powershell
+Get-AuthenticodeSignature .\desktop\release\Cove-1.0.14-setup.exe
+```
+
+The status must be `Valid`, and the signer must be the expected publisher. A
+`NotSigned` status means the two variables were missing or wrong.
+
+### 4. The two routes
+
+1. **SignPath Foundation** — free for accepted open-source projects. Apply here
+   first.
+2. **Certum Open Source** — about €49/year for an individual open-source
+   developer. Use it if SignPath does not accept the project.
+
+The SignPath application asks for:
+
+- a public repository with an OSI licence (Cove is MIT at
+  <https://github.com/btwfrost/cove>);
+- the code-signing policy at the repository root (`CODE_SIGNING_POLICY.md`);
+- a reproducible build in CI;
+- a release workflow that signs only the built installer, never pull-request
+  output or a developer machine.
+
+SignPath signs with its own publisher name. Certum signs with the developer's
+name after the words "Open Source Developer". Either way, use the same identity
+for every release, because a new identity resets the SmartScreen reputation.
+The comparison table and the cloud-certificate steps are above.

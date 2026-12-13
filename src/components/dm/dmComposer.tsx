@@ -18,6 +18,7 @@ import { NO_TYPERS } from './shared';
 
 /** The message box in a direct message: words, one picture, send. */
 export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
+  const me = useApp((state) => state.user);
   const [value, setValue] = useState('');
   const [sending, setSending] = useState(false);
   const [media, setMedia] = useState<
@@ -65,19 +66,26 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
     attaching.current = true;
     setUploading(true);
     const added: typeof media = [];
+    const cap =
+      me?.plan === 'pro'
+        ? 30 * 1024 * 1024
+        : me?.plan === 'plus'
+          ? 20 * 1024 * 1024
+          : 10 * 1024 * 1024;
+    const capMb = Math.round(cap / (1024 * 1024));
     for (const file of files) {
       const image = file.type.startsWith('image/');
       const video = file.type === 'video/mp4' || file.type === 'video/webm';
-      if (image && file.size > 10 * 1024 * 1024) {
-        toast(`${file.name} is too large. Pictures stay under 10 MB.`, 'error');
+      if (image && file.size > cap) {
+        toast(`${file.name} is too large. Pictures stay under ${capMb} MB.`, 'error');
         continue;
       }
       if (video && file.size > 8 * 1024 * 1024) {
         toast(`${file.name} is too large. Videos stay under 8 MB.`, 'error');
         continue;
       }
-      if (!image && !video && file.size > 10 * 1024 * 1024) {
-        toast(`${file.name} is too large. Files stay under 10 MB.`, 'error');
+      if (!image && !video && file.size > cap) {
+        toast(`${file.name} is too large. Files stay under ${capMb} MB.`, 'error');
         continue;
       }
       try {

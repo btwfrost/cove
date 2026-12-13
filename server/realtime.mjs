@@ -98,14 +98,23 @@ function bump(map, key, delta) {
 }
 
 const DM_ROOM_PREFIX = 'dm:';
+const HANGOUT_ROOM_PREFIX = 'hangout:';
 
-/** A room is either a channel id or `dm:<dmId>` for a one to one call. */
+/** A room is a channel id, `dm:<dmId>` for a call, or `hangout:<id>`. */
 function isDmRoom(roomId) {
   return roomId.startsWith(DM_ROOM_PREFIX);
 }
 
+function isHangoutRoom(roomId) {
+  return roomId.startsWith(HANGOUT_ROOM_PREFIX);
+}
+
 function dmIdOf(roomId) {
   return roomId.slice(DM_ROOM_PREFIX.length);
+}
+
+function hangoutIdOf(roomId) {
+  return roomId.slice(HANGOUT_ROOM_PREFIX.length);
 }
 
 /** True while a timeout in this server blocks voice and typing. */
@@ -129,6 +138,15 @@ async function roomContext(roomId, userId) {
     if (await isBlockedEither(userId, otherMember(dm, userId))) return null;
     return { dm };
   }
+  if (isHangoutRoom(roomId)) {
+    // A hangout call is open only to the people in that hangout. The row is
+    // the whole rule; there are no channel overrides to ask about.
+    const member = await one(
+      'SELECT 1 AS ok FROM hangout_members WHERE hangout_id = $1 AND user_id = $2',
+      [hangoutIdOf(roomId), userId],
+    );
+    return member ? { hangoutId: hangoutIdOf(roomId) } : null;
+  }
   const guildId = await guildIdForChannel(roomId);
   if (!guildId) return null;
   if (!(await guildIdsForUser(userId)).includes(guildId)) return null;
@@ -147,6 +165,15 @@ async function announce(roomId, payload, exceptUserId) {
     if (!dm) return;
     for (const id of [dm.user_a, dm.user_b]) {
       if (id !== exceptUserId) sendToUser(id, payload);
+    }
+    return;
+  }
+  if (isHangoutRoom(roomId)) {
+    const rows = await all('SELECT user_id FROM hangout_members WHERE hangout_id = $1', [
+      hangoutIdOf(roomId),
+    ]);
+    for (const row of rows) {
+      if (row.user_id !== exceptUserId) sendToUser(row.user_id, payload);
     }
     return;
   }

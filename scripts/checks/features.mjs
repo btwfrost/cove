@@ -15,6 +15,7 @@ import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
+import { WebSocket } from 'ws';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const BASE_URL = String(process.env.DATABASE_URL ?? '').trim();
@@ -151,6 +152,7 @@ async function runTest(t) {
       NODE_ENV: 'test',
       COVE_PERM_CACHE_MS: '0',
       SITE_ORIGIN: base,
+      OPERATOR_USERNAME: 'feature_owner',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -180,6 +182,7 @@ async function runTest(t) {
   const member = await login(base, 'feature_member', password);
   const freshBoot = await apiFetch(base, '/api/bootstrap', { cookie: member });
   assert.equal(freshBoot.data.user.hasSentMessage, false, 'a fresh account has sent nothing yet');
+  assert.equal(freshBoot.data.user.hasInvited, false, 'a fresh account has shared no invite yet');
 
   const created = await apiFetch(base, '/api/guilds', {
     method: 'POST',
@@ -200,6 +203,14 @@ async function runTest(t) {
     invite = settings.data.invites?.[0]?.code;
   }
   assert.ok(invite, 'the new server has an invite code');
+
+  // Making a server creates an invite. That alone must not tick the checklist.
+  const ownerBoot = await apiFetch(base, '/api/bootstrap', { cookie: owner });
+  assert.equal(ownerBoot.data.user.hasInvited, false, 'the automatic invite does not count');
+  const shared = await apiFetch(base, '/api/invites/shared', { method: 'POST', cookie: owner });
+  assert.equal(shared.status, 200, `share invite: ${JSON.stringify(shared.data)}`);
+  const sharedBoot = await apiFetch(base, '/api/bootstrap', { cookie: owner });
+  assert.equal(sharedBoot.data.user.hasInvited, true, 'copying or sharing a link ticks the step');
 
   const joined = await apiFetch(base, `/api/invites/${invite}`, { method: 'POST', cookie: member });
   assert.equal(joined.status, 200, `join: ${JSON.stringify(joined.data)}`);
@@ -473,6 +484,44 @@ async function runTest(t) {
   assert.equal(fileEntry.dm.lastMessage.attachments?.[0]?.type, 'file');
   assert.ok(fileEntry.dm.lastMessage.attachments?.[0]?.size > 0);
 
+  // An old message is outside the free window and inside the Plus window.
+  const oldId = crypto.randomUUID();
+  await db.run(
+    `INSERT INTO messages (id, channel_id, author_id, content, created_at)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [oldId, general.id, memberId, 'ancient-search-marker', now - 2 * 365 * 24 * 60 * 60 * 1000],
+  );
+  const freeSearch = await apiFetch(base, '/api/search/messages?q=ancient-search-marker', {
+    cookie: member,
+  });
+  assert.equal(freeSearch.status, 200, `free search: ${JSON.stringify(freeSearch.data)}`);
+  assert.equal(freeSearch.data.results.length, 0, 'free search stops at one year');
+  await db.run("UPDATE users SET plan = 'plus' WHERE id = $1", [memberId]);
+  const plusSearch = await apiFetch(base, '/api/search/messages?q=ancient-search-marker', {
+    cookie: member,
+  });
+  assert.equal(plusSearch.data.results.length, 1, 'plus search reads three years');
+
+  // 11 MB is over the free cap and under Plus; 21 MB is over Plus and under Pro.
+  for (const { size, cases } of [
+    { size: 11, cases: [['free', 413], ['plus', 201]] },
+    { size: 21, cases: [['plus', 413], ['pro', 201]] },
+  ]) {
+    const file = Buffer.alloc(size * 1024 * 1024, 7);
+    for (const [plan, expected] of cases) {
+      await db.run('UPDATE users SET plan = $1 WHERE id = $2', [plan, memberId]);
+      const response = await fetch(`${base}/api/media?kind=file&name=big.bin`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream', cookie: member },
+        body: file,
+      });
+      assert.equal(response.status, expected, `${plan} upload of ${size} MB`);
+      if (expected === 201) await response.json();
+      else await response.text();
+    }
+  }
+  await db.run("UPDATE users SET plan = 'free' WHERE id = $1", [memberId]);
+
   // The server still refuses a send after the channel is read-only.
   const locked = await apiFetch(base, `/api/channels/${general.id}/permissions`, {
     method: 'PUT',
@@ -529,6 +578,193 @@ async function runTest(t) {
     cookie: member,
   });
   assert.equal(accessOpen.data.canSend, true);
+
+  /* -------------------------------------------------- mentions and notices */
+
+  const mentionPost = await apiFetch(base, `/api/channels/${general.id}/messages`, {
+    method: 'POST',
+    cookie: owner,
+    body: { content: 'Hey @feature_member, read this.', id: crypto.randomUUID() },
+  });
+  assert.ok([200, 201].includes(mentionPost.status), `mention: ${JSON.stringify(mentionPost.data)}`);
+
+  const inbox = await apiFetch(base, '/api/mentions', { cookie: member });
+  assert.equal(inbox.status, 200, `mentions: ${JSON.stringify(inbox.data)}`);
+  assert.equal(inbox.data.unread, 1, 'one unread mention');
+  assert.equal(inbox.data.mentions[0]?.channelId, general.id);
+  assert.equal(inbox.data.mentions[0]?.author.id, ownerId);
+
+  const readInbox = await apiFetch(base, '/api/mentions/read', {
+    method: 'POST',
+    cookie: member,
+    body: { ids: [inbox.data.mentions[0].id] },
+  });
+  assert.equal(readInbox.status, 200);
+  const afterRead = await apiFetch(base, '/api/mentions', { cookie: member });
+  assert.equal(afterRead.data.unread, 0, 'the mention is read after the list is opened');
+
+  // A name in a hidden channel is not a mention: no row, no push, no content.
+  const staffRoom = await apiFetch(base, `/api/guilds/${guild.id}/channels`, {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'staff-room', type: 'text' },
+  });
+  assert.equal(staffRoom.status, 201, `staff room: ${JSON.stringify(staffRoom.data)}`);
+  const staffId = staffRoom.data.channel.id;
+  const hidden = await apiFetch(base, `/api/channels/${staffId}/permissions`, {
+    method: 'PUT',
+    cookie: owner,
+    body: { roleId: 'member', allow: [], deny: ['viewChannel'] },
+  });
+  assert.equal(hidden.status, 200, `hide channel: ${JSON.stringify(hidden.data)}`);
+  const hiddenPost = await apiFetch(base, `/api/channels/${staffId}/messages`, {
+    method: 'POST',
+    cookie: owner,
+    body: { content: '@feature_member hidden ping', id: crypto.randomUUID() },
+  });
+  assert.equal(hiddenPost.status, 201, `hidden mention: ${JSON.stringify(hiddenPost.data)}`);
+  const hiddenRow = await db.one('SELECT count(*)::int AS n FROM mentions WHERE message_id = $1', [
+    hiddenPost.data.message.id,
+  ]);
+  assert.equal(hiddenRow.n, 0, 'a hidden-channel mention writes no row');
+  const hiddenRead = await apiFetch(base, `/api/channels/${staffId}/messages`, {
+    cookie: member,
+  });
+  assert.equal(hiddenRead.status, 404, 'the hidden channel stays hidden');
+
+  // A first-message key is a stable HMAC, kept outside the daily rows.
+  const onceRows = await db.all(
+    "SELECT day, key FROM metric_once WHERE name = 'first_message'",
+  );
+  assert.ok(onceRows.length > 0, 'a sent message writes a first-message key');
+  for (const row of onceRows) {
+    assert.equal(row.day, 'once', 'first message is not counted again on another day');
+    assert.match(row.key, /^[0-9a-f]{40}$/, 'the stored key is an HMAC');
+    assert.ok(!row.key.includes(memberId) && !row.key.includes(ownerId), 'no raw user id is stored');
+  }
+
+  const prefsBefore = await apiFetch(base, '/api/notification-prefs', { cookie: member });
+  assert.equal(prefsBefore.status, 200);
+  assert.equal(prefsBefore.data.levels.length, 0, 'a quiet account has no saved choice');
+  const offPref = await apiFetch(base, '/api/notification-prefs', {
+    method: 'PUT',
+    cookie: member,
+    body: { guildId: guild.id, channelId: general.id, level: 'none' },
+  });
+  assert.equal(offPref.status, 200, `notice pref: ${JSON.stringify(offPref.data)}`);
+  const prefsAfter = await apiFetch(base, '/api/notification-prefs', { cookie: member });
+  assert.ok(
+    prefsAfter.data.levels.some(
+      (row) => row.guildId === guild.id && row.channelId === general.id && row.level === 'none',
+    ),
+    'the channel choice is saved',
+  );
+  const badPref = await apiFetch(base, '/api/notification-prefs', {
+    method: 'PUT',
+    cookie: member,
+    body: { guildId: guild.id, level: 'sometimes' },
+  });
+  assert.equal(badPref.status, 400, 'a made-up level is refused');
+
+  /* ------------------------------------------------------- hangout voice */
+
+  async function socketFor(cookie) {
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, {
+      headers: { cookie },
+    });
+    const queue = [];
+    const waiters = [];
+    ws.on('message', (raw) => {
+      let data;
+      try {
+        data = JSON.parse(String(raw));
+      } catch {
+        return;
+      }
+      queue.push(data);
+      for (const waiter of [...waiters]) {
+        if (waiter.match(data)) {
+          waiters.splice(waiters.indexOf(waiter), 1);
+          waiter.resolve(data);
+        }
+      }
+    });
+    function next(match, ms = 4000) {
+      const found = queue.find(match);
+      if (found) return Promise.resolve(found);
+      return new Promise((resolve, reject) => {
+        const waiter = { match, resolve };
+        waiters.push(waiter);
+        const timer = setTimeout(() => {
+          const index = waiters.indexOf(waiter);
+          if (index !== -1) waiters.splice(index, 1);
+          reject(new Error('socket message timed out'));
+        }, ms);
+        const done = waiter.resolve;
+        waiter.resolve = (value) => {
+          clearTimeout(timer);
+          done(value);
+        };
+      });
+    }
+    await next((data) => data.type === 'ready');
+    return { ws, next };
+  }
+
+  const ownerSocket = await socketFor(owner);
+  const memberSocket = await socketFor(member);
+  try {
+    const room = `hangout:${hangoutId}`;
+    ownerSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: room }));
+    const joinedCall = await ownerSocket.next(
+      (data) => data.type === 'voice:joined' && data.channelId === room,
+    );
+    assert.deepEqual(joinedCall.peers, [], 'the first person is alone in the hangout call');
+
+    memberSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: room }));
+    const memberJoined = await memberSocket.next(
+      (data) => data.type === 'voice:joined' && data.channelId === room,
+    );
+    assert.deepEqual(memberJoined.peers, [ownerId], 'the member sees the owner in the call');
+    await ownerSocket.next(
+      (data) => data.type === 'voice:join' && data.channelId === room && data.userId === memberId,
+    );
+
+    // The member leaves; the owner hears the room change. Audio itself is
+    // browser-to-browser, so this check covers access and signalling only.
+    memberSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: room }));
+    await ownerSocket.next(
+      (data) => data.type === 'voice:leave' && data.channelId === room && data.userId === memberId,
+    );
+  } finally {
+    ownerSocket.ws.close();
+    memberSocket.ws.close();
+  }
+
+  /* ---------------------------------------------------- first-week numbers */
+
+  await fetch(`${base}/`);
+  const ownerNumbers = await apiFetch(base, '/api/admin/metrics?days=1', { cookie: owner });
+  assert.equal(ownerNumbers.status, 200, `metrics: ${JSON.stringify(ownerNumbers.data)}`);
+  const counts = new Map(ownerNumbers.data.rows.map((row) => [row.name, row.count]));
+  assert.ok((counts.get('active') ?? 0) > 0, 'active accounts are counted');
+  assert.ok((counts.get('join') ?? 0) > 0, 'a join is counted');
+  assert.ok((counts.get('first_message') ?? 0) > 0, 'a first message is counted');
+  assert.ok((counts.get('invite') ?? 0) > 0, 'a made invite is counted');
+  assert.ok((counts.get('visit') ?? 0) > 0, 'a home page visit is counted');
+  const memberNumbers = await apiFetch(base, '/api/admin/metrics', { cookie: member });
+  assert.equal(memberNumbers.status, 403, 'only the operator reads the numbers');
+
+  /* --------------------------------------------------------- public pages */
+
+  const importResponse = await fetch(`${base}/import`);
+  assert.equal(importResponse.status, 200, 'the import page answers');
+  const importHtml = await importResponse.text();
+  assert.match(importHtml, /Move a Discord server to Cove/);
+  assert.ok(
+    importHtml.includes(`<link rel="canonical" href="${base}/import" />`),
+    'the import page has its own canonical address',
+  );
 }
 
 test('server features', ALLOWED ? {} : { skip: SKIP }, async (t) => {

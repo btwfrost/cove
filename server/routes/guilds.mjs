@@ -17,6 +17,7 @@ import { notifyUser } from '../push.mjs';
 import { invalidateGuildCache, leaveGuildRooms } from '../rooms.mjs';
 import { forgetDirectory } from '../directory.mjs';
 import { planMaxGuilds } from '../billing.mjs';
+import { bump } from '../metrics.mjs';
 import { DIRECTORY_TAGS, cleanTags } from '../directoryTags.mjs';
 import { cachedIceServers } from '../rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
@@ -489,6 +490,7 @@ export function addGuildRoutes(router, deps) {
       throw error;
     }
     if (joined) {
+      void bump('join');
       invalidateGuildCache(req.user.id);
       await deps.announceJoin?.(invite.guild_id, req.user.id);
       const joinedGuild = await guildPayload(invite.guild_id, req.user.id);
@@ -572,6 +574,7 @@ export function addGuildRoutes(router, deps) {
         "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3)",
         [guild.id, req.user.id, now()],
       );
+      void bump('join');
       await deps.announceJoin?.(guild.id, req.user.id);
       await afterMembershipChange(guild.id);
       await broadcastGuild(guild.id, { type: 'guild:members', guildId: guild.id });

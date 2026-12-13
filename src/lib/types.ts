@@ -22,6 +22,8 @@ export type User = {
   joinedAt?: number | null;
   /** True when this account has sent a channel or direct message. */
   hasSentMessage?: boolean;
+  /** True when this account has copied or shared an invite link. */
+  hasInvited?: boolean;
   /** True only for the operator account that reads reports and contact mail. */
   isOperator?: boolean;
   /** A bot account: it acts with a token and never signs in. */
@@ -228,6 +230,11 @@ export type Bootstrap = {
   guilds: Guild[];
   readState: Record<string, number>;
   channelMeta: Record<string, number>;
+  /** Server and channel notice choices, as saved by this account. */
+  notificationPrefs?: {
+    guilds: Record<string, string>;
+    channels: Record<string, string>;
+  };
   siteOrigin?: string | null;
 };
 
@@ -241,6 +248,29 @@ export type Toast = {
   id: string;
   text: string;
   tone: 'info' | 'error' | 'success';
+};
+
+/** How much a server or channel is allowed to ring the phone. */
+export type NotificationLevel = 'all' | 'mentions' | 'none';
+
+/** One message that named the signed-in person. */
+export type MentionItem = {
+  id: string;
+  messageId: string;
+  channelId: string;
+  guildId: string;
+  guildName: string;
+  channelName: string;
+  content: string;
+  createdAt: number;
+  readAt: number | null;
+  author: {
+    id: string;
+    username: string;
+    displayName: string;
+    avatarColor: string;
+    avatarUrl?: string | null;
+  };
 };
 
 /* ------------------------------------------------------------------ friends */
@@ -307,6 +337,8 @@ export type ModalState =
   | { kind: 'join-invite'; code?: string }
   | { kind: 'new-dm' }
   | { kind: 'hangouts' }
+  | { kind: 'notifications'; guildId: string; channelId?: string; label: string }
+  | { kind: 'mentions' }
   | {
       kind: 'report';
       target: { userId?: string; messageId?: string; dmMessageId?: string; label: string };

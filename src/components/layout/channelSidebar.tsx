@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   BadgeCheck,
+  Bell,
   CheckCheck,
   ChevronDown,
   ChevronRight,
@@ -557,6 +558,14 @@ export function ChannelSidebar() {
                 }}
               />
               <MenuItem
+                icon={<Bell size={15} />}
+                label="Mentions"
+                onClick={() => {
+                  setMenuOpen(false);
+                  openModal({ kind: 'mentions' });
+                }}
+              />
+              <MenuItem
                 icon={<UsersIcon />}
                 label="Members"
                 onClick={() => {
@@ -750,6 +759,18 @@ function TextChannelItem({ guildId, channelId }: { guildId: string; channelId: s
       label: 'Copy link',
       icon: <Link2 size={14} />,
       run: () => void copyText(channelLink(guildId, channelId), 'Channel link copied.'),
+    },
+    {
+      kind: 'item',
+      label: 'Notifications',
+      icon: <Bell size={14} />,
+      run: () =>
+        openModal({
+          kind: 'notifications',
+          guildId,
+          channelId,
+          label: `#${channel.name}`,
+        }),
     },
   ];
 

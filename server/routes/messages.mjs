@@ -36,6 +36,9 @@ import {
   shapeDmMessage,
 } from '../dm.mjs';
 import { mediaUrl, publicUser } from '../public.mjs';
+import { planSearchDays } from '../billing.mjs';
+import { bumpOnce } from '../metrics.mjs';
+import { notificationLevel } from '../notifyPrefs.mjs';
 import {
   NAME_POLICY,
   cleanChannelName,
@@ -323,6 +326,9 @@ export function addMessageRoutes(router, deps) {
       'INSERT INTO messages (id, channel_id, author_id, content, parent_id, created_at, media_id, media_ids) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
       [id, channel.id, req.user.id, content, parentId, time, mediaId, mediaIds],
     );
+    // The first sent message is the moment an account becomes a participant.
+    // The unique key makes this one extra insert, never a second count.
+    void bumpOnce('first_message', req.user.id, { lifetime: true });
     // Read the stored type, name and size back, so the sender and everyone
     // else get the same row the next page load gives them.
     const fresh = {
@@ -354,7 +360,7 @@ export function addMessageRoutes(router, deps) {
       ),
     ];
     if (handles.length > 0) {
-      const people = await all(
+      const candidates = await all(
         `SELECT u.id
            FROM guild_members gm
            JOIN users u ON u.id = gm.user_id
@@ -370,7 +376,38 @@ export function addMessageRoutes(router, deps) {
             )`,
         [channel.guild_id, handles, req.user.id],
       );
+      // A name in a hidden channel is not a mention for someone who cannot see
+      // that channel. Filter before the row and before any push, or the push
+      // text would carry private-channel content out of the room.
+      const people = [];
+      for (const person of candidates) {
+        const view = await channelAccess(channel.id, channel.guild_id, person.id, 'viewChannel');
+        if (view.ok) people.push(person);
+      }
+      if (people.length > 0) {
+        // One row per mentioned person, written with one statement. The inbox
+        // reads these rows, so it never walks the message text again.
+        await run(
+          `INSERT INTO mentions (id, user_id, message_id, channel_id, guild_id, author_id, created_at)
+           SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[])
+           ON CONFLICT (id) DO NOTHING`,
+          [
+            people.map(() => crypto.randomUUID()),
+            people.map((person) => person.id),
+            people.map(() => id),
+            people.map(() => channel.id),
+            people.map(() => channel.guild_id),
+            people.map(() => req.user.id),
+            people.map(() => time),
+          ],
+        ).catch((error) => console.error('[mention] row', error.message));
+      }
       for (const person of people) {
+        // A server or channel set to "none" sends no phone notice. The mention
+        // still appears in the inbox, so the person can read it later.
+        if ((await notificationLevel(person.id, channel.guild_id, channel.id)) === 'none') {
+          continue;
+        }
         if (hasSockets(person.id)) continue;
         // One line per mention, so an operator can see the push was tried.
         void notifyUser(person.id, {
@@ -768,7 +805,10 @@ export function addMessageRoutes(router, deps) {
     if (q.length < 2) return fail(res, 400, 'Type at least two letters.');
 
     const pattern = `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
-    const since = Date.now() - 365 * 24 * 60 * 60 * 1000;
+    // Free reads one year, Plus three years, Pro every message. Zero means no
+    // lower bound, so the same query serves all three.
+    const planDays = planSearchDays(req.user.plan);
+    const since = planDays > 0 ? Date.now() - planDays * 24 * 60 * 60 * 1000 : 0;
 
     // A search inside one channel only reads that channel, and only when the
     // caller may read it at all.

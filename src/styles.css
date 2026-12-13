@@ -109,3 +109,22 @@
     outline: none;
   }
 }
+
+/* Phone layout: fill the screen above the home bar and keep the notch clear. */
+body {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+.safe-top {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.safe-bottom {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+}
+
+/* The iPhone install tip sits above the home bar, not under it. */
+.install-hint {
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+}

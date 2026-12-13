@@ -25,6 +25,21 @@ The permission cache is still 15 seconds by default. A role, channel or member
 change clears it, so a new deny is never delayed by the cache. Do not raise
 `COVE_PERM_CACHE_MS` unless you understand the multi-machine invalidation path.
 
+## Counters and mentions
+
+`metrics_daily` takes one write per event. `metric_once` takes one write and, on
+its first row for the day, one more for the counter. A bootstrap writes one
+`metric_once` row, a sent message one `first_message` row, and a visit one row
+from the home page. They are small statements, but they are new: a busy day adds
+a few thousand operations, not a few hundred thousand.
+
+A mentioned message writes one more row into `mentions` for every person named
+who can see the channel. The inbox reads those rows; it never searches message
+text. A copied invite writes `users.invite_shared_at` once. A server or channel
+notice choice is one row in `notification_prefs` and is cached for 30 seconds.
+Daily `metric_once` keys are pruned after 45 days; first-message keys are kept as
+HMACs, never raw user ids.
+
 ## What still costs operations
 
 - **Bot polling.** Each `GET /api/bot/...` does one token lookup. A bot that

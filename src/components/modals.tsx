@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { Check, Copy, Flag, Loader2, Minus, ShieldCheck, Trash2, Users, X } from 'lucide-react';
+import { Check, Copy, Flag, Loader2, Minus, Share2, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { closeModal, store, toast, useApp } from '../lib/store';
 import { upsertGuild } from '../lib/chat';
@@ -11,6 +11,7 @@ import { UserSettings } from './userSettings';
 import { UserProfileModal } from './userProfile';
 import { ReactionRoleModal } from './reactionRole';
 import { HangoutsModal } from './hangouts';
+import { MentionsModal, NotificationModal } from './notifications';
 
 const COLORS = ['#3ee0bb', '#7c9cff', '#f7a3ff', '#ffb86b', '#ff7a8a', '#9fe870', '#8cd6ff', '#c6a4ff'];
 
@@ -62,6 +63,16 @@ export function Modals() {
       return <NewDmModal />;
     case 'hangouts':
       return <HangoutsModal />;
+    case 'notifications':
+      return (
+        <NotificationModal
+          guildId={modal.guildId}
+          channelId={modal.channelId}
+          label={modal.label}
+        />
+      );
+    case 'mentions':
+      return <MentionsModal />;
     case 'report':
       return <ReportModal target={modal.target} />;
     default:
@@ -457,10 +468,23 @@ function InviteModal() {
   if (!guild) return null;
   const link = code ? `${siteOrigin || window.location.origin}/invite/${code}` : '';
 
+  /** A copied or shared link is the invite the checklist waits for. */
+  function markShared() {
+    void api
+      .markInviteShared()
+      .then(() =>
+        store.set((state) => ({
+          user: state.user ? { ...state.user, hasInvited: true } : state.user,
+        })),
+      )
+      .catch(() => undefined);
+  }
+
   async function copy(value: string, which: 'code' | 'link') {
     try {
       await navigator.clipboard.writeText(value);
       setCopied(which);
+      markShared();
       window.setTimeout(() => setCopied(null), 1800);
     } catch {
       toast('Copy failed. Select the text and copy it.', 'error');
@@ -523,6 +547,26 @@ function InviteModal() {
             </Button>
           </div>
         </Field>
+        {link && typeof navigator !== 'undefined' && 'share' in navigator ? (
+          <Button
+            type="button"
+            variant="ghost"
+            className="w-full"
+            onClick={() => {
+              // The phone share sheet is the shortest path into a group chat.
+              void navigator
+                .share({
+                  title: `Join ${guild.name} on Cove`,
+                  text: `${guild.name} is on Cove. Open this link to join.`,
+                  url: link,
+                })
+                .catch(() => undefined);
+              markShared();
+            }}
+          >
+            <Share2 size={15} /> Share link
+          </Button>
+        ) : null}
 
         <p className="rounded-xl border border-ink-700 bg-ink-900/60 px-3 py-2 text-xs leading-relaxed text-slate-500">
           This link has no expiry. Remove the server to revoke it.

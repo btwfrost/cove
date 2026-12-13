@@ -14,7 +14,7 @@ const SHOWN_PLANS: Billing['plans'] = [
     priceCents: 0,
     servers: 5,
     blurb: 'Everything you need to talk with friends.',
-    features: ['5 servers', 'Text, voice and video calls', '10 MB pictures and files', '8 MB clips'],
+    features: ['5 servers', 'Voice rooms and screen share', '10 MB pictures and files', 'One year of message search'],
   },
   {
     id: 'plus',
@@ -22,7 +22,7 @@ const SHOWN_PLANS: Billing['plans'] = [
     priceCents: 500,
     servers: 10,
     blurb: 'More room for your groups and projects.',
-    features: ['10 servers', 'Everything in Free', 'A Plus badge on your profile', 'Help keep Cove online'],
+    features: ['10 servers', '20 MB pictures and files', 'Three years of message search', 'A Plus badge on your profile'],
   },
   {
     id: 'pro',
@@ -30,7 +30,12 @@ const SHOWN_PLANS: Billing['plans'] = [
     priceCents: 1000,
     servers: 25,
     blurb: 'For busy communities and small teams.',
-    features: ['25 servers', 'Everything in Plus', 'A Pro badge on your profile', 'Early access to new features'],
+    features: [
+      '25 servers',
+      '30 MB pictures and files',
+      'Search every message, with no time limit',
+      'A Pro badge on your profile',
+    ],
   },
 ];
 

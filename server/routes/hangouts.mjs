@@ -4,8 +4,8 @@ import { cleanGuildName } from '../names.mjs';
 import { publicUser } from '../public.mjs';
 
 /**
- * Hangouts: a small group conversation with friends. This first slice has
- * text only. Group voice and video need a different call room and come later.
+ * Hangouts: a small group conversation with friends. Voice uses the same call
+ * room engine, with the room id `hangout:<id>`.
  */
 export function addHangoutRoutes(router, deps) {
   const { requireAuth, fail, rateLimit, now, sendToUser, UUID } = deps;

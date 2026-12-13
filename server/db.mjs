@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { directNeonUrl } from './dbUrl.mjs';
+import { METRICS_SQL } from './metrics.mjs';
 
 // int8/bigint as a number: timestamps are milliseconds and stay well under 2^53.
 pg.types.setTypeParser(20, (value) => (value === null ? null : Number(value)));
@@ -344,6 +345,9 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS banner_media_id TEXT;
 -- Paid plans. Stripe is the source of truth; these columns are a local copy
 -- so a page load does not call Stripe.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
+-- When this account first copied or shared an invite link. The checklist uses
+-- this, not the automatic invite every new server receives.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS invite_shared_at BIGINT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_renews_at BIGINT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT;
@@ -536,6 +540,27 @@ BEGIN
 EXCEPTION WHEN others THEN
   RAISE NOTICE 'message search index skipped';
 END $$;
+${METRICS_SQL}
+-- One notification level per server (channel_id = '') and per channel.
+CREATE TABLE IF NOT EXISTS notification_prefs (
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  guild_id   TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL DEFAULT '',
+  level      TEXT NOT NULL,
+  PRIMARY KEY (user_id, guild_id, channel_id)
+);
+-- One row per mention, so the inbox never walks the message text.
+CREATE TABLE IF NOT EXISTS mentions (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  guild_id   TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  author_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at BIGINT NOT NULL,
+  read_at    BIGINT
+);
+CREATE INDEX IF NOT EXISTS idx_mentions_user ON mentions(user_id, created_at DESC);
 `;
 
 /** Creates the tables. Safe to run on every boot. */

@@ -1,14 +1,27 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, Loader2, MessageCircle, Plus, Send, UsersRound } from 'lucide-react';
+import {
+  ArrowLeft,
+  Loader2,
+  MessageCircle,
+  Mic,
+  MicOff,
+  Phone,
+  PhoneOff,
+  Plus,
+  Send,
+  UsersRound,
+} from 'lucide-react';
 import { api } from '../lib/api';
-import { closeModal, toast, useApp } from '../lib/store';
+import { closeModal, store, toast, useApp } from '../lib/store';
+import { joinVoice, leaveVoice } from '../lib/socket';
+import { setMuted } from '../lib/voice';
 import type { Hangout, HangoutMessage, User } from '../lib/types';
 import { Avatar, Button, Field, Modal, inputClass } from './ui';
 
 /**
- * Hangouts: a small group chat with friends. This is the first slice; group
- * voice and video are not here yet. The chat polls while it is open, so it
- * works before a dedicated realtime event is added.
+ * Hangouts: a small group chat with friends and a voice room in the same
+ * window. The chat polls while it is open, so it works before a dedicated
+ * realtime event is added.
  */
 export function HangoutsModal() {
   const me = useApp((state) => state.user);
@@ -48,7 +61,7 @@ export function HangoutsModal() {
           ? `${active.members.map((member) => member.displayName).join(', ')}`
           : creating
             ? 'Pick a few friends. You can talk together in one place.'
-            : 'A small group chat. Group voice and video are next.'
+            : 'A small group chat with a voice room for everyone in it.'
       }
       onClose={closeModal}
       width="max-w-lg"
@@ -210,6 +223,8 @@ function CreateHangout({
   );
 }
 
+const EMPTY_ROOM: { userId: string }[] = [];
+
 function HangoutChat({
   hangout,
   me,
@@ -224,6 +239,26 @@ function HangoutChat({
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const endRef = useRef<HTMLDivElement>(null);
+  // True from the click until the call connects, so closing during the mic
+  // prompt still cancels the join.
+  const startPending = useRef(false);
+  const roomId = `hangout:${hangout.id}`;
+  const voice = useApp((state) => state.voice);
+  const inCall = voice.channelId === roomId;
+  const room = useApp((state) => state.voiceRooms[roomId] ?? EMPTY_ROOM);
+  const inRoom = room.filter((person) => person.userId !== me?.id).length + (inCall ? 1 : 0);
+
+  // Closing the window ends this call. A hangout call has no hidden dock, so
+  // leaving is honest instead of a voice call with no visible controls.
+  useEffect(() => {
+    return () => {
+      if (startPending.current || store.get().voice.channelId === roomId) leaveVoice();
+    };
+  }, [roomId]);
+
+  useEffect(() => {
+    if (inCall) startPending.current = false;
+  }, [inCall]);
 
   useEffect(() => {
     let alive = true;
@@ -277,6 +312,47 @@ function HangoutChat({
         <p className="text-xs text-slate-500">
           {hangout.members.length} people in this hangout
         </p>
+        <div className="ml-auto">
+          {inCall ? (
+            <div className="flex items-center gap-1.5">
+              <span className="mr-1 text-xs font-medium text-tide-200">
+                {voice.connecting ? 'Connecting…' : `In the call · ${Math.max(1, inRoom)}`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMuted(!voice.muted)}
+                title={voice.muted ? 'Unmute' : 'Mute'}
+                aria-label={voice.muted ? 'Unmute' : 'Mute'}
+                className={`rounded-lg p-1.5 transition ${
+                  voice.muted ? 'text-amber-300 hover:bg-ink-700' : 'text-slate-300 hover:bg-ink-700'
+                }`}
+              >
+                {voice.muted ? <MicOff size={15} /> : <Mic size={15} />}
+              </button>
+              <button
+                type="button"
+                onClick={() => leaveVoice()}
+                title="Leave the call"
+                aria-label="Leave the call"
+                className="rounded-lg p-1.5 text-rose-300 transition hover:bg-rose-500/15"
+              >
+                <PhoneOff size={15} />
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={voice.connecting}
+              onClick={() => {
+                startPending.current = true;
+                void joinVoice(roomId);
+              }}
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-tide-500/30 bg-tide-500/10 px-2.5 text-xs font-medium text-tide-200 transition hover:border-tide-400 hover:text-tide-100 disabled:opacity-50"
+            >
+              <Phone size={13} /> {voice.connecting ? 'Connecting…' : 'Start voice'}
+            </button>
+          )}
+        </div>
       </div>
       <div className="min-h-48 flex-1 space-y-3 overflow-y-auto rounded-xl border border-ink-700 bg-ink-900/60 p-3">
         {loading ? (

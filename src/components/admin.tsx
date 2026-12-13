@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Check, Flag, Mail, RotateCcw, Server, Trash2 } from 'lucide-react';
+import { ArrowLeft, BarChart3, Check, Flag, Mail, RotateCcw, Server, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { Logo } from './ui';
 
 type Report = Awaited<ReturnType<typeof api.operatorReports>>['reports'][number];
 type Note = Awaited<ReturnType<typeof api.operatorContact>>['messages'][number];
 type ListedServer = Awaited<ReturnType<typeof api.operatorDirectory>>['servers'][number];
+type Numbers = Awaited<ReturnType<typeof api.adminMetrics>>;
 
 /** The operator inbox: reports and private contact messages. */
 export function AdminPage() {
@@ -16,7 +17,9 @@ export function AdminPage() {
   const [restoring, setRestoring] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<'reports' | 'contact' | 'servers'>('reports');
+  const [tab, setTab] = useState<'reports' | 'contact' | 'servers' | 'numbers'>('reports');
+  const [numbers, setNumbers] = useState<Numbers | null>(null);
+  const [numbersError, setNumbersError] = useState<string | null>(null);
 
   useEffect(() => {
     document.title = 'Operator inbox — Cove';
@@ -36,6 +39,22 @@ export function AdminPage() {
       alive = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (tab !== 'numbers' || numbers) return;
+    let alive = true;
+    api
+      .adminMetrics(14)
+      .then((data) => {
+        if (alive) setNumbers(data);
+      })
+      .catch((err: unknown) => {
+        if (alive) setNumbersError(err instanceof Error ? err.message : 'Could not read the numbers.');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [tab, numbers]);
 
   async function toggleReport(report: Report) {
     setReports((list) =>
@@ -167,6 +186,15 @@ export function AdminPage() {
           >
             <Server size={15} /> Public servers
           </button>
+          <button
+            type="button"
+            onClick={() => setTab('numbers')}
+            className={`flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition ${
+              tab === 'numbers' ? 'bg-ink-650 text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <BarChart3 size={15} /> First week
+          </button>
         </div>
 
         {notice ? (
@@ -263,7 +291,7 @@ export function AdminPage() {
               </li>
             ))}
           </ul>
-        ) : (
+        ) : tab === 'servers' ? (
           <div className="mt-4 space-y-3">
             <p className="rounded-xl border border-ink-700 bg-ink-900/50 p-3 text-xs leading-relaxed text-slate-400">
               Any server on the public list can be removed here, even when you do not own it. A
@@ -327,7 +355,70 @@ export function AdminPage() {
               ))}
             </ul>
           </div>
+        ) : (
+          <NumbersPanel numbers={numbers} error={numbersError} />
         )}
+      </div>
+    </div>
+  );
+}
+
+const METRIC_LABELS: [string, string][] = [
+  ['visit', 'Visits'],
+  ['signup', 'Signups'],
+  ['active', 'Active'],
+  ['join', 'Joins'],
+  ['first_message', 'First msg'],
+  ['invite', 'Invites'],
+];
+
+/**
+ * The first-week counters. A day, a number and nothing that names a person.
+ * "Active" counts a signed-in account once a day; "Visits" counts a browser
+ * once a day from a salted hash that is not stored.
+ */
+function NumbersPanel({ numbers, error }: { numbers: Numbers | null; error: string | null }) {
+  if (error) {
+    return (
+      <p className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-200">
+        {error}
+      </p>
+    );
+  }
+  if (!numbers) return <p className="mt-4 text-sm text-slate-500">Loading…</p>;
+
+  const counts = new Map(numbers.rows.map((row) => [`${row.day}:${row.name}`, row.count]));
+  return (
+    <div className="mt-4 space-y-3">
+      <p className="rounded-xl border border-ink-700 bg-ink-900/50 p-3 text-xs leading-relaxed text-slate-400">
+        Counters only: no name, address or message. Use this to see where a new person stops
+        between the home page, an account, a server and the first message.
+      </p>
+      <div className="overflow-x-auto rounded-xl border border-ink-700">
+        <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+          <thead>
+            <tr className="border-b border-ink-700 bg-ink-850 text-[10px] uppercase tracking-[0.12em] text-slate-500">
+              <th className="px-3 py-2 font-semibold">Day (UTC)</th>
+              {METRIC_LABELS.map(([, label]) => (
+                <th key={label} className="px-3 py-2 font-semibold">
+                  {label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {[...numbers.days].reverse().map((day) => (
+              <tr key={day} className="border-b border-ink-800/60 last:border-0">
+                <td className="px-3 py-2 font-mono text-[11px] text-slate-400">{day}</td>
+                {METRIC_LABELS.map(([name]) => (
+                  <td key={name} className="px-3 py-2 text-slate-200">
+                    {counts.get(`${day}:${name}`) ?? 0}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </div>
     </div>
   );

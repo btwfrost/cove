@@ -17,6 +17,7 @@ import { notifyUser } from './push.mjs';
 import { invalidateGuildCache, leaveGuildRooms } from './rooms.mjs';
 import { cachedIceServers } from './rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from './turnstile.mjs';
+import { bump } from './metrics.mjs';
 import {
   areFriends,
   friendList,
@@ -535,6 +536,7 @@ async function newInvite(guildId, userId, options = {}) {
     'INSERT INTO invites (code, guild_id, created_by, created_at, max_uses, expires_at) VALUES ($1, $2, $3, $4, $5, $6)',
     [code, guildId, userId, now(), maxUses, expiresAt],
   );
+  void bump('invite');
   return code;
 }
 
@@ -668,6 +670,8 @@ import { addBotDirectoryRoutes } from './routes/botDirectory.mjs';
 import { addBillingRoutes } from './routes/billing.mjs';
 import { addDiscordImportRoutes } from './routes/discordImport.mjs';
 import { addHangoutRoutes } from './routes/hangouts.mjs';
+import { addNotificationRoutes } from './routes/notifications.mjs';
+import { addInsightsRoutes } from './routes/insights.mjs';
 
 export function createApi(express) {
   const router = express.Router();
@@ -714,6 +718,8 @@ export function createApi(express) {
   addBillingRoutes(router, deps);
   addDiscordImportRoutes(router, deps);
   addHangoutRoutes(router, deps);
+  addNotificationRoutes(router, deps);
+  addInsightsRoutes(router, deps);
   addGuildRoutes(router, deps);
   addMessageRoutes(router, deps);
   addDmRoutes(router, deps);

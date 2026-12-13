@@ -80,6 +80,8 @@ import {
   verifyTotp,
 } from '../totp.mjs';
 import { installer } from '../pages.mjs';
+import { planUploadBytes } from '../billing.mjs';
+import { bump, bumpOnce, dayKey, onceKey } from '../metrics.mjs';
 
 // The first build with the Turnstile sign-in and the current updater. Older
 // desktop builds cannot finish a login, so they get a clear update message
@@ -227,6 +229,7 @@ export function addAccountRoutes(express, router, deps) {
     }
 
     const user = await createUser({ username, displayName, password, email: wantsEmail ? email : null });
+    void bump('signup');
 
     if (!wantsEmail) {
       await createGuildFor(user.id, `${displayName}'s Cove`, pickColor(user.id));
@@ -835,7 +838,8 @@ export function addAccountRoutes(express, router, deps) {
     '/media',
     requireAuth,
     // Any type can arrive: the `file` kind is a download, never shown inline.
-    express.raw({ type: () => true, limit: '11mb' }),
+    // The plan limit is applied below, before the bytes are stored.
+    express.raw({ type: () => true, limit: '31mb' }),
     async (req, res) => {
       if (!rateLimit(`media:${req.user.id}`, 20, 60 * 60_000)) {
         return fail(res, 429, 'Too many uploads. Try again later.');
@@ -848,9 +852,16 @@ export function addAccountRoutes(express, router, deps) {
       const body = Buffer.isBuffer(req.body) ? req.body : null;
       if (!body || body.length === 0) return fail(res, 400, 'Send a file.');
 
+      // A chat picture or file follows the plan. A profile picture or a server
+      // icon keeps the free limit, so a paid account cannot store a 30 MB face.
+      const chatLimit = chatMedia(kind) ? planUploadBytes(req.user.plan) : MAX_IMAGE;
+      const limitMb = Math.round(chatLimit / (1024 * 1024));
+
       // The bytes decide the type, never the file name.
       if (kind === 'video') {
-        if (body.length > MAX_VIDEO) return fail(res, 413, 'That video is too large. Keep it under 8 MB.');
+        if (body.length > Math.min(MAX_VIDEO, chatLimit)) {
+          return fail(res, 413, `That video is too large. Keep it under ${Math.min(8, limitMb)} MB.`);
+        }
         const mime = videoMime(body);
         if (!mime) return fail(res, 415, 'Use an MP4 or WebM video.');
         const id = crypto.randomUUID();
@@ -860,8 +871,8 @@ export function addAccountRoutes(express, router, deps) {
       }
 
       if (kind === 'file') {
-        if (body.length > MAX_IMAGE) {
-          return fail(res, 413, 'That file is too large. Keep it under 10 MB.');
+        if (body.length > chatLimit) {
+          return fail(res, 413, `That file is too large. Keep it under ${limitMb} MB.`);
         }
         const raw = String(req.query.name ?? '')
           .replace(/[\u0000-\u001f\u007f]/g, '')
@@ -883,7 +894,9 @@ export function addAccountRoutes(express, router, deps) {
         return;
       }
 
-      if (body.length > MAX_IMAGE) return fail(res, 413, 'That image is too large. Keep it under 10 MB.');
+      if (body.length > chatLimit) {
+        return fail(res, 413, `That image is too large. Keep it under ${limitMb} MB.`);
+      }
       const mime = imageMime(body);
       if (!mime) return fail(res, 415, 'Use a PNG, JPEG, WebP or GIF image.');
 
@@ -1060,32 +1073,73 @@ export function addAccountRoutes(express, router, deps) {
       for (const row of rows) channelMeta[row.channel_id] = row.last;
     }
 
+    // The browser needs the same notice choices the server uses for a push, so
+    // a muted channel is quiet in the tab too. Only current servers and channels
+    // travel; a stale row cannot leak a name.
+    const prefRows = await all(
+      'SELECT guild_id, channel_id, level FROM notification_prefs WHERE user_id = $1',
+      [userId],
+    );
+    const notificationPrefs = { guilds: {}, channels: {} };
+    for (const row of prefRows) {
+      if (!guilds.some((guild) => guild.id === row.guild_id)) continue;
+      if (row.channel_id) {
+        if (visibleChannels.has(row.channel_id)) notificationPrefs.channels[row.channel_id] = row.level;
+      } else {
+        notificationPrefs.guilds[row.guild_id] = row.level;
+      }
+    }
+
     const operatorName = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
     // The checklist above a conversation must know about a sent message before
     // the channel history loads. Without this, a refresh shows "Get started"
     // for a moment, then hides it when the first page of messages arrives.
     const account = await one(
-      `SELECT created_at,
+      `SELECT created_at, invite_shared_at,
               (EXISTS (SELECT 1 FROM messages WHERE author_id = $1)
                OR EXISTS (SELECT 1 FROM dm_messages WHERE author_id = $1)) AS sent
          FROM users WHERE id = $1`,
       [userId],
     );
+
+    // One active row per person per day. The unique row is the lock, so a
+    // page reload cannot count twice. A person who made the account on an
+    // earlier day and comes back counts as a return.
+    void bumpOnce('active', onceKey(userId, dayKey())).then((firstToday) => {
+      if (firstToday && account?.created_at && dayKey(account.created_at) < dayKey()) {
+        void bump('return');
+      }
+    });
+
     res.json({
       user: {
         ...req.user,
         joinedAt: account?.created_at ?? null,
         hasSentMessage: Boolean(account?.sent),
+        hasInvited: Boolean(account?.invite_shared_at),
         isOperator: req.user.username === operatorName,
       },
       guilds,
       readState,
       channelMeta,
+      notificationPrefs,
       siteOrigin: process.env.SITE_ORIGIN || null,
     });
   });
 
   /* ------------------------------------------------------------------ users */
+
+  // A copied or shared link is the action the checklist means. Opening the
+  // dialog alone is not enough, and the automatic invite of a new server does
+  // not count.
+  router.post('/invites/shared', requireAuth, async (req, res) => {
+    const at = Date.now();
+    await run('UPDATE users SET invite_shared_at = COALESCE(invite_shared_at, $1) WHERE id = $2', [
+      at,
+      req.user.id,
+    ]);
+    res.json({ ok: true, at });
+  });
 
   router.patch('/me', requireAuth, async (req, res) => {
     const status = String(req.body?.status ?? '');

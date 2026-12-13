@@ -9,6 +9,7 @@ import { broadcastGuild, sendToPeers, sendToUser } from '../hub.mjs';
 import { guildAccess } from '../perms.mjs';
 import { mailConfigured, sendMail } from '../mail.mjs';
 import { inviteEmail } from '../mailInvite.mjs';
+import { bump } from '../metrics.mjs';
 
 // A conservative check. The real proof is that the mail arrives.
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -222,6 +223,7 @@ export function addEmailInviteRoutes(express, router, deps) {
         "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3)",
         [row.guild_id, req.user.id, now()],
       );
+      void bump('join');
       await deps.announceJoin?.(row.guild_id, req.user.id);
       await afterMembershipChange(row.guild_id);
       await broadcastGuild(row.guild_id, { type: 'guild:members', guildId: row.guild_id });

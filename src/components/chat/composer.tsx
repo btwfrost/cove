@@ -16,9 +16,14 @@ import {
 } from './mentionMenu';
 
 const NO_TYPERS: { userId: string; displayName: string; until: number }[] = [];
-const MAX_IMAGE = 10 * 1024 * 1024;
 const MAX_VIDEO = 8 * 1024 * 1024;
-const MAX_FILE = 10 * 1024 * 1024;
+
+/** The chat upload cap follows the plan. The server checks the same rule. */
+function uploadCap(plan: string | undefined) {
+  if (plan === 'pro') return 30 * 1024 * 1024;
+  if (plan === 'plus') return 20 * 1024 * 1024;
+  return 10 * 1024 * 1024;
+}
 
 /** The event another part of the app sends to put "@name " in the message box. */
 export type MentionDetail = { name: string };
@@ -50,6 +55,9 @@ export function Composer({
   const fileRef = useRef<HTMLInputElement>(null);
   const typingAt = useRef(0);
   const members = useApp((state) => guildById(state, state.activeGuildId)?.members ?? []);
+  const me = useApp((state) => state.user);
+  const maxBytes = uploadCap(me?.plan);
+  const maxMb = Math.round(maxBytes / (1024 * 1024));
   const people = useMemo<MentionPerson[]>(
     () =>
       members.map((member) => ({
@@ -157,16 +165,16 @@ export function Composer({
     for (const file of files) {
       const image = file.type.startsWith('image/');
       const video = file.type === 'video/mp4' || file.type === 'video/webm';
-      if (image && file.size > MAX_IMAGE) {
-        toast(`${file.name} is too large. Pictures stay under 10 MB.`, 'error');
+      if (image && file.size > maxBytes) {
+        toast(`${file.name} is too large. Pictures stay under ${maxMb} MB.`, 'error');
         continue;
       }
       if (video && file.size > MAX_VIDEO) {
         toast(`${file.name} is too large. Videos stay under 8 MB.`, 'error');
         continue;
       }
-      if (!image && !video && file.size > MAX_FILE) {
-        toast(`${file.name} is too large. Files stay under 10 MB.`, 'error');
+      if (!image && !video && file.size > maxBytes) {
+        toast(`${file.name} is too large. Files stay under ${maxMb} MB.`, 'error');
         continue;
       }
       try {

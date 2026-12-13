@@ -1,7 +1,17 @@
 # Importing a server from Discord
 
-This is a plan, not a shipped feature. It sets the order of work so the first
-release can move a real community without half-importing it.
+**The structure import ships today.** In the app, choose *Create a server* →
+*Import from Discord*, paste the Discord server ID and a bot token for that one
+server, read the preview, then import. It copies the server name, roles (with
+colours), categories, text and voice channels, and channel topics. The Discord
+server icon is not copied yet. The
+token is held only for that request and is not stored. The public guide is at
+`/import`.
+
+What does **not** ship yet is below: members and message history are still a
+plan. The rest of this document describes the shipped phase 1 and the order of
+work for the phases that follow, so a later release can move a real community
+without half-importing it.
 
 ## What people need
 
@@ -37,7 +47,7 @@ token: that breaks Discord's terms and puts the person's account at risk.
 - `POST /api/import/discord` starts a job with the server id and the bot token
   the owner supplies for that one server. Store the token only in memory for
   the length of the job; never write it to the database or the logs.
-- Map: server name, icon, roles (name, colour, position), categories, text and
+- Map: server name, roles (name, colour, position), categories, text and
   voice channels, channel topics, role permissions that have a Cove equivalent.
   Cove custom roles cap at 20, so merge or drop the rest and report what changed.
 - Members: import the member list as invites, not as accounts. Each person gets
@@ -63,8 +73,8 @@ token: that breaks Discord's terms and puts the person's account at risk.
 - Reactions, threads, pins and replies import only when their parent message
   imports; partial threads are confusing, so skip them and say so.
 - Bots, webhooks, audit logs, emoji and stickers are out of scope for v1.
-- A server can be imported once. A second job adds to the same server only with
-  an explicit "merge" flag.
+- The shipped import makes a new Cove server each time. A future merge job can
+  add to an existing server only with an explicit "merge" flag.
 
 ## Data and safety
 

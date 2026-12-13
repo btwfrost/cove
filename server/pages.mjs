@@ -187,6 +187,7 @@ const LANDING_FOOTER = `
               <li><a href="/app?mode=register">Create free account</a></li>
               <li><a href="/download">Download for Windows</a></li>
               <li><a href="/discord-alternative">Discord alternative</a></li>
+              <li><a href="/import">Move from Discord</a></li>
               <li><a href="/servers">Public server list</a></li>
               <li><a href="/bots">Bots for developers</a></li>
               <li><a href="#features">Features</a></li>
@@ -232,6 +233,7 @@ const FOOTER = `
           <li><a href="/about">About</a></li>
           <li><a href="/faq">Questions</a></li>
           <li><a href="/discord-alternative">Discord alternative</a></li>
+          <li><a href="/import">Import from Discord</a></li>
           <li><a href="/servers">Public servers</a></li>
           <li><a href="/rules">Rules</a></li>
           <li><a href="/terms">Terms</a></li>

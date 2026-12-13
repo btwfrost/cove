@@ -761,6 +761,9 @@ export async function joinVoice(targetChannelId: string) {
     send({ type: 'voice:leave', channelId });
     leaveVoice(false);
   }
+  // The mic prompt can take a long time. A close or another join during the
+  // prompt bumps the epoch, and this join must not connect after it.
+  const joiningEpoch = roomEpoch;
 
   setVoiceState({ connecting: true, error: null, channelId: null, peers: [], connectedAt: null });
 
@@ -800,7 +803,7 @@ export async function joinVoice(targetChannelId: string) {
     return;
   }
   window.clearTimeout(timeout);
-  if (timedOut) {
+  if (timedOut || joiningEpoch !== roomEpoch) {
     for (const track of stream.getTracks()) track.stop();
     return;
   }
@@ -1090,7 +1093,8 @@ export function leaveVoice(notifyServer = true, silent = false) {
   clearConnectTimer();
   connectedPeers.clear();
   setHealth({ failed: false, reason: null, retrying: false });
-  if (channelId) roomEpoch += 1;
+  // Also bump while a microphone prompt is pending (channelId is still null).
+  roomEpoch += 1;
   if (channelId && !silent) playSound('leave');
   if (channelId && notifyServer) send({ type: 'voice:leave', channelId });
   for (const remoteId of [...peers.keys()]) onRemoteLeft(remoteId);

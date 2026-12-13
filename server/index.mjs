@@ -28,6 +28,8 @@ import {
 import { invitePage } from './invitePage.mjs';
 import { botDirectoryHtml } from './botDirectory.mjs';
 import { landingPage } from './landing.mjs';
+import { importPage } from './importPage.mjs';
+import { bumpOnce, dayKey, onceKey } from './metrics.mjs';
 import { startMediaPrune } from './mediaPrune.mjs';
 import { startHelperBot } from './helperBot.mjs';
 import { stripeWebhook } from './billing.mjs';
@@ -112,6 +114,7 @@ const SITEMAP_PATHS = [
   '/servers',
   '/about',
   '/faq',
+  '/import',
   '/download',
   '/rules',
   '/terms',
@@ -127,6 +130,7 @@ const SITEMAP_PRIORITY = {
   '/servers': '0.9',
   '/about': '0.7',
   '/faq': '0.7',
+  '/import': '0.8',
   '/download': '0.8',
 };
 
@@ -289,7 +293,9 @@ app.use('/api', (req, res, next) => {
 
 // A file upload sends raw bytes, even when the file itself is JSON. Read those
 // bytes before the JSON body reader can take the body away from the route.
-app.use('/api/media', express.raw({ type: () => true, limit: '11mb' }));
+// Pro may send a 30 MB chat file, so the raw reader has room for it. The route
+// then applies the plan limit before it stores a byte.
+app.use('/api/media', express.raw({ type: () => true, limit: '31mb' }));
 // Stripe signs the raw bytes. This route must read them before express.json.
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), stripeWebhook);
 app.use(express.json({ limit: '96kb', strict: true }));
@@ -617,6 +623,14 @@ app.get('/servers/:guildId', async (req, res) => {
   }
 });
 
+// How a Discord owner moves a server. Written on the server so a search engine
+// reads the steps without JavaScript.
+app.get('/import', (_req, res) => {
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=600');
+  res.send(importPage());
+});
+
 // The page behind an invitation that arrived by email.
 app.get('/invite/:code', async (req, res) => {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -691,6 +705,18 @@ if (fs.existsSync(indexFile)) {
       sendShell(res);
       return;
     }
+    // One visit per browser per day, counted from a salted hash that is never
+    // stored. The counter can tell a quiet day from a busy one and nothing else.
+    const address = visitorAddress(req);
+    if (address) {
+      const digest = crypto
+        .createHash('sha256')
+        .update(`${dayKey()}|${address}`)
+        .digest('hex')
+        .slice(0, 24);
+      void bumpOnce('visit', onceKey(dayKey(), digest));
+    }
+
     // The home page shows the official servers. A database that cannot answer
     // must not stop the page: it simply has no pinned list today.
     let pinned = [];

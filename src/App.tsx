@@ -31,6 +31,7 @@ import { DmCallDock } from './components/dm/dmCallDock';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
 import { Toasts } from './components/Toasts';
+import { InstallHint } from './components/installHint';
 import { Logo } from './components/ui';
 import { useDesktopOutdated } from './lib/desktopVersion';
 
@@ -340,6 +341,7 @@ export default function App() {
       <CallRinger />
       <DmCallDock />
       <Modals />
+      <InstallHint />
       <Toasts />
       {paletteOpen ? <Palette onClose={() => setPaletteOpen(false)} /> : null}
     </>

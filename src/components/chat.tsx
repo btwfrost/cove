@@ -549,6 +549,15 @@ function MessageList({
               <p className="max-w-xs text-sm text-slate-500">
                 Say hello, share a link, or open a voice room and talk.
               </p>
+              {guild ? (
+                <button
+                  type="button"
+                  onClick={() => openModal({ kind: 'invite' })}
+                  className="mt-1 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-tide-500/35 bg-tide-500/10 px-3 text-xs font-medium text-tide-200 transition hover:border-tide-400 hover:text-tide-100"
+                >
+                  <UserPlus size={14} /> Invite someone
+                </button>
+              ) : null}
             </div>
           )
         ) : (

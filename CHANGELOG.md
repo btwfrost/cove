@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- First-week counters for the operator: visits, new accounts, daily active accounts, joins, first messages and invites. They are one day and one number, never an address, name or message. The numbers are on a new **First week** tab in the operator inbox.
+
+- The Get started checklist has a fifth step, **Invite someone**, and the invite dialog has a phone share button. An empty text channel now offers **Invite someone** instead of only the words "This is the start".
+
+- Paid plans now change things people feel: Free keeps 10 MB uploads and one year of search, Plus raises them to 20 MB and three years, and Pro to 30 MB and every message. The plan list no longer says "video calls"; it says voice rooms and screen share, which is what the app does.
+
+- Notification control per server and per channel, plus a **Mentions** inbox. A muted channel sends no phone notice, no sound and no popup; the unread count still works. A mention is stored when it arrives, so the inbox never reads message text again.
+
+- Group voice in Hangouts. Up to eight people in a hangout can talk, with mute and leave in the hangout window. The call ends when the window closes. The server checks hangout membership, so a stranger cannot join the room.
+
+- A public `/import` page explains how to move a Discord server: what comes over, what does not, the six steps and the limits. The page is in the sitemap and the footer.
+
+- The web app is installable on a phone: a manifest, the right home-screen tags and a short iPhone hint. Safe-area padding keeps the message box and call controls off the phone edge.
+
+- The Windows build reads a signing certificate from `CSC_LINK` and `CSC_KEY_PASSWORD` when one exists, and `docs/CODE_SIGNING.md` gives the signing steps. The current installer is still unsigned.
+
+- Chat uploads now follow the plan on the server and in the composer. The raw upload reader allows 31 MB, and every smaller rule is unchanged.
+
 - Channels and direct messages carry files, not only pictures and clips. Any file up to 10 MB goes as a download card with its name and size; the server stores it privately, serves it only to people in that chat, and always sends it as an attachment, never as a page. Up to five files go in one message, picked together or dropped on the message box. A PDF or a text file opens in a preview from the card.
 
 - A new account sees a small "Get started" checklist above the conversation: add a picture, send a message, join a voice room and find a community. It hides itself when the four are done, or on request, and is not shown after the first month.

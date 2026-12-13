@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, X } from 'lucide-react';
-import { useApp } from '../lib/store';
+import { openModal, useApp } from '../lib/store';
 
 function readFlag(key: string): boolean {
   try {
@@ -68,6 +68,14 @@ export function Onboarding() {
       done: guilds.length > 1,
       action: 'Browse servers',
       run: () => window.location.assign('/servers'),
+    },
+    {
+      // A chat app with one person in it is quiet. The last step is the one
+      // that makes the place useful: bring somebody in.
+      label: 'Invite someone',
+      done: Boolean(user.hasInvited),
+      action: 'Invite',
+      run: () => openModal({ kind: 'invite' }),
     },
   ];
   const done = steps.filter((step) => step.done).length;

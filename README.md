@@ -59,8 +59,14 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - Right-click a channel for open, mark as read, copy link, rename, slow mode, edit and delete; right-click a person for message, mention, copy username and report. Long-press does the same on a touch screen.
 - Message search in Ctrl K over a year of messages you can read, with arrow keys and Enter; the magnifier in a channel header searches only that channel.
 - A push when someone says `@yourname` in a channel and you have no tab open. Direct messages, pictures, calls and mentions all wake a closed app.
-- Pictures, short MP4/WebM clips and other files in channel and direct messages. A picture or clip shows in place; any other file up to 10 MB becomes a download card with its name and size, served only to people in that conversation. Up to five files go in one message, picked together or dropped on the message box. A PDF opens in a reader and a text file opens in place; every file also downloads. A GIF that is only a link to one shows in place (https image hosts only).
-- A "Get started" checklist for a new account: picture, first message, a voice room and a community. It hides itself when done or on request.
+- Pictures, short MP4/WebM clips and other files in channel and direct messages. A picture or clip shows in place; any other file up to your plan's limit (10, 20 or 30 MB) becomes a download card with its name and size, served only to people in that conversation. Up to five files go in one message, picked together or dropped on the message box. A PDF opens in a reader and a text file opens in place; every file also downloads. A GIF that is only a link to one shows in place (https image hosts only).
+- A "Get started" checklist for a new account: picture, first message, a voice room, a community and an invitation for a friend. It hides itself when done or on request.
+- A mentions inbox and a notice switch for each server and channel. A muted channel sends no phone notice, sound or popup, but its unread count still works.
+- Group voice in Hangouts: up to eight people in a hangout talk together, with mute and leave in the same window.
+- Paid plans change what people feel: Free keeps 10 MB uploads and one year of search, Plus gives 20 MB and three years, Pro gives 30 MB and every message.
+- A public `/import` page explains how to move a Discord server, with the six steps, the limits and what does not come over yet.
+- An installable phone app: manifest, home-screen icons, safe-area padding and a short iPhone hint.
+- First-week counters in the operator inbox: visits, accounts, active people, joins, first messages and invites, with no name, address or message stored.
 - Up to four official servers on the home page, each linked to its public page.
 - An emoji picker beside the message box: about 180 characters in seven groups, search by name, arrows and Enter.
 - GIF search beside it. It needs a free Giphy key in `GIF_API_KEY` on the server; without one the panel says so and a GIF link still works.
@@ -91,7 +97,7 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - A person who is offline, or known only from an old answer from a slow place, shows **Last seen …** with a grey dot in the member list, the profile card and a direct conversation. The label uses the server clock, so a wrong computer clock does not change it. A reload starts with no invented time.
 - Reporting: a Report button on every message and in every conversation, seven reasons, an optional note, a private report log for the operator, and a 5-per-hour limit so the button cannot be used to flood.
 - Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone access for voice and notices only. One installer sits in `desktop/builds/` (Git LFS). After that first install, `electron-updater` reads `desktop/builds/latest.yml`, downloads the new build and swaps it on restart; the Cove menu has **Check for updates**.
-  - The app is currently **unsigned**, so the first install asks SmartScreen for **More info → Run anyway**. Later updates come from this repository, not from a store. Signing options and the cheap route (SignPath Foundation, then Certum Open Source at €49/year) are in [`docs/CODE_SIGNING.md`](docs/CODE_SIGNING.md). The policy for a signing application is [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).
+  - The app is currently **unsigned**, so the first install asks SmartScreen for **More info → Run anyway**. Later updates come from this repository, not from a store. Signing options and the cheap route (SignPath Foundation, then Certum Open Source at €49/year) are in [`docs/CODE_SIGNING.md`](docs/CODE_SIGNING.md). When a certificate exists, set `CSC_LINK` and `CSC_KEY_PASSWORD` for the build; `electron-builder` signs the installer, and no key is committed. The policy for a signing application is [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).
   - A new release means: raise the version in `desktop/package.json`, run `npm run dist`, and copy the new exe, its `.blockmap` and `latest.yml` into `desktop/builds/`.
 - Error boundaries: a broken view shows a retry card instead of a blank page.
 
@@ -193,7 +199,7 @@ brand/      logo, app icon and social card sources (SVG)
 desktop/    the Windows app (Electron) and its installer build
 deploy/     systemd unit, nginx site, coturn config, Pages worker
 docs/       self-hosting, operator recovery, database usage, signing notes,
-            the Windows Store plan and the Discord import plan
+            the Windows Store plan and the Discord import guide
 scripts/    dev runner, demo seed, operator setup, backups, smoke test
 scripts/checks/  manual checks and screenshots against the live site
                 (live-check, live-roles, live-abuse, visual-seed, visual-shots)
