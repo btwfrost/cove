@@ -17,7 +17,7 @@ Prices checked 12 December 2026. Check the provider's page before paying.
 | --- | --- | --- | --- |
 | **SignPath Foundation** | Free for accepted open-source projects | Open-source projects that pass review | SignPath's name is the publisher. Built for GitHub Actions. The project must have a public repository, an OSI licence and a code-signing policy. |
 | **Certum Open Source Code Signing (cloud)** | €49/year | Individual open-source developers | Your name appears after the fixed words "Open Source Developer". Only for non-commercial open-source releases. Signing uses the SimplySign desktop app and phone approval, not a plain CI key. |
-| **Azure Artifact Signing** (formerly Trusted Signing) | $9.99/month (5,000 signatures) | Organisations in the US, Canada, EU and UK; **individuals only in the US and Canada** | No USB token. Needs an Azure account and identity check. Reputation still builds over time. |
+| **Azure Artifact Signing** (formerly Trusted Signing) | $9.99/month (5,000 signatures) | Organisations in the US, Canada, EU, UK, Australia, New Zealand, Japan, South Korea, Singapore, Switzerland, Norway and Israel; **individuals only in the US and Canada** | No USB token. Needs an Azure account and identity check. Reputation still builds over time. |
 | **Certum Standard OV** | from about €139/year | Anyone | General commercial certificate, not limited to open source. USB card or cloud signing. |
 | **Microsoft Store (MSIX)** | Free account, Microsoft re-signs | Anyone accepted into the Store | No SmartScreen warning for a Store install, but this is a different package and distribution path, not a signature for the current NSIS `.exe`. |
 
@@ -34,8 +34,8 @@ Prices checked 12 December 2026. Check the provider's page before paying.
 
 If the operator is an individual in the US or Canada and wants CI signing
 without a USB token, Azure Artifact Signing at $9.99/month is the next option.
-An organisation in the EU or UK can also use Azure, but it needs a registered
-organisation, not a sole trader account.
+An organisation in any of those countries can also use Azure, but it needs a
+registered organisation, not a sole trader account.
 
 `CODE_SIGNING_POLICY.md` in the repository root is the policy SignPath asks for.
 Submit it with the application.
@@ -69,8 +69,8 @@ that.
 
 Create an Artifact Signing account and certificate profile in Azure, grant the
 build identity the **Artifact Signing Certificate Profile Signer** role, and
-call the signing service from the release job (Microsoft publishes a
-`Trusted-Signing` GitHub Action and `signtool` integration). `electron-builder`
+call the signing service from the release job (Microsoft publishes a GitHub
+Action for the service and a `signtool` integration). `electron-builder`
 can call a custom sign hook if its built-in provider does not cover the account
 setup. Keep the Azure credentials in GitHub Actions secrets, never in the repo.
 
@@ -82,10 +82,11 @@ setup. Keep the Azure credentials in GitHub Actions secrets, never in the repo.
   <https://www.microsoft.com/en-us/wdsi/filesubmission> if it is still flagged.
 - Keep the previous installer and `latest.yml` in `desktop/builds/` so the
   updater can verify the new release.
-- Check the signature before upload:
+- Check the signature before upload. Change the version to the build you are
+  checking:
 
 ```powershell
-Get-AuthenticodeSignature .\Cove-1.0.14-setup.exe
+Get-AuthenticodeSignature .\Cove-1.0.13-setup.exe
 ```
 
 The status should be `Valid`. The signer should be the expected publisher, not
