@@ -154,7 +154,7 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <div className="relative flex min-h-[100dvh] w-full flex-col overflow-hidden bg-ink-900 lg:flex-row">
+    <div className="relative flex min-h-[100dvh] w-full flex-col overflow-x-hidden overflow-y-auto bg-ink-900 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] lg:flex-row">
       <div className="pointer-events-none absolute -left-40 top-[-10%] h-[520px] w-[520px] rounded-full bg-tide-500/10 blur-[120px]" />
       <div className="pointer-events-none absolute bottom-[-20%] right-[-10%] h-[480px] w-[480px] rounded-full bg-indigo-500/10 blur-[120px]" />
 

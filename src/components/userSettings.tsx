@@ -98,7 +98,7 @@ export function UserSettings({ initialTab }: { initialTab?: string }) {
   if (!user) return null;
 
   return (
-    <div className="settings-pane fixed inset-0 z-50 flex flex-col bg-ink-900">
+    <div className="settings-pane fixed inset-0 z-50 flex flex-col bg-ink-900 pt-[env(safe-area-inset-top)]">
       <header className="flex shrink-0 items-center gap-3 border-b border-ink-700 px-4 py-3 sm:px-6">
         <button
           type="button"

@@ -487,7 +487,7 @@ function Workspace() {
       {/* One menu, two places. On a phone it slides over the chat; on a wide
           screen the same element sits in the flow. */}
       <div
-        className={`fixed inset-y-0 left-0 z-40 flex h-full w-[86%] max-w-[330px] shrink-0 overflow-hidden rounded-r-2xl bg-ink-850 shadow-panel transition-transform duration-200 ease-out md:static md:z-auto md:w-auto md:max-w-none md:translate-x-0 md:rounded-none md:bg-transparent md:shadow-none ${
+        className={`absolute inset-y-0 left-0 z-40 flex h-full w-[86%] max-w-[330px] shrink-0 overflow-hidden rounded-r-2xl bg-ink-850 shadow-panel transition-transform duration-200 ease-out md:static md:z-auto md:w-auto md:max-w-none md:translate-x-0 md:rounded-none md:bg-transparent md:shadow-none ${
           mobile === 'channels' ? 'translate-x-0' : '-translate-x-full'
         }`}
       >

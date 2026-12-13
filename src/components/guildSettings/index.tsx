@@ -89,7 +89,7 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-ink-900">
+    <div className="fixed inset-0 z-50 flex flex-col bg-ink-900 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)]">
       <header className="flex shrink-0 items-center gap-3 border-b border-ink-700 px-4 py-3 sm:px-6">
         <button
           type="button"
