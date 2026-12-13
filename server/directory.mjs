@@ -156,7 +156,7 @@ function card(row) {
           <a class="dir-icon" href="/app?join=${id}" style="background:${color}" tabindex="-1" aria-hidden="true">${icon}</a>
           <div class="dir-main">
             <h2><a href="/servers/${id}">${name}</a></h2>
-            ${blurb ? `<p class="dir-blurb">${blurb}</p>` : ''}
+            <p class="dir-blurb">${blurb || 'No description yet.'}</p>
             <p class="dir-meta">${count} ${count === 1 ? 'member' : 'members'}</p>
             ${badge(row) || tagChips(row, true) ? `<p class="dir-tags">${badge(row)}${tagChips(row, true)}</p>` : ''}
           </div>
@@ -254,7 +254,7 @@ export function serverPage(row) {
           }</p>
         </div>
       </div>
-      ${blurb ? `<p class="lede">${blurb}</p>` : ''}
+      <p class="lede">${blurb || 'The owner has not added a description yet.'}</p>
       ${tagChips(row, true) ? `<p class="dir-tags">${tagChips(row, true)}</p>` : ''}
       <p>
         <a class="dir-join dir-big" href="/app?join=${id}">Join ${name}</a>

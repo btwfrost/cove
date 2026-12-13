@@ -91,11 +91,11 @@ async function boot() {
     const emailCode = new URLSearchParams(window.location.search).get('emailInvite');
     if (emailCode && /^[a-f0-9]{16,64}$/i.test(emailCode)) {
       try {
-        const { guild } = await api.acceptEmailInvite(emailCode);
+        const { guild, alreadyMember } = await api.acceptEmailInvite(emailCode);
         emailGuild = guild;
         if (!guilds.some((entry) => entry.id === guild.id)) guilds = [...guilds, guild];
         store.set({ guilds });
-        toast(`You joined ${guild.name}.`, 'success');
+        toast(alreadyMember ? `You are already in ${guild.name}.` : `You joined ${guild.name}.`, 'success');
       } catch (error) {
         toast(
           error instanceof Error ? error.message : 'That invitation did not work.',

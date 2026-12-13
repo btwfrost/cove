@@ -171,7 +171,7 @@ export function addEmailInviteRoutes(express, router, deps) {
     const code = String(req.params.code ?? '');
     if (!/^[a-f0-9]{16,64}$/i.test(code)) return fail(res, 404, 'That invitation is gone.');
     const row = await one(
-      `SELECT e.id, e.accepted_at, e.accepted_by, g.id AS guild_id
+      `SELECT e.id, e.email, e.accepted_at, e.accepted_by, g.id AS guild_id
          FROM email_invites e
          JOIN guilds g ON g.id = e.guild_id
         WHERE e.code = $1`,
@@ -187,6 +187,26 @@ export function addEmailInviteRoutes(express, router, deps) {
       [row.guild_id, req.user.id],
     );
     if (banned) return fail(res, 403, 'You are banned from this server.');
+
+    // The link belongs to the address that received it. An account without an
+    // email can still use it: the link itself is then the only proof.
+    const account = await one('SELECT email FROM users WHERE id = $1', [req.user.id]);
+    const invited = String(row.email ?? '').trim().toLowerCase();
+    const mine = String(account?.email ?? '').trim().toLowerCase();
+    if (invited && mine && invited !== mine) {
+      return fail(
+        res,
+        403,
+        'This invitation was sent to a different email address. Sign in with the address that received it.',
+      );
+    }
+
+    // Already a member? Say so, and leave the link pending for a new person.
+    if (await membership(row.guild_id, req.user.id)) {
+      const payload = await guildPayload(row.guild_id, req.user.id);
+      if (!payload) return fail(res, 404, 'That server is gone.');
+      return res.json({ guild: payload, alreadyMember: true });
+    }
 
     // Claim the link first, so a second person cannot also use it.
     const claimed = await run(

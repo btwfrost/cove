@@ -434,7 +434,9 @@ export const api = {
   emailInvitePreview: (code: string) =>
     request<{ guildName: string; inviter: string; joined: boolean }>(`/invite-email/${code}`),
   acceptEmailInvite: (code: string) =>
-    request<{ guild: Guild }>(`/invite-email/${code}/accept`, { method: 'POST' }),
+    request<{ guild: Guild; alreadyMember?: boolean }>(`/invite-email/${code}/accept`, {
+      method: 'POST',
+    }),
 
   deleteAccount: (password: string, confirm: string) =>
     request<{ ok: true }>('/account', { method: 'DELETE', body: json({ password, confirm }) }),

@@ -12,7 +12,7 @@ import { COLORS } from './shared';
 export function Overview({ guild }: { guild: Guild }) {
   const [name, setName] = useState(guild.name);
   const [color, setColor] = useState(guild.iconColor);
-  const [iconId, setIconId] = useState<string | null>(guild.iconUrl ? null : null);
+  const [iconId, setIconId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const canEdit = guild.role === 'owner' || guild.role === 'admin';
 
