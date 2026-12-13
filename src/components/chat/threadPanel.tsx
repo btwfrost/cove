@@ -147,7 +147,7 @@ export function ThreadPanel({
           const dy = Math.abs(touch.clientY - start.y);
           if (dx >= 60 && dx > dy * 1.6 && Date.now() - start.at < 900) onClose();
         }}
-        className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-ink-700 bg-ink-800 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] lg:relative lg:z-0 lg:w-[340px] lg:shrink-0"
+        className="fixed inset-y-0 right-0 z-40 flex w-full flex-col border-l border-ink-700 bg-ink-800 pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] lg:relative lg:z-0 lg:w-[340px] lg:shrink-0"
       >
         <header className="flex h-12 shrink-0 items-center gap-2 border-b border-ink-700/80 px-3">
           <Reply size={15} className="text-slate-400" />
@@ -215,7 +215,7 @@ export function ThreadPanel({
             Only staff can post in this channel.
           </div>
         ) : (
-        <div className="relative shrink-0 border-t border-white/[0.045] p-2.5">
+        <div className="relative shrink-0 border-t border-white/[0.045] p-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))]">
           {suggestions.length > 0 ? (
             <MentionMenu
               people={suggestions}
