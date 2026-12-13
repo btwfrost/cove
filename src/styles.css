@@ -209,6 +209,14 @@ body[data-cove-theme][data-cove-bg='custom'] {
   background-attachment: fixed, fixed;
 }
 
+/* Settings is a full page, not a card. Keep its surface readable over a
+   picture: the chat behind it must not show through the labels. */
+body[data-cove-theme] .settings-pane,
+body[data-cove-bg='custom'] .settings-pane {
+  background-color: rgb(8 11 17 / 0.96);
+  backdrop-filter: blur(18px);
+}
+
 /* Panels become glass so the picture or the stars can pass through them. */
 body[data-cove-theme='space'] .bg-ink-900,
 body[data-cove-theme='space'] .bg-ink-850,
