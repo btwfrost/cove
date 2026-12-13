@@ -11,6 +11,8 @@ import type {
   EmailInvite,
   Friends,
   Guild,
+  Hangout,
+  HangoutMessage,
   GuildBan,
   GuildRole,
   Message,
@@ -499,6 +501,74 @@ export const api = {
 
   deleteAccount: (password: string, confirm: string) =>
     request<{ ok: true }>('/account', { method: 'DELETE', body: json({ password, confirm }) }),
+
+  billing: () =>
+    request<{
+      configured: boolean;
+      plan: 'free' | 'plus' | 'pro';
+      planName: string;
+      renewsAt: number | null;
+      canManage: boolean;
+      plans: {
+        id: 'free' | 'plus' | 'pro';
+        name: string;
+        priceCents: number;
+        servers: number;
+        blurb: string;
+        features: string[];
+      }[];
+      donationAmounts: number[];
+    }>('/billing'),
+  checkout: (plan: 'plus' | 'pro') =>
+    request<{ url: string }>('/billing/checkout', { method: 'POST', body: json({ plan }) }),
+  confirmBilling: (sessionId: string) =>
+    request<{ ok: true; kind: string; plan?: string; amountCents?: number }>('/billing/confirm', {
+      method: 'POST',
+      body: json({ sessionId }),
+    }),
+  confirmDonation: (sessionId: string) =>
+    request<{ ok: true; kind: string; amountCents?: number }>('/billing/donation/confirm', {
+      method: 'POST',
+      body: json({ sessionId }),
+    }),
+  billingPortal: () =>
+    request<{ url: string }>('/billing/portal', { method: 'POST' }),
+  donate: (amountCents: number) =>
+    request<{ url: string }>('/billing/donate', {
+      method: 'POST',
+      body: json({ amountCents }),
+    }),
+
+  hangouts: () => request<{ hangouts: Hangout[] }>('/hangouts'),
+  createHangout: (body: { name: string; memberIds: string[] }) =>
+    request<{ hangout: Hangout }>('/hangouts', { method: 'POST', body: json(body) }),
+  hangoutMessages: (id: string) =>
+    request<{ messages: HangoutMessage[] }>(`/hangouts/${id}/messages`),
+  sendHangout: (id: string, content: string) =>
+    request<{ message: HangoutMessage }>(`/hangouts/${id}/messages`, {
+      method: 'POST',
+      body: json({ content }),
+    }),
+
+  discordPreview: (body: { guildId: string; token: string }) =>
+    request<{
+      preview: {
+        guildId: string;
+        name: string;
+        iconUrl: string | null;
+        categories: { name: string; position: number }[];
+        channels: { name: string; type: 'text' | 'voice'; topic: string; position: number }[];
+        roles: { name: string; color: string; position: number }[];
+        warnings: string[];
+        counts: { categories: number; channels: number; roles: number };
+      };
+    }>('/import/discord/preview', { method: 'POST', body: json(body) }),
+  discordImport: (body: { guildId: string; token: string }) =>
+    request<{
+      guild: Guild;
+      counts: { categories: number; channels: number; roles: number };
+      warnings: string[];
+    }>('/import/discord', { method: 'POST', body: json(body) }),
 
   botDirectory: () => request<{ bots: BotListing[] }>('/bots/directory'),
   setBotListing: (id: string, body: { listed?: boolean; description?: string }) =>

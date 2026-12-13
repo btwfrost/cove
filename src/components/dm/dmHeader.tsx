@@ -1,4 +1,4 @@
-import { ArrowLeft, Ban, Flag, Phone, PhoneOff } from 'lucide-react';
+import { ArrowLeft, Ban, Flag, HelpCircle, Phone, PhoneOff } from 'lucide-react';
 import { lastSeenLabel } from '../../lib/presence';
 import { openFriends, openModal, store, useApp } from '../../lib/store';
 import type { User } from '../../lib/types';
@@ -62,6 +62,14 @@ export function DmHeader({ peer, status, lastSeen, stale, inCall, onToggleCall }
         </div>
       </button>
       <div className="ml-auto flex items-center gap-1">
+        <a
+          href="/support"
+          className="rounded-lg p-1.5 text-slate-500 transition hover:bg-ink-700 hover:text-slate-200"
+          aria-label="Help and support"
+          title="Help and support"
+        >
+          <HelpCircle size={14} />
+        </a>
         <button
           type="button"
           onClick={openFriends}

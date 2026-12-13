@@ -1,0 +1,341 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ArrowLeft, Loader2, MessageCircle, Plus, Send, UsersRound } from 'lucide-react';
+import { api } from '../lib/api';
+import { closeModal, toast, useApp } from '../lib/store';
+import type { Hangout, HangoutMessage, User } from '../lib/types';
+import { Avatar, Button, Field, Modal, inputClass } from './ui';
+
+/**
+ * Hangouts: a small group chat with friends. This is the first slice; group
+ * voice and video are not here yet. The chat polls while it is open, so it
+ * works before a dedicated realtime event is added.
+ */
+export function HangoutsModal() {
+  const me = useApp((state) => state.user);
+  const friends = useApp((state) => state.friends?.friends ?? []);
+  const [hangouts, setHangouts] = useState<Hangout[]>([]);
+  const [active, setActive] = useState<Hangout | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let alive = true;
+    void api
+      .hangouts()
+      .then(({ hangouts: list }) => {
+        if (alive) setHangouts(list);
+      })
+      .catch((error) => toast(error instanceof Error ? error.message : 'Could not load hangouts.', 'error'))
+      .finally(() => {
+        if (alive) setLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  function addHangout(hangout: Hangout) {
+    setHangouts((list) => [hangout, ...list.filter((entry) => entry.id !== hangout.id)]);
+    setActive(hangout);
+    setCreating(false);
+  }
+
+  return (
+    <Modal
+      title={active ? active.name : creating ? 'Start a hangout' : 'Hangouts'}
+      subtitle={
+        active
+          ? `${active.members.map((member) => member.displayName).join(', ')}`
+          : creating
+            ? 'Pick a few friends. You can talk together in one place.'
+            : 'A small group chat. Group voice and video are next.'
+      }
+      onClose={closeModal}
+      width="max-w-lg"
+    >
+      {active ? (
+        <HangoutChat
+          hangout={active}
+          me={me}
+          onBack={() => setActive(null)}
+        />
+      ) : creating ? (
+        <CreateHangout
+          friends={friends.filter((friend) => friend.id !== me?.id)}
+          onCancel={() => setCreating(false)}
+          onCreated={addHangout}
+        />
+      ) : (
+        <div className="space-y-3">
+          <div className="flex justify-end">
+            <Button type="button" onClick={() => setCreating(true)}>
+              <Plus size={15} /> New hangout
+            </Button>
+          </div>
+          {loading ? (
+            <p className="flex items-center gap-2 py-6 text-sm text-slate-500">
+              <Loader2 size={15} className="animate-spin" /> Loading hangouts…
+            </p>
+          ) : hangouts.length === 0 ? (
+            <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-5 text-center">
+              <UsersRound size={24} className="mx-auto text-slate-500" />
+              <p className="mt-2 text-sm font-medium text-slate-200">No hangouts yet</p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                Make one with a friend or a few friends. Everyone in it sees the same messages.
+              </p>
+            </div>
+          ) : (
+            <ul className="space-y-1.5">
+              {hangouts.map((hangout) => (
+                <li key={hangout.id}>
+                  <button
+                    type="button"
+                    onClick={() => setActive(hangout)}
+                    className="flex w-full items-center gap-3 rounded-xl border border-ink-700 bg-ink-850 px-3 py-2.5 text-left transition hover:border-ink-600 hover:bg-ink-800"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-tide-500/10 text-tide-300">
+                      <MessageCircle size={17} />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-semibold text-slate-100">
+                        {hangout.name}
+                      </span>
+                      <span className="block truncate text-xs text-slate-500">
+                        {hangout.members.length} people ·{' '}
+                        {hangout.members.map((member) => member.displayName).join(', ')}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function CreateHangout({
+  friends,
+  onCancel,
+  onCreated,
+}: {
+  friends: User[];
+  onCancel: () => void;
+  onCreated: (hangout: Hangout) => void;
+}) {
+  const [name, setName] = useState('Hangout');
+  const [chosen, setChosen] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+
+  function toggle(id: string) {
+    setChosen((list) =>
+      list.includes(id) ? list.filter((entry) => entry !== id) : list.length < 9 ? [...list, id] : list,
+    );
+  }
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (busy || !chosen.length) return;
+    setBusy(true);
+    try {
+      const { hangout } = await api.createHangout({ name: name.trim(), memberIds: chosen });
+      onCreated(hangout);
+      toast(`${hangout.name} is open.`, 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not make the hangout.', 'error');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <Field label="Hangout name">
+        <input
+          className={inputClass}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          maxLength={32}
+          minLength={2}
+          required
+        />
+      </Field>
+      <div>
+        <p className="mb-2 text-xs font-medium text-slate-300">
+          Friends <span className="text-slate-500">({chosen.length}/9)</span>
+        </p>
+        {friends.length === 0 ? (
+          <p className="rounded-xl border border-ink-700 bg-ink-900/60 p-3 text-xs leading-relaxed text-slate-500">
+            Add a friend first. Hangouts are for friends, not for strangers.
+          </p>
+        ) : (
+          <div className="max-h-48 space-y-1 overflow-y-auto rounded-xl border border-ink-700 bg-ink-900/60 p-1.5">
+            {friends.map((friend) => {
+              const on = chosen.includes(friend.id);
+              return (
+                <button
+                  key={friend.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => toggle(friend.id)}
+                  className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                    on ? 'bg-tide-500/15 text-white' : 'text-slate-300 hover:bg-ink-800'
+                  }`}
+                >
+                  <Avatar name={friend.displayName} color={friend.avatarColor} size={26} src={friend.avatarUrl} />
+                  <span className="min-w-0 flex-1 truncate text-sm">{friend.displayName}</span>
+                  <span
+                    className={`flex h-4 w-4 items-center justify-center rounded border text-[10px] ${
+                      on ? 'border-tide-400 bg-tide-400 text-ink-900' : 'border-ink-600'
+                    }`}
+                  >
+                    {on ? '✓' : ''}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </div>
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="ghost" onClick={onCancel}>
+          Cancel
+        </Button>
+        <Button type="submit" disabled={busy || !chosen.length || name.trim().length < 2}>
+          {busy ? 'Starting…' : 'Start hangout'}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function HangoutChat({
+  hangout,
+  me,
+  onBack,
+}: {
+  hangout: Hangout;
+  me: User | null;
+  onBack: () => void;
+}) {
+  const [messages, setMessages] = useState<HangoutMessage[]>([]);
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    async function load() {
+      try {
+        const { messages: next } = await api.hangoutMessages(hangout.id);
+        if (alive) setMessages(next);
+      } catch {
+        /* the next poll tries again */
+      } finally {
+        if (alive) setLoading(false);
+      }
+    }
+    void load();
+    const timer = window.setInterval(() => void load(), 3000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [hangout.id]);
+
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [messages.length]);
+
+  async function send() {
+    const content = text.trim();
+    if (!content || busy) return;
+    setBusy(true);
+    try {
+      const { message } = await api.sendHangout(hangout.id, content);
+      setMessages((list) => [...list, message]);
+      setText('');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not send the message.', 'error');
+    }
+    setBusy(false);
+  }
+
+  return (
+    <div className="flex max-h-[68dvh] flex-col">
+      <div className="mb-2 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+          aria-label="Back to hangouts"
+        >
+          <ArrowLeft size={16} />
+        </button>
+        <p className="text-xs text-slate-500">
+          {hangout.members.length} people in this hangout
+        </p>
+      </div>
+      <div className="min-h-48 flex-1 space-y-3 overflow-y-auto rounded-xl border border-ink-700 bg-ink-900/60 p-3">
+        {loading ? (
+          <p className="flex items-center gap-2 text-xs text-slate-500">
+            <Loader2 size={13} className="animate-spin" /> Loading messages…
+          </p>
+        ) : messages.length === 0 ? (
+          <p className="py-8 text-center text-xs text-slate-500">
+            Say hello. This is the start of {hangout.name}.
+          </p>
+        ) : (
+          messages.map((message) => (
+            <div key={message.id} className="flex gap-2">
+              <Avatar
+                name={message.author.displayName}
+                color={message.author.avatarColor}
+                size={28}
+                src={message.author.avatarUrl}
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-xs">
+                  <span className="font-semibold text-slate-200">
+                    {message.author.displayName}
+                  </span>{' '}
+                  <span className="text-slate-600">
+                    {new Date(message.createdAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </p>
+                <p className="whitespace-pre-wrap break-words text-sm leading-relaxed text-slate-300">
+                  {message.content}
+                </p>
+              </div>
+            </div>
+          ))
+        )}
+        <div ref={endRef} />
+      </div>
+      <div className="mt-2 flex items-end gap-2">
+        <textarea
+          className={`${inputClass} max-h-28 min-h-[42px] resize-none`}
+          value={text}
+          onChange={(event) => setText(event.target.value.slice(0, 4000))}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.shiftKey) {
+              event.preventDefault();
+              void send();
+            }
+          }}
+          placeholder={me ? `Message ${hangout.name}` : 'Write a message'}
+          rows={1}
+          maxLength={4000}
+        />
+        <Button type="button" disabled={busy || !text.trim()} onClick={() => void send()}>
+          {busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+        </Button>
+      </div>
+    </div>
+  );
+}

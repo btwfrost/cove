@@ -158,8 +158,10 @@ const LANDING_HEADER = `
           <a href="#compare">Compare</a>
           <a href="/servers">Directory</a>
           <a href="#questions">Questions</a>
+          <a href="/support">Support</a>
         </nav>
         <div class="l-bar-cta">
+          <a class="l-signin" href="/support#donate">Donate</a>
           <a class="l-signin" href="/app">Sign in</a>
           <a class="l-btn l-btn-primary l-btn-sm" href="/app?mode=register">Create free account</a>
         </div>

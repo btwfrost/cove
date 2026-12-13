@@ -13,6 +13,7 @@ import { MicTest } from './micMeter';
 import { PushToggle } from './pushToggle';
 import { SoundSettings } from './soundSettings';
 import { BlockedPeople } from './blockedPeople';
+import { PlanCard } from './support';
 
 type Tab = 'profile' | 'account' | 'notifications' | 'privacy' | 'developer' | 'legal';
 
@@ -304,6 +305,7 @@ function Account() {
 
   return (
     <div className="space-y-4">
+      <PlanCard />
       <AccountSecurity />
       <RecoveryCodesPanel />
 

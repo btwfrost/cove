@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: '15 8 * * *'
   workflow_dispatch:
+    inputs:
+      test_failure:
+        description: 'Force a failure to test the alert issue'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,6 +27,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: Simulate failure (test only)
+        if: ${{ inputs.test_failure }}
+        run: |
+          echo 'Forced quota failure requested by the test run.'
+          exit 1
 
       - name: Check Neon compute use
         env:

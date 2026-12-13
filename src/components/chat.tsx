@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Hash, Lock, Pin, Search, UserPlus, Users, Volume2 } from 'lucide-react';
+import { ArrowLeft, Hash, HelpCircle, Lock, Pin, Search, UserPlus, Users, Volume2 } from 'lucide-react';
 import { channelById, guildById, openModal, store, useApp } from '../lib/store';
 import {
   cancelWarmReads,
@@ -182,6 +182,14 @@ export function ChatView() {
               <UserPlus size={17} />
             </button>
           ) : null}
+          <a
+            href="/support"
+            className="rounded-lg p-2 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+            title="Help and support"
+            aria-label="Help and support"
+          >
+            <HelpCircle size={17} />
+          </a>
           <button
             type="button"
             onClick={() => store.set({ mobile: 'members' })}

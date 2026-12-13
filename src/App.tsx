@@ -22,6 +22,7 @@ import { DmSidebar, DmView } from './components/direct';
 import { LegalPage } from './components/legal';
 import { ContactPage } from './components/contact';
 import { StatusPage } from './components/status';
+import { SupportPage } from './components/support';
 import { ResetPage } from './components/reset';
 import { AdminPage } from './components/admin';
 import { BotsPage } from './components/bots';
@@ -263,7 +264,11 @@ export default function App() {
         return;
       }
     }
-    if (/^\/(settings|terms|privacy|rules|contact|status|admin|bots|invite)/.test(here)) return;
+    if (
+      /^\/(settings|terms|privacy|rules|contact|status|admin|bots|invite|support|plans|pricing)/.test(here)
+    ) {
+      return;
+    }
     let next = '/';
     if (activeDmId) next = `/dm/${activeDmId}`;
     else if (view === 'friends') next = '/friends';
@@ -314,6 +319,9 @@ export default function App() {
   }
   if (legalPath === '/contact') return <ContactPage />;
   if (legalPath === '/status') return <StatusPage />;
+  if (legalPath === '/support' || legalPath === '/plans' || legalPath === '/pricing') {
+    return <SupportPage />;
+  }
   if (legalPath === '/reset') return <ResetPage />;
   if (legalPath === '/admin') return <AdminPage />;
 

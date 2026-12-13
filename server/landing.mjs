@@ -442,11 +442,12 @@ const BODY = `
           <div class="l-cta">
             <a class="l-btn l-btn-primary" href="/app?mode=register">Create your free account</a>
             <a class="l-btn l-btn-ghost" href="/app">Sign in</a>
+            <a class="l-btn l-btn-ghost" href="/support#donate">Donate</a>
           </div>
           <ul class="l-trust">
             <li>No phone number</li>
             <li>No ads</li>
-            <li>No Nitro</li>
+            <li>Optional paid plans</li>
             <li>No server to run</li>
           </ul>
         </div>
@@ -478,7 +479,7 @@ const BODY = `
           <li><b>8 seats</b><span>per voice room, peer to peer</span></li>
           <li><b>1 small app</b><span>serves the site, chat and voice signalling</span></li>
           <li><b>10 MB · 8 MB</b><span>pictures, files and short clips</span></li>
-          <li><b>MIT</b><span>all of the code, no paid tier</span></li>
+          <li><b>MIT</b><span>all of the code, free to run</span></li>
         </ul>
       </section>
 

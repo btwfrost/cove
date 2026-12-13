@@ -21,6 +21,7 @@ import type { GuildMember, User } from '../lib/types';
 import { lastSeenLabel } from '../lib/presence';
 import { useNow } from '../lib/useNow';
 import { Avatar, Banner, Button, STATUS_LABEL } from './ui';
+import { PlanBadge } from './support';
 import { blockPerson, copyText, openDmWith } from './layout/actions';
 import {
   acceptFriendRequest,
@@ -185,6 +186,7 @@ export function UserProfileModal({
                   BOT
                 </span>
               ) : null}
+              <PlanBadge plan={person.plan} />
               {role ? (
                 <span className="flex items-center gap-1 rounded bg-white/[0.06] px-1.5 py-px text-[10px] font-semibold text-slate-300">
                   {role === 'owner' ? <Crown size={9} /> : role === 'admin' ? <Shield size={9} /> : null}

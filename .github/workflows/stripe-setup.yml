@@ -1,0 +1,45 @@
+name: Set up Stripe billing
+
+# One-time setup, started by hand after the billing build is live. It copies
+# the GitHub Stripe key to Fly and creates the webhook with its signing secret.
+# The key and the signing secret are never printed.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  configure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Copy the Stripe key to Fly
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          STRIPE_API: ${{ secrets.STRIPE_API }}
+        run: |
+          set -euo pipefail
+          flyctl secrets set STRIPE_API="$STRIPE_API" --app covevoice
+
+      - name: Create the Stripe webhook
+        id: webhook
+        env:
+          STRIPE_API: ${{ secrets.STRIPE_API }}
+        run: node scripts/stripe-setup.mjs
+
+      - name: Copy the webhook signing secret to Fly
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          WEBHOOK_SECRET: ${{ steps.webhook.outputs.webhook_secret }}
+        run: |
+          set -euo pipefail
+          flyctl secrets set STRIPE_WEBHOOK_SECRET="$WEBHOOK_SECRET" --app covevoice

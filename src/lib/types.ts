@@ -24,6 +24,9 @@ export type User = {
   isOperator?: boolean;
   /** A bot account: it acts with a token and never signs in. */
   isBot?: boolean;
+  /** Paid plan saved from Stripe. */
+  plan?: 'free' | 'plus' | 'pro';
+  planRenewsAt?: number | null;
 };
 
 export type Role = 'owner' | 'admin' | 'member';
@@ -259,6 +262,22 @@ export type DirectMessage = { id: string; peer: User };
 
 export type DmSummary = { dm: DirectMessage; unread: number };
 
+export type Hangout = {
+  id: string;
+  name: string;
+  ownerId: string;
+  createdAt: number;
+  members: User[];
+};
+
+export type HangoutMessage = {
+  id: string;
+  hangoutId: string;
+  author: User;
+  content: string;
+  createdAt: number;
+};
+
 /** Which of the three channel powers an override speaks about. */
 export type ChannelPermissionName = 'viewChannel' | 'sendMessages' | 'addReactions';
 
@@ -285,6 +304,7 @@ export type ModalState =
   | { kind: 'user-profile'; userId: string; guildId?: string }
   | { kind: 'join-invite'; code?: string }
   | { kind: 'new-dm' }
+  | { kind: 'hangouts' }
   | {
       kind: 'report';
       target: { userId?: string; messageId?: string; dmMessageId?: string; label: string };

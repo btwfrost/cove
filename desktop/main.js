@@ -838,6 +838,15 @@ function buildMenu() {
           { label: 'Check for updates', click: () => void checkForUpdates(true) },
           { label: `Version ${app.getVersion()}`, enabled: false },
           { type: 'separator' },
+          {
+            label: 'Help and support',
+            click: () => void shell.openExternal(`${SITE}/support`),
+          },
+          {
+            label: 'Donate to Cove',
+            click: () => void shell.openExternal(`${SITE}/support#donate`),
+          },
+          { type: 'separator' },
           { label: 'Open covevoice.com in the browser', click: () => void shell.openExternal(SITE) },
           { type: 'separator' },
           {

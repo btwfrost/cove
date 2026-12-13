@@ -267,7 +267,7 @@ export function Modal({
     >
       <div
         ref={ref}
-        className={`w-full ${width} animate-pop-in rounded-t-3xl border border-ink-600 bg-ink-800 p-6 shadow-panel sm:rounded-3xl`}
+        className={`max-h-[calc(100dvh-1rem)] w-full overflow-y-auto ${width} animate-pop-in rounded-t-3xl border border-ink-600 bg-ink-800 p-6 shadow-panel sm:max-h-[calc(100dvh-3rem)] sm:rounded-3xl`}
         role="dialog"
         aria-modal="true"
         aria-label={title}

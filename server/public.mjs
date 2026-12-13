@@ -17,5 +17,6 @@ export function publicUser(row) {
     avatarUrl: mediaUrl(row.avatar_media_id),
     bannerUrl: mediaUrl(row.banner_media_id),
     isBot: Boolean(row.is_bot),
+    plan: ['plus', 'pro'].includes(row.plan) ? row.plan : 'free',
   };
 }

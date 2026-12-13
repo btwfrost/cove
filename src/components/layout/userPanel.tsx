@@ -6,6 +6,7 @@ import { setDeafened, setMuted } from '../../lib/voice';
 import type { PresenceStatus } from '../../lib/types';
 import { Avatar, STATUS_LABEL, StatusDot } from '../ui';
 import { IconButton } from './iconButton';
+import { PlanBadge } from '../support';
 
 /* ----------------------------------------------------------- user panel */
 
@@ -91,8 +92,9 @@ export function UserPanel() {
             src={user.avatarUrl}
           />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[0.82rem] font-semibold text-slate-100">
-              {user.displayName}
+            <span className="flex items-center gap-1 truncate text-[0.82rem] font-semibold text-slate-100">
+              <span className="truncate">{user.displayName}</span>
+              <PlanBadge plan={user.plan} />
             </span>
             <span className="block truncate text-[10px] text-slate-500">@{user.username}</span>
           </span>

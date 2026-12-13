@@ -69,6 +69,19 @@ let cachedAt = 0;
 let lastCounts = null;
 const STATUS_CACHE_MS = 5000;
 
+/**
+ * Fill the public counts once at boot. A boot already touches the database,
+ * and a snapshot makes the status page useful without a minute-by-minute
+ * query that would keep a free Neon compute awake.
+ */
+export async function warmStatusCounts() {
+  try {
+    lastCounts = await counts();
+  } catch {
+    // The status page can still show uptime and say counts are not checked.
+  }
+}
+
 export async function statusHandler(req, res) {
   if (process.env.COVE_STATUS_LOG === '1') {
     const userAgent = String(req.get('user-agent') ?? '').slice(0, 160);

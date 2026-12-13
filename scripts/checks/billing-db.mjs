@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import test from 'node:test';
+
+// Run against a disposable Postgres with DATABASE_URL. This checks the database
+// side of the Stripe webhook: plan changes, donations, and duplicate events.
+process.env.STRIPE_API ||= 'sk_test_fake';
+process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test';
+
+const db = await import('../../server/db.mjs');
+const { stripeWebhook } = await import('../../server/billing.mjs');
+await db.initDb();
+
+const userId = crypto.randomUUID();
+await db.run(
+  `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
+   VALUES ($1, 'billing_test', 'Billing Test', 'x', '#3ee0bb', '1000', 'online', $2)`,
+  [userId, Date.now()],
+);
+
+function request(raw, event) {
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signature = crypto
+    .createHmac('sha256', process.env.STRIPE_WEBHOOK_SECRET)
+    .update(`${timestamp}.${raw}`)
+    .digest('hex');
+  const response = {
+    code: 200,
+    body: null,
+    status(code) {
+      this.code = code;
+      return this;
+    },
+    json(body) {
+      this.body = body;
+      return this;
+    },
+  };
+  return {
+    req: {
+      body: Buffer.from(raw),
+      headers: { 'stripe-signature': `t=${timestamp},v1=${signature}` },
+    },
+    res: response,
+    event,
+  };
+}
+
+async function send(event) {
+  const raw = JSON.stringify(event);
+  const wrapped = request(raw, event);
+  await stripeWebhook(wrapped.req, wrapped.res);
+  return wrapped.res;
+}
+
+test.after(async () => {
+  await db.closeDb();
+});
+
+test('checkout makes a subscription active', async () => {
+  const event = {
+    id: 'evt_sub_1',
+    type: 'checkout.session.completed',
+    data: {
+      object: {
+        id: 'cs_test_1',
+        mode: 'subscription',
+        customer: 'cus_test_1',
+        subscription: 'sub_test_1',
+        metadata: { cove_kind: 'subscription', cove_user_id: userId, cove_plan: 'plus' },
+      },
+    },
+  };
+  const response = await send(event);
+  assert.equal(response.code, 200);
+  const user = await db.one('SELECT plan, stripe_customer_id, stripe_subscription_id FROM users WHERE id = $1', [userId]);
+  assert.equal(user.plan, 'plus');
+  assert.equal(user.stripe_customer_id, 'cus_test_1');
+  assert.equal(user.stripe_subscription_id, 'sub_test_1');
+});
+
+test('a donation is recorded once', async () => {
+  const event = {
+    id: 'evt_donation_1',
+    type: 'checkout.session.completed',
+    data: {
+      object: {
+        id: 'cs_donation_1',
+        amount_total: 500,
+        currency: 'usd',
+        payment_status: 'paid',
+        metadata: { cove_kind: 'donation', cove_user_id: userId },
+      },
+    },
+  };
+  assert.equal((await send(event)).code, 200);
+  assert.equal((await send(event)).code, 200, 'a retried event is harmless');
+  const rows = await db.all('SELECT amount_cents FROM donations WHERE session_id = $1', ['cs_donation_1']);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].amount_cents, 500);
+});
+
+test('ending the subscription returns the account to free', async () => {
+  const event = {
+    id: 'evt_sub_deleted_1',
+    type: 'customer.subscription.deleted',
+    data: {
+      object: {
+        id: 'sub_test_1',
+        customer: 'cus_test_1',
+        status: 'canceled',
+        metadata: { cove_user_id: userId, cove_plan: 'plus' },
+      },
+    },
+  };
+  assert.equal((await send(event)).code, 200);
+  const user = await db.one('SELECT plan FROM users WHERE id = $1', [userId]);
+  assert.equal(user.plan, 'free');
+});
+
+test('a bad signature is refused', async () => {
+  const raw = JSON.stringify({ id: 'evt_bad', type: 'test' });
+  const response = {
+    code: 0,
+    status(code) {
+      this.code = code;
+      return this;
+    },
+    json() {
+      return this;
+    },
+  };
+  await stripeWebhook({ body: Buffer.from(raw), headers: { 'stripe-signature': 't=1,v1=00' } }, response);
+  assert.equal(response.code, 400);
+});

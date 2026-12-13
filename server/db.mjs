@@ -341,6 +341,27 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT
 ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_codes TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_media_id TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS banner_media_id TEXT;
+-- Paid plans. Stripe is the source of truth; these columns are a local copy
+-- so a page load does not call Stripe.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_renews_at BIGINT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT;
+CREATE TABLE IF NOT EXISTS stripe_events (
+  id         TEXT PRIMARY KEY,
+  type       TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS donations (
+  session_id   TEXT PRIMARY KEY,
+  user_id      TEXT REFERENCES users(id) ON DELETE SET NULL,
+  amount_cents INTEGER NOT NULL,
+  currency     TEXT NOT NULL DEFAULT 'usd',
+  status       TEXT NOT NULL DEFAULT 'paid',
+  created_at   BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_donations_created ON donations(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_users_stripe_customer ON users(stripe_customer_id);
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS icon_media_id TEXT;
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS require_admin_2fa BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE dm_messages ADD COLUMN IF NOT EXISTS media_id TEXT;
@@ -467,6 +488,27 @@ CREATE INDEX IF NOT EXISTS idx_friendships_addressee ON friendships(addressee_id
 CREATE INDEX IF NOT EXISTS idx_friendships_requester ON friendships(requester_id, status);
 CREATE INDEX IF NOT EXISTS idx_dm_messages_dm ON dm_messages(dm_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_dms_users ON dms(user_a, user_b);
+CREATE TABLE IF NOT EXISTS hangouts (
+  id         TEXT PRIMARY KEY,
+  name       TEXT NOT NULL,
+  owner_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS hangout_members (
+  hangout_id TEXT NOT NULL REFERENCES hangouts(id) ON DELETE CASCADE,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  joined_at  BIGINT NOT NULL,
+  PRIMARY KEY (hangout_id, user_id)
+);
+CREATE TABLE IF NOT EXISTS hangout_messages (
+  id         TEXT PRIMARY KEY,
+  hangout_id TEXT NOT NULL REFERENCES hangouts(id) ON DELETE CASCADE,
+  author_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  content    TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_hangout_members_user ON hangout_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_hangout_messages_time ON hangout_messages(hangout_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_login_challenges_expiry ON login_challenges(expires_at);
 CREATE INDEX IF NOT EXISTS idx_reports_created ON reports(created_at);
 CREATE INDEX IF NOT EXISTS idx_reports_target ON reports(target_user_id);
@@ -481,6 +523,7 @@ CREATE INDEX IF NOT EXISTS idx_messages_author ON messages(author_id, created_at
 CREATE INDEX IF NOT EXISTS idx_dm_messages_author ON dm_messages(author_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_media_created ON media(created_at);
 CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
+CREATE INDEX IF NOT EXISTS idx_users_plan ON users(plan);
 
 -- Message search asks for a part of a word, so it needs a trigram index. The
 -- extension is not on every host; if it is missing, search still works and

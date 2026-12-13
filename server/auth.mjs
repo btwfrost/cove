@@ -162,7 +162,8 @@ export async function userByToken(token) {
   if (!token) return null;
   const row = await one(
     `SELECT u.id, u.username, u.display_name, u.avatar_color, u.status, u.tag,
-            u.accent, u.bio, u.totp_enabled, u.avatar_media_id, u.banner_media_id
+            u.accent, u.bio, u.totp_enabled, u.avatar_media_id, u.banner_media_id,
+            u.email, u.plan, u.plan_renews_at, u.stripe_customer_id, u.stripe_subscription_id
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = $1 AND s.created_at > $2`,
     [token, Date.now() - SESSION_MS],
@@ -180,6 +181,11 @@ export async function userByToken(token) {
     avatarUrl: row.avatar_media_id ? `/api/media/${row.avatar_media_id}` : null,
     bannerUrl: row.banner_media_id ? `/api/media/${row.banner_media_id}` : null,
     twoFactorEnabled: Boolean(row.totp_enabled),
+    email: row.email ?? null,
+    plan: row.plan ?? 'free',
+    planRenewsAt: row.plan_renews_at ? Number(row.plan_renews_at) : null,
+    stripeCustomerId: row.stripe_customer_id ?? null,
+    stripeSubscriptionId: row.stripe_subscription_id ?? null,
   };
 }
 

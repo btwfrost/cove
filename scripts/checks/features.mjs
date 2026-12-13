@@ -387,6 +387,30 @@ async function runTest(t) {
     "INSERT INTO friendships (id, requester_id, addressee_id, status, created_at) VALUES ($1, $2, $3, 'accepted', $4)",
     [crypto.randomUUID(), ownerId, memberId, now],
   );
+  const hangout = await apiFetch(base, '/api/hangouts', {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'Friday Hangout', memberIds: [memberId] },
+  });
+  assert.equal(hangout.status, 201, `hangout: ${JSON.stringify(hangout.data)}`);
+  assert.equal(hangout.data.hangout.members.length, 2, 'owner and member are in the hangout');
+  const hangoutId = hangout.data.hangout.id;
+  const hangoutMessage = await apiFetch(base, `/api/hangouts/${hangoutId}/messages`, {
+    method: 'POST',
+    cookie: member,
+    body: { content: 'Hello from the hangout.' },
+  });
+  assert.equal(hangoutMessage.status, 201, `hangout message: ${JSON.stringify(hangoutMessage.data)}`);
+  const hangoutList = await apiFetch(base, '/api/hangouts', { cookie: member });
+  assert.ok(
+    hangoutList.data.hangouts.some((entry) => entry.id === hangoutId),
+    'the member sees the hangout',
+  );
+  const hangoutMessages = await apiFetch(base, `/api/hangouts/${hangoutId}/messages`, {
+    cookie: owner,
+  });
+  assert.equal(hangoutMessages.data.messages.at(-1)?.content, 'Hello from the hangout.');
+
   const dm = await apiFetch(base, '/api/dms', {
     method: 'POST',
     cookie: owner,

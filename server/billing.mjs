@@ -1,0 +1,449 @@
+import crypto from 'node:crypto';
+import { one, run } from './db.mjs';
+
+/**
+ * Small Stripe client for Cove.
+ *
+ * Stripe keys stay on the server. The browser only gets a Checkout or customer
+ * portal URL. There is no Stripe package here: the API is a form POST, so the
+ * app stays small and the calls are easy to test with a fake server.
+ */
+
+export const PLANS = {
+  free: {
+    id: 'free',
+    name: 'Cove Free',
+    priceCents: 0,
+    servers: 5,
+    blurb: 'Everything you need to talk with friends.',
+    features: ['5 servers', 'Text, voice and video calls', '10 MB pictures and files', '8 MB clips'],
+  },
+  plus: {
+    id: 'plus',
+    name: 'Cove Plus',
+    priceCents: 500,
+    servers: 10,
+    blurb: 'More room for your groups and projects.',
+    features: ['10 servers', 'Everything in Free', 'A Plus badge on your profile', 'Help keep Cove online'],
+  },
+  pro: {
+    id: 'pro',
+    name: 'Cove Pro',
+    priceCents: 1000,
+    servers: 25,
+    blurb: 'For busy communities and small teams.',
+    features: ['25 servers', 'Everything in Plus', 'A Pro badge on your profile', 'Early access to new features'],
+  },
+};
+
+export const DONATION_AMOUNTS = [300, 500, 1000, 2500];
+const MAX_DONATION = 50000;
+
+export function planMaxGuilds(plan) {
+  return PLANS[String(plan ?? 'free')]?.servers ?? PLANS.free.servers;
+}
+
+export function billingConfigured() {
+  return Boolean(String(process.env.STRIPE_API || process.env.STRIPE_SECRET_KEY || '').trim());
+}
+
+function secretKey() {
+  return String(process.env.STRIPE_API || process.env.STRIPE_SECRET_KEY || '').trim();
+}
+
+function baseUrl() {
+  return String(process.env.STRIPE_API_BASE || 'https://api.stripe.com').replace(/\/$/, '');
+}
+
+export function siteOrigin() {
+  return String(process.env.SITE_ORIGIN || 'https://covevoice.com').replace(/\/$/, '');
+}
+
+function add(form, key, value) {
+  if (value === undefined || value === null || value === '') return;
+  form.append(key, String(value));
+}
+
+async function stripeGet(path) {
+  const key = secretKey();
+  if (!key) {
+    const error = new Error('Billing is not set up yet.');
+    error.status = 503;
+    throw error;
+  }
+  const response = await fetch(`${baseUrl()}${path}`, {
+    headers: {
+      authorization: `Bearer ${key}`,
+      accept: 'application/json',
+      'user-agent': 'Cove/1 billing',
+    },
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error(data?.error?.message || 'Stripe did not accept that request.');
+    error.status = 502;
+    throw error;
+  }
+  return data;
+}
+
+async function stripePost(path, params) {
+  const key = secretKey();
+  if (!key) {
+    const error = new Error('Billing is not set up yet.');
+    error.status = 503;
+    throw error;
+  }
+  const response = await fetch(`${baseUrl()}${path}`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${key}`,
+      'content-type': 'application/x-www-form-urlencoded',
+      'user-agent': 'Cove/1 billing',
+    },
+    body: params.toString(),
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error(data?.error?.message || 'Stripe did not accept that request.');
+    error.status = 502;
+    throw error;
+  }
+  return data;
+}
+
+function checkoutUrls(origin, plan) {
+  if (plan === 'donation') {
+    return {
+      success: `${origin}/support?donation=thanks&session_id={CHECKOUT_SESSION_ID}`,
+      cancel: `${origin}/support?donation=cancelled`,
+    };
+  }
+  return {
+    success: `${origin}/settings/account?billing=success&session_id={CHECKOUT_SESSION_ID}`,
+    cancel: `${origin}/settings/account?billing=cancelled`,
+  };
+}
+
+/** Starts a Stripe Checkout session and returns its hosted URL. */
+export async function createCheckout({ user, plan, donationCents }) {
+  const origin = siteOrigin();
+  const isDonation = plan === 'donation';
+  if (!isDonation && !PLANS[plan]) {
+    const error = new Error('That plan is not available.');
+    error.status = 400;
+    throw error;
+  }
+  const amount = isDonation ? Number(donationCents) : PLANS[plan].priceCents;
+  if (!Number.isInteger(amount) || amount < 100 || amount > MAX_DONATION) {
+    const error = new Error('Choose a donation from $1 to $500.');
+    error.status = 400;
+    throw error;
+  }
+
+  const form = new URLSearchParams();
+  add(form, 'mode', isDonation ? 'payment' : 'subscription');
+  add(form, 'success_url', checkoutUrls(origin, isDonation ? 'donation' : plan).success);
+  add(form, 'cancel_url', checkoutUrls(origin, isDonation ? 'donation' : plan).cancel);
+  add(form, 'payment_method_types[0]', 'card');
+  add(form, 'allow_promotion_codes', 'true');
+  add(form, 'line_items[0][quantity]', '1');
+  add(form, 'line_items[0][price_data][currency]', 'usd');
+  add(form, 'line_items[0][price_data][unit_amount]', amount);
+  add(
+    form,
+    'line_items[0][price_data][product_data][name]',
+    isDonation ? 'Donation to Cove' : PLANS[plan].name,
+  );
+  add(
+    form,
+    'line_items[0][price_data][product_data][description]',
+    isDonation
+      ? 'A one-time gift to help pay for Cove.'
+      : `${PLANS[plan].servers} servers, billed every month.`,
+  );
+  if (!isDonation) add(form, 'line_items[0][price_data][recurring][interval]', 'month');
+
+  add(form, 'metadata[cove_kind]', isDonation ? 'donation' : 'subscription');
+  add(form, 'metadata[cove_plan]', isDonation ? 'donation' : plan);
+  add(form, 'client_reference_id', user?.id ?? '');
+  if (user?.id) {
+    add(form, 'metadata[cove_user_id]', user.id);
+    add(form, 'subscription_data[metadata][cove_user_id]', user.id);
+    add(form, 'subscription_data[metadata][cove_plan]', plan);
+  }
+  if (user?.stripe_customer_id) {
+    add(form, 'customer', user.stripe_customer_id);
+  } else if (user?.email) {
+    add(form, 'customer_email', user.email);
+  }
+  if (isDonation) {
+    add(form, 'submit_type', 'donate');
+    add(form, 'customer_creation', 'if_required');
+  }
+
+  const session = await stripePost('/v1/checkout/sessions', form);
+  if (!session?.url) {
+    const error = new Error('Stripe did not return a checkout link.');
+    error.status = 502;
+    throw error;
+  }
+  return { url: session.url, id: session.id };
+}
+
+/** A Stripe-hosted page for invoices, cards and cancellation. */
+export async function createPortal(customerId) {
+  if (!customerId) {
+    const error = new Error('There is no paid subscription to manage.');
+    error.status = 400;
+    throw error;
+  }
+  const form = new URLSearchParams();
+  add(form, 'customer', customerId);
+  add(form, 'return_url', `${siteOrigin()}/settings/account`);
+  const session = await stripePost('/v1/billing_portal/sessions', form);
+  if (!session?.url) {
+    const error = new Error('Stripe did not return a billing link.');
+    error.status = 502;
+    throw error;
+  }
+  return session.url;
+}
+
+/**
+ * Reads a completed Checkout session from Stripe. The success redirect and
+ * the webhook both use this shape. A browser session id is not trusted by
+ * itself; Stripe must say that it is paid and belongs to this account.
+ */
+export async function confirmCheckout({ user, sessionId }) {
+  if (!/^cs_[A-Za-z0-9_]+$/.test(String(sessionId ?? ''))) {
+    const error = new Error('That checkout is not valid.');
+    error.status = 400;
+    throw error;
+  }
+  const session = await stripeGet(`/v1/checkout/sessions/${encodeURIComponent(sessionId)}`);
+  const owner = String(session?.metadata?.cove_user_id ?? session?.client_reference_id ?? '');
+  if (user?.id && owner && owner !== user.id) {
+    const error = new Error('That checkout belongs to another account.');
+    error.status = 403;
+    throw error;
+  }
+  const kind = String(session?.metadata?.cove_kind ?? '');
+  if (kind === 'donation') {
+    if (session?.payment_status !== 'paid') {
+      const error = new Error('That donation is not paid yet.');
+      error.status = 400;
+      throw error;
+    }
+    await run(
+      `INSERT INTO donations (session_id, user_id, amount_cents, currency, status, created_at)
+       VALUES ($1, $2, $3, $4, 'paid', $5)
+       ON CONFLICT (session_id) DO NOTHING`,
+      [session.id, user?.id ?? null, Number(session.amount_total) || 0, String(session.currency ?? 'usd'), Date.now()],
+    );
+    return { kind, amountCents: Number(session.amount_total) || 0 };
+  }
+  if (kind !== 'subscription' || !user?.id) {
+    const error = new Error('That checkout is not a plan.');
+    error.status = 400;
+    throw error;
+  }
+  if (session?.status !== 'complete' && session?.payment_status !== 'paid') {
+    const error = new Error('The payment is not complete yet.');
+    error.status = 400;
+    throw error;
+  }
+  const plan = PLANS[session.metadata?.cove_plan] ? session.metadata.cove_plan : 'plus';
+  await grantBusiness(user.id, plan, session.customer, session.subscription);
+  return { kind, plan };
+}
+
+/** The signed-in account's plan and billing state. */
+export async function billingSummary(user) {
+  let current = user;
+  // A cancellation through the Stripe portal has no app callback. A settings
+  // read is a good moment to ask Stripe for the real state once.
+  if (billingConfigured() && user.stripe_subscription_id) {
+    try {
+      const subscription = await stripeGet(
+        `/v1/subscriptions/${encodeURIComponent(user.stripe_subscription_id)}`,
+      );
+      await applySubscription(subscription);
+      current = (await one('SELECT * FROM users WHERE id = $1', [user.id])) ?? user;
+    } catch {
+      // Keep the saved copy if Stripe is briefly unavailable.
+    }
+  }
+  const limits = PLANS[current.plan] ?? PLANS.free;
+  return {
+    configured: billingConfigured(),
+    plan: limits.id,
+    planName: limits.name,
+    renewsAt: current.plan_renews_at ? Number(current.plan_renews_at) : null,
+    canManage: Boolean(current.stripe_customer_id),
+    plans: Object.values(PLANS).map((entry) => ({
+      id: entry.id,
+      name: entry.name,
+      priceCents: entry.priceCents,
+      servers: entry.servers,
+      blurb: entry.blurb,
+      features: entry.features,
+    })),
+    donationAmounts: DONATION_AMOUNTS,
+  };
+}
+
+/** Stripe signature check: HMAC of "<timestamp>.<raw body>". */
+export function verifyStripeSignature(rawBody, header, secret) {
+  if (!rawBody || !header || !secret) return false;
+  const parts = String(header).split(',');
+  let timestamp = null;
+  const signatures = [];
+  for (const part of parts) {
+    const index = part.indexOf('=');
+    if (index < 0) continue;
+    const key = part.slice(0, index);
+    const value = part.slice(index + 1);
+    if (key === 't') timestamp = value;
+    else if (key === 'v1') signatures.push(value);
+  }
+  if (!timestamp || !signatures.length) return false;
+  const age = Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp));
+  if (!Number.isFinite(age) || age > 300) return false;
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`${timestamp}.${rawBody.toString('utf8')}`)
+    .digest('hex');
+  const left = Buffer.from(expected, 'hex');
+  return signatures.some((value) => {
+    const right = Buffer.from(String(value), 'hex');
+    return right.length === left.length && crypto.timingSafeEqual(left, right);
+  });
+}
+
+async function grantBusiness(userId, plan, customerId, subscriptionId) {
+  if (!userId) return;
+  await run(
+    `UPDATE users
+        SET plan = $1,
+            stripe_customer_id = COALESCE($2, stripe_customer_id),
+            stripe_subscription_id = COALESCE($3, stripe_subscription_id)
+      WHERE id = $4`,
+    [PLANS[plan] ? plan : 'free', customerId || null, subscriptionId || null, userId],
+  );
+}
+
+async function applySubscription(object, deleted = false) {
+  const userId = object?.metadata?.cove_user_id ?? null;
+  const customerId = object?.customer ?? null;
+  let account = null;
+  if (userId) account = await one('SELECT id FROM users WHERE id = $1', [userId]);
+  if (!account && customerId) {
+    account = await one('SELECT id FROM users WHERE stripe_customer_id = $1', [customerId]);
+  }
+  if (!account) return;
+  const active = !deleted && ['active', 'trialing', 'past_due'].includes(String(object?.status));
+  const plan = active && PLANS[object?.metadata?.cove_plan] ? object.metadata.cove_plan : 'free';
+  const renews = Number(object?.current_period_end);
+  await run(
+    `UPDATE users
+        SET plan = $1,
+            stripe_customer_id = COALESCE($2, stripe_customer_id),
+            stripe_subscription_id = $3,
+            plan_renews_at = $4
+      WHERE id = $5`,
+    [
+      plan,
+      customerId,
+      active ? object.id : null,
+      Number.isFinite(renews) && renews > 0 ? renews * 1000 : null,
+      account.id,
+    ],
+  );
+}
+
+async function handleEvent(event) {
+  const object = event?.data?.object ?? {};
+  if (event?.type === 'checkout.session.completed') {
+    const kind = object?.metadata?.cove_kind;
+    if (kind === 'donation') {
+      await run(
+        `INSERT INTO donations (session_id, user_id, amount_cents, currency, status, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (session_id) DO NOTHING`,
+        [
+          object.id,
+          object.metadata?.cove_user_id ?? null,
+          Number(object.amount_total) || 0,
+          String(object.currency ?? 'usd'),
+          'paid',
+          Date.now(),
+        ],
+      );
+    } else if (kind === 'subscription') {
+      await grantBusiness(
+        object.metadata?.cove_user_id,
+        object.metadata?.cove_plan,
+        object.customer,
+        object.subscription,
+      );
+    }
+  }
+  if (
+    event?.type === 'customer.subscription.created' ||
+    event?.type === 'customer.subscription.updated'
+  ) {
+    await applySubscription(object);
+  }
+  if (event?.type === 'customer.subscription.deleted') {
+    await applySubscription(object, true);
+  }
+}
+
+/**
+ * Stripe's webhook. The body must be the raw bytes, never parsed JSON, or the
+ * signature cannot prove that Stripe sent it.
+ */
+export async function stripeWebhook(req, res) {
+  const key = secretKey();
+  const webhookSecret = String(process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+  if (!key || !webhookSecret) {
+    res.status(503).json({ error: 'Billing webhook is not configured.' });
+    return;
+  }
+  const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+  if (!verifyStripeSignature(raw, req.headers['stripe-signature'], webhookSecret)) {
+    res.status(400).json({ error: 'Bad Stripe signature.' });
+    return;
+  }
+  let event;
+  try {
+    event = JSON.parse(raw.toString('utf8'));
+  } catch {
+    res.status(400).json({ error: 'Bad Stripe event.' });
+    return;
+  }
+  const id = String(event?.id ?? '');
+  if (!id) {
+    res.status(400).json({ error: 'Bad Stripe event.' });
+    return;
+  }
+  // Keep event handling idempotent. Stripe retries a failed delivery, and the
+  // same event must not create a second donation row or subscription change.
+  const seen = await one('SELECT 1 AS seen FROM stripe_events WHERE id = $1', [id]);
+  if (seen) {
+    res.json({ received: true });
+    return;
+  }
+  try {
+    await handleEvent(event);
+    await run(
+      'INSERT INTO stripe_events (id, type, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+      [id, String(event.type ?? ''), Date.now()],
+    );
+    res.json({ received: true });
+  } catch (error) {
+    console.error('[stripe] webhook failed', error?.message ?? error);
+    res.status(500).json({ error: 'Webhook failed.' });
+  }
+}

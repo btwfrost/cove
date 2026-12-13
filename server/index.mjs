@@ -10,7 +10,7 @@ import { createApi } from './api.mjs';
 import { all, initDb } from './db.mjs';
 import { attachRealtime } from './realtime.mjs';
 import { purgeSessions } from './auth.mjs';
-import { statusHandler } from './status.mjs';
+import { statusHandler, warmStatusCounts } from './status.mjs';
 import { createGifRouter } from './gif.mjs';
 import { take, waitSeconds, remaining } from './rate.mjs';
 import { visitorAddress } from './client-ip.mjs';
@@ -30,6 +30,7 @@ import { botDirectoryHtml } from './botDirectory.mjs';
 import { landingPage } from './landing.mjs';
 import { startMediaPrune } from './mediaPrune.mjs';
 import { startHelperBot } from './helperBot.mjs';
+import { stripeWebhook } from './billing.mjs';
 import { turnstileEnabled, turnstileSiteKey } from './turnstile.mjs';
 import { PUBLIC_ORIGIN, SITE_ORIGIN } from './instance.mjs';
 
@@ -289,6 +290,8 @@ app.use('/api', (req, res, next) => {
 // A file upload sends raw bytes, even when the file itself is JSON. Read those
 // bytes before the JSON body reader can take the body away from the route.
 app.use('/api/media', express.raw({ type: () => true, limit: '11mb' }));
+// Stripe signs the raw bytes. This route must read them before express.json.
+app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), stripeWebhook);
 app.use(express.json({ limit: '96kb', strict: true }));
 
 // Events from the other machines of this app. Off unless COVE_PEERS and
@@ -402,7 +405,7 @@ try {
 // The app shell is private. These addresses must still answer 200 so the app
 // can open, but search engines must not index them or their invite codes.
 const PRIVATE_APP_PATH =
-  /^\/(?:app|reset|friends|dms|bots|admin|settings(?:\/.*)?|invite\/[a-zA-Z0-9]+|g\/[0-9a-fA-F-]{36}\/[0-9a-fA-F-]{36}|dm\/[0-9a-fA-F-]{36})\/?$/i;
+  /^\/(?:app|reset|friends|dms|bots|admin|support|plans|pricing|settings(?:\/.*)?|invite\/[a-zA-Z0-9]+|g\/[0-9a-fA-F-]{36}\/[0-9a-fA-F-]{36}|dm\/[0-9a-fA-F-]{36})\/?$/i;
 
 function isPrivateAppPath(pathname) {
   return PRIVATE_APP_PATH.test(pathname);
@@ -752,6 +755,7 @@ await initDb().catch((error) => {
 });
 
 purgeSessions().catch(() => undefined);
+void warmStatusCounts();
 await initPolicy().catch(() => undefined);
 startMediaPrune();
 setInterval(() => void purgeSessions().catch(() => undefined), 60 * 60_000).unref();

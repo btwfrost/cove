@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { MessageSquarePlus, Users } from 'lucide-react';
+import { MessageSquarePlus, Users, UsersRound } from 'lucide-react';
 import { openFriends, refreshDms, setActiveDm, store, useApp } from '../../lib/store';
 import { prefetchDm } from '../../lib/chat';
 import { Avatar } from '../ui';
@@ -44,6 +44,15 @@ export function DmSidebar() {
     <aside className="flex h-full w-[248px] shrink-0 flex-col border-r border-ink-800 bg-ink-850">
       <div className="flex items-center justify-between gap-2 border-b border-ink-800 px-4 py-3.5">
         <span className="font-display text-[0.95rem] font-semibold text-white">Direct messages</span>
+        <button
+          type="button"
+          onClick={() => store.set({ modal: { kind: 'hangouts' } })}
+          className="rounded-lg p-1 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+          title="Hangouts"
+          aria-label="Hangouts"
+        >
+          <UsersRound size={17} />
+        </button>
         <button
           type="button"
           onClick={() => store.set({ modal: { kind: 'new-dm' } })}

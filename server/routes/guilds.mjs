@@ -16,6 +16,7 @@ import { broadcastChannel, broadcastGuild, hasSockets, sendToPeers, sendToUser }
 import { notifyUser } from '../push.mjs';
 import { invalidateGuildCache, leaveGuildRooms } from '../rooms.mjs';
 import { forgetDirectory } from '../directory.mjs';
+import { planMaxGuilds } from '../billing.mjs';
 import { DIRECTORY_TAGS, cleanTags } from '../directoryTags.mjs';
 import { cachedIceServers } from '../rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
@@ -176,13 +177,16 @@ export function addGuildRoutes(router, deps) {
     const iconColor = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.iconColor))
       ? String(req.body.iconColor)
       : pickColor(name);
-    // Five servers per person is plenty for a small host and keeps one account
-    // from filling the database.
+    const maxServers = planMaxGuilds(req.user.plan);
     const owned = await one('SELECT count(*)::int AS n FROM guilds WHERE owner_id = $1', [
       req.user.id,
     ]);
-    if ((owned?.n ?? 0) >= 5) {
-      return fail(res, 400, 'You run five servers already. Delete one to make another.');
+    if ((owned?.n ?? 0) >= maxServers) {
+      return fail(
+        res,
+        400,
+        `Your plan allows ${maxServers} servers. Delete one or upgrade to make another.`,
+      );
     }
     const id = await createGuildFor(req.user.id, name, iconColor);
     const guild = await guildPayload(id, req.user.id);
@@ -1104,11 +1108,16 @@ export function addGuildRoutes(router, deps) {
       [req.params.id, req.user.id],
     );
     if (!row) return fail(res, 404, 'That template is not yours.');
+    const maxServers = planMaxGuilds(req.user.plan);
     const owned = await one('SELECT count(*)::int AS n FROM guilds WHERE owner_id = $1', [
       req.user.id,
     ]);
-    if ((owned?.n ?? 0) >= 5) {
-      return fail(res, 400, 'You run five servers already. Delete one to make another.');
+    if ((owned?.n ?? 0) >= maxServers) {
+      return fail(
+        res,
+        400,
+        `Your plan allows ${maxServers} servers. Delete one or upgrade to make another.`,
+      );
     }
     let structure = row.structure;
     if (typeof structure === 'string') {
