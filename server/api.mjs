@@ -517,6 +517,8 @@ async function guildPayload(guildId, userId) {
     members,
     roles,
     inviteCode: invite ? invite.code : null,
+    welcomeChannelId: guild.welcome_channel_id ?? null,
+    welcomeMessage: guild.welcome_message ?? '',
     listed: Boolean(guild.listed),
     directoryBlocked: Boolean(guild.directory_blocked),
     directoryBlurb: guild.directory_blurb ?? '',
@@ -525,14 +527,14 @@ async function guildPayload(guildId, userId) {
   };
 }
 
-async function newInvite(guildId, userId) {
+async function newInvite(guildId, userId, options = {}) {
   const code = crypto.randomBytes(4).toString('hex');
-  await run('INSERT INTO invites (code, guild_id, created_by, created_at) VALUES ($1, $2, $3, $4)', [
-    code,
-    guildId,
-    userId,
-    now(),
-  ]);
+  const maxUses = Number.isInteger(options.maxUses) && options.maxUses > 0 ? options.maxUses : null;
+  const expiresAt = Number.isFinite(options.expiresAt) ? Number(options.expiresAt) : null;
+  await run(
+    'INSERT INTO invites (code, guild_id, created_by, created_at, max_uses, expires_at) VALUES ($1, $2, $3, $4, $5, $6)',
+    [code, guildId, userId, now(), maxUses, expiresAt],
+  );
   return code;
 }
 
@@ -544,13 +546,25 @@ async function newInvite(guildId, userId) {
  */
 async function announceJoin(guildId, userId) {
   try {
-    const channel = await one(
-      `SELECT id FROM channels
-        WHERE guild_id = $1 AND type = 'text'
-        ORDER BY (lower(name) = 'welcome') DESC, (lower(name) = 'general') DESC, position ASC
-        LIMIT 1`,
+    const guild = await one(
+      'SELECT welcome_channel_id, welcome_message FROM guilds WHERE id = $1',
       [guildId],
     );
+    let channel = guild?.welcome_channel_id
+      ? await one(
+          "SELECT id FROM channels WHERE id = $1 AND guild_id = $2 AND type = 'text'",
+          [guild.welcome_channel_id, guildId],
+        )
+      : null;
+    if (!channel) {
+      channel = await one(
+        `SELECT id FROM channels
+          WHERE guild_id = $1 AND type = 'text'
+          ORDER BY (lower(name) = 'welcome') DESC, (lower(name) = 'general') DESC, position ASC
+          LIMIT 1`,
+        [guildId],
+      );
+    }
     if (!channel) return;
     const user = await one(
       'SELECT username, display_name, avatar_color FROM users WHERE id = $1',
@@ -559,7 +573,8 @@ async function announceJoin(guildId, userId) {
     if (!user) return;
     const id = crypto.randomUUID();
     const time = now();
-    const content = 'joined the server. Say hello!';
+    const content = String(guild?.welcome_message ?? '').trim().slice(0, 200) ||
+      'joined the server. Say hello!';
     await run(
       'INSERT INTO messages (id, channel_id, author_id, content, created_at) VALUES ($1, $2, $3, $4, $5)',
       [id, channel.id, userId, content, time],
@@ -607,10 +622,12 @@ async function createGuildFor(userId, name, iconColor) {
       "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'owner', $3)",
       [id, userId, time],
     );
+    const welcomeId = crypto.randomUUID();
     await client.query(
       "INSERT INTO channels (id, guild_id, name, type, topic, position, created_at) VALUES ($1, $2, 'welcome', 'text', 'New members appear here. Say hello.', 0, $3)",
-      [crypto.randomUUID(), id, time],
+      [welcomeId, id, time],
     );
+    await client.query('UPDATE guilds SET welcome_channel_id = $1 WHERE id = $2', [welcomeId, id]);
     await client.query(
       "INSERT INTO channels (id, guild_id, name, type, topic, position, created_at) VALUES ($1, $2, 'general', 'text', '', 1, $3)",
       [crypto.randomUUID(), id, time],

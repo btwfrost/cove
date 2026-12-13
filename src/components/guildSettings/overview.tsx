@@ -115,6 +115,10 @@ export function Overview({ guild }: { guild: Guild }) {
 
       <TwoFactorRow guild={guild} isOwner={guild.role === 'owner' && canEdit} />
 
+      <WelcomeRow guild={guild} canEdit={canEdit} />
+
+      <TemplateRow guild={guild} canEdit={canEdit} />
+
       <DirectoryRow guild={guild} isOwner={guild.role === 'owner' && canEdit} />
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-ink-700 pt-3">
@@ -142,6 +146,164 @@ export function Overview({ guild }: { guild: Guild }) {
         </Button>
       </div>
     </form>
+  );
+}
+
+/** Where join messages go, and the words they use. */
+function WelcomeRow({ guild, canEdit }: { guild: Guild; canEdit: boolean }) {
+  const [channelId, setChannelId] = useState(guild.welcomeChannelId ?? '');
+  const [message, setMessage] = useState(guild.welcomeMessage ?? '');
+  const [busy, setBusy] = useState(false);
+  const textChannels = guild.channels.filter((channel) => channel.type === 'text');
+
+  async function save() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const { guild: updated } = await api.updateGuild(guild.id, {
+        welcomeChannelId: channelId || null,
+        welcomeMessage: message.trim(),
+      });
+      store.set((state) => ({
+        guilds: state.guilds.map((entry) =>
+          entry.id === updated.id ? { ...updated, role: entry.role } : entry,
+        ),
+      }));
+      setMessage(updated.welcomeMessage ?? '');
+      toast('Join message settings saved.', 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not save.', 'error');
+    }
+    setBusy(false);
+  }
+
+  return (
+    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+      <p className="text-sm font-medium text-slate-200">Join messages</p>
+      <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+        New members get one greeting. Pick its channel and change its words. The default is
+        #welcome, then #general, then the first text channel.
+      </p>
+      <div className="mt-3 space-y-3">
+        <Field label="Channel">
+          <select
+            className={inputClass}
+            value={channelId}
+            onChange={(event) => setChannelId(event.target.value)}
+            disabled={!canEdit || busy}
+          >
+            <option value="">Automatic (#welcome, then #general)</option>
+            {textChannels.map((channel) => (
+              <option key={channel.id} value={channel.id}>
+                #{channel.name}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Message" hint={`${message.length}/200`}>
+          <input
+            className={inputClass}
+            value={message}
+            onChange={(event) => setMessage(event.target.value)}
+            maxLength={200}
+            placeholder="joined the server. Say hello!"
+            disabled={!canEdit || busy}
+          />
+        </Field>
+        <div className="flex justify-end">
+          <Button type="button" variant="ghost" disabled={!canEdit || busy} onClick={() => void save()}>
+            {busy ? 'Saving…' : 'Save join message'}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Save a server layout and make a new server from it. */
+function TemplateRow({ guild, canEdit }: { guild: Guild; canEdit: boolean }) {
+  const [templates, setTemplates] = useState<{ id: string; name: string; createdAt: number }[]>([]);
+  const [selected, setSelected] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function load() {
+    try {
+      const { templates: list } = await api.templates();
+      setTemplates(list);
+      setSelected((current) => current || list[0]?.id || '');
+    } catch {
+      setTemplates([]);
+    }
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function save() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api.saveTemplate(guild.id);
+      await load();
+      toast('Server layout saved as a template.', 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not save the template.', 'error');
+    }
+    setBusy(false);
+  }
+
+  async function apply() {
+    if (!selected || busy) return;
+    setBusy(true);
+    try {
+      const { guild: created } = await api.applyTemplate(selected);
+      store.set((state) => ({
+        guilds: [...state.guilds.filter((entry) => entry.id !== created.id), created],
+      }));
+      toast(`${created.name} is ready from the template.`, 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not use the template.', 'error');
+    }
+    setBusy(false);
+  }
+
+  if (!canEdit) return null;
+  return (
+    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+      <p className="text-sm font-medium text-slate-200">Server templates</p>
+      <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+        Save this server's text and voice channels, folders and roles. Use it to start a new
+        server with the same layout. Messages are not copied.
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button type="button" variant="ghost" disabled={busy} onClick={() => void save()}>
+          Save this layout
+        </Button>
+        {templates.length > 0 ? (
+          <>
+            <select
+              className={`${inputClass} max-w-56`}
+              value={selected}
+              onChange={(event) => setSelected(event.target.value)}
+              disabled={busy}
+              aria-label="Template"
+            >
+              {templates.map((template) => (
+                <option key={template.id} value={template.id}>
+                  {template.name}
+                </option>
+              ))}
+            </select>
+            <Button type="button" disabled={busy || !selected} onClick={() => void apply()}>
+              Make a server
+            </Button>
+          </>
+        ) : (
+          <span className="self-center text-xs text-slate-500">No saved template yet.</span>
+        )}
+      </div>
+    </div>
   );
 }
 

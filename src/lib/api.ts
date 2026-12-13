@@ -314,8 +314,8 @@ export const api = {
       checkedServers: number;
       totalServers: number;
       uptimeSeconds: number;
-      database: 'up' | 'down';
-      data: { users: number; guilds: number; messages: number };
+      database: 'up' | 'down' | 'not checked';
+      data: { users: number; guilds: number; messages: number } | null;
       socket: { connections: number };
       voiceRooms: number;
       email: {
@@ -383,13 +383,47 @@ export const api = {
 
   createGuild: (body: { name: string; iconColor?: string }) =>
     request<{ guild: Guild }>('/guilds', { method: 'POST', body: json(body) }),
-  updateGuild: (id: string, body: { name?: string; iconColor?: string; iconMediaId?: string | null }) =>
+  updateGuild: (
+    id: string,
+    body: {
+      name?: string;
+      iconColor?: string;
+      iconMediaId?: string | null;
+      welcomeChannelId?: string | null;
+      welcomeMessage?: string;
+    },
+  ) =>
     request<{ guild: Guild }>(`/guilds/${id}`, { method: 'PATCH', body: json(body) }),
   guildSettings: (id: string) =>
     request<{
       guild: Guild;
-      invites: { code: string; uses: number; createdAt: number }[];
+      invites: {
+        code: string;
+        uses: number;
+        createdAt: number;
+        maxUses: number | null;
+        expiresAt: number | null;
+      }[];
     }>(`/guilds/${id}/settings`),
+  createInvite: (id: string, body: { maxUses: number; expiresInHours: number }) =>
+    request<{
+      invite: {
+        code: string;
+        uses: number;
+        createdAt: number;
+        maxUses: number | null;
+        expiresAt: number | null;
+      };
+    }>(`/guilds/${id}/invites`, { method: 'POST', body: json(body) }),
+  templates: () =>
+    request<{ templates: { id: string; name: string; createdAt: number }[] }>('/templates'),
+  saveTemplate: (id: string) =>
+    request<{ template: { id: string; name: string; createdAt: number } }>(
+      `/guilds/${id}/template`,
+      { method: 'POST', body: json({}) },
+    ),
+  applyTemplate: (templateId: string) =>
+    request<{ guild: Guild }>(`/templates/${templateId}/apply`, { method: 'POST' }),
   revokeInvite: (guildId: string, code: string) =>
     request<{ ok: true }>(`/guilds/${guildId}/invites/${code}`, { method: 'DELETE' }),
   rotateInvite: (id: string) =>

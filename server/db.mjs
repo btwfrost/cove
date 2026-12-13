@@ -362,6 +362,23 @@ ALTER TABLE guilds ADD COLUMN IF NOT EXISTS directory_blocked BOOLEAN NOT NULL D
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS directory_tags TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS directory_official BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS directory_featured INTEGER NOT NULL DEFAULT 0;
+-- Where a join greeting goes and what it says. NULL means the old fallback:
+-- #welcome, then #general, then the first text channel.
+ALTER TABLE guilds ADD COLUMN IF NOT EXISTS welcome_channel_id TEXT;
+ALTER TABLE guilds ADD COLUMN IF NOT EXISTS welcome_message TEXT;
+-- A code can have a use limit and an end time. NULL means no limit.
+ALTER TABLE invites ADD COLUMN IF NOT EXISTS max_uses INTEGER;
+ALTER TABLE invites ADD COLUMN IF NOT EXISTS expires_at BIGINT;
+-- A saved server layout. The owner can make a new server from it.
+CREATE TABLE IF NOT EXISTS guild_templates (
+  id         TEXT PRIMARY KEY,
+  owner_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  structure  JSONB NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_guild_templates_owner ON guild_templates(owner_id, created_at DESC);
+
 -- An invitation sent by email. It works once, then it is kept as history.
 CREATE TABLE IF NOT EXISTS email_invites (
   id          TEXT PRIMARY KEY,

@@ -104,11 +104,17 @@ async function senderActive() {
  * accepts a message from an inactive sender, then drops it, which is exactly
  * how a sign-up code can disappear without an error.
  */
-export async function mailHealth() {
+export async function mailHealth(options = {}) {
   if (!mailConfigured()) {
     return { state: 'off', lastSend: lastSend ?? null, checkedAt: Date.now() };
   }
-  const [shared, cache] = await Promise.all([sharedLastSend(), senderActive()]);
+  // The public status page may not touch the database. The sender check is a
+  // network call, but the last-send row lives in Postgres; use this machine's
+  // memory in that case.
+  const [shared, cache] = await Promise.all([
+    options.skipShared ? Promise.resolve(null) : sharedLastSend(),
+    senderActive(),
+  ]);
   const last = shared ?? lastSend;
   const state = mailState({ senderActive: cache.active, lastSend: last });
   void alertOnFailure(state, last);

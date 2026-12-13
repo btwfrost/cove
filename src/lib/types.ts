@@ -116,6 +116,10 @@ export type Guild = {
   directoryTags?: string[];
   /** True for a server the operator runs. */
   directoryOfficial?: boolean;
+  /** Text channel that gets the join message, or null for the old fallback. */
+  welcomeChannelId?: string | null;
+  /** Custom join message; empty uses the default. */
+  welcomeMessage?: string;
 };
 
 /** One row of the public server directory. */

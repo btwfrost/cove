@@ -190,6 +190,8 @@ async function runTest(t) {
   const general = guild.channels.find((channel) => channel.name === 'general');
   assert.ok(welcome, 'a new server has #welcome');
   assert.ok(general, 'a new server has #general');
+  assert.equal(guild.welcomeChannelId, welcome.id, 'the new server sends joins to #welcome');
+  assert.equal(guild.welcomeMessage, '', 'the new server uses the default join words');
   let invite = guild.inviteCode;
   if (!invite) {
     const settings = await apiFetch(base, `/api/guilds/${guild.id}/settings`, { cookie: owner });
@@ -220,6 +222,68 @@ async function runTest(t) {
     welcomeAgain.data.messages.filter((row) => row.content.includes('joined the server')).length,
     1,
     'joining again does not post a second welcome message',
+  );
+
+  const changedWelcome = await apiFetch(base, `/api/guilds/${guild.id}`, {
+    method: 'PATCH',
+    cookie: owner,
+    body: { welcomeChannelId: general.id, welcomeMessage: 'Welcome. Say hi!' },
+  });
+  assert.equal(changedWelcome.status, 200, `welcome settings: ${JSON.stringify(changedWelcome.data)}`);
+  assert.equal(changedWelcome.data.guild.welcomeChannelId, general.id);
+  assert.equal(changedWelcome.data.guild.welcomeMessage, 'Welcome. Say hi!');
+
+  const limited = await apiFetch(base, `/api/guilds/${guild.id}/invites`, {
+    method: 'POST',
+    cookie: owner,
+    body: { maxUses: 1, expiresInHours: 1 },
+  });
+  assert.equal(limited.status, 201, `limited invite: ${JSON.stringify(limited.data)}`);
+  const limitedCode = limited.data.invite.code;
+  assert.equal(limited.data.invite.maxUses, 1);
+  await db.run('UPDATE invites SET expires_at = $1 WHERE code = $2', [Date.now() - 1, limitedCode]);
+  const expired = await apiFetch(base, `/api/invites/${limitedCode}`, { cookie: member });
+  assert.equal(expired.status, 404, 'an expired invite is refused');
+
+  const categoryResult = await apiFetch(base, `/api/guilds/${guild.id}/categories`, {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'Info' },
+  });
+  assert.equal(categoryResult.status, 201, `category: ${JSON.stringify(categoryResult.data)}`);
+  const guideResult = await apiFetch(base, `/api/guilds/${guild.id}/channels`, {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'guide', type: 'text', categoryId: categoryResult.data.category.id },
+  });
+  assert.equal(guideResult.status, 201, `category channel: ${JSON.stringify(guideResult.data)}`);
+  const layoutRole = await apiFetch(base, `/api/guilds/${guild.id}/roles`, {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'Layout Role', color: '#3ee0bb', permissions: [] },
+  });
+  assert.equal(layoutRole.status, 201, `layout role: ${JSON.stringify(layoutRole.data)}`);
+
+  const savedTemplate = await apiFetch(base, `/api/guilds/${guild.id}/template`, {
+    method: 'POST',
+    cookie: owner,
+    body: {},
+  });
+  assert.equal(savedTemplate.status, 201, `save template: ${JSON.stringify(savedTemplate.data)}`);
+  const fromTemplate = await apiFetch(base, `/api/templates/${savedTemplate.data.template.id}/apply`, {
+    method: 'POST',
+    cookie: owner,
+  });
+  assert.equal(fromTemplate.status, 201, `apply template: ${JSON.stringify(fromTemplate.data)}`);
+  const templateWelcome = fromTemplate.data.guild.channels.find((channel) => channel.name === 'welcome');
+  assert.ok(templateWelcome, 'the template keeps #welcome');
+  assert.equal(fromTemplate.data.guild.welcomeChannelId, templateWelcome.id);
+  const templateGuide = fromTemplate.data.guild.channels.find((channel) => channel.name === 'guide');
+  assert.equal(templateGuide.categoryId, fromTemplate.data.guild.categories[0].id);
+  assert.equal(templateWelcome.categoryId ?? null, null, 'an uncategorized channel stays uncategorized');
+  assert.ok(
+    fromTemplate.data.guild.roles.some((entry) => entry.name === 'Layout Role'),
+    'a made role keeps its name',
   );
 
   const roleResult = await apiFetch(base, `/api/guilds/${guild.id}/roles`, {

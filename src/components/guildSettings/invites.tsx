@@ -7,9 +7,13 @@ import { Button, inputClass } from '../ui';
 
 /** Live invite codes with their join counts. */
 export function Invites({ guild }: { guild: Guild }) {
-  const [invites, setInvites] = useState<{ code: string; uses: number; createdAt: number }[] | null>(null);
+  const [invites, setInvites] = useState<
+    { code: string; uses: number; createdAt: number; maxUses: number | null; expiresAt: number | null }[] | null
+  >(null);
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
+  const [maxUses, setMaxUses] = useState('10');
+  const [expiresHours, setExpiresHours] = useState('24');
   const [emails, setEmails] = useState<EmailInvite[] | null>(null);
   const [address, setAddress] = useState('');
   const [sending, setSending] = useState(false);
@@ -51,13 +55,38 @@ export function Invites({ guild }: { guild: Guild }) {
     setBusy(true);
     try {
       const { code } = await api.rotateInvite(guild.id);
-      setInvites([{ code, uses: 0, createdAt: Date.now() }]);
+      setInvites([{ code, uses: 0, createdAt: Date.now(), maxUses: null, expiresAt: null }]);
       store.set((state) => ({
         guilds: state.guilds.map((entry) =>
           entry.id === guild.id ? { ...entry, inviteCode: code } : entry,
         ),
       }));
       toast('New invite code made. The old one is dead.', 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not make a code.', 'error');
+    }
+    setBusy(false);
+  }
+
+  async function makeLimited() {
+    const uses = Number(maxUses);
+    const hours = Number(expiresHours);
+    if (!Number.isInteger(uses) || uses < 0 || uses > 1000) {
+      toast('Use a limit from 0 to 1000.', 'error');
+      return;
+    }
+    if (!Number.isFinite(hours) || hours < 0 || hours > 720) {
+      toast('Use an end time from 0 to 720 hours.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { invite } = await api.createInvite(guild.id, {
+        maxUses: uses,
+        expiresInHours: hours,
+      });
+      setInvites((list) => [invite, ...(list ?? [])]);
+      toast('Limited invite made.', 'success');
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not make a code.', 'error');
     }
@@ -120,9 +149,45 @@ export function Invites({ guild }: { guild: Guild }) {
   return (
     <div className="space-y-3">
       <p className="text-sm leading-relaxed text-slate-400">
-        Anyone with a link can join this server. Codes do not expire, so revoke one when it has
-        gone too far.
+        Anyone with a link can join this server. A code can have a use limit or an end time.
+        Revoke one when it has gone too far.
       </p>
+
+      {canManage ? (
+        <div className="rounded-xl border border-ink-700 bg-ink-900/50 p-3">
+          <p className="text-sm font-medium text-slate-200">Limited invite</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+            <label className="text-xs text-slate-400">
+              Uses
+              <input
+                type="number"
+                min={0}
+                max={1000}
+                className={`${inputClass} mt-1`}
+                value={maxUses}
+                onChange={(event) => setMaxUses(event.target.value)}
+                disabled={busy}
+              />
+            </label>
+            <label className="text-xs text-slate-400">
+              Ends after hours
+              <input
+                type="number"
+                min={0}
+                max={720}
+                className={`${inputClass} mt-1`}
+                value={expiresHours}
+                onChange={(event) => setExpiresHours(event.target.value)}
+                disabled={busy}
+              />
+            </label>
+            <Button type="button" disabled={busy} onClick={() => void makeLimited()}>
+              Make
+            </Button>
+          </div>
+          <p className="mt-1 text-[11px] text-slate-500">0 means no limit for that field.</p>
+        </div>
+      ) : null}
 
       {invites === null ? (
         <p className="text-sm text-slate-500">Loading invites…</p>
@@ -147,6 +212,10 @@ export function Invites({ guild }: { guild: Guild }) {
               </div>
               <p className="mt-1 text-[11px] text-slate-500">
                 Made {new Date(entry.createdAt).toLocaleDateString()}
+                {entry.maxUses ? ` · ${entry.uses} of ${entry.maxUses} uses` : ' · no use limit'}
+                {entry.expiresAt
+                  ? ` · ends ${new Date(entry.expiresAt).toLocaleString()}`
+                  : ' · no end time'}
               </p>
               <div className="mt-2 flex flex-wrap gap-2">
                 <button

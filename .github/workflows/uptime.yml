@@ -43,7 +43,7 @@ jobs:
         if: github.event.schedule == '0 8 * * *'
         env:
           SITE_URL: ${{ vars.SITE_URL || 'https://covevoice.com' }}
-        run: curl -fsS --max-time 20 "$SITE_URL/api/status" > /tmp/status.json
+        run: curl -fsS --max-time 20 "$SITE_URL/api/status?db=1" > /tmp/status.json
 
       - name: Open or update the outage issue
         if: failure()

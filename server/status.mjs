@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { all, one } from './db.mjs';
+import { one } from './db.mjs';
 import { voiceRooms } from './rooms.mjs';
 import { connectionCount } from './realtime.mjs';
 import { ownRegion, regionList, regionName } from './regions.mjs';
@@ -66,6 +66,7 @@ async function counts() {
  */
 let cachedStatus = null;
 let cachedAt = 0;
+let lastCounts = null;
 const STATUS_CACHE_MS = 5000;
 
 export async function statusHandler(req, res) {
@@ -74,10 +75,15 @@ export async function statusHandler(req, res) {
     const referer = String(req.get('referer') ?? '').slice(0, 200);
     console.log(`[status] ua="${userAgent}" ref="${referer}"`);
   }
-  const empty = { users: 0, guilds: 0, messages: 0 };
-  // The public page polls this route. A short cache keeps a crowd from turning
-  // every poll into three full table counts.
-  if (cachedStatus && Date.now() - cachedAt < STATUS_CACHE_MS) {
+  // The public page polls this route every minute. Do not touch the database
+  // unless a monitor asks for it with ?db=1. The daily uptime job does that
+  // once; a minute-by-minute count would keep a free Neon compute awake.
+  const checkDatabase = String(req.query?.db ?? '') === '1';
+  if (
+    cachedStatus &&
+    Date.now() - cachedAt < STATUS_CACHE_MS &&
+    (!checkDatabase || cachedStatus.database !== 'not checked')
+  ) {
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json(cachedStatus);
     return;
@@ -85,14 +91,15 @@ export async function statusHandler(req, res) {
   // Ask the other machines before saying anything about their place. A region
   // with no answer stays unknown instead of painted green.
   const [data, peers, email] = await Promise.all([
-    withTimeout(counts(), DB_TIMEOUT_MS, null),
+    checkDatabase ? withTimeout(counts(), DB_TIMEOUT_MS, null) : Promise.resolve(null),
     withTimeout(peerHealth(), 1_800, []),
-    withTimeout(mailHealth(), 3000, null),
+    withTimeout(mailHealth({ skipShared: !checkDatabase }), 3000, null),
   ]);
-  const database = data ? 'up' : 'down';
+  if (data) lastCounts = data;
+  const database = checkDatabase ? (data ? 'up' : 'down') : 'not checked';
   const servers = regionList().map((region) => {
     if (region.here) {
-      return { ...region, state: database === 'up' ? 'up' : 'down', rttMs: 0 };
+      return { ...region, state: database === 'down' ? 'down' : 'up', rttMs: 0 };
     }
     const peer = peers.find((one) => one.ok && one.region === region.code);
     return {
@@ -109,7 +116,7 @@ export async function statusHandler(req, res) {
 
   res.setHeader('Cache-Control', 'no-store');
   const body = {
-    ok: database === 'up' && !emailBroken,
+    ok: database !== 'down' && !emailBroken,
     version,
     // Which machine answered, and every place this deployment covers.
     region: ownRegion(),
@@ -119,7 +126,7 @@ export async function statusHandler(req, res) {
     totalServers: servers.length,
     uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
     database,
-    data: data ?? empty,
+    data: data ?? lastCounts,
     socket: { connections: connectionCount() },
     voiceRooms: voiceRooms.size,
     email: {

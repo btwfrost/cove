@@ -230,6 +230,26 @@ export function addGuildRoutes(router, deps) {
       }
     }
 
+    if (req.body && 'welcomeChannelId' in req.body) {
+      const value = req.body.welcomeChannelId;
+      if (value === null || value === '') {
+        await run('UPDATE guilds SET welcome_channel_id = NULL WHERE id = $1', [guildId]);
+      } else if (typeof value === 'string' && UUID.test(value)) {
+        const channel = await one(
+          "SELECT id FROM channels WHERE id = $1 AND guild_id = $2 AND type = 'text'",
+          [value, guildId],
+        );
+        if (!channel) return fail(res, 400, 'Pick a text channel in this server.');
+        await run('UPDATE guilds SET welcome_channel_id = $1 WHERE id = $2', [value, guildId]);
+      } else {
+        return fail(res, 400, 'That welcome channel is not valid.');
+      }
+    }
+    if (req.body && 'welcomeMessage' in req.body) {
+      const value = clean(req.body.welcomeMessage, 200) || null;
+      await run('UPDATE guilds SET welcome_message = $1 WHERE id = $2', [value, guildId]);
+    }
+
     const guild = await guildPayload(guildId, req.user.id);
     // Send only the id. Each member then loads their own view, so a hidden
     // channel never appears in another member's payload.
@@ -337,12 +357,44 @@ export function addGuildRoutes(router, deps) {
     res.json({ code });
   });
 
+  // Make a code with a use limit or an end time. A plain code stays unlimited.
+  router.post('/guilds/:guildId/invites', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'createInvite');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const maxUsesRaw = Number(req.body?.maxUses ?? 0);
+    const expiresRaw = Number(req.body?.expiresInHours ?? 0);
+    if (!Number.isInteger(maxUsesRaw) || maxUsesRaw < 0 || maxUsesRaw > 1000) {
+      return fail(res, 400, 'Use a limit from 0 to 1000.');
+    }
+    if (!Number.isFinite(expiresRaw) || expiresRaw < 0 || expiresRaw > 720) {
+      return fail(res, 400, 'Use an end time from 0 to 720 hours.');
+    }
+    const maxUses = maxUsesRaw > 0 ? maxUsesRaw : null;
+    const expiresAt = expiresRaw > 0 ? now() + Math.round(expiresRaw * 3_600_000) : null;
+    const code = await newInvite(guildId, req.user.id, { maxUses, expiresAt });
+    res.status(201).json({
+      invite: { code, uses: 0, maxUses, expiresAt, createdAt: now() },
+    });
+  });
+
   // Preview for the join dialog: the name and size, never the member list.
   router.get('/invites/:code', requireAuth, async (req, res) => {
     const invite = await one('SELECT * FROM invites WHERE code = $1', [
       req.params.code.toLowerCase(),
     ]);
     if (!invite) return fail(res, 404, 'That invite is not valid.');
+    if (invite.expires_at && Number(invite.expires_at) <= now()) {
+      return fail(res, 404, 'That invite has expired.');
+    }
+    if (invite.max_uses) {
+      const used = await one('SELECT COUNT(*)::int AS n FROM invite_uses WHERE code = $1', [
+        invite.code,
+      ]);
+      if ((used?.n ?? 0) >= invite.max_uses) {
+        return fail(res, 404, 'That invite has reached its use limit.');
+      }
+    }
 
     const banned = await one('SELECT 1 AS banned FROM guild_bans WHERE guild_id = $1 AND user_id = $2', [
       invite.guild_id,
@@ -375,6 +427,17 @@ export function addGuildRoutes(router, deps) {
       req.params.code.toLowerCase(),
     ]);
     if (!invite) return fail(res, 404, 'That invite is not valid.');
+    if (invite.expires_at && Number(invite.expires_at) <= now()) {
+      return fail(res, 404, 'That invite has expired.');
+    }
+    if (invite.max_uses) {
+      const used = await one('SELECT COUNT(*)::int AS n FROM invite_uses WHERE code = $1', [
+        invite.code,
+      ]);
+      if ((used?.n ?? 0) >= invite.max_uses) {
+        return fail(res, 404, 'That invite has reached its use limit.');
+      }
+    }
 
     const banned = await one('SELECT 1 AS banned FROM guild_bans WHERE guild_id = $1 AND user_id = $2', [
       invite.guild_id,
@@ -382,20 +445,51 @@ export function addGuildRoutes(router, deps) {
     ]);
     if (banned) return fail(res, 403, 'You are banned from this server.');
 
-    if (!(await membership(invite.guild_id, req.user.id))) {
-      await run(
-        "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3)",
-        [invite.guild_id, req.user.id, now()],
-      );
-      await run(
-        'INSERT INTO invite_uses (code, guild_id, user_id, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
-        [invite.code, invite.guild_id, req.user.id, now()],
-      );
+    let joined = false;
+    try {
+      await tx(async (client) => {
+        const already = await client.query(
+          'SELECT 1 FROM guild_members WHERE guild_id = $1 AND user_id = $2',
+          [invite.guild_id, req.user.id],
+        );
+        if (already.rowCount) return;
+        // Lock the code while its use count is checked, so two people cannot
+        // both pass a one-use limit before either row is written.
+        const locked = await client.query('SELECT max_uses FROM invites WHERE code = $1 FOR UPDATE', [
+          invite.code,
+        ]);
+        const maxUses = locked.rows[0]?.max_uses;
+        if (maxUses) {
+          const used = await client.query(
+            'SELECT COUNT(*)::int AS n FROM invite_uses WHERE code = $1',
+            [invite.code],
+          );
+          if ((used.rows[0]?.n ?? 0) >= maxUses) {
+            const full = new Error('This invite has reached its use limit.');
+            full.code = 'INVITE_FULL';
+            throw full;
+          }
+        }
+        await client.query(
+          "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3)",
+          [invite.guild_id, req.user.id, now()],
+        );
+        await client.query(
+          'INSERT INTO invite_uses (code, guild_id, user_id, created_at) VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING',
+          [invite.code, invite.guild_id, req.user.id, now()],
+        );
+        joined = true;
+      });
+    } catch (error) {
+      if (error?.code === 'INVITE_FULL') return fail(res, 404, error.message);
+      throw error;
+    }
+    if (joined) {
       invalidateGuildCache(req.user.id);
       await deps.announceJoin?.(invite.guild_id, req.user.id);
-      const joined = await guildPayload(invite.guild_id, req.user.id);
+      const joinedGuild = await guildPayload(invite.guild_id, req.user.id);
       await broadcastGuild(invite.guild_id, { type: 'guild:members', guildId: invite.guild_id });
-      sendToUser(req.user.id, { type: 'guild:join', guild: joined });
+      sendToUser(req.user.id, { type: 'guild:join', guild: joinedGuild });
       await sendToPeers(req.user.id, {
         type: 'presence',
         userId: req.user.id,
@@ -942,6 +1036,183 @@ export function addGuildRoutes(router, deps) {
     res.json({ ok: true, roleIds: wanted });
   });
 
+  /* ------------------------------------------------------------ templates */
+
+  async function snapshotLayout(guildId) {
+    const categories = await all(
+      'SELECT id, name, position FROM channel_categories WHERE guild_id = $1 ORDER BY position, created_at',
+      [guildId],
+    );
+    const categoryIndex = new Map(categories.map((row, index) => [row.id, index]));
+    const channels = await all(
+      'SELECT name, type, topic, position, slowmode_seconds, category_id FROM channels WHERE guild_id = $1 ORDER BY position, created_at',
+      [guildId],
+    );
+    const roles = await all(
+      'SELECT name, color, permissions, position FROM guild_roles WHERE guild_id = $1 ORDER BY position DESC, created_at',
+      [guildId],
+    );
+    return {
+      categories: categories.map((row) => ({ name: row.name, position: row.position })),
+      channels: channels.map((row) => ({
+        name: row.name,
+        type: row.type,
+        topic: row.topic ?? '',
+        position: row.position,
+        slowmode: row.slowmode_seconds ?? 0,
+        categoryIndex: row.category_id ? categoryIndex.get(row.category_id) ?? null : null,
+      })),
+      roles: roles.map((row) => ({
+        name: row.name,
+        color: row.color,
+        permissions: Number(row.permissions) || 0,
+        position: row.position,
+      })),
+    };
+  }
+
+  router.post('/guilds/:guildId/template', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const guild = await one('SELECT name FROM guilds WHERE id = $1', [guildId]);
+    if (!guild) return fail(res, 404, 'Server not found.');
+    const checked = cleanGuildName(req.body?.name ?? guild.name);
+    if (!checked.ok) return fail(res, 400, checked.error);
+    const id = crypto.randomUUID();
+    const created = now();
+    await run(
+      'INSERT INTO guild_templates (id, owner_id, name, structure, created_at) VALUES ($1, $2, $3, $4, $5)',
+      [id, req.user.id, checked.value, JSON.stringify(await snapshotLayout(guildId)), created],
+    );
+    res.status(201).json({ template: { id, name: checked.value, createdAt: created } });
+  });
+
+  router.get('/templates', requireAuth, async (req, res) => {
+    const rows = await all(
+      'SELECT id, name, created_at FROM guild_templates WHERE owner_id = $1 ORDER BY created_at DESC LIMIT 50',
+      [req.user.id],
+    );
+    res.json({
+      templates: rows.map((row) => ({ id: row.id, name: row.name, createdAt: row.created_at })),
+    });
+  });
+
+  router.post('/templates/:id/apply', requireAuth, async (req, res) => {
+    const row = await one(
+      'SELECT * FROM guild_templates WHERE id = $1 AND owner_id = $2',
+      [req.params.id, req.user.id],
+    );
+    if (!row) return fail(res, 404, 'That template is not yours.');
+    const owned = await one('SELECT count(*)::int AS n FROM guilds WHERE owner_id = $1', [
+      req.user.id,
+    ]);
+    if ((owned?.n ?? 0) >= 5) {
+      return fail(res, 400, 'You run five servers already. Delete one to make another.');
+    }
+    let structure = row.structure;
+    if (typeof structure === 'string') {
+      try {
+        structure = JSON.parse(structure);
+      } catch {
+        return fail(res, 400, 'That template is damaged.');
+      }
+    }
+    if (!structure || !Array.isArray(structure.channels)) {
+      return fail(res, 400, 'That template is damaged.');
+    }
+    const guildId = await createGuildFor(req.user.id, row.name, pickColor(row.id));
+    try {
+      await tx(async (client) => {
+      await client.query('DELETE FROM channels WHERE guild_id = $1', [guildId]);
+      await client.query('DELETE FROM channel_categories WHERE guild_id = $1', [guildId]);
+      await client.query('DELETE FROM guild_roles WHERE guild_id = $1', [guildId]);
+      const categoryIds = [];
+      for (const category of Array.isArray(structure.categories) ? structure.categories : []) {
+        const name = clean(String(category?.name ?? ''), 40);
+        if (!name) {
+          categoryIds.push(null);
+          continue;
+        }
+        const categoryId = crypto.randomUUID();
+        categoryIds.push(categoryId);
+        await client.query(
+          'INSERT INTO channel_categories (id, guild_id, name, position, created_at) VALUES ($1, $2, $3, $4, $5)',
+          [categoryId, guildId, name, Number(category?.position) || 0, now()],
+        );
+      }
+      let welcomeId = null;
+      let firstTextId = null;
+      for (const channel of structure.channels) {
+        const type = channel?.type === 'voice' ? 'voice' : 'text';
+        const checkedName =
+          type === 'voice'
+            ? cleanVoiceName(String(channel?.name ?? ''))
+            : cleanChannelName(String(channel?.name ?? ''));
+        if (!checkedName.ok) continue;
+        const name = checkedName.value;
+        const channelId = crypto.randomUUID();
+        const index = channel?.categoryIndex;
+        const categoryId =
+          Number.isInteger(index) && index >= 0 ? categoryIds[index] ?? null : null;
+        await client.query(
+          'INSERT INTO channels (id, guild_id, name, type, topic, position, slowmode_seconds, category_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+          [
+            channelId,
+            guildId,
+            name,
+            type,
+            clean(String(channel?.topic ?? ''), 200),
+            Number(channel?.position) || 0,
+            Math.max(0, Math.min(3600, Number(channel?.slowmode) || 0)),
+            categoryId,
+            now(),
+          ],
+        );
+        if (type === 'text') {
+          if (name.toLowerCase() === 'welcome') welcomeId = channelId;
+          if (!firstTextId) firstTextId = channelId;
+        }
+      }
+      if (!firstTextId) {
+        firstTextId = crypto.randomUUID();
+        await client.query(
+          "INSERT INTO channels (id, guild_id, name, type, topic, position, created_at) VALUES ($1, $2, 'general', 'text', '', 0, $3)",
+          [firstTextId, guildId, now()],
+        );
+      }
+      await client.query('UPDATE guilds SET welcome_channel_id = $1 WHERE id = $2', [
+        welcomeId ?? firstTextId,
+        guildId,
+      ]);
+      for (const role of Array.isArray(structure.roles) ? structure.roles : []) {
+        const checkedRole = cleanRoleName(String(role?.name ?? ''));
+        if (!checkedRole.ok) continue;
+        const name = checkedRole.value;
+        await client.query(
+          'INSERT INTO guild_roles (id, guild_id, name, color, permissions, position, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+          [
+            crypto.randomUUID(),
+            guildId,
+            name,
+            /^#[0-9a-fA-F]{6}$/.test(String(role?.color ?? '')) ? String(role.color) : '#9aa4b2',
+            Math.max(0, Math.min(2 ** 31 - 1, Number(role?.permissions) || 0)),
+            Number(role?.position) || 0,
+            now(),
+          ],
+        );
+      }
+      });
+    } catch (error) {
+      await run('DELETE FROM guilds WHERE id = $1', [guildId]).catch(() => undefined);
+      console.error('[template] could not apply layout', error?.message ?? error);
+      return fail(res, 500, 'Could not make the server from that template.');
+    }
+    invalidateGuildCache(req.user.id);
+    const guild = await guildPayload(guildId, req.user.id);
+    res.status(201).json({ guild });
+  });
+
   /* ------------------------------------------------------- server settings */
 
   // Everything the settings screen needs in one answer: the guild and its codes.
@@ -954,13 +1225,19 @@ export function addGuildRoutes(router, deps) {
     if (!guild) return fail(res, 404, 'Server not found.');
 
     const rows = await all(
-      'SELECT code, created_at FROM invites WHERE guild_id = $1 ORDER BY created_at',
+      'SELECT code, created_at, max_uses, expires_at FROM invites WHERE guild_id = $1 ORDER BY created_at',
       [guildId],
     );
     const invites = [];
     for (const row of rows) {
       const used = await one('SELECT COUNT(*)::int AS n FROM invite_uses WHERE code = $1', [row.code]);
-      invites.push({ code: row.code, uses: used?.n ?? 0, createdAt: row.created_at });
+      invites.push({
+        code: row.code,
+        uses: used?.n ?? 0,
+        createdAt: row.created_at,
+        maxUses: row.max_uses ?? null,
+        expiresAt: row.expires_at ?? null,
+      });
     }
     res.json({ guild, invites });
   });

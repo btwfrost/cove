@@ -44,7 +44,7 @@ export function StatusPage() {
   }, []);
 
   const email = describeEmail(status?.email.state);
-  const healthy = Boolean(status?.ok && status.database === 'up') && email.good && !failed;
+  const healthy = Boolean(status?.ok && status.database !== 'down') && email.good && !failed;
   const state = failed ? 'unknown' : status ? (healthy ? 'up' : 'down') : 'loading';
 
   return (
@@ -59,8 +59,8 @@ export function StatusPage() {
 
         <h1 className="mt-8 font-display text-3xl font-semibold tracking-tight text-white">Status</h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-400">
-          Live health of the app, its database, voice rooms and sign-in email. This page refreshes
-          every minute.
+          Live health of the app, voice rooms and sign-in email. This page refreshes every minute.
+          The database is checked once a day so the free database can sleep.
         </p>
 
         <div
@@ -152,12 +152,22 @@ export function StatusPage() {
           />
           <Row
             icon={<Database size={16} />}
-            label="Database"
+            label="Database (daily check)"
             value={status ? status.database : 'checking'}
-            good={status?.database === 'up'}
+            good={status?.database !== 'down'}
           />
-          <Row icon={<Users size={16} />} label="Accounts" value={status ? String(status.data.users) : '—'} good />
-          <Row icon={<MessagesSquare size={16} />} label="Messages" value={status ? String(status.data.messages) : '—'} good />
+          <Row
+            icon={<Users size={16} />}
+            label="Accounts"
+            value={status?.data ? String(status.data.users) : '—'}
+            good
+          />
+          <Row
+            icon={<MessagesSquare size={16} />}
+            label="Messages"
+            value={status?.data ? String(status.data.messages) : '—'}
+            good
+          />
           <Row
             icon={<Radio size={16} />}
             label="Open connections"
