@@ -145,7 +145,8 @@ export async function createCheckout({ user, plan, donationCents }) {
   add(form, 'mode', isDonation ? 'payment' : 'subscription');
   add(form, 'success_url', checkoutUrls(origin, isDonation ? 'donation' : plan).success);
   add(form, 'cancel_url', checkoutUrls(origin, isDonation ? 'donation' : plan).cancel);
-  add(form, 'payment_method_types[0]', 'card');
+  // Stripe's 2026-09-30 API replaced payment_method_types with this field.
+  add(form, 'allowed_payment_method_types[0]', 'card');
   add(form, 'allow_promotion_codes', 'true');
   add(form, 'line_items[0][quantity]', '1');
   add(form, 'line_items[0][price_data][currency]', 'usd');

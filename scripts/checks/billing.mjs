@@ -46,6 +46,8 @@ test('checkout makes a monthly subscription with the right plan', async () => {
   assert.equal(sent.get('mode'), 'subscription');
   assert.equal(sent.get('line_items[0][price_data][unit_amount]'), '500');
   assert.equal(sent.get('line_items[0][price_data][recurring][interval]'), 'month');
+  assert.equal(sent.get('allowed_payment_method_types[0]'), 'card');
+  assert.equal(sent.get('payment_method_types[0]'), null);
   assert.equal(sent.get('metadata[cove_plan]'), 'plus');
   assert.equal(sent.get('metadata[cove_user_id]'), 'user-1');
   assert.match(sent.get('success_url'), /session_id=\{CHECKOUT_SESSION_ID\}/);
