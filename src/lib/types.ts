@@ -189,6 +189,14 @@ export type Message = {
   attachments?: Attachment[];
 };
 
+export type ReactionRole = {
+  messageId: string;
+  emoji: string;
+  roleId: string;
+  roleName: string;
+  roleColor: string;
+};
+
 export type PinnedMessage = {
   id: string;
   channelId: string;
@@ -268,6 +276,7 @@ export type ModalState =
   | { kind: 'channel-in-category'; guildId: string; categoryId: string; type: 'text' | 'voice' }
   | { kind: 'channel-settings'; channelId: string }
   | { kind: 'channel-permissions'; channelId: string }
+  | { kind: 'reaction-role'; messageId: string; channelId: string }
   | { kind: 'user-settings' }
   | { kind: 'user-profile'; userId: string; guildId?: string }
   | { kind: 'join-invite'; code?: string }

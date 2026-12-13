@@ -24,6 +24,7 @@
     "check:operator-recovery": "node --env-file-if-exists=.env scripts/checks/operator-recovery.mjs",
     "check:health": "node --test scripts/checks/mail-health.mjs",
     "check:regressions": "node --experimental-strip-types --test scripts/checks/regressions.mjs scripts/checks/bus-retry.mjs scripts/checks/html-escape.mjs",
+    "check:seed": "node --env-file-if-exists=.env --test scripts/checks/seed-official.mjs",
     "check:live:roles": "node scripts/checks/live-roles.mjs",
     "desktop:install": "npm --prefix desktop install",
     "desktop:dev": "npm --prefix desktop start",

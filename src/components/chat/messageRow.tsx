@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Flag, Pencil, Pin, Reply, ShieldEllipsis, SmilePlus, Trash2 } from 'lucide-react';
+import { BadgeCheck, Flag, Pencil, Pin, Reply, ShieldEllipsis, SmilePlus, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { openModal, toast, useApp } from '../../lib/store';
 import {
@@ -15,7 +15,7 @@ import { memberRoleColor } from '../../lib/roles';
 import { useContextMenu, longPress } from '../contextMenu';
 import { openProfile, userMenuEntries } from '../userActions';
 import { MessageText } from '../../lib/text';
-import type { GuildMember, Message } from '../../lib/types';
+import type { GuildMember, Message, ReactionRole } from '../../lib/types';
 import { Avatar } from '../ui';
 import { AttachmentCard } from './attachmentCard';
 
@@ -47,6 +47,7 @@ export function MessageRow({
   isOwn,
   canDelete,
   canPin,
+  reactionRoles = [],
   presences,
   currentUserId,
   editing,
@@ -63,6 +64,7 @@ export function MessageRow({
   isOwn: boolean;
   canDelete: boolean;
   canPin?: boolean;
+  reactionRoles?: ReactionRole[];
   presences: Record<string, string>;
   currentUserId: string | null;
   editing: boolean;
@@ -350,6 +352,23 @@ export function MessageRow({
               {message.editedAt ? (
                 <span className="ml-1.5 text-[10px] text-slate-600">(edited)</span>
               ) : null}
+              {reactionRoles.length > 0 ? (
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {reactionRoles.map((entry) => (
+                    <span
+                      key={entry.emoji}
+                      title={`React with ${entry.emoji} to get the ${entry.roleName} role`}
+                      className="inline-flex items-center gap-1 rounded-md border border-tide-500/30 bg-tide-500/[0.07] px-1.5 py-0.5 text-[10px] text-tide-200"
+                    >
+                      <span>{entry.emoji}</span>
+                      <span className="text-slate-500">gives</span>
+                      <span className="font-semibold" style={{ color: entry.roleColor }}>
+                        @{entry.roleName}
+                      </span>
+                    </span>
+                  ))}
+                </div>
+              ) : null}
             </div>
           )}
 
@@ -431,6 +450,20 @@ export function MessageRow({
             }}
           >
             <ShieldEllipsis size={14} />
+          </ToolButton>
+        ) : null}
+        {!message.dmId && canPin && !editing && !message.pending ? (
+          <ToolButton
+            title="Reaction role"
+            onClick={() =>
+              openModal({
+                kind: 'reaction-role',
+                messageId: message.id,
+                channelId: message.channelId,
+              })
+            }
+          >
+            <BadgeCheck size={14} />
           </ToolButton>
         ) : null}
         {!message.dmId && canPin && !editing && !message.pending ? (

@@ -392,6 +392,7 @@ export function addGuildRoutes(router, deps) {
         [invite.code, invite.guild_id, req.user.id, now()],
       );
       invalidateGuildCache(req.user.id);
+      await deps.announceJoin?.(invite.guild_id, req.user.id);
       const joined = await guildPayload(invite.guild_id, req.user.id);
       await broadcastGuild(invite.guild_id, { type: 'guild:members', guildId: invite.guild_id });
       sendToUser(req.user.id, { type: 'guild:join', guild: joined });
@@ -473,6 +474,7 @@ export function addGuildRoutes(router, deps) {
         "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3)",
         [guild.id, req.user.id, now()],
       );
+      await deps.announceJoin?.(guild.id, req.user.id);
       await afterMembershipChange(guild.id);
       await broadcastGuild(guild.id, { type: 'guild:members', guildId: guild.id });
       const joined = await guildPayload(guild.id, req.user.id);

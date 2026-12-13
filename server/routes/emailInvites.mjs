@@ -222,6 +222,7 @@ export function addEmailInviteRoutes(express, router, deps) {
         "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3)",
         [row.guild_id, req.user.id, now()],
       );
+      await deps.announceJoin?.(row.guild_id, req.user.id);
       await afterMembershipChange(row.guild_id);
       await broadcastGuild(row.guild_id, { type: 'guild:members', guildId: row.guild_id });
       await sendToPeers(req.user.id, {

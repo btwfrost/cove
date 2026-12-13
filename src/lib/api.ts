@@ -16,6 +16,7 @@ import type {
   Message,
   PermissionName,
   PinnedMessage,
+  ReactionRole,
   SearchUser,
   User,
 } from './types';
@@ -506,7 +507,7 @@ export const api = {
     }),
 
   messages: (channelId: string, before?: number) =>
-    request<{ messages: Message[]; hasMore: boolean }>(
+    request<{ messages: Message[]; hasMore: boolean; canSend: boolean }>(
       `/channels/${channelId}/messages${before ? `?before=${before}` : ''}`,
     ),
   sendMessage: (channelId: string, body: { content: string; id: string; mediaIds?: string[] }) =>
@@ -518,9 +519,22 @@ export const api = {
     request<{ message: Message }>(`/messages/${id}`, { method: 'PATCH', body: json({ content }) }),
   deleteMessage: (id: string) => request<{ ok: true }>(`/messages/${id}`, { method: 'DELETE' }),
   react: (id: string, emoji: string) =>
-    request<{ message: Message }>(`/messages/${id}/reactions`, {
-      method: 'POST',
-      body: json({ emoji }),
+    request<{ message: Message; role: { id: string; name: string } | null; granted: boolean }>(
+      `/messages/${id}/reactions`,
+      { method: 'POST', body: json({ emoji }) },
+    ),
+  channelReactionRoles: (channelId: string) =>
+    request<{ roles: ReactionRole[] }>(`/channels/${channelId}/reaction-roles`),
+  messageReactionRoles: (messageId: string) =>
+    request<{ roles: ReactionRole[] }>(`/messages/${messageId}/reaction-roles`),
+  setReactionRole: (messageId: string, body: { emoji: string; roleId: string }) =>
+    request<{ ok: true }>(`/messages/${messageId}/reaction-roles`, {
+      method: 'PUT',
+      body: json(body),
+    }),
+  deleteReactionRole: (messageId: string, emoji: string) =>
+    request<{ ok: true }>(`/messages/${messageId}/reaction-roles/${encodeURIComponent(emoji)}`, {
+      method: 'DELETE',
     }),
   pins: (channelId: string) =>
     request<{ pins: PinnedMessage[] }>(`/channels/${channelId}/pins`),

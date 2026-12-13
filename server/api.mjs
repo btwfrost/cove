@@ -524,6 +524,65 @@ async function newInvite(guildId, userId) {
   return code;
 }
 
+/**
+ * Says hello when someone joins. The joining person is the author, so the row
+ * reads "Name joined the server" with their own face. #welcome is used when it
+ * exists; older servers without one get #general or their first text channel.
+ * A failure here must never stop the join itself.
+ */
+async function announceJoin(guildId, userId) {
+  try {
+    const channel = await one(
+      `SELECT id FROM channels
+        WHERE guild_id = $1 AND type = 'text'
+        ORDER BY (lower(name) = 'welcome') DESC, (lower(name) = 'general') DESC, position ASC
+        LIMIT 1`,
+      [guildId],
+    );
+    if (!channel) return;
+    const user = await one(
+      'SELECT username, display_name, avatar_color FROM users WHERE id = $1',
+      [userId],
+    );
+    if (!user) return;
+    const id = crypto.randomUUID();
+    const time = now();
+    const content = 'joined the server. Say hello!';
+    await run(
+      'INSERT INTO messages (id, channel_id, author_id, content, created_at) VALUES ($1, $2, $3, $4, $5)',
+      [id, channel.id, userId, content, time],
+    );
+    await broadcastChannel(channel.id, guildId, {
+      type: 'message:create',
+      message: {
+        id,
+        channelId: channel.id,
+        authorId: userId,
+        content,
+        createdAt: time,
+        editedAt: null,
+        reactions: {},
+        replyTo: null,
+        replyCount: 0,
+        pinned: false,
+        attachments: [],
+        mediaUrl: null,
+        mediaType: null,
+        mediaName: null,
+        mediaSize: null,
+      },
+      author: {
+        id: userId,
+        username: user.username,
+        displayName: user.display_name,
+        avatarColor: user.avatar_color,
+      },
+    });
+  } catch (error) {
+    console.error('[join] could not post the welcome message', error?.message ?? error);
+  }
+}
+
 async function createGuildFor(userId, name, iconColor) {
   const id = crypto.randomUUID();
   const time = now();
@@ -537,11 +596,15 @@ async function createGuildFor(userId, name, iconColor) {
       [id, userId, time],
     );
     await client.query(
-      "INSERT INTO channels (id, guild_id, name, type, topic, position, created_at) VALUES ($1, $2, 'general', 'text', '', 0, $3)",
+      "INSERT INTO channels (id, guild_id, name, type, topic, position, created_at) VALUES ($1, $2, 'welcome', 'text', 'New members appear here. Say hello.', 0, $3)",
       [crypto.randomUUID(), id, time],
     );
     await client.query(
-      "INSERT INTO channels (id, guild_id, name, type, topic, position, created_at) VALUES ($1, $2, 'Lounge', 'voice', '', 1, $3)",
+      "INSERT INTO channels (id, guild_id, name, type, topic, position, created_at) VALUES ($1, $2, 'general', 'text', '', 1, $3)",
+      [crypto.randomUUID(), id, time],
+    );
+    await client.query(
+      "INSERT INTO channels (id, guild_id, name, type, topic, position, created_at) VALUES ($1, $2, 'Lounge', 'voice', '', 2, $3)",
       [crypto.randomUUID(), id, time],
     );
     await client.query(
@@ -597,6 +660,7 @@ export function createApi(express) {
     auditLog,
     channelFor,
     acceptSecondFactor,
+    announceJoin,
     reactionsFor,
     shapeMessage,
     replyInfoFor,

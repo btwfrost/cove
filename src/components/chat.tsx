@@ -1,13 +1,14 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Hash, Pin, Search, UserPlus, Users, Volume2 } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowLeft, Hash, Lock, Pin, Search, UserPlus, Users, Volume2 } from 'lucide-react';
 import { channelById, guildById, openModal, store, useApp } from '../lib/store';
 import {
   loadMessages,
   loadOlder,
+  loadReactionRoles,
   markRead,
   type ReplyTarget,
 } from '../lib/chat';
-import type { GuildMember, Message } from '../lib/types';
+import type { GuildMember, Message, ReactionRole } from '../lib/types';
 import {
   holdAnchor,
   holdBottom,
@@ -33,6 +34,7 @@ export { MessageRow } from './chat/messageRow';
 
 const NO_MESSAGES: Message[] = [];
 const NO_MEMBERS: GuildMember[] = [];
+const NO_REACTION_ROLES: ReactionRole[] = [];
 
 /** Ask the open message box to put "@name " at the caret. */
 export function mention(name: string) {
@@ -45,6 +47,15 @@ export function ChatView() {
   const guildId = useApp((state) => state.activeGuildId);
   const me = useApp((state) => state.user);
   const now = useNow();
+  const canSend = useApp((state) => state.canSend[state.activeChannelId ?? ''] ?? true);
+  const channelRoles = useApp(
+    (state) => state.reactionRoles[state.activeChannelId ?? ''] ?? NO_REACTION_ROLES,
+  );
+  const rolesByMessage = useMemo(() => {
+    const map: Record<string, ReactionRole[]> = {};
+    for (const role of channelRoles) (map[role.messageId] ??= []).push(role);
+    return map;
+  }, [channelRoles]);
   const myMember = guild?.members.find((member) => member.id === me?.id);
   const timeoutUntil = myMember?.timeoutUntil ?? 0;
   const timedOut = timeoutUntil > now;
@@ -76,6 +87,10 @@ export function ChatView() {
       markRead(channel.id);
     }
   }, [channel]);
+
+  useEffect(() => {
+    if (channel?.type === 'text') void loadReactionRoles(channel.id);
+  }, [channel?.id, channel?.type]);
 
   if (!channel || !guildId) {
     return (
@@ -174,6 +189,7 @@ export function ChatView() {
             <MessageList
               channelId={channel.id}
               canPin={guild?.role === 'owner' || guild?.role === 'admin'}
+              reactionRoles={rolesByMessage}
               onReply={setReplyTo}
               onOpenThread={(message) => setThreadId(message.id)}
             />
@@ -181,6 +197,11 @@ export function ChatView() {
               <div className="border-t border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-xs leading-relaxed text-amber-200">
                 You are timed out in this server until {fullStamp(timeoutUntil)}. You can still
                 read, but you cannot post, react or join voice.
+              </div>
+            ) : !canSend ? (
+              <div className="flex items-start gap-2 border-t border-white/[0.045] px-4 py-3 text-xs leading-relaxed text-slate-500">
+                <Lock size={13} className="mt-0.5 shrink-0" />
+                Only staff can post in this channel. You can still read.
               </div>
             ) : (
               <Composer
@@ -195,6 +216,7 @@ export function ChatView() {
             <ThreadPanel
               messageId={threadId}
               channelId={channel.id}
+              canSend={canSend}
               onClose={() => setThreadId(null)}
             />
           ) : null}
@@ -222,11 +244,13 @@ export function ChatView() {
 function MessageList({
   channelId,
   canPin,
+  reactionRoles,
   onReply,
   onOpenThread,
 }: {
   channelId: string;
   canPin: boolean;
+  reactionRoles: Record<string, ReactionRole[]>;
   onReply: (target: ReplyTarget) => void;
   onOpenThread: (message: Message) => void;
 }) {
@@ -503,6 +527,7 @@ function MessageList({
                   isOwn={isOwn}
                   canDelete={isOwn || canModerate}
                   canPin={canPin}
+                  reactionRoles={reactionRoles[message.id] ?? NO_REACTION_ROLES}
                   presences={presence}
                   currentUserId={currentUserId}
                   editing={editingId === message.id}

@@ -7,6 +7,7 @@ import type {
   Guild,
   Message,
   ModalState,
+  ReactionRole,
   PresenceStatus,
   Toast,
   User,
@@ -37,6 +38,10 @@ export type State = {
   activeChannelId: string | null;
   messages: Record<string, Message[]>;
   hasMore: Record<string, boolean>;
+  /** Whether the open member may write in each channel. Missing means yes. */
+  canSend: Record<string, boolean>;
+  /** Reaction roles in each channel, by the message they hang on. */
+  reactionRoles: Record<string, ReactionRole[]>;
   presence: Record<string, PresenceStatus>;
   /** When each presence was true. An older answer never overwrites a newer one. */
   presenceAt: Record<string, number>;
@@ -96,6 +101,8 @@ export const initialState: State = {
   activeChannelId: null,
   messages: {},
   hasMore: {},
+  canSend: {},
+  reactionRoles: {},
   presence: {},
   presenceAt: {},
   lastSeenAt: {},

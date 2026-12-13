@@ -303,6 +303,19 @@ CREATE TABLE IF NOT EXISTS channel_overrides (
 
 CREATE INDEX IF NOT EXISTS idx_channel_overrides_channel ON channel_overrides(channel_id);
 
+-- One emoji on one message gives a made role. The role must belong to the same
+-- server. A member who removes the reaction loses the role again.
+CREATE TABLE IF NOT EXISTS reaction_roles (
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  guild_id   TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  emoji      TEXT NOT NULL,
+  role_id    TEXT NOT NULL REFERENCES guild_roles(id) ON DELETE CASCADE,
+  created_at BIGINT NOT NULL,
+  PRIMARY KEY (message_id, emoji)
+);
+
+CREATE INDEX IF NOT EXISTS idx_reaction_roles_guild ON reaction_roles(guild_id);
+
 -- One row per browser or phone that agreed to notices from this site.
 CREATE TABLE IF NOT EXISTS push_subscriptions (
   id         TEXT PRIMARY KEY,

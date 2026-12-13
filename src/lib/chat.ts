@@ -22,6 +22,16 @@ export function loadMessages(channelId: string, refresh = false): Promise<void> 
   const known = state.messages[channelId];
   if (known && !refresh) {
     markRead(channelId);
+    // The send right can change while the channel is closed. Ask again, so a
+    // read-only channel does not hand back an open message box.
+    void api
+      .channelPermissions(channelId)
+      .then(({ me }) =>
+        store.set((current) => ({
+          canSend: { ...current.canSend, [channelId]: me.permissions.includes('sendMessages') },
+        })),
+      )
+      .catch(() => undefined);
     return Promise.resolve();
   }
 
@@ -46,6 +56,7 @@ export function loadMessages(channelId: string, refresh = false): Promise<void> 
           messages: { ...current.messages, [channelId]: list },
           hasMore:
             refresh && before ? current.hasMore : { ...current.hasMore, [channelId]: data.hasMore },
+          canSend: { ...current.canSend, [channelId]: data.canSend !== false },
         };
       });
       // A tab in the background must not mark messages it never showed as read.
@@ -327,12 +338,30 @@ export async function deleteMessage(channelId: string, messageId: string) {
 
 export async function reactTo(messageId: string, emoji: string) {
   try {
-    const { message } = await api.react(messageId, emoji);
+    const { message, role, granted } = await api.react(messageId, emoji);
     replaceMessage(message);
+    if (role) {
+      toast(
+        granted ? `You now have the ${role.name} role.` : `The ${role.name} role was removed.`,
+        'success',
+      );
+    }
     return message;
   } catch (error) {
     toast(error instanceof Error ? error.message : 'Could not react.', 'error');
     return null;
+  }
+}
+
+/** Reads the reaction roles of one channel. A missing list means none. */
+export async function loadReactionRoles(channelId: string) {
+  try {
+    const { roles } = await api.channelReactionRoles(channelId);
+    store.set((current) => ({
+      reactionRoles: { ...current.reactionRoles, [channelId]: roles },
+    }));
+  } catch {
+    /* a role list is a hint, not the message itself */
   }
 }
 

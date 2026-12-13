@@ -28,10 +28,12 @@ function mergeReplies(loaded: Message[], live: Message[]): Message[] {
 export function ThreadPanel({
   messageId,
   channelId,
+  canSend,
   onClose,
 }: {
   messageId: string;
   channelId: string;
+  canSend: boolean;
   onClose: () => void;
 }) {
   const members = useApp((state) => guildById(state, state.activeGuildId)?.members ?? NO_MEMBERS);
@@ -208,6 +210,11 @@ export function ThreadPanel({
           )}
         </div>
 
+        {!canSend ? (
+          <div className="shrink-0 border-t border-white/[0.045] px-3 py-3 text-xs text-slate-500">
+            Only staff can post in this channel.
+          </div>
+        ) : (
         <div className="relative shrink-0 border-t border-white/[0.045] p-2.5">
           {suggestions.length > 0 ? (
             <MentionMenu
@@ -272,6 +279,7 @@ export function ThreadPanel({
             </button>
           </div>
         </div>
+        )}
       </aside>
     </>
   );

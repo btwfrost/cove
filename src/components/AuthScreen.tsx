@@ -437,8 +437,9 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
           )}
 
           <p className="mt-5 text-center text-xs leading-relaxed text-slate-500">
-            New accounts start with their own server, a <span className="text-slate-400">#general</span>{' '}
-            channel and a voice lounge.
+            New accounts start with their own server,{' '}
+            <span className="text-slate-400">#welcome</span> and{' '}
+            <span className="text-slate-400">#general</span> channels, and a voice lounge.
           </p>
 
           <p className="mt-3 text-center text-[11px] leading-relaxed text-slate-600">
