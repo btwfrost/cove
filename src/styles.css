@@ -110,12 +110,6 @@
   }
 }
 
-/* Phone layout: fill the screen above the home bar and keep the notch clear. */
-body {
-  min-height: 100vh;
-  min-height: 100dvh;
-}
-
 .safe-top {
   padding-top: env(safe-area-inset-top, 0px);
 }

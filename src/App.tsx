@@ -474,7 +474,7 @@ function Workspace() {
   }, []);
 
   return (
-    <div className={`flex h-[100dvh] w-full flex-col overflow-hidden bg-ink-900 pt-[env(safe-area-inset-top)] text-slate-200 ${desktopOutdated ? 'pb-9' : ''}`}>
+    <div className={`fixed inset-0 flex w-full flex-col overflow-hidden bg-ink-900 pt-[env(safe-area-inset-top)] text-slate-200 ${desktopOutdated ? 'pb-9' : ''}`}>
       <div className="relative flex min-h-0 flex-1">
       <div
         onClick={() => store.set({ mobile: 'chat' })}

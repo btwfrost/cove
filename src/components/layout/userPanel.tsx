@@ -34,7 +34,7 @@ export function UserPanel() {
   }
 
   return (
-    <div className="relative border-t border-ink-800 bg-ink-900/70 px-2 py-2">
+    <div className="relative border-t border-ink-800 bg-ink-900/70 px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2 md:pb-2">
       {menuOpen ? (
         <>
           <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
