@@ -6,8 +6,6 @@
 
 - The operator can remove any server from the public directory from the operator inbox, even without owner access. The removal sticks: the owner cannot list the server again until the operator restores it from the same tab. Both changes appear in the server's audit log, and a note in the inbox explains the power.
 
-- The Windows installer can be signed with Azure Artifact Signing. The GitHub Actions build signs in with a managed identity and OIDC, so there is no client secret. The account and certificate names live in Actions variables, and the build fails unless the installer is signed by the expected publisher. The signed build is desktop version 1.0.14. A local build stays unsigned unless the signing values are set.
-
 - The hosted service is the main path. The home page, header, footer and README now send new people to create a free account at the configured public address, and self-hosting is presented as the optional second path.
 - A `?mode=register` link opens the account form directly instead of the sign-in tab.
 - The README cost note now describes the five-region deployment and its roughly $14 monthly Fly bill, instead of the old one-machine $3 estimate.
