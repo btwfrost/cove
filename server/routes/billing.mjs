@@ -8,12 +8,25 @@ import {
   createPortal,
 } from '../billing.mjs';
 
+/**
+ * Session users use camelCase Stripe ids; billing helpers also accept the
+ * snake_case names from database rows. Keep both shapes working here without
+ * exposing the Stripe ids on the public user object.
+ */
+function billingUser(user) {
+  return {
+    ...user,
+    stripe_customer_id: user.stripe_customer_id ?? user.stripeCustomerId ?? null,
+    stripe_subscription_id: user.stripe_subscription_id ?? user.stripeSubscriptionId ?? null,
+  };
+}
+
 /** Plans, Checkout, donations and the customer portal. */
 export function addBillingRoutes(router, deps) {
   const { requireAuth, fail, rateLimit } = deps;
 
   router.get('/billing', requireAuth, async (req, res) => {
-    res.json(await billingSummary(req.user));
+    res.json(await billingSummary(billingUser(req.user)));
   });
 
   router.post('/billing/checkout', requireAuth, async (req, res) => {
@@ -22,20 +35,21 @@ export function addBillingRoutes(router, deps) {
     if (!rateLimit(`checkout:${req.user.id}`, 6, 60_000)) {
       return fail(res, 429, 'Too many checkout attempts. Wait a minute.');
     }
+    const account = billingUser(req.user);
     try {
       // Replace the price on the existing subscription. Never start a second
       // Checkout for someone who already pays: that would bill them twice.
-      if (req.user.stripe_subscription_id) {
-        if (req.user.plan === plan) {
+      if (account.stripe_subscription_id) {
+        if (account.plan === plan) {
           return fail(res, 409, `You are already on ${PLANS[plan].name}.`);
         }
-        const changed = await changePlan({ user: req.user, plan });
+        const changed = await changePlan({ user: account, plan });
         return res.json({ changed: true, plan: changed.plan });
       }
-      if (req.user.plan !== 'free') {
+      if (account.plan !== 'free') {
         return fail(res, 409, 'Your paid plan has no active subscription. Use Manage billing or contact support.');
       }
-      const session = await createCheckout({ user: req.user, plan });
+      const session = await createCheckout({ user: account, plan });
       res.json({ url: session.url });
     } catch (error) {
       return fail(res, error?.status ?? 502, error?.message ?? 'Could not start checkout.');
@@ -74,7 +88,7 @@ export function addBillingRoutes(router, deps) {
       return fail(res, 429, 'Too many requests. Wait a minute.');
     }
     try {
-      const url = await createPortal(req.user.stripe_customer_id);
+      const url = await createPortal(billingUser(req.user).stripe_customer_id);
       res.json({ url });
     } catch (error) {
       return fail(res, error?.status ?? 502, error?.message ?? 'Could not open billing.');
