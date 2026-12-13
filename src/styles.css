@@ -42,9 +42,10 @@
   }
 
   /* A phone zooms the whole page when a box under 16 px gets focus, so keep
-     every field at 16 px on a small screen. Tailwind text utilities would
-     win over a plain rule, hence the !important. */
-  @media (max-width: 767px) {
+     every field at 16 px on a small screen. A phone in landscape is wider
+     than 767 px, so a coarse pointer also gets 16 px fields. Tailwind text
+     utilities would win over a plain rule, hence the !important. */
+  @media (max-width: 767px), (pointer: coarse) {
     input,
     textarea,
     select {
@@ -121,6 +122,24 @@
 /* The iPhone install tip sits above the home bar, not under it. */
 .install-hint {
   margin-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* A landscape phone is wide enough for the desktop layout, but its chat
+   column is short and narrow. Drop the search hint and topic, and stack the
+   welcome list, so the header and card stay readable. */
+@media (orientation: landscape) and (max-height: 540px) {
+  .chat-header {
+    gap: 0.25rem;
+    padding-left: 0.5rem;
+    padding-right: 0.5rem;
+  }
+  .chat-header .chat-topic,
+  .chat-header .chat-search-hint {
+    display: none;
+  }
+  .onboarding-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
 }
 
 /* ---------------------------------------------------------- appearance */

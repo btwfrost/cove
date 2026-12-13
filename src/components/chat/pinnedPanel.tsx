@@ -68,7 +68,7 @@ export function PinnedPanel({
         aria-modal="true"
         aria-label="Pinned messages"
         onClick={(event) => event.stopPropagation()}
-        className="flex h-full w-full max-w-sm flex-col border-l border-ink-700 bg-ink-850 shadow-panel"
+        className="flex h-full w-full max-w-sm flex-col border-l border-ink-700 bg-ink-850 pr-[env(safe-area-inset-right)] shadow-panel"
       >
         <header className="flex h-14 shrink-0 items-center gap-2 border-b border-ink-700 px-4">
           <Pin size={16} className="text-tide-300" />

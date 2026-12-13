@@ -78,7 +78,9 @@ export function Composer({
     setMedia([]);
     setEmojiOpen(false);
     setMention(null);
-    textareaRef.current?.focus();
+    // A phone must not open the keyboard just because a channel was picked.
+    // A mouse or trackpad still gets the caret, as before.
+    if (!window.matchMedia('(pointer: coarse)').matches) textareaRef.current?.focus();
   }, [channelId]);
 
   useEffect(() => {

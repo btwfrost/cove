@@ -101,7 +101,7 @@ export function Onboarding() {
           <X size={14} />
         </button>
       </div>
-      <ul className="mt-2 grid items-center gap-1 sm:grid-cols-2">
+      <ul className="onboarding-grid mt-2 grid items-center gap-1 sm:grid-cols-2">
         {steps.map((step) => (
           <li key={step.label} className="flex min-w-0 items-center gap-2 rounded-lg px-1 py-1">
             <span

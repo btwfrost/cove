@@ -48,7 +48,8 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
     setValue('');
     setMedia([]);
     setMention(null);
-    textareaRef.current?.focus();
+    // A phone must not open the keyboard just because a conversation was picked.
+    if (!window.matchMedia('(pointer: coarse)').matches) textareaRef.current?.focus();
   }, [dmId]);
 
   /** Uploads one or more picked files, in order. Five per message. */

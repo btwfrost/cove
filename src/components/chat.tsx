@@ -119,7 +119,7 @@ export function ChatView() {
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col bg-ink-800">
-      <header className="flex h-14 shrink-0 items-center gap-2 border-b border-white/[0.04] bg-ink-800/60 px-3 backdrop-blur sm:px-5">
+      <header className="chat-header flex h-14 shrink-0 items-center gap-2 border-b border-white/[0.04] bg-ink-800/60 px-3 backdrop-blur sm:px-5">
         <button
           type="button"
           onClick={() => store.set({ mobile: 'channels' })}
@@ -133,11 +133,11 @@ export function ChatView() {
         ) : (
           <Hash size={17} className="text-slate-400" />
         )}
-        <h1 className="truncate text-[0.95rem] font-semibold text-white">{channel.name}</h1>
+        <h1 className="min-w-0 truncate text-[0.95rem] font-semibold text-white">{channel.name}</h1>
         {channel.topic ? (
           <>
             <span className="hidden h-4 w-px bg-ink-600 sm:block" />
-            <p className="hidden min-w-0 truncate text-xs text-slate-500 sm:block">{channel.topic}</p>
+            <p className="chat-topic hidden min-w-0 truncate text-xs text-slate-500 sm:block">{channel.topic}</p>
           </>
         ) : null}
         <div className="ml-auto flex items-center gap-1">
@@ -168,7 +168,7 @@ export function ChatView() {
             onClick={() =>
               window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
             }
-            className="hidden rounded-lg px-2 py-1.5 text-xs text-slate-500 transition hover:bg-ink-700 hover:text-slate-200 sm:block"
+            className="chat-search-hint hidden rounded-lg px-2 py-1.5 text-xs text-slate-500 transition hover:bg-ink-700 hover:text-slate-200 sm:block"
           >
             Search <kbd className="ml-1 rounded border border-ink-600 px-1 text-[10px]">Ctrl K</kbd>
           </button>
