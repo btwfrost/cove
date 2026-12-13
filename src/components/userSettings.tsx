@@ -118,7 +118,7 @@ export function UserSettings({ initialTab }: { initialTab?: string }) {
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-        <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-ink-800 p-2 sm:w-56 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:border-r sm:p-3">
+        <nav className="grid shrink-0 grid-cols-2 gap-1 border-b border-ink-800 p-2 sm:flex sm:w-56 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:border-r sm:p-3">
           {TABS.map((entry) => (
             <button
               key={entry.id}
@@ -470,13 +470,19 @@ function Appearance() {
         </label>
         <div className="mt-1.5 flex flex-wrap gap-2">
           <input
-            className={`${inputClass} min-w-0 flex-1`}
+            className={`${inputClass} w-full min-w-0 sm:w-auto sm:flex-1`}
             value={link}
             onChange={(event) => setLink(event.target.value)}
             placeholder="https://example.com/background.jpg"
             inputMode="url"
           />
-          <Button type="button" variant="ghost" disabled={busy} onClick={() => void useLink()}>
+          <Button
+            type="button"
+            variant="ghost"
+            className="w-full sm:w-auto"
+            disabled={busy}
+            onClick={() => void useLink()}
+          >
             Use link
           </Button>
         </div>

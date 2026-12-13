@@ -68,7 +68,6 @@ const CSS = `
   /* No script on this page, so the small screen keeps the two ways in and
      drops the section links, which are reachable by scrolling anyway. */
   @media (max-width: 960px) { .l-nav { display: none; } }
-  @media (max-width: 380px) { .l-signin { display: none; } }
   .l-nav a {
     color: #a9b8cc; padding: 0.55rem 0.7rem; border-radius: 8px;
     font-size: 0.92rem; min-height: 40px; display: inline-flex; align-items: center;
@@ -80,6 +79,14 @@ const CSS = `
     min-height: 44px; display: inline-flex; align-items: center; border-radius: 8px;
   }
   .l-signin:hover { color: #fff; background: rgba(255,255,255,0.05); }
+  /* Keep the phone bar to the logo and one clear action. Donate and sign in
+     stay in the hero, so the header does not crush four items into one row. */
+  @media (max-width: 560px) {
+    .l-signin { display: none; }
+    .l-bar-in { min-height: 60px; gap: 0.5rem; }
+    .l-brand { gap: 0.45rem; font-size: 1rem; }
+    .l-brand img { width: 28px; height: 28px; }
+  }
 
   /* --------------------------------------------------------------- buttons */
   .l-btn {
