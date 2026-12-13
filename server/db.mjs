@@ -1,4 +1,5 @@
 import pg from 'pg';
+import { directNeonUrl } from './dbUrl.mjs';
 
 // int8/bigint as a number: timestamps are milliseconds and stay well under 2^53.
 pg.types.setTypeParser(20, (value) => (value === null ? null : Number(value)));
@@ -15,10 +16,7 @@ if (!configuredUrl) {
 // client. That idle backend wakes the Neon compute and defeats scale-to-zero.
 // A small app has few machines, so connect directly by default. Set
 // DB_POOLER=1 only when many serverless clients need the pooler.
-const connectionString =
-  process.env.DB_POOLER === '1' || !/\.neon\.tech/i.test(configuredUrl)
-    ? configuredUrl
-    : configuredUrl.replace(/-pooler(?=\.)/, '');
+const connectionString = directNeonUrl(configuredUrl, process.env.DB_POOLER === '1');
 
 // A private CA can be supplied for a self-hosted database. Prisma Postgres and
 // other public hosts chain to a normal system root, so the certificate is

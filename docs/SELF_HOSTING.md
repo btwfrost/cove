@@ -335,6 +335,14 @@ Fly sets `FLY_REGION` on each machine. Set `COVE_REGIONS` to the regions you
 actually run, for example `lhr` or `lhr,iad`. For one machine, one code is
 enough.
 
+### Neon
+
+Paste the pooled Neon URL as `DATABASE_URL`. Cove changes only its hostname to
+the direct endpoint so an idle app lets the free compute sleep. Set `DB_POOLER=1`
+only when many serverless clients need the pooler. If a monitor keeps the
+database awake, set `COVE_STATUS_LOG=1` to log the caller of `/api/status`, find
+it, then unset the value.
+
 ## Voice and TURN
 
 Voice is peer to peer. Most home and office networks connect without a relay.

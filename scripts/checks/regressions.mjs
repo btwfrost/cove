@@ -12,7 +12,22 @@ import { buildMentionSet } from '../../src/lib/mentions.ts';
 import { mergeDmList, touchDmList } from '../../src/lib/dmList.ts';
 import { ChannelLoadGate } from '../../src/lib/loadGate.ts';
 import { quotaPercent, quotaState } from './quota-rules.mjs';
+import { directNeonUrl } from '../../server/dbUrl.mjs';
 import { roleEventTouchesMe } from '../../src/lib/roleEvent.ts';
+
+test('a Neon pooler URL becomes the direct host without touching secrets', () => {
+  const pooled =
+    'postgresql://cove:p%40ss-pooler.example@ep-calm-pooler.c-3.eu-west-2.aws.neon.tech/cove?sslmode=require';
+  const direct = directNeonUrl(pooled);
+  assert.match(direct, /@ep-calm\.c-3\.eu-west-2\.aws\.neon\.tech\/cove/);
+  assert.match(direct, /p%40ss-pooler\.example/);
+  assert.equal(directNeonUrl(direct), direct);
+  assert.equal(directNeonUrl(pooled, true), pooled);
+  assert.equal(
+    directNeonUrl('postgresql://u:p@db.example.com/cove'),
+    'postgresql://u:p@db.example.com/cove',
+  );
+});
 
 test('quota percent turns compute seconds into CU-hours', () => {
   assert.equal(quotaPercent(180_000), 50);

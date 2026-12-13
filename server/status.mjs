@@ -68,7 +68,12 @@ let cachedStatus = null;
 let cachedAt = 0;
 const STATUS_CACHE_MS = 5000;
 
-export async function statusHandler(_req, res) {
+export async function statusHandler(req, res) {
+  if (process.env.COVE_STATUS_LOG === '1') {
+    const userAgent = String(req.get('user-agent') ?? '').slice(0, 160);
+    const referer = String(req.get('referer') ?? '').slice(0, 200);
+    console.log(`[status] ua="${userAgent}" ref="${referer}"`);
+  }
   const empty = { users: 0, guilds: 0, messages: 0 };
   // The public page polls this route. A short cache keeps a crowd from turning
   // every poll into three full table counts.
