@@ -1,6 +1,6 @@
 {
   "name": "cove-desktop",
-  "version": "1.0.13",
+  "version": "1.0.14",
   "private": true,
   "description": "Cove for Windows: the chat and voice app in its own window.",
   "author": {
@@ -10,7 +10,7 @@
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win --publish never",
+    "dist": "electron-builder --win --publish never --config electron-builder.config.js",
     "smoke": "electron . --smoke"
   },
   "dependencies": {

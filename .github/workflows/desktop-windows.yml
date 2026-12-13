@@ -1,8 +1,9 @@
 name: Desktop Windows build
 
-# Builds the Windows NSIS installer from the public source on a real Windows
-# runner. Run it by hand, or on a version tag. The unsigned artifacts land in
-# the run. A signing service can sign these artifacts; see
+# Builds and signs the Windows NSIS installer from the public source on a real
+# Windows runner. Run it by hand, or on a version tag. The Azure signing values
+# are repository or release-environment variables; the login uses the managed
+# identity and GitHub OIDC, so there is no client secret. See
 # docs/CODE_SIGNING.md and CODE_SIGNING_POLICY.md.
 on:
   workflow_dispatch:
@@ -12,10 +13,17 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   windows:
     runs-on: windows-latest
+    environment: release
+    env:
+      AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+      AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+      AZURE_SIGNING_PUBLISHER: ${{ vars.AZURE_SIGNING_PUBLISHER }}
+      AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
     defaults:
       run:
         working-directory: desktop
@@ -27,10 +35,38 @@ jobs:
           cache: npm
           cache-dependency-path: desktop/package-lock.json
       - run: npm ci
+      - name: Check the signing settings
+        shell: bash
+        run: |
+          for name in AZURE_SIGNING_ACCOUNT AZURE_SIGNING_PROFILE AZURE_SIGNING_PUBLISHER; do
+            if [ -z "${!name}" ]; then
+              echo "::error::$name is not set. Add it as a repository or release environment variable."
+              exit 1
+            fi
+          done
+      - name: Sign in to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
       - name: Build the installer
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --win --publish never
+        run: npm run dist
+      - name: Check the signature
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $path = "release/Cove-$version-setup.exe"
+          if (-not (Test-Path $path)) { throw "Installer not found: $path" }
+          $sig = Get-AuthenticodeSignature $path
+          if ($sig.Status -ne 'Valid') { throw "Installer is not signed: $($sig.Status)" }
+          $name = $sig.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
+          if ($name -ne $env:AZURE_SIGNING_PUBLISHER) {
+            throw "Publisher mismatch. The certificate says '$name', the variable says '$env:AZURE_SIGNING_PUBLISHER'."
+          }
+          Write-Host "Signed by $name"
       - uses: actions/upload-artifact@v4
         with:
           name: cove-windows
