@@ -6,6 +6,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { PUBLIC_HOST, PUBLIC_ORIGIN } from './instance.mjs';
 
+/** Text that goes into a title or an attribute. `page` owns this, not callers. */
+function escapeText(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 const ORIGIN = PUBLIC_ORIGIN;
 const HOST = PUBLIC_HOST;
 
@@ -266,21 +276,25 @@ export function page({
         2,
       ).replace(/</g, '\\u003c')
     : null);
+  // A server name or a blurb can hold any character, so the page escapes the
+  // two values that reach <title> and the meta attributes.
+  const safeTitle = escapeText(title);
+  const safeDescription = escapeText(description);
   return `<!doctype html>
 <html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>${title}</title>
-    <meta name="description" content="${description}" />
+    <title>${safeTitle}</title>
+    <meta name="description" content="${safeDescription}" />
     <link rel="canonical" href="${url}" />
     <meta name="robots" content="${robots}" />
     <meta name="theme-color" content="#0a0d14" />
     <meta property="og:site_name" content="Cove" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="${url}" />
-    <meta property="og:title" content="${title}" />
-    <meta property="og:description" content="${description}" />
+    <meta property="og:title" content="${safeTitle}" />
+    <meta property="og:description" content="${safeDescription}" />
     <meta property="og:image" content="${ORIGIN}${image}" />
     <meta property="og:image:secure_url" content="${ORIGIN}${image}" />
     <meta property="og:image:alt" content="${imageAlt}" />
@@ -289,8 +303,8 @@ export function page({
     <meta property="og:image:height" content="${imageHeight}" />
     <meta property="og:locale" content="en_GB" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="${title}" />
-    <meta name="twitter:description" content="${description}" />
+    <meta name="twitter:title" content="${safeTitle}" />
+    <meta name="twitter:description" content="${safeDescription}" />
     <meta name="twitter:image" content="${ORIGIN}${image}" />
     <meta name="twitter:image:alt" content="${imageAlt}" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />${preload ? `\n    <link rel="preload" as="image" href="${preload}" fetchpriority="high" />` : ''}

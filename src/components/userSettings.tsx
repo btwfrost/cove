@@ -349,7 +349,7 @@ function YourDataCard() {
     if (busy) return;
     setBusy(true);
     try {
-      await api.deleteAccount(password);
+      await api.deleteAccount(password, word);
       localStorage.clear();
       sessionStorage.clear();
       window.location.assign('/app');

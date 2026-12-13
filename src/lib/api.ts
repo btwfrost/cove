@@ -436,8 +436,8 @@ export const api = {
   acceptEmailInvite: (code: string) =>
     request<{ guild: Guild }>(`/invite-email/${code}/accept`, { method: 'POST' }),
 
-  deleteAccount: (password: string) =>
-    request<{ ok: true }>('/account', { method: 'DELETE', body: json({ password }) }),
+  deleteAccount: (password: string, confirm: string) =>
+    request<{ ok: true }>('/account', { method: 'DELETE', body: json({ password, confirm }) }),
 
   botDirectory: () => request<{ bots: BotListing[] }>('/bots/directory'),
   setBotListing: (id: string, body: { listed?: boolean; description?: string }) =>

@@ -35,7 +35,7 @@ export function inviteEmail({ guildName, inviter, code }) {
     'The link works once. A free account is needed; the same account works in the browser and the Windows app.',
     '',
     'If you were not expecting this, ignore the email.',
-    'Privacy: https://covevoice.com/privacy',
+    `Privacy: ${PUBLIC_ORIGIN}/privacy`,
   ].join('\n');
 
   const html = `<!doctype html><html><body style="margin:0;background:#080b11;color:#e8eef7;font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:32px">
@@ -47,7 +47,7 @@ export function inviteEmail({ guildName, inviter, code }) {
         <a href="${safeLink}" style="display:inline-block;background:#3ee0bb;color:#05221b;font-weight:600;font-size:14px;text-decoration:none;border-radius:999px;padding:11px 20px">Join ${safeName}</a>
       </p>
       <p style="margin:0 0 14px;color:#6b7a90;font-size:12px">The link works once. A free account is needed; the same account works in the browser and the Windows app.</p>
-      <p style="margin:0;color:#6b7a90;font-size:12px">If you were not expecting this, ignore the email. <a href="https://covevoice.com/privacy" style="color:#7ff0d4">Privacy</a></p>
+      <p style="margin:0;color:#6b7a90;font-size:12px">If you were not expecting this, ignore the email. <a href="${PUBLIC_ORIGIN}/privacy" style="color:#7ff0d4">Privacy</a></p>
     </div>
   </body></html>`;
 

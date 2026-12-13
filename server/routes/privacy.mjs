@@ -35,6 +35,9 @@ export function addPrivacyRoutes(_express, router, deps) {
     );
     if (!row) return fail(res, 401, 'Sign in again.');
     if (!valid) return fail(res, 403, 'That password did not work.');
+    if (String(req.body?.confirm ?? '') !== 'DELETE') {
+      return fail(res, 400, 'Type DELETE to confirm.');
+    }
 
     const owned = await one('SELECT count(*)::int AS n FROM guilds WHERE owner_id = $1', [
       req.user.id,

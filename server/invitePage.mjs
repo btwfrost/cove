@@ -67,10 +67,8 @@ export async function invitePage(code) {
 
   return page({
     path: `/invite/${encodeURIComponent(clean)}`,
-    title: `Join ${escapeHtml(row.name)} on Cove`,
-    description: `${escapeHtml(
-      row.inviter ?? 'A member',
-    )} invited you to ${escapeHtml(row.name)} on Cove. Join with a free account.`,
+    title: `Join ${row.name} on Cove`,
+    description: `${row.inviter ?? 'A member'} invited you to ${row.name} on Cove. Join with a free account.`,
     robots: 'noindex, nofollow',
     css: CSS,
     body: `

@@ -155,7 +155,7 @@ function card(row) {
   return `        <li class="dir-card">
           <a class="dir-icon" href="/app?join=${id}" style="background:${color}" tabindex="-1" aria-hidden="true">${icon}</a>
           <div class="dir-main">
-            <h2><a href="/app?join=${id}">${name}</a></h2>
+            <h2><a href="/servers/${id}">${name}</a></h2>
             ${blurb ? `<p class="dir-blurb">${blurb}</p>` : ''}
             <p class="dir-meta">${count} ${count === 1 ? 'member' : 'members'}</p>
             ${badge(row) || tagChips(row, true) ? `<p class="dir-tags">${badge(row)}${tagChips(row, true)}</p>` : ''}

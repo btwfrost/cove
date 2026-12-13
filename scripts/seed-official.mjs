@@ -53,7 +53,6 @@ async function main() {
   await initDb();
   const owner = await one('SELECT id, username FROM users WHERE username = $1', [username]);
   if (!owner) return fail(`no account named “${username}”.`);
-  if (!owner) return;
 
   const owned = await one('SELECT count(*)::int AS n FROM guilds WHERE owner_id = $1', [owner.id]);
   const room = 5 - Number(owned?.n ?? 0);
@@ -63,7 +62,9 @@ async function main() {
     );
   }
 
-  for (const entry of SERVERS) {
+  for (const [index, entry] of SERVERS.entries()) {
+    // The first entry is pinned above the next ones.
+    const featured = SERVERS.length - index;
     const existing = await one(
       'SELECT id, name FROM guilds WHERE owner_id = $1 AND name = $2 ORDER BY created_at LIMIT 1',
       [owner.id, entry.name],
@@ -72,17 +73,17 @@ async function main() {
     let id = existing?.id;
     if (id) {
       await run(
-        'UPDATE guilds SET directory_blurb = $1, directory_tags = $2, directory_official = TRUE, listed = TRUE WHERE id = $3',
-        [entry.blurb, entry.tags, id],
+        'UPDATE guilds SET directory_blurb = $1, directory_tags = $2, directory_official = TRUE, directory_featured = $4, listed = TRUE WHERE id = $3',
+        [entry.blurb, entry.tags, id, featured],
       );
     } else {
       id = crypto.randomUUID();
       await run(
         `INSERT INTO guilds
            (id, name, icon_color, owner_id, created_at, listed, directory_blurb,
-            directory_tags, directory_official)
-         VALUES ($1, $2, $3, $4, $5, TRUE, $6, $7, TRUE)`,
-        [id, entry.name, '#3ee0bb', owner.id, time, entry.blurb, entry.tags],
+            directory_tags, directory_official, directory_featured)
+         VALUES ($1, $2, $3, $4, $5, TRUE, $6, $7, TRUE, $8)`,
+        [id, entry.name, '#3ee0bb', owner.id, time, entry.blurb, entry.tags, featured],
       );
       await run(
         "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'owner', $3)",
