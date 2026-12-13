@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
+  BadgeCheck,
   CheckCheck,
   ChevronDown,
   ChevronRight,
@@ -520,6 +521,14 @@ export function ChannelSidebar() {
             <span className="truncate font-display text-[0.95rem] font-semibold text-white">
               {guild.name}
             </span>
+            {guild.directoryOfficial ? (
+              <BadgeCheck
+                size={15}
+                role="img"
+                aria-label="Official Cove server"
+                className="shrink-0 text-tide-300"
+              />
+            ) : null}
           </span>
           <ChevronDown
             size={16}

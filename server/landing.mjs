@@ -247,6 +247,12 @@ const CSS = `
   .l-community-card span {
     display: block; margin-top: 0.35rem; color: var(--muted); font-size: 0.9rem;
   }
+  .l-community-card .l-check {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 16px; height: 16px; margin: 0 0 0 0.35rem; vertical-align: 2px;
+    border-radius: 999px; background: #3ee0bb; color: #05221b;
+    font-size: 11px; font-weight: 800; line-height: 1;
+  }
   .l-community-card em {
     display: inline-block; margin-top: 0.8rem; font-style: normal; font-size: 0.7rem;
     letter-spacing: 0.08em; text-transform: uppercase; color: #7ee9d2;
@@ -871,7 +877,7 @@ function communitySection(servers) {
       const count = Number(row.member_count) || 0;
       return `          <li>
             <a class="l-community-card" href="/servers/${id}">
-              <b>${name}</b>
+              <b>${name}<span class="l-check" role="img" aria-label="Official Cove server" title="Official Cove server">✓</span></b>
               <span>${line}</span>
               <em>${count} ${count === 1 ? 'member' : 'members'} · Official</em>
             </a>

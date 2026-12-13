@@ -20,6 +20,8 @@ export type User = {
   pendingEmail?: string | null;
   /** When the account was made, in ms. Used to greet new people. */
   joinedAt?: number | null;
+  /** True when this account has sent a channel or direct message. */
+  hasSentMessage?: boolean;
   /** True only for the operator account that reads reports and contact mail. */
   isOperator?: boolean;
   /** A bot account: it acts with a token and never signs in. */

@@ -103,6 +103,12 @@ const DIRECTORY_CSS = `
       .dir-main h2 { margin: 0; font-size: 1rem; line-height: 1.3; }
       .dir-main h2 a { color: #f8fafc; }
       .dir-main h2 a:hover { color: #5eead4; }
+      .dir-check {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 16px; height: 16px; margin-left: 0.35rem; vertical-align: 2px;
+        border-radius: 999px; background: #3ee0bb; color: #05221b;
+        font-size: 11px; font-weight: 800; line-height: 1;
+      }
       .dir-blurb { margin: 0.15rem 0 0; font-size: 0.88rem; color: #94a3b8; }
       .dir-meta { margin: 0.3rem 0 0; font-size: 0.78rem; color: #64748b; }
       .dir-tags { margin: 0.35rem 0 0; display: flex; flex-wrap: wrap; gap: 0.3rem; }
@@ -140,6 +146,12 @@ function badge(row) {
     : '';
 }
 
+function officialCheck(row) {
+  return row.directory_official
+    ? '<span class="dir-check" role="img" aria-label="Official Cove server" title="Official Cove server">✓</span>'
+    : '';
+}
+
 function tagChips(row, linkTags = false) {
   const tags = Array.isArray(row.directory_tags) ? row.directory_tags : [];
   if (!tags.length) return '';
@@ -166,7 +178,7 @@ function card(row) {
   return `        <li class="dir-card">
           <a class="dir-icon" href="/app?join=${id}" style="background:${color}" tabindex="-1" aria-hidden="true">${icon}</a>
           <div class="dir-main">
-            <h2><a href="/servers/${id}">${name}</a></h2>
+            <h2><a href="/servers/${id}">${name}</a>${officialCheck(row)}</h2>
             <p class="dir-blurb">${blurb || 'No description yet.'}</p>
             <p class="dir-meta">${count} ${count === 1 ? 'member' : 'members'}</p>
             ${badge(row) || tagChips(row, true) ? `<p class="dir-tags">${badge(row)}${tagChips(row, true)}</p>` : ''}
@@ -259,7 +271,7 @@ export function serverPage(row) {
       <div class="dir-card" style="max-width:34rem">
         <span class="dir-icon" style="background:${color}">${icon}</span>
         <div class="dir-main">
-          <h1 style="margin:0;font-size:1.35rem">${name}</h1>
+          <h1 style="margin:0;font-size:1.35rem">${name}${officialCheck(row)}</h1>
           <p class="dir-meta">${count} ${count === 1 ? 'member' : 'members'}${
             row.directory_official ? ' · Official Cove server' : ''
           }</p>

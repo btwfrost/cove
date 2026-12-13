@@ -151,7 +151,9 @@ function Profile() {
 
   function applyUser(updated: typeof user) {
     store.set((state) => ({
-      user: updated,
+      // A profile edit returns only the public user. Keep bootstrap-only facts
+      // such as joinedAt and hasSentMessage so the checklist does not return.
+      user: { ...state.user, ...updated },
       guilds: state.guilds.map((guild) => ({
         ...guild,
         members: guild.members.map((member) =>

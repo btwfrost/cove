@@ -52,6 +52,7 @@ export function Onboarding() {
     {
       label: 'Send your first message',
       done:
+        Boolean(user.hasSentMessage) ||
         Object.values(messages).some((list) =>
           list.some((message) => message.authorId === user.id && !message.pending),
         ) ||

@@ -178,6 +178,8 @@ async function runTest(t) {
 
   const owner = await login(base, 'feature_owner', password);
   const member = await login(base, 'feature_member', password);
+  const freshBoot = await apiFetch(base, '/api/bootstrap', { cookie: member });
+  assert.equal(freshBoot.data.user.hasSentMessage, false, 'a fresh account has sent nothing yet');
 
   const created = await apiFetch(base, '/api/guilds', {
     method: 'POST',
@@ -204,6 +206,11 @@ async function runTest(t) {
 
   const memberBoot = await apiFetch(base, '/api/bootstrap', { cookie: member });
   assert.equal(memberBoot.data.user.id, memberId);
+  assert.equal(
+    memberBoot.data.user.hasSentMessage,
+    true,
+    'bootstrap knows about a sent message before channel history loads',
+  );
 
   const welcomePage = await apiFetch(base, `/api/channels/${welcome.id}/messages`, {
     cookie: member,

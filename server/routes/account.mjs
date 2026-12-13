@@ -1061,11 +1061,21 @@ export function addAccountRoutes(express, router, deps) {
     }
 
     const operatorName = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
-    const account = await one('SELECT created_at FROM users WHERE id = $1', [userId]);
+    // The checklist above a conversation must know about a sent message before
+    // the channel history loads. Without this, a refresh shows "Get started"
+    // for a moment, then hides it when the first page of messages arrives.
+    const account = await one(
+      `SELECT created_at,
+              (EXISTS (SELECT 1 FROM messages WHERE author_id = $1)
+               OR EXISTS (SELECT 1 FROM dm_messages WHERE author_id = $1)) AS sent
+         FROM users WHERE id = $1`,
+      [userId],
+    );
     res.json({
       user: {
         ...req.user,
         joinedAt: account?.created_at ?? null,
+        hasSentMessage: Boolean(account?.sent),
         isOperator: req.user.username === operatorName,
       },
       guilds,
