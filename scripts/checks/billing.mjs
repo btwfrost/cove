@@ -33,6 +33,7 @@ process.env.STRIPE_API_BASE = `http://127.0.0.1:${port}`;
 process.env.SITE_ORIGIN = 'https://cove.test';
 
 const { createCheckout, createPortal, verifyStripeSignature } = await import('../../server/billing.mjs');
+const { billingUser } = await import('../../server/routes/billing.mjs');
 
 test.after(() => server.close());
 
@@ -74,6 +75,16 @@ test('the portal needs a Stripe customer', async () => {
   const url = await createPortal('cus_test_1');
   assert.equal(url, 'https://billing.stripe.test/session');
   assert.equal(calls.at(-1).body.get('customer'), 'cus_test_1');
+});
+
+test('session Stripe ids are mapped for the billing helpers', () => {
+  const user = billingUser({
+    id: 'user-1',
+    stripeCustomerId: 'cus_1',
+    stripeSubscriptionId: 'sub_1',
+  });
+  assert.equal(user.stripe_customer_id, 'cus_1');
+  assert.equal(user.stripe_subscription_id, 'sub_1');
 });
 
 test('Stripe signatures are checked over the raw body', () => {

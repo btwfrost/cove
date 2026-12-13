@@ -13,7 +13,7 @@ import {
  * snake_case names from database rows. Keep both shapes working here without
  * exposing the Stripe ids on the public user object.
  */
-function billingUser(user) {
+export function billingUser(user) {
   return {
     ...user,
     stripe_customer_id: user.stripe_customer_id ?? user.stripeCustomerId ?? null,
