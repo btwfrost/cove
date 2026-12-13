@@ -24,7 +24,7 @@ const HOST = PUBLIC_HOST;
  * needs no edit here: the page reads the file name and its size.
  */
 export function installer() {
-  const fallback = { file: 'Cove-1.0.13-setup.exe', version: '1.0.13', mb: 117 };
+  const fallback = { file: 'Cove-1.0.14-setup.exe', version: '1.0.14', mb: 117 };
   const dir = path.join(process.cwd(), 'desktop', 'builds');
   // The runtime image carries only latest.yml, not the 117 MB installer. Read
   // the same file the desktop updater reads, so the page cannot point at an
@@ -342,9 +342,9 @@ const ABOUT = `
       <h2>Who runs it</h2>
       <p>
         One person runs this instance, <a href="${ORIGIN}">${HOST}</a>. The same person answers
-        the contact form, reads the reports and pays the bill. There is no company behind Cove and
-        no paid tier. The code is public, so you can read exactly what the server does with your
-        messages.
+        the         contact form, reads the reports and pays the bill. There is no company behind Cove;
+        optional Plus and Pro plans help pay for it. The code is public, so you can read exactly
+        what the server does with your messages.
       </p>
 
       <h2>Why voice is cheap here</h2>
@@ -369,7 +369,7 @@ const ABOUT = `
 
       <h2>What Cove does not do</h2>
       <p>
-        Cove has no app store listing, no nitro tier, no animated stickers and no bot marketplace.
+        Cove has no app store listing, no Nitro-style extras, no animated stickers and no bot marketplace.
         It has no advertising and no tracker that follows you to other sites. It does not sell data.
         It also does not pretend to be a large company: a small app runs the live site, so a long
         outage is possible and you should not use Cove as the only copy of anything you care about.
@@ -449,8 +449,9 @@ const DOWNLOAD = `
       </p>
       <h2>Is it free?</h2>
       <p>
-        Yes. The app is free, the site is free, and there is no paid tier. The code is open source
-        under the MIT licence, so you can read what it does.
+        Yes. The app and site are free to use. Plus and Pro add more servers and a profile badge;
+        there is no message limit to buy. The code is open source under the MIT licence, so you
+        can read what it does.
       </p>
       <div class="card">
         <p>
@@ -468,7 +469,7 @@ const GUIDE = `
         Cove is a free chat and voice service at <a href="${ORIGIN}">${HOST}</a>, and
         an open source app you can run yourself. It is made for a club, a class, a project
         team or a group of friends that wants one calm place to talk, without a large public
-        network or a paid tier. This page explains what it keeps, where it differs from
+        network or a paywall. This page explains what it keeps, where it differs from
         Discord, and how to move a small group.
       </p>
 
@@ -499,8 +500,8 @@ const GUIDE = `
       <p>
         The trade is size and polish. Cove has a small public server directory, and a
         server appears there only when its owner lists it. There is no bot marketplace,
-        no Nitro tier and no automatic import from Discord. It also has no native phone
-        app; the browser works on a phone. Those limits keep the app small and the live
+        no automatic import from Discord, and no Nitro-style extras. It also has no native
+        phone app; the browser works on a phone. Those limits keep the app small and the live
         site cheap to run.
       </p>
 
@@ -529,7 +530,7 @@ const GUIDE = `
         </li>
         <li>No automatic Discord import, so old messages stay on Discord.</li>
         <li>No native iPhone or Android app; use the browser on a phone.</li>
-        <li>No bot marketplace, animated stickers or Nitro-style paid extras.</li>
+        <li>No bot marketplace or animated stickers.</li>
         <li>No promise of a large company: one person runs the live site.</li>
       </ul>
 
@@ -550,9 +551,10 @@ const GUIDE = `
 
       <h2>Is it really free?</h2>
       <p>
-        Yes. There is no paid tier and no message limit to buy. The live site has technical
-        limits: eight people per voice room, pictures and files up to 10 MB, clips up to 8 MB, and
-        rate limits that stop floods. The <a href="/faq">questions page</a> lists them.
+        Yes. The free plan has no message limit to buy. Plus and Pro add more servers and a
+        profile badge. The live site has technical limits: eight people per voice room, pictures
+        and files up to 10 MB, clips up to 8 MB, and rate limits that stop floods. The
+        <a href="/faq">questions page</a> lists them.
       </p>
 
       <div class="card">
@@ -609,7 +611,7 @@ const FAQ_ITEMS = [
   {
     q: 'Is Cove free to use?',
     a: [
-      'Yes. Every feature is free: servers, channels, roles, direct messages, voice rooms, screen share and the Windows app. There is no paid tier, no message limit you can buy your way out of, and no advertising.',
+      'Yes. The core features are free: servers, channels, roles, direct messages, voice rooms, screen share and the Windows app. Plus and Pro add more servers and a profile badge. There is no message limit you can buy your way out of, and no advertising.',
       'The live site runs on a small set of machines. Voice is peer to peer, so a long call does not add a per-minute bill.',
     ],
   },

@@ -2,17 +2,15 @@ name: Uptime check
 
 # Asks the live app every ten minutes. A failure opens one issue, and the next
 # good answer closes it. GitHub emails the repository owner about both.
-# This uses /api/health, not /api/status: the status route counts rows in the
-# database, and a ten-minute poll would keep the free Neon compute awake. The
-# database has its own alert in quota.yml. Set SITE_URL in the repository
-# variables to check a different instance.
+# This uses /api/health, not /api/status: the status route must not query the
+# database on a ten-minute poll, because that keeps the free Neon compute
+# awake. Status counts are a boot snapshot. The database quota has its own
+# alert in quota.yml. Set SITE_URL in the repository variables to check a
+# different instance.
 
 on:
   schedule:
     - cron: '*/10 * * * *'
-    # One database check a day. It wakes the compute for about five minutes,
-    # which is a tiny cost compared with a ten-minute poll all day.
-    - cron: '0 8 * * *'
   workflow_dispatch:
 
 permissions:
@@ -39,12 +37,6 @@ jobs:
           done
           exit 1
 
-      - name: Daily database check
-        if: github.event.schedule == '0 8 * * *'
-        env:
-          SITE_URL: ${{ vars.SITE_URL || 'https://covevoice.com' }}
-        run: curl -fsS --max-time 20 "$SITE_URL/api/status?db=1" > /tmp/status.json
-
       - name: Open or update the outage issue
         if: failure()
         uses: actions/github-script@v7
@@ -52,9 +44,7 @@ jobs:
           SCHEDULE: ${{ github.event.schedule }}
         with:
           script: |
-            const title = process.env.SCHEDULE === '0 8 * * *'
-              ? 'Cove database check failed'
-              : 'Cove is not answering';
+            const title = 'Cove is not answering';
             const now = new Date().toISOString();
             const body = `The uptime check failed at ${now}.\n\nRun: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
             const open = await github.rest.issues.listForRepo({
@@ -88,9 +78,6 @@ jobs:
         with:
           script: |
             const titles = ['Cove is not answering'];
-            if (!process.env.SCHEDULE || process.env.SCHEDULE === '0 8 * * *') {
-              titles.push('Cove database check failed');
-            }
             const open = await github.rest.issues.listForRepo({
               owner: context.repo.owner,
               repo: context.repo.repo,

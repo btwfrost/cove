@@ -192,6 +192,55 @@ export async function createCheckout({ user, plan, donationCents }) {
   return { url: session.url, id: session.id };
 }
 
+/**
+ * Change an existing subscription to another monthly plan. Updating the
+ * subscription item replaces its price, so there is only ever one paid
+ * subscription per account. Proration is handled on the next invoice.
+ */
+export async function changePlan({ user, plan }) {
+  if (!PLANS[plan] || plan === 'free') {
+    const error = new Error('That plan is not available.');
+    error.status = 400;
+    throw error;
+  }
+  if (!user?.stripe_subscription_id) {
+    const error = new Error('There is no paid subscription to change.');
+    error.status = 400;
+    throw error;
+  }
+  const current = await stripeGet(
+    `/v1/subscriptions/${encodeURIComponent(user.stripe_subscription_id)}`,
+  );
+  const itemId = current?.items?.data?.[0]?.id;
+  if (!itemId) {
+    const error = new Error('Stripe did not return a subscription item.');
+    error.status = 502;
+    throw error;
+  }
+  const form = new URLSearchParams();
+  add(form, 'items[0][id]', itemId);
+  add(form, 'items[0][quantity]', '1');
+  add(form, 'items[0][price_data][currency]', 'usd');
+  add(form, 'items[0][price_data][unit_amount]', PLANS[plan].priceCents);
+  add(form, 'items[0][price_data][recurring][interval]', 'month');
+  add(form, 'items[0][price_data][product_data][name]', PLANS[plan].name);
+  add(
+    form,
+    'items[0][price_data][product_data][description]',
+    `${PLANS[plan].servers} servers, billed every month.`,
+  );
+  add(form, 'proration_behavior', 'create_prorations');
+  add(form, 'metadata[cove_kind]', 'subscription');
+  add(form, 'metadata[cove_plan]', plan);
+  add(form, 'metadata[cove_user_id]', user.id);
+  const updated = await stripePost(
+    `/v1/subscriptions/${encodeURIComponent(user.stripe_subscription_id)}`,
+    form,
+  );
+  await applySubscription(updated);
+  return { plan };
+}
+
 /** A Stripe-hosted page for invoices, cards and cancellation. */
 export async function createPortal(customerId) {
   if (!customerId) {
@@ -338,14 +387,32 @@ async function applySubscription(object, deleted = false) {
   const userId = object?.metadata?.cove_user_id ?? null;
   const customerId = object?.customer ?? null;
   let account = null;
-  if (userId) account = await one('SELECT id FROM users WHERE id = $1', [userId]);
+  if (userId) {
+    account = await one('SELECT id, plan, stripe_subscription_id FROM users WHERE id = $1', [userId]);
+  }
   if (!account && customerId) {
-    account = await one('SELECT id FROM users WHERE stripe_customer_id = $1', [customerId]);
+    account = await one(
+      'SELECT id, plan, stripe_subscription_id FROM users WHERE stripe_customer_id = $1',
+      [customerId],
+    );
   }
   if (!account) return;
+  // Ignore an older subscription that still sends events after a replacement.
+  // It must not downgrade or overwrite the subscription the account uses now.
+  if (
+    account.stripe_subscription_id &&
+    object?.id &&
+    account.stripe_subscription_id !== object.id
+  ) {
+    return;
+  }
   const active = !deleted && ['active', 'trialing', 'past_due'].includes(String(object?.status));
   const plan = active && PLANS[object?.metadata?.cove_plan] ? object.metadata.cove_plan : 'free';
-  const renews = Number(object?.current_period_end);
+  // Stripe moved the billing period onto each subscription item in its
+  // 2025-03-31 API. Keep the old top-level field as a fallback for older events.
+  const renews = Number(
+    object?.items?.data?.[0]?.current_period_end ?? object?.current_period_end,
+  );
   await run(
     `UPDATE users
         SET plan = $1,

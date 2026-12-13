@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Compass, MessageSquare, Plus } from 'lucide-react';
+import { Compass, HelpCircle, MessageSquare, Plus } from 'lucide-react';
 import { dmUnread, incomingRequests, openDms, openGuild, openModal, useApp } from '../../lib/store';
 import type { Guild } from '../../lib/types';
 import { Logo } from '../ui';
@@ -26,6 +26,15 @@ export function GuildRail() {
       >
         <Logo size={30} />
       </button>
+
+      <a
+        href="/support"
+        className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 transition hover:bg-ink-800 hover:text-white"
+        title="Help and support"
+        aria-label="Help and support"
+      >
+        <HelpCircle size={17} />
+      </a>
 
       <button
         type="button"

@@ -318,6 +318,8 @@ export const api = {
       uptimeSeconds: number;
       database: 'up' | 'down' | 'not checked';
       data: { users: number; guilds: number; messages: number } | null;
+      /** When the boot snapshot was taken, or null if it failed. */
+      countsAt: number | null;
       socket: { connections: number };
       voiceRooms: number;
       email: {
@@ -520,7 +522,10 @@ export const api = {
       donationAmounts: number[];
     }>('/billing'),
   checkout: (plan: 'plus' | 'pro') =>
-    request<{ url: string }>('/billing/checkout', { method: 'POST', body: json({ plan }) }),
+    request<{ url?: string; changed?: boolean; plan?: 'plus' | 'pro' }>('/billing/checkout', {
+      method: 'POST',
+      body: json({ plan }),
+    }),
   confirmBilling: (sessionId: string) =>
     request<{ ok: true; kind: string; plan?: string; amountCents?: number }>('/billing/confirm', {
       method: 'POST',

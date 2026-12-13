@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Activity,
   Database,
+  Hash,
   Mail,
   MessagesSquare,
   Radio,
@@ -60,7 +61,7 @@ export function StatusPage() {
         <h1 className="mt-8 font-display text-3xl font-semibold tracking-tight text-white">Status</h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-400">
           Live health of the app, voice rooms and sign-in email. This page refreshes every minute.
-          The database is checked once a day so the free database can sleep.
+          Account counts come from the last server start, so the free database can sleep.
         </p>
 
         <div
@@ -152,7 +153,7 @@ export function StatusPage() {
           />
           <Row
             icon={<Database size={16} />}
-            label="Database (daily check)"
+            label="Database at last start"
             value={status ? status.database : 'checking'}
             good={status?.database !== 'down'}
           />
@@ -160,6 +161,12 @@ export function StatusPage() {
             icon={<Users size={16} />}
             label="Accounts"
             value={status?.data ? String(status.data.users) : '—'}
+            good
+          />
+          <Row
+            icon={<Hash size={16} />}
+            label="Servers"
+            value={status?.data ? String(status.data.guilds) : '—'}
             good
           />
           <Row
@@ -177,6 +184,12 @@ export function StatusPage() {
           <Row icon={<Activity size={16} />} label="Voice rooms in use" value={status ? String(status.voiceRooms) : '—'} good />
           <Row icon={<Mail size={16} />} label="Sign-in email" value={email.value} good={email.good} />
         </div>
+
+        {status?.countsAt ? (
+          <p className="mt-2 text-[11px] text-slate-500">
+            Counts last updated {new Date(status.countsAt).toLocaleString()}.
+          </p>
+        ) : null}
 
         {!email.good ? (
           <div className="mt-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4">

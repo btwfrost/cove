@@ -2,6 +2,7 @@ import { one } from '../db.mjs';
 import {
   PLANS,
   billingSummary,
+  changePlan,
   confirmCheckout,
   createCheckout,
   createPortal,
@@ -22,6 +23,18 @@ export function addBillingRoutes(router, deps) {
       return fail(res, 429, 'Too many checkout attempts. Wait a minute.');
     }
     try {
+      // Replace the price on the existing subscription. Never start a second
+      // Checkout for someone who already pays: that would bill them twice.
+      if (req.user.stripe_subscription_id) {
+        if (req.user.plan === plan) {
+          return fail(res, 409, `You are already on ${PLANS[plan].name}.`);
+        }
+        const changed = await changePlan({ user: req.user, plan });
+        return res.json({ changed: true, plan: changed.plan });
+      }
+      if (req.user.plan !== 'free') {
+        return fail(res, 409, 'Your paid plan has no active subscription. Use Manage billing or contact support.');
+      }
       const session = await createCheckout({ user: req.user, plan });
       res.json({ url: session.url });
     } catch (error) {

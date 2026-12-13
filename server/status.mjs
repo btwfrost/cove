@@ -18,7 +18,6 @@ const version = (() => {
 })();
 
 const startedAt = Date.now();
-const DB_TIMEOUT_MS = 2000;
 
 /** Adds a timeout to any promise so a slow database cannot hang a route. */
 function withTimeout(promise, ms, fallback) {
@@ -67,6 +66,7 @@ async function counts() {
 let cachedStatus = null;
 let cachedAt = 0;
 let lastCounts = null;
+let countsAt = null;
 const STATUS_CACHE_MS = 5000;
 
 /**
@@ -77,6 +77,7 @@ const STATUS_CACHE_MS = 5000;
 export async function warmStatusCounts() {
   try {
     lastCounts = await counts();
+    countsAt = Date.now();
   } catch {
     // The status page can still show uptime and say counts are not checked.
   }
@@ -88,28 +89,19 @@ export async function statusHandler(req, res) {
     const referer = String(req.get('referer') ?? '').slice(0, 200);
     console.log(`[status] ua="${userAgent}" ref="${referer}"`);
   }
-  // The public page polls this route every minute. Do not touch the database
-  // unless a monitor asks for it with ?db=1. The daily uptime job does that
-  // once; a minute-by-minute count would keep a free Neon compute awake.
-  const checkDatabase = String(req.query?.db ?? '') === '1';
-  if (
-    cachedStatus &&
-    Date.now() - cachedAt < STATUS_CACHE_MS &&
-    (!checkDatabase || cachedStatus.database !== 'not checked')
-  ) {
+  if (cachedStatus && Date.now() - cachedAt < STATUS_CACHE_MS) {
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json(cachedStatus);
     return;
   }
-  // Ask the other machines before saying anything about their place. A region
-  // with no answer stays unknown instead of painted green.
-  const [data, peers, email] = await Promise.all([
-    checkDatabase ? withTimeout(counts(), DB_TIMEOUT_MS, null) : Promise.resolve(null),
+  // This route never queries the database: the public page polls it every
+  // minute, and a free Neon compute must be allowed to sleep. Counts come from
+  // the boot snapshot; the database state is therefore "at last start".
+  const [peers, email] = await Promise.all([
     withTimeout(peerHealth(), 1_800, []),
-    withTimeout(mailHealth({ skipShared: !checkDatabase }), 3000, null),
+    withTimeout(mailHealth({ skipShared: true }), 3000, null),
   ]);
-  if (data) lastCounts = data;
-  const database = checkDatabase ? (data ? 'up' : 'down') : 'not checked';
+  const database = lastCounts ? 'up' : 'down';
   const servers = regionList().map((region) => {
     if (region.here) {
       return { ...region, state: database === 'down' ? 'down' : 'up', rttMs: 0 };
@@ -139,7 +131,8 @@ export async function statusHandler(req, res) {
     totalServers: servers.length,
     uptimeSeconds: Math.round((Date.now() - startedAt) / 1000),
     database,
-    data: data ?? lastCounts,
+    data: lastCounts,
+    countsAt,
     socket: { connections: connectionCount() },
     voiceRooms: voiceRooms.size,
     email: {

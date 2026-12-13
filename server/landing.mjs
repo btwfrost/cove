@@ -625,18 +625,19 @@ __COMMUNITY__
         <div class="l-free">
           <div>
             <p class="l-label">The deal</p>
-            <h2 id="free-title">Free. Not free for now.</h2>
+            <h2 id="free-title">Free, with room to grow.</h2>
             <p>
-              There is no paid tier, no Nitro and no message limit you can buy your way
+              Cove is free to use. Plus and Pro add more servers and a profile badge if
+              you want them; there is no Nitro and no message limit you can buy your way
               out of. Voice is peer to peer, so a long call does not add to the bill,
               and pictures live in storage we already pay for.
             </p>
           </div>
           <ul>
-            <li>Every feature on this page, for everyone</li>
+            <li>The core features on this page, for everyone</li>
             <li>No ads, no tracker, no data sold</li>
             <li>Read the code, change it, run your own copy</li>
-            <li>Limits are technical, not a paywall</li>
+            <li>The free plan's limits are technical, not a trick</li>
           </ul>
         </div>
         <p class="l-fine">
@@ -672,9 +673,10 @@ __COMMUNITY__
           <details>
             <summary>Is Cove really free?</summary>
             <p>
-              Yes. There is no paid tier and no Nitro. Voice goes straight between
-              browsers, so a call adds no per-minute bill. The code is MIT, so you can
-              run your own copy too.
+              Yes. Cove is free to use. Plus and Pro add more servers and a badge if you
+              want them; there is no Nitro. Voice goes straight between browsers, so a
+              call adds no per-minute bill. The code is MIT, so you can run your own copy
+              too.
             </p>
           </details>
           <details>
@@ -802,7 +804,7 @@ function structuredData(build) {
               name: 'Is Cove really free?',
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: 'Yes. There is no paid tier and no Nitro. Voice goes straight between browsers, so a call adds no per-minute bill. The code is MIT, so you can run your own copy too.',
+                text: 'Yes. Cove is free to use. Plus and Pro add more servers and a profile badge; there is no Nitro. Voice goes straight between browsers, so a call adds no per-minute bill. The code is MIT, so you can run your own copy too.',
               },
             },
             {

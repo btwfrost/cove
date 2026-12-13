@@ -52,12 +52,13 @@ export function PlanBadge({ plan }: { plan: User['plan'] }) {
 /** Plan and billing controls. Used on the support page and in settings. */
 export function PlanCard() {
   const user = useApp((state) => state.user);
+  const userId = user?.id;
   const [billing, setBilling] = useState<Billing | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     let alive = true;
     async function load() {
       const query = new URLSearchParams(window.location.search);
@@ -77,9 +78,15 @@ export function PlanCard() {
         const data = await api.billing();
         if (alive) {
           setBilling(data);
-          store.set((state) => ({
-            user: state.user ? { ...state.user, plan: data.plan, planRenewsAt: data.renewsAt } : state.user,
-          }));
+          // Keep the global user in step, but do not create a new object when
+          // the plan did not change: that would retrigger this effect forever.
+          store.set((state) => {
+            if (!state.user) return {};
+            if (state.user.plan === data.plan && state.user.planRenewsAt === data.renewsAt) {
+              return {};
+            }
+            return { user: { ...state.user, plan: data.plan, planRenewsAt: data.renewsAt } };
+          });
         }
       } catch (problem) {
         if (alive) setError(problem instanceof Error ? problem.message : 'Could not read your plan.');
@@ -89,14 +96,26 @@ export function PlanCard() {
     return () => {
       alive = false;
     };
-  }, [user]);
+  }, [userId]);
 
   async function openCheckout(plan: 'plus' | 'pro') {
     if (busy) return;
     setBusy(plan);
     try {
-      const { url } = await api.checkout(plan);
-      window.location.assign(url);
+      const result = await api.checkout(plan);
+      if (result.changed) {
+        const data = await api.billing();
+        setBilling(data);
+        store.set((state) => {
+          if (!state.user) return {};
+          return { user: { ...state.user, plan: data.plan, planRenewsAt: data.renewsAt } };
+        });
+        toast(`You are now on ${data.planName}.`, 'success');
+        setBusy('');
+        return;
+      }
+      if (!result.url) throw new Error('Stripe did not return a checkout link.');
+      window.location.assign(result.url);
     } catch (problem) {
       toast(problem instanceof Error ? problem.message : 'Could not start checkout.', 'error');
       setBusy('');
@@ -149,7 +168,7 @@ export function PlanCard() {
       ) : null}
 
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        {SHOWN_PLANS.filter((plan) => plan.id !== 'free').map((plan) => {
+        {(billing?.plans ?? SHOWN_PLANS).filter((plan) => plan.id !== 'free').map((plan) => {
           const active = current === plan.id;
           return (
             <div
@@ -171,7 +190,13 @@ export function PlanCard() {
                 disabled={Boolean(busy) || active || !user}
                 onClick={() => void openCheckout(plan.id as 'plus' | 'pro')}
               >
-                {active ? 'Current plan' : busy === plan.id ? 'Opening…' : `Choose ${plan.name}`}
+                {active
+                  ? 'Current plan'
+                  : busy === plan.id
+                    ? 'Updating…'
+                    : current === 'free'
+                      ? `Choose ${plan.name}`
+                      : `Switch to ${plan.name}`}
               </Button>
             </div>
           );

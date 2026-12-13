@@ -49,7 +49,7 @@ Prepare one consistent set of facts:
 - URL: https://covevoice.com
 - One line: Free, open-source chat and voice for small groups.
 - Short description: Servers, channels, roles, threads, direct messages and
-  peer-to-peer voice rooms. MIT licensed. No ads and no paid tier.
+  peer-to-peer voice rooms. MIT licensed. No ads, free core with optional paid plans.
 - Categories: chat, voice, team communication, self-hosted, open source.
 - Competitors: Discord, Slack, Element, Mattermost, TeamSpeak.
 - Logo and two real screenshots.

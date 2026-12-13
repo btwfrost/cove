@@ -24,7 +24,7 @@ The hosted service is the main product. The project owner runs it, and the same 
 2. Make a free account with a username and a password. No phone number and no card.
 3. Name your server, send one invite, and talk in a text channel or a voice room.
 
-The browser works on a phone and a computer. The optional [Windows app](https://covevoice.com/download) uses the same account. Hosted Cove is free; there is no paid tier and no Nitro.
+The browser works on a phone and a computer. The optional [Windows app](https://covevoice.com/download) uses the same account. Hosted Cove is free to use, with optional Plus and Pro plans that add more servers and a profile badge. There is no Nitro.
 
 ![Cove chat](docs/app.png)
 ![Direct messages and friends](docs/direct-messages.png)
@@ -34,7 +34,7 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 
 - **Hosted first:** most people should use the hosted instance at `SITE_ORIGIN` (the official one is <https://covevoice.com>). It needs no install, no database and no server work. The rest of this section is for people who want their own copy.
 - **Licence:** MIT (see [LICENSE](LICENSE)). Keep the copyright notice and you may use, change and share the code.
-- **Everything is public:** `server/`, `src/`, `deploy/`, `scripts/`, plus `Dockerfile`, `compose.yaml` and `fly.toml`. There is no closed part and no paid tier of the code.
+- **Everything is public:** `server/`, `src/`, `deploy/`, `scripts/`, plus `Dockerfile`, `compose.yaml` and `fly.toml`. There is no closed part, and self-hosting the code has no paid tier.
 - **Self-hosting:** [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) covers Docker Compose, a manual Node/Postgres install, and Fly.io. It includes the operator account, HTTPS, TURN, email, backups and upgrades. The same code runs the official instance and your own.
 - **Hosted service:** the owner runs the instance at `SITE_ORIGIN`. The official one is `covevoice.com`. A self-hosted copy is independent; its operator chooses the rules, the data location and the limits.
 - **Take part:** bugs about the code are welcome as issues at <https://github.com/btwfrost/cove/issues>. Read [CONTRIBUTING.md](CONTRIBUTING.md) before a pull request. Pull requests are read but not always merged, because the owner keeps the live instance on one known state.
@@ -84,7 +84,7 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - Private contact page for a data request, a rules question or a security report. Only the operator can read it. Mail to support@, reports@, abuse@, privacy@, security@ and legal@ at covevoice.com reaches the operator through Cloudflare Email Routing. Other addresses at the domain are currently dropped by the catch-all rule.
 - Made roles: the owner can make up to 20 roles with chosen colours and permissions (send messages, react, invite, manage channels, mention everyone) and give them to members, on top of the fixed owner/admin/member roles.
 - Written pages at `/about` (what Cove is, who runs it, why voice is cheap), `/faq` (ten questions on cost, privacy, voice and the Windows app) and `/download` (the one Windows installer, the size, the SmartScreen note and three questions). The server sends them as plain HTML with their own title, description and question-and-answer data, so a search engine reads them without running the app.
-- Status page at `/status`: app, database, open connections and voice rooms, refreshed every 30 seconds.
+- Status page at `/status`: app, database, open connections and voice rooms, refreshed every minute. Account and message counts come from the last server start, so the public status poll never wakes the database.
 - Operator inbox at `/admin`: every report with the reporter, the target, the reason, the note and a handled button, plus the private contact messages and the public directory, where any listed server can be removed without owner access. A removed server stays blocked until the operator restores it, so its owner cannot list it again in the meantime. Only the operator account can open it; everyone else gets 403.
 - Updates inside the Windows app: it checks on start and every six hours, downloads the new build in the background and offers **Restart now**. The Cove menu has **Check for updates**. No second installer download.
 - Ctrl K quick switch, member list, phone and small-screen layout.
@@ -107,7 +107,7 @@ A picture or clip sent in a chat needs a signed-in member of that channel or tha
 
 ## What it costs
 
-**For people who use Cove: nothing.** There is no paid tier and no Nitro.
+**For people who use Cove: free.** Cove is free to use, with optional Plus and Pro plans that add more servers and a profile badge. There is no Nitro.
 
 The hosted instance runs on five small Fly machines (`shared-cpu-1x`, 256 MB) in `iad`, `lhr`, `fra`, `sin` and `sjc`. At current Fly list prices that is about **$14 a month before tax**, including the current extra-RAM charge, plus a yearly domain and any traffic above the small current amount. The database is Prisma Postgres on the free plan, Cloudflare is on the free plan, and Cloudflare TURN is optional at this size. Pictures live in the database, so there is no bucket or CDN bill. Voice is peer to peer and the API only passes small setup messages, so a long call adds no per-minute cost.
 
