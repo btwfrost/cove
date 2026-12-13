@@ -262,11 +262,44 @@ export function applyBootstrap(data: Bootstrap) {
   applyAccent(data.user.accent);
 }
 
-/** Paints the chosen accent as a CSS variable; the default lives in styles.css. */
+/** Mix two colours, channel by channel, for the accent's light and dark shades. */
+function mixColor(from: number[], to: number[], amount: number): string {
+  return from
+    .map((value, index) => Math.round(value + (to[index] - value) * amount))
+    .join(' ');
+}
+
+function accentShades(accent: string): Record<string, string> {
+  const rgb = [1, 3, 5].map((at) => parseInt(accent.slice(at, at + 2), 16));
+  const white = [255, 255, 255];
+  const black = [0, 0, 0];
+  return {
+    '--tide-100': mixColor(rgb, white, 0.72),
+    '--tide-200': mixColor(rgb, white, 0.5),
+    '--tide-300': mixColor(rgb, white, 0.25),
+    '--tide-400': rgb.join(' '),
+    '--tide-500': mixColor(rgb, black, 0.14),
+    '--tide-600': mixColor(rgb, black, 0.3),
+  };
+}
+
+const TIDE_SHADES = ['--tide-100', '--tide-200', '--tide-300', '--tide-400', '--tide-500', '--tide-600'];
+
+/** Paints the chosen accent as a CSS variable; without one, the theme sets it. */
 export function applyAccent(accent?: string | null) {
   const root = document.documentElement;
-  if (accent && /^#[0-9a-f]{6}$/i.test(accent)) root.style.setProperty('--accent', accent);
-  else root.style.removeProperty('--accent');
+  const body = document.body;
+  if (accent && /^#[0-9a-f]{6}$/i.test(accent)) {
+    root.style.setProperty('--accent', accent);
+    for (const [name, value] of Object.entries(accentShades(accent))) {
+      root.style.setProperty(name, value);
+    }
+    if (body) body.dataset.coveAccent = 'custom';
+  } else {
+    root.style.removeProperty('--accent');
+    for (const name of TIDE_SHADES) root.style.removeProperty(name);
+    if (body) delete body.dataset.coveAccent;
+  }
 }
 
 export const ACCENTS = [
@@ -276,8 +309,17 @@ export const ACCENTS = [
   '#ffb86b',
   '#ff7a8a',
   '#9fe870',
-  '#8cd6ff',
+  '#8cd9ff',
   '#c6a4ff',
+  '#8fc8ff',
+  '#62ffd0',
+  '#ffb27d',
+  '#38d9ff',
+  '#ff9a5c',
+  '#8ee06a',
+  '#ff77d1',
+  '#cbd5e1',
+  '#9ed8ff',
 ];
 
 /** True when a server or channel asked for no notice and no sound. */

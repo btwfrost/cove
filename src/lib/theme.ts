@@ -5,7 +5,17 @@
  * normal media route, so a link to it stays short and safe.
  */
 
-export type ThemeId = 'midnight' | 'space' | 'aurora' | 'sunset' | 'glass';
+export type ThemeId =
+  | 'midnight'
+  | 'space'
+  | 'aurora'
+  | 'sunset'
+  | 'ocean'
+  | 'ember'
+  | 'forest'
+  | 'candy'
+  | 'mono'
+  | 'glass';
 
 export interface Appearance {
   theme: ThemeId;
@@ -18,40 +28,87 @@ export const THEMES: {
   label: string;
   hint: string;
   preview: string;
+  accent: string;
 }[] = [
   {
     id: 'midnight',
     label: 'Midnight',
-    hint: 'The calm default. Dark, quiet and easy to read.',
-    preview: 'linear-gradient(135deg, #080b11 0%, #131925 60%, #1a2230 100%)',
+    hint: 'The calm default. A cool blue glow behind dark glass.',
+    preview:
+      'radial-gradient(ellipse at 18% 8%, #164e63 0%, transparent 55%), radial-gradient(ellipse at 88% 88%, #312e81 0%, transparent 58%), linear-gradient(135deg, #080b11 0%, #111827 58%, #1a2230 100%)',
+    accent: '#3ee0bb',
   },
   {
     id: 'space',
     label: 'Deep space',
-    hint: 'Stars and a soft blue nebula behind the app.',
+    hint: 'Stars and a bright blue nebula behind the app.',
     preview:
-      'radial-gradient(circle at 22% 20%, #ffffff 0 1px, transparent 1.6px), radial-gradient(circle at 74% 62%, #9ddcff 0 1px, transparent 1.7px), radial-gradient(ellipse at 70% 15%, #2946a8 0%, transparent 50%), linear-gradient(140deg, #03050c, #0b1230 62%, #16113a)',
+      'radial-gradient(circle at 22% 20%, #ffffff 0 1.4px, transparent 2px), radial-gradient(circle at 74% 62%, #9ddcff 0 1.4px, transparent 2px), radial-gradient(circle at 48% 26%, #ffffff 0 1px, transparent 1.6px), radial-gradient(ellipse at 70% 15%, #3556d4 0%, transparent 55%), radial-gradient(ellipse at 22% 78%, #6d3fd1 0%, transparent 55%), linear-gradient(140deg, #03050c, #0a1238 62%, #1b1248)',
+    accent: '#8fc8ff',
   },
   {
     id: 'aurora',
     label: 'Aurora',
-    hint: 'Green and violet light, like a cold night sky.',
+    hint: 'Green and violet ribbons, like a cold night sky.',
     preview:
-      'radial-gradient(ellipse at 18% 18%, #17d3a3 0%, transparent 55%), radial-gradient(ellipse at 82% 32%, #7b5cff 0%, transparent 52%), linear-gradient(140deg, #040b0e, #071c20 55%, #17123a)',
+      'radial-gradient(ellipse at 18% 10%, #21e6b0 0%, transparent 58%), radial-gradient(ellipse at 84% 26%, #8b5cff 0%, transparent 58%), radial-gradient(ellipse at 48% 96%, #0e7490 0%, transparent 62%), linear-gradient(140deg, #040b0e, #062326 55%, #1b1245)',
+    accent: '#62ffd0',
   },
   {
     id: 'sunset',
     label: 'Sunset',
-    hint: 'Warm orange and rose, with a dark base.',
+    hint: 'Warm orange and rose, with a deep plum base.',
     preview:
-      'radial-gradient(ellipse at 20% 15%, #ff9257 0%, transparent 52%), radial-gradient(ellipse at 82% 48%, #b24b91 0%, transparent 55%), linear-gradient(140deg, #12070c, #24101a 55%, #10101f)',
+      'radial-gradient(ellipse at 18% 10%, #ff9a5c 0%, transparent 58%), radial-gradient(ellipse at 86% 44%, #d14b9b 0%, transparent 58%), radial-gradient(ellipse at 52% 100%, #7c2d12 0%, transparent 62%), linear-gradient(140deg, #12070c, #2a101e 55%, #12101f)',
+    accent: '#ffb27d',
+  },
+  {
+    id: 'ocean',
+    label: 'Ocean',
+    hint: 'Deep water, cyan light and a cool blue glass.',
+    preview:
+      'radial-gradient(ellipse at 18% 8%, #22d3ee 0%, transparent 58%), radial-gradient(ellipse at 84% 58%, #0e7490 0%, transparent 60%), radial-gradient(ellipse at 48% 100%, #1d4ed8 0%, transparent 62%), linear-gradient(140deg, #021018, #042a3a 56%, #071c34)',
+    accent: '#38d9ff',
+  },
+  {
+    id: 'ember',
+    label: 'Ember',
+    hint: 'Copper fire and glowing embers behind dark glass.',
+    preview:
+      'radial-gradient(ellipse at 18% 8%, #fb923c 0%, transparent 58%), radial-gradient(ellipse at 84% 48%, #b91c1c 0%, transparent 58%), radial-gradient(ellipse at 48% 100%, #9a3412 0%, transparent 60%), linear-gradient(140deg, #160705, #2a0b06 56%, #1a0a12)',
+    accent: '#ff9a5c',
+  },
+  {
+    id: 'forest',
+    label: 'Forest',
+    hint: 'Moss, fern and soft gold in a quiet wood.',
+    preview:
+      'radial-gradient(ellipse at 18% 10%, #4ade80 0%, transparent 58%), radial-gradient(ellipse at 84% 52%, #d4a373 0%, transparent 56%), radial-gradient(ellipse at 48% 100%, #14532d 0%, transparent 62%), linear-gradient(140deg, #05100a, #0a2114 56%, #11180c)',
+    accent: '#8ee06a',
+  },
+  {
+    id: 'candy',
+    label: 'Candy',
+    hint: 'Pink and violet neon with a bright glass shine.',
+    preview:
+      'radial-gradient(ellipse at 18% 8%, #ff6ec7 0%, transparent 58%), radial-gradient(ellipse at 84% 44%, #a855f7 0%, transparent 58%), radial-gradient(ellipse at 48% 100%, #7e22ce 0%, transparent 62%), linear-gradient(140deg, #1a0717, #2b0a2a 56%, #160b2e)',
+    accent: '#ff77d1',
+  },
+  {
+    id: 'mono',
+    label: 'Noir',
+    hint: 'Black, silver and a fine grid for a sharp look.',
+    preview:
+      'repeating-linear-gradient(0deg, rgb(255 255 255 / 0.07) 0 1px, transparent 1px 18px), repeating-linear-gradient(90deg, rgb(255 255 255 / 0.07) 0 1px, transparent 1px 18px), radial-gradient(ellipse at 30% 12%, #475569 0%, transparent 60%), linear-gradient(140deg, #08090b, #14161a 56%, #1b1f25)',
+    accent: '#cbd5e1',
   },
   {
     id: 'glass',
     label: 'See-through',
     hint: 'Soft glass panels. Works best with your own picture.',
     preview:
-      'linear-gradient(135deg, rgba(120,180,255,0.32), rgba(62,224,187,0.18) 48%, rgba(180,120,255,0.28)), linear-gradient(140deg, #0a1220, #101b2e)',
+      'linear-gradient(135deg, rgba(120,180,255,0.5), rgba(62,224,187,0.28) 48%, rgba(180,120,255,0.44)), linear-gradient(140deg, #0a1220, #101b2e)',
+    accent: '#9ed8ff',
   },
 ];
 

@@ -5,6 +5,12 @@
 :root {
   /* Accent used by buttons and highlights. Users can change it in settings. */
   --accent: #3ee0bb;
+  --tide-100: 201 246 236;
+  --tide-200: 159 240 221;
+  --tide-300: 110 232 204;
+  --tide-400: 62 224 187;
+  --tide-500: 53 193 161;
+  --tide-600: 43 157 131;
 }
 
 @layer base {
@@ -144,34 +150,83 @@
 
 /* ---------------------------------------------------------- appearance */
 
-/* The custom picture sits behind the app. A dark wash keeps text readable. */
-body[data-cove-bg='custom'] {
-  background-color: #04070d;
+/* Each theme paints the page and tints the glass panels. The tint lives in
+   channel variables so every ink surface follows the theme without a long
+   selector list. */
+body[data-cove-theme] {
+  --accent: #3ee0bb;
+  --tide-100: 201 246 236;
+  --tide-200: 159 240 221;
+  --tide-300: 110 232 204;
+  --tide-400: 62 224 187;
+  --tide-500: 53 193 161;
+  --tide-600: 43 157 131;
+  --cove-panel-900: 8 11 17;
+  --cove-panel-850: 11 16 24;
+  --cove-panel-800: 14 20 30;
+  --cove-panel-750: 19 27 39;
+  --cove-panel-700: 25 35 50;
+  --cove-panel-650: 32 44 60;
+  --cove-line: 120 170 190;
+  --cove-glow: 62 224 187;
+}
+
+body[data-cove-theme='midnight'] {
+  --accent: #3ee0bb;
+  --tide-100: 201 246 236;
+  --tide-200: 159 240 221;
+  --tide-300: 110 232 204;
+  --tide-400: 62 224 187;
+  --tide-500: 53 193 161;
+  --tide-600: 43 157 131;
+  --cove-panel-900: 8 12 19;
+  --cove-panel-850: 10 16 24;
+  --cove-panel-800: 13 20 30;
+  --cove-panel-750: 18 27 39;
+  --cove-panel-700: 24 35 49;
+  --cove-panel-650: 31 44 60;
+  --cove-line: 100 170 190;
+  --cove-glow: 62 224 187;
+  background-color: #070a10;
   background-image:
-    linear-gradient(
-      rgb(4 7 13 / var(--cove-bg-dim, 0.38)),
-      rgb(4 7 13 / var(--cove-bg-dim, 0.38))
-    ),
-    var(--cove-custom-bg);
-  background-position: center, center;
-  background-size: cover, cover;
-  background-repeat: no-repeat, no-repeat;
-  background-attachment: fixed, fixed;
+    radial-gradient(ellipse at 15% 0%, rgb(20 184 166 / 0.18) 0%, transparent 42%),
+    radial-gradient(ellipse at 86% 100%, rgb(79 70 229 / 0.16) 0%, transparent 46%),
+    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.018) 0 1px, transparent 1px 42px),
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.018) 0 1px, transparent 1px 42px),
+    linear-gradient(140deg, #080b11 0%, #0d1320 58%, #151d2c 100%);
+  background-attachment: fixed;
 }
 
 body[data-cove-theme='space'] {
+  --accent: #8fc8ff;
+  --tide-100: 224 240 255;
+  --tide-200: 199 228 255;
+  --tide-300: 171 214 255;
+  --tide-400: 143 200 255;
+  --tide-500: 123 172 219;
+  --tide-600: 100 140 179;
+  --cove-panel-900: 5 8 20;
+  --cove-panel-850: 7 12 28;
+  --cove-panel-800: 10 17 38;
+  --cove-panel-750: 14 23 49;
+  --cove-panel-700: 19 30 62;
+  --cove-panel-650: 25 39 78;
+  --cove-line: 125 180 255;
+  --cove-glow: 100 160 255;
   background-color: #03050c;
   background-image:
-    radial-gradient(circle at 18% 22%, rgb(255 255 255 / 0.7) 0 1px, transparent 1.6px),
-    radial-gradient(circle at 72% 64%, rgb(157 220 255 / 0.65) 0 1px, transparent 1.7px),
-    radial-gradient(circle at 42% 82%, rgb(255 255 255 / 0.45) 0 0.8px, transparent 1.4px),
-    radial-gradient(ellipse at 72% 8%, rgb(41 70 168 / 0.34) 0%, transparent 54%),
-    radial-gradient(ellipse at 18% 70%, rgb(96 52 170 / 0.22) 0%, transparent 58%),
-    linear-gradient(140deg, #03050c 0%, #070d21 58%, #120e28 100%);
+    radial-gradient(circle at 18% 22%, rgb(255 255 255 / 0.9) 0 1.2px, transparent 1.8px),
+    radial-gradient(circle at 72% 64%, rgb(157 220 255 / 0.85) 0 1.2px, transparent 1.9px),
+    radial-gradient(circle at 42% 82%, rgb(255 255 255 / 0.6) 0 1px, transparent 1.6px),
+    radial-gradient(circle at 88% 16%, rgb(255 255 255 / 0.55) 0 0.9px, transparent 1.5px),
+    radial-gradient(ellipse at 72% 4%, rgb(59 95 220 / 0.55) 0%, transparent 55%),
+    radial-gradient(ellipse at 18% 72%, rgb(109 61 209 / 0.4) 0%, transparent 58%),
+    linear-gradient(140deg, #03050c 0%, #08122e 58%, #191145 100%);
   background-size:
-    240px 240px,
-    310px 310px,
-    190px 190px,
+    220px 220px,
+    290px 290px,
+    180px 180px,
+    340px 340px,
     auto,
     auto,
     auto;
@@ -179,32 +234,215 @@ body[data-cove-theme='space'] {
 }
 
 body[data-cove-theme='aurora'] {
+  --accent: #62ffd0;
+  --tide-100: 211 255 242;
+  --tide-200: 177 255 232;
+  --tide-300: 137 255 220;
+  --tide-400: 98 255 208;
+  --tide-500: 84 219 179;
+  --tide-600: 69 179 146;
+  --cove-panel-900: 4 12 14;
+  --cove-panel-850: 6 18 21;
+  --cove-panel-800: 9 25 29;
+  --cove-panel-750: 13 33 38;
+  --cove-panel-700: 18 43 49;
+  --cove-panel-650: 23 54 61;
+  --cove-line: 80 240 200;
+  --cove-glow: 80 240 200;
   background-color: #040b0e;
   background-image:
-    radial-gradient(ellipse at 16% 10%, rgb(23 211 163 / 0.26) 0%, transparent 48%),
-    radial-gradient(ellipse at 84% 28%, rgb(123 92 255 / 0.28) 0%, transparent 50%),
-    radial-gradient(ellipse at 52% 92%, rgb(21 136 160 / 0.16) 0%, transparent 55%),
-    linear-gradient(140deg, #040b0e 0%, #06181b 52%, #120f2c 100%);
+    radial-gradient(ellipse at 14% 4%, rgb(33 230 176 / 0.42) 0%, transparent 52%),
+    radial-gradient(ellipse at 86% 24%, rgb(139 92 255 / 0.44) 0%, transparent 54%),
+    radial-gradient(ellipse at 46% 100%, rgb(14 116 144 / 0.3) 0%, transparent 60%),
+    linear-gradient(140deg, #040b0e 0%, #062326 52%, #1b1245 100%);
   background-attachment: fixed;
 }
 
 body[data-cove-theme='sunset'] {
+  --accent: #ffb27d;
+  --tide-100: 255 233 219;
+  --tide-200: 255 217 190;
+  --tide-300: 255 197 158;
+  --tide-400: 255 178 125;
+  --tide-500: 219 153 108;
+  --tide-600: 179 125 88;
+  --cove-panel-900: 16 7 11;
+  --cove-panel-850: 24 10 16;
+  --cove-panel-800: 31 13 21;
+  --cove-panel-750: 40 17 27;
+  --cove-panel-700: 51 22 35;
+  --cove-panel-650: 63 28 44;
+  --cove-line: 255 160 120;
+  --cove-glow: 255 120 90;
   background-color: #12070c;
   background-image:
-    radial-gradient(ellipse at 22% 8%, rgb(255 146 87 / 0.28) 0%, transparent 48%),
-    radial-gradient(ellipse at 86% 44%, rgb(178 75 145 / 0.3) 0%, transparent 55%),
-    linear-gradient(145deg, #12070c 0%, #231019 55%, #10101f 100%);
+    radial-gradient(ellipse at 18% 2%, rgb(255 154 92 / 0.45) 0%, transparent 54%),
+    radial-gradient(ellipse at 86% 40%, rgb(209 75 155 / 0.46) 0%, transparent 56%),
+    radial-gradient(ellipse at 48% 100%, rgb(124 45 18 / 0.34) 0%, transparent 60%),
+    linear-gradient(145deg, #12070c 0%, #2a101e 55%, #12101f 100%);
+  background-attachment: fixed;
+}
+
+body[data-cove-theme='ocean'] {
+  --accent: #38d9ff;
+  --tide-100: 199 244 255;
+  --tide-200: 156 236 255;
+  --tide-300: 106 227 255;
+  --tide-400: 56 217 255;
+  --tide-500: 48 187 219;
+  --tide-600: 39 152 179;
+  --cove-panel-900: 3 16 23;
+  --cove-panel-850: 5 23 32;
+  --cove-panel-800: 7 32 43;
+  --cove-panel-750: 10 42 55;
+  --cove-panel-700: 14 53 69;
+  --cove-panel-650: 19 66 84;
+  --cove-line: 70 210 235;
+  --cove-glow: 56 220 245;
+  background-color: #021018;
+  background-image:
+    radial-gradient(ellipse at 16% 0%, rgb(34 211 238 / 0.4) 0%, transparent 54%),
+    radial-gradient(ellipse at 86% 48%, rgb(14 116 144 / 0.44) 0%, transparent 58%),
+    radial-gradient(ellipse at 48% 100%, rgb(29 78 216 / 0.32) 0%, transparent 62%),
+    linear-gradient(140deg, #021018 0%, #042a3a 56%, #071c34 100%);
+  background-attachment: fixed;
+}
+
+body[data-cove-theme='ember'] {
+  --accent: #ff9a5c;
+  --tide-100: 255 227 209;
+  --tide-200: 255 205 174;
+  --tide-300: 255 179 133;
+  --tide-400: 255 154 92;
+  --tide-500: 219 132 79;
+  --tide-600: 179 108 64;
+  --cove-panel-900: 18 8 6;
+  --cove-panel-850: 28 11 7;
+  --cove-panel-800: 37 15 9;
+  --cove-panel-750: 47 20 11;
+  --cove-panel-700: 59 26 14;
+  --cove-panel-650: 73 33 18;
+  --cove-line: 255 150 100;
+  --cove-glow: 255 120 70;
+  background-color: #160705;
+  background-image:
+    radial-gradient(ellipse at 16% 2%, rgb(251 146 60 / 0.42) 0%, transparent 54%),
+    radial-gradient(ellipse at 84% 44%, rgb(185 28 28 / 0.4) 0%, transparent 56%),
+    radial-gradient(ellipse at 48% 100%, rgb(154 52 18 / 0.34) 0%, transparent 60%),
+    linear-gradient(140deg, #160705 0%, #2a0b06 56%, #1a0a12 100%);
+  background-attachment: fixed;
+}
+
+body[data-cove-theme='forest'] {
+  --accent: #8ee06a;
+  --tide-100: 223 246 213;
+  --tide-200: 199 240 181;
+  --tide-300: 170 232 143;
+  --tide-400: 142 224 106;
+  --tide-500: 122 193 91;
+  --tide-600: 99 157 74;
+  --cove-panel-900: 5 15 10;
+  --cove-panel-850: 7 23 15;
+  --cove-panel-800: 10 31 20;
+  --cove-panel-750: 14 41 26;
+  --cove-panel-700: 19 53 34;
+  --cove-panel-650: 25 67 43;
+  --cove-line: 150 220 150;
+  --cove-glow: 120 220 120;
+  background-color: #05100a;
+  background-image:
+    radial-gradient(ellipse at 16% 2%, rgb(74 222 128 / 0.34) 0%, transparent 54%),
+    radial-gradient(ellipse at 86% 48%, rgb(212 163 115 / 0.32) 0%, transparent 56%),
+    radial-gradient(ellipse at 48% 100%, rgb(20 83 45 / 0.38) 0%, transparent 60%),
+    linear-gradient(140deg, #05100a 0%, #0a2114 56%, #11180c 100%);
+  background-attachment: fixed;
+}
+
+body[data-cove-theme='candy'] {
+  --accent: #ff77d1;
+  --tide-100: 255 217 242;
+  --tide-200: 255 187 232;
+  --tide-300: 255 153 221;
+  --tide-400: 255 119 209;
+  --tide-500: 219 102 180;
+  --tide-600: 179 83 146;
+  --cove-panel-900: 20 7 19;
+  --cove-panel-850: 30 9 29;
+  --cove-panel-800: 41 12 38;
+  --cove-panel-750: 53 16 49;
+  --cove-panel-700: 67 22 61;
+  --cove-panel-650: 83 29 75;
+  --cove-line: 255 140 225;
+  --cove-glow: 255 110 215;
+  background-color: #1a0717;
+  background-image:
+    radial-gradient(ellipse at 16% 0%, rgb(255 110 199 / 0.42) 0%, transparent 54%),
+    radial-gradient(ellipse at 86% 42%, rgb(168 85 247 / 0.44) 0%, transparent 58%),
+    radial-gradient(ellipse at 48% 100%, rgb(126 34 206 / 0.36) 0%, transparent 62%),
+    linear-gradient(140deg, #1a0717 0%, #2b0a2a 56%, #160b2e 100%);
+  background-attachment: fixed;
+}
+
+body[data-cove-theme='mono'] {
+  --accent: #cbd5e1;
+  --tide-100: 240 243 247;
+  --tide-200: 229 234 240;
+  --tide-300: 216 224 233;
+  --tide-400: 203 213 225;
+  --tide-500: 175 183 194;
+  --tide-600: 142 149 158;
+  --cove-panel-900: 8 9 11;
+  --cove-panel-850: 12 14 17;
+  --cove-panel-800: 17 20 24;
+  --cove-panel-750: 23 27 32;
+  --cove-panel-700: 30 35 42;
+  --cove-panel-650: 39 45 53;
+  --cove-line: 190 205 225;
+  --cove-glow: 210 225 245;
+  background-color: #08090b;
+  background-image:
+    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.045) 0 1px, transparent 1px 34px),
+    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.045) 0 1px, transparent 1px 34px),
+    radial-gradient(ellipse at 28% 8%, rgb(71 85 105 / 0.42) 0%, transparent 58%),
+    linear-gradient(140deg, #08090b 0%, #14161a 56%, #1b1f25 100%);
   background-attachment: fixed;
 }
 
 body[data-cove-theme='glass'] {
+  --accent: #9ed8ff;
+  --tide-100: 228 244 255;
+  --tide-200: 207 236 255;
+  --tide-300: 182 226 255;
+  --tide-400: 158 216 255;
+  --tide-500: 136 186 219;
+  --tide-600: 111 151 179;
+  --cove-panel-900: 7 13 22;
+  --cove-panel-850: 9 19 30;
+  --cove-panel-800: 12 25 39;
+  --cove-panel-750: 16 33 49;
+  --cove-panel-700: 21 42 62;
+  --cove-panel-650: 27 53 76;
+  --cove-line: 140 200 255;
+  --cove-glow: 120 190 255;
   background-color: #070d16;
   background-image:
-    radial-gradient(ellipse at 10% 6%, rgb(92 164 255 / 0.26) 0%, transparent 50%),
-    radial-gradient(ellipse at 90% 20%, rgb(62 224 187 / 0.18) 0%, transparent 48%),
-    radial-gradient(ellipse at 55% 100%, rgb(160 100 255 / 0.22) 0%, transparent 55%),
+    radial-gradient(ellipse at 8% 2%, rgb(92 164 255 / 0.4) 0%, transparent 54%),
+    radial-gradient(ellipse at 92% 18%, rgb(62 224 187 / 0.3) 0%, transparent 52%),
+    radial-gradient(ellipse at 55% 100%, rgb(160 100 255 / 0.36) 0%, transparent 58%),
     linear-gradient(145deg, #070d16 0%, #0c1826 52%, #151127 100%);
   background-attachment: fixed;
+}
+
+/* An accent picked in Account is set on :root. Let it win over the theme
+   colour; without a pick, the theme colour above applies. */
+body[data-cove-theme][data-cove-accent='custom'] {
+  --accent: inherit;
+  --tide-100: inherit;
+  --tide-200: inherit;
+  --tide-300: inherit;
+  --tide-400: inherit;
+  --tide-500: inherit;
+  --tide-600: inherit;
 }
 
 /* A chosen picture wins over every built-in theme background. */
@@ -222,68 +460,193 @@ body[data-cove-theme][data-cove-bg='custom'] {
   background-attachment: fixed, fixed;
 }
 
+/* Ink surfaces become theme-tinted glass. The base shade is kept for text
+   contrast; the theme colour comes through at the edges and in the border. */
+body[data-cove-theme] .bg-ink-900 {
+  background-color: rgb(var(--cove-panel-900) / 0.86);
+}
+
+body[data-cove-theme] .bg-ink-850 {
+  background-color: rgb(var(--cove-panel-850) / 0.84);
+}
+
+body[data-cove-theme] .bg-ink-800 {
+  background-color: rgb(var(--cove-panel-800) / 0.8);
+}
+
+body[data-cove-theme] .bg-ink-750 {
+  background-color: rgb(var(--cove-panel-750) / 0.84);
+}
+
+body[data-cove-theme] .bg-ink-700 {
+  background-color: rgb(var(--cove-panel-700) / 0.86);
+}
+
+body[data-cove-theme] .bg-ink-650 {
+  background-color: rgb(var(--cove-panel-650) / 0.88);
+}
+
+/* Existing slash-opacity surfaces keep their softness but take the tint.
+   The classes are listed exactly: a substring match would also catch
+   hover:bg-ink-… classes and paint every row all the time. */
+body[data-cove-theme] .bg-ink-900\/30,
+body[data-cove-theme] .bg-ink-900\/40,
+body[data-cove-theme] .bg-ink-900\/50,
+body[data-cove-theme] .bg-ink-850\/60,
+body[data-cove-theme] .bg-ink-800\/40,
+body[data-cove-theme] .bg-ink-800\/50,
+body[data-cove-theme] .bg-ink-800\/60 {
+  background-color: rgb(var(--cove-panel-900) / 0.64);
+}
+
+body[data-cove-theme] .bg-ink-900\/60,
+body[data-cove-theme] .bg-ink-900\/70,
+body[data-cove-theme] .bg-ink-900\/80,
+body[data-cove-theme] .bg-ink-850\/70,
+body[data-cove-theme] .bg-ink-850\/80,
+body[data-cove-theme] .bg-ink-750\/60 {
+  background-color: rgb(var(--cove-panel-800) / 0.72);
+}
+
+body[data-cove-theme] .bg-ink-900\/90,
+body[data-cove-theme] .bg-ink-850\/95,
+body[data-cove-theme] .bg-ink-850\/98,
+body[data-cove-theme] .bg-ink-800\/95,
+body[data-cove-theme] .bg-ink-750\/80,
+body[data-cove-theme] .bg-ink-750\/95 {
+  background-color: rgb(var(--cove-panel-850) / 0.88);
+}
+
+body[data-cove-theme] .border-ink-700 {
+  border-color: rgb(var(--cove-line) / 0.18);
+}
+
+body[data-cove-theme] .border-ink-650 {
+  border-color: rgb(var(--cove-line) / 0.22);
+}
+
+body[data-cove-theme] .border-ink-600 {
+  border-color: rgb(var(--cove-line) / 0.24);
+}
+
+/* Hover and focus versions of the same ink surfaces. Exact classes are used
+   so a hover class cannot paint every row at rest. */
+body[data-cove-theme] .hover\:bg-ink-700:hover,
+body[data-cove-theme] .hover\:bg-ink-650:hover {
+  background-color: rgb(var(--cove-panel-700) / 0.78);
+}
+
+body[data-cove-theme] .hover\:bg-ink-800:hover {
+  background-color: rgb(var(--cove-panel-800) / 0.76);
+}
+
+body[data-cove-theme] .hover\:bg-ink-800\/70:hover,
+body[data-cove-theme] .hover\:bg-ink-800\/60:hover,
+body[data-cove-theme] .hover\:bg-ink-700\/60:hover,
+body[data-cove-theme] .hover\:bg-ink-700\/50:hover {
+  background-color: rgb(var(--cove-panel-800) / 0.68);
+}
+
+body[data-cove-theme] .hover\:bg-ink-750:hover,
+body[data-cove-theme] .hover\:bg-ink-750\/60:hover,
+body[data-cove-theme] .focus-visible\:bg-ink-750\/60:focus-visible {
+  background-color: rgb(var(--cove-panel-750) / 0.66);
+}
+
+body[data-cove-theme] .hover\:bg-ink-600:hover {
+  background-color: rgb(var(--cove-panel-650) / 0.9);
+}
+
+/* Small muted labels were hard to read on the stronger theme tints. */
+body[data-cove-theme] .text-slate-500 {
+  color: #94a3b8;
+}
+
 /* Settings is a full page, not a card. Keep its surface readable over a
-   picture: the chat behind it must not show through the labels. */
+   picture: the chat behind it must not show through the labels. This rule is
+   after the ink surfaces so its opacity is not replaced by .bg-ink-900. */
 body[data-cove-theme] .settings-pane,
 body[data-cove-bg='custom'] .settings-pane {
-  background-color: rgb(8 11 17 / 0.96);
+  background-color: rgb(var(--cove-panel-900) / 0.95);
   backdrop-filter: blur(18px);
 }
 
-/* Panels become glass so the picture or the stars can pass through them. */
-body[data-cove-theme='space'] .bg-ink-900,
-body[data-cove-theme='space'] .bg-ink-850,
-body[data-cove-theme='space'] .bg-ink-800,
-body[data-cove-theme='aurora'] .bg-ink-900,
-body[data-cove-theme='aurora'] .bg-ink-850,
-body[data-cove-theme='aurora'] .bg-ink-800,
-body[data-cove-theme='sunset'] .bg-ink-900,
-body[data-cove-theme='sunset'] .bg-ink-850,
-body[data-cove-theme='sunset'] .bg-ink-800,
-body[data-cove-theme='glass'] .bg-ink-900,
-body[data-cove-theme='glass'] .bg-ink-850,
-body[data-cove-theme='glass'] .bg-ink-800,
-body[data-cove-bg='custom'] .bg-ink-900,
-body[data-cove-bg='custom'] .bg-ink-850,
-body[data-cove-bg='custom'] .bg-ink-800 {
-  background-color: rgb(8 11 17 / 0.72);
+body[data-cove-theme] * {
+  scrollbar-color: rgb(var(--cove-line) / 0.35) transparent;
 }
 
-body[data-cove-theme='space'] .bg-ink-750,
-body[data-cove-theme='aurora'] .bg-ink-750,
-body[data-cove-theme='sunset'] .bg-ink-750,
-body[data-cove-theme='glass'] .bg-ink-750,
-body[data-cove-bg='custom'] .bg-ink-750 {
-  background-color: rgb(14 19 28 / 0.82);
+body[data-cove-theme] *::-webkit-scrollbar-thumb {
+  background: rgb(var(--cove-line) / 0.32);
+  background-clip: padding-box;
 }
 
-body[data-cove-theme='space'] .bg-ink-700,
-body[data-cove-theme='aurora'] .bg-ink-700,
-body[data-cove-theme='sunset'] .bg-ink-700,
-body[data-cove-theme='glass'] .bg-ink-700,
-body[data-cove-bg='custom'] .bg-ink-700 {
-  background-color: rgb(22 29 42 / 0.82);
+body[data-cove-theme] *::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--cove-line) / 0.48);
+  background-clip: padding-box;
 }
 
-body[data-cove-theme='space'] .bg-ink-650,
-body[data-cove-theme='aurora'] .bg-ink-650,
-body[data-cove-theme='sunset'] .bg-ink-650,
-body[data-cove-theme='glass'] .bg-ink-650,
-body[data-cove-bg='custom'] .bg-ink-650 {
-  background-color: rgb(30 40 55 / 0.86);
+/* Theme cards. The selected card uses the theme's own light, not the account
+   accent, so the choice is clear while the page is changing. */
+.theme-card {
+  border-color: rgb(255 255 255 / 0.08);
+  background-color: rgb(var(--cove-panel-850) / 0.8);
+  transition:
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 150ms ease;
 }
 
-/* Panels that already use a slash opacity keep their intent but let a little
-   more of the background through, so the theme reaches every screen. */
-body[data-cove-theme='glass'] .bg-ink-900\/50,
-body[data-cove-theme='glass'] .bg-ink-900\/70,
-body[data-cove-bg='custom'] .bg-ink-900\/50,
-body[data-cove-bg='custom'] .bg-ink-900\/70 {
-  background-color: rgb(8 11 17 / 0.58);
+.theme-card:hover {
+  border-color: rgb(var(--cove-line) / 0.38);
+  transform: translateY(-1px);
+}
+
+.theme-card.is-active {
+  border-color: rgb(var(--cove-line) / 0.65);
+  background-color: rgb(var(--cove-panel-800) / 0.92);
+  box-shadow:
+    0 0 0 1px rgb(var(--cove-line) / 0.24),
+    0 14px 34px -22px rgb(var(--cove-glow) / 0.8);
+}
+
+.theme-card.is-active .theme-check {
+  color: rgb(var(--cove-glow));
+}
+
+.theme-card:focus-visible {
+  outline: 2px solid rgb(var(--cove-glow) / 0.9);
+  outline-offset: 2px;
+}
+
+.theme-preview {
+  position: relative;
+  background-size: cover;
+  background-position: center;
+}
+
+.theme-preview::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 42%, rgb(2 6 12 / 0.42));
+}
+
+@media (pointer: coarse) {
+  body[data-cove-theme] {
+    background-attachment: scroll;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   body[data-cove-theme] {
     background-attachment: scroll;
+  }
+
+  .theme-card {
+    transition: none;
+  }
+
+  .theme-card:hover {
+    transform: none;
   }
 }

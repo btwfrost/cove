@@ -618,6 +618,15 @@ export const AVATAR_COLORS = [
   '#9fe870',
   '#8cd9ff',
   '#c6a4ff',
+  '#8fc8ff',
+  '#62ffd0',
+  '#ffb27d',
+  '#38d9ff',
+  '#ff9a5c',
+  '#8ee06a',
+  '#ff77d1',
+  '#cbd5e1',
+  '#9ed8ff',
 ];
 
 export function pickColor(seed) {

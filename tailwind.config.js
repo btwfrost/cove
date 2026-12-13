@@ -15,11 +15,15 @@ export default {
           500: '#334055',
           400: '#41506a',
         },
+        // The accent shades come from CSS variables, so every text, border,
+        // ring and button follows the theme or the account accent.
         tide: {
-          300: '#7ff0d4',
-          400: '#3ee0bb',
-          500: '#12c9a0',
-          600: '#0aa181',
+          100: 'rgb(var(--tide-100, 201 246 236) / <alpha-value>)',
+          200: 'rgb(var(--tide-200, 159 240 221) / <alpha-value>)',
+          300: 'rgb(var(--tide-300, 110 232 204) / <alpha-value>)',
+          400: 'rgb(var(--tide-400, 62 224 187) / <alpha-value>)',
+          500: 'rgb(var(--tide-500, 53 193 161) / <alpha-value>)',
+          600: 'rgb(var(--tide-600, 43 157 131) / <alpha-value>)',
         },
       },
       fontFamily: {

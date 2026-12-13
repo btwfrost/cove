@@ -195,7 +195,7 @@ function Profile() {
         bio: bio.trim(),
       });
       applyUser(updated);
-      applyAccent(updated.accent ?? '#3ee0bb');
+      applyAccent(updated.accent);
       const { send } = await import('../lib/socket');
       send({ type: 'status', status });
       toast('Profile saved.', 'success');
@@ -381,8 +381,8 @@ function Appearance() {
           <Palette size={15} className="text-tide-300" /> Theme
         </p>
         <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
-          The theme covers the whole app: chat, settings, calls and pop-outs. It stays on this
-          device.
+          Each theme changes the background, the glass panels and the borders across the whole
+          app: chat, settings, calls and pop-outs. It stays on this device.
         </p>
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           {THEMES.map((theme) => {
@@ -393,23 +393,28 @@ function Appearance() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => save({ ...choice, theme: theme.id })}
-                className={`overflow-hidden rounded-xl border text-left transition ${
-                  active
-                    ? 'border-tide-500/60 bg-tide-500/10'
-                    : 'border-ink-700 bg-ink-850 hover:border-ink-500'
+                className={`theme-card overflow-hidden rounded-xl border text-left ${
+                  active ? 'is-active' : ''
                 }`}
               >
                 <span
-                  className="block h-16 w-full"
+                  className="theme-preview block h-20 w-full"
                   style={{ backgroundImage: theme.preview }}
                   aria-hidden="true"
                 />
                 <span className="block px-3 py-2">
                   <span className="flex items-center justify-between gap-2 text-sm font-medium text-white">
-                    {theme.label}
-                    {active ? <CheckCircle2 size={14} className="text-tide-300" /> : null}
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full ring-1 ring-white/25"
+                        style={{ backgroundColor: theme.accent }}
+                        aria-hidden="true"
+                      />
+                      <span className="truncate">{theme.label}</span>
+                    </span>
+                    {active ? <CheckCircle2 size={14} className="theme-check shrink-0" /> : null}
                   </span>
-                  <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-500">
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-400">
                     {theme.hint}
                   </span>
                 </span>
@@ -513,7 +518,9 @@ function Appearance() {
 
 function Account() {
   const user = useApp((state) => state.user)!;
-  const [accent, setAccent] = useState(user.accent ?? ACCENTS[0]);
+  const themeAccent =
+    THEMES.find((theme) => theme.id === readAppearance().theme)?.accent ?? ACCENTS[0];
+  const [accent, setAccent] = useState(user.accent ?? themeAccent);
   const [busy, setBusy] = useState(false);
 
   async function saveAccent(value: string) {
@@ -539,7 +546,7 @@ function Account() {
           Accent colour
           <span className="normal-case tracking-normal text-slate-500">buttons and highlights</span>
         </p>
-        <div className="grid grid-cols-4 gap-2 sm:grid-cols-8">
+        <div className="grid grid-cols-4 gap-2 sm:grid-cols-6">
           {ACCENTS.map((value) => (
             <button
               key={value}
@@ -554,6 +561,11 @@ function Account() {
             />
           ))}
         </div>
+        {!user.accent ? (
+          <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+            The theme sets this colour until you pick one. Your pick stays when you change theme.
+          </p>
+        ) : null}
       </div>
 
       <VoiceControls />
