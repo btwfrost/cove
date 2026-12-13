@@ -1,15 +1,20 @@
-name: Desktop release
+name: Publish Windows installer
 
-# The installer already sits in desktop/builds (Git LFS). This publishes it,
-# latest.yml and the blockmap as GitHub Release assets. The app reads them from
-# releases/latest/download/, so the feed follows the newest release and does
-# not use the LFS download quota.
+# The built installer lives in desktop/builds through Git LFS. GitHub's release
+# upload API is the only place the updater reads, so this job copies the three
+# update files onto the matching release. Run it after the release exists.
+
 on:
-  push:
-    paths:
-      - 'desktop/builds/Cove-*-setup.exe'
-      - 'desktop/builds/Cove-*-setup.exe.blockmap'
-      - 'desktop/builds/latest.yml'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag, for example v1.0.14'
+        required: true
+        type: string
+      version:
+        description: 'Installer version, for example 1.0.14'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -18,31 +23,23 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - name: Check out the installer
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           lfs: true
 
-      - name: Read the version
-        id: version
-        run: echo "value=$(node -p "require('./desktop/package.json').version")" >> "$GITHUB_OUTPUT"
-
-      - name: Use one stable asset name for the website
-        run: cp "desktop/builds/Cove-${{ steps.version.outputs.value }}-setup.exe" Cove-setup.exe
-
-      - name: Publish the release and the update feed
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.version.outputs.value }}
-          name: Cove ${{ steps.version.outputs.value }}
-          body: |
-            Windows installer for Cove ${{ steps.version.outputs.value }}.
-            The app updates itself from this release: latest.yml and the
-            blockmap are attached beside the installer.
-          files: |
-            Cove-setup.exe
-            desktop/builds/Cove-${{ steps.version.outputs.value }}-setup.exe
-            desktop/builds/Cove-${{ steps.version.outputs.value }}-setup.exe.blockmap
-            desktop/builds/latest.yml
-          fail_on_unmatched_files: true
-          make_latest: true
+      - name: Upload installer and update manifest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          test -f "desktop/builds/Cove-${VERSION}-setup.exe"
+          test -f "desktop/builds/Cove-${VERSION}-setup.exe.blockmap"
+          test -f "desktop/builds/latest.yml"
+          gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" \
+            "desktop/builds/Cove-${VERSION}-setup.exe" \
+            "desktop/builds/Cove-${VERSION}-setup.exe.blockmap" \
+            "desktop/builds/latest.yml" \
+            --clobber
