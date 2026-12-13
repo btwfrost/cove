@@ -97,15 +97,24 @@ export function markRead(channelId: string) {
   readTimers.set(channelId, timer);
 }
 
+type OutgoingFile = {
+  id: string;
+  url: string;
+  type: 'image' | 'video' | 'file';
+  name?: string;
+  size?: number;
+};
+
 export async function sendMessage(
   channelId: string,
   content: string,
   replyTo?: ReplyTarget,
-  media?: { id: string; url: string; type: 'image' | 'video' | 'file'; name?: string; size?: number } | null,
+  media?: OutgoingFile[] | null,
 ): Promise<boolean> {
   const state = store.get();
   const user = state.user;
-  if (!user || (!content.trim() && !media)) return false;
+  const files = media ?? [];
+  if (!user || (!content.trim() && files.length === 0)) return false;
 
   const id = crypto.randomUUID();
   const optimistic: Message = {
@@ -117,10 +126,11 @@ export async function sendMessage(
     editedAt: null,
     reactions: {},
     pending: true,
-    mediaUrl: media?.url ?? null,
-    mediaType: media?.type ?? null,
-    mediaName: media?.name ?? null,
-    mediaSize: media?.size ?? null,
+    attachments: files.map(({ url, type, name, size }) => ({ url, type, name, size })),
+    mediaUrl: files[0]?.url ?? null,
+    mediaType: files[0]?.type ?? null,
+    mediaName: files[0]?.name ?? null,
+    mediaSize: files[0]?.size ?? null,
     ...(replyTo ? { replyTo: { ...replyTo }, replyCount: 0 } : {}),
   };
   store.set((snapshot) => {
@@ -141,12 +151,12 @@ export async function sendMessage(
     const body = {
       content: content.trim(),
       id,
-      ...(media ? { mediaId: media.id } : {}),
+      ...(files.length ? { mediaIds: files.map((file) => file.id) } : {}),
       ...(replyTo ? { replyTo: replyTo.id } : {}),
     };
     const { message } = await api.sendMessage(
       channelId,
-      body as { content: string; id: string; mediaId?: string | null },
+      body as { content: string; id: string; mediaIds?: string[] },
     );
     replaceMessage(message);
     return true;
@@ -420,10 +430,11 @@ export function markDmRead(dmId: string) {
 export async function sendDmMessage(
   dmId: string,
   content: string,
-  media?: { id: string; url: string; type: 'image' | 'video' | 'file'; name?: string; size?: number } | null,
+  media?: OutgoingFile[] | null,
 ): Promise<boolean> {
   const user = store.get().user;
-  if (!user || (!content.trim() && !media)) return false;
+  const files = media ?? [];
+  if (!user || (!content.trim() && files.length === 0)) return false;
   const id = crypto.randomUUID();
   const optimistic: Message = {
     id,
@@ -435,10 +446,11 @@ export async function sendDmMessage(
     editedAt: null,
     reactions: {},
     pending: true,
-    mediaUrl: media?.url ?? null,
-    mediaType: media?.type ?? null,
-    mediaName: media?.name ?? null,
-    mediaSize: media?.size ?? null,
+    attachments: files.map(({ url, type, name, size }) => ({ url, type, name, size })),
+    mediaUrl: files[0]?.url ?? null,
+    mediaType: files[0]?.type ?? null,
+    mediaName: files[0]?.name ?? null,
+    mediaSize: files[0]?.size ?? null,
   };
   store.set((snapshot) => ({
     dmMessages: { ...snapshot.dmMessages, [dmId]: [...(snapshot.dmMessages[dmId] ?? []), optimistic] },
@@ -447,7 +459,7 @@ export async function sendDmMessage(
     const { message } = await api.sendDm(dmId, {
       content: content.trim(),
       id,
-      mediaId: media?.id ?? null,
+      mediaIds: files.map((file) => file.id),
     });
     replaceDmMessage(dmId, { ...message, dmId });
     void refreshDms();

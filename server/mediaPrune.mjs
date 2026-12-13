@@ -21,8 +21,12 @@ export async function pruneMediaOnce(now = Date.now()) {
   const rows = await all(
     `SELECT m.id, m.url, m.kind FROM media m
       WHERE m.created_at < $1
-        AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.media_id = m.id)
-        AND NOT EXISTS (SELECT 1 FROM dm_messages x WHERE x.media_id = m.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM messages x WHERE x.media_id = m.id OR m.id = ANY(x.media_ids)
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM dm_messages x WHERE x.media_id = m.id OR m.id = ANY(x.media_ids)
+        )
         AND NOT EXISTS (
           SELECT 1 FROM users u WHERE u.avatar_media_id = m.id OR u.banner_media_id = m.id
         )

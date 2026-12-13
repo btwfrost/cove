@@ -59,7 +59,7 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - Right-click a channel for open, mark as read, copy link, rename, slow mode, edit and delete; right-click a person for message, mention, copy username and report. Long-press does the same on a touch screen.
 - Message search in Ctrl K over a year of messages you can read, with arrow keys and Enter; the magnifier in a channel header searches only that channel.
 - A push when someone says `@yourname` in a channel and you have no tab open. Direct messages, pictures, calls and mentions all wake a closed app.
-- Pictures, short MP4/WebM clips and other files in channel and direct messages. A picture or clip shows in place; any other file up to 10 MB becomes a download card with its name and size, served only to people in that conversation. One file per message. A GIF that is only a link to one shows in place (https image hosts only).
+- Pictures, short MP4/WebM clips and other files in channel and direct messages. A picture or clip shows in place; any other file up to 10 MB becomes a download card with its name and size, served only to people in that conversation. Up to five files go in one message, picked together or dropped on the message box. A PDF opens in a reader and a text file opens in place; every file also downloads. A GIF that is only a link to one shows in place (https image hosts only).
 - A "Get started" checklist for a new account: picture, first message, a voice room and a community. It hides itself when done or on request.
 - Up to four official servers on the home page, each linked to its public page.
 - An emoji picker beside the message box: about 180 characters in seven groups, search by name, arrows and Enter.
@@ -173,7 +173,7 @@ There is no support mailbox. Questions about the rules, the terms or your data g
 ## Limits worth knowing
 
 - 8 people per voice room (mesh design).
-- Pictures: up to 10 MB to pick. The browser shrinks a still picture to about 2 MB; an animated GIF keeps its bytes up to 10 MB. No file or other attachment uploads yet.
+- Pictures: up to 10 MB to pick. The browser shrinks a still picture to about 2 MB; an animated GIF keeps its bytes up to 10 MB. Any other file up to 10 MB, five files per message. Drop files on the message box or pick them together.
 - Messages are 4,000 characters at most.
 - Invites do not expire. Delete the server to revoke every code for it.
 - The fixed roles are owner, admin and member. A server can also make up to 20 custom roles.

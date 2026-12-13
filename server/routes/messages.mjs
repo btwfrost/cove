@@ -120,14 +120,47 @@ export function addMessageRoutes(router, deps) {
 
   /* --------------------------------------------------------------- messages */
 
-  /** Adds the stored type, name and size to each row, so a row can draw it. */
+  /** Adds every file on each row, in order, so a row can draw them. */
   async function withMedia(rows) {
-    const metas = await mediaTypes(rows.map((row) => row.media_id));
+    const ids = [];
     for (const row of rows) {
-      const meta = metas.get(row.media_id) ?? null;
-      row.media_mime = meta?.mime ?? null;
-      row.media_name = meta?.name ?? null;
-      row.media_size = meta?.size ?? null;
+      row.media_list =
+        Array.isArray(row.media_ids) && row.media_ids.length
+          ? row.media_ids
+          : row.media_id
+            ? [row.media_id]
+            : [];
+      ids.push(...row.media_list);
+    }
+    const metas = await mediaTypes(ids);
+    for (const row of rows) {
+      row.media_items = (row.media_list ?? []).flatMap((id) => {
+        const meta = metas.get(id);
+        if (!meta) return [];
+        const mime = String(meta.mime ?? '');
+        return [
+          {
+            url: mediaUrl(id),
+            type: mime.startsWith('video/')
+              ? 'video'
+              : mime.startsWith('image/')
+                ? 'image'
+                : 'file',
+            name: meta.name ?? null,
+            size: meta.size ?? null,
+          },
+        ];
+      });
+      const first = row.media_items[0] ?? null;
+      row.media_mime = first
+        ? first.type === 'video'
+          ? 'video/'
+          : first.type === 'image'
+            ? 'image/'
+            : 'file/'
+        : null;
+      row.media_name = first?.name ?? null;
+      row.media_size = first?.size ?? null;
     }
     return rows;
   }
@@ -191,11 +224,18 @@ export function addMessageRoutes(router, deps) {
     const content = messageText(req.body?.content);
     if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
 
-    // A picture or a clip may go on its own, with no words.
-    const mediaIn = String(req.body?.mediaId ?? '');
-    let mediaId = null;
-    if (mediaIn) {
+    // Files may go on their own, with no words. Five at most, in order.
+    const rawIds = Array.isArray(req.body?.mediaIds)
+      ? req.body.mediaIds
+      : req.body?.mediaId
+        ? [req.body.mediaId]
+        : [];
+    if (rawIds.length > 5) return fail(res, 400, 'Send no more than five files.');
+    const mediaIds = [];
+    for (const value of rawIds) {
+      const mediaIn = String(value ?? '');
       if (!UUID.test(mediaIn)) return fail(res, 400, 'That file is not valid.');
+      if (mediaIds.includes(mediaIn)) continue;
       if (!(await ownsMedia(mediaIn, req.user.id))) return fail(res, 400, 'That file is not yours.');
       const row = await one('SELECT mime, kind FROM media WHERE id = $1', [mediaIn]);
       const mime = String(row?.mime ?? '');
@@ -203,8 +243,9 @@ export function addMessageRoutes(router, deps) {
       if (!isFile && !mime.startsWith('image/') && !mime.startsWith('video/')) {
         return fail(res, 415, 'That upload cannot go in a message.');
       }
-      mediaId = mediaIn;
+      mediaIds.push(mediaIn);
     }
+    let mediaId = mediaIds[0] ?? null;
     // A GIF from the picker arrives as an address; it becomes a picture below.
     const gifIn = String(req.body?.gif ?? '').trim();
     if (!content && !mediaId && !gifIn) return fail(res, 400, 'Message is empty.');
@@ -228,7 +269,8 @@ export function addMessageRoutes(router, deps) {
       }
       const saved = await saveGif(gifIn, req.user.id);
       if (!saved.ok) return fail(res, saved.status, saved.error);
-      mediaId = saved.id;
+      mediaIds.push(saved.id);
+      mediaId = mediaIds[0] ?? saved.id;
     }
 
     const requested = String(req.body?.id ?? '');
@@ -259,8 +301,8 @@ export function addMessageRoutes(router, deps) {
 
     const time = now();
     await run(
-      'INSERT INTO messages (id, channel_id, author_id, content, parent_id, created_at, media_id) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-      [id, channel.id, req.user.id, content, parentId, time, mediaId],
+      'INSERT INTO messages (id, channel_id, author_id, content, parent_id, created_at, media_id, media_ids) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+      [id, channel.id, req.user.id, content, parentId, time, mediaId, mediaIds],
     );
     // Read the stored type, name and size back, so the sender and everyone
     // else get the same row the next page load gives them.
@@ -273,6 +315,7 @@ export function addMessageRoutes(router, deps) {
       created_at: time,
       edited_at: null,
       media_id: mediaId,
+      media_ids: mediaIds,
     };
     await withMedia([fresh]);
     const message = shapeMessage(fresh, [], { replyTo, replyCount: 0 });
@@ -352,6 +395,7 @@ export function addMessageRoutes(router, deps) {
     await withMedia([row]);
     const reactions = await reactionsFor([row.id]);
     const info = await replyInfoFor([row]);
+    await withMedia([row]);
     const message = shapeMessage(
       { ...row, content, edited_at: edited },
       reactions.get(row.id),
@@ -470,6 +514,7 @@ export function addMessageRoutes(router, deps) {
           : null,
         mediaName: row.media_name ?? null,
         mediaSize: row.media_size ?? null,
+        attachments: row.media_items ?? [],
       })),
     });
   });

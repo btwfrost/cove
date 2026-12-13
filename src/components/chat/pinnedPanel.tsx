@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FileText, Pin, X } from 'lucide-react';
+import { Pin, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { toast } from '../../lib/store';
 import { fullStamp } from '../../lib/time';
 import type { PinnedMessage } from '../../lib/types';
 import { Avatar } from '../ui';
+import { AttachmentCard } from './attachmentCard';
 
 /** One channel's pins. It asks again when anyone pins or unpins. */
 export function PinnedPanel({
@@ -138,32 +139,44 @@ export function PinnedPanel({
                     {message.content}
                   </p>
                 ) : null}
-                {message.mediaUrl && message.mediaType === 'image' ? (
-                  <img
-                    src={message.mediaUrl}
-                    alt="Pinned picture"
-                    loading="lazy"
-                    className="mt-2 max-h-40 w-auto max-w-full rounded-lg border border-ink-700"
-                  />
-                ) : null}
-                {message.mediaUrl && message.mediaType === 'file' ? (
-                  <a
-                    href={message.mediaUrl}
-                    download={message.mediaName ?? undefined}
-                    className="mt-2 flex items-center gap-2 rounded-lg border border-ink-700 bg-ink-900 px-2.5 py-2 text-xs text-slate-300"
-                  >
-                    <FileText size={14} className="shrink-0 text-tide-300" />
-                    <span className="truncate">{message.mediaName || 'File'}</span>
-                  </a>
-                ) : null}
-                {message.mediaUrl && message.mediaType === 'video' ? (
-                  <video
-                    src={message.mediaUrl}
-                    controls
-                    preload="metadata"
-                    className="mt-2 max-h-40 w-full rounded-lg border border-ink-700"
-                  />
-                ) : null}
+                {(() => {
+                  const files =
+                    message.attachments && message.attachments.length
+                      ? message.attachments
+                      : message.mediaUrl
+                        ? [
+                            {
+                              url: message.mediaUrl,
+                              type: message.mediaType ?? ('image' as const),
+                              name: message.mediaName,
+                              size: message.mediaSize,
+                            },
+                          ]
+                        : [];
+                  return files.map((file, index) =>
+                    file.type === 'video' ? (
+                      <video
+                        key={`${file.url}-${index}`}
+                        src={file.url}
+                        controls
+                        preload="metadata"
+                        className="mt-2 max-h-40 w-full rounded-lg border border-ink-700"
+                      />
+                    ) : file.type === 'image' ? (
+                      <img
+                        key={`${file.url}-${index}`}
+                        src={file.url}
+                        alt="Pinned picture"
+                        loading="lazy"
+                        className="mt-2 max-h-40 w-auto max-w-full rounded-lg border border-ink-700"
+                      />
+                    ) : (
+                      <div key={`${file.url}-${index}`} className="mt-2">
+                        <AttachmentCard attachment={file} />
+                      </div>
+                    ),
+                  );
+                })()}
               </li>
             ))}
           </ul>

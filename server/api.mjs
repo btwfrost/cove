@@ -328,9 +328,26 @@ function shapeMessage(row, reactions, extra = {}) {
     replyTo: extra.replyTo ?? null,
     replyCount: extra.replyCount ?? 0,
     pinned: Boolean(extra.pinned),
+    // Every file on the message, oldest field first. The `media*` fields below
+    // stay for an older client and carry the first file.
+    attachments:
+      Array.isArray(row.media_items) && row.media_items.length
+        ? row.media_items
+        : row.media_id
+          ? [
+              {
+                url: mediaUrl(row.media_id),
+                type: String(row.media_mime ?? '').startsWith('video/')
+                  ? 'video'
+                  : String(row.media_mime ?? '').startsWith('image/')
+                    ? 'image'
+                    : 'file',
+                name: row.media_name ?? null,
+                size: row.media_size ?? null,
+              },
+            ]
+          : [],
     mediaUrl: mediaUrl(row.media_id),
-    // "image", "video" or "file", so the row knows which element to draw.
-    // Older rows have no upload at all, and answer null.
     mediaType: row.media_id
       ? String(row.media_mime ?? '').startsWith('video/')
         ? 'video'

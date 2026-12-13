@@ -42,8 +42,42 @@ export function otherMember(dm, userId) {
   return dm.user_a === userId ? dm.user_b : dm.user_a;
 }
 
-export function shapeDmMessage(row, meta = null) {
-  const mime = String(meta?.mime ?? '');
+/** The ids of every file on a row, in order. */
+function mediaIdsOf(row) {
+  if (Array.isArray(row.media_ids) && row.media_ids.length) return row.media_ids;
+  return row.media_id ? [row.media_id] : [];
+}
+
+/** One attachment, ready for the browser. */
+function attachment(id, meta) {
+  const mime = String(meta.mime ?? '');
+  return {
+    url: mediaUrl(id),
+    type: mime.startsWith('video/') ? 'video' : mime.startsWith('image/') ? 'image' : 'file',
+    name: meta.name ?? null,
+    size: meta.size ?? null,
+  };
+}
+
+/** Every upload for a set of ids, so a page of messages needs one query. */
+export async function mediaItemsByIds(ids) {
+  const wanted = [...new Set((ids ?? []).filter(Boolean))];
+  const map = new Map();
+  if (!wanted.length) return map;
+  const rows = await all('SELECT id, mime, name, size FROM media WHERE id = ANY($1::text[])', [wanted]);
+  for (const row of rows) map.set(row.id, attachment(row.id, row));
+  return map;
+}
+
+/** The files for one ordered list of ids. */
+export async function mediaItemsFor(ids) {
+  const map = await mediaItemsByIds(ids);
+  return (ids ?? []).flatMap((id) => (map.has(id) ? [map.get(id)] : []));
+}
+
+export function shapeDmMessage(row, items = null) {
+  const list = items ?? mediaIdsOf(row).map((id) => ({ url: mediaUrl(id), type: 'image', name: null, size: null }));
+  const first = list[0] ?? null;
   return {
     id: row.id,
     dmId: row.dm_id,
@@ -51,26 +85,12 @@ export function shapeDmMessage(row, meta = null) {
     content: row.content,
     createdAt: row.created_at,
     editedAt: row.edited_at ?? null,
-    mediaUrl: mediaUrl(row.media_id),
-    // Without metadata an older row is a picture. New rows carry the type.
-    mediaType: row.media_id
-      ? mime.startsWith('video/')
-        ? 'video'
-        : mime.startsWith('image/')
-          ? 'image'
-          : meta
-            ? 'file'
-            : 'image'
-      : null,
-    mediaName: meta?.name ?? null,
-    mediaSize: meta?.size ?? null,
+    attachments: list,
+    mediaUrl: first?.url ?? null,
+    mediaType: first?.type ?? null,
+    mediaName: first?.name ?? null,
+    mediaSize: first?.size ?? null,
   };
-}
-
-/** The type, name and size of one upload. */
-async function mediaMeta(mediaId) {
-  if (!mediaId) return null;
-  return one('SELECT mime, name, size FROM media WHERE id = $1', [mediaId]);
 }
 
 export async function dmPayload(dm, viewerId) {
@@ -85,7 +105,7 @@ export async function dmPayload(dm, viewerId) {
     'SELECT * FROM dm_messages WHERE dm_id = $1 ORDER BY created_at DESC LIMIT 1',
     [dm.id],
   );
-  const lastMedia = await mediaMeta(last?.media_id);
+  const lastItems = last ? await mediaItemsFor(mediaIdsOf(last)) : [];
   const unread = await one(
     `SELECT COUNT(*)::int AS n FROM dm_messages
       WHERE dm_id = $1 AND author_id <> $2 AND created_at > $3`,
@@ -96,7 +116,7 @@ export async function dmPayload(dm, viewerId) {
       id: dm.id,
       peer: peer ? publicUser(peer) : null,
       lastReadAt,
-      lastMessage: last ? shapeDmMessage(last, lastMedia) : null,
+      lastMessage: last ? shapeDmMessage(last, lastItems) : null,
     },
     unread: unread?.n ?? 0,
   };
@@ -134,11 +154,11 @@ export async function recentDmMessages(dmId, before, limit) {
           [dmId, limit],
         );
   rows.reverse();
-  const ids = rows.map((row) => row.media_id).filter(Boolean);
-  const metas = new Map();
-  if (ids.length) {
-    const found = await all('SELECT id, mime, name, size FROM media WHERE id = ANY($1::text[])', [ids]);
-    for (const row of found) metas.set(row.id, row);
-  }
-  return rows.map((row) => shapeDmMessage(row, metas.get(row.media_id) ?? null));
+  const map = await mediaItemsByIds(rows.flatMap(mediaIdsOf));
+  return rows.map((row) =>
+    shapeDmMessage(
+      row,
+      mediaIdsOf(row).flatMap((id) => (map.has(id) ? [map.get(id)] : [])),
+    ),
+  );
 }

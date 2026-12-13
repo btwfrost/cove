@@ -34,6 +34,7 @@ import {
   dmPayload,
   openDm,
   otherMember,
+  mediaItemsFor,
   recentDmMessages,
   shapeDmMessage,
 } from '../dm.mjs';
@@ -295,14 +296,22 @@ export function addDmRoutes(router, deps) {
     if (!rateLimit(`dm:${req.user.id}`, 12, 10_000)) return fail(res, 429, 'Slow down a moment.');
 
     const content = messageText(req.body?.content);
-    const mediaIn = String(req.body?.mediaId ?? '');
-    const gifIn = String(req.body?.gif ?? '').trim();
-    let mediaId = null;
-    if (mediaIn) {
-      if (!UUID.test(mediaIn)) return fail(res, 400, 'That picture is not valid.');
-      if (!(await ownsMedia(mediaIn, req.user.id))) return fail(res, 400, 'That picture is not yours.');
-      mediaId = mediaIn;
+    const rawIds = Array.isArray(req.body?.mediaIds)
+      ? req.body.mediaIds
+      : req.body?.mediaId
+        ? [req.body.mediaId]
+        : [];
+    if (rawIds.length > 5) return fail(res, 400, 'Send no more than five files.');
+    const mediaIds = [];
+    for (const value of rawIds) {
+      const mediaIn = String(value ?? '');
+      if (!UUID.test(mediaIn)) return fail(res, 400, 'That file is not valid.');
+      if (mediaIds.includes(mediaIn)) continue;
+      if (!(await ownsMedia(mediaIn, req.user.id))) return fail(res, 400, 'That file is not yours.');
+      mediaIds.push(mediaIn);
     }
+    let mediaId = mediaIds[0] ?? null;
+    const gifIn = String(req.body?.gif ?? '').trim();
     if (!content && !mediaId && !gifIn) return fail(res, 400, 'Message is empty.');
     if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
 
@@ -313,7 +322,8 @@ export function addDmRoutes(router, deps) {
       }
       const saved = await saveGif(gifIn, req.user.id);
       if (!saved.ok) return fail(res, saved.status, saved.error);
-      mediaId = saved.id;
+      mediaIds.push(saved.id);
+      mediaId = mediaIds[0] ?? saved.id;
     }
     // The insert names the picture column, so the column must exist even for a
     // message with no picture.
@@ -334,16 +344,14 @@ export function addDmRoutes(router, deps) {
       created_at: now(),
       edited_at: null,
       media_id: mediaId,
+      media_ids: mediaIds,
     };
     await run(
-      'INSERT INTO dm_messages (id, dm_id, author_id, content, created_at, media_id) VALUES ($1, $2, $3, $4, $5, $6)',
-      [row.id, dm.id, req.user.id, content, row.created_at, mediaId],
+      'INSERT INTO dm_messages (id, dm_id, author_id, content, created_at, media_id, media_ids) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [row.id, dm.id, req.user.id, content, row.created_at, mediaId, mediaIds],
     );
 
-    const meta = mediaId
-      ? await one('SELECT mime, name, size FROM media WHERE id = $1', [mediaId])
-      : null;
-    const message = shapeDmMessage(row, meta);
+    const message = shapeDmMessage(row, await mediaItemsFor(mediaIds));
     const payload = { type: 'dm:create', dmId: dm.id, message, author: req.user };
     sendToUser(req.user.id, payload);
     const peerId = otherMember(dm, req.user.id);
@@ -385,10 +393,16 @@ export function addDmRoutes(router, deps) {
       edited,
       existing.id,
     ]);
-    const meta = existing.media_id
-      ? await one('SELECT mime, name, size FROM media WHERE id = $1', [existing.media_id])
-      : null;
-    const message = shapeDmMessage({ ...existing, content, edited_at: edited }, meta);
+    const ids =
+      Array.isArray(existing.media_ids) && existing.media_ids.length
+        ? existing.media_ids
+        : existing.media_id
+          ? [existing.media_id]
+          : [];
+    const message = shapeDmMessage(
+      { ...existing, content, edited_at: edited },
+      await mediaItemsFor(ids),
+    );
     const payload = { type: 'dm:update', dmId: dm.id, message };
     sendToUser(req.user.id, payload);
     sendToUser(otherMember(dm, req.user.id), payload);

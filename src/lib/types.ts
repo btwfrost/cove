@@ -152,6 +152,14 @@ export type BotListing = {
   listed: boolean;
 };
 
+/** One file on a message, as the server stores it. */
+export type Attachment = {
+  url: string;
+  type: 'image' | 'video' | 'file';
+  name?: string | null;
+  size?: number | null;
+};
+
 export type Message = {
   id: string;
   channelId: string;
@@ -177,6 +185,8 @@ export type Message = {
   mediaName?: string | null;
   /** Size in bytes of a file attachment. */
   mediaSize?: number | null;
+  /** Every file on the message. Empty for a message with only words. */
+  attachments?: Attachment[];
 };
 
 export type PinnedMessage = {
@@ -193,6 +203,7 @@ export type PinnedMessage = {
   mediaType?: 'image' | 'video' | 'file' | null;
   mediaName?: string | null;
   mediaSize?: number | null;
+  attachments?: Attachment[];
 };
 
 export type Bootstrap = {

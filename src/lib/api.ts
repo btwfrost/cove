@@ -354,7 +354,7 @@ export const api = {
   dms: () => request<{ dms: DmSummary[] }>('/dms'),
   dmMessages: (dmId: string) =>
     request<{ messages: Message[] }>(`/dms/${dmId}/messages`),
-  sendDm: (dmId: string, body: { content: string; id: string; mediaId?: string | null }) =>
+  sendDm: (dmId: string, body: { content: string; id: string; mediaIds?: string[] }) =>
     request<{ message: Message }>(`/dms/${dmId}/messages`, { method: 'POST', body: json(body) }),
   editDm: (dmId: string, messageId: string, content: string) =>
     request<{ message: Message }>(`/dms/${dmId}/messages/${messageId}`, {
@@ -509,7 +509,7 @@ export const api = {
     request<{ messages: Message[]; hasMore: boolean }>(
       `/channels/${channelId}/messages${before ? `?before=${before}` : ''}`,
     ),
-  sendMessage: (channelId: string, body: { content: string; id: string; mediaId?: string | null }) =>
+  sendMessage: (channelId: string, body: { content: string; id: string; mediaIds?: string[] }) =>
     request<{ message: Message }>(`/channels/${channelId}/messages`, {
       method: 'POST',
       body: json(body),

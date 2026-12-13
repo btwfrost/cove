@@ -379,6 +379,83 @@ try {
   const history = await bob.request('GET', `/channels/${textChannel.id}/messages`);
   check('history returns the message', history.data.messages.length === 1);
 
+  /* ----------------------------------------------------------- attachments */
+
+  const notes = await upload(
+    alice,
+    'file',
+    Buffer.from('quarterly numbers'),
+    'text/plain',
+    'notes.txt',
+  );
+  check(
+    'a text file uploads with its name',
+    notes.status === 201 && notes.data?.media?.name === 'notes.txt',
+    JSON.stringify(notes.data),
+  );
+  const dataFile = await upload(
+    alice,
+    'file',
+    Buffer.from('{"a":1}'),
+    'application/json',
+    'data.json',
+  );
+  check(
+    'a JSON file is an attachment, not a dead body',
+    dataFile.status === 201 && dataFile.data?.media?.name === 'data.json',
+    JSON.stringify(dataFile.data),
+  );
+  const csvFile = await upload(alice, 'file', Buffer.from('a,b\n1,2'), 'text/csv', 'rows.csv');
+  const withFiles = await alice.request('POST', `/channels/${textChannel.id}/messages`, {
+    content: 'three files',
+    id: 'smoke-files-1',
+    mediaIds: [notes.data.media.id, dataFile.data.media.id, csvFile.data.media.id],
+  });
+  const filesMessage = withFiles.data?.message;
+  check(
+    'a message carries three files in order',
+    withFiles.status === 201 &&
+      filesMessage?.attachments?.length === 3 &&
+      filesMessage.attachments[0]?.name === 'notes.txt' &&
+      filesMessage.attachments[1]?.name === 'data.json' &&
+      filesMessage.attachments[2]?.type === 'file' &&
+      filesMessage.attachments[2]?.name === 'rows.csv',
+    JSON.stringify(filesMessage?.attachments),
+  );
+
+  const withFilesHistory = await alice.request('GET', `/channels/${textChannel.id}/messages`);
+  const storedFiles = withFilesHistory.data.messages?.find((one) => one.id === 'smoke-files-1');
+  check(
+    'every file comes back on the stored message',
+    storedFiles?.attachments?.length === 3 && storedFiles.attachments[0]?.size === 17,
+    JSON.stringify(storedFiles?.attachments),
+  );
+
+  const anonFile = await fetch(`${base}${notes.data.media.url}`);
+  check('an attached file needs a signed-in reader', anonFile.status === 401);
+  const downloaded = await fetch(`${base}${notes.data.media.url}`, {
+    headers: { cookie: alice.cookie },
+  });
+  check(
+    'an attached file arrives as a download',
+    downloaded.status === 200 &&
+      downloaded.headers.get('content-type') === 'application/octet-stream' &&
+      (downloaded.headers.get('content-disposition') ?? '').includes('notes.txt'),
+    `${downloaded.status} ${downloaded.headers.get('content-type')} ${downloaded.headers.get('content-disposition')}`,
+  );
+
+  const fileReaction = await bob.request('POST', '/messages/smoke-files-1/reactions', {
+    emoji: '🔥',
+  });
+  check(
+    'a reaction keeps every file and its type',
+    fileReaction.status === 200 &&
+      fileReaction.data.message?.attachments?.length === 3 &&
+      fileReaction.data.message.attachments[0]?.name === 'notes.txt' &&
+      fileReaction.data.message.attachments[2]?.name === 'rows.csv',
+    JSON.stringify(fileReaction.data.message?.attachments),
+  );
+
   const read = await bob.request('POST', `/channels/${textChannel.id}/read`, { at: Date.now() });
   check('read marker saves', read.status === 200);
 
@@ -778,6 +855,28 @@ try {
   const dmDelete = await alice.request('DELETE', `/dms/${dmId}/messages/${dmSent.data.message.id}`);
   check('dm message deletes', dmDelete.status === 200);
   await bob.wait('dm:delete');
+
+  const dmOne = await upload(alice, 'file', Buffer.from('one'), 'text/plain', 'dm-one.txt');
+  const dmTwo = await upload(alice, 'file', Buffer.from('two'), 'text/plain', 'dm-two.txt');
+  const dmFiles = await alice.request('POST', `/dms/${dmId}/messages`, {
+    content: 'two dm files',
+    mediaIds: [dmOne.data.media.id, dmTwo.data.media.id],
+  });
+  check(
+    'a dm carries two files in order',
+    dmFiles.status === 201 &&
+      dmFiles.data.message?.attachments?.length === 2 &&
+      dmFiles.data.message.attachments[0]?.name === 'dm-one.txt' &&
+      dmFiles.data.message.attachments[1]?.name === 'dm-two.txt',
+    JSON.stringify(dmFiles.data.message?.attachments),
+  );
+  const dmFilesHistory = await bob.request('GET', `/dms/${dmId}/messages`);
+  const storedDmFiles = dmFilesHistory.data.messages?.find((one) => one.id === dmFiles.data.message.id);
+  check(
+    'a dm reader sees both files',
+    storedDmFiles?.attachments?.length === 2 && storedDmFiles.attachments[1]?.name === 'dm-two.txt',
+    JSON.stringify(storedDmFiles?.attachments),
+  );
 
   /* ------------------------------------------------------- customisation */
 
@@ -1285,8 +1384,9 @@ try {
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
   const png = Buffer.from(PNG_1PX, 'base64');
 
-  async function upload(client, kind, bytes, type) {
-    const res = await fetch(`${base}/api/media?kind=${kind}`, {
+  async function upload(client, kind, bytes, type, name) {
+    const query = new URLSearchParams({ kind, ...(name ? { name } : {}) });
+    const res = await fetch(`${base}/api/media?${query}`, {
       method: 'POST',
       headers: { 'content-type': type, ...(client.cookie ? { cookie: client.cookie } : {}) },
       body: bytes,

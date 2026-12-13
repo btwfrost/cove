@@ -921,11 +921,11 @@ export function addAccountRoutes(express, router, deps) {
       // Being signed in is not enough: the viewer must be in the channel or the
       // conversation that holds this picture, or know someone who is.
       const channel = await one(
-        'SELECT c.id, c.guild_id FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.media_id = $1 LIMIT 1',
+        'SELECT c.id, c.guild_id FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.media_id = $1 OR $1 = ANY(m.media_ids) LIMIT 1',
         [req.params.id],
       );
       const dm = await one(
-        'SELECT 1 AS ok FROM dm_messages m JOIN dms d ON d.id = m.dm_id WHERE m.media_id = $1 AND (d.user_a = $2 OR d.user_b = $2) LIMIT 1',
+        'SELECT 1 AS ok FROM dm_messages m JOIN dms d ON d.id = m.dm_id WHERE (m.media_id = $1 OR $1 = ANY(m.media_ids)) AND (d.user_a = $2 OR d.user_b = $2) LIMIT 1',
         [req.params.id, viewer.id],
       );
       if (channel) {

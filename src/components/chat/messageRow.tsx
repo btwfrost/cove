@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FileText, Flag, Pencil, Pin, Reply, ShieldEllipsis, SmilePlus, Trash2 } from 'lucide-react';
+import { Flag, Pencil, Pin, Reply, ShieldEllipsis, SmilePlus, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { openModal, toast, useApp } from '../../lib/store';
 import {
@@ -17,16 +17,9 @@ import { openProfile, userMenuEntries } from '../userActions';
 import { MessageText } from '../../lib/text';
 import type { GuildMember, Message } from '../../lib/types';
 import { Avatar } from '../ui';
+import { AttachmentCard } from './attachmentCard';
 
 const EMOJI = ['👍', '🔥', '😂', '❤️', '🎉', '👀', '🙌', '✅'];
-
-/** "2.4 MB" for a download card. */
-function formatBytes(size?: number | null): string {
-  if (!size || size <= 0) return 'File';
-  if (size < 1024) return `${size} B`;
-  if (size < 1024 * 1024) return `${Math.round(size / 1024)} KB`;
-  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 /**
  * A message that is only an https link to a .gif plays in place. Nothing else
@@ -301,50 +294,59 @@ export function MessageRow({
               {message.content && !gifLink(message.content) ? (
                 <MessageText content={message.content} known={knownMentions} />
               ) : null}
-              {message.mediaUrl && message.mediaType === 'video' ? (
-                <video
-                  src={message.mediaUrl}
-                  controls
-                  playsInline
-                  preload="metadata"
-                  title="Video in the message"
-                  className="mt-1.5 block max-h-[260px] w-full max-w-[360px] rounded-xl border border-ink-700 bg-black"
-                />
+              {(() => {
+                const files =
+                  message.attachments && message.attachments.length
+                    ? message.attachments
+                    : message.mediaUrl
+                      ? [
+                          {
+                            url: message.mediaUrl,
+                            type: message.mediaType ?? ('image' as const),
+                            name: message.mediaName,
+                            size: message.mediaSize,
+                          },
+                        ]
+                      : [];
+                if (files.length === 0) return null;
+                return (
+                  <div className="mt-1.5 flex flex-col items-start gap-2">
+                    {files.map((file, index) =>
+                      file.type === 'video' ? (
+                        <video
+                          key={`${file.url}-${index}`}
+                          src={file.url}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          title={file.name || 'Video in the message'}
+                          className="block max-h-[260px] w-full max-w-[360px] rounded-xl border border-ink-700 bg-black"
+                        />
+                      ) : file.type === 'image' ? (
+                        <button
+                          key={`${file.url}-${index}`}
+                          type="button"
+                          onClick={() => window.open(file.url, '_blank', 'noopener')}
+                          title="Open the picture"
+                          className="block max-w-[320px] overflow-hidden rounded-xl border border-ink-700 bg-ink-900"
+                        >
+                          <img
+                            src={file.url}
+                            alt={file.name || 'Picture in the message'}
+                            loading="lazy"
+                            className="max-h-[260px] w-auto max-w-full object-contain"
+                          />
+                        </button>
+                      ) : (
+                        <AttachmentCard key={`${file.url}-${index}`} attachment={file} />
+                      ),
+                    )}
+                  </div>
+                );
+              })()}
+              {!(message.attachments?.length ?? 0) && !message.mediaUrl && message.content ? (
+                <GifInMessage content={message.content} />
               ) : null}
-              {message.mediaUrl && message.mediaType === 'file' ? (
-                <a
-                  href={message.mediaUrl}
-                  download={message.mediaName ?? undefined}
-                  title="Download this file"
-                  className="mt-1.5 flex max-w-[320px] items-center gap-2.5 rounded-xl border border-ink-700 bg-ink-900 px-3 py-2.5 transition hover:border-tide-400/40 hover:bg-ink-850"
-                >
-                  <FileText size={20} className="shrink-0 text-tide-300" />
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm font-medium text-slate-200">
-                      {message.mediaName || 'File'}
-                    </span>
-                    <span className="text-[11px] text-slate-500">
-                      {formatBytes(message.mediaSize)}
-                    </span>
-                  </span>
-                </a>
-              ) : null}
-              {message.mediaUrl && message.mediaType !== 'video' && message.mediaType !== 'file' ? (
-                <button
-                  type="button"
-                  onClick={() => window.open(message.mediaUrl ?? '', '_blank', 'noopener')}
-                  title="Open the picture"
-                  className="mt-1.5 block max-w-[320px] overflow-hidden rounded-xl border border-ink-700 bg-ink-900"
-                >
-                  <img
-                    src={message.mediaUrl}
-                    alt="Picture in the message"
-                    loading="lazy"
-                    className="max-h-[260px] w-auto max-w-full object-contain"
-                  />
-                </button>
-              ) : null}
-              {!message.mediaUrl && message.content ? <GifInMessage content={message.content} /> : null}
               {message.editedAt ? (
                 <span className="ml-1.5 text-[10px] text-slate-600">(edited)</span>
               ) : null}

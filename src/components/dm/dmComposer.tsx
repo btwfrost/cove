@@ -20,14 +20,11 @@ import { NO_TYPERS } from './shared';
 export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
   const [value, setValue] = useState('');
   const [sending, setSending] = useState(false);
-  const [media, setMedia] = useState<{
-    id: string;
-    url: string;
-    type: 'image' | 'video' | 'file';
-    name?: string;
-    size?: number;
-  } | null>(null);
+  const [media, setMedia] = useState<
+    { id: string; url: string; type: 'image' | 'video' | 'file'; name?: string; size?: number }[]
+  >([]);
   const [uploading, setUploading] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [gifOpen, setGifOpen] = useState(false);
   const [mention, setMention] = useState<MentionState>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -47,49 +44,58 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
 
   useEffect(() => {
     setValue('');
-    setMedia(null);
+    setMedia([]);
     setMention(null);
     textareaRef.current?.focus();
   }, [dmId]);
 
-  async function attach(file: File | undefined) {
-    if (!file) return;
-    const image = file.type.startsWith('image/');
-    const video = file.type === 'video/mp4' || file.type === 'video/webm';
-    if (image && file.size > 10 * 1024 * 1024) {
-      toast('That picture is too large. Keep it under 10 MB.', 'error');
-      return;
-    }
-    if (video && file.size > 8 * 1024 * 1024) {
-      toast('That video is too large. Keep it under 8 MB.', 'error');
-      return;
-    }
-    if (!image && !video && file.size > 10 * 1024 * 1024) {
-      toast('That file is too large. Keep it under 10 MB.', 'error');
+  /** Uploads one or more picked files, in order. Five per message. */
+  async function attachMany(picked: FileList | File[]) {
+    const files = Array.from(picked);
+    if (files.length === 0) return;
+    if (media.length + files.length > 5) {
+      toast('Send no more than five files in one message.', 'error');
       return;
     }
     setUploading(true);
-    try {
-      if (image) {
-        // The browser fits a large picture to a chat size before it is sent.
-        const upload = await prepareImage(file, 'message');
-        const { media: uploaded } = await api.uploadImage(upload, 'message');
-        setMedia({ ...uploaded, type: 'image', name: file.name, size: upload.size });
-      } else if (video) {
-        const { media: uploaded } = await api.uploadImage(file, 'video');
-        setMedia({ ...uploaded, type: 'video', name: file.name, size: file.size });
-      } else {
-        const { media: uploaded } = await api.uploadFile(file);
-        setMedia({
-          ...uploaded,
-          type: 'file',
-          name: uploaded.name ?? file.name,
-          size: uploaded.size ?? file.size,
-        });
+    const added: typeof media = [];
+    for (const file of files) {
+      const image = file.type.startsWith('image/');
+      const video = file.type === 'video/mp4' || file.type === 'video/webm';
+      if (image && file.size > 10 * 1024 * 1024) {
+        toast(`${file.name} is too large. Pictures stay under 10 MB.`, 'error');
+        continue;
       }
-    } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not upload that file.', 'error');
+      if (video && file.size > 8 * 1024 * 1024) {
+        toast(`${file.name} is too large. Videos stay under 8 MB.`, 'error');
+        continue;
+      }
+      if (!image && !video && file.size > 10 * 1024 * 1024) {
+        toast(`${file.name} is too large. Files stay under 10 MB.`, 'error');
+        continue;
+      }
+      try {
+        if (image) {
+          const upload = await prepareImage(file, 'message');
+          const { media: uploaded } = await api.uploadImage(upload, 'message');
+          added.push({ ...uploaded, type: 'image', name: file.name, size: upload.size });
+        } else if (video) {
+          const { media: uploaded } = await api.uploadImage(file, 'video');
+          added.push({ ...uploaded, type: 'video', name: file.name, size: file.size });
+        } else {
+          const { media: uploaded } = await api.uploadFile(file);
+          added.push({
+            ...uploaded,
+            type: 'file',
+            name: uploaded.name ?? file.name,
+            size: uploaded.size ?? file.size,
+          });
+        }
+      } catch (error) {
+        toast(error instanceof Error ? error.message : `Could not upload ${file.name}.`, 'error');
+      }
     }
+    if (added.length) setMedia((current) => [...current, ...added]);
     setUploading(false);
     if (fileRef.current) fileRef.current.value = '';
   }
@@ -118,13 +124,13 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
 
   async function submit() {
     const content = value.trim();
-    if ((!content && !media) || sending || uploading) return;
+    if ((!content && media.length === 0) || sending || uploading) return;
     setSending(true);
     // Keep the words when the send is refused.
     const sent = await sendDmMessage(dmId, content, media);
     if (sent) {
       setValue('');
-      setMedia(null);
+      setMedia([]);
       if (textareaRef.current) textareaRef.current.style.height = 'auto';
     }
     setSending(false);
@@ -132,62 +138,69 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
   }
 
   return (
-    <div className="relative shrink-0 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1 sm:px-5 sm:pb-4">
+    <div
+      className="relative shrink-0 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1 sm:px-5 sm:pb-4"
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes('Files')) return;
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragLeave={() => setDragging(false)}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragging(false);
+        if (event.dataTransfer.files.length) void attachMany(event.dataTransfer.files);
+      }}
+    >
+      {dragging ? (
+        <div className="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-tide-400/60 bg-ink-900/90 text-sm font-medium text-tide-200">
+          Drop files to attach them
+        </div>
+      ) : null}
       {suggestions.length > 0 ? (
         <MentionMenu people={suggestions} active={mentionIndex} onPick={pickMention} />
       ) : null}
       <div className="flex h-5 items-center gap-1.5 px-1 text-[11px] text-slate-400">
         {typing.length > 0 ? <span>{peer.displayName} is typing…</span> : null}
       </div>
-      {media || uploading ? (
-        <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-ink-650 bg-ink-750/80 px-2.5 py-1.5">
-          {media ? (
-            media.type === 'file' ? (
-              <span className="flex h-10 w-10 items-center justify-center rounded-lg border border-ink-600 bg-ink-900 text-slate-400">
-                <FileText size={16} />
-              </span>
-            ) : media.type === 'video' ? (
-              <video
-                src={media.url}
-                muted
-                className="h-10 w-14 rounded-lg border border-ink-600 object-cover"
-              />
-            ) : (
-              <img
-                src={media.url}
-                alt="Picture ready to send"
-                className="h-10 w-10 rounded-lg border border-ink-600 object-cover"
-              />
-            )
-          ) : (
-            <span className="text-[11px] text-slate-400">Uploading…</span>
-          )}
-          <span className="min-w-0 flex-1 truncate text-[11px] text-slate-400">
-            {media
-              ? media.type === 'file'
-                ? `${media.name || 'File'} ready. Add words or press send.`
-                : 'Picture ready. Add words or press send.'
-              : ''}
-          </span>
-          {media ? (
-            <button
-              type="button"
-              onClick={() => setMedia(null)}
-              title="Remove the picture"
-              aria-label="Remove the picture"
-              className="rounded p-0.5 text-slate-500 transition hover:bg-ink-650 hover:text-white"
+      {media.length > 0 || uploading ? (
+        <div className="mb-1.5 flex flex-wrap gap-1.5">
+          {media.map((file, index) => (
+            <div
+              key={file.id}
+              className="flex max-w-[220px] items-center gap-2 rounded-xl border border-ink-650 bg-ink-750/80 px-2 py-1.5 text-[11px] text-slate-300"
             >
-              <X size={13} />
-            </button>
-          ) : null}
+              {file.type === 'file' ? (
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-ink-900 text-slate-400">
+                  <FileText size={15} />
+                </span>
+              ) : file.type === 'video' ? (
+                <video src={file.url} muted className="h-8 w-12 shrink-0 rounded object-cover" />
+              ) : (
+                <img src={file.url} alt="" className="h-8 w-8 shrink-0 rounded object-cover" />
+              )}
+              <span className="min-w-0 truncate">{file.name || 'File'}</span>
+              <button
+                type="button"
+                onClick={() => setMedia((current) => current.filter((_, i) => i !== index))}
+                title={`Remove ${file.name || 'the file'}`}
+                aria-label={`Remove ${file.name || 'the file'}`}
+                className="shrink-0 rounded p-0.5 text-slate-500 transition hover:bg-ink-650 hover:text-white"
+              >
+                <X size={13} />
+              </button>
+            </div>
+          ))}
+          {uploading ? <span className="px-1 text-[11px] text-slate-400">Uploading…</span> : null}
         </div>
       ) : null}
       <div className="flex items-end gap-2 rounded-2xl border border-white/[0.045] bg-ink-800/50 px-3 py-2">
         <input
           ref={fileRef}
           type="file"
+          multiple
           className="hidden"
-          onChange={(event) => void attach(event.target.files?.[0])}
+          onChange={(event) => void attachMany(event.target.files ?? [])}
         />
         <button
           type="button"
@@ -271,7 +284,7 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
         <button
           type="button"
           onClick={() => void submit()}
-          disabled={(!value.trim() && !media) || sending || uploading}
+          disabled={(!value.trim() && media.length === 0) || sending || uploading}
           className="mb-0.5 min-h-[40px] min-w-[40px] rounded-xl p-2.5 text-ink-900 transition disabled:cursor-not-allowed disabled:bg-ink-600 disabled:text-slate-500 sm:p-2"
           style={{ background: 'var(--accent)' }}
           title="Send"

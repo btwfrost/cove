@@ -325,6 +325,10 @@ ALTER TABLE guilds ADD COLUMN IF NOT EXISTS icon_media_id TEXT;
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS require_admin_2fa BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE dm_messages ADD COLUMN IF NOT EXISTS media_id TEXT;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_id TEXT;
+-- Several files in one message. media_id stays as the first file for older
+-- clients and for the permission check.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_ids TEXT[];
+ALTER TABLE dm_messages ADD COLUMN IF NOT EXISTS media_ids TEXT[];
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS handled BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS retention_days INTEGER;
 -- A server is private until its owner lists it in the public directory.
