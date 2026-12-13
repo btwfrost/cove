@@ -25,6 +25,7 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
   >([]);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const attaching = useRef(false);
   const [gifOpen, setGifOpen] = useState(false);
   const [mention, setMention] = useState<MentionState>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
@@ -53,10 +54,15 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
   async function attachMany(picked: FileList | File[]) {
     const files = Array.from(picked);
     if (files.length === 0) return;
+    if (attaching.current) {
+      toast('Wait for the current files to finish.', 'error');
+      return;
+    }
     if (media.length + files.length > 5) {
       toast('Send no more than five files in one message.', 'error');
       return;
     }
+    attaching.current = true;
     setUploading(true);
     const added: typeof media = [];
     for (const file of files) {
@@ -96,6 +102,7 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
       }
     }
     if (added.length) setMedia((current) => [...current, ...added]);
+    attaching.current = false;
     setUploading(false);
     if (fileRef.current) fileRef.current.value = '';
   }

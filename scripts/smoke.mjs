@@ -456,6 +456,56 @@ try {
     JSON.stringify(fileReaction.data.message?.attachments),
   );
 
+  const pngBytes = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  const mixedImage = await upload(alice, 'message', pngBytes, 'image/png');
+  const mixed = await alice.request('POST', `/channels/${textChannel.id}/messages`, {
+    content: 'mixed',
+    id: 'smoke-mixed-1',
+    mediaIds: [mixedImage.data.media.id, notes.data.media.id],
+  });
+  check(
+    'a picture and a file keep their order',
+    mixed.status === 201 &&
+      mixed.data.message?.attachments?.[0]?.type === 'image' &&
+      (mixed.data.message.attachments[0]?.size ?? 0) > 0 &&
+      mixed.data.message.attachments[1]?.type === 'file',
+    JSON.stringify(mixed.data.message?.attachments),
+  );
+
+  const capFiles = [];
+  for (const number of [1, 2, 3]) {
+    capFiles.push(
+      await upload(alice, 'file', Buffer.from(`cap ${number}`), 'text/plain', `cap-${number}.txt`),
+    );
+  }
+  const sixFiles = [notes, dataFile, csvFile, mixedImage, ...capFiles].map(
+    (one) => one.data.media.id,
+  );
+  const sixMessage = await alice.request('POST', `/channels/${textChannel.id}/messages`, {
+    content: 'six files',
+    id: 'smoke-six-1',
+    mediaIds: sixFiles,
+  });
+  check(
+    'six files in one message are refused',
+    sixMessage.status === 400,
+    JSON.stringify(sixMessage.data),
+  );
+
+  const foreignMedia = await bob.request('POST', `/channels/${textChannel.id}/messages`, {
+    content: 'not mine',
+    id: 'smoke-foreign-1',
+    mediaIds: [notes.data.media.id],
+  });
+  check(
+    'a file must belong to its sender',
+    foreignMedia.status === 400,
+    JSON.stringify(foreignMedia.data),
+  );
+
   const read = await bob.request('POST', `/channels/${textChannel.id}/read`, { at: Date.now() });
   check('read marker saves', read.status === 200);
 
@@ -808,6 +858,15 @@ try {
     turnstileToken: 'good-token',
   });
   check('third account registers', regCarol.status === 201, JSON.stringify(regCarol.data));
+
+  const outsiderFile = await fetch(`${base}${notes.data.media.url}`, {
+    headers: { cookie: carol.cookie },
+  });
+  check(
+    'a signed-in outsider cannot read a channel file',
+    outsiderFile.status === 403 || outsiderFile.status === 404,
+    String(outsiderFile.status),
+  );
 
   const blocked = await carol.request('POST', '/dms', { userId: reg.data.user.id });
   check('a stranger cannot open a dm', blocked.status === 403);

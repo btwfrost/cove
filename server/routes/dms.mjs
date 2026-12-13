@@ -308,6 +308,12 @@ export function addDmRoutes(router, deps) {
       if (!UUID.test(mediaIn)) return fail(res, 400, 'That file is not valid.');
       if (mediaIds.includes(mediaIn)) continue;
       if (!(await ownsMedia(mediaIn, req.user.id))) return fail(res, 400, 'That file is not yours.');
+      const row = await one('SELECT mime, kind FROM media WHERE id = $1', [mediaIn]);
+      const mime = String(row?.mime ?? '');
+      const isFile = row?.kind === 'file';
+      if (!isFile && !mime.startsWith('image/') && !mime.startsWith('video/')) {
+        return fail(res, 415, 'That upload cannot go in a message.');
+      }
       mediaIds.push(mediaIn);
     }
     let mediaId = mediaIds[0] ?? null;
