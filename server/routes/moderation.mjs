@@ -311,19 +311,21 @@ export function addModerationRoutes(router, deps) {
   /* ------------------------------------------------------ public directory */
 
   // A listing can be abusive, and its owner may not act. The operator can
-  // remove any server from the public list without being a member of it.
+  // remove any server from the public list without being a member of it. The
+  // removal sticks: the owner cannot list it again until the operator restores
+  // it. The list below includes blocked servers so the operator can find them.
   router.get('/admin/directory', requireAuth, async (req, res) => {
     const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
     if (req.user.username !== operator) return fail(res, 403, 'Not yours to read.');
 
     const rows = await all(
-      `SELECT g.id, g.name, g.directory_blurb,
+      `SELECT g.id, g.name, g.directory_blurb, g.directory_blocked,
               owner.id AS owner_id, owner.username AS owner_username,
               owner.display_name AS owner_name,
               (SELECT count(*)::int FROM guild_members m WHERE m.guild_id = g.id) AS member_count
          FROM guilds g JOIN users owner ON owner.id = g.owner_id
-        WHERE g.listed = TRUE
-        ORDER BY g.name ASC
+        WHERE g.listed = TRUE OR g.directory_blocked = TRUE
+        ORDER BY g.directory_blocked DESC, g.name ASC
         LIMIT 100`,
     );
     res.json({
@@ -332,6 +334,7 @@ export function addModerationRoutes(router, deps) {
         name: row.name,
         blurb: row.directory_blurb ?? '',
         memberCount: row.member_count ?? 0,
+        blocked: Boolean(row.directory_blocked),
         owner: {
           id: row.owner_id,
           username: row.owner_username,
@@ -345,13 +348,39 @@ export function addModerationRoutes(router, deps) {
     const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
     if (req.user.username !== operator) return fail(res, 403, 'Not yours to change.');
 
-    const guild = await one('SELECT id, name, listed FROM guilds WHERE id = $1', [
+    const guild = await one(
+      'SELECT id, name, listed, directory_blocked FROM guilds WHERE id = $1',
+      [req.params.guildId],
+    );
+    if (!guild) return fail(res, 404, 'That server is gone.');
+    if (!guild.listed && guild.directory_blocked) {
+      return fail(res, 409, 'That server is already removed.');
+    }
+    if (!guild.listed) return fail(res, 404, 'That server is not in the public list.');
+
+    await run('UPDATE guilds SET listed = FALSE, directory_blocked = TRUE WHERE id = $1', [
+      guild.id,
+    ]);
+    await auditLog(guild.id, req.user.id, 'directory_remove');
+    forgetDirectory();
+    await broadcastGuild(guild.id, { type: 'guild:update', guildId: guild.id });
+    res.json({ ok: true, guildId: guild.id });
+  });
+
+  // A block does not go away by itself. The operator clears it when a listing
+  // is safe again. The server stays private until its owner lists it once more.
+  router.post('/admin/directory/:guildId/restore', requireAuth, async (req, res) => {
+    const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+    if (req.user.username !== operator) return fail(res, 403, 'Not yours to change.');
+
+    const guild = await one('SELECT id, directory_blocked FROM guilds WHERE id = $1', [
       req.params.guildId,
     ]);
-    if (!guild || !guild.listed) return fail(res, 404, 'That server is not in the public list.');
+    if (!guild) return fail(res, 404, 'That server is gone.');
+    if (!guild.directory_blocked) return fail(res, 404, 'That server is not blocked.');
 
-    await run('UPDATE guilds SET listed = FALSE WHERE id = $1', [guild.id]);
-    await auditLog(guild.id, req.user.id, 'directory_remove');
+    await run('UPDATE guilds SET directory_blocked = FALSE WHERE id = $1', [guild.id]);
+    await auditLog(guild.id, req.user.id, 'directory_restore');
     forgetDirectory();
     await broadcastGuild(guild.id, { type: 'guild:update', guildId: guild.id });
     res.json({ ok: true, guildId: guild.id });

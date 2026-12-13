@@ -117,11 +117,16 @@ export const api = {
         name: string;
         blurb: string;
         memberCount: number;
+        blocked: boolean;
         owner: { id: string; username: string; displayName: string };
       }[];
     }>('/admin/directory'),
   removeFromDirectory: (guildId: string) =>
     request<{ ok: true; guildId: string }>(`/admin/directory/${guildId}/remove`, {
+      method: 'POST',
+    }),
+  restoreDirectory: (guildId: string) =>
+    request<{ ok: true; guildId: string }>(`/admin/directory/${guildId}/restore`, {
       method: 'POST',
     }),
 

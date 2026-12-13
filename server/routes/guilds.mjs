@@ -417,7 +417,7 @@ export function addGuildRoutes(router, deps) {
       `SELECT g.id, g.name, g.icon_color, g.icon_media_id, g.directory_blurb,
               (SELECT count(*)::int FROM guild_members m WHERE m.guild_id = g.id) AS member_count
          FROM guilds g
-        WHERE g.listed = TRUE
+        WHERE g.listed = TRUE AND g.directory_blocked = FALSE
         ORDER BY member_count DESC, g.name ASC
         LIMIT 60`,
     );
@@ -445,10 +445,11 @@ export function addGuildRoutes(router, deps) {
     if (!rateLimit(`join:${req.user.id}`, 10, 60_000)) {
       return fail(res, 429, 'Slow down a moment.');
     }
-    const guild = await one('SELECT id, name, listed FROM guilds WHERE id = $1', [
-      req.params.guildId,
-    ]);
-    if (!guild || !guild.listed) {
+    const guild = await one(
+      'SELECT id, name, listed, directory_blocked FROM guilds WHERE id = $1',
+      [req.params.guildId],
+    );
+    if (!guild || !guild.listed || guild.directory_blocked) {
       return fail(res, 404, 'That server is not in the public list.');
     }
     const banned = await one(
@@ -490,6 +491,15 @@ export function addGuildRoutes(router, deps) {
     }
     const listed = Boolean(req.body?.listed);
     const blurb = clean(req.body?.blurb, 160) || null;
+    const current = await one('SELECT directory_blocked FROM guilds WHERE id = $1', [guildId]);
+    if (!current) return fail(res, 404, 'That server is gone.');
+    if (listed && current.directory_blocked) {
+      return fail(
+        res,
+        403,
+        'The operator removed this server from the public list. Ask the operator to restore it first.',
+      );
+    }
     await run('UPDATE guilds SET listed = $1, directory_blurb = $2 WHERE id = $3', [
       listed,
       blurb,

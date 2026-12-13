@@ -22,7 +22,7 @@ export async function publicServers(limit = 60) {
     `SELECT g.id, g.name, g.icon_color, g.icon_media_id, g.directory_blurb,
             (SELECT count(*)::int FROM guild_members m WHERE m.guild_id = g.id) AS member_count
        FROM guilds g
-      WHERE g.listed = TRUE
+      WHERE g.listed = TRUE AND g.directory_blocked = FALSE
       ORDER BY member_count DESC, g.name ASC
       LIMIT $1`,
     [limit],

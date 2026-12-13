@@ -483,6 +483,7 @@ async function guildPayload(guildId, userId) {
     roles,
     inviteCode: invite ? invite.code : null,
     listed: Boolean(guild.listed),
+    directoryBlocked: Boolean(guild.directory_blocked),
     directoryBlurb: guild.directory_blurb ?? '',
   };
 }

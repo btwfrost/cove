@@ -20,6 +20,7 @@ const ACTION_LABEL: Record<string, string> = {
   role_delete: 'Deleted a role',
   directory_update: 'Changed the public listing',
   directory_remove: 'Removed from the public directory',
+  directory_restore: 'Allowed to be listed again',
 };
 
 const NOTE_LABEL: Record<string, string> = {

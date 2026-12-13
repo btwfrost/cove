@@ -146,9 +146,12 @@ export function Overview({ guild }: { guild: Guild }) {
 
 /** The owner decides whether the public directory may show this server. */
 function DirectoryRow({ guild, isOwner }: { guild: Guild; isOwner: boolean }) {
-  const [listed, setListed] = useState(Boolean(guild.listed));
   const [blurb, setBlurb] = useState(guild.directoryBlurb ?? '');
   const [busy, setBusy] = useState(false);
+  const blocked = Boolean(guild.directoryBlocked);
+  // The switch follows the server, not a copy, so a block from the operator
+  // shows at once, even while this screen is open.
+  const listed = Boolean(guild.listed) && !blocked;
   if (!isOwner) return null;
 
   async function save(next: boolean) {
@@ -163,7 +166,6 @@ function DirectoryRow({ guild, isOwner }: { guild: Guild; isOwner: boolean }) {
           entry.id === updated.id ? { ...updated, role: entry.role } : entry,
         ),
       }));
-      setListed(Boolean(updated.listed));
       setBlurb(updated.directoryBlurb ?? '');
       toast(
         next
@@ -183,17 +185,28 @@ function DirectoryRow({ guild, isOwner }: { guild: Guild; isOwner: boolean }) {
         <div className="min-w-0">
           <p className="text-sm font-medium text-slate-200">Public directory</p>
           <p className="mt-0.5 text-xs text-slate-500">
-            {listed
-              ? 'Anyone with an account can find this server on the public page and join without an invite.'
-              : 'This server is private. People join with an invite code only.'}
+            {blocked
+              ? 'The operator removed this server from the public directory. You cannot list it again until the operator restores it.'
+              : listed
+                ? 'Anyone with an account can find this server on the public page and join without an invite.'
+                : 'This server is private. People join with an invite code only.'}
           </p>
+          {blocked ? (
+            <p className="mt-1 text-xs text-slate-500">
+              Ask the operator to restore it on the{' '}
+              <a className="text-tide-300 hover:underline" href="/contact">
+                contact page
+              </a>
+              .
+            </p>
+          ) : null}
         </div>
         <button
           type="button"
           role="switch"
           aria-checked={listed}
           aria-label="List this server in the public directory"
-          disabled={busy}
+          disabled={busy || blocked}
           onClick={() => void save(!listed)}
           className={`relative h-6 w-11 shrink-0 rounded-full transition disabled:opacity-40 ${
             listed ? 'bg-tide-400' : 'bg-ink-600'

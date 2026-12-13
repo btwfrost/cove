@@ -328,6 +328,9 @@ ALTER TABLE guilds ADD COLUMN IF NOT EXISTS retention_days INTEGER;
 -- A server is private until its owner lists it in the public directory.
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS listed BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS directory_blurb TEXT;
+-- The operator can take a server off the public list for good. Its owner
+-- cannot list it again until the operator clears this flag.
+ALTER TABLE guilds ADD COLUMN IF NOT EXISTS directory_blocked BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS slowmode_seconds INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE channels ADD COLUMN IF NOT EXISTS category_id TEXT;
 ALTER TABLE media ADD COLUMN IF NOT EXISTS url TEXT;

@@ -615,7 +615,7 @@ const FAQ_ITEMS = [
     q: 'Can I find a server without an invite?',
     a: [
       'Yes. The <a href="/servers">public server directory</a> lists the servers that their owners chose to show. Open one and you join it with your account; no invite code is needed.',
-      'A server that is not listed stays private: it takes an invite code to enter. Only the owner can list a server, and the operator can remove a listing. The listing never shows channels or messages.',
+      'A server that is not listed stays private: it takes an invite code to enter. Only the owner can list a server. The operator can remove a listing, and a removed server stays off the list until the operator restores it. The listing never shows channels or messages.',
     ],
   },
   {

@@ -106,6 +106,8 @@ export type Guild = {
   roles?: GuildRole[];
   /** True when the owner put this server in the public directory. */
   listed?: boolean;
+  /** True when the operator blocked this server from the public directory. */
+  directoryBlocked?: boolean;
   /** The short line under the name in the public directory. */
   directoryBlurb?: string;
 };
