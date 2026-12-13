@@ -38,6 +38,10 @@ export type State = {
   activeGuildId: string | null;
   activeChannelId: string | null;
   messages: Record<string, Message[]>;
+  /** Channels whose first page is on its way, so the list can show a loading state. */
+  messagesLoading: Record<string, boolean>;
+  /** A failed open read, kept until a retry succeeds. */
+  messagesError: Record<string, string>;
   hasMore: Record<string, boolean>;
   /** Whether the open member may write in each channel. Missing means yes. */
   canSend: Record<string, boolean>;
@@ -103,6 +107,8 @@ export const initialState: State = {
   activeGuildId: null,
   activeChannelId: null,
   messages: {},
+  messagesLoading: {},
+  messagesError: {},
   hasMore: {},
   canSend: {},
   canSendStale: {},
@@ -383,7 +389,6 @@ export function setActiveChannel(guildId: string, channelId: string) {
     activeDmId: null,
     mobile: 'chat',
   });
-  void import('./chat').then((mod) => mod.loadMessages(channelId));
 }
 
 export function setActiveGuild(guildId: string) {
@@ -397,5 +402,4 @@ export function setActiveGuild(guildId: string) {
     activeGuildId: guildId,
     activeChannelId: text ? text.id : state.activeChannelId,
   });
-  if (text) void import('./chat').then((mod) => mod.loadMessages(text.id));
 }

@@ -700,7 +700,6 @@ function TextChannelItem({ guildId, channelId }: { guildId: string; channelId: s
     window.clearTimeout(prefetchTimer.current);
     prefetchTimer.current = null;
   }
-
   if (!channel || !guild) return null;
 
   const mine = guild.members.find((member) => member.id === me?.id);

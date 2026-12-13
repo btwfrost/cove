@@ -108,13 +108,23 @@ async function boot() {
     }
 
     const opened = (joinId ? guilds.find((guild) => guild.id === joinId) : null) ?? emailGuild;
+    const guildHit = GUILD_PATH.exec(window.location.pathname);
+    const dmHit = DM_PATH.exec(window.location.pathname);
+    const wanted = guildHit ? guilds.find((guild) => guild.id === guildHit[1]) : null;
+    const wantedChannel = wanted?.channels.find((channel) => channel.id === guildHit?.[2]);
     const firstGuild = opened ?? guilds[0] ?? null;
     const firstText = firstGuild?.channels.find((channel) => channel.type === 'text') ?? null;
+    // A deep link opens its channel straight away. Loading the default first
+    // only to replace it made two reads and a visible swap.
+    const openGuild = wanted && wantedChannel ? wanted : firstGuild;
+    const openChannel = wanted && wantedChannel ? wantedChannel : firstText;
     store.set({
-      activeGuildId: firstGuild ? firstGuild.id : null,
-      activeChannelId: firstText ? firstText.id : null,
+      view: 'guild',
+      activeGuildId: openGuild ? openGuild.id : null,
+      activeChannelId: openChannel ? openChannel.id : null,
+      activeDmId: null,
     });
-    if (firstText) void loadMessages(firstText.id);
+    if (openChannel) void loadMessages(openChannel.id);
 
     startSocket();
     void refreshDms();
@@ -123,23 +133,8 @@ async function boot() {
     const invite = INVITE_PATH.exec(window.location.pathname);
     if (invite) store.set({ modal: { kind: 'join-invite', code: invite[1] } });
 
-    // A link to a channel or a direct message opens exactly that place.
-    const guildHit = GUILD_PATH.exec(window.location.pathname);
-    const dmHit = DM_PATH.exec(window.location.pathname);
-    const wanted = guildHit ? guilds.find((guild) => guild.id === guildHit[1]) : null;
-    const wantedChannel = wanted?.channels.find((channel) => channel.id === guildHit?.[2]);
-    if (wanted && wantedChannel) {
-      store.set({
-        view: 'guild',
-        activeGuildId: wanted.id,
-        activeChannelId: wantedChannel.id,
-        activeDmId: null,
-      });
-      void loadMessages(wantedChannel.id);
-    } else if (dmHit) {
-      // A link to a conversation opens it, even if the list arrives late.
-      showDmFromLink(dmHit[1]);
-    }
+    // A conversation link opens after the list is ready.
+    if (dmHit) showDmFromLink(dmHit[1]);
 
     const path = window.location.pathname.replace(/\/+$/, '/').toLowerCase();
     if (path.startsWith('/settings/server')) store.set({ modal: { kind: 'guild-settings' } });

@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Hash, Lock, Pin, Search, UserPlus, Users, Volume2 } from 'lucide-react';
 import { channelById, guildById, openModal, store, useApp } from '../lib/store';
 import {
+  cancelWarmReads,
   loadMessages,
   loadOlder,
   loadReactionRoles,
-  markRead,
+  warmGuildChannels,
   type ReplyTarget,
 } from '../lib/chat';
 import type { GuildMember, Message, ReactionRole } from '../lib/types';
@@ -63,6 +64,12 @@ export function ChatView() {
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [pinsOpen, setPinsOpen] = useState(false);
+  const loadingMessages = useApp(
+    (state) => state.messagesLoading[state.activeChannelId ?? ''] === true,
+  );
+  const messagesError = useApp(
+    (state) => state.messagesError[state.activeChannelId ?? ''] ?? null,
+  );
 
   useEffect(() => {
     function onOpenThread(event: Event) {
@@ -83,15 +90,20 @@ export function ChatView() {
   }, [channel?.id]);
 
   useEffect(() => {
-    if (channel && channel.type === 'text') {
-      void loadMessages(channel.id);
-      markRead(channel.id);
-    }
+    // A click must get the connection before any background warming. Loading
+    // marks the channel read only after its words arrive.
+    cancelWarmReads();
+    if (channel && channel.type === 'text') void loadMessages(channel.id);
   }, [channel?.id, channel?.type]);
 
   useEffect(() => {
     if (channel?.type === 'text') void loadReactionRoles(channel.id);
   }, [channel?.id, channel?.type]);
+
+  // Warm the other channels once the open one has had the connection.
+  useEffect(() => {
+    if (guildId) warmGuildChannels(guildId);
+  }, [guildId]);
 
   if (!channel || !guildId) {
     return (
@@ -189,6 +201,8 @@ export function ChatView() {
             <Onboarding />
             <MessageList
               channelId={channel.id}
+              loading={loadingMessages}
+              error={messagesError}
               canPin={guild?.role === 'owner' || guild?.role === 'admin'}
               reactionRoles={rolesByMessage}
               onReply={setReplyTo}
@@ -244,12 +258,16 @@ export function ChatView() {
 
 function MessageList({
   channelId,
+  loading,
+  error,
   canPin,
   reactionRoles,
   onReply,
   onOpenThread,
 }: {
   channelId: string;
+  loading: boolean;
+  error: string | null;
   canPin: boolean;
   reactionRoles: Record<string, ReactionRole[]>;
   onReply: (target: ReplyTarget) => void;
@@ -507,15 +525,24 @@ function MessageList({
         className="h-full overflow-y-auto overflow-x-hidden px-3 pb-4 pt-4 sm:px-5"
       >
         {messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-ink-700 text-tide-300">
-              <Hash size={22} />
+          loading ? (
+            <MessageSkeleton />
+          ) : error ? (
+            <MessageError
+              message={error}
+              onRetry={() => void loadMessages(channelId, false, true)}
+            />
+          ) : (
+            <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-ink-700 text-tide-300">
+                <Hash size={22} />
+              </div>
+              <p className="font-display text-lg font-semibold text-white">This is the start.</p>
+              <p className="max-w-xs text-sm text-slate-500">
+                Say hello, share a link, or open a voice room and talk.
+              </p>
             </div>
-            <p className="font-display text-lg font-semibold text-white">This is the start.</p>
-            <p className="max-w-xs text-sm text-slate-500">
-              Say hello, share a link, or open a voice room and talk.
-            </p>
-          </div>
+          )
         ) : (
           messages.map((message, index) => {
             const previous = messages[index - 1];
@@ -572,6 +599,48 @@ function MessageList({
           Jump to now
         </button>
       ) : null}
+    </div>
+  );
+}
+
+/** A failed read must offer a way back, not look like an empty channel. */
+function MessageError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <div
+      role="alert"
+      className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center"
+    >
+      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-ink-700 text-amber-300">
+        !
+      </div>
+      <p className="font-display text-lg font-semibold text-white">Messages did not load.</p>
+      <p className="max-w-xs text-sm text-slate-500">{message}</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        className="rounded-xl bg-tide-400 px-4 py-2 text-sm font-semibold text-ink-900 transition hover:bg-tide-300"
+      >
+        Try again
+      </button>
+    </div>
+  );
+}
+
+/** A calm placeholder for a channel whose first page is still in the air. */
+function MessageSkeleton() {
+  return (
+    <div role="status" aria-label="Loading messages" className="animate-pulse space-y-5 px-1 py-3">
+      {[0, 1, 2, 3, 4, 5].map((row) => (
+        <div key={row} className="flex items-start gap-3">
+          <div className="h-9 w-9 shrink-0 rounded-full bg-ink-700" />
+          <div className="min-w-0 flex-1 space-y-2 pt-1">
+            <div className="h-2.5 w-24 rounded bg-ink-700" />
+            <div className={`h-3 rounded bg-ink-750 ${row % 2 ? 'w-2/3' : 'w-5/6'}`} />
+            {row % 3 === 0 ? <div className="h-3 w-1/2 rounded bg-ink-750" /> : null}
+          </div>
+        </div>
+      ))}
+      <span className="sr-only">Loading messages…</span>
     </div>
   );
 }

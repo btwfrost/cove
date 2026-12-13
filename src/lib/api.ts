@@ -509,6 +509,8 @@ export const api = {
   messages: (channelId: string, before?: number) =>
     request<{ messages: Message[]; hasMore: boolean; canSend: boolean }>(
       `/channels/${channelId}/messages${before ? `?before=${before}` : ''}`,
+      // A hung request must end in an error and a retry, not a spinner for ever.
+      { signal: AbortSignal.timeout(12_000) },
     ),
   channelAccess: (channelId: string) =>
     request<{ canSend: boolean }>(`/channels/${channelId}/access`),

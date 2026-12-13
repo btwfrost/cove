@@ -13,6 +13,7 @@ import {
   store,
   toast,
 } from './store';
+import { roleEventTouchesMe } from './roleEvent';
 import {
   markChannelAccessStale,
   markDmRead,
@@ -438,10 +439,7 @@ function dispatch(payload: Record<string, unknown>) {
         // Only a role change can alter write access. A join, kick or ban does
         // not, so it must not cost an access read. A role edit with no user id
         // affects everyone; a user id affects only that person.
-        const affected = String(payload.userId ?? '');
-        const roleChange =
-          payload.roleChange === true && (!affected || affected === state.user?.id);
-        if (roleChange) {
+        if (roleEventTouchesMe(payload, state.user?.id)) {
           const guild = state.guilds.find((g) => g.id === guildId);
           const channelIds = guild?.channels.map((channel) => channel.id) ?? [];
           markChannelAccessStale(channelIds);

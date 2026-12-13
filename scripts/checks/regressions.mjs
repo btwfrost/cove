@@ -10,6 +10,23 @@ import {
 } from '../../src/lib/messageOrder.ts';
 import { buildMentionSet } from '../../src/lib/mentions.ts';
 import { mergeDmList, touchDmList } from '../../src/lib/dmList.ts';
+import { roleEventTouchesMe } from '../../src/lib/roleEvent.ts';
+
+test('a role change for me refreshes access', () => {
+  assert.equal(roleEventTouchesMe({ roleChange: true, userId: 'me' }, 'me'), true);
+});
+
+test('a role change for another member costs no access read', () => {
+  assert.equal(roleEventTouchesMe({ roleChange: true, userId: 'them' }, 'me'), false);
+});
+
+test('a role edit with no member affects everyone', () => {
+  assert.equal(roleEventTouchesMe({ roleChange: true }, 'me'), true);
+});
+
+test('a join or kick is not a role change', () => {
+  assert.equal(roleEventTouchesMe({}, 'me'), false);
+});
 
 test('a presence answer older than the one shown is ignored', () => {
   const now = 1_000_000;

@@ -13,40 +13,71 @@ import type { Guild, Message, PresenceStatus, User } from './types';
 // Two parts of the app ask for the first page at the same time (boot and the
 // open channel). Sharing one request stops a late answer from replacing older
 // pages that the reader's restore already loaded.
-const initialLoads = new Map<string, Promise<void>>();
+type LoadRecord = { promise: Promise<boolean>; open: boolean };
+const initialLoads = new Map<string, LoadRecord>();
+const loadTickets = new Map<string, number>();
+// Pages read in the background while another channel was open. The time lets
+// a later open skip a fresh read when the page is still young.
+const warmedChannels = new Map<string, number>();
+const WARM_FRESH_MS = 30_000;
+
+function clearMessagesError(channelId: string) {
+  store.set((state) => {
+    if (!state.messagesError[channelId]) return {};
+    const messagesError = { ...state.messagesError };
+    delete messagesError[channelId];
+    return { messagesError };
+  });
+}
 
 export function loadMessages(
   channelId: string,
   refresh = false,
   markReadAfter = true,
-): Promise<void> {
+): Promise<boolean> {
   const running = initialLoads.get(channelId);
   if (running) {
-    // A click can land while its own hover prefetch is still running. The
-    // prefetch must not mark the channel read, but the open one must.
-    if (markReadAfter) {
-      void running
-        .then(() => {
-          if (store.get().activeChannelId === channelId) markRead(channelId);
-        })
-        .catch(() => undefined);
-    }
-    return running;
+    // A hover or a background warm read that is slow must never hold up an
+    // open click. An open read waits only for another open read.
+    if (!markReadAfter || running.open) return running.promise;
   }
 
   const state = store.get();
   const known = state.messages[channelId];
-  if (known && !refresh) {
+  // An empty cached page can belong to a warm read that is still running. It
+  // must not leave the open channel on its skeleton, so start a real open read.
+  const emptyWarmCache = Boolean(known && known.length === 0 && markReadAfter && running && !running.open);
+  if (known && !refresh && !emptyWarmCache) {
     // A role change can make a cached composer wrong. Read the one flag.
     if (state.canSendStale[channelId]) void refreshChannelAccess(channelId);
     if (markReadAfter) markRead(channelId);
-    return Promise.resolve();
+    const warmedAt = warmedChannels.get(channelId);
+    if (warmedAt !== undefined) {
+      warmedChannels.delete(channelId);
+      // Socket updates keep a warm page current. Only an older one needs a
+      // catch-up read, and it must not delay the words already on screen.
+      if (Date.now() - warmedAt > WARM_FRESH_MS) {
+        void loadMessages(channelId, true, false).then((loaded) => {
+          if (loaded && store.get().activeChannelId === channelId) markRead(channelId);
+        });
+      }
+    }
+    return Promise.resolve(true);
   }
 
   const accessVersionAtStart = accessVersions.get(channelId) ?? 0;
+  const loadTicket = (loadTickets.get(channelId) ?? 0) + 1;
+  loadTickets.set(channelId, loadTicket);
+  if (markReadAfter) clearMessagesError(channelId);
+  store.set((current) => ({
+    messagesLoading: { ...current.messagesLoading, [channelId]: true },
+  }));
   const task = (async () => {
     try {
       const data = await api.messages(channelId);
+      // A newer open read for this channel makes this answer stale. It must
+      // not replace the words the newer read is about to show.
+      if (loadTickets.get(channelId) !== loadTicket) return false;
       let fetched = data.messages;
       // A reconnect after a long outage can miss more than one page. Walk back
       // until a page overlaps the messages already on screen, so the hole is
@@ -77,15 +108,38 @@ export function loadMessages(
           canSendStale: accessChanged ? current.canSendStale : canSendStale,
         };
       });
+      if (loadTickets.get(channelId) === loadTicket) clearMessagesError(channelId);
       // A tab in the background must not mark messages it never showed as read.
       if (markReadAfter && (!refresh || !document.hidden)) markRead(channelId);
+      return true;
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not load messages.', 'error');
+      const message = error instanceof Error ? error.message : 'Could not load messages.';
+      // A hover prefetch or a background warm read is allowed to fail quietly.
+      // An open click shows the error and offers a retry.
+      if (markReadAfter && loadTickets.get(channelId) === loadTicket) {
+        store.set((current) => ({
+          messagesError: { ...current.messagesError, [channelId]: message },
+        }));
+        toast(message, 'error');
+      }
+      return false;
     } finally {
-      initialLoads.delete(channelId);
+      if (loadTickets.get(channelId) === loadTicket) {
+        store.set((current) => {
+          const messagesLoading = { ...current.messagesLoading };
+          delete messagesLoading[channelId];
+          return { messagesLoading };
+        });
+      }
     }
   })();
-  initialLoads.set(channelId, task);
+  const record: LoadRecord = { promise: task, open: markReadAfter };
+  initialLoads.set(channelId, record);
+  task.finally(() => {
+    // A click can replace a prefetch record before the prefetch ends. The old
+    // read must not delete the newer one.
+    if (initialLoads.get(channelId) === record) initialLoads.delete(channelId);
+  });
   return task;
 }
 
@@ -140,6 +194,73 @@ export function prefetchChannel(channelId: string) {
   // Hovering is not opening: never clear an unread badge from a prefetch.
   void loadMessages(channelId, false, false);
   void loadReactionRoles(channelId);
+}
+
+let warmRun = 0;
+let warmTimer: number | null = null;
+
+/** Reads the first page of the other visible text channels after the open one.
+ * Small servers have a handful of channels, so this makes most clicks show
+ * their words at once instead of waiting on one request. It is silent, marks
+ * nothing read, pauses in a hidden tab, and stops on a metered network. */
+export function cancelWarmReads() {
+  warmRun += 1;
+  if (warmTimer) {
+    window.clearTimeout(warmTimer);
+    warmTimer = null;
+  }
+}
+
+export function warmGuildChannels(guildId: string) {
+  const run = ++warmRun;
+  if (warmTimer) window.clearTimeout(warmTimer);
+  const guild = store.get().guilds.find((g) => g.id === guildId);
+  if (!guild) return;
+  const connection = (
+    navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string };
+    }
+  ).connection;
+  if (connection?.saveData || /(^|-)2g$/.test(connection?.effectiveType ?? '')) return;
+
+  const queue = guild.channels
+    .filter((channel) => channel.type === 'text' && !store.get().messages[channel.id])
+    .slice(0, 12);
+  if (!queue.length) return;
+  let index = 0;
+
+  const next = () => {
+    if (run !== warmRun) return;
+    const state = store.get();
+    if (state.phase !== 'ready' || state.activeGuildId !== guildId || state.view !== 'guild') {
+      return;
+    }
+    if (document.hidden) {
+      warmTimer = window.setTimeout(next, 1000);
+      return;
+    }
+    // Let the open channel finish first; a slow link must not feel the warm reads.
+    if (state.activeChannelId && initialLoads.has(state.activeChannelId)) {
+      warmTimer = window.setTimeout(next, 400);
+      return;
+    }
+    const channel = queue[index++];
+    if (!channel) return;
+    if (state.messages[channel.id] || initialLoads.has(channel.id)) {
+      warmTimer = window.setTimeout(next, 250);
+      return;
+    }
+    void loadMessages(channel.id, false, false)
+      .then((loaded) => {
+        if (loaded) warmedChannels.set(channel.id, Date.now());
+      })
+      .finally(() => {
+        if (run === warmRun) warmTimer = window.setTimeout(next, 250);
+      });
+  };
+
+  // Give the open channel the connection first.
+  warmTimer = window.setTimeout(next, 900);
 }
 
 export async function loadOlder(channelId: string) {

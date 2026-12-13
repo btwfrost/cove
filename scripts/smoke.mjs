@@ -1154,8 +1154,18 @@ try {
     promote.status === 200 && promote.data.member?.role === 'admin',
     JSON.stringify(promote.data),
   );
-  const roleEvent = await bob.wait('guild:members');
+  // Bob may already hold a join or leave event. Match the role payload itself.
+  const roleEvent = await waitForEvent(
+    bob,
+    'guild:members',
+    (event) => event.roleChange === true && event.userId === bobId,
+  );
   check('a role change is pushed to the guild', Boolean(roleEvent));
+  check(
+    'a role change names the member and the reason',
+    roleEvent?.roleChange === true && roleEvent?.userId === bobId,
+    JSON.stringify(roleEvent),
+  );
 
   const adminChannel = await bob.request('POST', `/guilds/${guild.id}/channels`, {
     name: 'admin news',
@@ -1179,11 +1189,18 @@ try {
     !(daveBoot.data.guilds ?? []).some((entry) => entry.id === guild.id),
   );
 
+  bob.events = bob.events.filter((event) => event.type !== 'guild:members');
   const rejoin = await dave.request('POST', `/invites/${guild.inviteCode}`);
   check(
     'the same invite still works after a kick',
     rejoin.status === 200 && rejoin.data.guild?.id === guild.id,
     JSON.stringify(rejoin.data),
+  );
+  const joinEvent = await bob.wait('guild:members');
+  check(
+    'a join is not treated as a role change',
+    Boolean(joinEvent) && joinEvent.roleChange !== true,
+    JSON.stringify(joinEvent),
   );
 
   const promoteDave = await alice.request('PATCH', `/guilds/${guild.id}/members/${daveId}`, {
@@ -1715,6 +1732,34 @@ try {
     'the owner gives the made role',
     assigned.status === 200 && (assigned.data.roleIds ?? []).includes(roleId),
     JSON.stringify(assigned.data),
+  );
+
+  // A made role changes one person's write access. The socket event must name
+  // that person, or every client would recheck every channel. Drop only old
+  // membership events, so a message event waiting here is not lost.
+  alice.events = alice.events.filter((event) => event.type !== 'guild:members');
+  const giveBobRole = await alice.request('PUT', `/guilds/${guild.id}/members/${bobId}/roles`, {
+    roleIds: [roleId],
+  });
+  const giveEvent = await alice.wait('guild:members');
+  check(
+    'a made role event names the member',
+    giveBobRole.status === 200 &&
+      giveEvent?.roleChange === true &&
+      giveEvent?.userId === bobId,
+    JSON.stringify(giveEvent),
+  );
+  alice.events = alice.events.filter((event) => event.type !== 'guild:members');
+  const takeBobRole = await alice.request('PUT', `/guilds/${guild.id}/members/${bobId}/roles`, {
+    roleIds: [],
+  });
+  const takeEvent = await alice.wait('guild:members');
+  check(
+    'a removed made role also names the member',
+    takeBobRole.status === 200 &&
+      takeEvent?.roleChange === true &&
+      takeEvent?.userId === bobId,
+    JSON.stringify(takeEvent),
   );
 
   const rolesAfterAssign = await alice.request('GET', `/guilds/${guild.id}/roles`);

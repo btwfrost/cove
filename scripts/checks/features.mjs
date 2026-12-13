@@ -66,6 +66,24 @@ async function apiFetch(base, pathname, { method = 'GET', body, cookie } = {}) {
   return { status: response.status, data, cookie: fresh.join('; ') || cookie };
 }
 
+async function upload(base, cookie, { name, mime, bytes }) {
+  const query = new URLSearchParams({ kind: 'file', name });
+  const response = await fetch(`${base}/api/media?${query}`, {
+    method: 'POST',
+    headers: { 'content-type': mime, ...(cookie ? { cookie } : {}) },
+    body: bytes,
+  });
+  const text = await response.text();
+  let data = null;
+  try {
+    data = text ? JSON.parse(text) : null;
+  } catch {
+    data = text;
+  }
+  assert.equal(response.status, 201, `upload: ${JSON.stringify(data)}`);
+  return data.media.id;
+}
+
 async function login(base, username, password) {
   const result = await apiFetch(base, '/api/auth/login', {
     method: 'POST',
@@ -335,6 +353,30 @@ async function runTest(t) {
   const ownerEntry = ownerList.data.dms.find((entry) => entry.dm.id === dmId);
   assert.equal(ownerEntry.unread, 1, 'a message from the other person is unread');
   assert.equal(ownerEntry.dm.lastMessage.content, 'A reply from the member.');
+
+  // The collapsed list must also carry a file on the newest message.
+  const fileId = await upload(base, member, {
+    name: 'dm-note.txt',
+    mime: 'text/plain',
+    bytes: Buffer.from('A note for the DM list.'),
+  });
+  const fileMessage = await apiFetch(base, `/api/dms/${dmId}/messages`, {
+    method: 'POST',
+    cookie: member,
+    body: {
+      content: 'A file for the DM list.',
+      id: crypto.randomUUID(),
+      mediaIds: [fileId],
+    },
+  });
+  assert.ok([200, 201].includes(fileMessage.status), `dm file: ${JSON.stringify(fileMessage.data)}`);
+  const fileList = await apiFetch(base, '/api/dms', { cookie: owner });
+  const fileEntry = fileList.data.dms.find((entry) => entry.dm.id === dmId);
+  assert.equal(fileEntry.unread, 2, 'the file message is also unread');
+  assert.equal(fileEntry.dm.lastMessage.content, 'A file for the DM list.');
+  assert.equal(fileEntry.dm.lastMessage.attachments?.[0]?.name, 'dm-note.txt');
+  assert.equal(fileEntry.dm.lastMessage.attachments?.[0]?.type, 'file');
+  assert.ok(fileEntry.dm.lastMessage.attachments?.[0]?.size > 0);
 
   // The server still refuses a send after the channel is read-only.
   const locked = await apiFetch(base, `/api/channels/${general.id}/permissions`, {
