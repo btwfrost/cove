@@ -200,6 +200,48 @@ async function pruneOnce(run) {
 }
 
 /**
+ * The rates between the first-week steps. A rate is null, not zero, when the
+ * step before it has no data: an empty day is not a failed conversion.
+ *
+ * These are event rates, not a person-by-person cohort. A rate can pass 100%
+ * when people who signed up earlier act in this window, so the page explains
+ * that next to the numbers.
+ */
+export function funnelRates(counts = {}) {
+  const value = (name) => Math.max(0, Math.trunc(Number(counts?.[name]) || 0));
+  const rate = (top, bottom) =>
+    bottom > 0 ? Math.round((top / bottom) * 1000) / 10 : null;
+  const visit = value('visit');
+  const signup = value('signup');
+  const firstMessage = value('first_message');
+  const active = value('active');
+  const invite = value('invite');
+  return [
+    {
+      id: 'signup',
+      label: 'Visit to signup',
+      numerator: signup,
+      denominator: visit,
+      rate: rate(signup, visit),
+    },
+    {
+      id: 'first_message',
+      label: 'Signup to first message',
+      numerator: firstMessage,
+      denominator: signup,
+      rate: rate(firstMessage, signup),
+    },
+    {
+      id: 'invite',
+      label: 'Active to invite',
+      numerator: invite,
+      denominator: active,
+      rate: rate(invite, active),
+    },
+  ];
+}
+
+/**
  * The raw counter rows for the last `days` UTC days, oldest first.
  * The caller fills missing days with zeros, so this stays one query.
  */

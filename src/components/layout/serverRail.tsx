@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Compass, HelpCircle, MessageSquare, Plus } from 'lucide-react';
+import { Compass, Gem, HelpCircle, MessageSquare, Plus } from 'lucide-react';
 import { dmUnread, incomingRequests, openDms, openGuild, openModal, useApp } from '../../lib/store';
 import type { Guild } from '../../lib/types';
 import { Logo } from '../ui';
@@ -34,6 +34,14 @@ export function GuildRail() {
         aria-label="Help and support"
       >
         <HelpCircle size={17} />
+      </a>
+      <a
+        href="/settings/account"
+        className="flex h-8 w-8 items-center justify-center rounded-xl text-tide-300 transition hover:bg-tide-500/10 hover:text-tide-100"
+        title="Plans and account upgrade"
+        aria-label="Plans and account upgrade"
+      >
+        <Gem size={16} />
       </a>
 
       <button

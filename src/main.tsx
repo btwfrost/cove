@@ -2,7 +2,11 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { initSounds } from './lib/sounds';
+import { applyAppearance } from './lib/theme';
 import './styles.css';
+
+// Paint the chosen theme before the first React frame.
+applyAppearance();
 
 // A click or a key press unlocks the small notification sounds.
 initSounds();

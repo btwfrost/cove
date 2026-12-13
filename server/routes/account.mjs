@@ -16,7 +16,7 @@ import {
 } from '../auth.mjs';
 import { broadcastGuild, closeUserSockets, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
 import { postEveryPeer } from '../bus.mjs';
-import { saveMedia } from '../mediaStore.mjs';
+import { forgetMediaObject, saveMedia } from '../mediaStore.mjs';
 import { getObject } from '../r2.mjs';
 import { notifyUser } from '../push.mjs';
 import { invalidateGuildCache } from '../rooms.mjs';
@@ -846,7 +846,7 @@ export function addAccountRoutes(express, router, deps) {
       }
       const kind = String(req.query.kind ?? '');
       if (!IMAGE_KINDS.has(kind)) {
-        return fail(res, 400, 'Pick avatar, banner, icon, message, video or file.');
+        return fail(res, 400, 'Pick avatar, banner, icon, background, message, video or file.');
       }
 
       const body = Buffer.isBuffer(req.body) ? req.body : null;
@@ -904,9 +904,18 @@ export function addAccountRoutes(express, router, deps) {
       await saveMedia({ id, ownerId: req.user.id, kind, mime, bytes: body, createdAt: now() });
       // One live image per person per kind: drop the ones this replaces. A
       // picture or a clip in a chat is different — the older ones stay
-      // readable. Bot pictures are also kept: their kind is shared by every bot
-      // the owner has, so pruning would break another bot's picture.
-      if (kind !== 'message' && kind !== 'file' && kind !== 'bot-avatar' && kind !== 'bot-banner') {
+      // readable. Bot pictures and server icons are also kept: their kind is
+      // shared by every bot or server the owner has, so pruning here would
+      // break another bot's picture or another server's icon. The daily media
+      // prune removes the old one once nothing points at it.
+      if (
+        kind !== 'message' &&
+        kind !== 'file' &&
+        kind !== 'icon' &&
+        kind !== 'background' &&
+        kind !== 'bot-avatar' &&
+        kind !== 'bot-banner'
+      ) {
         await run('DELETE FROM media WHERE owner_id = $1 AND kind = $2 AND id <> $3', [
           req.user.id,
           kind,
@@ -1161,18 +1170,45 @@ export function addAccountRoutes(express, router, deps) {
     for (const [field, column] of [
       ['avatarMediaId', 'avatar_media_id'],
       ['bannerMediaId', 'banner_media_id'],
+      ['backgroundMediaId', 'background_media_id'],
     ]) {
       if (!req.body || !(field in req.body)) continue;
       const value = req.body[field];
+      const before = await one(`SELECT ${column} AS id FROM users WHERE id = $1`, [req.user.id]);
       if (value === null || value === '') {
         await run(`UPDATE users SET ${column} = NULL WHERE id = $1`, [req.user.id]);
-        continue;
+      } else {
+        if (typeof value !== 'string' || !UUID.test(value)) {
+          return fail(res, 400, 'That image is not valid.');
+        }
+        if (!(await ownsMedia(value, req.user.id))) return fail(res, 400, 'That image is not yours.');
+        if (field === 'backgroundMediaId') {
+          const image = await one('SELECT kind FROM media WHERE id = $1 AND owner_id = $2', [
+            value,
+            req.user.id,
+          ]);
+          if (image?.kind !== 'background') return fail(res, 400, 'That picture is not a background.');
+        }
+        await run(`UPDATE users SET ${column} = $1 WHERE id = $2`, [value, req.user.id]);
       }
-      if (typeof value !== 'string' || !UUID.test(value)) {
-        return fail(res, 400, 'That image is not valid.');
+
+      // A replaced or removed background leaves the account. Delete both the
+      // row and the stored object now; if the bucket refuses, the daily prune
+      // still sees the row because nothing points at it any more.
+      if (field === 'backgroundMediaId' && before?.id && before.id !== value) {
+        const old = await one(
+          "SELECT id, url FROM media WHERE id = $1 AND owner_id = $2 AND kind = 'background'",
+          [before.id, req.user.id],
+        );
+        if (old) {
+          try {
+            await forgetMediaObject(old);
+            await run('DELETE FROM media WHERE id = $1', [old.id]);
+          } catch {
+            // The prune gets it next run; the account already points away.
+          }
+        }
       }
-      if (!(await ownsMedia(value, req.user.id))) return fail(res, 400, 'That image is not yours.');
-      await run(`UPDATE users SET ${column} = $1 WHERE id = $2`, [value, req.user.id]);
     }
     const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
     const user = publicUser(row);

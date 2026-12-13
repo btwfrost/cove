@@ -19,10 +19,11 @@ export const PLANS = {
     searchDays: 365,
     blurb: 'Everything you need to talk with friends.',
     features: [
-      '5 servers',
+      '5 servers you own',
       'Voice rooms and screen share',
       '10 MB pictures and files',
       'One year of message search',
+      'Unlimited direct messages',
     ],
   },
   plus: {
@@ -34,10 +35,12 @@ export const PLANS = {
     searchDays: 1095,
     blurb: 'More room for your groups and projects.',
     features: [
-      '10 servers',
+      '10 servers you own',
+      'Voice rooms and screen share',
       '20 MB pictures and files',
       'Three years of message search',
       'A Plus badge on your profile',
+      'Unlimited direct messages',
     ],
   },
   pro: {
@@ -49,10 +52,12 @@ export const PLANS = {
     searchDays: 0,
     blurb: 'For busy communities and small teams.',
     features: [
-      '25 servers',
+      '25 servers you own',
+      'Voice rooms and screen share',
       '30 MB pictures and files',
       'Search every message, with no time limit',
       'A Pro badge on your profile',
+      'Unlimited direct messages',
     ],
   },
 };
@@ -146,8 +151,8 @@ async function stripePost(path, params) {
 function checkoutUrls(origin, plan) {
   if (plan === 'donation') {
     return {
-      success: `${origin}/support?donation=thanks&session_id={CHECKOUT_SESSION_ID}`,
-      cancel: `${origin}/support?donation=cancelled`,
+      success: `${origin}/donate?donation=thanks&session_id={CHECKOUT_SESSION_ID}`,
+      cancel: `${origin}/donate?donation=cancelled`,
     };
   }
   return {

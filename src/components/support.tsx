@@ -1,20 +1,42 @@
-import { useEffect, useState } from 'react';
-import { ArrowLeft, BadgeCheck, Check, CreditCard, Heart, Loader2, Sparkles } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  BadgeCheck,
+  Check,
+  CreditCard,
+  Heart,
+  HelpCircle,
+  KeyRound,
+  Loader2,
+  MessageCircleQuestion,
+  Mic,
+  Server,
+  Sparkles,
+  Wrench,
+} from 'lucide-react';
 import { api } from '../lib/api';
 import { store, toast, useApp } from '../lib/store';
 import type { User } from '../lib/types';
 import { Button, Logo } from './ui';
 
 type Billing = Awaited<ReturnType<typeof api.billing>>;
+type Plan = Billing['plans'][number];
 
-const SHOWN_PLANS: Billing['plans'] = [
+const SHOWN_PLANS: Plan[] = [
   {
     id: 'free',
     name: 'Cove Free',
     priceCents: 0,
     servers: 5,
     blurb: 'Everything you need to talk with friends.',
-    features: ['5 servers', 'Voice rooms and screen share', '10 MB pictures and files', 'One year of message search'],
+    features: [
+      '5 servers you own',
+      'Voice rooms and screen share',
+      '10 MB pictures and files',
+      'One year of message search',
+      'Unlimited direct messages',
+    ],
   },
   {
     id: 'plus',
@@ -22,7 +44,13 @@ const SHOWN_PLANS: Billing['plans'] = [
     priceCents: 500,
     servers: 10,
     blurb: 'More room for your groups and projects.',
-    features: ['10 servers', '20 MB pictures and files', 'Three years of message search', 'A Plus badge on your profile'],
+    features: [
+      '10 servers you own',
+      'Voice rooms and screen share',
+      '20 MB pictures and files',
+      'Three years of message search',
+      'A Plus badge on your profile',
+    ],
   },
   {
     id: 'pro',
@@ -31,7 +59,8 @@ const SHOWN_PLANS: Billing['plans'] = [
     servers: 25,
     blurb: 'For busy communities and small teams.',
     features: [
-      '25 servers',
+      '25 servers you own',
+      'Voice rooms and screen share',
       '30 MB pictures and files',
       'Search every message, with no time limit',
       'A Pro badge on your profile',
@@ -45,6 +74,11 @@ function price(cents: number) {
   return cents === 0 ? 'Free' : `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`;
 }
 
+function planLabel(plan: User['plan']) {
+  const found = SHOWN_PLANS.find((one) => one.id === plan);
+  return found?.name ?? 'Cove Free';
+}
+
 export function PlanBadge({ plan }: { plan: User['plan'] }) {
   if (!plan || plan === 'free') return null;
   return (
@@ -54,7 +88,89 @@ export function PlanBadge({ plan }: { plan: User['plan'] }) {
   );
 }
 
-/** Plan and billing controls. Used on the support page and in settings. */
+/* ---------------------------------------------------------------- shared */
+
+/**
+ * The small public header used by the three separate pages. Donate, plans and
+ * help each have one job, so a person always knows which page they are on.
+ */
+function PublicShell({
+  kicker,
+  title,
+  intro,
+  children,
+}: {
+  kicker: string;
+  title: string;
+  intro: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="min-h-[100dvh] bg-ink-900 px-5 py-8 text-slate-200 sm:px-8 sm:py-10">
+      <div className="mx-auto w-full max-w-5xl">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <a href="/" className="flex items-center gap-2 text-sm text-slate-400 transition hover:text-white">
+            <ArrowLeft size={16} /> Back to Cove
+          </a>
+          <nav className="flex items-center gap-1 text-sm" aria-label="Cove pages">
+            <a
+              href="/plans"
+              className="rounded-lg px-2.5 py-1.5 text-slate-400 transition hover:bg-ink-800 hover:text-white"
+            >
+              Plans
+            </a>
+            <a
+              href="/donate"
+              className="rounded-lg px-2.5 py-1.5 text-slate-400 transition hover:bg-ink-800 hover:text-white"
+            >
+              Donate
+            </a>
+            <a
+              href="/support"
+              className="rounded-lg px-2.5 py-1.5 text-slate-400 transition hover:bg-ink-800 hover:text-white"
+            >
+              Support
+            </a>
+            <span className="ml-1.5">
+              <Logo size={28} />
+            </span>
+          </nav>
+        </div>
+
+        <header className="mx-auto mt-10 max-w-2xl text-center">
+          <p className="text-[0.7rem] font-semibold uppercase tracking-[0.18em] text-tide-300">
+            {kicker}
+          </p>
+          <h1 className="mt-3 font-display text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+            {title}
+          </h1>
+          <p className="mt-3 text-sm leading-relaxed text-slate-400">{intro}</p>
+        </header>
+
+        {children}
+
+        <p className="mt-8 text-center text-xs text-slate-500">
+          Cove is open source. Payments use Stripe, and Cove never sees your card number.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------ plan card */
+
+function planFeatures(plan: Plan) {
+  // The server is the one owner of what a plan includes. The local list is
+  // only the fallback for a page that cannot reach the billing route.
+  if (Array.isArray(plan.features) && plan.features.length) return plan.features;
+  return SHOWN_PLANS.find((one) => one.id === plan.id)?.features ?? [];
+}
+
+/**
+ * The full plan list with actions. It sits at the top of Account settings, so
+ * changing a plan happens in one place and every limit is visible before the
+ * person pays.
+ */
 export function PlanCard() {
   const user = useApp((state) => state.user);
   const userId = user?.id;
@@ -139,9 +255,16 @@ export function PlanCard() {
     }
   }
 
+  const plans = (billing?.plans?.length ? billing.plans : SHOWN_PLANS)
+    .slice()
+    .sort((a, b) => a.priceCents - b.priceCents);
   const current = billing?.plan ?? user?.plan ?? 'free';
   const renews = billing?.renewsAt
-    ? new Date(billing.renewsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    ? new Date(billing.renewsAt).toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      })
     : null;
 
   return (
@@ -153,8 +276,8 @@ export function PlanCard() {
           </p>
           <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
             {current === 'free'
-              ? 'Free: 5 servers. Upgrade for more servers and a profile badge.'
-              : `${billing?.planName ?? current}. ${renews ? `Renews ${renews}.` : 'Manage it in the billing portal.'}`}
+              ? 'Cove Free is yours with no time limit. A paid plan adds more servers, larger files and longer search.'
+              : `${billing?.planName ?? planLabel(current)}. ${renews ? `Renews ${renews}.` : 'Manage it in the billing portal.'}`}
           </p>
         </div>
         {billing?.canManage ? (
@@ -172,13 +295,15 @@ export function PlanCard() {
         </p>
       ) : null}
 
-      <div className="mt-3 grid gap-2 sm:grid-cols-2">
-        {(billing?.plans ?? SHOWN_PLANS).filter((plan) => plan.id !== 'free').map((plan) => {
+      <div className="mt-3 grid gap-2 md:grid-cols-3">
+        {plans.map((plan) => {
           const active = current === plan.id;
+          const paid = plan.priceCents > 0;
+          const features = planFeatures(plan);
           return (
             <div
               key={plan.id}
-              className={`rounded-xl border p-3 ${
+              className={`flex flex-col rounded-xl border p-3 ${
                 active ? 'border-tide-500/40 bg-tide-500/10' : 'border-ink-700 bg-ink-850'
               }`}
             >
@@ -186,30 +311,51 @@ export function PlanCard() {
                 {plan.name} <PlanBadge plan={plan.id as User['plan']} />
               </p>
               <p className="mt-1 text-xs text-slate-400">
-                {price(plan.priceCents)} / month · {plan.servers} servers
+                {price(plan.priceCents)}
+                {paid ? ' / month' : ' forever'} · {plan.servers} servers
               </p>
+              <ul className="mt-2 flex-1 space-y-1.5">
+                {features.map((feature) => (
+                  <li key={feature} className="flex gap-1.5 text-[11px] leading-relaxed text-slate-300">
+                    <Check size={12} className="mt-0.5 shrink-0 text-tide-300" />
+                    {feature}
+                  </li>
+                ))}
+              </ul>
               <Button
                 type="button"
-                className="mt-2 w-full"
+                className="mt-3 w-full"
                 variant={active ? 'ghost' : 'primary'}
                 disabled={Boolean(busy) || active || !user}
-                onClick={() => void openCheckout(plan.id as 'plus' | 'pro')}
+                onClick={() => {
+                  if (paid) void openCheckout(plan.id as 'plus' | 'pro');
+                  else void openPortal();
+                }}
               >
                 {active
                   ? 'Current plan'
                   : busy === plan.id
                     ? 'Updating…'
-                    : current === 'free'
-                      ? `Choose ${plan.name}`
-                      : `Switch to ${plan.name}`}
+                    : paid
+                      ? current === 'free'
+                        ? `Choose ${plan.name}`
+                        : `Switch to ${plan.name}`
+                      : 'Go to billing'}
               </Button>
             </div>
           );
         })}
       </div>
+
+      <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
+        Limits apply to each account. A plan can be cancelled at any time and stays active until the
+        end of the paid period.
+      </p>
     </section>
   );
 }
+
+/* -------------------------------------------------------------- donations */
 
 /** Small one-time gifts. This works before sign-in too. */
 export function DonateButtons({ compact = false }: { compact?: boolean }) {
@@ -247,21 +393,22 @@ export function DonateButtons({ compact = false }: { compact?: boolean }) {
         ))}
       </div>
       {error ? <p className="mt-2 text-xs text-rose-300">{error}</p> : null}
-      <p className="mt-2 text-[11px] text-slate-500">One-time card payment. No account needed.</p>
+      <p className="mt-2 text-[11px] text-slate-500">
+        One-time card payment. No account needed, and no subscription.
+      </p>
     </div>
   );
 }
 
-/** The public plans and donation page at /support. */
-export function SupportPage() {
-  const user = useApp((state) => state.user);
+/** The one-time gift page at /donate. It has no plans and no support form. */
+export function DonatePage() {
   const query = new URLSearchParams(window.location.search);
   const donated = query.get('donation') === 'thanks';
   const cancelled = query.get('donation') === 'cancelled';
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
-    document.title = 'Support Cove — plans and donations';
+    document.title = 'Donate to Cove';
     window.scrollTo(0, 0);
     if (donated) setNotice('Thank you. Your gift helps keep Cove online.');
     if (cancelled) setNotice('The donation was cancelled. Nothing was charged.');
@@ -272,156 +419,290 @@ export function SupportPage() {
         .confirmDonation(sessionId)
         .then(() => {
           params.delete('session_id');
-          window.history.replaceState({}, '', `/support${params.size ? `?${params}` : ''}`);
+          window.history.replaceState({}, '', `/donate${params.size ? `?${params}` : ''}`);
         })
         .catch(() => undefined);
     }
   }, [donated, cancelled]);
 
   return (
-    <div className="min-h-[100dvh] bg-ink-900 px-5 py-10 text-slate-200 sm:px-8">
-      <div className="mx-auto w-full max-w-5xl">
-        <div className="flex items-center justify-between gap-4">
-          <a href="/" className="flex items-center gap-2 text-sm text-slate-400 transition hover:text-white">
-            <ArrowLeft size={16} /> Back to Cove
-          </a>
-          <Logo size={30} />
-        </div>
-
-        <header className="mx-auto mt-10 max-w-2xl text-center">
-          <p className="text-[0.7rem] font-semibold uppercase tracking-[0.18em] text-tide-300">
-            Support Cove
-          </p>
-          <h1 className="mt-3 font-display text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-            Keep a small place to talk online.
-          </h1>
-          <p className="mt-3 text-sm leading-relaxed text-slate-400">
-            Cove is free to use. A paid plan adds more servers and a badge. A one-time gift
-            helps pay for the machines, the domain and the work behind it.
-          </p>
-        </header>
-
-        {notice ? (
-          <p
-            role="status"
-            className="mx-auto mt-6 max-w-xl rounded-xl border border-tide-500/40 bg-tide-500/10 px-4 py-3 text-center text-sm text-tide-100"
-          >
-            {notice}
-          </p>
-        ) : null}
-
-        <section
-          className="mt-6 grid gap-2 rounded-2xl border border-ink-700 bg-ink-850 p-3 text-sm sm:grid-cols-3"
-          aria-label="Help"
+    <PublicShell
+      kicker="Donate"
+      title="Give once. Keep Cove small."
+      intro="Cove is free to use. A one-time gift helps pay for the machines, the domain and the work behind it. There is no subscription."
+    >
+      {notice ? (
+        <p
+          role="status"
+          className="mx-auto mt-6 max-w-xl rounded-xl border border-tide-500/40 bg-tide-500/10 px-4 py-3 text-center text-sm text-tide-100"
         >
-          <a className="rounded-xl px-3 py-2 text-slate-300 hover:bg-ink-800 hover:text-white" href="/faq">
-            Questions and answers
-          </a>
-          <a className="rounded-xl px-3 py-2 text-slate-300 hover:bg-ink-800 hover:text-white" href="/contact">
-            Contact the operator
-          </a>
-          <a className="rounded-xl px-3 py-2 text-slate-300 hover:bg-ink-800 hover:text-white" href="/status">
-            Check the service status
-          </a>
-        </section>
-
-        <section className="mt-4 grid gap-3 md:grid-cols-3" aria-label="Plans">
-          {SHOWN_PLANS.map((plan) => {
-            const active = user?.plan === plan.id || (plan.id === 'free' && (!user || user.plan === 'free'));
-            return (
-              <article
-                key={plan.id}
-                className={`flex flex-col rounded-2xl border p-5 ${
-                  plan.id === 'plus'
-                    ? 'border-tide-500/50 bg-tide-500/[0.07]'
-                    : 'border-ink-700 bg-ink-850'
-                }`}
-              >
-                {plan.id === 'plus' ? (
-                  <span className="mb-2 w-fit rounded-full bg-tide-400 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink-900">
-                    Most popular
-                  </span>
-                ) : null}
-                <h2 className="font-display text-xl font-semibold text-white">{plan.name}</h2>
-                <p className="mt-1 text-sm text-slate-400">{plan.blurb}</p>
-                <p className="mt-4">
-                  <span className="text-3xl font-semibold text-white">{price(plan.priceCents)}</span>
-                  {plan.priceCents ? <span className="text-sm text-slate-500"> / month</span> : null}
-                </p>
-                <ul className="mt-4 flex-1 space-y-2">
-                  {plan.features.map((feature) => (
-                    <li key={feature} className="flex gap-2 text-sm text-slate-300">
-                      <Check size={15} className="mt-0.5 shrink-0 text-tide-300" />
-                      {feature}
-                    </li>
-                  ))}
-                </ul>
-                {plan.id === 'free' ? (
-                  <a
-                    href={user ? '/app' : '/app?mode=register'}
-                    className="mt-5 inline-flex min-h-10 items-center justify-center rounded-xl border border-ink-600 px-4 text-sm font-semibold text-slate-200 transition hover:bg-ink-700"
-                  >
-                    {user ? 'Open Cove' : 'Start free'}
-                  </a>
-                ) : user ? (
-                  <a
-                    href="/settings/account"
-                    className={`mt-5 inline-flex min-h-10 items-center justify-center rounded-xl px-4 text-sm font-semibold transition ${
-                      active
-                        ? 'border border-ink-600 text-slate-200 hover:bg-ink-700'
-                        : 'bg-tide-400 text-ink-900 hover:bg-tide-300'
-                    }`}
-                  >
-                    {active ? 'Current plan' : `Choose ${plan.name}`}
-                  </a>
-                ) : (
-                  <a
-                    href="/app?mode=register"
-                    className="mt-5 inline-flex min-h-10 items-center justify-center rounded-xl border border-ink-600 px-4 text-sm font-semibold text-slate-200 transition hover:bg-ink-700"
-                  >
-                    Make an account to upgrade
-                  </a>
-                )}
-              </article>
-            );
-          })}
-        </section>
-
-        {user ? (
-          <section className="mt-6">
-            <PlanCard />
-          </section>
-        ) : null}
-
-        <section
-          id="donate"
-          className="mt-6 rounded-2xl border border-ink-700 bg-gradient-to-br from-ink-850 to-ink-900 p-5 sm:p-6"
-        >
-          <div className="grid gap-5 md:grid-cols-[1fr_auto] md:items-center">
-            <div>
-              <p className="flex items-center gap-2 font-display text-xl font-semibold text-white">
-                <Heart size={18} className="text-rose-300" /> Give once, keep Cove small
-              </p>
-              <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-400">
-                No subscription. Pick an amount. Stripe handles the card, and Cove never sees
-                your card number.
-              </p>
-            </div>
-            <div className="min-w-0 md:w-72">
-              <DonateButtons />
-            </div>
-          </div>
-        </section>
-
-        <p className="mt-6 text-center text-xs text-slate-500">
-          Payments are processed by Stripe. You can cancel a plan at any time in Account
-          settings, and it stays active until the end of the paid period. Questions?{' '}
-          <a className="underline hover:text-slate-300" href="/contact">
-            Contact the operator
-          </a>
-          .
+          {notice}
         </p>
-      </div>
-    </div>
+      ) : null}
+
+      <section className="mx-auto mt-6 max-w-2xl rounded-2xl border border-ink-700 bg-gradient-to-br from-ink-850 to-ink-900 p-5 sm:p-6">
+        <div className="flex items-center gap-2">
+          <Heart size={18} className="text-rose-300" />
+          <h2 className="font-display text-xl font-semibold text-white">Pick an amount</h2>
+        </div>
+        <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-400">
+          Stripe handles the card. Cove never sees your card number, and nothing is charged again
+          later.
+        </p>
+        <div className="mt-4">
+          <DonateButtons />
+        </div>
+      </section>
+
+      <section className="mx-auto mt-4 grid max-w-2xl gap-2 text-sm sm:grid-cols-2">
+        <a
+          href="/faq"
+          className="rounded-xl border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
+        >
+          Questions about Cove
+        </a>
+        <a
+          href="/contact"
+          className="rounded-xl border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
+        >
+          Ask the operator
+        </a>
+        <a
+          href="/plans"
+          className="rounded-xl border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
+        >
+          See paid plans
+        </a>
+        <a
+          href="/support"
+          className="rounded-xl border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
+        >
+          Get help
+        </a>
+      </section>
+    </PublicShell>
+  );
+}
+
+/* ----------------------------------------------------------------- plans */
+
+function PublicPlanCard({ plan }: { plan: Plan }) {
+  const user = useApp((state) => state.user);
+  const active = user?.plan === plan.id || (plan.id === 'free' && (!user || user.plan === 'free'));
+  const paid = plan.priceCents > 0;
+  const features = planFeatures(plan);
+
+  return (
+    <article
+      className={`flex flex-col rounded-2xl border p-5 ${
+        plan.id === 'plus'
+          ? 'border-tide-500/50 bg-tide-500/[0.07]'
+          : 'border-ink-700 bg-ink-850'
+      }`}
+    >
+      {plan.id === 'plus' ? (
+        <span className="mb-2 w-fit rounded-full bg-tide-400 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink-900">
+          Most popular
+        </span>
+      ) : null}
+      <h2 className="font-display text-xl font-semibold text-white">{plan.name}</h2>
+      <p className="mt-1 text-sm text-slate-400">{plan.blurb}</p>
+      <p className="mt-4">
+        <span className="text-3xl font-semibold text-white">{price(plan.priceCents)}</span>
+        {paid ? <span className="text-sm text-slate-500"> / month</span> : null}
+      </p>
+      <ul className="mt-4 flex-1 space-y-2">
+        {features.map((feature) => (
+          <li key={feature} className="flex gap-2 text-sm text-slate-300">
+            <Check size={15} className="mt-0.5 shrink-0 text-tide-300" />
+            {feature}
+          </li>
+        ))}
+      </ul>
+      {plan.id === 'free' ? (
+        <a
+          href={user ? '/app' : '/app?mode=register'}
+          className="mt-5 inline-flex min-h-10 items-center justify-center rounded-xl border border-ink-600 px-4 text-sm font-semibold text-slate-200 transition hover:bg-ink-700"
+        >
+          {user ? 'Open Cove' : 'Start free'}
+        </a>
+      ) : user ? (
+        <a
+          href="/settings/account"
+          className={`mt-5 inline-flex min-h-10 items-center justify-center rounded-xl px-4 text-sm font-semibold transition ${
+            active
+              ? 'border border-ink-600 text-slate-200 hover:bg-ink-700'
+              : 'bg-tide-400 text-ink-900 hover:bg-tide-300'
+          }`}
+        >
+          {active ? 'Current plan' : `Choose ${plan.name}`}
+        </a>
+      ) : (
+        <a
+          href="/app?mode=register"
+          className="mt-5 inline-flex min-h-10 items-center justify-center rounded-xl border border-ink-600 px-4 text-sm font-semibold text-slate-200 transition hover:bg-ink-700"
+        >
+          Make an account to upgrade
+        </a>
+      )}
+    </article>
+  );
+}
+
+/** The public plan list at /plans. Changing a plan happens in Account settings. */
+export function PlansPage() {
+  const user = useApp((state) => state.user);
+
+  useEffect(() => {
+    document.title = 'Cove plans';
+    window.scrollTo(0, 0);
+  }, []);
+
+  return (
+    <PublicShell
+      kicker="Plans"
+      title="More room, when your group grows."
+      intro="Every plan includes chat, voice and screen share. Paid plans add servers, larger uploads, longer search and a profile badge."
+    >
+      <section className="mt-6 grid gap-3 md:grid-cols-3" aria-label="Plans">
+        {SHOWN_PLANS.map((plan) => (
+          <PublicPlanCard key={plan.id} plan={plan} />
+        ))}
+      </section>
+
+      <section className="mt-4 flex flex-col gap-2 rounded-2xl border border-ink-700 bg-ink-850 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <p className="text-sm font-medium text-white">
+            {user ? `You are on ${planLabel(user.plan)}.` : 'Plans belong to an account.'}
+          </p>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {user
+              ? 'See every limit and change your plan in Account settings.'
+              : 'Make a free account first. You can upgrade or cancel at any time.'}
+          </p>
+        </div>
+        <a
+          href={user ? '/settings/account' : '/app?mode=register'}
+          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-tide-400 px-4 text-sm font-semibold text-ink-900 transition hover:bg-tide-300"
+        >
+          {user ? 'Manage your plan' : 'Create a free account'} <ArrowRight size={15} />
+        </a>
+      </section>
+
+      <p className="mt-4 text-center text-xs text-slate-500">
+        Questions about a plan?{' '}
+        <a href="/support" className="underline hover:text-slate-300">
+          Visit Support
+        </a>
+        .
+      </p>
+    </PublicShell>
+  );
+}
+
+/* --------------------------------------------------------------- support */
+
+const HELP_LINKS = [
+  {
+    href: '/faq',
+    title: 'Questions and answers',
+    body: 'Accounts, voice, privacy, uploads and the Windows app.',
+    icon: MessageCircleQuestion,
+  },
+  {
+    href: '/plans',
+    title: 'Plans and limits',
+    body: 'What each plan adds, and where to change it.',
+    icon: Sparkles,
+  },
+  {
+    href: '/import',
+    title: 'Move from Discord',
+    body: 'Read the six import steps and what comes over.',
+    icon: Server,
+  },
+  {
+    href: '/download',
+    title: 'Windows app',
+    body: 'Download Cove or let the app update itself.',
+    icon: Wrench,
+  },
+  {
+    href: '/faq',
+    title: 'Voice and screen share',
+    body: 'Microphone, speakers, and screen sharing help.',
+    icon: Mic,
+  },
+  {
+    href: '/contact',
+    title: 'Contact the operator',
+    body: 'Report a problem or ask a private question.',
+    icon: KeyRound,
+  },
+];
+
+/** The help page at /support. The ? buttons in the app always land here. */
+export function SupportPage() {
+  useEffect(() => {
+    document.title = 'Support — Cove';
+    window.scrollTo(0, 0);
+    // Old donation return links went to /support. Send them to their own page.
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('donation') || window.location.hash === '#donate') {
+      window.location.replace(`/donate${params.size ? `?${params}` : ''}`);
+    }
+  }, []);
+
+  return (
+    <PublicShell
+      kicker="Support"
+      title="How can we help?"
+      intro="Pick a topic. If the answer is not here, send a private message to the operator."
+    >
+      <section className="mt-6 grid gap-2 sm:grid-cols-2 lg:grid-cols-3" aria-label="Help topics">
+        {HELP_LINKS.map((entry) => {
+          const Icon = entry.icon;
+          return (
+            <a
+              key={`${entry.href}:${entry.title}`}
+              href={entry.href}
+              className="group rounded-2xl border border-ink-700 bg-ink-850 p-4 transition hover:border-tide-500/40 hover:bg-ink-800"
+            >
+              <p className="flex items-center gap-2 text-sm font-semibold text-white">
+                <Icon size={16} className="text-tide-300" />
+                {entry.title}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-slate-400">{entry.body}</p>
+              <span className="mt-2 inline-flex items-center gap-1 text-[11px] text-slate-500 transition group-hover:text-tide-200">
+                Open <ArrowRight size={12} />
+              </span>
+            </a>
+          );
+        })}
+      </section>
+
+      <section className="mt-4 grid gap-2 rounded-2xl border border-ink-700 bg-ink-850 p-4 sm:grid-cols-2">
+        <a
+          href="/contact"
+          className="flex items-center justify-center gap-2 rounded-xl bg-tide-400 px-4 py-3 text-sm font-semibold text-ink-900 transition hover:bg-tide-300"
+        >
+          <HelpCircle size={16} /> Send a private message
+        </a>
+        <a
+          href="/status"
+          className="flex items-center justify-center gap-2 rounded-xl border border-ink-600 px-4 py-3 text-sm font-semibold text-slate-200 transition hover:bg-ink-700"
+        >
+          Check the service status <ArrowRight size={15} />
+        </a>
+      </section>
+
+      <p className="mt-5 text-center text-xs text-slate-500">
+        Want to help pay for the machines?{' '}
+        <a href="/donate" className="underline hover:text-slate-300">
+          Make a one-time gift
+        </a>
+        .
+      </p>
+    </PublicShell>
   );
 }

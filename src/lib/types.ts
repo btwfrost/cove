@@ -14,6 +14,8 @@ export type User = {
   avatarUrl?: string | null;
   /** Wide banner URL for the profile card. */
   bannerUrl?: string | null;
+  /** Saved app background picture, if this account uploaded one. */
+  backgroundUrl?: string | null;
   /** Private account email and whether the code in it was typed. */
   email?: string | null;
   emailVerified?: boolean;
@@ -332,7 +334,7 @@ export type ModalState =
   | { kind: 'channel-settings'; channelId: string }
   | { kind: 'channel-permissions'; channelId: string }
   | { kind: 'reaction-role'; messageId: string; channelId: string }
-  | { kind: 'user-settings' }
+  | { kind: 'user-settings'; tab?: string }
   | { kind: 'user-profile'; userId: string; guildId?: string }
   | { kind: 'join-invite'; code?: string }
   | { kind: 'new-dm' }

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Hash, HelpCircle, Lock, Pin, Search, UserPlus, Users, Volume2 } from 'lucide-react';
+import { ArrowLeft, Gem, Hash, HelpCircle, Lock, Pin, Search, UserPlus, Users, Volume2 } from 'lucide-react';
 import { channelById, guildById, openModal, store, useApp } from '../lib/store';
 import {
   cancelWarmReads,
@@ -189,6 +189,14 @@ export function ChatView() {
             aria-label="Help and support"
           >
             <HelpCircle size={17} />
+          </a>
+          <a
+            href="/settings/account"
+            className="rounded-lg p-2 text-tide-300 transition hover:bg-tide-500/10 hover:text-tide-100"
+            title="Plans and account upgrade"
+            aria-label="Plans and account upgrade"
+          >
+            <Gem size={17} />
           </a>
           <button
             type="button"

@@ -41,6 +41,10 @@ jobs:
         run: npm run typecheck
 
       - name: Build
+        # The job runs tests with NODE_ENV=test. Vite follows that and leaves
+        # React unminified, so build the same production bytes users get.
+        env:
+          NODE_ENV: production
         run: npm run build
 
       - name: First-load budget

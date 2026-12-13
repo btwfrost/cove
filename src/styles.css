@@ -128,3 +128,141 @@ body {
 .install-hint {
   margin-bottom: env(safe-area-inset-bottom, 0px);
 }
+
+/* ---------------------------------------------------------- appearance */
+
+/* The custom picture sits behind the app. A dark wash keeps text readable. */
+body[data-cove-bg='custom'] {
+  background-color: #04070d;
+  background-image:
+    linear-gradient(
+      rgb(4 7 13 / var(--cove-bg-dim, 0.38)),
+      rgb(4 7 13 / var(--cove-bg-dim, 0.38))
+    ),
+    var(--cove-custom-bg);
+  background-position: center, center;
+  background-size: cover, cover;
+  background-repeat: no-repeat, no-repeat;
+  background-attachment: fixed, fixed;
+}
+
+body[data-cove-theme='space'] {
+  background-color: #03050c;
+  background-image:
+    radial-gradient(circle at 18% 22%, rgb(255 255 255 / 0.7) 0 1px, transparent 1.6px),
+    radial-gradient(circle at 72% 64%, rgb(157 220 255 / 0.65) 0 1px, transparent 1.7px),
+    radial-gradient(circle at 42% 82%, rgb(255 255 255 / 0.45) 0 0.8px, transparent 1.4px),
+    radial-gradient(ellipse at 72% 8%, rgb(41 70 168 / 0.34) 0%, transparent 54%),
+    radial-gradient(ellipse at 18% 70%, rgb(96 52 170 / 0.22) 0%, transparent 58%),
+    linear-gradient(140deg, #03050c 0%, #070d21 58%, #120e28 100%);
+  background-size:
+    240px 240px,
+    310px 310px,
+    190px 190px,
+    auto,
+    auto,
+    auto;
+  background-attachment: fixed;
+}
+
+body[data-cove-theme='aurora'] {
+  background-color: #040b0e;
+  background-image:
+    radial-gradient(ellipse at 16% 10%, rgb(23 211 163 / 0.26) 0%, transparent 48%),
+    radial-gradient(ellipse at 84% 28%, rgb(123 92 255 / 0.28) 0%, transparent 50%),
+    radial-gradient(ellipse at 52% 92%, rgb(21 136 160 / 0.16) 0%, transparent 55%),
+    linear-gradient(140deg, #040b0e 0%, #06181b 52%, #120f2c 100%);
+  background-attachment: fixed;
+}
+
+body[data-cove-theme='sunset'] {
+  background-color: #12070c;
+  background-image:
+    radial-gradient(ellipse at 22% 8%, rgb(255 146 87 / 0.28) 0%, transparent 48%),
+    radial-gradient(ellipse at 86% 44%, rgb(178 75 145 / 0.3) 0%, transparent 55%),
+    linear-gradient(145deg, #12070c 0%, #231019 55%, #10101f 100%);
+  background-attachment: fixed;
+}
+
+body[data-cove-theme='glass'] {
+  background-color: #070d16;
+  background-image:
+    radial-gradient(ellipse at 10% 6%, rgb(92 164 255 / 0.26) 0%, transparent 50%),
+    radial-gradient(ellipse at 90% 20%, rgb(62 224 187 / 0.18) 0%, transparent 48%),
+    radial-gradient(ellipse at 55% 100%, rgb(160 100 255 / 0.22) 0%, transparent 55%),
+    linear-gradient(145deg, #070d16 0%, #0c1826 52%, #151127 100%);
+  background-attachment: fixed;
+}
+
+/* A chosen picture wins over every built-in theme background. */
+body[data-cove-theme][data-cove-bg='custom'] {
+  background-color: #04070d;
+  background-image:
+    linear-gradient(
+      rgb(4 7 13 / var(--cove-bg-dim, 0.38)),
+      rgb(4 7 13 / var(--cove-bg-dim, 0.38))
+    ),
+    var(--cove-custom-bg);
+  background-position: center, center;
+  background-size: cover, cover;
+  background-repeat: no-repeat, no-repeat;
+  background-attachment: fixed, fixed;
+}
+
+/* Panels become glass so the picture or the stars can pass through them. */
+body[data-cove-theme='space'] .bg-ink-900,
+body[data-cove-theme='space'] .bg-ink-850,
+body[data-cove-theme='space'] .bg-ink-800,
+body[data-cove-theme='aurora'] .bg-ink-900,
+body[data-cove-theme='aurora'] .bg-ink-850,
+body[data-cove-theme='aurora'] .bg-ink-800,
+body[data-cove-theme='sunset'] .bg-ink-900,
+body[data-cove-theme='sunset'] .bg-ink-850,
+body[data-cove-theme='sunset'] .bg-ink-800,
+body[data-cove-theme='glass'] .bg-ink-900,
+body[data-cove-theme='glass'] .bg-ink-850,
+body[data-cove-theme='glass'] .bg-ink-800,
+body[data-cove-bg='custom'] .bg-ink-900,
+body[data-cove-bg='custom'] .bg-ink-850,
+body[data-cove-bg='custom'] .bg-ink-800 {
+  background-color: rgb(8 11 17 / 0.72);
+}
+
+body[data-cove-theme='space'] .bg-ink-750,
+body[data-cove-theme='aurora'] .bg-ink-750,
+body[data-cove-theme='sunset'] .bg-ink-750,
+body[data-cove-theme='glass'] .bg-ink-750,
+body[data-cove-bg='custom'] .bg-ink-750 {
+  background-color: rgb(14 19 28 / 0.82);
+}
+
+body[data-cove-theme='space'] .bg-ink-700,
+body[data-cove-theme='aurora'] .bg-ink-700,
+body[data-cove-theme='sunset'] .bg-ink-700,
+body[data-cove-theme='glass'] .bg-ink-700,
+body[data-cove-bg='custom'] .bg-ink-700 {
+  background-color: rgb(22 29 42 / 0.82);
+}
+
+body[data-cove-theme='space'] .bg-ink-650,
+body[data-cove-theme='aurora'] .bg-ink-650,
+body[data-cove-theme='sunset'] .bg-ink-650,
+body[data-cove-theme='glass'] .bg-ink-650,
+body[data-cove-bg='custom'] .bg-ink-650 {
+  background-color: rgb(30 40 55 / 0.86);
+}
+
+/* Panels that already use a slash opacity keep their intent but let a little
+   more of the background through, so the theme reaches every screen. */
+body[data-cove-theme='glass'] .bg-ink-900\/50,
+body[data-cove-theme='glass'] .bg-ink-900\/70,
+body[data-cove-bg='custom'] .bg-ink-900\/50,
+body[data-cove-bg='custom'] .bg-ink-900\/70 {
+  background-color: rgb(8 11 17 / 0.58);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body[data-cove-theme] {
+    background-attachment: scroll;
+  }
+}

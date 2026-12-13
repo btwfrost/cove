@@ -24,7 +24,7 @@ const HOST = PUBLIC_HOST;
  * needs no edit here: the page reads the file name and its size.
  */
 export function installer() {
-  const fallback = { file: 'Cove-1.0.14-setup.exe', version: '1.0.14', mb: 117 };
+  const fallback = { file: 'Cove-1.0.16-setup.exe', version: '1.0.16', mb: 117 };
   const dir = path.join(process.cwd(), 'desktop', 'builds');
   // The runtime image carries only latest.yml, not the 117 MB installer. Read
   // the same file the desktop updater reads, so the page cannot point at an
@@ -158,10 +158,11 @@ const LANDING_HEADER = `
           <a href="#compare">Compare</a>
           <a href="/servers">Directory</a>
           <a href="#questions">Questions</a>
+          <a href="/plans">Plans</a>
           <a href="/support">Support</a>
         </nav>
         <div class="l-bar-cta">
-          <a class="l-signin" href="/support#donate">Donate</a>
+          <a class="l-signin" href="/donate">Donate</a>
           <a class="l-signin" href="/app">Sign in</a>
           <a class="l-btn l-btn-primary l-btn-sm" href="/app?mode=register">Create free account</a>
         </div>
@@ -198,6 +199,9 @@ const LANDING_FOOTER = `
             <h2>Company</h2>
             <ul>
               <li><a href="/about">About</a></li>
+              <li><a href="/plans">Plans</a></li>
+              <li><a href="/donate">Donate</a></li>
+              <li><a href="/support">Support</a></li>
               <li><a href="/contact">Contact</a></li>
               <li><a href="https://github.com/btwfrost/cove">Source code</a></li>
               <li><a href="/faq">Questions</a></li>
@@ -238,6 +242,9 @@ const FOOTER = `
           <li><a href="/rules">Rules</a></li>
           <li><a href="/terms">Terms</a></li>
           <li><a href="/privacy">Privacy</a></li>
+          <li><a href="/plans">Plans</a></li>
+          <li><a href="/donate">Donate</a></li>
+          <li><a href="/support">Support</a></li>
           <li><a href="/contact">Contact</a></li>
           <li><a href="/status">Status</a></li>
           <li><a href="https://github.com/btwfrost/cove">Source on GitHub</a></li>
@@ -431,10 +438,11 @@ const DOWNLOAD = `
 
       <h2>Updates come from inside the app</h2>
       <p>
-        Ten seconds after it starts, and every six hours after that, the app asks whether a newer
-        build exists. If one does, it downloads it in the background and asks you to restart. The
-        Cove menu has <strong>Check for updates</strong> if you want to look now. You never fetch an
-        installer by hand, and nothing else has to be installed first.
+        Fifteen seconds after it starts, every hour after that, and when you come back to the app
+        after an hour, it asks whether a newer build exists. If one does, it downloads it in the
+        background and asks you to restart. The Cove menu has <strong>Check for updates</strong> if
+        you want to look now. You never fetch an installer by hand, and nothing else has to be
+        installed first.
       </p>
 
       <h2>Questions</h2>
@@ -662,7 +670,7 @@ const FAQ_ITEMS = [
   {
     q: 'How does the Windows app update itself?',
     a: [
-      'Install it once. After that the app checks for a new build ten seconds after it starts and every six hours, downloads it in the background, and offers Restart now. The Cove menu has a Check for updates item.',
+      'Install it once. After that the app checks for a new build 15 seconds after it starts, every hour, and when you come back to it after an hour. It downloads in the background and offers Restart now. The Cove menu has a Check for updates item.',
       'The build is not signed with a paid certificate, so the first install asks SmartScreen for More info, then Run anyway. Later updates arrive inside the app, from the project repository, not from a store.',
     ],
   },

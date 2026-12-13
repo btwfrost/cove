@@ -202,6 +202,7 @@ export const api = {
     bio?: string;
     avatarMediaId?: string | null;
     bannerMediaId?: string | null;
+    backgroundMediaId?: string | null;
   }) => request<{ user: User }>('/me', { method: 'PATCH', body: json(body) }),
 
   changeEmail: (body: { email: string; password: string; code?: string }) =>
@@ -256,7 +257,7 @@ export const api = {
   /** Sends the raw image or video bytes. The server checks the type and the size. */
   uploadImage: async (
     file: Blob,
-    kind: 'avatar' | 'banner' | 'icon' | 'message' | 'video' | 'bot-avatar' | 'bot-banner',
+    kind: 'avatar' | 'banner' | 'icon' | 'message' | 'video' | 'background' | 'bot-avatar' | 'bot-banner',
   ) => {
     const response = await fetch(`/api/media?kind=${kind}`, {
       method: 'POST',
@@ -562,9 +563,18 @@ export const api = {
       body: json(ids && ids.length ? { ids } : {}),
     }),
   adminMetrics: (days = 14) =>
-    request<{ days: string[]; rows: { day: string; name: string; count: number }[] }>(
-      `/admin/metrics?days=${days}`,
-    ),
+    request<{
+      days: string[];
+      rows: { day: string; name: string; count: number }[];
+      totals: Record<string, number>;
+      rates: {
+        id: string;
+        label: string;
+        numerator: number;
+        denominator: number;
+        rate: number | null;
+      }[];
+    }>(`/admin/metrics?days=${days}`),
 
   hangouts: () => request<{ hangouts: Hangout[] }>('/hangouts'),
   createHangout: (body: { name: string; memberIds: string[] }) =>

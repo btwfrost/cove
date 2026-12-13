@@ -22,7 +22,7 @@ import { DmSidebar, DmView } from './components/direct';
 import { LegalPage } from './components/legal';
 import { ContactPage } from './components/contact';
 import { StatusPage } from './components/status';
-import { SupportPage } from './components/support';
+import { DonatePage, PlansPage, SupportPage } from './components/support';
 import { ResetPage } from './components/reset';
 import { AdminPage } from './components/admin';
 import { BotsPage } from './components/bots';
@@ -34,6 +34,7 @@ import { Toasts } from './components/Toasts';
 import { InstallHint } from './components/installHint';
 import { Logo } from './components/ui';
 import { useDesktopOutdated } from './lib/desktopVersion';
+import { readAppearance, saveAppearance } from './lib/theme';
 
 const INVITE_PATH = /^\/invite\/([a-zA-Z0-9]+)\/?$/;
 const GUILD_PATH = /^\/g\/([0-9a-fA-F-]{36})\/([0-9a-fA-F-]{36})\/?$/;
@@ -220,6 +221,19 @@ export default function App() {
       0,
     ),
   );
+  const backgroundUrl = useApp((state) => state.user?.backgroundUrl ?? null);
+  // An uploaded background follows the account. It never replaces a picture
+  // link the person chose on this device.
+  useEffect(() => {
+    if (!backgroundUrl) return;
+    const current = readAppearance();
+    if (!current.customUrl || current.customUrl.startsWith('/api/media/')) {
+      if (current.customUrl !== backgroundUrl) {
+        saveAppearance({ ...current, customUrl: backgroundUrl });
+      }
+    }
+  }, [backgroundUrl]);
+
   const activeChannelUnread = useApp((state) =>
     state.activeChannelId && unreadCount(state, state.activeChannelId) > 0 ? 1 : 0,
   );
@@ -266,7 +280,7 @@ export default function App() {
       }
     }
     if (
-      /^\/(settings|terms|privacy|rules|contact|status|admin|bots|invite|support|plans|pricing)/.test(here)
+      /^\/(settings|terms|privacy|rules|contact|status|admin|bots|invite|support|plans|pricing|donate)/.test(here)
     ) {
       return;
     }
@@ -320,8 +334,11 @@ export default function App() {
   }
   if (legalPath === '/contact') return <ContactPage />;
   if (legalPath === '/status') return <StatusPage />;
-  if (legalPath === '/support' || legalPath === '/plans' || legalPath === '/pricing') {
-    return <SupportPage />;
+  if (legalPath === '/donate') return <DonatePage />;
+  if (legalPath === '/plans' || legalPath === '/pricing') return <PlansPage />;
+  if (legalPath === '/support') {
+    // A donation that started before this split returns to /support.
+    return new URLSearchParams(window.location.search).has('donation') ? <DonatePage /> : <SupportPage />;
   }
   if (legalPath === '/reset') return <ResetPage />;
   if (legalPath === '/admin') return <AdminPage />;

@@ -80,6 +80,8 @@ const IMAGE_KINDS = new Set([
   'avatar',
   'banner',
   'icon',
+  // A wide picture behind the app, chosen in Appearance settings.
+  'background',
   'message',
   'video',
   // A document or any other file sent in a chat.

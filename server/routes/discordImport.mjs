@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { one, pickColor, run, tx } from '../db.mjs';
+import { saveMedia } from '../mediaStore.mjs';
 import { planMaxGuilds } from '../billing.mjs';
 import { cleanChannelName, cleanGuildName, cleanRoleName, cleanVoiceName } from '../names.mjs';
 
@@ -194,8 +195,8 @@ export async function previewDiscord(guildId, token) {
     guildId: String(guildId),
     name,
     iconUrl:
-      guild.icon && /^[a-f0-9]{32}$/i.test(String(guild.icon))
-        ? `https://cdn.discordapp.com/icons/${guildId}/${guild.icon}.png?size=128`
+      guild.icon && /^(a_)?[a-f0-9]{32}$/i.test(String(guild.icon))
+        ? `https://cdn.discordapp.com/icons/${guildId}/${guild.icon}.png?size=256`
         : null,
     categories,
     channels,
@@ -203,7 +204,6 @@ export async function previewDiscord(guildId, token) {
     warnings: [
       ...warnings,
       'Members are not copied. Invite them to the new Cove server yourself.',
-      'The Discord server icon is not copied in this first release.',
       'Old messages are not copied in this first release.',
       'Discord role permissions are not copied. Check each role in Cove.',
     ],
@@ -297,7 +297,46 @@ export async function importDiscord({ userId, guildId, token, deps }) {
     await run('DELETE FROM guilds WHERE id = $1', [coveGuildId]).catch(() => undefined);
     throw error;
   }
-  return { structure, guildId: coveGuildId };
+  const warnings = [...structure.warnings];
+  if (structure.iconUrl) {
+    try {
+      // The URL is built only from Discord's numeric server id and its hex
+      // icon hash, so a preview cannot point the server at another host.
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8_000);
+      let response;
+      let bytes;
+      try {
+        response = await fetch(structure.iconUrl, {
+          headers: { accept: 'image/png,image/jpeg,image/webp', 'user-agent': 'CoveImport/1' },
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Discord did not send the icon.');
+        bytes = Buffer.from(await response.arrayBuffer());
+      } finally {
+        clearTimeout(timer);
+      }
+      if (bytes.length === 0 || bytes.length > 2 * 1024 * 1024) {
+        throw new Error('The icon is empty or too large.');
+      }
+      const mime = deps.imageMime(bytes);
+      if (!mime) throw new Error('The icon is not a supported picture.');
+      const mediaId = crypto.randomUUID();
+      await saveMedia({
+        id: mediaId,
+        ownerId: userId,
+        kind: 'icon',
+        mime,
+        bytes,
+        createdAt: Date.now(),
+      });
+      await run('UPDATE guilds SET icon_media_id = $1 WHERE id = $2', [mediaId, coveGuildId]);
+    } catch {
+      warnings.push('The server icon could not be copied. Add one in the server settings.');
+    }
+  }
+
+  return { structure: { ...structure, warnings }, guildId: coveGuildId };
 }
 
 export function addDiscordImportRoutes(router, deps) {

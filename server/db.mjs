@@ -342,6 +342,9 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT
 ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_codes TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS avatar_media_id TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS banner_media_id TEXT;
+-- The last background picture uploaded from Appearance settings. It can follow
+-- the account to another device and tells the media prune what to keep.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS background_media_id TEXT;
 -- Paid plans. Stripe is the source of truth; these columns are a local copy
 -- so a page load does not call Stripe.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';

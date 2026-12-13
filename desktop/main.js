@@ -32,7 +32,7 @@ const SPLASH_MIN_MS = 600;
 // and the blockmap next to the installer, and the release workflow attaches
 // them to the newest GitHub Release. The latest download URL always follows it.
 const UPDATE_FEED = 'https://github.com/btwfrost/cove/releases/latest/download/';
-const UPDATE_CHECK_MS = 6 * 60 * 60 * 1000;
+const UPDATE_CHECK_MS = 60 * 60 * 1000;
 const COOKIE_NAME = 'cove_session';
 let mainWindow = null;
 let loginWindow = null;
@@ -42,6 +42,7 @@ let trayHintShown = false;
 let splashOpenedAt = 0;
 let updater = null;
 let manualCheck = false;
+let lastUpdateCheck = 0;
 let quitting = false;
 // True while the login window hands over to the app, so closing it is not
 // mistaken for the user quitting.
@@ -595,6 +596,13 @@ function createMainWindow() {
     mainWindow = null;
   });
 
+  // Coming back to the app after an hour is a good moment to look for a build.
+  mainWindow.on('focus', () => {
+    if (!SMOKE && updater && lastUpdateCheck && Date.now() - lastUpdateCheck > UPDATE_CHECK_MS) {
+      void checkForUpdates(false);
+    }
+  });
+
   void mainWindow.loadURL(`${SITE}/app`);
 
   // A signed-in user goes straight to the app and the sign-in window is gone.
@@ -730,7 +738,7 @@ function setupUpdater() {
         buttons: ['OK'],
         title: 'Cove update',
         message: 'Could not check for updates.',
-        detail: 'The app still works. It tries again in six hours.',
+        detail: 'The app still works. It tries again the next time you open it or in an hour.',
       });
     }
   });
@@ -753,6 +761,7 @@ function setupUpdater() {
 
 async function checkForUpdates(showWhenCurrent) {
   manualCheck = Boolean(showWhenCurrent);
+  lastUpdateCheck = Date.now();
   if (!updater) {
     if (showWhenCurrent) {
       await dialog.showMessageBox({
@@ -843,8 +852,12 @@ function buildMenu() {
             click: () => void shell.openExternal(`${SITE}/support`),
           },
           {
+            label: 'Plans and upgrade',
+            click: () => void shell.openExternal(`${SITE}/plans`),
+          },
+          {
             label: 'Donate to Cove',
-            click: () => void shell.openExternal(`${SITE}/support#donate`),
+            click: () => void shell.openExternal(`${SITE}/donate`),
           },
           { type: 'separator' },
           { label: 'Open covevoice.com in the browser', click: () => void shell.openExternal(SITE) },
@@ -892,8 +905,9 @@ if (!gotLock) {
     void openFirstWindow();
 
     if (!SMOKE) {
-      // Quiet check on start, then every six hours while the app stays open.
-      setTimeout(() => void checkForUpdates(false), 10_000);
+      // Quiet check just after start, then every hour while the app stays open.
+      // A manual check in the Cove menu or tray menu runs at once.
+      setTimeout(() => void checkForUpdates(false), 15_000);
       setInterval(() => void checkForUpdates(false), UPDATE_CHECK_MS);
     }
 

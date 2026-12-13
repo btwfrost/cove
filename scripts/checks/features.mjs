@@ -752,15 +752,27 @@ async function runTest(t) {
   assert.ok((counts.get('first_message') ?? 0) > 0, 'a first message is counted');
   assert.ok((counts.get('invite') ?? 0) > 0, 'a made invite is counted');
   assert.ok((counts.get('visit') ?? 0) > 0, 'a home page visit is counted');
+  assert.equal(ownerNumbers.data.rates?.length, 3, 'the first-week funnel has three rates');
+  assert.ok(
+    ownerNumbers.data.rates.every((step) => step.rate === null || Number.isFinite(step.rate)),
+    'each funnel rate is a number or has no data',
+  );
   const memberNumbers = await apiFetch(base, '/api/admin/metrics', { cookie: member });
   assert.equal(memberNumbers.status, 403, 'only the operator reads the numbers');
 
   /* --------------------------------------------------------- public pages */
 
+  for (const pathname of ['/support', '/plans', '/pricing', '/donate']) {
+    const response = await fetch(`${base}${pathname}`);
+    assert.equal(response.status, 200, `${pathname} answers`);
+    assert.match(await response.text(), /<div id="root">/, `${pathname} is the app shell`);
+  }
+
   const importResponse = await fetch(`${base}/import`);
   assert.equal(importResponse.status, 200, 'the import page answers');
   const importHtml = await importResponse.text();
   assert.match(importHtml, /Move a Discord server to Cove/);
+  assert.match(importHtml, /The server name and icon/, 'the import page says the icon comes over');
   assert.ok(
     importHtml.includes(`<link rel="canonical" href="${base}/import" />`),
     'the import page has its own canonical address',

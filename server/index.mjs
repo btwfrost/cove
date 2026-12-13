@@ -411,7 +411,7 @@ try {
 // The app shell is private. These addresses must still answer 200 so the app
 // can open, but search engines must not index them or their invite codes.
 const PRIVATE_APP_PATH =
-  /^\/(?:app|reset|friends|dms|bots|admin|support|plans|pricing|settings(?:\/.*)?|invite\/[a-zA-Z0-9]+|g\/[0-9a-fA-F-]{36}\/[0-9a-fA-F-]{36}|dm\/[0-9a-fA-F-]{36})\/?$/i;
+  /^\/(?:app|reset|friends|dms|bots|admin|support|plans|pricing|donate|settings(?:\/.*)?|invite\/[a-zA-Z0-9]+|g\/[0-9a-fA-F-]{36}\/[0-9a-fA-F-]{36}|dm\/[0-9a-fA-F-]{36})\/?$/i;
 
 function isPrivateAppPath(pathname) {
   return PRIVATE_APP_PATH.test(pathname);
@@ -458,7 +458,7 @@ app.get(['/download/windows', '/download/exe'], async (req, res) => {
   // from becoming a path or a header injection.
   const file = /^Cove-[A-Za-z0-9._-]+\.exe$/.test(latest.file)
     ? latest.file
-    : 'Cove-1.0.14-setup.exe';
+    : 'Cove-1.0.16-setup.exe';
   // Ask for the exact version, not the stable alias. During a release the
   // stable alias can still point at the old installer while latest.yml already
   // names the new one. The raw build is a fallback until the release exists.

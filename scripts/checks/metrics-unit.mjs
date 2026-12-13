@@ -5,6 +5,7 @@ import {
   bump,
   dayKey,
   dayRange,
+  funnelRates,
   METRIC_NAMES,
   onceKey,
   validName,
@@ -50,6 +51,32 @@ test('a bad name is refused without touching the database', async () => {
   assert.equal(await bump('nope'), false);
   assert.equal(await bump('visit', 0), false);
   assert.equal(await bump('visit', -2), false);
+});
+
+test('funnel rates use the step before, and null when it is empty', () => {
+  const rates = funnelRates({
+    visit: 200,
+    signup: 25,
+    first_message: 10,
+    active: 50,
+    invite: 5,
+  });
+  assert.deepEqual(
+    rates.map((step) => [step.id, step.rate]),
+    [
+      ['signup', 12.5],
+      ['first_message', 40],
+      ['invite', 10],
+    ],
+  );
+  assert.equal(rates[0].numerator, 25);
+  assert.equal(rates[0].denominator, 200);
+  // A visit with no signup is a real 0%. With no visits there is no rate.
+  assert.equal(funnelRates({ visit: 9 })[0].rate, 0);
+  assert.equal(funnelRates({ signup: 3, visit: 0 })[0].rate, null);
+  assert.equal(funnelRates().every((step) => step.rate === null), true);
+  // A later action can pass 100% of the earlier counter; the page explains it.
+  assert.equal(funnelRates({ active: 2, invite: 5 })[2].rate, 250);
 });
 
 test('the schema has both tables and their composite keys', () => {

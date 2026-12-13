@@ -125,13 +125,13 @@ builds an unsigned installer; it does not fail.
 ### 3. Check the signature
 
 ```powershell
-signtool verify /pa .\desktop\release\Cove-1.0.14-setup.exe
+signtool verify /pa .\desktop\release\Cove-1.0.16-setup.exe
 ```
 
 Or:
 
 ```powershell
-Get-AuthenticodeSignature .\desktop\release\Cove-1.0.14-setup.exe
+Get-AuthenticodeSignature .\desktop\release\Cove-1.0.16-setup.exe
 ```
 
 The status must be `Valid`, and the signer must be the expected publisher. A

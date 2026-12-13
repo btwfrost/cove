@@ -66,6 +66,8 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - Paid plans change what people feel: Free keeps 10 MB uploads and one year of search, Plus gives 20 MB and three years, Pro gives 30 MB and every message.
 - A public `/import` page explains how to move a Discord server, with the six steps, the limits and what does not come over yet.
 - An installable phone app: manifest, home-screen icons, safe-area padding and a short iPhone hint.
+- Appearance settings: Midnight, Deep space, Aurora, Sunset and See-through themes, with a custom background picture or link and a dim control. The choice is kept on the device.
+- Donate, Plans and Support are separate pages. Account settings lists what Free, Plus and Pro include; the ? button opens help only.
 - First-week counters in the operator inbox: visits, accounts, active people, joins, first messages and invites, with no name, address or message stored.
 - Up to four official servers on the home page, each linked to its public page.
 - An emoji picker beside the message box: about 180 characters in seven groups, search by name, arrows and Enter.
@@ -92,7 +94,7 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - Written pages at `/about` (what Cove is, who runs it, why voice is cheap), `/faq` (ten questions on cost, privacy, voice and the Windows app) and `/download` (the one Windows installer, the size, the SmartScreen note and three questions). The server sends them as plain HTML with their own title, description and question-and-answer data, so a search engine reads them without running the app.
 - Status page at `/status`: app, database, open connections and voice rooms, refreshed every minute. Account and message counts come from the last server start, so the public status poll never wakes the database.
 - Operator inbox at `/admin`: every report with the reporter, the target, the reason, the note and a handled button, plus the private contact messages and the public directory, where any listed server can be removed without owner access. A removed server stays blocked until the operator restores it, so its owner cannot list it again in the meantime. Only the operator account can open it; everyone else gets 403.
-- Updates inside the Windows app: it checks on start and every six hours, downloads the new build in the background and offers **Restart now**. The Cove menu has **Check for updates**. No second installer download.
+- Updates inside the Windows app: it checks 15 seconds after start, every hour and when the window gets focus after an hour, downloads the new build in the background and offers **Restart now**. The Cove menu has **Check for updates**. No second installer download.
 - Ctrl K quick switch, member list, phone and small-screen layout.
 - A person who is offline, or known only from an old answer from a slow place, shows **Last seen …** with a grey dot in the member list, the profile card and a direct conversation. The label uses the server clock, so a wrong computer clock does not change it. A reload starts with no invented time.
 - Reporting: a Report button on every message and in every conversation, seven reasons, an optional note, a private report log for the operator, and a 5-per-hour limit so the button cannot be used to flood.

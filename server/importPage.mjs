@@ -66,7 +66,7 @@ const BODY = `
         <div class="imp-card imp-yes">
           <h3>What comes over today</h3>
           <ul>
-            <li>The server name</li>
+            <li>The server name and icon</li>
             <li>Roles, with their names and colours</li>
             <li>Categories, in their order</li>
             <li>Text channels and voice rooms</li>
@@ -200,7 +200,7 @@ export function importPage() {
   return page({
     title: 'Import a Discord server into Cove',
     description:
-      'Move a Discord server to Cove: name, roles, categories, channels and topics. Read the six steps, what does not come over yet, and the limits before you start.',
+      'Move a Discord server to Cove: name, icon, roles, categories, channels and topics. Read the six steps, what does not come over yet, and the limits before you start.',
     path: '/import',
     body: BODY,
     css: CSS,

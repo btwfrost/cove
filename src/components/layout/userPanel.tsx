@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Headphones, LogOut, Mic, MicOff, Settings, VolumeX } from 'lucide-react';
+import { Gem, Headphones, LogOut, Mic, MicOff, Settings, VolumeX } from 'lucide-react';
 import { openModal, presenceOf, store, toast, useApp } from '../../lib/store';
 import { api } from '../../lib/api';
 import { setDeafened, setMuted } from '../../lib/voice';
@@ -61,6 +61,17 @@ export function UserPanel() {
             >
               <Settings size={15} className="text-slate-500" />
               Account settings
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                openModal({ kind: 'user-settings', tab: 'account' });
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-tide-300 hover:bg-tide-500/10"
+            >
+              <Gem size={15} />
+              Plans and upgrade
             </button>
             <button
               type="button"

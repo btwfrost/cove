@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, Bot, CheckCircle2, Copy, KeyRound, LogOut, Mail, ShieldAlert, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowLeft, Bot, CheckCircle2, Copy, ImagePlus, KeyRound, LogOut, Mail, Palette, ShieldAlert, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { askNotifyPermission, notifyEnabled, setNotifyEnabled } from '../lib/notify';
 import { ACCENTS, applyAccent, closeModal, store, toast, useApp } from '../lib/store';
@@ -14,12 +14,21 @@ import { PushToggle } from './pushToggle';
 import { SoundSettings } from './soundSettings';
 import { BlockedPeople } from './blockedPeople';
 import { PlanCard } from './support';
+import {
+  THEMES,
+  readAppearance,
+  safeBackgroundUrl,
+  saveAppearance,
+  type Appearance as AppearanceChoice,
+} from '../lib/theme';
+import { prepareImage } from '../lib/image';
 
-type Tab = 'profile' | 'account' | 'notifications' | 'privacy' | 'developer' | 'legal';
+type Tab = 'profile' | 'appearance' | 'account' | 'notifications' | 'privacy' | 'developer' | 'legal';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'profile', label: 'Profile' },
-  { id: 'account', label: 'Account and voice' },
+  { id: 'appearance', label: 'Appearance' },
+  { id: 'account', label: 'Account and plans' },
   { id: 'notifications', label: 'Notifications' },
   { id: 'privacy', label: 'Privacy and safety' },
   { id: 'developer', label: 'Developer' },
@@ -31,6 +40,7 @@ const LOCAL_VERSION = __COVE_VERSION__;
 
 const TAB_SLUGS: Record<Tab, string> = {
   profile: '/settings',
+  appearance: '/settings/appearance',
   account: '/settings/account',
   notifications: '/settings/notifications',
   privacy: '/settings/privacy',
@@ -128,6 +138,7 @@ export function UserSettings({ initialTab }: { initialTab?: string }) {
         <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
           <div className="mx-auto w-full max-w-2xl">
             {tab === 'profile' ? <Profile /> : null}
+            {tab === 'appearance' ? <Appearance /> : null}
             {tab === 'account' ? <Account /> : null}
             {tab === 'notifications' ? <Notifications /> : null}
             {tab === 'privacy' ? <Privacy /> : null}
@@ -285,6 +296,212 @@ function Profile() {
         </Button>
       </div>
     </form>
+  );
+}
+
+/** Theme and background choices. These stay on this device. */
+function Appearance() {
+  const user = useApp((state) => state.user);
+  const [choice, setChoice] = useState<AppearanceChoice>(() => {
+    const stored = readAppearance();
+    if (stored.customUrl) return stored;
+    return { ...stored, customUrl: user?.backgroundUrl ?? '' };
+  });
+  const [link, setLink] = useState(() => readAppearance().customUrl || user?.backgroundUrl || '');
+  const [busy, setBusy] = useState(false);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  function save(next: AppearanceChoice, message?: string) {
+    setChoice(next);
+    setLink(next.customUrl);
+    saveAppearance(next);
+    if (message) toast(message, 'success');
+  }
+
+  function applyUser(updated: User) {
+    store.set((state) => ({
+      user: state.user ? { ...state.user, ...updated } : state.user,
+    }));
+  }
+
+  async function upload(file: File | undefined) {
+    if (!file || busy) return;
+    setBusy(true);
+    try {
+      const blob = await prepareImage(file, 'background');
+      const { media } = await api.uploadImage(blob, 'background');
+      const { user: updated } = await api.updateMe({ backgroundMediaId: media.id });
+      applyUser(updated);
+      save({ ...choice, customUrl: media.url }, 'Background saved to your account.');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not use that picture.', 'error');
+    }
+    setBusy(false);
+    if (fileRef.current) fileRef.current.value = '';
+  }
+
+  async function removeBackground() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (choice.customUrl.startsWith('/api/media/')) {
+        const { user: updated } = await api.updateMe({ backgroundMediaId: null });
+        applyUser(updated);
+      }
+      save({ ...choice, customUrl: '' }, 'Background removed.');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not remove that picture.', 'error');
+    }
+    setBusy(false);
+  }
+
+  async function useLink() {
+    const clean = safeBackgroundUrl(link);
+    if (!clean) {
+      toast('Use an https image link, or upload a picture.', 'error');
+      return;
+    }
+    setBusy(true);
+    try {
+      if (user?.backgroundUrl) {
+        const { user: updated } = await api.updateMe({ backgroundMediaId: null });
+        applyUser(updated);
+      }
+      save({ ...choice, customUrl: clean }, 'Background saved on this device.');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not use that link.', 'error');
+    }
+    setBusy(false);
+  }
+
+  return (
+    <div className="space-y-4">
+      <section className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+        <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
+          <Palette size={15} className="text-tide-300" /> Theme
+        </p>
+        <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+          The theme covers the whole app: chat, settings, calls and pop-outs. It stays on this
+          device.
+        </p>
+        <div className="mt-3 grid gap-2 sm:grid-cols-2">
+          {THEMES.map((theme) => {
+            const active = choice.theme === theme.id;
+            return (
+              <button
+                key={theme.id}
+                type="button"
+                aria-pressed={active}
+                onClick={() => save({ ...choice, theme: theme.id })}
+                className={`overflow-hidden rounded-xl border text-left transition ${
+                  active
+                    ? 'border-tide-500/60 bg-tide-500/10'
+                    : 'border-ink-700 bg-ink-850 hover:border-ink-500'
+                }`}
+              >
+                <span
+                  className="block h-16 w-full"
+                  style={{ backgroundImage: theme.preview }}
+                  aria-hidden="true"
+                />
+                <span className="block px-3 py-2">
+                  <span className="flex items-center justify-between gap-2 text-sm font-medium text-white">
+                    {theme.label}
+                    {active ? <CheckCircle2 size={14} className="text-tide-300" /> : null}
+                  </span>
+                  <span className="mt-0.5 block text-[11px] leading-relaxed text-slate-500">
+                    {theme.hint}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+        <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
+          <ImagePlus size={15} className="text-tide-300" /> Your own background
+        </p>
+        <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+          Use a wide picture behind the whole app. PNG, JPEG, WebP or GIF. The picture is resized
+          before it is uploaded.
+        </p>
+
+        {choice.customUrl ? (
+          <div
+            className="mt-3 h-24 w-full rounded-xl border border-ink-600 bg-cover bg-center"
+            style={{ backgroundImage: `url("${choice.customUrl}")` }}
+            role="img"
+            aria-label="Your current background"
+          />
+        ) : null}
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => fileRef.current?.click()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-ink-600 px-2.5 py-1.5 text-xs font-medium text-slate-300 transition hover:border-ink-500 hover:text-white disabled:opacity-50"
+          >
+            <ImagePlus size={13} /> {busy ? 'Uploading…' : 'Upload a picture'}
+          </button>
+          {choice.customUrl ? (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void removeBackground()}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-ink-600 px-2.5 py-1.5 text-xs font-medium text-slate-400 transition hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-50"
+            >
+              <Trash2 size={13} /> Remove
+            </button>
+          ) : null}
+        </div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          className="hidden"
+          onChange={(event) => void upload(event.target.files?.[0])}
+        />
+
+        <label className="mt-3 block text-[0.7rem] font-semibold uppercase tracking-[0.14em] text-slate-400">
+          Or paste an image link
+        </label>
+        <div className="mt-1.5 flex flex-wrap gap-2">
+          <input
+            className={`${inputClass} min-w-0 flex-1`}
+            value={link}
+            onChange={(event) => setLink(event.target.value)}
+            placeholder="https://example.com/background.jpg"
+            inputMode="url"
+          />
+          <Button type="button" variant="ghost" disabled={busy} onClick={() => void useLink()}>
+            Use link
+          </Button>
+        </div>
+
+        <label className="mt-4 block text-[0.7rem] font-semibold uppercase tracking-[0.14em] text-slate-400">
+          Dim the picture <span className="normal-case tracking-normal text-slate-500">{choice.dim}%</span>
+        </label>
+        <input
+          type="range"
+          min={0}
+          max={80}
+          step={5}
+          value={choice.dim}
+          onChange={(event) => {
+            const next = { ...choice, dim: Number(event.target.value) };
+            setChoice(next);
+            saveAppearance(next);
+          }}
+          className="mt-1 w-full accent-tide-400"
+        />
+        <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+          A darker picture keeps messages easy to read.
+        </p>
+      </section>
+    </div>
   );
 }
 
@@ -1077,8 +1294,9 @@ function UpdateCard() {
     <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
       <p className="text-sm font-medium text-slate-200">Cove {LOCAL_VERSION}</p>
       <p className="mt-0.5 text-xs text-slate-500">
-        The Windows app updates itself. It checks on start and every six hours, downloads the new
-        build in the background, and asks you to restart. There is nothing to download here.
+        The page half of Cove updates as soon as the site does. The Windows shell checks on start,
+        every hour, and when you choose Check for updates. It downloads a new build in the
+        background and asks you to restart.
       </p>
     </div>
   );

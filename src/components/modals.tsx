@@ -54,7 +54,7 @@ export function Modals() {
     case 'reaction-role':
       return <ReactionRoleModal messageId={modal.messageId} channelId={modal.channelId} />;
     case 'user-settings':
-      return <UserSettings />;
+      return <UserSettings initialTab={modal.tab} />;
     case 'user-profile':
       return <UserProfileModal userId={modal.userId} guildId={modal.guildId} />;
     case 'join-invite':
@@ -219,8 +219,8 @@ function CreateGuild() {
         <div className="space-y-4">
           <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-3 text-xs leading-relaxed text-slate-400">
             Add your own Discord bot to the server, then paste its token here. Cove reads
-            the server once. The token is not saved. Channels, categories and roles are
-            copied; members and old messages are not.
+            the server once. The token is not saved. The icon, channels, categories and roles
+            are copied; members and old messages are not.
           </div>
           <Field label="Discord server ID">
             <input

@@ -1,4 +1,4 @@
-import { summary } from '../metrics.mjs';
+import { funnelRates, summary } from '../metrics.mjs';
 
 /**
  * The operator's first-week numbers. These are counters, not people: a day, a
@@ -16,6 +16,8 @@ export function addInsightsRoutes(router, deps) {
     const wanted = Number(req.query?.days);
     const days = Number.isFinite(wanted) ? Math.min(90, Math.max(1, Math.trunc(wanted))) : 14;
     const data = await summary(days);
-    res.json(data);
+    const totals = {};
+    for (const row of data.rows) totals[row.name] = (totals[row.name] ?? 0) + row.count;
+    res.json({ ...data, totals, rates: funnelRates(totals) });
   });
 }

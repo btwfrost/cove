@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Donate, Plans and Support are separate pages. Donate holds the one-time gifts, Plans explains the three account plans, and Support is a list of help topics. Account settings shows every plan and its limits in one place. The ? button opens Support only; a gem button opens plans and upgrades.
+
+- A new Appearance tab has five themes, including Deep space and see-through glass, plus a custom background picture or image link and a dim control.
+
+- The operator First week tab now shows funnel rates: visit to signup, signup to first message, and active to invite.
+
+- A Discord import now copies the server icon when Discord sends it. The import page and preview say so.
+
+- The Windows app checks for a shell update 15 seconds after start, every hour, and when it regains focus after an hour. The CI budget now builds production bytes instead of an unminified test build.
+
 - First-week counters for the operator: visits, new accounts, daily active accounts, joins, first messages and invites. They are one day and one number, never an address, name or message. The numbers are on a new **First week** tab in the operator inbox.
 
 - The Get started checklist has a fifth step, **Invite someone**, and the invite dialog has a phone share button. An empty text channel now offers **Invite someone** instead of only the words "This is the start".

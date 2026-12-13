@@ -448,7 +448,7 @@ const BODY = `
           <div class="l-cta">
             <a class="l-btn l-btn-primary" href="/app?mode=register">Create your free account</a>
             <a class="l-btn l-btn-ghost" href="/app">Sign in</a>
-            <a class="l-btn l-btn-ghost" href="/support#donate">Donate</a>
+            <a class="l-btn l-btn-ghost" href="/donate">Donate</a>
           </div>
           <ul class="l-trust">
             <li>No phone number</li>

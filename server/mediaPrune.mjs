@@ -28,7 +28,10 @@ export async function pruneMediaOnce(now = Date.now()) {
           SELECT 1 FROM dm_messages x WHERE x.media_id = m.id OR m.id = ANY(x.media_ids)
         )
         AND NOT EXISTS (
-          SELECT 1 FROM users u WHERE u.avatar_media_id = m.id OR u.banner_media_id = m.id
+          SELECT 1 FROM users u
+           WHERE u.avatar_media_id = m.id
+              OR u.banner_media_id = m.id
+              OR u.background_media_id = m.id
         )
         AND NOT EXISTS (SELECT 1 FROM guilds g WHERE g.icon_media_id = m.id)
       LIMIT ${BATCH}`,
