@@ -319,6 +319,16 @@ export const api = {
       method: 'POST',
       body: json(body),
     }),
+  renameGuildEmoji: (guildId: string, emojiId: string, name: string) =>
+    request<{ ok: true; name: string }>(`/guilds/${guildId}/emojis/${emojiId}`, {
+      method: 'PATCH',
+      body: json({ name }),
+    }),
+  reorderGuildEmojis: (guildId: string, ids: string[]) =>
+    request<{ ok: true }>(`/guilds/${guildId}/emojis/order`, {
+      method: 'PUT',
+      body: json({ ids }),
+    }),
   deleteGuildEmoji: (guildId: string, emojiId: string) =>
     request<{ ok: true }>(`/guilds/${guildId}/emojis/${emojiId}`, { method: 'DELETE' }),
 
@@ -617,8 +627,9 @@ export const api = {
         categories: { name: string; position: number }[];
         channels: { name: string; type: 'text' | 'voice'; topic: string; position: number }[];
         roles: { name: string; color: string; position: number }[];
+        emojis: { name: string; url: string }[];
         warnings: string[];
-        counts: { categories: number; channels: number; roles: number };
+        counts: { categories: number; channels: number; roles: number; emojis: number };
       };
     }>('/import/discord/preview', { method: 'POST', body: json(body) }),
   discordImport: (body: { guildId: string; token: string }) =>
@@ -715,6 +726,13 @@ export const api = {
     }),
   unsaveMessage: (id: string) =>
     request<{ ok: true }>(`/messages/${id}/save`, { method: 'DELETE' }),
+  saveDmMessage: (id: string) =>
+    request<{ ok: true; savedAt: number; alreadySaved: boolean }>(`/dm-messages/${id}/save`, {
+      method: 'PUT',
+      body: json({}),
+    }),
+  unsaveDmMessage: (id: string) =>
+    request<{ ok: true }>(`/dm-messages/${id}/save`, { method: 'DELETE' }),
   pins: (channelId: string) =>
     request<{ pins: PinnedMessage[] }>(`/channels/${channelId}/pins`),
   pinMessage: (id: string) =>

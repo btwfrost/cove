@@ -255,7 +255,7 @@ function CreateGuild() {
               <p className="text-sm font-semibold text-white">{preview.name}</p>
               <p className="mt-1 text-xs text-slate-400">
                 {preview.counts.categories} categories · {preview.counts.channels} channels ·{' '}
-                {preview.counts.roles} roles
+                {preview.counts.roles} roles · {preview.counts.emojis} emoji
               </p>
               <p className="mt-2 text-xs leading-relaxed text-slate-500">
                 The server is made only when you press Import. Nothing has changed in Discord.

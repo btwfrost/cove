@@ -4,9 +4,11 @@
 
 - Custom emoji: an owner or admin adds pictures in Server settings → Emoji, and anyone in the server can type `:party_parrot:` to show one. Up to 50 per server, each under 512 KB. The picture reads only for members of that server, and deleting the emoji deletes its picture.
 
-- Saved messages: the bookmark on a message keeps it in a private list, and the bookmark in the channel header opens that list from any server. Up to 200 per account. A saved picture or file shows in the list, and opening a save puts the message in view. A deleted message leaves the list.
+- Saved messages: the bookmark on a message keeps it in a private list, and the bookmark in the channel header opens that list from any server or direct message. Up to 200 per account. A saved picture or file shows in the list, opening a save puts the message in view, and the list has a search box. A deleted message leaves the list.
 
-- A camera in voice rooms and direct calls, next to screen share. One person sends one picture at a time. The site now allows the camera for its own pages; before, the security header blocked it.
+- The emoji list in Server settings can rename an emoji, move it up or down, and shows how many messages used each name. A Discord import now copies the server's custom emoji too.
+
+- A camera in voice rooms, direct calls and hangouts, next to screen share. One person sends one picture at a time. The site now allows the camera for its own pages; before, the security header blocked it. A small menu beside the camera button picks the camera, swaps the front and back camera on a phone, and turns the mirror on or off.
 
 - Server settings is opaque over chat again: its full-page surface had dropped to 86% and the channel names showed through the labels.
 

@@ -17,6 +17,9 @@ const DISCORD_API = String(process.env.DISCORD_API_BASE || 'https://discord.com/
   '',
 );
 const MAX_ROLES = 20;
+const MAX_EMOJIS = 50;
+const EMOJI_NAME = /^[a-z0-9_]{2,24}$/;
+const DISCORD_MEDIA = /^https:\/\/cdn\.discordapp\.com\/emojis\/\d{17,20}\.(png|gif)\?size=64$/;
 
 function hexColor(value) {
   const number = Number(value);
@@ -82,6 +85,18 @@ function validToken(value) {
   return /^[A-Za-z0-9._-]{20,200}$/.test(String(value ?? ''));
 }
 
+/** Discord emoji names allow dots and spaces; Cove names use underscores. */
+function cleanEmojiName(value) {
+  const name = String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 24);
+  return EMOJI_NAME.test(name) ? name : null;
+}
+
 /**
  * Read the server and turn Discord's shape into the layout Cove can make.
  * Nothing is written here, so a preview is safe and repeatable.
@@ -98,10 +113,13 @@ export async function previewDiscord(guildId, token) {
     throw error;
   }
 
-  const [guild, rawChannels, rawRoles] = await Promise.all([
+  const [guild, rawChannels, rawRoles, rawEmojis] = await Promise.all([
     discordGet(`/guilds/${guildId}`, token),
     discordGet(`/guilds/${guildId}/channels`, token),
     discordGet(`/guilds/${guildId}/roles`, token),
+    // Reading custom emoji needs Manage Expressions. A bot without it can
+    // still copy the structure, so a refusal here is not fatal.
+    discordGet(`/guilds/${guildId}/emojis`, token).catch(() => null),
   ]);
   if (!Array.isArray(rawChannels) || !Array.isArray(rawRoles)) {
     const error = new Error('Discord sent an unexpected answer.');
@@ -189,6 +207,31 @@ export async function previewDiscord(guildId, token) {
     warnings.push('Roles called Member or Admin may overlap with Cove built-in roles.');
   }
 
+  const emojis = [];
+  if (rawEmojis === null) {
+    warnings.push('Custom emoji could not be read. The bot needs Manage Expressions.');
+  } else {
+    for (const row of Array.isArray(rawEmojis) ? rawEmojis : []) {
+      if (emojis.length >= MAX_EMOJIS) {
+        warnings.push(`Kept the first ${MAX_EMOJIS} custom emoji.`);
+        break;
+      }
+      const name = cleanEmojiName(row?.name);
+      if (!name) {
+        warnings.push(`Skipped emoji “${String(row?.name ?? '')}”: that name is not allowed.`);
+        continue;
+      }
+      if (emojis.some((emoji) => emoji.name === name)) {
+        warnings.push(`Skipped a second emoji called “${name}”.`);
+        continue;
+      }
+      if (!/^\d{17,20}$/.test(String(row?.id ?? ''))) continue;
+      const url = `https://cdn.discordapp.com/emojis/${row.id}.${row.animated ? 'gif' : 'png'}?size=64`;
+      if (!DISCORD_MEDIA.test(url)) continue;
+      emojis.push({ name, url });
+    }
+  }
+
   const nameCheck = cleanGuildName(String(guild.name ?? ''));
   const name = nameCheck.ok ? nameCheck.value : 'Imported from Discord';
   return {
@@ -201,13 +244,19 @@ export async function previewDiscord(guildId, token) {
     categories,
     channels,
     roles,
+    emojis,
     warnings: [
       ...warnings,
       'Members are not copied. Invite them to the new Cove server yourself.',
       'Old messages are not copied in this first release.',
       'Discord role permissions are not copied. Check each role in Cove.',
     ],
-    counts: { categories: categories.length, channels: channels.length, roles: roles.length },
+    counts: {
+      categories: categories.length,
+      channels: channels.length,
+      roles: roles.length,
+      emojis: emojis.length,
+    },
   };
 }
 
@@ -298,6 +347,49 @@ export async function importDiscord({ userId, guildId, token, deps }) {
     throw error;
   }
   const warnings = [...structure.warnings];
+  // Pictures are fetched after the structure, so one failed emoji does not
+  // roll back the server the owner just made.
+  let emojiCount = 0;
+  for (const [index, emoji] of structure.emojis.entries()) {
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8_000);
+      let bytes;
+      try {
+        const response = await fetch(emoji.url, {
+          headers: { accept: 'image/png,image/gif', 'user-agent': 'CoveImport/1' },
+          signal: controller.signal,
+        });
+        if (!response.ok) throw new Error('Discord did not send the emoji.');
+        bytes = Buffer.from(await response.arrayBuffer());
+      } finally {
+        clearTimeout(timer);
+      }
+      if (bytes.length === 0 || bytes.length > 512 * 1024) throw new Error('Too large.');
+      const mime = deps.imageMime(bytes);
+      if (!mime) throw new Error('Not a picture.');
+      const mediaId = crypto.randomUUID();
+      await saveMedia({
+        id: mediaId,
+        ownerId: userId,
+        kind: 'emoji',
+        mime,
+        bytes,
+        createdAt: Date.now(),
+      });
+      await run(
+        `INSERT INTO guild_emojis (id, guild_id, name, media_id, created_by, created_at, position)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [crypto.randomUUID(), coveGuildId, emoji.name, mediaId, userId, Date.now(), index + 1],
+      );
+      emojiCount += 1;
+    } catch {
+      warnings.push(`The emoji “${emoji.name}” could not be copied.`);
+    }
+  }
+  if (emojiCount) {
+    warnings.push(`${emojiCount} custom emoji copied. They are in Server settings → Emoji.`);
+  }
   if (structure.iconUrl) {
     try {
       // The URL is built only from Discord's numeric server id and its hex

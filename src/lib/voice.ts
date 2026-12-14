@@ -353,6 +353,73 @@ export async function stopScreenShare() {
   await removeScreenFromPeers();
 }
 
+
+const CAMERA_DEVICE_KEY = 'cove.camera.device';
+const CAMERA_FACING_KEY = 'cove.camera.facing';
+const MIRROR_KEY = 'cove.camera.mirror';
+
+function readCameraPref(key: string): string {
+  try {
+    return localStorage.getItem(key) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function saveCameraPref(key: string, value: string) {
+  try {
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    /* private mode is fine */
+  }
+}
+
+let cameraDevice = readCameraPref(CAMERA_DEVICE_KEY);
+let cameraFacing: 'user' | 'environment' =
+  readCameraPref(CAMERA_FACING_KEY) === 'environment' ? 'environment' : 'user';
+let cameraMirrored = readCameraPref(MIRROR_KEY) === 'on';
+
+/** True when the person wants their own camera picture turned around. */
+export function cameraMirror(): boolean {
+  return cameraMirrored;
+}
+
+export function setCameraMirror(on: boolean) {
+  cameraMirrored = on;
+  saveCameraPref(MIRROR_KEY, on ? 'on' : 'off');
+  changedCameras();
+}
+
+export function cameraFacingMode(): 'user' | 'environment' {
+  return cameraFacing;
+}
+
+export function cameraDeviceId(): string {
+  return cameraDevice;
+}
+
+/** Picks one camera. A running camera restarts on the new device. */
+export function setCameraDevice(deviceId: string) {
+  cameraDevice = deviceId;
+  saveCameraPref(CAMERA_DEVICE_KEY, deviceId);
+  if (isCameraOn()) void restartCamera();
+}
+
+/** Swaps the front and back camera on a phone. */
+export async function flipCamera() {
+  cameraDevice = '';
+  saveCameraPref(CAMERA_DEVICE_KEY, '');
+  cameraFacing = cameraFacing === 'user' ? 'environment' : 'user';
+  saveCameraPref(CAMERA_FACING_KEY, cameraFacing);
+  if (isCameraOn()) await restartCamera();
+}
+
+async function restartCamera() {
+  await stopCamera();
+  await startCamera();
+}
+
 /* ------------------------------------------------------------------ camera */
 
 let cameraStream: MediaStream | null = null;
@@ -443,7 +510,9 @@ export async function startCamera(): Promise<boolean> {
         width: { ideal: 1280 },
         height: { ideal: 720 },
         frameRate: { ideal: 24, max: 30 },
-        facingMode: 'user',
+        ...(cameraDevice
+          ? { deviceId: { ideal: cameraDevice } }
+          : { facingMode: { ideal: cameraFacing } }),
       },
       audio: false,
     });

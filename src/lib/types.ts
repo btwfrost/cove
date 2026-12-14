@@ -107,15 +107,21 @@ export type GuildEmoji = {
   id: string;
   name: string;
   url: string;
+  /** Listed only by the emoji manager, not by the guild payload. */
+  uses?: number;
+  position?: number;
 };
 
 /** One message a person kept for later. */
 export type SavedMessage = {
   id: string;
-  channelId: string;
-  channelName: string;
-  guildId: string;
-  guildName: string;
+  /** Null in a direct message, where there is no channel or server. */
+  channelId: string | null;
+  channelName: string | null;
+  guildId: string | null;
+  guildName: string | null;
+  dmId?: string | null;
+  dmName?: string | null;
   authorId: string;
   authorName: string;
   authorColor: string;

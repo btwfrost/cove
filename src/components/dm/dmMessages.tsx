@@ -3,6 +3,7 @@ import { dayLabel } from '../../lib/time';
 import type { GuildMember, Message, User } from '../../lib/types';
 import { buildMentionSet } from '../../lib/mentions';
 import { store, useApp } from '../../lib/store';
+import { takeJump } from '../../lib/jump';
 import { Avatar, Banner } from '../ui';
 import { MessageRow, sameDay } from '../chat';
 import { NO_MESSAGES, asMember } from './shared';
@@ -67,6 +68,32 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
     }
   }
 
+  /** Put a saved message in the middle of the view, loading older pages. */
+  function jumpToDmMessage(messageId: string) {
+    let cancelled = false;
+    let pages = 0;
+    const find = () => {
+      if (cancelled) return;
+      const node = scrollRef.current;
+      if (!node) return;
+      const target = node.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
+      if (target) {
+        stick.current = false;
+        target.scrollIntoView({ block: 'center' });
+        target.classList.add('rounded-lg', 'ring-2', 'ring-tide-400/70');
+        window.setTimeout(() => target.classList.remove('ring-2', 'ring-tide-400/70'), 2400);
+        return;
+      }
+      if (pages++ < 8 && hasMore.current) {
+        void loadOlderDm().then(() => window.requestAnimationFrame(find));
+      }
+    };
+    window.requestAnimationFrame(find);
+    return () => {
+      cancelled = true;
+    };
+  }
+
   function loadOlderDm() {
     if (olderRun.current) return olderRun.current;
     loadingOlder.current = true;
@@ -77,6 +104,26 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
     olderRun.current = run;
     return run;
   }
+
+  // A save from another conversation arrives with the thread: wait for its
+  // first page, then find the row. An open thread uses the event below.
+  useEffect(() => {
+    if (!hasMessages) return;
+    const want = takeJump(`dm:${dmId}`);
+    if (!want) return;
+    return jumpToDmMessage(want.messageId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dmId, hasMessages]);
+
+  useEffect(() => {
+    const onJump = () => {
+      const want = takeJump(`dm:${dmId}`);
+      if (want) jumpToDmMessage(want.messageId);
+    };
+    window.addEventListener('cove:jump-message', onJump);
+    return () => window.removeEventListener('cove:jump-message', onJump);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dmId]);
 
   async function loadOlderOnScroll() {
     if (restoring.current || loadingOlder.current || !hasMore.current) return;

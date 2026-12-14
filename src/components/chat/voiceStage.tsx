@@ -1,22 +1,38 @@
 import { useState, useSyncExternalStore } from 'react';
-import { Headphones, Mic, MicOff, PhoneOff, Video, VideoOff, Volume2, VolumeX } from 'lucide-react';
+import {
+  Headphones,
+  Mic,
+  MicOff,
+  MonitorUp,
+  PhoneOff,
+  Video,
+  VideoOff,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { guildById, useApp } from '../../lib/store';
 import { joinVoice, leaveVoice } from '../../lib/socket';
 import {
   cameraFeeds,
+  cameraMirror,
   camerasVersion,
   isCameraOn,
   retryVoice,
+  screenShares,
+  screensVersion,
   setDeafened,
   setMuted,
   startCamera,
   stopCamera,
   subscribeCameras,
+  subscribeScreens,
   subscribeVoiceHealth,
   voiceHealthSnapshot,
 } from '../../lib/voice';
 import type { GuildMember } from '../../lib/types';
 import { Avatar, StatusDot } from '../ui';
+import { CameraMenu } from '../cameraMenu';
+import { VideoSurface } from '../videoSurface';
 
 const NO_MEMBERS: GuildMember[] = [];
 const NO_OCCUPANTS: { userId: string; muted: boolean; deafened: boolean }[] = [];
@@ -61,7 +77,9 @@ export function VoiceStage({
   const [busy, setBusy] = useState(false);
   const health = useSyncExternalStore(subscribeVoiceHealth, voiceHealthSnapshot);
   useSyncExternalStore(subscribeCameras, camerasVersion, () => 0);
+  useSyncExternalStore(subscribeScreens, screensVersion, () => 0);
   const feeds = cameraFeeds();
+  const shares = screenShares();
   const camera = isCameraOn();
   // The talker's own ring, so the button shows the microphone is live.
   const speakingNow = Boolean(own?.id && voice.speaking[own.id]);
@@ -200,6 +218,7 @@ export function VoiceStage({
                 {camera ? <VideoOff size={16} /> : <Video size={16} />}
                 {camera ? 'Stop camera' : 'Camera'}
               </button>
+              <CameraMenu />
               <button
                 type="button"
                 onClick={() => leaveVoice()}
@@ -262,7 +281,47 @@ export function VoiceStage({
                   {feed.local ? <span className="text-slate-500">· you</span> : null}
                 </div>
                 {/* Audio comes from the hidden player, so this element stays muted. */}
-                <CameraVideo stream={feed.stream} muted mirror={feed.local} />
+                <VideoSurface
+                  stream={feed.stream}
+                  muted
+                  mirror={feed.local && cameraMirror()}
+                  className="max-h-[260px] w-full"
+                />
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {shares.length ? (
+        <div className="w-full max-w-2xl space-y-2">
+          {shares.map((share) => {
+            const member = members.find((entry) => entry.id === share.userId);
+            const label =
+              member?.displayName ?? (share.userId === own?.id ? own?.displayName : null) ?? 'Someone';
+            return (
+              <div
+                key={`screen-${share.userId}`}
+                className="overflow-hidden rounded-2xl border border-ink-700 bg-black"
+              >
+                <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] text-slate-400">
+                  <MonitorUp size={11} className="text-tide-300" />
+                  <span className="truncate">{label}</span>
+                  <span className="text-slate-500">· shared screen</span>
+                </div>
+                <video
+                  autoPlay
+                  playsInline
+                  controls
+                  muted={share.local}
+                  title={`${label}'s shared screen`}
+                  className="max-h-[46vh] w-full bg-black object-contain"
+                  ref={(element) => {
+                    if (!element) return;
+                    if (element.srcObject !== share.stream) element.srcObject = share.stream;
+                    void element.play().catch(() => undefined);
+                  }}
+                />
               </div>
             );
           })}
@@ -279,29 +338,5 @@ export function VoiceStage({
         <span>Voice and camera go straight between browsers. Nothing is recorded.</span>
       </p>
     </div>
-  );
-}
-
-function CameraVideo({
-  stream,
-  muted,
-  mirror,
-}: {
-  stream: MediaStream;
-  muted: boolean;
-  mirror: boolean;
-}) {
-  return (
-    <video
-      autoPlay
-      playsInline
-      muted={muted}
-      className={`max-h-[260px] w-full bg-black object-cover ${mirror ? '[transform:scaleX(-1)]' : ''}`}
-      ref={(element) => {
-        if (!element) return;
-        if (element.srcObject !== stream) element.srcObject = stream;
-        void element.play().catch(() => undefined);
-      }}
-    />
   );
 }

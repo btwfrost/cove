@@ -2,6 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { Maximize2, Mic, MicOff, MonitorUp, PhoneOff, Video, VideoOff } from 'lucide-react';
 import {
   cameraFeeds,
+  cameraMirror,
   camerasVersion,
   screenShares,
   screensVersion,
@@ -10,6 +11,8 @@ import {
 } from '../../lib/voice';
 import type { User } from '../../lib/types';
 import { Avatar } from '../ui';
+import { CameraMenu } from '../cameraMenu';
+import { VideoSurface } from '../videoSurface';
 
 export type IncomingCallInfo = {
   userId: string;
@@ -131,6 +134,7 @@ export function CallBar({
       >
         {camera ? <VideoOff size={15} /> : <Video size={15} />}
       </button>
+      {onCamera ? <CameraMenu /> : null}
       <button
         type="button"
         onClick={onLeave}
@@ -168,18 +172,11 @@ export function DmScreens() {
               LIVE
             </span>
           </div>
-          <video
-            autoPlay
-            playsInline
+          <VideoSurface
+            stream={feed.stream}
             muted
-            className={`max-h-[320px] w-full bg-black object-cover ${
-              feed.local ? '[transform:scaleX(-1)]' : ''
-            }`}
-            ref={(element) => {
-              if (!element) return;
-              if (element.srcObject !== feed.stream) element.srcObject = feed.stream;
-              void element.play().catch(() => undefined);
-            }}
+            mirror={feed.local && cameraMirror()}
+            className="max-h-[320px] w-full"
           />
         </div>
       ))}

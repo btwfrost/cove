@@ -115,12 +115,15 @@ export function MessageRow({
 
   async function toggleSaved() {
     try {
+      const dm = Boolean(message.dmId);
       if (saved) {
-        await api.unsaveMessage(message.id);
+        if (dm) await api.unsaveDmMessage(message.id);
+        else await api.unsaveMessage(message.id);
         setSavedLocal(message.id, false);
         toast('Removed from saved.', 'info');
       } else {
-        await api.saveMessage(message.id);
+        if (dm) await api.saveDmMessage(message.id);
+        else await api.saveMessage(message.id);
         setSavedLocal(message.id, true);
         toast('Saved. Find it under the bookmark in the header.', 'success');
       }
@@ -483,7 +486,7 @@ export function MessageRow({
             <BadgeCheck size={14} />
           </ToolButton>
         ) : null}
-        {!message.dmId && !editing && !message.pending ? (
+        {!editing && !message.pending ? (
           <ToolButton
             title={saved ? 'Remove from saved' : 'Save message'}
             onClick={() => void toggleSaved()}

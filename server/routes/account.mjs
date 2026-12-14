@@ -1154,8 +1154,11 @@ export function addAccountRoutes(express, router, deps) {
     });
 
     // The saved list is small and the bookmark on a message reads it at once.
-    const savedRows = await all('SELECT message_id FROM saved_messages WHERE user_id = $1', [
-      userId,
+    // Channel messages and direct messages share one set of saved ids. The
+    // two id spaces are separate, so one list of ids is enough on the client.
+    const [savedRows, savedDmRows] = await Promise.all([
+      all('SELECT message_id FROM saved_messages WHERE user_id = $1', [userId]),
+      all('SELECT dm_message_id FROM saved_dm_messages WHERE user_id = $1', [userId]),
     ]);
 
     res.json({
@@ -1170,7 +1173,10 @@ export function addAccountRoutes(express, router, deps) {
       readState,
       channelMeta,
       notificationPrefs,
-      savedIds: savedRows.map((row) => row.message_id),
+      savedIds: [
+        ...savedRows.map((row) => row.message_id),
+        ...savedDmRows.map((row) => row.dm_message_id),
+      ],
       siteOrigin: process.env.SITE_ORIGIN || null,
     });
   });

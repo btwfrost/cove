@@ -511,7 +511,7 @@ async function guildPayload(guildId, userId) {
     [guildId],
   );
   const emojiRows = await all(
-    'SELECT id, name, media_id FROM guild_emojis WHERE guild_id = $1 ORDER BY name LIMIT 100',
+    'SELECT id, name, media_id FROM guild_emojis WHERE guild_id = $1 ORDER BY position, name LIMIT 100',
     [guildId],
   );
   return {

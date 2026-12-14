@@ -4,6 +4,7 @@ import { Headphones, Mic, MicOff, MonitorUp, PhoneOff, Video, VideoOff, VolumeX 
 import { channelById, guildById, useApp } from '../../lib/store';
 import {
   cameraFeeds,
+  cameraMirror,
   camerasVersion,
   isCameraOn,
   isScreenSharing,
@@ -24,6 +25,8 @@ import { leaveVoice } from '../../lib/socket';
 import { toast } from '../../lib/store';
 import { SpeakingMic } from '../chat/voiceStage';
 import { IconButton } from './iconButton';
+import { CameraMenu } from '../cameraMenu';
+import { VideoSurface } from '../videoSurface';
 
 /** An empty room is closed after this long, so a call cannot sit open all day. */
 const ALONE_LIMIT_MS = 60 * 60 * 1000;
@@ -146,6 +149,7 @@ export function VoiceDock() {
               {isCameraOn() ? <VideoOff size={15} /> : <Video size={15} />}
             </IconButton>
           ) : null}
+          {voice.channelId ? <CameraMenu /> : null}
           {voice.channelId ? (
             <IconButton
               active={isScreenSharing()}
@@ -193,10 +197,9 @@ function ScreenShareLayerContent() {
   const activeChannelId = useApp((state) => state.activeChannelId);
 
   if (shares.length === 0 && feeds.length === 0) return null;
-  // A camera already shows in the room stage; a second copy on top hid the
-  // room controls. A shared screen has no place in the stage, so it keeps its
-  // floating window even when the room is open.
-  if (view === 'guild' && activeChannelId === voice.channelId && shares.length === 0) return null;
+  // The room stage already shows every camera and every screen. A floating
+  // copy on top hid the call controls, and showed the same camera twice.
+  if (view === 'guild' && activeChannelId === voice.channelId) return null;
   // A DM already shows the picture in its own thread card. Two copies of the
   // same screen, one labelled "Someone", looked like a glitch. A hangout shows
   // its own call bar and has no share button yet.
@@ -220,18 +223,11 @@ function ScreenShareLayerContent() {
             <span className="truncate">{nameOf(feed.userId)}</span>
             {feed.local ? <span className="text-slate-500">· your camera</span> : null}
           </div>
-          <video
-            autoPlay
-            playsInline
+          <VideoSurface
+            stream={feed.stream}
             muted
-            className={`max-h-[46vh] w-full bg-ink-950 object-cover ${
-              feed.local ? '[transform:scaleX(-1)]' : ''
-            }`}
-            ref={(element) => {
-              if (!element) return;
-              if (element.srcObject !== feed.stream) element.srcObject = feed.stream;
-              void element.play().catch(() => undefined);
-            }}
+            mirror={feed.local && cameraMirror()}
+            className="max-h-[46vh] w-full"
           />
         </div>
       ))}

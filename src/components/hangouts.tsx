@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, useSyncExternalStore } from 'react';
 import {
   ArrowLeft,
   Loader2,
@@ -10,13 +10,26 @@ import {
   Plus,
   Send,
   UsersRound,
+  Video,
+  VideoOff,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { closeModal, store, toast, useApp } from '../lib/store';
 import { joinVoice, leaveVoice } from '../lib/socket';
-import { setMuted } from '../lib/voice';
+import {
+  cameraFeeds,
+  cameraMirror,
+  camerasVersion,
+  isCameraOn,
+  setMuted,
+  startCamera,
+  stopCamera,
+  subscribeCameras,
+} from '../lib/voice';
 import type { Hangout, HangoutMessage, User } from '../lib/types';
 import { Avatar, Button, Field, Modal, inputClass } from './ui';
+import { CameraMenu } from './cameraMenu';
+import { VideoSurface } from './videoSurface';
 
 /**
  * Hangouts: a small group chat with friends and a voice room in the same
@@ -247,6 +260,13 @@ function HangoutChat({
   const inCall = voice.channelId === roomId;
   const room = useApp((state) => state.voiceRooms[roomId] ?? EMPTY_ROOM);
   const inRoom = room.filter((person) => person.userId !== me?.id).length + (inCall ? 1 : 0);
+  useSyncExternalStore(subscribeCameras, camerasVersion, () => 0);
+  const feeds = inCall ? cameraFeeds() : [];
+  const camera = inCall && isCameraOn();
+  const nameOf = (userId: string) =>
+    userId === me?.id
+      ? (me?.displayName ?? 'You')
+      : (hangout.members.find((member) => member.id === userId)?.displayName ?? 'Someone');
 
   // Closing the window ends this call. A hangout call has no hidden dock, so
   // leaving is honest instead of a voice call with no visible controls.
@@ -331,6 +351,21 @@ function HangoutChat({
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  if (camera) void stopCamera();
+                  else void startCamera();
+                }}
+                title={camera ? 'Turn the camera off' : 'Turn the camera on'}
+                aria-label={camera ? 'Turn the camera off' : 'Turn the camera on'}
+                className={`rounded-lg p-1.5 transition ${
+                  camera ? 'bg-tide-500/20 text-tide-200' : 'text-slate-300 hover:bg-ink-700'
+                }`}
+              >
+                {camera ? <VideoOff size={15} /> : <Video size={15} />}
+              </button>
+              <CameraMenu />
+              <button
+                type="button"
                 onClick={() => leaveVoice()}
                 title="Leave the call"
                 aria-label="Leave the call"
@@ -354,6 +389,28 @@ function HangoutChat({
           )}
         </div>
       </div>
+      {feeds.length ? (
+        <div className="mb-2 grid grid-cols-2 gap-1.5">
+          {feeds.map((feed) => (
+            <div
+              key={feed.userId}
+              className="overflow-hidden rounded-xl border border-ink-700 bg-black"
+            >
+              <div className="flex items-center gap-1 px-2 py-1 text-[10px] text-slate-400">
+                <Video size={10} className="text-tide-300" />
+                <span className="truncate">{nameOf(feed.userId)}</span>
+                {feed.local ? <span className="text-slate-500">· you</span> : null}
+              </div>
+              <VideoSurface
+                stream={feed.stream}
+                muted
+                mirror={feed.local && cameraMirror()}
+                className="max-h-[150px] w-full"
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
       <div className="min-h-48 flex-1 space-y-3 overflow-y-auto rounded-xl border border-ink-700 bg-ink-900/60 p-3">
         {loading ? (
           <p className="flex items-center gap-2 text-xs text-slate-500">

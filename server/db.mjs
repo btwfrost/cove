@@ -576,6 +576,9 @@ CREATE TABLE IF NOT EXISTS guild_emojis (
   UNIQUE (guild_id, name)
 );
 CREATE INDEX IF NOT EXISTS idx_guild_emojis_guild ON guild_emojis(guild_id, name);
+ALTER TABLE guild_emojis ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0;
+-- How many messages used this name. The message route adds one per send.
+ALTER TABLE guild_emojis ADD COLUMN IF NOT EXISTS uses INTEGER NOT NULL DEFAULT 0;
 -- A message one person kept for later. It is private and follows the message:
 -- a deleted message leaves the saved list too.
 CREATE TABLE IF NOT EXISTS saved_messages (
@@ -585,6 +588,15 @@ CREATE TABLE IF NOT EXISTS saved_messages (
   PRIMARY KEY (user_id, message_id)
 );
 CREATE INDEX IF NOT EXISTS idx_saved_messages_user ON saved_messages(user_id, saved_at DESC);
+-- A saved direct message. It lives beside the channel list because a DM has no
+-- channel or server to join.
+CREATE TABLE IF NOT EXISTS saved_dm_messages (
+  user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  dm_message_id TEXT NOT NULL REFERENCES dm_messages(id) ON DELETE CASCADE,
+  saved_at      BIGINT NOT NULL,
+  PRIMARY KEY (user_id, dm_message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_saved_dm_user ON saved_dm_messages(user_id, saved_at DESC);
 `;
 
 /** Creates the tables. Safe to run on every boot. */

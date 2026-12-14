@@ -1055,7 +1055,9 @@ export function addGuildRoutes(router, deps) {
     const mine = await membership(req.params.guildId, req.user.id);
     if (!mine) return fail(res, 404, 'Server not found.');
     const rows = await all(
-      'SELECT id, name, media_id, created_at FROM guild_emojis WHERE guild_id = $1 ORDER BY name LIMIT $2',
+      `SELECT id, name, media_id, uses, position, created_at
+         FROM guild_emojis WHERE guild_id = $1
+        ORDER BY position, name LIMIT $2`,
       [req.params.guildId, MAX_EMOJIS],
     );
     res.json({
@@ -1063,6 +1065,8 @@ export function addGuildRoutes(router, deps) {
         id: row.id,
         name: row.name,
         url: `/api/media/${row.media_id}`,
+        uses: row.uses,
+        position: row.position,
         createdAt: row.created_at,
       })),
     });
@@ -1098,10 +1102,15 @@ export function addGuildRoutes(router, deps) {
     }
 
     const id = crypto.randomUUID();
+    const last = await one(
+      'SELECT COALESCE(MAX(position), 0) AS top FROM guild_emojis WHERE guild_id = $1',
+      [req.params.guildId],
+    );
     try {
       await run(
-        'INSERT INTO guild_emojis (id, guild_id, name, media_id, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
-        [id, req.params.guildId, name, mediaId, req.user.id, now()],
+        `INSERT INTO guild_emojis (id, guild_id, name, media_id, created_by, created_at, position)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [id, req.params.guildId, name, mediaId, req.user.id, now(), (last?.top ?? 0) + 1],
       );
     } catch {
       return fail(res, 409, 'That name is already taken in this server.');
@@ -1109,6 +1118,54 @@ export function addGuildRoutes(router, deps) {
 
     await broadcastGuild(req.params.guildId, { type: 'guild:emojis', guildId: req.params.guildId });
     res.status(201).json({ emoji: { id, name, url: `/api/media/${mediaId}` } });
+  });
+
+  router.patch('/guilds/:guildId/emojis/:emojiId', requireAuth, async (req, res) => {
+    const access = await guildAccess(req.params.guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const name = String(req.body?.name ?? '').trim().toLowerCase();
+    if (!EMOJI_NAME.test(name)) {
+      return fail(res, 400, 'Use 2 to 24 letters, numbers or underscores, like party_parrot.');
+    }
+    const row = await one('SELECT id FROM guild_emojis WHERE id = $1 AND guild_id = $2', [
+      req.params.emojiId,
+      req.params.guildId,
+    ]);
+    if (!row) return fail(res, 404, 'That emoji is gone.');
+    try {
+      await run('UPDATE guild_emojis SET name = $1 WHERE id = $2', [name, row.id]);
+    } catch {
+      return fail(res, 409, 'That name is already taken in this server.');
+    }
+    await broadcastGuild(req.params.guildId, { type: 'guild:emojis', guildId: req.params.guildId });
+    res.json({ ok: true, name });
+  });
+
+  // The emoji panel sends the whole order after a move. Every id must belong
+  // to this server, so a stranger's id cannot be given a position here.
+  router.put('/guilds/:guildId/emojis/order', requireAuth, async (req, res) => {
+    const access = await guildAccess(req.params.guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+    if (!ids.length) return fail(res, 400, 'Send the emoji order.');
+    const rows = await all('SELECT id FROM guild_emojis WHERE guild_id = $1', [
+      req.params.guildId,
+    ]);
+    const owned = new Set(rows.map((row) => row.id));
+    if (
+      new Set(ids).size !== ids.length ||
+      ids.some((id) => !owned.has(id)) ||
+      ids.length !== owned.size
+    ) {
+      return fail(res, 400, 'That order does not match this server.');
+    }
+    await tx(async (client) => {
+      for (const [index, id] of ids.entries()) {
+        await client.query('UPDATE guild_emojis SET position = $1 WHERE id = $2', [index + 1, id]);
+      }
+    });
+    await broadcastGuild(req.params.guildId, { type: 'guild:emojis', guildId: req.params.guildId });
+    res.json({ ok: true });
   });
 
   router.delete('/guilds/:guildId/emojis/:emojiId', requireAuth, async (req, res) => {
