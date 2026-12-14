@@ -381,7 +381,16 @@ try {
     .then(() => true)
     .catch(() => false);
   note(rolesReady, 'the Roles item opens the roles page');
-  note(rolesReady, 'the roles settings page opens');
+  const rolesPath = new URL(owner.page.url()).pathname;
+  note(rolesPath === '/settings/server/roles', 'the Roles item sets the roles address', rolesPath);
+  await owner.page.reload({ waitUntil: 'domcontentloaded' });
+  const rolesAfterReload = await owner.page
+    .getByText('Made roles')
+    .first()
+    .waitFor({ timeout: 20000 })
+    .then(() => true)
+    .catch(() => false);
+  note(rolesAfterReload, 'a reload stays on the roles page');
   if (!rolesReady) {
     console.log((await owner.page.locator('body').innerText()).slice(0, 1200));
     await owner.page.screenshot({ path: path.join(os.tmpdir(), 'cove-roles-settings.png') });

@@ -61,9 +61,15 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
+  // The tab decides the address, so opening Roles from a menu or a profile
+  // card leaves a link that a reload brings back to the roles page.
+  useEffect(() => {
+    const slug = TAB_SLUGS[tab];
+    if (window.location.pathname !== slug) window.history.replaceState({}, '', slug);
+  }, [tab]);
+
   function changeTab(next: Tab) {
     setTab(next);
-    window.history.replaceState({}, '', TAB_SLUGS[next]);
   }
 
   function leave() {

@@ -4,7 +4,7 @@
 
 - A renewal reminder is sent once per paid period. When the mail service answer times out, Cove keeps the claim instead of sending a second copy. `npm run check:renewals` tests this against a local database.
 
-- Roles are one click from the chat: a **Roles** item in the server menu opens Server settings → Roles, a profile card has an **Add a role** list, and a right-click on a person has **New role…**. The owner can give or take a made role without leaving the chat.
+- Roles are one click from the chat: a **Roles** item in the server menu opens Server settings → Roles, a profile card has an **Add a role** list, and a right-click on a person has **New role…**. The owner can give or take a made role without leaving the chat. The settings address follows the open tab, so a reload keeps the roles page.
 
 - Each made role has a **Show separately** switch. Only a role with the switch on gets its own group in the member list, so a server with many roles stays compact. A Discord import keeps the roles that already showed separately.
 
