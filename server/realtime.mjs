@@ -340,22 +340,18 @@ export function attachRealtime(server) {
 
     let windowStartedAt = Date.now();
     let messagesInWindow = 0;
+    // Call setup is a burst of ICE and negotiation frames, often well over the
+    // chat budget. It gets its own roomier cap; extra frames are dropped, not
+    // closed, because closing the socket would end a healthy call.
+    const MAX_RTC_PER_WINDOW = 320;
+    let rtcWindowAt = Date.now();
+    let rtcInWindow = 0;
     let joinWindowAt = Date.now();
     let joinsInWindow = 0;
 
     const onMessage = (raw) => {
       // Bots listen. They act through the HTTPS API, which checks scopes.
       if (isBot) return;
-      const now = Date.now();
-      if (now - windowStartedAt >= MESSAGE_WINDOW_MS) {
-        windowStartedAt = now;
-        messagesInWindow = 0;
-      }
-      messagesInWindow += 1;
-      if (messagesInWindow > MAX_MESSAGES_PER_WINDOW) {
-        ws.close(1008, 'Slow down');
-        return;
-      }
 
       let msg;
       try {
@@ -364,6 +360,26 @@ export function attachRealtime(server) {
         return;
       }
       if (!msg || typeof msg.type !== 'string') return;
+
+      const now = Date.now();
+      if (msg.type === 'rtc') {
+        if (now - rtcWindowAt >= MESSAGE_WINDOW_MS) {
+          rtcWindowAt = now;
+          rtcInWindow = 0;
+        }
+        rtcInWindow += 1;
+        if (rtcInWindow > MAX_RTC_PER_WINDOW) return;
+      } else {
+        if (now - windowStartedAt >= MESSAGE_WINDOW_MS) {
+          windowStartedAt = now;
+          messagesInWindow = 0;
+        }
+        messagesInWindow += 1;
+        if (messagesInWindow > MAX_MESSAGES_PER_WINDOW) {
+          ws.close(1008, 'Slow down');
+          return;
+        }
+      }
       void handle(msg);
     };
 
