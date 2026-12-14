@@ -5,7 +5,7 @@
 import crypto from 'node:crypto';
 import { all, one, run } from '../db.mjs';
 import { readToken, userByToken } from '../auth.mjs';
-import { broadcastGuild, sendToPeers, sendToUser } from '../hub.mjs';
+import { broadcastGuild, getPresence, sendToPeers, sendToUser } from '../hub.mjs';
 import { guildAccess } from '../perms.mjs';
 import { mailConfigured, sendMail } from '../mail.mjs';
 import { inviteEmail } from '../mailInvite.mjs';
@@ -230,7 +230,7 @@ export function addEmailInviteRoutes(express, router, deps) {
       await sendToPeers(req.user.id, {
         type: 'presence',
         userId: req.user.id,
-        status: req.user.status,
+        status: getPresence(req.user.id),
         at: Date.now(),
       });
     }

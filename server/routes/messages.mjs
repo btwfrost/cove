@@ -35,7 +35,7 @@ import {
   recentDmMessages,
   shapeDmMessage,
 } from '../dm.mjs';
-import { mediaUrl, publicUser } from '../public.mjs';
+import { mediaUrl, publicUser, publicUserFromSession } from '../public.mjs';
 import { planSearchDays } from '../billing.mjs';
 import { bumpOnce } from '../metrics.mjs';
 import { notificationLevel } from '../notifyPrefs.mjs';
@@ -243,27 +243,6 @@ export function addMessageRoutes(router, deps) {
       return fail(res, 403, 'You are timed out in this server.');
     }
 
-    // A new member of a public server gets a short pause between channel
-    // messages. A raid cannot fill a channel before a moderator sees it, and
-    // the pause ends on its own. Owners, admins and private servers are not
-    // slowed down, because they are not the raid path.
-    if (req.user.isBot !== true) {
-      const joined = await one(
-        `SELECT gm.joined_at, gm.role, g.listed
-           FROM guild_members gm JOIN guilds g ON g.id = gm.guild_id
-          WHERE gm.guild_id = $1 AND gm.user_id = $2`,
-        [channel.guild_id, req.user.id],
-      );
-      if (
-        joined?.listed === true &&
-        joined.role === 'member' &&
-        now() - Number(joined.joined_at) < 15 * 60_000 &&
-        !rateLimit(`new-member:${req.user.id}:${channel.id}`, 1, 5000)
-      ) {
-        return fail(res, 429, 'New members wait five seconds between messages.');
-      }
-    }
-
     const content = messageText(req.body?.content);
     if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
 
@@ -295,6 +274,29 @@ export function addMessageRoutes(router, deps) {
 
     const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
     if (!access.ok) return fail(res, access.status, access.error);
+
+    // A new member of a public server gets a short pause between channel
+    // messages. A raid cannot fill a channel before a moderator sees it, and
+    // the pause ends on its own. Owners, admins and private servers are not
+    // slowed down, because they are not the raid path. The pause is one per
+    // server, not one per channel.
+    if (req.user.isBot !== true) {
+      const joined = await one(
+        `SELECT gm.joined_at, gm.role, g.listed
+           FROM guild_members gm JOIN guilds g ON g.id = gm.guild_id
+          WHERE gm.guild_id = $1 AND gm.user_id = $2`,
+        [channel.guild_id, req.user.id],
+      );
+      if (
+        joined?.listed === true &&
+        joined.role === 'member' &&
+        now() - Number(joined.joined_at) < 15 * 60_000 &&
+        !rateLimit(`new-member:${req.user.id}:${channel.guild_id}`, 1, 5000)
+      ) {
+        return fail(res, 429, 'New members wait five seconds between messages.');
+      }
+    }
+
     // A made role without the ping bit may not call the whole room.
     if (/@(everyone|here)\b/i.test(content) && (access.bits & BITS.mentionEveryone) === 0) {
       return fail(res, 403, 'You cannot ping everyone in this server.');
@@ -377,7 +379,7 @@ export function addMessageRoutes(router, deps) {
     await broadcastChannel(channel.id, channel.guild_id, {
       type: 'message:create',
       message,
-      author: req.user,
+      author: publicUserFromSession(req.user),
     });
 
     // `@name` reaches a person who has no tab open. One push per person per

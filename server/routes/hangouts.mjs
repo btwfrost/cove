@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { all, one, run, tx } from '../db.mjs';
 import { cleanGuildName } from '../names.mjs';
-import { publicUser } from '../public.mjs';
+import { publicUser, publicUserFromSession } from '../public.mjs';
 
 /**
  * Hangouts: a small group conversation with friends. Voice uses the same call
@@ -162,7 +162,7 @@ export function addHangoutRoutes(router, deps) {
     const message = {
       id,
       hangoutId,
-      author: publicUser(req.user),
+      author: publicUserFromSession(req.user),
       content,
       createdAt,
     };

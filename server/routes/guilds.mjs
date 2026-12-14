@@ -12,7 +12,14 @@ import {
   userByToken,
   verifyPassword,
 } from '../auth.mjs';
-import { broadcastChannel, broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
+import {
+  broadcastChannel,
+  broadcastGuild,
+  getPresence,
+  hasSockets,
+  sendToPeers,
+  sendToUser,
+} from '../hub.mjs';
 import { notifyUser } from '../push.mjs';
 import { invalidateGuildCache, leaveGuildRooms } from '../rooms.mjs';
 import { forgetDirectory } from '../directory.mjs';
@@ -436,16 +443,6 @@ export function addGuildRoutes(router, deps) {
     if (invite.expires_at && Number(invite.expires_at) <= now()) {
       return fail(res, 404, 'That invite has expired.');
     }
-    // A raid spreads over many accounts. Cap arrivals per server and per
-    // address as well as per person, so one popular invite cannot be used to
-    // fill a server in a minute.
-    const joinIp = req.clientIp ?? 'unknown';
-    if (
-      !rateLimit(`join-guild:${invite.guild_id}`, 60, 60_000) ||
-      !rateLimit(`join-guild-ip:${invite.guild_id}:${joinIp}`, 25, 10 * 60_000)
-    ) {
-      return fail(res, 429, 'This server is taking a short break from new people.');
-    }
     if (invite.max_uses) {
       const used = await one('SELECT COUNT(*)::int AS n FROM invite_uses WHERE code = $1', [
         invite.code,
@@ -460,6 +457,21 @@ export function addGuildRoutes(router, deps) {
       req.user.id,
     ]);
     if (banned) return fail(res, 403, 'You are banned from this server.');
+    // Only a new arrival uses the server's join budget. An existing member
+    // clicking the invite again must not block the next real person.
+    const alreadyMember = await one(
+      'SELECT 1 FROM guild_members WHERE guild_id = $1 AND user_id = $2',
+      [invite.guild_id, req.user.id],
+    );
+    if (!alreadyMember) {
+      const joinIp = req.clientIp ?? 'unknown';
+      if (
+        !rateLimit(`join-guild:${invite.guild_id}`, 60, 60_000) ||
+        !rateLimit(`join-guild-ip:${invite.guild_id}:${joinIp}`, 25, 10 * 60_000)
+      ) {
+        return fail(res, 429, 'This server is taking a short break from new people.');
+      }
+    }
 
     let joined = false;
     try {
@@ -510,7 +522,7 @@ export function addGuildRoutes(router, deps) {
       await sendToPeers(req.user.id, {
         type: 'presence',
         userId: req.user.id,
-        status: req.user.status,
+        status: getPresence(req.user.id),
         at: Date.now(),
       });
     }
@@ -574,13 +586,6 @@ export function addGuildRoutes(router, deps) {
     if (!guild || !guild.listed || guild.directory_blocked) {
       return fail(res, 404, 'That server is not in the public list.');
     }
-    const joinIp = req.clientIp ?? 'unknown';
-    if (
-      !rateLimit(`join-guild:${guild.id}`, 60, 60_000) ||
-      !rateLimit(`join-guild-ip:${guild.id}:${joinIp}`, 25, 10 * 60_000)
-    ) {
-      return fail(res, 429, 'This server is taking a short break from new people.');
-    }
     const banned = await one(
       'SELECT 1 AS banned FROM guild_bans WHERE guild_id = $1 AND user_id = $2',
       [guild.id, req.user.id],
@@ -588,22 +593,35 @@ export function addGuildRoutes(router, deps) {
     if (banned) return fail(res, 403, 'You are banned from this server.');
 
     if (!(await membership(guild.id, req.user.id))) {
-      await run(
-        "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3)",
+      // Only a new arrival uses the server's join budget, and the insert is
+      // atomic so two clicks cannot announce the same join twice.
+      const joinIp = req.clientIp ?? 'unknown';
+      if (
+        !rateLimit(`join-guild:${guild.id}`, 60, 60_000) ||
+        !rateLimit(`join-guild-ip:${guild.id}:${joinIp}`, 25, 10 * 60_000)
+      ) {
+        return fail(res, 429, 'This server is taking a short break from new people.');
+      }
+      const added = await one(
+        `INSERT INTO guild_members (guild_id, user_id, role, joined_at)
+         VALUES ($1, $2, 'member', $3) ON CONFLICT DO NOTHING
+         RETURNING user_id`,
         [guild.id, req.user.id, now()],
       );
-      void bump('join');
-      await deps.announceJoin?.(guild.id, req.user.id);
-      await afterMembershipChange(guild.id);
-      await broadcastGuild(guild.id, { type: 'guild:members', guildId: guild.id });
-      const joined = await guildPayload(guild.id, req.user.id);
-      sendToUser(req.user.id, { type: 'guild:join', guild: joined });
-      await sendToPeers(req.user.id, {
-        type: 'presence',
-        userId: req.user.id,
-        status: req.user.status,
-        at: Date.now(),
-      });
+      if (added) {
+        void bump('join');
+        await deps.announceJoin?.(guild.id, req.user.id);
+        await afterMembershipChange(guild.id);
+        await broadcastGuild(guild.id, { type: 'guild:members', guildId: guild.id });
+        const joined = await guildPayload(guild.id, req.user.id);
+        sendToUser(req.user.id, { type: 'guild:join', guild: joined });
+        await sendToPeers(req.user.id, {
+          type: 'presence',
+          userId: req.user.id,
+          status: getPresence(req.user.id),
+          at: Date.now(),
+        });
+      }
     }
 
     const payload = await guildPayload(guild.id, req.user.id);

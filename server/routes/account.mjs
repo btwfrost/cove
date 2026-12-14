@@ -1170,9 +1170,15 @@ export function addAccountRoutes(express, router, deps) {
       all('SELECT dm_message_id FROM saved_dm_messages WHERE user_id = $1', [userId]),
     ]);
 
+    // The signed-in person may see their own email, but the Stripe ids stay
+    // on the server. No client code reads them.
+    const self = { ...req.user };
+    delete self.stripeCustomerId;
+    delete self.stripeSubscriptionId;
+
     res.json({
       user: {
-        ...req.user,
+        ...self,
         joinedAt: account?.created_at ?? null,
         hasSentMessage: Boolean(account?.sent),
         hasInvited: Boolean(account?.invite_shared_at),

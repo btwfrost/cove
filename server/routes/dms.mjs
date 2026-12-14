@@ -39,7 +39,7 @@ import {
   recentDmMessages,
   shapeDmMessage,
 } from '../dm.mjs';
-import { mediaUrl, publicUser } from '../public.mjs';
+import { mediaUrl, publicUser, publicUserFromSession } from '../public.mjs';
 import {
   NAME_POLICY,
   cleanChannelName,
@@ -145,7 +145,8 @@ export function addDmRoutes(router, deps) {
       for (const id of [req.user.id, targetId])
         sendToUser(id, { type: 'dm:call-end', dmId: call.id });
     }
-    sendToUser(req.user.id, { type: 'friend:remove', user: req.user, peer: req.user });
+    const me = publicUserFromSession(req.user);
+    sendToUser(req.user.id, { type: 'friend:remove', user: me, peer: me });
     res.json({ ok: true });
   });
 
@@ -180,7 +181,8 @@ export function addDmRoutes(router, deps) {
       "INSERT INTO friendships (id, requester_id, addressee_id, status, created_at) VALUES ($1, $2, $3, 'pending', $4)",
       [crypto.randomUUID(), req.user.id, target.id, now()],
     );
-    sendToUser(target.id, { type: 'friend:request', user: req.user, peer: req.user });
+    const me = publicUserFromSession(req.user);
+    sendToUser(target.id, { type: 'friend:request', user: me, peer: me });
     res.status(201).json({ user: publicUser(target), request: { user: publicUser(target) } });
   });
 
@@ -194,7 +196,9 @@ export function addDmRoutes(router, deps) {
     await run("UPDATE friendships SET status = 'accepted' WHERE id = $1", [row.id]);
     const other = await one('SELECT * FROM users WHERE id = $1', [userId]);
     const friend = other ? publicUser(other) : null;
-    if (friend) sendToUser(userId, { type: 'friend:accept', user: friend, peer: req.user });
+    if (friend) {
+      sendToUser(userId, { type: 'friend:accept', user: friend, peer: publicUserFromSession(req.user) });
+    }
     res.json({ ok: true, friend });
   });
 
@@ -215,7 +219,8 @@ export function addDmRoutes(router, deps) {
       [req.user.id, userId],
     );
     if (!removed) return fail(res, 404, 'You are not friends.');
-    sendToUser(userId, { type: 'friend:remove', user: req.user, peer: req.user });
+    const me = publicUserFromSession(req.user);
+    sendToUser(userId, { type: 'friend:remove', user: me, peer: me });
     res.json({ ok: true });
   });
 
@@ -262,7 +267,7 @@ export function addDmRoutes(router, deps) {
       dmId: dm.id,
       dm: theirs.dm,
       unread: theirs.unread,
-      peer: req.user,
+      peer: publicUserFromSession(req.user),
     });
     res.status(201).json(mine);
   });
@@ -360,7 +365,12 @@ export function addDmRoutes(router, deps) {
     void bumpOnce('first_message', req.user.id, { lifetime: true });
 
     const message = shapeDmMessage(row, await mediaItemsFor(mediaIds));
-    const payload = { type: 'dm:create', dmId: dm.id, message, author: req.user };
+    const payload = {
+      type: 'dm:create',
+      dmId: dm.id,
+      message,
+      author: publicUserFromSession(req.user),
+    };
     sendToUser(req.user.id, payload);
     const peerId = otherMember(dm, req.user.id);
     sendToUser(peerId, payload);

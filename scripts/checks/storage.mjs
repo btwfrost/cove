@@ -10,7 +10,9 @@ if (!url) {
   console.error('DATABASE_URL is not set.');
   process.exit(1);
 }
-const limit = Number(process.env.COVE_STORAGE_ALERT_BYTES || 1024 * 1024 * 1024);
+const configured = Number(process.env.COVE_STORAGE_ALERT_BYTES);
+const limit =
+  Number.isFinite(configured) && configured > 0 ? configured : 1024 * 1024 * 1024;
 
 const client = new pg.Client({
   connectionString: url,

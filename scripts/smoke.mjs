@@ -361,6 +361,13 @@ try {
   check('message posts', sent.status === 201 && sent.data.message.content === 'hello **cove**');
   const created = await bob.wait('message:create');
   check('message is pushed to the other client', created?.message?.id === 'smoke-message-1');
+  check(
+    'a pushed message does not carry private account fields',
+    !['email', 'stripeCustomerId', 'stripeSubscriptionId'].some(
+      (key) => key in (created?.author ?? {}),
+    ),
+    JSON.stringify(created?.author),
+  );
 
   const edit = await alice.request('PATCH', '/messages/smoke-message-1', { content: 'edited line' });
   check('message edits', edit.status === 200 && edit.data.message.editedAt !== null);
@@ -884,6 +891,13 @@ try {
   const dmId = dmOpen.data.dm.id;
   const dmEvent = await bob.wait('dm:create');
   check('the open dm is pushed to the other side', dmEvent?.dm?.id === dmId);
+  check(
+    'a pushed dm does not carry private account fields',
+    !['email', 'stripeCustomerId', 'stripeSubscriptionId'].some(
+      (key) => key in (dmEvent?.peer ?? {}),
+    ),
+    JSON.stringify(dmEvent?.peer),
+  );
 
   const dmSent = await alice.request('POST', `/dms/${dmId}/messages`, { content: 'hey bob' });
   check('dm message posts', dmSent.status === 201 && dmSent.data.message.content === 'hey bob');

@@ -3,6 +3,29 @@ export function mediaUrl(id) {
   return id ? `/api/media/${id}` : null;
 }
 
+/**
+ * The same public shape, built from the signed-in session object. That object
+ * is camelCase and carries email, plan and Stripe ids; never put it on the
+ * wire. This drops everything except the fields other people may see.
+ */
+export function publicUserFromSession(user) {
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    avatarColor: user.avatarColor,
+    status: user.status,
+    tag: user.tag,
+    accent: user.accent ?? null,
+    bio: user.bio ?? null,
+    avatarUrl: user.avatarUrl ?? null,
+    bannerUrl: user.bannerUrl ?? null,
+    backgroundUrl: user.backgroundUrl ?? null,
+    isBot: Boolean(user.isBot),
+    plan: ['plus', 'pro'].includes(user.plan) ? user.plan : 'free',
+  };
+}
+
 /** The shape of a user that every API answer and push event sends. */
 export function publicUser(row) {
   return {

@@ -892,7 +892,7 @@ function createPeer(remoteId: string, initiator: boolean) {
       connectedPeers.delete(remoteId);
       clearReconnect(remoteId);
       peers.delete(remoteId);
-      unwatchPeer(remoteId);
+      unwatchPeer(remoteId, pc);
       dropRemoteVideo(remoteId);
       pendingIce.delete(remoteId);
       negotiations.delete(remoteId);
@@ -1156,8 +1156,10 @@ export function onRemoteLeft(remoteId: string) {
   if (pc) {
     pc.close();
     peers.delete(remoteId);
+    unwatchPeer(remoteId, pc);
+  } else {
+    unwatchPeer(remoteId);
   }
-  unwatchPeer(remoteId);
   pendingIce.delete(remoteId);
   negotiations.delete(remoteId);
   clearReconnect(remoteId);

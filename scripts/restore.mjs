@@ -48,24 +48,28 @@ try {
 
   let currentTable = null;
   let batch = [];
-  let inBatch = 0;
   const counts = new Map(TABLES.map((table) => [table, 0]));
 
   async function flush() {
     if (batch.length === 0) return;
     const columns = Object.keys(batch[0]);
-    const placeholders = columns.map((_, index) => `$${index + 1}`).join(', ');
     const rows = columns.map((column) => quote(column)).join(', ');
-    const sql = `INSERT INTO ${quote(currentTable)} (${rows}) VALUES (${placeholders}) ON CONFLICT DO NOTHING`;
-    for (const row of batch) {
-      const result = await client.query(
-        sql,
-        columns.map((column) => row[column]),
-      );
-      inBatch += result.rowCount ?? 0;
-    }
-    counts.set(currentTable, (counts.get(currentTable) ?? 0) + inBatch);
-    inBatch = 0;
+    // One statement per batch, not one per row. A production backup has
+    // hundreds of thousands of rows; a round trip for each would take hours.
+    const values = batch
+      .map(
+        (row, rowIndex) =>
+          `(${columns
+            .map((_, columnIndex) => `$${rowIndex * columns.length + columnIndex + 1}`)
+            .join(', ')})`,
+      )
+      .join(', ');
+    const sql = `INSERT INTO ${quote(currentTable)} (${rows}) VALUES ${values} ON CONFLICT DO NOTHING`;
+    const result = await client.query(
+      sql,
+      batch.flatMap((row) => columns.map((column) => row[column])),
+    );
+    counts.set(currentTable, (counts.get(currentTable) ?? 0) + (result.rowCount ?? 0));
     batch = [];
   }
 
@@ -84,7 +88,10 @@ try {
     }
     const table = String(entry.table ?? '');
     if (!TABLES.includes(table)) throw new Error(`Unknown table in the backup: ${table}`);
-    if (table !== currentTable || batch.length >= 200) {
+    // Pictures and files can be megabytes each. Keep their batches small so a
+    // production restore does not build a multi-gigabyte query in memory.
+    const batchLimit = table === 'media' ? 5 : 200;
+    if (table !== currentTable || batch.length >= batchLimit) {
       await flush();
       currentTable = table;
     }
