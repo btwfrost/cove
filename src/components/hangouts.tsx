@@ -5,6 +5,7 @@ import {
   MessageCircle,
   Mic,
   MicOff,
+  MonitorUp,
   Phone,
   PhoneOff,
   Plus,
@@ -21,10 +22,16 @@ import {
   cameraMirror,
   camerasVersion,
   isCameraOn,
+  isScreenSharing,
+  screenShares,
+  screensVersion,
   setMuted,
   startCamera,
+  startScreenShare,
   stopCamera,
+  stopScreenShare,
   subscribeCameras,
+  subscribeScreens,
 } from '../lib/voice';
 import type { Hangout, HangoutMessage, User } from '../lib/types';
 import { Avatar, Button, Field, Modal, inputClass } from './ui';
@@ -261,8 +268,11 @@ function HangoutChat({
   const room = useApp((state) => state.voiceRooms[roomId] ?? EMPTY_ROOM);
   const inRoom = room.filter((person) => person.userId !== me?.id).length + (inCall ? 1 : 0);
   useSyncExternalStore(subscribeCameras, camerasVersion, () => 0);
+  useSyncExternalStore(subscribeScreens, screensVersion, () => 0);
   const feeds = inCall ? cameraFeeds() : [];
+  const shares = inCall ? screenShares() : [];
   const camera = inCall && isCameraOn();
+  const sharing = inCall && isScreenSharing();
   const nameOf = (userId: string) =>
     userId === me?.id
       ? (me?.displayName ?? 'You')
@@ -363,6 +373,20 @@ function HangoutChat({
               >
                 {camera ? <VideoOff size={15} /> : <Video size={15} />}
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (sharing) void stopScreenShare();
+                  else void startScreenShare();
+                }}
+                title={sharing ? 'Stop sharing' : 'Share screen'}
+                aria-label={sharing ? 'Stop sharing' : 'Share screen'}
+                className={`rounded-lg p-1.5 transition ${
+                  sharing ? 'bg-tide-500/20 text-tide-200' : 'text-slate-300 hover:bg-ink-700'
+                }`}
+              >
+                <MonitorUp size={15} />
+              </button>
               <CameraMenu />
               <button
                 type="button"
@@ -406,6 +430,36 @@ function HangoutChat({
                 muted
                 mirror={feed.local && cameraMirror()}
                 className="max-h-[150px] w-full"
+              />
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {shares.length ? (
+        <div className="mb-2 space-y-1.5">
+          {shares.map((share) => (
+            <div
+              key={`screen-${share.userId}`}
+              className="overflow-hidden rounded-xl border border-ink-700 bg-black"
+            >
+              <div className="flex items-center gap-1 px-2 py-1 text-[10px] text-slate-400">
+                <MonitorUp size={10} className="text-tide-300" />
+                <span className="truncate">{nameOf(share.userId)}</span>
+                {share.local ? <span className="text-slate-500">· you</span> : null}
+                <span className="text-slate-500">· shared screen</span>
+              </div>
+              <video
+                autoPlay
+                playsInline
+                controls
+                muted={share.local}
+                title={`${nameOf(share.userId)}'s shared screen`}
+                className="max-h-[190px] w-full bg-black object-contain"
+                ref={(element) => {
+                  if (!element) return;
+                  if (element.srcObject !== share.stream) element.srcObject = share.stream;
+                  void element.play().catch(() => undefined);
+                }}
               />
             </div>
           ))}
