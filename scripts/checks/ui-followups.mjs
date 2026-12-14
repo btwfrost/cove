@@ -94,6 +94,16 @@ try {
   note(created.status === 201 && Boolean(guild), 'a server was made', String(created.status));
   if (!guild) throw new Error('no guild');
   const channel = guild.channels.find((entry) => entry.name === 'general') ?? guild.channels[0];
+  const newsResult = await api(owner.context, 'POST', `/api/guilds/${guild.id}/channels`, {
+    name: 'news',
+    type: 'text',
+  });
+  const newsChannel = newsResult.body?.channel;
+  note(
+    newsResult.status === 201 && Boolean(newsChannel),
+    'a second channel was made',
+    String(newsResult.status),
+  );
 
   const role = await api(owner.context, 'POST', `/api/guilds/${guild.id}/roles`, {
     name: 'Pink Team',
@@ -110,6 +120,14 @@ try {
   }
   const joined = await api(member.context, 'POST', `/api/invites/${invite}`);
   note(joined.status === 200, 'the member joined', String(joined.status));
+
+  // The member list puts people in a role group only while they are online.
+  await member.page.goto(`${BASE}/g/${guild.id}/${channel.id}`, { waitUntil: 'domcontentloaded' });
+  await member.page
+    .getByRole('heading', { name: channel.name })
+    .waitFor({ timeout: 20000 })
+    .catch(() => null);
+  await member.page.waitForTimeout(1200);
 
   const assigned = await api(
     owner.context,
@@ -132,6 +150,24 @@ try {
   const group = owner.page.getByText(/Pink Team — 1/).first();
   const grouped = await group.waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
   note(grouped, 'the member list groups people by role');
+
+  const memberAside = owner.page.locator('aside').last();
+  const groupHeader = owner.page.getByRole('button', { name: /Pink Team — 1/ }).first();
+  await groupHeader.click();
+  note(
+    (await memberAside
+      .getByRole('button', { name: new RegExp(member.displayName) })
+      .count()) === 0,
+    'a role group folds with a click',
+  );
+  await groupHeader.click();
+  note(
+    (await memberAside
+      .getByRole('button', { name: new RegExp(member.displayName) })
+      .count()) > 0,
+    'the role group opens again',
+  );
+
   note(
     await owner.page.locator('[title="Hide the checklist"]').count() === 1,
     'Get started is visible for a new account',
@@ -182,13 +218,45 @@ try {
     .catch(() => false);
   note(accepted, 'the friend request can be accepted from the Inbox');
   await owner.page.getByRole('button', { name: /Unread/ }).click();
+  const welcomeUnread = await owner.page
+    .getByText('#welcome')
+    .first()
+    .waitFor({ timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  note(welcomeUnread, 'the Unread tab lists the welcome channel');
+
+  // A message in a channel the owner did not open waits in the Unread tab.
+  const newsMessage = await api(
+    member.context,
+    'POST',
+    `/api/channels/${newsChannel.id}/messages`,
+    { content: 'news for the unread tab' },
+  );
+  note(newsMessage.status === 201, 'a message waits in another channel');
+  const unreadChannel = await owner.page
+    .getByText('#news')
+    .first()
+    .waitFor({ timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  note(unreadChannel, 'the Unread tab lists a channel, not only a DM');
   note(
-    (await owner.page.getByText('No unread messages').count()) === 1,
-    'the Unread tab has an empty state',
+    (await owner.page.getByRole('button', { name: /Unread/ }).getAttribute('aria-pressed')) ===
+      'true',
+    'the Unread tab shows as selected',
   );
   const shot = path.join(os.tmpdir(), 'cove-ui-followups.png');
   await owner.page.screenshot({ path: shot, fullPage: false });
   console.log(`screenshot ${shot}`);
+
+  await owner.page.getByRole('button', { name: 'Mark all read' }).click();
+  const cleared = await owner.page
+    .getByText('No unread messages')
+    .waitFor({ timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  note(cleared, 'Mark all read clears the Unread tab');
 
   await owner.page.keyboard.press('Escape');
   const memberRow = owner.page
@@ -219,6 +287,19 @@ try {
     note(restored, 'a role can be given from the member menu');
   } else {
     note(false, 'the member row was found for the role menu');
+  }
+
+  await owner.page.goto(`${BASE}/settings/account`, { waitUntil: 'domcontentloaded' });
+  const plusButton = owner.page.getByRole('button', { name: /Choose Cove Plus/ }).first();
+  const planShown = await plusButton
+    .waitFor({ timeout: 20000 })
+    .then(() => true)
+    .catch(() => false);
+  note(planShown, 'the plan list opens');
+  if (planShown) {
+    note(await plusButton.isDisabled(), 'a paid plan stays locked before the terms tick');
+    await owner.page.getByRole('checkbox', { name: /renews every month/ }).check();
+    note(await plusButton.isEnabled(), 'the terms tick unlocks the paid plan');
   }
 
   await owner.page.goto(`${BASE}/terms`, { waitUntil: 'domcontentloaded' });

@@ -1,6 +1,7 @@
-import { one } from '../db.mjs';
+import { one, run } from '../db.mjs';
 import {
   PLANS,
+  PLAN_TERMS_VERSION,
   billingSummary,
   changePlan,
   confirmCheckout,
@@ -21,6 +22,25 @@ export function billingUser(user) {
   };
 }
 
+/**
+ * Saves the plan terms a person accepted and when. A newer terms version asks
+ * for a new tick, so the saved date then moves with it.
+ */
+async function rememberPlanTerms(userId) {
+  try {
+    await run(
+      `UPDATE users
+          SET plan_terms_accepted_at = $1,
+              plan_terms_version = $2
+        WHERE id = $3`,
+      [Date.now(), PLAN_TERMS_VERSION, userId],
+    );
+  } catch (error) {
+    // The payment is still valid; a missing record must not fail the request.
+    console.error('[billing] plan terms record', error?.message ?? error);
+  }
+}
+
 /** Plans, Checkout, donations and the customer portal. */
 export function addBillingRoutes(router, deps) {
   const { requireAuth, fail, rateLimit } = deps;
@@ -35,6 +55,9 @@ export function addBillingRoutes(router, deps) {
     if (!rateLimit(`checkout:${req.user.id}`, 6, 60_000)) {
       return fail(res, 429, 'Too many checkout attempts. Wait a minute.');
     }
+    if (req.body?.acceptTerms !== true) {
+      return fail(res, 400, 'Read and accept the plan terms first.');
+    }
     const account = billingUser(req.user);
     try {
       // Replace the price on the existing subscription. Never start a second
@@ -44,12 +67,14 @@ export function addBillingRoutes(router, deps) {
           return fail(res, 409, `You are already on ${PLANS[plan].name}.`);
         }
         const changed = await changePlan({ user: account, plan });
+        await rememberPlanTerms(req.user.id);
         return res.json({ changed: true, plan: changed.plan });
       }
       if (account.plan !== 'free') {
         return fail(res, 409, 'Your paid plan has no active subscription. Use Manage billing or contact support.');
       }
       const session = await createCheckout({ user: account, plan });
+      await rememberPlanTerms(req.user.id);
       res.json({ url: session.url });
     } catch (error) {
       return fail(res, error?.status ?? 502, error?.message ?? 'Could not start checkout.');

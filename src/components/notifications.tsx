@@ -9,8 +9,10 @@ import {
   setActiveDm,
   store,
   toast,
+  unreadChannelRows,
   useApp,
 } from '../lib/store';
+import { markDmRead, markRead } from '../lib/chat';
 import type { FriendLink, MentionItem } from '../lib/types';
 import { Avatar, EmptyState, Modal } from './ui';
 import { fullStamp } from '../lib/time';
@@ -185,6 +187,7 @@ export function InboxModal() {
   const guilds = useApp((state) => state.guilds);
   const dms = useApp((state) => state.dms);
   const unread = dms.filter((entry) => entry.unread > 0);
+  const unreadChannels = useApp((state) => unreadChannelRows(state));
 
   useEffect(() => {
     let alive = true;
@@ -217,15 +220,19 @@ export function InboxModal() {
     };
   }, []);
 
+  function openChannelAt(guildId: string, channelId: string) {
+    setActiveChannel(guildId, channelId);
+    void import('../lib/chat').then((mod) => mod.loadMessages(channelId));
+    closeModal();
+  }
+
   function openMention(item: MentionItem) {
     const guild = guilds.find((entry) => entry.id === item.guildId);
     if (!guild) {
       toast('You are no longer in that server.', 'error');
       return;
     }
-    setActiveChannel(item.guildId, item.channelId);
-    void import('../lib/chat').then((mod) => mod.loadMessages(item.channelId));
-    closeModal();
+    openChannelAt(item.guildId, item.channelId);
   }
 
   async function answer(request: FriendLink, accept: boolean) {
@@ -243,10 +250,28 @@ export function InboxModal() {
     }
   }
 
+  /** Clears mentions, channels and direct messages in one go. */
+  function markAllRead() {
+    for (const row of unreadChannels) markRead(row.channelId);
+    for (const entry of unread) markDmRead(entry.dm.id);
+    if (mentionUnread > 0) {
+      const at = Date.now();
+      setMentionUnread(0);
+      setItems((list) => (list ?? []).map((row) => (row.readAt ? row : { ...row, readAt: at })));
+    }
+    void api.markMentionsRead().catch(() => undefined);
+    toast('Inbox marked as read.', 'success');
+  }
+
   const tabs = [
     { id: 'mentions' as const, label: 'Mentions', count: mentionUnread, icon: <Bell size={14} /> },
     { id: 'requests' as const, label: 'Requests', count: requests?.length ?? 0, icon: <UserPlus size={14} /> },
-    { id: 'unread' as const, label: 'Unread', count: unread.length, icon: <CheckCheck size={14} /> },
+    {
+      id: 'unread' as const,
+      label: 'Unread',
+      count: unreadChannels.length + unread.length,
+      icon: <CheckCheck size={14} />,
+    },
   ];
 
   return (
@@ -384,40 +409,96 @@ export function InboxModal() {
             ))}
           </ul>
         )
-      ) : unread.length === 0 ? (
+      ) : unreadChannels.length === 0 && unread.length === 0 ? (
         <EmptyState
           icon={<CheckCheck size={22} />}
           title="No unread messages"
-          body="Direct messages with something new wait here until you read them."
+          body="Channels and direct messages with something new wait here until you read them."
         />
       ) : (
-        <ul className="max-h-[58vh] space-y-1.5 overflow-y-auto pr-1">
-          {unread.map((entry) => (
-            <li key={entry.dm.id}>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveDm(entry.dm.id);
-                  closeModal();
-                }}
-                className="flex w-full items-center gap-2.5 rounded-xl border border-tide-500/30 bg-tide-500/5 px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50"
-              >
-                <Avatar
-                  name={entry.dm.peer.displayName}
-                  color={entry.dm.peer.avatarColor}
-                  src={entry.dm.peer.avatarUrl}
-                  size={34}
-                />
-                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">
-                  {entry.dm.peer.displayName}
-                </span>
-                <span className="rounded-full bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-ink-900">
-                  {entry.unread > 99 ? '99+' : entry.unread}
-                </span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="max-h-[58vh] overflow-y-auto pr-1">
+          <div className="mb-2 flex items-center justify-between gap-2 px-1">
+            <p className="text-[11px] text-slate-500">
+              {unreadChannels.length + unread.length} with something new
+            </p>
+            <button
+              type="button"
+              onClick={markAllRead}
+              className="rounded-lg border border-ink-600 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-tide-500/50 hover:text-white"
+            >
+              Mark all read
+            </button>
+          </div>
+
+          {unreadChannels.length > 0 ? (
+            <>
+              <p className="mb-1 px-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-600">
+                Channels
+              </p>
+              <ul className="space-y-1.5">
+                {unreadChannels.map((row) => (
+                  <li key={row.channelId}>
+                    <button
+                      type="button"
+                      onClick={() => openChannelAt(row.guildId, row.channelId)}
+                      className="flex w-full items-center gap-2.5 rounded-xl border border-tide-500/30 bg-tide-500/5 px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50"
+                    >
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-ink-800 text-slate-400">
+                        <Hash size={15} />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-semibold text-white">
+                          #{row.channelName}
+                        </span>
+                        <span className="block truncate text-[11px] text-slate-500">
+                          {row.guildName}
+                        </span>
+                      </span>
+                      <span className="rounded-full bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-ink-900">
+                        {row.count > 99 ? '99+' : row.count}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+
+          {unread.length > 0 ? (
+            <>
+              <p className="mb-1 mt-3 px-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-600">
+                Direct messages
+              </p>
+              <ul className="space-y-1.5">
+                {unread.map((entry) => (
+                  <li key={entry.dm.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveDm(entry.dm.id);
+                        closeModal();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl border border-tide-500/30 bg-tide-500/5 px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50"
+                    >
+                      <Avatar
+                        name={entry.dm.peer.displayName}
+                        color={entry.dm.peer.avatarColor}
+                        src={entry.dm.peer.avatarUrl}
+                        size={34}
+                      />
+                      <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">
+                        {entry.dm.peer.displayName}
+                      </span>
+                      <span className="rounded-full bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-ink-900">
+                        {entry.unread > 99 ? '99+' : entry.unread}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+        </div>
       )}
     </Modal>
   );

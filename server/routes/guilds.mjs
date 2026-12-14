@@ -978,6 +978,34 @@ export function addGuildRoutes(router, deps) {
     res.status(201).json({ role: shapeRole(row, 0) });
   });
 
+  // The member list puts the highest role first. A list from the owner sets
+  // that order. Every made role must appear once, so a stale page cannot hide
+  // or invent one.
+  router.put('/guilds/:guildId/roles/order', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageRoles');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    if (!Array.isArray(req.body?.ids)) return fail(res, 400, 'Send the role order.');
+    const ids = [...new Set(req.body.ids.map((value) => String(value)))];
+    const rows = await all('SELECT id FROM guild_roles WHERE guild_id = $1', [guildId]);
+    if (ids.length !== rows.length || rows.some((row) => !ids.includes(row.id))) {
+      return fail(res, 400, 'Send every made role once.');
+    }
+    await tx(async (client) => {
+      for (let index = 0; index < ids.length; index += 1) {
+        await client.query('UPDATE guild_roles SET position = $1 WHERE id = $2 AND guild_id = $3', [
+          (ids.length - index) * 10,
+          ids[index],
+          guildId,
+        ]);
+      }
+    });
+    await auditLog(guildId, req.user.id, 'role_order', null, null, `${ids.length} made roles`);
+    await afterMembershipChange(guildId, undefined, true);
+    res.json({ ok: true, ids });
+  });
+
   router.patch('/guilds/:guildId/roles/:roleId', requireAuth, async (req, res) => {
     const { guildId, roleId } = req.params;
     const access = await guildAccess(guildId, req.user.id, 'manageRoles');

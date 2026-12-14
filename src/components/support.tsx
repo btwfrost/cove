@@ -177,6 +177,9 @@ export function PlanCard() {
   const [billing, setBilling] = useState<Billing | null>(null);
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
+  // A paid checkout needs a real tick on the plan terms. The server checks it
+  // too, so a direct call cannot skip the record.
+  const [agree, setAgree] = useState(false);
 
   useEffect(() => {
     if (!userId) return;
@@ -199,6 +202,7 @@ export function PlanCard() {
         const data = await api.billing();
         if (alive) {
           setBilling(data);
+          if (data.termsAccepted) setAgree(true);
           // Keep the global user in step, but do not create a new object when
           // the plan did not change: that would retrigger this effect forever.
           store.set((state) => {
@@ -221,9 +225,13 @@ export function PlanCard() {
 
   async function openCheckout(plan: 'plus' | 'pro') {
     if (busy) return;
+    if (!agree) {
+      toast('Read and accept the plan terms first.', 'error');
+      return;
+    }
     setBusy(plan);
     try {
-      const result = await api.checkout(plan);
+      const result = await api.checkout(plan, true);
       if (result.changed) {
         const data = await api.billing();
         setBilling(data);
@@ -326,7 +334,8 @@ export function PlanCard() {
                 type="button"
                 className="mt-3 w-full"
                 variant={active ? 'ghost' : 'primary'}
-                disabled={Boolean(busy) || active || !user}
+                disabled={Boolean(busy) || active || !user || (paid && !agree)}
+                title={paid && !agree ? 'Tick the plan terms first' : undefined}
                 onClick={() => {
                   if (paid) void openCheckout(plan.id as 'plus' | 'pro');
                   else void openPortal();
@@ -346,6 +355,38 @@ export function PlanCard() {
           );
         })}
       </div>
+
+      <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-xs leading-relaxed text-slate-300">
+        <input
+          type="checkbox"
+          checked={agree}
+          onChange={(event) => setAgree(event.target.checked)}
+          className="mt-0.5 h-4 w-4 shrink-0 accent-tide-400"
+        />
+        <span>
+          I have read the{' '}
+          <a
+            href="/terms"
+            target="_blank"
+            rel="noreferrer"
+            className="text-tide-200 underline decoration-tide-500/50 underline-offset-2 hover:text-tide-100"
+          >
+            terms of service
+          </a>
+          . I understand a paid plan renews every month until I cancel, and payments are not
+          refunded for unused time, except where the law requires.
+        </span>
+      </label>
+      {billing?.termsAccepted && billing.termsAcceptedAt ? (
+        <p className="mt-1.5 text-[11px] text-slate-500">
+          Plan terms accepted on{' '}
+          {new Date(billing.termsAcceptedAt).toLocaleDateString(undefined, {
+            day: 'numeric',
+            month: 'short',
+            year: 'numeric',
+          })}.
+        </p>
+      ) : null}
 
       <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
         Limits apply to each account. A plan renews each month and can be cancelled at any time. It

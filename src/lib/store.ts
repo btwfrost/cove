@@ -224,6 +224,40 @@ export function unreadCount(state: State, channelId: string) {
   return newest > lastRead ? 1 : 0;
 }
 
+export type UnreadChannelRow = {
+  channelId: string;
+  channelName: string;
+  guildId: string;
+  guildName: string;
+  count: number;
+  at: number;
+};
+
+/** Text channels with something new, newest first. The open channel is left out. */
+export function unreadChannelRows(state: State): UnreadChannelRow[] {
+  const rows: UnreadChannelRow[] = [];
+  for (const guild of state.guilds) {
+    for (const channel of guild.channels) {
+      if (channel.type !== 'text' || channel.id === state.activeChannelId) continue;
+      const count = unreadCount(state, channel.id);
+      if (count === 0) continue;
+      const list = state.messages[channel.id];
+      const newest = list?.length
+        ? list[list.length - 1].createdAt
+        : state.channelMeta[channel.id] ?? 0;
+      rows.push({
+        channelId: channel.id,
+        channelName: channel.name,
+        guildId: guild.id,
+        guildName: guild.name,
+        count,
+        at: newest,
+      });
+    }
+  }
+  return rows.sort((a, b) => b.at - a.at);
+}
+
 export function applyBootstrap(data: Bootstrap) {
   // The status column is a preference, not presence. Taking it for every
   // member made people look online after a reload until an event corrected it.

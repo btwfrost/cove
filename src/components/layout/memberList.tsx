@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { Clock, Crown, Search, Shield } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronRight, Clock, Crown, Search, Shield } from 'lucide-react';
 import { guildById, useApp } from '../../lib/store';
 import { lastSeenLabel } from '../../lib/presence';
 import { memberRoleColor, memberRoles } from '../../lib/roles';
@@ -21,8 +21,35 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
   const now = useNow();
   const me = useApp((state) => state.user);
   const [query, setQuery] = useState('');
+  // Folded groups stay folded for this server, on this device.
+  const [closed, setClosed] = useState<string[]>([]);
   const menu = useContextMenu();
   const bigServer = (guild?.members.length ?? 0) > 8;
+  const groupKey = guild?.id ? `cove:member-groups:${guild.id}` : '';
+
+  useEffect(() => {
+    if (!groupKey) return;
+    try {
+      const saved = JSON.parse(window.localStorage.getItem(groupKey) ?? '[]');
+      setClosed(
+        Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [],
+      );
+    } catch {
+      setClosed([]);
+    }
+  }, [groupKey]);
+
+  function toggleGroup(key: string) {
+    setClosed((list) => {
+      const next = list.includes(key) ? list.filter((one) => one !== key) : [...list, key];
+      try {
+        window.localStorage.setItem(groupKey, JSON.stringify(next));
+      } catch {
+        /* a full or blocked storage just forgets the fold */
+      }
+      return next;
+    });
+  }
   const entriesFor = (member: GuildMember) =>
     userMenuEntries({ person: member, guild, currentUserId: me?.id ?? null });
 
@@ -41,6 +68,9 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
       buckets.set(key, group);
     }
 
+    const offline = (member: GuildMember) =>
+      !member.isBot && (presence[member.id] ?? 'offline') === 'offline';
+
     for (const member of guild.members) {
       if (wanted) {
         const matches =
@@ -48,8 +78,13 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
           member.username.toLowerCase().includes(wanted);
         if (!matches) continue;
       }
-      // Discord puts each person under their highest made role. A person with
-      // no made role falls back to owner, admin, bot or member.
+      // Discord puts each person under their highest made role. People who are
+      // offline sit together at the end. A search keeps every match under its
+      // role, so an answer is easy to find.
+      if (!wanted && offline(member)) {
+        add('base:offline', 'Offline', null, member);
+        continue;
+      }
       const highest = memberRoles(guild, member)[0];
       if (highest) add(`role:${highest.id}`, highest.name, highest.color, member);
       else if (member.role === 'owner') add('base:owner', 'Owner', null, member);
@@ -64,6 +99,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
       'base:admin',
       'base:members',
       'base:bots',
+      'base:offline',
     ];
     const out: Group[] = [];
     for (const key of order) {
@@ -114,18 +150,32 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
         <p className="px-1 text-xs text-slate-500">No one matches “{query.trim()}”.</p>
       ) : null}
 
-      {groups.map((group) => (
+      {groups.map((group) => {
+        const folded = closed.includes(group.key);
+        return (
         <div key={group.key} className="mb-4">
-          <p className="mb-2 flex items-center gap-1.5 px-1 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-slate-500">
+          <button
+            type="button"
+            onClick={() => toggleGroup(group.key)}
+            aria-expanded={!folded}
+            title={folded ? `Show ${group.label}` : `Hide ${group.label}`}
+            className="mb-2 flex w-full items-center gap-1.5 rounded-lg px-1 py-0.5 text-left text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-slate-500 transition hover:text-slate-300"
+          >
+            {folded ? (
+              <ChevronRight size={11} className="shrink-0" />
+            ) : (
+              <ChevronDown size={11} className="shrink-0" />
+            )}
             {group.color ? (
               <span
                 aria-hidden="true"
-                className="h-1.5 w-1.5 rounded-full"
+                className="h-1.5 w-1.5 shrink-0 rounded-full"
                 style={{ background: group.color }}
               />
             ) : null}
-            {group.label}
-          </p>
+            <span className="min-w-0 flex-1 truncate">{group.label}</span>
+          </button>
+          {folded ? null : (
           <div className="space-y-0.5">
             {group.members.map((member) => {
               const status = member.isBot ? 'online' : (presence[member.id] ?? 'offline');
@@ -187,8 +237,10 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
               );
             })}
           </div>
+          )}
         </div>
-      ))}
+        );
+      })}
 
       {menu.element}
     </aside>

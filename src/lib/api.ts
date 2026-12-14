@@ -309,6 +309,11 @@ export const api = {
     }),
   deleteRole: (guildId: string, roleId: string) =>
     request<{ ok: true }>(`/guilds/${guildId}/roles/${roleId}`, { method: 'DELETE' }),
+  reorderRoles: (guildId: string, ids: string[]) =>
+    request<{ ok: true; ids: string[] }>(`/guilds/${guildId}/roles/order`, {
+      method: 'PUT',
+      body: json({ ids }),
+    }),
   setMemberRoles: (guildId: string, userId: string, roleIds: string[]) =>
     request<{ ok: true; roleIds: string[] }>(`/guilds/${guildId}/members/${userId}/roles`, {
       method: 'PUT',
@@ -547,6 +552,9 @@ export const api = {
       planName: string;
       renewsAt: number | null;
       canManage: boolean;
+      termsVersion: string;
+      termsAccepted: boolean;
+      termsAcceptedAt: number | null;
       plans: {
         id: 'free' | 'plus' | 'pro';
         name: string;
@@ -557,10 +565,10 @@ export const api = {
       }[];
       donationAmounts: number[];
     }>('/billing'),
-  checkout: (plan: 'plus' | 'pro') =>
+  checkout: (plan: 'plus' | 'pro', acceptTerms: boolean) =>
     request<{ url?: string; changed?: boolean; plan?: 'plus' | 'pro' }>('/billing/checkout', {
       method: 'POST',
-      body: json({ plan }),
+      body: json({ plan, acceptTerms }),
     }),
   confirmBilling: (sessionId: string) =>
     request<{ ok: true; kind: string; plan?: string; amountCents?: number }>('/billing/confirm', {

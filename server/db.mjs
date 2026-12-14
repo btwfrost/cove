@@ -355,6 +355,10 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS invite_shared_at BIGINT;
 -- account to every device instead of only the browser that clicked X.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_dismissed_at BIGINT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_renews_at BIGINT;
+-- The plan terms this account accepted at checkout, and their date. The
+-- record makes the no-refund rule checkable later.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_terms_accepted_at BIGINT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_terms_version TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT;
 CREATE TABLE IF NOT EXISTS stripe_events (

@@ -72,6 +72,9 @@ export function planSearchDays(plan) {
   return PLANS[String(plan ?? 'free')]?.searchDays ?? PLANS.free.searchDays;
 }
 
+/** The date at the top of the plan terms. A checkout saves this version. */
+export const PLAN_TERMS_VERSION = '2026-12-14';
+
 export const DONATION_AMOUNTS = [300, 500, 1000, 2500];
 const MAX_DONATION = 50000;
 
@@ -397,6 +400,13 @@ export async function billingSummary(user) {
     planName: limits.name,
     renewsAt: current.plan_renews_at ? Number(current.plan_renews_at) : null,
     canManage: Boolean(current.stripe_customer_id),
+    termsVersion: PLAN_TERMS_VERSION,
+    termsAccepted:
+      current.plan_terms_version === PLAN_TERMS_VERSION &&
+      Boolean(current.plan_terms_accepted_at),
+    termsAcceptedAt: current.plan_terms_accepted_at
+      ? Number(current.plan_terms_accepted_at)
+      : null,
     plans: Object.values(PLANS).map((entry) => ({
       id: entry.id,
       name: entry.name,

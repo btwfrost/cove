@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Crown, Pencil, Plus, Shield, Trash2, Users } from 'lucide-react';
+import { ArrowDown, ArrowUp, Crown, Pencil, Plus, Shield, Trash2, Users } from 'lucide-react';
 import { api } from '../../lib/api';
 import { toast } from '../../lib/store';
 import type { Guild, GuildRole, PermissionName, Role } from '../../lib/types';
@@ -30,7 +30,9 @@ export function Roles({ guild }: { guild: Guild }) {
   );
 
   const isOwner = guild.role === 'owner';
-  const made = (guild.roles ?? []).filter((role) => !BASE_ROLE_IDS.includes(role.id));
+  const made = (guild.roles ?? [])
+    .filter((role) => !BASE_ROLE_IDS.includes(role.id))
+    .sort((a, b) => b.position - a.position);
 
   function startCreate() {
     setEditing('new');
@@ -70,6 +72,25 @@ export function Roles({ guild }: { guild: Guild }) {
       setEditing(null);
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not save the role.', 'error');
+    }
+    setBusy(false);
+  }
+
+  /** Moves a role one place. The top role groups first and sets name colour. */
+  async function moveRole(role: GuildRole, step: -1 | 1) {
+    if (busy) return;
+    const index = made.findIndex((entry) => entry.id === role.id);
+    const other = index + step;
+    if (index < 0 || other < 0 || other >= made.length) return;
+    const ids = made.map((entry) => entry.id);
+    [ids[index], ids[other]] = [ids[other], ids[index]];
+    setBusy(true);
+    try {
+      await api.reorderRoles(guild.id, ids);
+      await refreshGuild(guild.id);
+      toast('Role order saved.', 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not move that role.', 'error');
     }
     setBusy(false);
   }
@@ -157,7 +178,7 @@ export function Roles({ guild }: { guild: Guild }) {
         ) : null}
 
         <ul className="space-y-2">
-          {made.map((role) => (
+          {made.map((role, index) => (
             <li key={role.id} className="rounded-xl border border-ink-700 bg-ink-900/50 p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span
@@ -172,6 +193,26 @@ export function Roles({ guild }: { guild: Guild }) {
                 </span>
                 {isOwner ? (
                   <div className="flex gap-1">
+                    <button
+                      type="button"
+                      onClick={() => void moveRole(role, -1)}
+                      disabled={busy || index === 0}
+                      title="Move up in the member list"
+                      aria-label={`Move ${role.name} up`}
+                      className="rounded-lg border border-ink-600 p-1.5 text-slate-400 transition hover:text-slate-200 disabled:opacity-30"
+                    >
+                      <ArrowUp size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void moveRole(role, 1)}
+                      disabled={busy || index === made.length - 1}
+                      title="Move down in the member list"
+                      aria-label={`Move ${role.name} down`}
+                      className="rounded-lg border border-ink-600 p-1.5 text-slate-400 transition hover:text-slate-200 disabled:opacity-30"
+                    >
+                      <ArrowDown size={12} />
+                    </button>
                     <button
                       type="button"
                       onClick={() => startEdit(role)}
@@ -274,7 +315,7 @@ export function Roles({ guild }: { guild: Guild }) {
 
         <p className="text-[11px] leading-relaxed text-slate-500">
           {isOwner
-            ? 'Made roles cannot give away the server: they never include managing the server or removing people. Hand them out in the Members tab.'
+            ? 'Made roles cannot give away the server: they never include managing the server or removing people. Hand them out in the Members tab. The top role groups first in the member list, and its colour wins.'
             : 'Only the owner can make or change roles. Ask them if you need one.'}
         </p>
       </div>

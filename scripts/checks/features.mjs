@@ -254,6 +254,15 @@ async function runTest(t) {
   assert.equal(freshBoot.data.user.hasSentMessage, false, 'a fresh account has sent nothing yet');
   assert.equal(freshBoot.data.user.hasInvited, false, 'a fresh account has shared no invite yet');
 
+  // A paid checkout needs a real tick on the plan terms. The server checks it
+  // before Stripe, so no Stripe key is needed to prove the guard.
+  const noTerms = await apiFetch(base, '/api/billing/checkout', {
+    method: 'POST',
+    cookie: owner,
+    body: { plan: 'plus' },
+  });
+  assert.equal(noTerms.status, 400, `checkout without terms: ${JSON.stringify(noTerms.data)}`);
+
   // Hiding Get started follows the account, not only one browser.
   const dismissed = await apiFetch(base, '/api/me/onboarding/dismiss', {
     method: 'POST',
@@ -463,6 +472,32 @@ async function runTest(t) {
   });
   assert.ok([200, 201].includes(roleResult.status), `create role: ${JSON.stringify(roleResult.data)}`);
   const role = roleResult.data.role;
+
+  // The owner sets the member-list order. A short list is refused, and the
+  // saved order comes back highest first.
+  const rolesBefore = await apiFetch(base, `/api/guilds/${guild.id}/roles`, { cookie: owner });
+  const madeRoles = (rows) =>
+    rows.filter((entry) => !['owner', 'admin', 'member'].includes(entry.id));
+  const wantedOrder = madeRoles(rolesBefore.data.roles).map((entry) => entry.id).reverse();
+  assert.ok(wantedOrder.length >= 2, 'the order test needs two made roles');
+  const shortOrder = await apiFetch(base, `/api/guilds/${guild.id}/roles/order`, {
+    method: 'PUT',
+    cookie: owner,
+    body: { ids: wantedOrder.slice(1) },
+  });
+  assert.equal(shortOrder.status, 400, 'a short role order is refused');
+  const savedOrder = await apiFetch(base, `/api/guilds/${guild.id}/roles/order`, {
+    method: 'PUT',
+    cookie: owner,
+    body: { ids: wantedOrder },
+  });
+  assert.equal(savedOrder.status, 200, `save role order: ${JSON.stringify(savedOrder.data)}`);
+  const rolesAfter = await apiFetch(base, `/api/guilds/${guild.id}/roles`, { cookie: owner });
+  assert.deepEqual(
+    madeRoles(rolesAfter.data.roles).map((entry) => entry.id),
+    wantedOrder,
+    'the list shows the saved role order',
+  );
 
   const parent = await apiFetch(base, `/api/channels/${general.id}/messages`, {
     method: 'POST',

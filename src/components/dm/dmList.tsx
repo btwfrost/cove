@@ -1,6 +1,13 @@
 import { useEffect } from 'react';
 import { Bell, MessageSquarePlus, Users, UsersRound } from 'lucide-react';
-import { openFriends, refreshDms, setActiveDm, store, useApp } from '../../lib/store';
+import {
+  openFriends,
+  refreshDms,
+  setActiveDm,
+  store,
+  unreadChannelRows,
+  useApp,
+} from '../../lib/store';
 import { prefetchDm } from '../../lib/chat';
 import { Avatar } from '../ui';
 import { shownPresence } from '../../lib/presence';
@@ -37,7 +44,8 @@ export function DmSidebar() {
   const me = useApp((state) => state.user);
   const dmCalls = useApp((state) => state.dmCalls);
   const unreadDms = dms.reduce((total, entry) => total + (entry.unread > 0 ? 1 : 0), 0);
-  const inboxCount = incoming + unreadDms;
+  const unreadChannels = useApp((state) => unreadChannelRows(state));
+  const inboxCount = incoming + unreadDms + unreadChannels.length;
 
   useEffect(() => {
     if (!store.get().dms.length) void refreshDms();

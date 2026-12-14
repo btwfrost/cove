@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Made roles can be moved up or down in Server settings → Roles. The top role groups first in the member list and sets the colour of a name, as in Discord.
+
+- Each role group in the member list folds with a click and stays folded for that server. People who are offline now sit together in one group at the end.
+
+- The Inbox **Unread** tab lists channels as well as direct messages, with a **Mark all read** button that clears mentions, channels and direct messages.
+
+- A paid checkout needs a tick on the plan terms. The server refuses a request without it, and Cove saves the date and version of the terms the account accepted.
+
 - Direct messages show **Online** only while the other person's app is connected. A saved status is no longer read as presence, and presence now reaches guild co-members, friends and direct-message partners, never a blocked person.
 
 - A two-browser call test runs in CI on every change: two accounts become friends, start a direct call, join, turn a camera on, share a stubbed screen, and check the other side sees two videos and the screen. It also checks that presence turns offline when the other app closes.
