@@ -11,6 +11,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
+import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -95,7 +96,73 @@ async function login(base, username, password) {
   return result.cookie;
 }
 
+/* A stand-in for Discord: the real import code reads these routes and the
+ * pictures from one local server, so the emoji path is tested end to end
+ * without a bot token or the internet. */
+const DISCORD_GOOD_TOKEN = 'mock-bot-token-abcdefghijklmnop';
+const DISCORD_BAD_TOKEN = 'bad-bot-token-abcdefghijklmnop';
+const MOCK_GUILD_ID = '123456789012345678';
+const MOCK_PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+const MOCK_GIF = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+
+function startDiscordMock() {
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    const json = (status, body) => {
+      res.writeHead(status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(body));
+    };
+    // The API needs the bot header; the CDN pictures are public, as at Discord.
+    if (
+      url.pathname.startsWith('/guilds/') &&
+      req.headers.authorization !== `Bot ${DISCORD_GOOD_TOKEN}`
+    ) {
+      return json(401, { message: '401: Unauthorized', code: 0 });
+    }
+    if (url.pathname === `/guilds/${MOCK_GUILD_ID}`) {
+      return json(200, { id: MOCK_GUILD_ID, name: 'Mock Discord', icon: null });
+    }
+    if (url.pathname === `/guilds/${MOCK_GUILD_ID}/channels`) {
+      return json(200, [{ id: '333333333333333333', type: 0, name: 'general', position: 0 }]);
+    }
+    if (url.pathname === `/guilds/${MOCK_GUILD_ID}/roles`) {
+      return json(200, [{ id: MOCK_GUILD_ID, name: '@everyone', color: 0, position: 0 }]);
+    }
+    if (url.pathname === `/guilds/${MOCK_GUILD_ID}/emojis`) {
+      return json(200, [
+        { id: '111111111111111111', name: 'party parrot', animated: false },
+        { id: '222222222222222222', name: 'party wave', animated: true },
+      ]);
+    }
+    const media = /^\/emojis\/(\d{17,20})\.(png|gif)$/.exec(url.pathname);
+    if (media) {
+      const bytes = media[2] === 'gif' ? MOCK_GIF : MOCK_PNG;
+      res.writeHead(200, {
+        'content-type': `image/${media[2]}`,
+        'content-length': bytes.length,
+      });
+      res.end(bytes);
+      return;
+    }
+    json(404, { message: '404: Not Found', code: 0 });
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      resolve({
+        url: `http://127.0.0.1:${address.port}`,
+        close: () => new Promise((done) => server.close(() => done())),
+      });
+    });
+  });
+}
+
 async function runTest(t) {
+  const discordMock = await startDiscordMock();
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const dbName = `cove_features_${process.pid}`;
@@ -113,6 +180,7 @@ async function runTest(t) {
       if (child.exitCode === null) child.kill('SIGKILL');
     }
     if (db) await db.closeDb().catch(() => undefined);
+    await discordMock.close().catch(() => undefined);
     await admin.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`).catch(() => undefined);
     await admin.end().catch(() => undefined);
   });
@@ -153,6 +221,8 @@ async function runTest(t) {
       COVE_PERM_CACHE_MS: '0',
       SITE_ORIGIN: base,
       OPERATOR_USERNAME: 'feature_owner',
+      DISCORD_API_BASE: discordMock.url,
+      DISCORD_MEDIA_BASE: discordMock.url,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -914,6 +984,81 @@ async function runTest(t) {
   assert.ok(
     !afterUnsave.data.saved.some((row) => row.id === sent.data.message.id),
     'an unsaved direct message leaves the list',
+  );
+
+  /* ------------------------------------------------ Discord emoji import */
+
+  const discordPreview = await apiFetch(base, '/api/import/discord/preview', {
+    method: 'POST',
+    cookie: owner,
+    body: { guildId: MOCK_GUILD_ID, token: DISCORD_GOOD_TOKEN },
+  });
+  assert.equal(discordPreview.status, 200, `discord preview: ${JSON.stringify(discordPreview.data)}`);
+  assert.deepEqual(
+    discordPreview.data.preview.emojis.map((row) => row.name),
+    ['party_parrot', 'party_wave'],
+    'the preview shows both Discord emoji',
+  );
+  assert.equal(discordPreview.data.preview.counts.emojis, 2);
+
+  const badDiscordToken = await apiFetch(base, '/api/import/discord/preview', {
+    method: 'POST',
+    cookie: owner,
+    body: { guildId: MOCK_GUILD_ID, token: DISCORD_BAD_TOKEN },
+  });
+  assert.equal(
+    badDiscordToken.status,
+    400,
+    `a bad bot token is refused: ${JSON.stringify(badDiscordToken.data)}`,
+  );
+  assert.match(String(badDiscordToken.data?.error ?? ''), /bot token/i);
+
+  const imported = await apiFetch(base, '/api/import/discord', {
+    method: 'POST',
+    cookie: owner,
+    body: { guildId: MOCK_GUILD_ID, token: DISCORD_GOOD_TOKEN },
+  });
+  assert.equal(imported.status, 201, `discord import: ${JSON.stringify(imported.data)}`);
+  assert.equal(imported.data.guild.name, 'Mock Discord');
+  const importedGeneral = imported.data.guild.channels.find(
+    (channel) => channel.name === 'general',
+  );
+  assert.ok(importedGeneral, 'the imported server has #general');
+
+  const importedEmojiList = await apiFetch(
+    base,
+    `/api/guilds/${imported.data.guild.id}/emojis`,
+    { cookie: owner },
+  );
+  assert.deepEqual(
+    importedEmojiList.data.emojis.map((row) => row.name),
+    ['party_parrot', 'party_wave'],
+    'both Discord emoji were copied',
+  );
+  for (const emoji of importedEmojiList.data.emojis) {
+    const picture = await fetch(`${base}${emoji.url}`, { headers: { cookie: owner } });
+    assert.equal(picture.status, 200, `${emoji.name} has a picture`);
+    assert.match(picture.headers.get('content-type') ?? '', /^image\//);
+  }
+
+  const useImported = await apiFetch(base, `/api/channels/${importedGeneral.id}/messages`, {
+    method: 'POST',
+    cookie: owner,
+    body: { content: 'Imported :party_parrot:', id: crypto.randomUUID() },
+  });
+  assert.ok(
+    [200, 201].includes(useImported.status),
+    `use an imported emoji: ${JSON.stringify(useImported.data)}`,
+  );
+  const usedImported = await apiFetch(
+    base,
+    `/api/guilds/${imported.data.guild.id}/emojis`,
+    { cookie: owner },
+  );
+  assert.equal(
+    usedImported.data.emojis.find((row) => row.name === 'party_parrot')?.uses,
+    1,
+    'an imported emoji is usable and counted',
   );
 
   /* ---------------------------------------------------- first-week numbers */

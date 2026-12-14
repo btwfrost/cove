@@ -8,7 +8,8 @@
 
 - The emoji list in Server settings can rename an emoji, move it up or down, and shows how many messages used each name. A Discord import now copies the server's custom emoji too.
 
-- A camera in voice rooms, direct calls and hangouts, next to screen share. One person sends one picture at a time. The site now allows the camera for its own pages; before, the security header blocked it. A small menu beside the camera button picks the camera, swaps the front and back camera on a phone, and turns the mirror on or off.
+- A camera in voice rooms, direct calls and hangouts, next to screen share. A person can show a camera and a screen at the same time: each track names itself, so the other side puts it in the right window. The site now allows the camera for its own pages; before, the security header blocked it. A small menu beside the camera button picks the camera, swaps the front and back camera on a phone, and turns the mirror on or off.
+- Search engines get one address: `www.covevoice.com` redirects to `covevoice.com` with a permanent redirect, the app pages answer with a `noindex` header instead of a robots.txt block, and every written page has its own description. The sitemap lists the public pages.
 
 - Server settings is opaque over chat again: its full-page surface had dropped to 86% and the channel names showed through the labels.
 

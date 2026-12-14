@@ -16,10 +16,29 @@ const DISCORD_API = String(process.env.DISCORD_API_BASE || 'https://discord.com/
   /\/$/,
   '',
 );
+// The picture host is separate from the API. A test points both at a local
+// server; a deployment keeps Discord's own CDN.
+const DISCORD_MEDIA = String(
+  process.env.DISCORD_MEDIA_BASE || 'https://cdn.discordapp.com',
+).replace(/\/$/, '');
 const MAX_ROLES = 20;
 const MAX_EMOJIS = 50;
 const EMOJI_NAME = /^[a-z0-9_]{2,24}$/;
-const DISCORD_MEDIA = /^https:\/\/cdn\.discordapp\.com\/emojis\/\d{17,20}\.(png|gif)\?size=64$/;
+const EMOJI_PATH = /^\/emojis\/\d{17,20}\.(png|gif)$/;
+
+/** The URL is built here, never taken from Discord, and must point at one emoji. */
+function emojiUrl(id, animated) {
+  return `${DISCORD_MEDIA}/emojis/${id}.${animated ? 'gif' : 'png'}?size=64`;
+}
+
+function validEmojiUrl(value) {
+  try {
+    const url = new URL(value);
+    return EMOJI_PATH.test(url.pathname) && url.search === '?size=64';
+  } catch {
+    return false;
+  }
+}
 
 function hexColor(value) {
   const number = Number(value);
@@ -226,8 +245,8 @@ export async function previewDiscord(guildId, token) {
         continue;
       }
       if (!/^\d{17,20}$/.test(String(row?.id ?? ''))) continue;
-      const url = `https://cdn.discordapp.com/emojis/${row.id}.${row.animated ? 'gif' : 'png'}?size=64`;
-      if (!DISCORD_MEDIA.test(url)) continue;
+      const url = emojiUrl(row.id, row.animated);
+      if (!validEmojiUrl(url)) continue;
       emojis.push({ name, url });
     }
   }
@@ -239,7 +258,7 @@ export async function previewDiscord(guildId, token) {
     name,
     iconUrl:
       guild.icon && /^(a_)?[a-f0-9]{32}$/i.test(String(guild.icon))
-        ? `https://cdn.discordapp.com/icons/${guildId}/${guild.icon}.png?size=256`
+        ? `${DISCORD_MEDIA}/icons/${guildId}/${guild.icon}.png?size=256`
         : null,
     categories,
     channels,

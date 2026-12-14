@@ -34,7 +34,7 @@ import { startMediaPrune } from './mediaPrune.mjs';
 import { startHelperBot } from './helperBot.mjs';
 import { stripeWebhook } from './billing.mjs';
 import { turnstileEnabled, turnstileSiteKey } from './turnstile.mjs';
-import { PUBLIC_ORIGIN, SITE_ORIGIN } from './instance.mjs';
+import { PUBLIC_HOST, PUBLIC_ORIGIN, SITE_ORIGIN } from './instance.mjs';
 
 // A failed request must never end the whole service. Express 4 does not catch a
 // rejected handler, so this is the last line of defence: log it and keep going.
@@ -63,6 +63,16 @@ if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', true);
 app.use((req, _res, next) => {
   req.clientIp = visitorAddress(req.headers, req.socket.remoteAddress);
   next();
+});
+
+// www and the apex name are the same site. A permanent redirect keeps one
+// address in search results, in links and in the canonical tag. Only the
+// configured public host can redirect: a request with some other Host header
+// must not turn this server into an open redirect.
+app.use((req, res, next) => {
+  const host = String(req.headers.host ?? '').toLowerCase();
+  if (host !== `www.${PUBLIC_HOST}`.toLowerCase()) return next();
+  res.redirect(301, `${PUBLIC_ORIGIN}${req.originalUrl}`);
 });
 
 const CSP = [
@@ -214,16 +224,13 @@ app.get('/robots.txt', (_req, res) => {
       'Allow: /',
       'Disallow: /api/',
       'Disallow: /ws',
-      'Disallow: /app',
+      // The app pages answer with an X-Robots-Tag: noindex header. Google can
+      // read that header only when the page is crawlable, so these paths stay
+      // out of robots.txt. Invite codes and direct-message links stay blocked:
+      // a crawler must never follow a private address.
       'Disallow: /invite/',
       'Disallow: /g/',
       'Disallow: /dm/',
-      'Disallow: /settings',
-      'Disallow: /friends',
-      'Disallow: /dms',
-      'Disallow: /reset',
-      'Disallow: /bots',
-      'Disallow: /admin',
       'Disallow: /turnstile-embed',
       'Disallow: /download/windows',
       '',
@@ -433,7 +440,7 @@ function pageHtml(pathname) {
   const meta = PAGE_META[pathname];
   if (!meta || !shellHtml) return null;
   const url = `${PUBLIC_ORIGIN}${pathname}`;
-  return shellHtml
+  let html = shellHtml
     .replace(/<title>[^<]*<\/title>/, `<title>${meta.title}</title>`)
     .replace(/(<meta\s+name="description"[^>]*content=")[^"]*(")/, `$1${meta.description}$2`)
     .replace(/(<meta\s+name="robots" content=")[^"]*(")/, '$1index, follow, max-image-preview:large$2')
@@ -443,6 +450,22 @@ function pageHtml(pathname) {
     .replace(/(<meta name="twitter:title" content=")[^"]*(")/, `$1${meta.title}$2`)
     .replace(/(<meta name="twitter:description" content=")[^"]*(")/, `$1${meta.description}$2`)
     .replace(/(<link rel="canonical" href=")[^"]*(")/, `$1${url}$2`);
+  // A tag that is absent cannot be replaced. The app shell is shared by the
+  // app and the written pages, so a page with no description in the shell gets
+  // one after its title instead of an empty meta tag in the search result.
+  if (!/<meta\s+name="description"/i.test(html)) {
+    html = html.replace(
+      /<\/title>/i,
+      `</title>\n    <meta name="description" content="${meta.description}" />`,
+    );
+  }
+  if (!/<meta property="og:description"/i.test(html)) {
+    html = html.replace(
+      /<\/title>/i,
+      `</title>\n    <meta property="og:description" content="${meta.description}" />`,
+    );
+  }
+  return html;
 }
 
 // A first-party download address. The browser sees covevoice.com, and the route
