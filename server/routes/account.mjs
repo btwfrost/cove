@@ -955,8 +955,17 @@ export function addAccountRoutes(express, router, deps) {
     if (!row) return fail(res, 404, 'No such file.');
     // A picture or clip sent in a chat is private: a signed-out visitor who
     // guesses the id must not read it. Faces, banners and icons stay public so
-    // an <img> on the landing page still works.
-    if (chatMedia(row.kind)) {
+    // an <img> on the landing page still works. An older upload may carry a
+    // plain image kind by mistake; a message that points at it still makes it
+    // private.
+    const sent = chatMedia(row.kind)
+      ? null
+      : await one(
+          'SELECT 1 AS ok FROM messages WHERE media_id = $1 OR $1 = ANY(media_ids) UNION ALL SELECT 1 FROM dm_messages WHERE media_id = $1 OR $1 = ANY(media_ids) LIMIT 1',
+          [req.params.id],
+        );
+    const privateOne = chatMedia(row.kind) || Boolean(sent);
+    if (privateOne) {
       const viewer = await userByToken(readToken(req));
       if (!viewer) return fail(res, 401, 'Sign in first.');
       // Being signed in is not enough: the viewer must be in the channel or the
@@ -993,7 +1002,7 @@ export function addAccountRoutes(express, router, deps) {
     }
     // A chat picture and a custom emoji are private, so a shared cache must
     // not keep them.
-    const privateMedia = chatMedia(row.kind) || row.kind === 'emoji';
+    const privateMedia = privateOne || row.kind === 'emoji';
     // The checks above are done. Only now may the bytes leave the bucket.
     if (row.url) {
       // The bucket is private, so the server reads the object and passes it on.

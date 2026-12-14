@@ -109,12 +109,23 @@ export function Avatar({
   muted?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     setFailed(false);
+    setAttempt(0);
   }, [src]);
 
-  const picture = src && !failed ? src : null;
+  useEffect(() => {
+    const back = () => {
+      setFailed(false);
+      setAttempt(0);
+    };
+    window.addEventListener('online', back);
+    return () => window.removeEventListener('online', back);
+  }, []);
+
+  const picture = src && !failed ? (attempt ? `${src}${src.includes('?') ? '&' : '?'}again=1` : src) : null;
 
   return (
     <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>
@@ -134,7 +145,10 @@ export function Avatar({
             loading="lazy"
             decoding="async"
             className="h-full w-full object-cover"
-            onError={() => setFailed(true)}
+            // One quiet retry: a picture can miss while a deploy restarts the
+            // server or the phone changes network. A second miss shows the
+            // initials, and the online event brings the picture back.
+            onError={() => (attempt === 0 ? setAttempt(1) : setFailed(true))}
           />
         ) : (
           initials(name)

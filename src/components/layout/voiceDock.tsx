@@ -27,6 +27,7 @@ import { SpeakingMic } from '../chat/voiceStage';
 import { IconButton } from './iconButton';
 import { CameraMenu } from '../cameraMenu';
 import { VideoSurface } from '../videoSurface';
+import { ScreenCard } from '../screenCard';
 
 /** An empty room is closed after this long, so a call cannot sit open all day. */
 const ALONE_LIMIT_MS = 60 * 60 * 1000;
@@ -232,17 +233,14 @@ function ScreenShareLayerContent() {
         </div>
       ))}
       {shares.map((share) => (
-        <div
+        <ScreenCard
           key={share.userId}
-          className="overflow-hidden rounded-xl border border-ink-600 bg-ink-950 shadow-panel"
-        >
-          <div className="flex items-center gap-1.5 px-2 py-1.5 text-[11px] text-slate-300">
-            <MonitorUp size={12} className="text-tide-300" />
-            <span className="truncate">{nameOf(share.userId)}</span>
-            {share.local ? <span className="text-slate-500">· your screen</span> : null}
-          </div>
-          <ScreenVideo stream={share.stream} muted={share.local} />
-        </div>
+          stream={share.stream}
+          title={`${nameOf(share.userId)}${share.local ? ' · your screen' : ''}`}
+          local={share.local}
+          maxHeight="max-h-[46vh]"
+          className="rounded-xl border border-ink-600 bg-ink-950 shadow-panel"
+        />
       ))}
     </div>
   );
@@ -256,20 +254,4 @@ function ScreenShareLayerContent() {
  */
 export function VoicePictures() {
   return createPortal(<ScreenShareLayerContent />, document.body);
-}
-
-function ScreenVideo({ stream, muted }: { stream: MediaStream; muted: boolean }) {
-  return (
-    <video
-      autoPlay
-      playsInline
-      muted={muted}
-      className="max-h-[46vh] w-full bg-ink-950 object-contain"
-      ref={(element) => {
-        if (!element) return;
-        if (element.srcObject !== stream) element.srcObject = stream;
-        void element.play().catch(() => undefined);
-      }}
-    />
-  );
 }

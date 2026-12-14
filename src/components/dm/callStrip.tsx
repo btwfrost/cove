@@ -1,5 +1,5 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { Maximize2, Mic, MicOff, MonitorUp, PhoneOff, Video, VideoOff } from 'lucide-react';
+import { useSyncExternalStore } from 'react';
+import { Mic, MicOff, MonitorUp, PhoneOff, Video, VideoOff } from 'lucide-react';
 import {
   cameraFeeds,
   cameraMirror,
@@ -13,6 +13,7 @@ import type { User } from '../../lib/types';
 import { Avatar } from '../ui';
 import { CameraMenu } from '../cameraMenu';
 import { VideoSurface } from '../videoSurface';
+import { ScreenCard } from '../screenCard';
 
 export type IncomingCallInfo = {
   userId: string;
@@ -181,68 +182,16 @@ export function DmScreens() {
         </div>
       ))}
       {shares.map((share) => (
-        <ScreenCard key={share.userId} share={share} />
+        <ScreenCard
+          key={share.userId}
+          stream={share.stream}
+          title={share.local ? 'You are sharing your screen' : 'Their screen'}
+          local={share.local}
+          muted
+          maxHeight="max-h-[320px]"
+          fullscreen
+        />
       ))}
     </div>
-  );
-}
-
-function ScreenCard({ share }: { share: ReturnType<typeof screenShares>[number] }) {
-  const box = useRef<HTMLDivElement>(null);
-
-  function toggleFullscreen() {
-    const node = box.current;
-    if (!node) return;
-    if (document.fullscreenElement) {
-      void document.exitFullscreen().catch(() => undefined);
-      return;
-    }
-    void node.requestFullscreen?.().catch(() => undefined);
-  }
-
-  return (
-    <div
-      ref={box}
-      className="overflow-hidden rounded-xl border border-ink-700 bg-black [&:fullscreen_video]:max-h-[calc(100vh-2.5rem)]"
-    >
-      <div className="flex items-center gap-2 px-2 py-1">
-        <p className="min-w-0 flex-1 truncate text-[11px] text-slate-400">
-          {share.local ? 'You are sharing your screen' : 'Their screen'}
-        </p>
-        <span className="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-rose-300">
-          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
-          LIVE
-        </span>
-        <button
-          type="button"
-          onClick={toggleFullscreen}
-          title="Full screen"
-          aria-label="Full screen"
-          className="rounded p-1 text-slate-400 transition hover:bg-ink-700 hover:text-white"
-        >
-          <Maximize2 size={13} />
-        </button>
-      </div>
-      <ScreenVideo stream={share.stream} />
-    </div>
-  );
-}
-
-function ScreenVideo({ stream }: { stream: MediaStream }) {
-  const ref = useRef<HTMLVideoElement>(null);
-  useEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    node.srcObject = stream;
-    void node.play().catch(() => undefined);
-  }, [stream]);
-  return (
-    <video
-      ref={ref}
-      autoPlay
-      playsInline
-      muted
-      className="max-h-[320px] w-full bg-black object-contain"
-    />
   );
 }

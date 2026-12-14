@@ -18,6 +18,7 @@ import {
   subscribeScreens,
 } from '../../lib/voice';
 import { Avatar } from '../ui';
+import { ScreenCard } from '../screenCard';
 import { callTime } from './shared';
 
 const NO_ROOM: { userId: string; muted: boolean; deafened: boolean }[] = [];
@@ -175,38 +176,17 @@ export function DmCallDock() {
             </div>
           ))}
           {shares.map((share) => (
-            <div key={share.userId} className="overflow-hidden rounded-lg border border-ink-700 bg-black">
-              <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] text-slate-400">
-                <MonitorUp size={11} className="text-tide-300" />
-                <span className="truncate">
-                  {share.local ? 'Your screen' : `${peer.displayName}'s screen`}
-                </span>
-                <span className="ml-auto flex items-center gap-1 font-semibold text-rose-300">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
-                  LIVE
-                </span>
-              </div>
-              <DockScreen stream={share.stream} muted={share.local} />
-            </div>
+            <ScreenCard
+              key={share.userId}
+              stream={share.stream}
+              title={share.local ? 'Your screen' : `${peer.displayName}'s screen`}
+              local={share.local}
+              maxHeight="max-h-[30vh]"
+              className="rounded-lg border border-ink-700 bg-black"
+            />
           ))}
         </div>
       ) : null}
     </div>
-  );
-}
-
-function DockScreen({ stream, muted }: { stream: MediaStream; muted: boolean }) {
-  return (
-    <video
-      autoPlay
-      playsInline
-      muted={muted}
-      className="max-h-[30vh] w-full bg-black object-contain"
-      ref={(element) => {
-        if (!element) return;
-        if (element.srcObject !== stream) element.srcObject = stream;
-        void element.play().catch(() => undefined);
-      }}
-    />
   );
 }

@@ -37,6 +37,7 @@ import type { Hangout, HangoutMessage, User } from '../lib/types';
 import { Avatar, Button, Field, Modal, inputClass } from './ui';
 import { CameraMenu } from './cameraMenu';
 import { VideoSurface } from './videoSurface';
+import { ScreenCard } from './screenCard';
 
 /**
  * Hangouts: a small group chat with friends and a voice room in the same
@@ -438,30 +439,15 @@ function HangoutChat({
       {shares.length ? (
         <div className="mb-2 space-y-1.5">
           {shares.map((share) => (
-            <div
+            <ScreenCard
               key={`screen-${share.userId}`}
-              className="overflow-hidden rounded-xl border border-ink-700 bg-black"
-            >
-              <div className="flex items-center gap-1 px-2 py-1 text-[10px] text-slate-400">
-                <MonitorUp size={10} className="text-tide-300" />
-                <span className="truncate">{nameOf(share.userId)}</span>
-                {share.local ? <span className="text-slate-500">· you</span> : null}
-                <span className="text-slate-500">· shared screen</span>
-              </div>
-              <video
-                autoPlay
-                playsInline
-                controls
-                muted={share.local}
-                title={`${nameOf(share.userId)}'s shared screen`}
-                className="max-h-[190px] w-full bg-black object-contain"
-                ref={(element) => {
-                  if (!element) return;
-                  if (element.srcObject !== share.stream) element.srcObject = share.stream;
-                  void element.play().catch(() => undefined);
-                }}
-              />
-            </div>
+              stream={share.stream}
+              title={`${nameOf(share.userId)}${share.local ? ' · you' : ''} · shared screen`}
+              local={share.local}
+              controls
+              maxHeight="max-h-[190px]"
+              className="rounded-xl border border-ink-700 bg-black"
+            />
           ))}
         </div>
       ) : null}

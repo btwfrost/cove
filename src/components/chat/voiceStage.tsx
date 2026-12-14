@@ -3,7 +3,6 @@ import {
   Headphones,
   Mic,
   MicOff,
-  MonitorUp,
   PhoneOff,
   Video,
   VideoOff,
@@ -33,6 +32,7 @@ import type { GuildMember } from '../../lib/types';
 import { Avatar, StatusDot } from '../ui';
 import { CameraMenu } from '../cameraMenu';
 import { VideoSurface } from '../videoSurface';
+import { ScreenCard } from '../screenCard';
 
 const NO_MEMBERS: GuildMember[] = [];
 const NO_OCCUPANTS: { userId: string; muted: boolean; deafened: boolean }[] = [];
@@ -300,29 +300,15 @@ export function VoiceStage({
             const label =
               member?.displayName ?? (share.userId === own?.id ? own?.displayName : null) ?? 'Someone';
             return (
-              <div
+              <ScreenCard
                 key={`screen-${share.userId}`}
-                className="overflow-hidden rounded-2xl border border-ink-700 bg-black"
-              >
-                <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] text-slate-400">
-                  <MonitorUp size={11} className="text-tide-300" />
-                  <span className="truncate">{label}</span>
-                  <span className="text-slate-500">· shared screen</span>
-                </div>
-                <video
-                  autoPlay
-                  playsInline
-                  controls
-                  muted={share.local}
-                  title={`${label}'s shared screen`}
-                  className="max-h-[46vh] w-full bg-black object-contain"
-                  ref={(element) => {
-                    if (!element) return;
-                    if (element.srcObject !== share.stream) element.srcObject = share.stream;
-                    void element.play().catch(() => undefined);
-                  }}
-                />
-              </div>
+                stream={share.stream}
+                title={`${label} · shared screen`}
+                local={share.local}
+                controls
+                maxHeight="max-h-[46vh]"
+                className="rounded-2xl border border-ink-700 bg-black"
+              />
             );
           })}
         </div>

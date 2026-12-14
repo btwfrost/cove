@@ -10,6 +10,8 @@
 
 - A camera in voice rooms, direct calls and hangouts, next to screen share. A person can show a camera and a screen at the same time; the two pictures keep their own windows when either one stops or starts. The site now allows the camera for its own pages; before, the security header blocked it. A small menu beside the camera button picks the camera, swaps the front and back camera on a phone, and turns the mirror on or off.
 - A hangout call now shares a screen from the hangout window, and the camera and the screen show together. A direct call shows both pictures in its thread; the small call dock shows both when the conversation is elsewhere.
+- GIF pictures in the picker come through Cove's server, so the grid still loads where the browser cannot reach Giphy. A profile picture that misses once tries again before it falls back to initials.
+- One screen card is used for every screen picture: voice stage, hangout, direct call, call dock and floating window.
 - Search engines get one address: `www.covevoice.com` redirects to `covevoice.com` with a permanent redirect, the app pages answer with a `noindex` header instead of a robots.txt block, and every written page has its own description. The sitemap lists the public pages.
 
 - Server settings is opaque over chat again: its full-page surface had dropped to 86% and the channel names showed through the labels.
