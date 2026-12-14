@@ -24,7 +24,7 @@ export function Modals() {
     case 'invite':
       return <InviteModal />;
     case 'guild-settings':
-      return <GuildSettings />;
+      return <GuildSettings initialTab={modal.tab} />;
     case 'create-channel':
       return <CreateChannel type={modal.type} />;
     case 'category-name':

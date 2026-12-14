@@ -387,7 +387,7 @@ export type ModalState =
   | { kind: 'none' }
   | { kind: 'create-guild' }
   | { kind: 'invite' }
-  | { kind: 'guild-settings' }
+  | { kind: 'guild-settings'; tab?: string }
   | { kind: 'create-channel'; type: 'text' | 'voice' }
   | { kind: 'category-name'; guildId: string; categoryId?: string; initial?: string }
   | { kind: 'category-delete'; guildId: string; categoryId: string; name: string }

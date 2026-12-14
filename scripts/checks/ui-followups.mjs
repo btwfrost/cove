@@ -326,7 +326,7 @@ try {
     .first();
   if ((await memberRow.count()) > 0) {
     await memberRow.click({ button: 'right' });
-    await owner.page.getByRole('menuitem', { name: /Custom roles/ }).click();
+    await owner.page.getByRole('menuitem', { name: /Add a role/ }).click();
     await owner.page.getByRole('menuitem', { name: 'Take away Pink Team' }).click();
     const removed = await owner.page
       .getByText(/Members — 1/)
@@ -336,7 +336,7 @@ try {
       .catch(() => false);
     note(removed, 'a role can be taken away from the member menu');
     await memberRow.click({ button: 'right' });
-    await owner.page.getByRole('menuitem', { name: /Custom roles/ }).click();
+    await owner.page.getByRole('menuitem', { name: /Add a role/ }).click();
     await owner.page.getByRole('menuitem', { name: 'Give Pink Team' }).click();
     const restored = await owner.page
       .getByText(/Pink Team — 1/)
@@ -345,18 +345,42 @@ try {
       .then(() => true)
       .catch(() => false);
     note(restored, 'a role can be given from the member menu');
+
+    // The same list sits on the profile card that opens from the chat.
+    await memberRow.click({ button: 'right' });
+    await owner.page.getByRole('menuitem', { name: 'View profile' }).click();
+    const profileRoles = await owner.page
+      .getByText('Add a role', { exact: true })
+      .first()
+      .waitFor({ timeout: 10000 })
+      .then(() => true)
+      .catch(() => false);
+    note(profileRoles, 'the profile card has an add a role list');
+    await owner.page.screenshot({ path: path.join(os.tmpdir(), 'cove-profile-roles.png') });
+    await owner.page.keyboard.press('Escape');
   } else {
     note(false, 'the member row was found for the role menu');
   }
 
   // The switch itself, from Server settings to the member list.
-  await owner.page.goto(`${BASE}/settings/server/roles`, { waitUntil: 'domcontentloaded' });
+  await owner.page.goto(`${BASE}/g/${guild.id}/${channel.id}`, { waitUntil: 'domcontentloaded' });
+  await owner.page.getByRole('button', { name: new RegExp(guild.name) }).first().click();
+  const menuRoles = await owner.page
+    .getByRole('button', { name: 'Roles', exact: true })
+    .waitFor({ timeout: 5000 })
+    .then(() => true)
+    .catch(() => false);
+  note(menuRoles, 'the server menu has a Roles item');
+  if (menuRoles) {
+    await owner.page.getByRole('button', { name: 'Roles', exact: true }).click();
+  }
   const rolesReady = await owner.page
     .getByText('Made roles')
     .first()
     .waitFor({ timeout: 20000 })
     .then(() => true)
     .catch(() => false);
+  note(rolesReady, 'the Roles item opens the roles page');
   note(rolesReady, 'the roles settings page opens');
   if (!rolesReady) {
     console.log((await owner.page.locator('body').innerText()).slice(0, 1200));

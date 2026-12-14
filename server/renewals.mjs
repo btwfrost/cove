@@ -1,4 +1,4 @@
-import { all, run } from './db.mjs';
+import { all } from './db.mjs';
 import { PLANS } from './billing.mjs';
 import { mailConfigured, sendMail } from './mail.mjs';
 import { RENEWAL_WINDOW_MS, renewalEmail } from './renewalEmail.mjs';
@@ -6,10 +6,17 @@ import { RENEWAL_WINDOW_MS, renewalEmail } from './renewalEmail.mjs';
 /**
  * Sends one reminder before each paid period. The claim and the read are one
  * statement, so five app machines cannot send the same reminder five times.
+ *
+ * A claim is final. When the mail service is slow, the message may already be
+ * on its way, so a second try could send it twice. A failed send is logged,
+ * and the next paid period still gets its own reminder.
  */
-export async function runRenewalReminders(now = Date.now()) {
-  if (!mailConfigured()) return { due: 0, sent: 0, off: true };
-  const due = await all(
+export async function runRenewalReminders(now = Date.now(), deps = {}) {
+  const claimDue = deps.all ?? all;
+  const send = deps.sendMail ?? sendMail;
+  const isConfigured = deps.mailConfigured ?? mailConfigured;
+  if (!isConfigured()) return { due: 0, sent: 0, off: true };
+  const due = await claimDue(
     `UPDATE users
         SET renewal_reminder_at = $1,
             renewal_reminder_for = plan_renews_at
@@ -32,23 +39,16 @@ export async function runRenewalReminders(now = Date.now()) {
       priceCents: plan.priceCents,
       renewsAt: Number(row.plan_renews_at),
     });
-    const result = await sendMail({ to: row.email, ...mail });
-    if (result.ok) {
-      sent += 1;
-      continue;
-    }
-    // Let the next run try again when the mail service recovers. The second
-    // condition keeps a newer claim for a later period untouched.
-    await run(
-      `UPDATE users
-          SET renewal_reminder_at = NULL,
-              renewal_reminder_for = NULL
-        WHERE id = $1 AND renewal_reminder_for = $2`,
-      [row.id, row.plan_renews_at],
-    ).catch(() => undefined);
+    const result = await send({ to: row.email, ...mail });
+    if (result.ok) sent += 1;
   }
 
-  if (due.length) console.log(`[renewal] ${sent}/${due.length} reminders sent`);
+  if (due.length) {
+    const failed = due.length - sent;
+    console.log(
+      `[renewal] ${sent}/${due.length} reminders sent${failed ? `, ${failed} failed` : ''}`,
+    );
+  }
   return { due: due.length, sent };
 }
 

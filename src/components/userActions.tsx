@@ -9,6 +9,7 @@ import {
   Gavel,
   Shield,
   MessageSquare,
+  Plus,
   UserMinus,
   UserPlus,
   UserRound,
@@ -151,7 +152,7 @@ export async function banPerson(guild: Guild, person: GuildMember) {
   }
 }
 
-async function togglePersonRole(guild: Guild, person: GuildMember, role: GuildRole) {
+export async function togglePersonRole(guild: Guild, person: GuildMember, role: GuildRole) {
   const current = person.roleIds ?? [];
   const next = current.includes(role.id)
     ? current.filter((id) => id !== role.id)
@@ -360,7 +361,7 @@ export function userMenuEntries({
     if (madeRoles.length > 0) {
       entries.push({
         kind: 'submenu',
-        label: 'Custom roles',
+        label: 'Add a role',
         icon: <Shield size={14} />,
         entries: madeRoles.map((role) => {
           const has = (target.roleIds ?? []).includes(role.id);
@@ -373,6 +374,12 @@ export function userMenuEntries({
         }),
       });
     }
+    entries.push({
+      kind: 'item',
+      label: 'New role…',
+      icon: <Plus size={14} />,
+      run: () => openModal({ kind: 'guild-settings', tab: 'roles' }),
+    });
   }
   if (rights.canKick && guild && rights.target) {
     entries.push({

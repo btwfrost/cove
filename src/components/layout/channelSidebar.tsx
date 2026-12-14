@@ -13,6 +13,7 @@ import {
   Pencil,
   Plus,
   Settings,
+  Shield,
   ShieldCheck,
   Trash2,
   Volume2,
@@ -547,6 +548,14 @@ export function ChannelSidebar() {
                 onClick={() => {
                   setMenuOpen(false);
                   openModal({ kind: 'guild-settings' });
+                }}
+              />
+              <MenuItem
+                icon={<Shield size={15} />}
+                label="Roles"
+                onClick={() => {
+                  setMenuOpen(false);
+                  openModal({ kind: 'guild-settings', tab: 'roles' });
                 }}
               />
               <MenuItem

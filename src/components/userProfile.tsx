@@ -11,6 +11,7 @@ import {
   LogOut,
   MessageSquare,
   Pencil,
+  Plus,
   Shield,
   UserMinus,
   UserPlus,
@@ -34,8 +35,9 @@ import {
   sendFriendRequest,
   setPersonRole,
   timeoutPerson,
+  togglePersonRole,
 } from './userActions';
-import { TIMEOUT_CHOICES } from './guildSettings/shared';
+import { BASE_ROLE_IDS, TIMEOUT_CHOICES } from './guildSettings/shared';
 
 /** One profile card for chat, the member list and direct messages. */
 export function UserProfileModal({
@@ -97,6 +99,9 @@ export function UserProfileModal({
   const roleLabel = role === 'owner' ? 'Owner' : role === 'admin' ? 'Admin' : 'Member';
   const madeRoles = (guild?.roles ?? []).filter((entry) =>
     rights.target?.roleIds?.includes(entry.id),
+  );
+  const allMadeRoles = (guild?.roles ?? []).filter(
+    (entry) => !BASE_ROLE_IDS.includes(entry.id),
   );
 
   const friendLabel =
@@ -441,6 +446,51 @@ export function UserProfileModal({
                   </Button>
                 ) : null}
               </div>
+            </section>
+          ) : null}
+
+          {guild && rights.canManageRole && rights.target ? (
+            <section className="mt-3 border-t border-ink-700 pt-3">
+              <p className="mb-2 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                <Shield size={11} /> Add a role
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {allMadeRoles.map((entry) => {
+                  const has = (rights.target?.roleIds ?? []).includes(entry.id);
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      disabled={busy}
+                      title={has ? `Take away ${entry.name}` : `Give ${entry.name}`}
+                      onClick={() => void act(() => togglePersonRole(guild, rights.target!, entry))}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] transition disabled:opacity-40 ${
+                        has
+                          ? 'border-tide-500/40 bg-tide-500/10 text-tide-200'
+                          : 'border-ink-600 text-slate-300 hover:border-ink-500 hover:text-white'
+                      }`}
+                    >
+                      {has ? <Check size={11} /> : <Plus size={11} />}
+                      {entry.name}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeModal();
+                    openModal({ kind: 'guild-settings', tab: 'roles' });
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-dashed border-ink-600 px-2 py-1 text-[11px] text-slate-400 transition hover:border-tide-500/50 hover:text-white"
+                >
+                  <Plus size={11} /> New role
+                </button>
+              </div>
+              {allMadeRoles.length === 0 ? (
+                <p className="mt-2 text-[10px] text-slate-600">
+                  No made roles yet. Make one, then give it here.
+                </p>
+              ) : null}
             </section>
           ) : null}
 
