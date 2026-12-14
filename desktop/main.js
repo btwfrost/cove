@@ -4,8 +4,9 @@
  * Cove for Windows.
  *
  * The window shows https://covevoice.com (or COVE_URL) and nothing else: no
- * navigation to other sites, no popups inside the app, and only the
- * microphone permission for the Cove origin, because voice needs it.
+ * navigation to other sites, no popups inside the app, and only the media
+ * and notification permissions for the Cove origin, because voice, the
+ * camera and its call notices need them.
  */
 
 const fs = require('node:fs');

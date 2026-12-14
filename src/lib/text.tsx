@@ -1,8 +1,11 @@
 import type { ReactNode } from 'react';
-import { Fragment } from 'react';
+import { Fragment, useMemo } from 'react';
+import { emojiIndex } from './emoji';
+import { useApp } from './store';
+import type { GuildEmoji } from './types';
 
 const TOKEN =
-  /(\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|`[^`\n]+`|https?:\/\/[^\s<>"']+|@[a-zA-Z0-9_.]{2,20}|#[a-z0-9_-]{1,24})/g;
+  /(\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|`[^`\n]+`|https?:\/\/[^\s<>"']+|@[a-zA-Z0-9_.]{2,20}|#[a-z0-9_-]{1,24}|:[a-z0-9_]{2,24}:)/g;
 
 function safeLink(raw: string) {
   return /^https?:\/\//i.test(raw) ? raw : undefined;
@@ -13,7 +16,25 @@ function renderToken(
   key: string,
   onMention?: (name: string) => void,
   known?: ReadonlySet<string>,
+  emojis?: ReadonlyMap<string, GuildEmoji>,
 ): ReactNode {
+  if (token.length > 2 && token.startsWith(':') && token.endsWith(':')) {
+    const found = emojis?.get(token.slice(1, -1));
+    // A server emoji is a picture in the line. A name no server knows stays
+    // the text the person typed, so a half-written :face is not lost.
+    if (!found) return <Fragment key={key}>{token}</Fragment>;
+    return (
+      <img
+        key={key}
+        src={found.url}
+        alt={token}
+        title={token}
+        draggable={false}
+        loading="lazy"
+        className="inline-block h-[1.3em] w-[1.3em] rounded-[4px] object-contain align-[-0.28em]"
+      />
+    );
+  }
   if (token.startsWith('**') && token.endsWith('**')) {
     return (
       <strong key={key} className="font-semibold text-slate-100">
@@ -88,12 +109,13 @@ function inline(
   keyPrefix: string,
   onMention?: (name: string) => void,
   known?: ReadonlySet<string>,
+  emojis?: ReadonlyMap<string, GuildEmoji>,
 ) {
   const parts = text.split(TOKEN);
   return parts.map((part, index) => {
     if (!part) return null;
     if (index % 2 === 0) return <Fragment key={`${keyPrefix}-t${index}`}>{part}</Fragment>;
-    return renderToken(part, `${keyPrefix}-k${index}`, onMention, known);
+    return renderToken(part, `${keyPrefix}-k${index}`, onMention, known, emojis);
   });
 }
 
@@ -101,12 +123,19 @@ export function MessageText({
   content,
   onMention,
   known,
+  guildId,
 }: {
   content: string;
   onMention?: (name: string) => void;
   /** Lowercase role names and member names. Anything else is plain text. */
   known?: ReadonlySet<string>;
+  /** The server whose emoji this message may use. Omitted in a DM. */
+  guildId?: string;
 }) {
+  // A name resolves inside its own server, so server A cannot show server B's
+  // picture for the same word. A doc-level cache keeps the lookup cheap.
+  const guilds = useApp((state) => state.guilds);
+  const emojis = useMemo(() => emojiIndex(guilds, guildId), [guilds, guildId]);
   const chunks = content.split(/```/);
   const blocks: ReactNode[] = [];
 
@@ -131,7 +160,7 @@ export function MessageText({
       }
       blocks.push(
         <div key={`line-${index}-${lineIndex}`} className="whitespace-pre-wrap break-words">
-          {inline(line, `${index}-${lineIndex}`, onMention, known)}
+          {inline(line, `${index}-${lineIndex}`, onMention, known, emojis)}
         </div>,
       );
     });

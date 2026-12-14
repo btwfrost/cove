@@ -1,6 +1,19 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Gem, Hash, HelpCircle, Lock, Pin, Search, UserPlus, Users, Volume2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  Bookmark,
+  Gem,
+  Hash,
+  HelpCircle,
+  Lock,
+  Pin,
+  Search,
+  UserPlus,
+  Users,
+  Volume2,
+} from 'lucide-react';
 import { channelById, guildById, openModal, store, useApp } from '../lib/store';
+import { takeJump } from '../lib/jump';
 import {
   cancelWarmReads,
   loadMessages,
@@ -27,6 +40,7 @@ import { DayDivider, sameDay } from './chat/dayDivider';
 import { Composer } from './chat/composer';
 import { ThreadPanel } from './chat/threadPanel';
 import { PinnedPanel } from './chat/pinnedPanel';
+import { SavedPanel } from './chat/savedPanel';
 import { VoiceStage } from './chat/voiceStage';
 import { Palette } from './Palette';
 import { Onboarding } from './onboarding';
@@ -64,6 +78,7 @@ export function ChatView() {
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [pinsOpen, setPinsOpen] = useState(false);
+  const [savedOpen, setSavedOpen] = useState(false);
   const loadingMessages = useApp(
     (state) => state.messagesLoading[state.activeChannelId ?? ''] === true,
   );
@@ -141,6 +156,15 @@ export function ChatView() {
           </>
         ) : null}
         <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setSavedOpen(true)}
+            className="rounded-lg p-2 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+            title="Saved messages"
+            aria-label="Saved messages"
+          >
+            <Bookmark size={16} />
+          </button>
           {channel.type === 'text' ? (
             <button
               type="button"
@@ -260,6 +284,7 @@ export function ChatView() {
           onClose={() => setPinsOpen(false)}
         />
       ) : null}
+      {savedOpen ? <SavedPanel onClose={() => setSavedOpen(false)} /> : null}
       {findInChannel && channel ? (
         <Palette
           scope={{ id: channel.id, name: channel.name }}
@@ -503,6 +528,58 @@ function MessageList({
       observer.disconnect();
     };
   }, [channelId, messages.length]);
+
+  // A saved message asks for one row. Walk back through older pages until it
+  // is in the list, then put it in the middle of the view.
+  function jumpToMessage(messageId: string) {
+    let cancelled = false;
+    let pages = 0;
+    const find = () => {
+      if (cancelled) return;
+      const node = scrollRef.current;
+      if (!node) return;
+      const target = node.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
+      if (target) {
+        stick.current = false;
+        target.scrollIntoView({ block: 'center' });
+        target.classList.add('rounded-lg', 'ring-2', 'ring-tide-400/70');
+        window.setTimeout(() => target.classList.remove('ring-2', 'ring-tide-400/70'), 2400);
+        return;
+      }
+      if (pages++ < 8 && store.get().hasMore[channelId] !== false) {
+        void loadOlderOnce().then(() => {
+          window.requestAnimationFrame(find);
+        });
+      }
+    };
+    window.requestAnimationFrame(find);
+    return () => {
+      cancelled = true;
+    };
+  }
+
+  // A message in another channel arrives with the channel: consume the jump
+  // once its page is on screen.
+  useEffect(() => {
+    if (!hasMessages) return;
+    const want = takeJump(channelId);
+    if (!want) return;
+    return jumpToMessage(want.messageId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channelId, hasMessages]);
+
+  // A saved message in the channel already open changes no state, so the
+  // panel sends this event instead. It works without a reload or a re-open.
+  useEffect(() => {
+    const onJump = () => {
+      if (!store.get().messages[channelId]?.length) return;
+      const want = takeJump(channelId);
+      if (want) jumpToMessage(want.messageId);
+    };
+    window.addEventListener('cove:jump-message', onJump);
+    return () => window.removeEventListener('cove:jump-message', onJump);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [channelId]);
 
   function onScroll() {
     if (restoring.current) return;

@@ -1,15 +1,22 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { Headphones, Mic, MicOff, MonitorUp, PhoneOff, VolumeX } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { Headphones, Mic, MicOff, MonitorUp, PhoneOff, Video, VideoOff, VolumeX } from 'lucide-react';
 import { channelById, guildById, useApp } from '../../lib/store';
 import {
+  cameraFeeds,
+  camerasVersion,
+  isCameraOn,
   isScreenSharing,
   screenShares,
   screensVersion,
   selfLevelValue,
   setDeafened,
   setMuted,
+  startCamera,
   startScreenShare,
+  stopCamera,
   stopScreenShare,
+  subscribeCameras,
   subscribeScreens,
   subscribeSelfLevel,
 } from '../../lib/voice';
@@ -26,6 +33,7 @@ const ALONE_LIMIT_MS = 60 * 60 * 1000;
 export function VoiceDock() {
   const voice = useApp((state) => state.voice);
   useSyncExternalStore(subscribeScreens, screensVersion, () => 0);
+  useSyncExternalStore(subscribeCameras, camerasVersion, () => 0);
   // The owner's own microphone level, so the bar moves while they talk.
   const level = useSyncExternalStore(subscribeSelfLevel, selfLevelValue, () => 0);
   const silent = voice.muted || voice.deafened;
@@ -128,6 +136,18 @@ export function VoiceDock() {
           </IconButton>
           {voice.channelId ? (
             <IconButton
+              active={isCameraOn()}
+              onClick={() => {
+                if (isCameraOn()) void stopCamera();
+                else void startCamera();
+              }}
+              title={isCameraOn() ? 'Turn the camera off' : 'Turn the camera on'}
+            >
+              {isCameraOn() ? <VideoOff size={15} /> : <Video size={15} />}
+            </IconButton>
+          ) : null}
+          {voice.channelId ? (
+            <IconButton
               active={isScreenSharing()}
               onClick={() => {
                 if (isScreenSharing()) void stopScreenShare();
@@ -158,19 +178,25 @@ export function VoiceDock() {
           style={{ width: `${Math.round((silent ? 0 : level) * 100)}%` }}
         />
       </div>
-      <ScreenShareLayer />
     </div>
   );
 }
 
 /** The small picture window that shows every shared screen. */
-function ScreenShareLayer() {
+function ScreenShareLayerContent() {
   const shares = screenShares();
+  const feeds = cameraFeeds();
   const me = useApp((state) => state.user);
   const guild = useApp((state) => guildById(state, state.activeGuildId));
   const voice = useApp((state) => state.voice);
+  const view = useApp((state) => state.view);
+  const activeChannelId = useApp((state) => state.activeChannelId);
 
-  if (shares.length === 0) return null;
+  if (shares.length === 0 && feeds.length === 0) return null;
+  // A camera already shows in the room stage; a second copy on top hid the
+  // room controls. A shared screen has no place in the stage, so it keeps its
+  // floating window even when the room is open.
+  if (view === 'guild' && activeChannelId === voice.channelId && shares.length === 0) return null;
   // A DM already shows the picture in its own thread card. Two copies of the
   // same screen, one labelled "Someone", looked like a glitch. A hangout shows
   // its own call bar and has no share button yet.
@@ -184,6 +210,31 @@ function ScreenShareLayer() {
 
   return (
     <div className="fixed bottom-4 right-4 z-30 flex max-h-[70vh] w-[min(420px,80vw)] flex-col gap-2 overflow-y-auto">
+      {feeds.map((feed) => (
+        <div
+          key={`camera-${feed.userId}`}
+          className="overflow-hidden rounded-xl border border-ink-600 bg-ink-950 shadow-panel"
+        >
+          <div className="flex items-center gap-1.5 px-2 py-1.5 text-[11px] text-slate-300">
+            <Video size={12} className="text-tide-300" />
+            <span className="truncate">{nameOf(feed.userId)}</span>
+            {feed.local ? <span className="text-slate-500">· your camera</span> : null}
+          </div>
+          <video
+            autoPlay
+            playsInline
+            muted
+            className={`max-h-[46vh] w-full bg-ink-950 object-cover ${
+              feed.local ? '[transform:scaleX(-1)]' : ''
+            }`}
+            ref={(element) => {
+              if (!element) return;
+              if (element.srcObject !== feed.stream) element.srcObject = feed.stream;
+              void element.play().catch(() => undefined);
+            }}
+          />
+        </div>
+      ))}
       {shares.map((share) => (
         <div
           key={share.userId}
@@ -199,6 +250,16 @@ function ScreenShareLayer() {
       ))}
     </div>
   );
+}
+
+/**
+ * One picture window for every camera and screen in a server call. Rendered
+ * once at the app root: the sidebar dock exists twice on a page (desktop and
+ * phone layouts), and a copy of this layer in each made two windows, one cut
+ * off by the sidebar. A portal puts it on the page itself.
+ */
+export function VoicePictures() {
+  return createPortal(<ScreenShareLayerContent />, document.body);
 }
 
 function ScreenVideo({ stream, muted }: { stream: MediaStream; muted: boolean }) {

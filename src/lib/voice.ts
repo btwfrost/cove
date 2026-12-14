@@ -15,6 +15,7 @@ type Signal =
   | { kind: 'answer'; sdp: RTCSessionDescriptionInit }
   | { kind: 'ice'; candidate: RTCIceCandidateInit | null }
   | { kind: 'screen'; sharing: boolean }
+  | { kind: 'camera'; on: boolean }
   | { kind: 'bye' };
 
 const FALLBACK_ICE: RTCIceServer[] = [
@@ -215,6 +216,9 @@ async function applyBitrate(sender: RTCRtpSender) {
 
 /* ------------------------------------------------------------- screen share */
 
+// A person shares one picture at a time: a screen or a camera. Two video
+// tracks at once made the receiving window guess which was which, so turning
+// one on turns the other off with a clear note.
 let screenStream: MediaStream | null = null;
 const remoteScreens = new Map<string, MediaStream>();
 const screenListeners = new Set<() => void>();
@@ -295,6 +299,7 @@ async function removeScreenFromPeers() {
 /** Starts sharing. Returns false when the person said no or the browser cannot. */
 export async function startScreenShare(): Promise<boolean> {
   if (screenStream) return true;
+  if (cameraStream) await stopCamera();
   if (!channelId) {
     toast('Join a voice room before you share your screen.', 'error');
     return false;
@@ -346,6 +351,154 @@ export async function stopScreenShare() {
   screenStream = null;
   changedScreens();
   await removeScreenFromPeers();
+}
+
+/* ------------------------------------------------------------------ camera */
+
+let cameraStream: MediaStream | null = null;
+const remoteCams = new Map<string, MediaStream>();
+// The signal that names an incoming picture arrives before the offer, so the
+// track can go to the right window.
+const remoteVideoKind = new Map<string, 'camera' | 'screen'>();
+const cameraListeners = new Set<() => void>();
+let cameraVersion = 0;
+
+function changedCameras() {
+  cameraVersion += 1;
+  for (const listener of cameraListeners) listener();
+}
+
+export function subscribeCameras(listener: () => void) {
+  cameraListeners.add(listener);
+  return () => {
+    cameraListeners.delete(listener);
+  };
+}
+
+export function camerasVersion() {
+  return cameraVersion;
+}
+
+export type CameraFeed = { userId: string; stream: MediaStream; local: boolean };
+
+/** Every camera on show in the call. */
+export function cameraFeeds(): CameraFeed[] {
+  const list: CameraFeed[] = [];
+  const selfId = store.get().user?.id;
+  const live = (stream: MediaStream) =>
+    stream.getVideoTracks().some((track) => track.readyState === 'live');
+  if (cameraStream && selfId && live(cameraStream)) {
+    list.push({ userId: selfId, stream: cameraStream, local: true });
+  }
+  for (const [userId, stream] of remoteCams) {
+    if (userId === selfId) continue;
+    if (!live(stream)) {
+      remoteCams.delete(userId);
+      continue;
+    }
+    list.push({ userId, stream, local: false });
+  }
+  return list;
+}
+
+export function isCameraOn() {
+  return Boolean(cameraStream);
+}
+
+async function addCameraToPeers() {
+  if (!cameraStream) return;
+  const track = cameraStream.getVideoTracks()[0];
+  if (!track) return;
+  for (const [remoteId, pc] of peers) {
+    try {
+      const already = pc.getSenders().some((sender) => sender.track === track);
+      if (!already) pc.addTrack(track, cameraStream);
+    } catch {
+      /* one peer keeps working without the picture */
+      continue;
+    }
+    // The name goes first: the other side must know this picture is a camera
+    // before the offer brings the track.
+    if (channelId) send({ type: 'rtc', to: remoteId, channelId, data: { kind: 'camera', on: true } });
+    negotiate(remoteId, pc);
+  }
+}
+
+/** Turns the camera on. Returns false when the person said no or the browser cannot. */
+export async function startCamera(): Promise<boolean> {
+  if (cameraStream) return true;
+  if (!channelId) {
+    toast('Join a voice room before you turn on your camera.', 'error');
+    return false;
+  }
+  if (!navigator.mediaDevices?.getUserMedia) {
+    toast('This browser cannot open a camera. Try a desktop browser.', 'error');
+    return false;
+  }
+  if (screenStream) await stopScreenShare();
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 24, max: 30 },
+        facingMode: 'user',
+      },
+      audio: false,
+    });
+  } catch (error) {
+    const name = error instanceof Error ? error.name : '';
+    toast(
+      name === 'NotAllowedError' || name === 'SecurityError'
+        ? 'Camera access was blocked. Allow the camera in your browser and try again.'
+        : name === 'NotFoundError'
+          ? 'No camera found. Plug one in and try again.'
+          : 'Could not open your camera. Close other apps that use it and try again.',
+      'error',
+    );
+    return false;
+  }
+  // The call may have ended while the permission prompt was open.
+  if (!channelId) {
+    for (const track of stream.getTracks()) track.stop();
+    return false;
+  }
+  cameraStream = stream;
+  const track = stream.getVideoTracks()[0];
+  if (track) {
+    try {
+      track.contentHint = 'motion';
+    } catch {
+      /* older browsers do not know contentHint */
+    }
+    track.addEventListener('ended', () => void stopCamera());
+  }
+  changedCameras();
+  await addCameraToPeers();
+  return true;
+}
+
+/** Turns the camera off and takes the picture away from every peer. */
+export async function stopCamera() {
+  if (!cameraStream) return;
+  if (channelId) {
+    for (const remoteId of peers.keys()) {
+      send({ type: 'rtc', to: remoteId, channelId, data: { kind: 'camera', on: false } });
+    }
+  }
+  for (const track of cameraStream.getTracks()) track.stop();
+  cameraStream = null;
+  changedCameras();
+  for (const [remoteId, pc] of peers) {
+    try {
+      const senders = pc.getSenders().filter((sender) => sender.track?.kind === 'video');
+      for (const sender of senders) pc.removeTrack(sender);
+      negotiate(remoteId, pc);
+    } catch {
+      /* the peer drops the picture on the next call anyway */
+    }
+  }
 }
 
 /* ---------------------------------------------------------------- mic chain */
@@ -609,6 +762,13 @@ function createPeer(remoteId: string, initiator: boolean) {
     const picture = screenStream.getVideoTracks()[0];
     if (picture) pc.addTrack(picture, screenStream);
   }
+  if (cameraStream) {
+    const face = cameraStream.getVideoTracks()[0];
+    if (face) pc.addTrack(face, cameraStream);
+    // A peer that joins after the camera was turned on needs the same name
+    // before the offer arrives, or the face lands in the screen window.
+    if (channelId) send({ type: 'rtc', to: remoteId, channelId, data: { kind: 'camera', on: true } });
+  }
 
   pc.onicecandidate = (event) => {
     if (!channelId) return;
@@ -624,6 +784,17 @@ function createPeer(remoteId: string, initiator: boolean) {
     // Some browsers leave streams empty for a track that was added later.
     const stream = event.streams[0] ?? new MediaStream([event.track]);
     if (event.track.kind === 'video') {
+      // A camera and a screen are both video. The signal before the offer says
+      // which one this is; an older client sends no name and stays a screen.
+      if (remoteVideoKind.get(remoteId) === 'camera') {
+        remoteCams.set(remoteId, stream);
+        event.track.onended = () => {
+          remoteCams.delete(remoteId);
+          changedCameras();
+        };
+        changedCameras();
+        return;
+      }
       remoteScreens.set(remoteId, stream);
       event.track.onended = () => {
         remoteScreens.delete(remoteId);
@@ -903,7 +1074,9 @@ export function onRemoteLeft(remoteId: string) {
   }
   analysers.delete(remoteId);
   speakingState.delete(remoteId);
+  remoteVideoKind.delete(remoteId);
   if (remoteScreens.delete(remoteId)) changedScreens();
+  if (remoteCams.delete(remoteId)) changedCameras();
 }
 
 export function handleSignal(from: string, data: Signal) {
@@ -915,7 +1088,14 @@ export function handleSignal(from: string, data: Signal) {
   }
 
   if (data.kind === 'screen') {
+    remoteVideoKind.set(from, 'screen');
     if (!data.sharing && remoteScreens.delete(from)) changedScreens();
+    return;
+  }
+
+  if (data.kind === 'camera') {
+    remoteVideoKind.set(from, data.on ? 'camera' : 'screen');
+    if (!data.on && remoteCams.delete(from)) changedCameras();
     return;
   }
 
@@ -1106,6 +1286,13 @@ export function leaveVoice(notifyServer = true, silent = false) {
     screenStream = null;
     changedScreens();
   }
+  if (cameraStream) {
+    for (const track of cameraStream.getTracks()) track.stop();
+    cameraStream = null;
+  }
+  remoteCams.clear();
+  remoteVideoKind.clear();
+  changedCameras();
   stopGate();
   if (rawStream) {
     for (const track of rawStream.getTracks()) track.stop();

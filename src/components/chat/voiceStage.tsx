@@ -1,11 +1,17 @@
 import { useState, useSyncExternalStore } from 'react';
-import { Headphones, Mic, MicOff, PhoneOff, Volume2, VolumeX } from 'lucide-react';
+import { Headphones, Mic, MicOff, PhoneOff, Video, VideoOff, Volume2, VolumeX } from 'lucide-react';
 import { guildById, useApp } from '../../lib/store';
 import { joinVoice, leaveVoice } from '../../lib/socket';
 import {
+  cameraFeeds,
+  camerasVersion,
+  isCameraOn,
   retryVoice,
   setDeafened,
   setMuted,
+  startCamera,
+  stopCamera,
+  subscribeCameras,
   subscribeVoiceHealth,
   voiceHealthSnapshot,
 } from '../../lib/voice';
@@ -54,6 +60,9 @@ export function VoiceStage({
   const own = useApp((state) => state.user);
   const [busy, setBusy] = useState(false);
   const health = useSyncExternalStore(subscribeVoiceHealth, voiceHealthSnapshot);
+  useSyncExternalStore(subscribeCameras, camerasVersion, () => 0);
+  const feeds = cameraFeeds();
+  const camera = isCameraOn();
   // The talker's own ring, so the button shows the microphone is live.
   const speakingNow = Boolean(own?.id && voice.speaking[own.id]);
 
@@ -178,6 +187,21 @@ export function VoiceStage({
               </button>
               <button
                 type="button"
+                onClick={() => {
+                  if (camera) void stopCamera();
+                  else void startCamera();
+                }}
+                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+                  camera
+                    ? 'bg-tide-500/25 text-tide-100 ring-2 ring-tide-400/70'
+                    : 'bg-ink-700 text-slate-200 hover:bg-ink-600'
+                }`}
+              >
+                {camera ? <VideoOff size={16} /> : <Video size={16} />}
+                {camera ? 'Stop camera' : 'Camera'}
+              </button>
+              <button
+                type="button"
                 onClick={() => leaveVoice()}
                 className="flex items-center gap-2 rounded-xl bg-rose-500/90 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-500"
               >
@@ -221,6 +245,30 @@ export function VoiceStage({
         ) : null}
       </div>
 
+      {feeds.length ? (
+        <div className="grid w-full max-w-2xl gap-2 sm:grid-cols-2">
+          {feeds.map((feed) => {
+            const member = members.find((entry) => entry.id === feed.userId);
+            const label =
+              member?.displayName ?? (feed.userId === own?.id ? own?.displayName : null) ?? 'Someone';
+            return (
+              <div
+                key={feed.userId}
+                className="overflow-hidden rounded-2xl border border-ink-700 bg-black"
+              >
+                <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] text-slate-400">
+                  <Video size={11} className="text-tide-300" />
+                  <span className="truncate">{label}</span>
+                  {feed.local ? <span className="text-slate-500">· you</span> : null}
+                </div>
+                {/* Audio comes from the hidden player, so this element stays muted. */}
+                <CameraVideo stream={feed.stream} muted mirror={feed.local} />
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
       <p className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-600">
         <StatusDot status="online" ring={false} size={6} />
         {health.relay === 'on' ? (
@@ -228,8 +276,32 @@ export function VoiceStage({
         ) : health.relay === 'off' ? (
           <span className="text-slate-500">Relay: not configured.</span>
         ) : null}
-        <span>Audio goes straight between browsers. Nothing is recorded.</span>
+        <span>Voice and camera go straight between browsers. Nothing is recorded.</span>
       </p>
     </div>
+  );
+}
+
+function CameraVideo({
+  stream,
+  muted,
+  mirror,
+}: {
+  stream: MediaStream;
+  muted: boolean;
+  mirror: boolean;
+}) {
+  return (
+    <video
+      autoPlay
+      playsInline
+      muted={muted}
+      className={`max-h-[260px] w-full bg-black object-cover ${mirror ? '[transform:scaleX(-1)]' : ''}`}
+      ref={(element) => {
+        if (!element) return;
+        if (element.srcObject !== stream) element.srcObject = stream;
+        void element.play().catch(() => undefined);
+      }}
+    />
   );
 }

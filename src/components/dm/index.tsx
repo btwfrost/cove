@@ -3,11 +3,16 @@ import { MessageSquarePlus } from 'lucide-react';
 import { dismissDmCall, dmById, store, toast, useApp } from '../../lib/store';
 import { joinVoice, leaveVoice } from '../../lib/socket';
 import {
+  camerasVersion,
+  isCameraOn,
   isScreenSharing,
   screensVersion,
   setMuted,
+  startCamera,
   startScreenShare,
+  stopCamera,
   stopScreenShare,
+  subscribeCameras,
   subscribeScreens,
 } from '../../lib/voice';
 import { loadDmMessages, markDmRead } from '../../lib/chat';
@@ -151,7 +156,9 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
   // A shared screen appears and disappears on its own; subscribe so the share
   // button and the video card update without a second state change.
   useSyncExternalStore(subscribeScreens, screensVersion, () => 0);
+  useSyncExternalStore(subscribeCameras, camerasVersion, () => 0);
   const sharing = isScreenSharing();
+  const camera = isCameraOn();
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col bg-ink-800">
@@ -183,12 +190,17 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
           muted={voice.muted}
           speaking={Boolean(voice.speaking[peer.id])}
           sharing={sharing}
+          camera={camera}
           connecting={dialing || voice.connecting}
           seconds={callTime(voice.connectedAt ? tick - voice.connectedAt : 0)}
           onMute={() => setMuted(!voice.muted)}
           onShare={() => {
             if (sharing) void stopScreenShare();
             else void startScreenShare();
+          }}
+          onCamera={() => {
+            if (camera) void stopCamera();
+            else void startCamera();
           }}
           onLeave={() => {
             setDialing(false);

@@ -764,6 +764,96 @@ export function addMessageRoutes(router, deps) {
     res.json({ ok: true });
   });
 
+  /* --------------------------------------------------------------- saved */
+
+  // A private bookmark. Only the person who saved it can read it, and it
+  // follows the message: a deleted message leaves the list too.
+  const MAX_SAVED = 200;
+
+  router.get('/saved', requireAuth, async (req, res) => {
+    const rows = await all(
+      `SELECT s.saved_at, m.id, m.channel_id, m.author_id, m.content, m.created_at,
+              m.media_id, m.media_ids,
+              c.name AS channel_name, g.id AS guild_id, g.name AS guild_name,
+              u.display_name, u.avatar_color, u.avatar_media_id
+         FROM saved_messages s
+         JOIN messages m ON m.id = s.message_id
+         JOIN channels c ON c.id = m.channel_id
+         JOIN guilds g ON g.id = c.guild_id
+         JOIN users u ON u.id = m.author_id
+        WHERE s.user_id = $1
+        ORDER BY s.saved_at DESC
+        LIMIT $2`,
+      [req.user.id, MAX_SAVED],
+    );
+    await withMedia(rows);
+    // A channel can become private after a message is saved. The list must not
+    // show words the person may no longer read.
+    const visible = new Set();
+    await Promise.all(
+      [...new Set(rows.map((row) => row.channel_id))].map(async (channelId) => {
+        if (await channelVisible(channelId, req.user.id)) visible.add(channelId);
+      }),
+    );
+    res.json({
+      saved: rows
+        .filter((row) => visible.has(row.channel_id))
+        .map((row) => ({
+          id: row.id,
+          channelId: row.channel_id,
+          channelName: row.channel_name,
+          guildId: row.guild_id,
+          guildName: row.guild_name,
+          authorId: row.author_id,
+          authorName: row.display_name,
+          authorColor: row.avatar_color,
+          authorAvatarUrl: mediaUrl(row.avatar_media_id),
+          content: row.content,
+          attachments: row.media_items ?? [],
+          createdAt: row.created_at,
+          savedAt: row.saved_at,
+        })),
+    });
+  });
+
+  router.put('/messages/:messageId/save', requireAuth, async (req, res) => {
+    if (!rateLimit(`saved:${req.user.id}`, 60, 60_000)) return fail(res, 429, 'Slow down a moment.');
+    const row = await one('SELECT id, channel_id FROM messages WHERE id = $1', [
+      req.params.messageId,
+    ]);
+    if (!row) return fail(res, 404, 'Message not found.');
+    const channel = await channelVisible(row.channel_id, req.user.id);
+    if (!channel) return fail(res, 404, 'Message not found.');
+
+    const existing = await one(
+      'SELECT 1 AS ok FROM saved_messages WHERE user_id = $1 AND message_id = $2',
+      [req.user.id, row.id],
+    );
+    const savedAt = now();
+    if (!existing) {
+      const count = await one('SELECT count(*)::int AS n FROM saved_messages WHERE user_id = $1', [
+        req.user.id,
+      ]);
+      if ((count?.n ?? 0) >= MAX_SAVED) {
+        return fail(res, 400, `You can save ${MAX_SAVED} messages. Remove one first.`);
+      }
+      await run(
+        'INSERT INTO saved_messages (user_id, message_id, saved_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+        [req.user.id, row.id, savedAt],
+      );
+    }
+    res.json({ ok: true, savedAt, alreadySaved: Boolean(existing) });
+  });
+
+  router.delete('/messages/:messageId/save', requireAuth, async (req, res) => {
+    if (!rateLimit(`saved:${req.user.id}`, 60, 60_000)) return fail(res, 429, 'Slow down a moment.');
+    await run('DELETE FROM saved_messages WHERE user_id = $1 AND message_id = $2', [
+      req.user.id,
+      req.params.messageId,
+    ]);
+    res.json({ ok: true });
+  });
+
   router.post('/channels/:channelId/read', requireAuth, async (req, res) => {
     const channel = await channelVisible(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');

@@ -89,7 +89,7 @@ app.use((req, res, next) => {
   res.setHeader('X-DNS-Prefetch-Control', 'off');
   res.setHeader(
     'Permissions-Policy',
-    'microphone=(self), display-capture=(self), camera=(), geolocation=(), payment=(), usb=()',
+    'microphone=(self), display-capture=(self), camera=(self), geolocation=(), payment=(), usb=()',
   );
   // req.secure already follows X-Forwarded-Proto when trust proxy is on.
   // Never trust the env flag alone: plain http must stay usable for local runs.

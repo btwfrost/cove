@@ -504,6 +504,29 @@ function dispatch(payload: Record<string, unknown>) {
       return;
     }
 
+    case 'guild:emojis': {
+      // A name was added or removed. Read only the emoji list: a full
+      // bootstrap for every member would be heavy in a large server.
+      const guildId = String(payload.guildId ?? '');
+      if (!store.get().guilds.some((guild) => guild.id === guildId)) return;
+      void api
+        .guildEmojis(guildId)
+        .then(({ emojis }) => {
+          store.set((state) => ({
+            guilds: state.guilds.map((guild) =>
+              guild.id === guildId
+                ? {
+                    ...guild,
+                    emojis: emojis.map(({ id, name, url }) => ({ id, name, url })),
+                  }
+                : guild,
+            ),
+          }));
+        })
+        .catch(() => undefined);
+      return;
+    }
+
     case 'guild:layout': {
       // The channel folders changed: fetch the guild again so the sidebar
       // matches the server without a reload.

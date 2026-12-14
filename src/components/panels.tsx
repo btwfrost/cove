@@ -6,5 +6,5 @@
 export { GuildRail } from './layout/serverRail';
 export { ChannelSidebar } from './layout/channelSidebar';
 export { MemberSidebar } from './layout/memberList';
-export { VoiceDock } from './layout/voiceDock';
+export { VoiceDock, VoicePictures } from './layout/voiceDock';
 export { UserPanel } from './layout/userPanel';

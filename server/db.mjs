@@ -564,6 +564,27 @@ CREATE TABLE IF NOT EXISTS mentions (
   read_at    BIGINT
 );
 CREATE INDEX IF NOT EXISTS idx_mentions_user ON mentions(user_id, created_at DESC);
+-- A custom emoji a server can use as :name:. The picture is a media row, so
+-- the same upload, storage and prune rules apply.
+CREATE TABLE IF NOT EXISTS guild_emojis (
+  id         TEXT PRIMARY KEY,
+  guild_id   TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL,
+  media_id   TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at BIGINT NOT NULL,
+  UNIQUE (guild_id, name)
+);
+CREATE INDEX IF NOT EXISTS idx_guild_emojis_guild ON guild_emojis(guild_id, name);
+-- A message one person kept for later. It is private and follows the message:
+-- a deleted message leaves the saved list too.
+CREATE TABLE IF NOT EXISTS saved_messages (
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  saved_at   BIGINT NOT NULL,
+  PRIMARY KEY (user_id, message_id)
+);
+CREATE INDEX IF NOT EXISTS idx_saved_messages_user ON saved_messages(user_id, saved_at DESC);
 `;
 
 /** Creates the tables. Safe to run on every boot. */

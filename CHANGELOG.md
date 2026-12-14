@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- Custom emoji: an owner or admin adds pictures in Server settings → Emoji, and anyone in the server can type `:party_parrot:` to show one. Up to 50 per server, each under 512 KB. The picture reads only for members of that server, and deleting the emoji deletes its picture.
+
+- Saved messages: the bookmark on a message keeps it in a private list, and the bookmark in the channel header opens that list from any server. Up to 200 per account. A saved picture or file shows in the list, and opening a save puts the message in view. A deleted message leaves the list.
+
+- A camera in voice rooms and direct calls, next to screen share. One person sends one picture at a time. The site now allows the camera for its own pages; before, the security header blocked it.
+
+- Server settings is opaque over chat again: its full-page surface had dropped to 86% and the channel names showed through the labels.
+
+- A picture window in a server call no longer appears twice (one copy was cut off by the sidebar), and a camera stays out of the way while the voice room itself is open. A shared screen still shows there.
+
+- A custom emoji resolves inside its own server, so two servers can use the same name without showing each other's picture. A camera that was on before someone joined arrives as a camera, not as a screen. An emoji picture can no longer be set as a face or banner, and deleting an emoji also removes its stored picture.
+
 - Donate, Plans and Support are separate pages. Donate holds the one-time gifts, Plans explains the three account plans, and Support is a list of help topics. Account settings shows every plan and its limits in one place. The ? button opens Support only; a gem button opens plans and upgrades.
 
 - A new Appearance tab has five themes, including Deep space and see-through glass, plus a custom background picture or image link and a dim control.

@@ -1,14 +1,20 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Mic, MicOff, MonitorUp, PhoneOff } from 'lucide-react';
+import { Mic, MicOff, MonitorUp, PhoneOff, Video, VideoOff } from 'lucide-react';
 import { setActiveDm, store, useApp } from '../../lib/store';
 import { leaveVoice } from '../../lib/socket';
 import {
+  cameraFeeds,
+  camerasVersion,
+  isCameraOn,
   isScreenSharing,
   screenShares,
   screensVersion,
   setMuted,
+  startCamera,
   startScreenShare,
+  stopCamera,
   stopScreenShare,
+  subscribeCameras,
   subscribeScreens,
 } from '../../lib/voice';
 import { Avatar } from '../ui';
@@ -28,6 +34,7 @@ export function DmCallDock() {
   const selfId = useApp((state) => state.user?.id);
   const [now, setNow] = useState(Date.now());
   useSyncExternalStore(subscribeScreens, screensVersion, () => 0);
+  useSyncExternalStore(subscribeCameras, camerasVersion, () => 0);
 
   const dmId = voice.channelId?.startsWith('dm:') ? voice.channelId.slice(3) : null;
   const peer = dmId ? dms.find((entry) => entry.dm.id === dmId)?.dm.peer : undefined;
@@ -47,7 +54,9 @@ export function DmCallDock() {
   if (!dmId || !peer || inItsThread) return null;
 
   const shares = screenShares();
+  const feeds = cameraFeeds();
   const sharing = isScreenSharing();
+  const camera = isCameraOn();
   const canShare = Boolean(voice.channelId) && !voice.connecting;
 
   return (
@@ -111,6 +120,21 @@ export function DmCallDock() {
         </button>
         <button
           type="button"
+          onClick={() => {
+            if (camera) void stopCamera();
+            else void startCamera();
+          }}
+          disabled={voice.connecting && !camera}
+          title={camera ? 'Turn the camera off' : 'Turn the camera on'}
+          aria-label={camera ? 'Turn the camera off' : 'Turn the camera on'}
+          className={`rounded-lg p-2 transition disabled:cursor-not-allowed disabled:opacity-40 ${
+            camera ? 'bg-tide-500/20 text-tide-200' : 'text-slate-300 hover:bg-ink-700'
+          }`}
+        >
+          {camera ? <VideoOff size={16} /> : <Video size={16} />}
+        </button>
+        <button
+          type="button"
           onClick={() => leaveVoice()}
           title="Leave call"
           aria-label="Leave call"
@@ -120,8 +144,36 @@ export function DmCallDock() {
         </button>
       </div>
 
-      {shares.length > 0 ? (
+      {feeds.length > 0 || shares.length > 0 ? (
         <div className="max-h-[42vh] space-y-2 overflow-y-auto border-t border-white/5 p-2">
+          {feeds.map((feed) => (
+            <div
+              key={`camera-${feed.userId}`}
+              className="overflow-hidden rounded-lg border border-ink-700 bg-black"
+            >
+              <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] text-slate-400">
+                <Video size={11} className="text-tide-300" />
+                <span className="truncate">{feed.local ? 'Your camera' : `${peer.displayName}'s camera`}</span>
+                <span className="ml-auto flex items-center gap-1 font-semibold text-tide-300">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-tide-400" />
+                  LIVE
+                </span>
+              </div>
+              <video
+                autoPlay
+                playsInline
+                muted
+                className={`max-h-[30vh] w-full bg-black object-cover ${
+                  feed.local ? '[transform:scaleX(-1)]' : ''
+                }`}
+                ref={(element) => {
+                  if (!element) return;
+                  if (element.srcObject !== feed.stream) element.srcObject = feed.stream;
+                  void element.play().catch(() => undefined);
+                }}
+              />
+            </div>
+          ))}
           {shares.map((share) => (
             <div key={share.userId} className="overflow-hidden rounded-lg border border-ink-700 bg-black">
               <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] text-slate-400">

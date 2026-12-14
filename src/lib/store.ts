@@ -51,6 +51,8 @@ export type State = {
   canSendStale: Record<string, boolean>;
   /** Reaction roles in each channel, by the message they hang on. */
   reactionRoles: Record<string, ReactionRole[]>;
+  /** Messages this account saved, for the bookmark on each row. */
+  savedIds: Record<string, true>;
   presence: Record<string, PresenceStatus>;
   /** When each presence was true. An older answer never overwrites a newer one. */
   presenceAt: Record<string, number>;
@@ -116,6 +118,7 @@ export const initialState: State = {
     canSendStale: {},
     notificationPrefs: { guilds: {}, channels: {} },
   reactionRoles: {},
+  savedIds: {},
   presence: {},
   presenceAt: {},
   lastSeenAt: {},
@@ -254,6 +257,7 @@ export function applyBootstrap(data: Bootstrap) {
     readState: data.readState,
     channelMeta: data.channelMeta ?? {},
     notificationPrefs: data.notificationPrefs ?? { guilds: {}, channels: {} },
+    savedIds: Object.fromEntries((data.savedIds ?? []).map((id) => [id, true] as const)),
     siteOrigin: data.siteOrigin ?? null,
     presence,
     presenceAt,
@@ -412,6 +416,20 @@ export function dismissDmCall(dmId: string) {
     delete next[dmId];
     return { dmCalls: next };
   });
+}
+
+/** Keeps the bookmark on a row in step with the server answer. */
+export function setSavedLocal(messageId: string, saved: boolean) {
+  store.set((state) => {
+    const next = { ...state.savedIds };
+    if (saved) next[messageId] = true;
+    else delete next[messageId];
+    return { savedIds: next };
+  });
+}
+
+export function isSavedLocal(messageId: string) {
+  return Boolean(store.get().savedIds[messageId]);
 }
 
 export function toast(text: string, tone: Toast['tone'] = 'info') {

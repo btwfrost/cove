@@ -846,7 +846,11 @@ export function addAccountRoutes(express, router, deps) {
       }
       const kind = String(req.query.kind ?? '');
       if (!IMAGE_KINDS.has(kind)) {
-        return fail(res, 400, 'Pick avatar, banner, icon, background, message, video or file.');
+        return fail(
+          res,
+          400,
+          'Pick avatar, banner, icon, background, message, video, file or emoji.',
+        );
       }
 
       const body = Buffer.isBuffer(req.body) ? req.body : null;
@@ -864,6 +868,20 @@ export function addAccountRoutes(express, router, deps) {
         }
         const mime = videoMime(body);
         if (!mime) return fail(res, 415, 'Use an MP4 or WebM video.');
+        const id = crypto.randomUUID();
+        await saveMedia({ id, ownerId: req.user.id, kind, mime, bytes: body, createdAt: now() });
+        res.status(201).json({ media: { id, url: `/api/media/${id}`, mime } });
+        return;
+      }
+
+      // A custom emoji is small on purpose: it sits in a line of text, and a
+      // server can hold many of them.
+      if (kind === 'emoji') {
+        if (body.length > 512 * 1024) {
+          return fail(res, 413, 'Keep an emoji under 512 KB.');
+        }
+        const mime = imageMime(body);
+        if (!mime) return fail(res, 415, 'Use a PNG, JPEG, WebP or GIF image.');
         const id = crypto.randomUUID();
         await saveMedia({ id, ownerId: req.user.id, kind, mime, bytes: body, createdAt: now() });
         res.status(201).json({ media: { id, url: `/api/media/${id}`, mime } });
@@ -914,7 +932,8 @@ export function addAccountRoutes(express, router, deps) {
         kind !== 'icon' &&
         kind !== 'background' &&
         kind !== 'bot-avatar' &&
-        kind !== 'bot-banner'
+        kind !== 'bot-banner' &&
+        kind !== 'emoji'
       ) {
         await run('DELETE FROM media WHERE owner_id = $1 AND kind = $2 AND id <> $3', [
           req.user.id,
@@ -959,6 +978,22 @@ export function addAccountRoutes(express, router, deps) {
         return fail(res, 403, 'Not yours to see.');
       }
     }
+    // A custom emoji belongs to one server. A signed-out visitor and a person
+    // outside that server must not read it.
+    if (row.kind === 'emoji') {
+      const viewer = await userByToken(readToken(req));
+      if (!viewer) return fail(res, 401, 'Sign in first.');
+      const member = await one(
+        `SELECT 1 AS ok FROM guild_emojis e
+           JOIN guild_members m ON m.guild_id = e.guild_id
+          WHERE e.media_id = $1 AND m.user_id = $2`,
+        [req.params.id, viewer.id],
+      );
+      if (!member) return fail(res, 403, 'Not yours to see.');
+    }
+    // A chat picture and a custom emoji are private, so a shared cache must
+    // not keep them.
+    const privateMedia = chatMedia(row.kind) || row.kind === 'emoji';
     // The checks above are done. Only now may the bytes leave the bucket.
     if (row.url) {
       // The bucket is private, so the server reads the object and passes it on.
@@ -969,7 +1004,6 @@ export function addAccountRoutes(express, router, deps) {
         if (object.status === 404) return fail(res, 404, 'No such file.');
         return fail(res, 502, 'The picture store did not answer.');
       }
-      const privateMedia = chatMedia(row.kind);
       res.status(object.status === 206 ? 206 : 200);
       res.setHeader('Content-Type', row.mime);
       res.setHeader(
@@ -1009,10 +1043,9 @@ export function addAccountRoutes(express, router, deps) {
     const bytes = row.bytes;
     if (!bytes) return fail(res, 404, 'No such file.');
     res.setHeader('Content-Type', row.mime);
-    // A chat picture is private, so a shared cache must not keep it.
     res.setHeader(
       'Cache-Control',
-      chatMedia(row.kind) ? 'private, max-age=86400' : 'public, max-age=31536000, immutable',
+      privateMedia ? 'private, max-age=86400' : 'public, max-age=31536000, immutable',
     );
     res.setHeader('Content-Disposition', row.kind === 'file' ? attachmentHeader(row.name) : 'inline');
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1120,6 +1153,11 @@ export function addAccountRoutes(express, router, deps) {
       }
     });
 
+    // The saved list is small and the bookmark on a message reads it at once.
+    const savedRows = await all('SELECT message_id FROM saved_messages WHERE user_id = $1', [
+      userId,
+    ]);
+
     res.json({
       user: {
         ...req.user,
@@ -1132,6 +1170,7 @@ export function addAccountRoutes(express, router, deps) {
       readState,
       channelMeta,
       notificationPrefs,
+      savedIds: savedRows.map((row) => row.message_id),
       siteOrigin: process.env.SITE_ORIGIN || null,
     });
   });
@@ -1182,13 +1221,16 @@ export function addAccountRoutes(express, router, deps) {
           return fail(res, 400, 'That image is not valid.');
         }
         if (!(await ownsMedia(value, req.user.id))) return fail(res, 400, 'That image is not yours.');
-        if (field === 'backgroundMediaId') {
-          const image = await one('SELECT kind FROM media WHERE id = $1 AND owner_id = $2', [
-            value,
-            req.user.id,
-          ]);
-          if (image?.kind !== 'background') return fail(res, 400, 'That picture is not a background.');
-        }
+        // The kind keeps an emoji or a chat picture out of a face or banner:
+        // those uploads read only for members of a server, so the face would
+        // break for everyone else.
+        const wanted =
+          field === 'avatarMediaId' ? 'avatar' : field === 'bannerMediaId' ? 'banner' : 'background';
+        const image = await one('SELECT kind FROM media WHERE id = $1 AND owner_id = $2', [
+          value,
+          req.user.id,
+        ]);
+        if (image?.kind !== wanted) return fail(res, 400, 'That picture is not for this spot.');
         await run(`UPDATE users SET ${column} = $1 WHERE id = $2`, [value, req.user.id]);
       }
 

@@ -1,7 +1,17 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { BadgeCheck, Flag, Pencil, Pin, Reply, ShieldEllipsis, SmilePlus, Trash2 } from 'lucide-react';
+import {
+  BadgeCheck,
+  Bookmark,
+  Flag,
+  Pencil,
+  Pin,
+  Reply,
+  ShieldEllipsis,
+  SmilePlus,
+  Trash2,
+} from 'lucide-react';
 import { api } from '../../lib/api';
-import { openModal, toast, useApp } from '../../lib/store';
+import { openModal, setSavedLocal, toast, useApp } from '../../lib/store';
 import {
   deleteDmMessage,
   deleteMessage,
@@ -100,6 +110,25 @@ export function MessageRow({
   const roleColor = memberRoleColor(guild, member);
 
   const reactions = Object.entries(message.reactions ?? {});
+
+  const saved = useApp((state) => Boolean(state.savedIds[message.id]));
+
+  async function toggleSaved() {
+    try {
+      if (saved) {
+        await api.unsaveMessage(message.id);
+        setSavedLocal(message.id, false);
+        toast('Removed from saved.', 'info');
+      } else {
+        await api.saveMessage(message.id);
+        setSavedLocal(message.id, true);
+        toast('Saved. Find it under the bookmark in the header.', 'success');
+      }
+      window.dispatchEvent(new CustomEvent('cove:saved-changed'));
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not change the saved list.', 'error');
+    }
+  }
 
   async function togglePin() {
     try {
@@ -228,6 +257,11 @@ export function MessageRow({
                   <Pin size={11} />
                 </span>
               ) : null}
+              {saved ? (
+                <span className="text-tide-300" title="Saved message">
+                  <Bookmark size={11} fill="currentColor" />
+                </span>
+              ) : null}
             </div>
           )}
 
@@ -273,7 +307,11 @@ export function MessageRow({
                 </div>
               ) : null}
               {message.content && !gifLink(message.content) ? (
-                <MessageText content={message.content} known={knownMentions} />
+                <MessageText
+                  content={message.content}
+                  known={knownMentions}
+                  guildId={guild?.id}
+                />
               ) : null}
               {(() => {
                 const files =
@@ -443,6 +481,14 @@ export function MessageRow({
             }
           >
             <BadgeCheck size={14} />
+          </ToolButton>
+        ) : null}
+        {!message.dmId && !editing && !message.pending ? (
+          <ToolButton
+            title={saved ? 'Remove from saved' : 'Save message'}
+            onClick={() => void toggleSaved()}
+          >
+            <Bookmark size={14} fill={saved ? 'currentColor' : 'none'} />
           </ToolButton>
         ) : null}
         {!message.dmId && canPin && !editing && !message.pending ? (

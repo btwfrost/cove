@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useApp } from '../../lib/store';
 
 /**
  * A small emoji picker made of characters only, so it needs no download and no
@@ -89,6 +90,17 @@ export function EmojiPicker({
   const [active, setActive] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  // Emoji a server uploaded. They insert their name, so the message reads the
+  // same on a phone and in the Windows app without another download.
+  const guild = useApp(
+    (state) => state.guilds.find((entry) => entry.id === state.activeGuildId) ?? null,
+  );
+  const custom = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const list = guild?.emojis ?? [];
+    if (!needle) return list;
+    return list.filter((entry) => entry.name.includes(needle));
+  }, [guild?.emojis, query]);
 
   useEffect(() => {
     searchRef.current?.focus();
@@ -176,9 +188,36 @@ export function EmojiPicker({
               ))}
             </div>
           )}
-          {shown.length === 0 ? (
+          {custom.length > 0 ? (
+            <div className="mb-2 rounded-xl border border-ink-700/70 bg-ink-900/40 p-1.5">
+              <p className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
+                {guild?.name ?? 'Server'} emoji
+              </p>
+              <div className="grid grid-cols-8 gap-0.5">
+                {custom.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    title={`:${entry.name}:`}
+                    aria-label={entry.name}
+                    onClick={() => onPick(`:${entry.name}:`)}
+                    className="rounded-lg py-1 transition hover:bg-ink-650"
+                  >
+                    <img
+                      src={entry.url}
+                      alt=""
+                      loading="lazy"
+                      className="mx-auto h-6 w-6 object-contain"
+                    />
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
+          {shown.length === 0 && custom.length === 0 ? (
             <p className="px-1 py-6 text-center text-xs text-slate-500">No emoji by that name.</p>
-          ) : (
+          ) : null}
+          {shown.length === 0 ? null : (
             <div className="grid grid-cols-8 gap-0.5">
               {shown.map((entry, index) => (
                 <button

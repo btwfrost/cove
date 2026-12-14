@@ -16,7 +16,13 @@ import {
 import { startSocket, stopSocket } from './lib/socket';
 import { AuthScreen } from './components/AuthScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import { ChannelSidebar, GuildRail, MemberSidebar, VoiceDock } from './components/panels';
+import {
+  ChannelSidebar,
+  GuildRail,
+  MemberSidebar,
+  VoiceDock,
+  VoicePictures,
+} from './components/panels';
 import { ChatView } from './components/chat';
 import { DmSidebar, DmView } from './components/direct';
 import { LegalPage } from './components/legal';
@@ -357,6 +363,7 @@ export default function App() {
       <Workspace />
       <CallRinger />
       <DmCallDock />
+      <VoicePictures />
       <Modals />
       <InstallHint />
       <Toasts />

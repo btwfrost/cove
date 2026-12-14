@@ -90,6 +90,8 @@ const IMAGE_KINDS = new Set([
   // owner's personal avatar or banner (the route keeps one live image per kind).
   'bot-avatar',
   'bot-banner',
+  // A custom emoji a server can use as :name:.
+  'emoji',
 ]);
 const CONTACT_TOPICS = new Set(['privacy', 'terms', 'rules', 'security', 'other']);
 const MAX_NOTE = 500;
@@ -508,6 +510,10 @@ async function guildPayload(guildId, userId) {
     'SELECT code FROM invites WHERE guild_id = $1 ORDER BY created_at LIMIT 1',
     [guildId],
   );
+  const emojiRows = await all(
+    'SELECT id, name, media_id FROM guild_emojis WHERE guild_id = $1 ORDER BY name LIMIT 100',
+    [guildId],
+  );
   return {
     id: guild.id,
     name: guild.name,
@@ -519,6 +525,11 @@ async function guildPayload(guildId, userId) {
     categories,
     members,
     roles,
+    emojis: emojiRows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      url: `/api/media/${row.media_id}`,
+    })),
     inviteCode: invite ? invite.code : null,
     welcomeChannelId: guild.welcome_channel_id ?? null,
     welcomeMessage: guild.welcome_message ?? '',

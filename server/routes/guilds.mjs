@@ -38,6 +38,7 @@ import {
   shapeDmMessage,
 } from '../dm.mjs';
 import { mediaUrl, publicUser } from '../public.mjs';
+import { forgetMediaObject } from '../mediaStore.mjs';
 import {
   NAME_POLICY,
   cleanChannelName,
@@ -1041,6 +1042,108 @@ export function addGuildRoutes(router, deps) {
     );
     await afterMembershipChange(guildId, undefined, userId);
     res.json({ ok: true, roleIds: wanted });
+  });
+
+  /* --------------------------------------------------------------- emoji */
+
+  // One picture per name. The name is what a message types between two
+  // colons, so it stays short, lowercase and free of spaces.
+  const EMOJI_NAME = /^[a-z0-9_]{2,24}$/;
+  const MAX_EMOJIS = 50;
+
+  router.get('/guilds/:guildId/emojis', requireAuth, async (req, res) => {
+    const mine = await membership(req.params.guildId, req.user.id);
+    if (!mine) return fail(res, 404, 'Server not found.');
+    const rows = await all(
+      'SELECT id, name, media_id, created_at FROM guild_emojis WHERE guild_id = $1 ORDER BY name LIMIT $2',
+      [req.params.guildId, MAX_EMOJIS],
+    );
+    res.json({
+      emojis: rows.map((row) => ({
+        id: row.id,
+        name: row.name,
+        url: `/api/media/${row.media_id}`,
+        createdAt: row.created_at,
+      })),
+    });
+  });
+
+  router.post('/guilds/:guildId/emojis', requireAuth, async (req, res) => {
+    if (!rateLimit(`emoji:${req.user.id}`, 20, 60 * 60_000)) {
+      return fail(res, 429, 'Too many changes. Try again later.');
+    }
+    const access = await guildAccess(req.params.guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const name = String(req.body?.name ?? '').trim().toLowerCase();
+    if (!EMOJI_NAME.test(name)) {
+      return fail(res, 400, 'Use 2 to 24 letters, numbers or underscores, like party_parrot.');
+    }
+    const mediaId = String(req.body?.mediaId ?? '');
+    if (!UUID.test(mediaId)) return fail(res, 400, 'Upload the emoji picture first.');
+
+    const picture = await one('SELECT owner_id, kind, mime FROM media WHERE id = $1', [mediaId]);
+    if (!picture || picture.owner_id !== req.user.id || picture.kind !== 'emoji') {
+      return fail(res, 400, 'That upload is not an emoji picture.');
+    }
+    if (!String(picture.mime).startsWith('image/')) {
+      return fail(res, 400, 'A custom emoji must be a picture.');
+    }
+
+    const count = await one('SELECT count(*)::int AS n FROM guild_emojis WHERE guild_id = $1', [
+      req.params.guildId,
+    ]);
+    if ((count?.n ?? 0) >= MAX_EMOJIS) {
+      return fail(res, 400, `A server can hold ${MAX_EMOJIS} custom emoji. Remove one first.`);
+    }
+
+    const id = crypto.randomUUID();
+    try {
+      await run(
+        'INSERT INTO guild_emojis (id, guild_id, name, media_id, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+        [id, req.params.guildId, name, mediaId, req.user.id, now()],
+      );
+    } catch {
+      return fail(res, 409, 'That name is already taken in this server.');
+    }
+
+    await broadcastGuild(req.params.guildId, { type: 'guild:emojis', guildId: req.params.guildId });
+    res.status(201).json({ emoji: { id, name, url: `/api/media/${mediaId}` } });
+  });
+
+  router.delete('/guilds/:guildId/emojis/:emojiId', requireAuth, async (req, res) => {
+    const access = await guildAccess(req.params.guildId, req.user.id, 'manageGuild');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const row = await one(
+      'SELECT media_id FROM guild_emojis WHERE id = $1 AND guild_id = $2',
+      [req.params.emojiId, req.params.guildId],
+    );
+    if (!row) return fail(res, 404, 'That emoji is already gone.');
+    await run('DELETE FROM guild_emojis WHERE id = $1 AND guild_id = $2', [
+      req.params.emojiId,
+      req.params.guildId,
+    ]);
+    // The same picture can be used by two servers if its owner added it to
+    // both. Only remove the upload when no other emoji points at it.
+    const still = await one('SELECT 1 AS ok FROM guild_emojis WHERE media_id = $1 LIMIT 1', [
+      row.media_id,
+    ]);
+    if (!still) {
+      const picture = await one('SELECT id, url FROM media WHERE id = $1', [row.media_id]);
+      if (picture) {
+        try {
+          // The bucket object goes first. If the store refuses, the row stays
+          // so the daily prune can try again; deleting it now would leave an
+          // object that nothing ever points at.
+          await forgetMediaObject(picture);
+          await run('DELETE FROM media WHERE id = $1', [picture.id]);
+        } catch {
+          /* the prune retries tomorrow */
+        }
+      }
+    }
+    await broadcastGuild(req.params.guildId, { type: 'guild:emojis', guildId: req.params.guildId });
+    res.json({ ok: true });
   });
 
   /* ------------------------------------------------------------ templates */

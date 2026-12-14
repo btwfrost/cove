@@ -34,6 +34,7 @@ export async function pruneMediaOnce(now = Date.now()) {
               OR u.background_media_id = m.id
         )
         AND NOT EXISTS (SELECT 1 FROM guilds g WHERE g.icon_media_id = m.id)
+        AND NOT EXISTS (SELECT 1 FROM guild_emojis e WHERE e.media_id = m.id)
       LIMIT ${BATCH}`,
     [cutoff],
   );

@@ -47,10 +47,11 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - A public server directory at `/servers`: anyone can browse the servers that their owners chose to list and join one without an invite. A server is private until its owner turns the listing on, and the listing shows only the name, icon, short description, tags and member count.
 - Tags and official servers in the directory: a listed server carries up to three tags from a fixed list (gaming, music, tech, art, study, sports, community, voice), the page filters by one, and servers the operator runs appear first. Each listed server also has a page at `/servers/<id>` with its name, note and member count, and the sitemap lists it so a search engine can read it.
 - Invite people by email: an owner or admin types an address, Cove sends a one-use link, and the link works after sign-in or account creation. Pending invitations are listed in the server's Invites tab and can be cancelled. `npm run seed:official <username>` fills the directory with four official servers for a topic; run it again to refresh their text and tags.
-- Text channels: live messages, edit, delete, reactions, unread badges, typing indicator, markdown, links, `@name`, `#channel`.
+- Text channels: live messages, edit, delete, reactions, unread badges, typing indicator, markdown, links, `@name`, `#channel`, and custom emoji: an owner or admin adds pictures in Server settings → Emoji, then anyone types `:name:` to show one.
+- Saved messages: the bookmark on a message keeps it in a private list, and the bookmark in the channel header opens that list from any server. A deleted message leaves the list too.
 - Direct messages and friends: find people by username, send a friend request, accept it, then talk one to one with delivery, edit, delete and unread counts.
-- Voice calls in a direct message: the phone button in the DM header rings the other person, with a call strip, a timer, mute and ignore. A call is only open to the two people in that conversation.
-- Voice rooms: one click to join, mute, deafen, leave, live speaking rings, participant list, 8 people per room, and **screen share** with a picture window for every shared screen.
+- Voice calls in a direct message: the phone button in the DM header rings the other person, with a call strip, a timer, mute, a camera, screen share and ignore. A call is only open to the two people in that conversation.
+- Voice rooms: one click to join, mute, deafen, leave, live speaking rings, participant list, 8 people per room, a **camera**, and **screen share** with a picture window for every shared screen. One person sends one picture at a time, so a camera and a screen do not compete.
 - Noise gate and a voice quality picker (24, 32 or 48 kbps) in Account.
 - Replies and threads: reply to any message, see the quoted line, and open `N replies` in a 340 px panel on the right with its own composer. Reply counts update live.
 - Pinned messages: an owner or admin can pin a channel message, see it in the pinned panel and unpin it. Up to 50 per channel; a deleted message loses its pin.
@@ -98,7 +99,7 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - Ctrl K quick switch, member list, phone and small-screen layout.
 - A person who is offline, or known only from an old answer from a slow place, shows **Last seen …** with a grey dot in the member list, the profile card and a direct conversation. The label uses the server clock, so a wrong computer clock does not change it. A reload starts with no invented time.
 - Reporting: a Report button on every message and in every conversation, seven reasons, an optional note, a private report log for the operator, and a 5-per-hour limit so the button cannot be used to flood.
-- Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone access for voice and notices only. One installer sits in `desktop/builds/` (Git LFS). After that first install, `electron-updater` reads `desktop/builds/latest.yml`, downloads the new build and swaps it on restart; the Cove menu has **Check for updates**.
+- Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone and camera access for voice, calls and notices only. One installer sits in `desktop/builds/` (Git LFS). After that first install, `electron-updater` reads `desktop/builds/latest.yml`, downloads the new build and swaps it on restart; the Cove menu has **Check for updates**.
   - The app is currently **unsigned**, so the first install asks SmartScreen for **More info → Run anyway**. Later updates come from this repository, not from a store. Signing options and the cheap route (SignPath Foundation, then Certum Open Source at €49/year) are in [`docs/CODE_SIGNING.md`](docs/CODE_SIGNING.md). When a certificate exists, set `CSC_LINK` and `CSC_KEY_PASSWORD` for the build; `electron-builder` signs the installer, and no key is committed. The policy for a signing application is [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).
   - A new release means: raise the version in `desktop/package.json`, run `npm run dist`, and copy the new exe, its `.blockmap` and `latest.yml` into `desktop/builds/`.
 - Error boundaries: a broken view shows a retry card instead of a blank page.
@@ -107,7 +108,7 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 
 Report a vulnerability privately as described in [`SECURITY.md`](SECURITY.md).
 
-A picture or clip sent in a chat needs a signed-in member of that channel or that conversation; a face, banner or icon stays public. Uploads are typed from their bytes, not their name. `npm run check:security` boots the app and asserts 21 cases: the operator inbox answers 401 signed out and 403 to a member, an outsider cannot read or write a DM or another server's channel, an upload with the wrong bytes is refused, HTML stays text, the session cookie is `HttpOnly` and `SameSite`, the token dies on sign-out, and six security headers are present on `/`. It runs in CI.
+A picture or clip sent in a chat needs a signed-in member of that channel or that conversation; a face, banner or icon stays public. A custom emoji needs a signed-in member of the server that owns it. Uploads are typed from their bytes, not their name. `npm run check:security` boots the app and asserts 21 cases: the operator inbox answers 401 signed out and 403 to a member, an outsider cannot read or write a DM or another server's channel, an upload with the wrong bytes is refused, HTML stays text, the session cookie is `HttpOnly` and `SameSite`, the token dies on sign-out, and six security headers are present on `/`. It runs in CI.
 
 ## Checks on every push
 
@@ -139,7 +140,7 @@ What is on by default:
 - Sessions: 32 random bytes in an `HttpOnly`, `SameSite=Lax` cookie, `Secure` behind TLS, 30-day expiry enforced in SQL, expired rows purged hourly.
 - CSRF: state-changing API calls must come from the site's own origin; anything else gets `403`.
 - WebSocket handshake checks `Origin`, so another site cannot open a socket with your cookie.
-- CSP, HSTS (behind TLS), `X-Frame-Options: DENY`, `nosniff`, restrictive `Permissions-Policy`, no `X-Powered-By`.
+- CSP, HSTS (behind TLS), `X-Frame-Options: DENY`, `nosniff`, restrictive `Permissions-Policy` (microphone, camera and screen capture for this site only), no `X-Powered-By`.
 - Replies and threads: hover a message and press Reply, or click `N replies` to open a 340 px thread panel with its own composer.
 - Screen share in a voice room, a noise gate, and a voice quality picker (24, 32 or 48 kbps).
 - Slow mode per text channel (off, 5, 10, 30 or 60 seconds) and an old-message limit per server (off, 30, 90 or 365 days).
@@ -182,6 +183,8 @@ There is no support mailbox. Questions about the rules, the terms or your data g
 ## Limits worth knowing
 
 - 8 people per voice room (mesh design).
+- Custom emoji: 50 per server, each picture under 512 KB.
+- Saved messages: 200 per account.
 - Pictures: up to 10 MB to pick. The browser shrinks a still picture to about 2 MB; an animated GIF keeps its bytes up to 10 MB. Any other file up to 10 MB, five files per message. Drop files on the message box or pick them together.
 - Messages are 4,000 characters at most.
 - Invites do not expire. Delete the server to revoke every code for it.

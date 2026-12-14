@@ -102,6 +102,31 @@ export type AuditEntry = {
   createdAt: number;
 };
 
+/** One picture a server lets people type as :name: in a message. */
+export type GuildEmoji = {
+  id: string;
+  name: string;
+  url: string;
+};
+
+/** One message a person kept for later. */
+export type SavedMessage = {
+  id: string;
+  channelId: string;
+  channelName: string;
+  guildId: string;
+  guildName: string;
+  authorId: string;
+  authorName: string;
+  authorColor: string;
+  authorAvatarUrl?: string | null;
+  content: string;
+  /** Pictures, clips and files on the message. */
+  attachments?: Attachment[];
+  createdAt: number;
+  savedAt: number;
+};
+
 export type Guild = {
   id: string;
   name: string;
@@ -110,6 +135,8 @@ export type Guild = {
   ownerId: string;
   role: Role;
   channels: Channel[];
+  /** Pictures this server lets people type as :name:. */
+  emojis?: GuildEmoji[];
   /** Folders above the channels, in order. */
   categories?: ChannelCategory[];
   members: GuildMember[];
@@ -237,6 +264,8 @@ export type Bootstrap = {
     guilds: Record<string, string>;
     channels: Record<string, string>;
   };
+  /** Messages this account saved, so a bookmark reads the right state at once. */
+  savedIds?: string[];
   siteOrigin?: string | null;
 };
 

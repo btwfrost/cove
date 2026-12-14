@@ -1,8 +1,11 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { Maximize2, Mic, MicOff, MonitorUp, PhoneOff } from 'lucide-react';
+import { Maximize2, Mic, MicOff, MonitorUp, PhoneOff, Video, VideoOff } from 'lucide-react';
 import {
+  cameraFeeds,
+  camerasVersion,
   screenShares,
   screensVersion,
+  subscribeCameras,
   subscribeScreens,
 } from '../../lib/voice';
 import type { User } from '../../lib/types';
@@ -57,20 +60,24 @@ export function CallBar({
   muted,
   speaking = false,
   sharing,
+  camera = false,
   seconds,
   connecting = false,
   onMute,
   onShare,
+  onCamera,
   onLeave,
 }: {
   peer: User;
   muted: boolean;
   speaking?: boolean;
   sharing: boolean;
+  camera?: boolean;
   seconds: string;
   connecting?: boolean;
   onMute: () => void;
   onShare: () => void;
+  onCamera?: () => void;
   onLeave: () => void;
 }) {
   return (
@@ -113,6 +120,19 @@ export function CallBar({
       </button>
       <button
         type="button"
+        onClick={onCamera}
+        disabled={!onCamera || (connecting && !camera)}
+        title={camera ? 'Turn the camera off' : 'Turn the camera on'}
+        aria-label={camera ? 'Turn the camera off' : 'Turn the camera on'}
+        aria-pressed={camera}
+        className={`rounded-lg p-1.5 transition disabled:cursor-not-allowed disabled:opacity-40 ${
+          camera ? 'bg-tide-500/20 text-tide-200' : 'text-slate-400 hover:bg-ink-700'
+        }`}
+      >
+        {camera ? <VideoOff size={15} /> : <Video size={15} />}
+      </button>
+      <button
+        type="button"
         onClick={onLeave}
         title="Leave call"
         className="rounded-lg bg-rose-500/90 p-1.5 text-white transition hover:bg-rose-500"
@@ -123,14 +143,46 @@ export function CallBar({
   );
 }
 
-/** Every screen on show in this one to one call, with a window for each. */
+/** Every screen and every camera on show in this one to one call. */
 export function DmScreens() {
   const version = useSyncExternalStore(subscribeScreens, screensVersion, () => 0);
   void version;
+  useSyncExternalStore(subscribeCameras, camerasVersion, () => 0);
   const shares = screenShares();
-  if (!shares.length) return null;
+  const feeds = cameraFeeds();
+  if (!shares.length && !feeds.length) return null;
   return (
     <div className="mx-3 mb-1 space-y-2 sm:mx-5">
+      {feeds.map((feed) => (
+        <div
+          key={`camera-${feed.userId}`}
+          className="overflow-hidden rounded-xl border border-ink-700 bg-black"
+        >
+          <div className="flex items-center gap-2 px-2 py-1">
+            <Video size={11} className="text-tide-300" />
+            <p className="min-w-0 flex-1 truncate text-[11px] text-slate-400">
+              {feed.local ? 'Your camera' : 'Their camera'}
+            </p>
+            <span className="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-tide-300">
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-tide-400" />
+              LIVE
+            </span>
+          </div>
+          <video
+            autoPlay
+            playsInline
+            muted
+            className={`max-h-[320px] w-full bg-black object-cover ${
+              feed.local ? '[transform:scaleX(-1)]' : ''
+            }`}
+            ref={(element) => {
+              if (!element) return;
+              if (element.srcObject !== feed.stream) element.srcObject = feed.stream;
+              void element.play().catch(() => undefined);
+            }}
+          />
+        </div>
+      ))}
       {shares.map((share) => (
         <ScreenCard key={share.userId} share={share} />
       ))}

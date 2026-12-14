@@ -3,17 +3,19 @@ import { ArrowLeft } from 'lucide-react';
 import { closeModal, useApp } from '../../lib/store';
 import { Overview } from './overview';
 import { Roles } from './roles';
+import { Emojis } from './emojis';
 import { Members } from './members';
 import { Invites } from './invites';
 import { Bans } from './bans';
 import { Audit } from './audit';
 import { Danger } from './danger';
 
-type Tab = 'overview' | 'roles' | 'members' | 'bans' | 'audit' | 'invites' | 'danger';
+type Tab = 'overview' | 'roles' | 'emoji' | 'members' | 'bans' | 'audit' | 'invites' | 'danger';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'roles', label: 'Roles' },
+  { id: 'emoji', label: 'Emoji' },
   { id: 'members', label: 'Members' },
   { id: 'bans', label: 'Bans' },
   { id: 'audit', label: 'Audit log' },
@@ -24,6 +26,7 @@ const TABS: { id: Tab; label: string }[] = [
 const TAB_SLUGS: Record<Tab, string> = {
   overview: '/settings/server',
   roles: '/settings/server/roles',
+  emoji: '/settings/server/emoji',
   members: '/settings/server/members',
   bans: '/settings/server/bans',
   audit: '/settings/server/audit',
@@ -89,7 +92,7 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
   });
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-ink-900 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]">
+    <div className="settings-pane fixed inset-0 z-50 flex flex-col bg-ink-900 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]">
       <header className="flex shrink-0 items-center gap-3 border-b border-ink-700 px-4 py-3 sm:px-6">
         <button
           type="button"
@@ -132,6 +135,7 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
           <div className="mx-auto w-full max-w-2xl">
             {tab === 'overview' ? <Overview guild={guild} /> : null}
             {tab === 'roles' ? <Roles guild={guild} /> : null}
+            {tab === 'emoji' ? <Emojis guild={guild} /> : null}
             {tab === 'members' ? <Members guild={guild} /> : null}
             {tab === 'bans' ? <Bans guild={guild} /> : null}
             {tab === 'audit' ? <Audit guild={guild} /> : null}

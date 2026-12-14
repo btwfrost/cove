@@ -11,6 +11,7 @@ import type {
   EmailInvite,
   Friends,
   Guild,
+  GuildEmoji,
   Hangout,
   HangoutMessage,
   GuildBan,
@@ -19,6 +20,7 @@ import type {
   PermissionName,
   PinnedMessage,
   ReactionRole,
+  SavedMessage,
   SearchUser,
   User,
 } from './types';
@@ -257,7 +259,16 @@ export const api = {
   /** Sends the raw image or video bytes. The server checks the type and the size. */
   uploadImage: async (
     file: Blob,
-    kind: 'avatar' | 'banner' | 'icon' | 'message' | 'video' | 'background' | 'bot-avatar' | 'bot-banner',
+    kind:
+      | 'avatar'
+      | 'banner'
+      | 'icon'
+      | 'message'
+      | 'video'
+      | 'background'
+      | 'bot-avatar'
+      | 'bot-banner'
+      | 'emoji',
   ) => {
     const response = await fetch(`/api/media?kind=${kind}`, {
       method: 'POST',
@@ -300,6 +311,16 @@ export const api = {
       method: 'PUT',
       body: json({ roleIds }),
     }),
+
+  guildEmojis: (guildId: string) =>
+    request<{ emojis: (GuildEmoji & { createdAt: number })[] }>(`/guilds/${guildId}/emojis`),
+  addGuildEmoji: (guildId: string, body: { name: string; mediaId: string }) =>
+    request<{ emoji: GuildEmoji }>(`/guilds/${guildId}/emojis`, {
+      method: 'POST',
+      body: json(body),
+    }),
+  deleteGuildEmoji: (guildId: string, emojiId: string) =>
+    request<{ ok: true }>(`/guilds/${guildId}/emojis/${emojiId}`, { method: 'DELETE' }),
 
   status: () =>
     request<{
@@ -686,6 +707,14 @@ export const api = {
     request<{ ok: true }>(`/messages/${messageId}/reaction-roles/${encodeURIComponent(emoji)}`, {
       method: 'DELETE',
     }),
+  savedMessages: () => request<{ saved: SavedMessage[] }>('/saved'),
+  saveMessage: (id: string) =>
+    request<{ ok: true; savedAt: number; alreadySaved: boolean }>(`/messages/${id}/save`, {
+      method: 'PUT',
+      body: json({}),
+    }),
+  unsaveMessage: (id: string) =>
+    request<{ ok: true }>(`/messages/${id}/save`, { method: 'DELETE' }),
   pins: (channelId: string) =>
     request<{ pins: PinnedMessage[] }>(`/channels/${channelId}/pins`),
   pinMessage: (id: string) =>
