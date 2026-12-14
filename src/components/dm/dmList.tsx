@@ -3,6 +3,7 @@ import { MessageSquarePlus, Users, UsersRound } from 'lucide-react';
 import { openFriends, refreshDms, setActiveDm, store, useApp } from '../../lib/store';
 import { prefetchDm } from '../../lib/chat';
 import { Avatar } from '../ui';
+import { shownPresence } from '../../lib/presence';
 import { UserPanel } from '../panels';
 
 // One row is hovered at a time, so one shared timer is enough. A short hover
@@ -33,6 +34,7 @@ export function DmSidebar() {
   const view = useApp((state) => state.view);
   const incoming = useApp((state) => state.friends?.incoming.length ?? 0);
   const presence = useApp((state) => state.presence);
+  const me = useApp((state) => state.user);
   const dmCalls = useApp((state) => state.dmCalls);
 
   useEffect(() => {
@@ -95,7 +97,7 @@ export function DmSidebar() {
         ) : (
           dms.map((entry) => {
             const active = entry.dm.id === activeDmId && view === 'dms';
-            const status = presence[entry.dm.peer.id] ?? entry.dm.peer.status;
+            const status = shownPresence(presence, entry.dm.peer, me?.id);
             return (
               <button
                 key={entry.dm.id}

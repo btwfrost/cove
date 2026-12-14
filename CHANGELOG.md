@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- Direct messages show **Online** only while the other person's app is connected. A saved status is no longer read as presence, and presence now reaches guild co-members, friends and direct-message partners, never a blocked person.
+
+- A two-browser call test runs in CI on every change: two accounts become friends, start a direct call, join, turn a camera on, share a stubbed screen, and check the other side sees two videos and the screen. It also checks that presence turns offline when the other app closes.
+
+- A monthly restore drill takes a real backup, restores it into a throwaway Postgres, compares every table and starts the app against the copy. `npm run check:restore` runs the same drill by hand.
+
+- A live canary runs every fifteen minutes against `covevoice.com`: home page, config, status counters, a missing picture, the GIF route and a signed-out WebSocket. A failure opens one issue, and later failures comment on it. The status page now shows how many sockets were closed for sending too fast.
+
+- A small dot in a server voice room, a direct call and the direct-call dock shows the real connection quality from WebRTC: green is good, amber is fair, red is poor, and the tooltip gives round-trip time, packet loss and jitter. It reads "checking" until the first report arrives.
+
+- Public servers cap arrivals at 60 joins a minute per server and 25 per address in ten minutes, on top of the per-person cap. A new member of a public server waits five seconds between channel messages for fifteen minutes, so a raid cannot fill a channel before a moderator sees it. Owners, admins, bots and private servers are not paused.
+
+- Pictures and files can move from Postgres to a private Cloudflare R2 bucket with `npm run media:r2`; `docs/R2.md` has the one-time steps. A weekly **Storage** workflow warns when too many bytes still sit in Postgres.
+
+- A second Fly app, `cove-staging`, has its own config, manual deploy workflow and `docs/STAGING.md`. It uses a separate database, address and secrets, so a risky release can be tried before it reaches the live site.
+
 - Custom emoji: an owner or admin adds pictures in Server settings → Emoji, and anyone in the server can type `:party_parrot:` to show one. Up to 50 per server, each under 512 KB. The picture reads only for members of that server, and deleting the emoji deletes its picture.
 
 - Saved messages: the bookmark on a message keeps it in a private list, and the bookmark in the channel header opens that list from any server or direct message. Up to 200 per account. A saved picture or file shows in the list, opening a save puts the message in view, and the list has a search box. A deleted message leaves the list.

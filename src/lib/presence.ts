@@ -1,6 +1,25 @@
 /**
  * Presence rules that do not touch the store, so a test can run them alone.
  */
+import type { PresenceStatus } from './types';
+
+/**
+ * What a status dot should show. A saved status is a preference, not presence:
+ * an account whose last choice was "online" is offline when it has no socket,
+ * so the dot must not fall back to that saved value. The person sees their own
+ * choice, and a bot stays online because it acts through the API.
+ */
+export function shownPresence(
+  presence: Record<string, PresenceStatus>,
+  person: { id: string; status?: PresenceStatus; isBot?: boolean },
+  selfId?: string | null,
+): PresenceStatus {
+  if (person.isBot) return 'online';
+  const live = presence[person.id];
+  if (live) return live;
+  if (selfId && person.id === selfId) return person.status ?? 'offline';
+  return 'offline';
+}
 
 /**
  * The newest answer wins. An answer older than the one already shown is

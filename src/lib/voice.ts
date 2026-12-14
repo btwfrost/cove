@@ -1,4 +1,5 @@
 import { playSound } from './sounds';
+import { unwatchPeer, watchPeer } from './callQuality';
 import { dismissDmCall, store, toast } from './store';
 import {
   applySink,
@@ -819,6 +820,7 @@ function createPeer(remoteId: string, initiator: boolean) {
 
   const pc = new RTCPeerConnection({ iceServers });
   peers.set(remoteId, pc);
+  watchPeer(pc, remoteId);
 
   pc.onicecandidate = (event) => {
     if (!channelId) return;
@@ -890,6 +892,7 @@ function createPeer(remoteId: string, initiator: boolean) {
       connectedPeers.delete(remoteId);
       clearReconnect(remoteId);
       peers.delete(remoteId);
+      unwatchPeer(remoteId);
       dropRemoteVideo(remoteId);
       pendingIce.delete(remoteId);
       negotiations.delete(remoteId);
@@ -1154,6 +1157,7 @@ export function onRemoteLeft(remoteId: string) {
     pc.close();
     peers.delete(remoteId);
   }
+  unwatchPeer(remoteId);
   pendingIce.delete(remoteId);
   negotiations.delete(remoteId);
   clearReconnect(remoteId);

@@ -436,6 +436,16 @@ export function addGuildRoutes(router, deps) {
     if (invite.expires_at && Number(invite.expires_at) <= now()) {
       return fail(res, 404, 'That invite has expired.');
     }
+    // A raid spreads over many accounts. Cap arrivals per server and per
+    // address as well as per person, so one popular invite cannot be used to
+    // fill a server in a minute.
+    const joinIp = req.clientIp ?? 'unknown';
+    if (
+      !rateLimit(`join-guild:${invite.guild_id}`, 60, 60_000) ||
+      !rateLimit(`join-guild-ip:${invite.guild_id}:${joinIp}`, 25, 10 * 60_000)
+    ) {
+      return fail(res, 429, 'This server is taking a short break from new people.');
+    }
     if (invite.max_uses) {
       const used = await one('SELECT COUNT(*)::int AS n FROM invite_uses WHERE code = $1', [
         invite.code,
@@ -563,6 +573,13 @@ export function addGuildRoutes(router, deps) {
     );
     if (!guild || !guild.listed || guild.directory_blocked) {
       return fail(res, 404, 'That server is not in the public list.');
+    }
+    const joinIp = req.clientIp ?? 'unknown';
+    if (
+      !rateLimit(`join-guild:${guild.id}`, 60, 60_000) ||
+      !rateLimit(`join-guild-ip:${guild.id}:${joinIp}`, 25, 10 * 60_000)
+    ) {
+      return fail(res, 429, 'This server is taking a short break from new people.');
     }
     const banned = await one(
       'SELECT 1 AS banned FROM guild_bans WHERE guild_id = $1 AND user_id = $2',

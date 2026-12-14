@@ -14,6 +14,7 @@ import { Avatar } from '../ui';
 import { CameraMenu } from '../cameraMenu';
 import { VideoSurface } from '../videoSurface';
 import { ScreenCard } from '../screenCard';
+import { CallQualityDot } from '../callQuality';
 
 export type IncomingCallInfo = {
   userId: string;
@@ -97,7 +98,10 @@ export function CallBar({
         <p className="truncate text-xs font-semibold text-tide-100">
           {connecting ? `Calling ${peer.displayName}…` : `In a call with ${peer.displayName}`}
         </p>
-        <p className="text-[10px] text-slate-400">{connecting ? 'Ringing…' : seconds}</p>
+        <p className="flex items-center gap-1.5 text-[10px] text-slate-400">
+          {connecting ? 'Ringing…' : seconds}
+          {connecting ? null : <CallQualityDot peerId={peer.id} />}
+        </p>
       </div>
       <button
         type="button"

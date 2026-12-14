@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { one } from './db.mjs';
 import { voiceRooms } from './rooms.mjs';
-import { connectionCount } from './realtime.mjs';
+import { connectionCount, slowDownCloseCount } from './realtime.mjs';
 import { ownRegion, regionList, regionName } from './regions.mjs';
 import { peerHealth } from './bus.mjs';
 import { mailHealth, mailHealthFallback } from './mail.mjs';
@@ -133,7 +133,7 @@ export async function statusHandler(req, res) {
     database,
     data: lastCounts,
     countsAt,
-    socket: { connections: connectionCount() },
+    socket: { connections: connectionCount(), slowDownCloses: slowDownCloseCount() },
     voiceRooms: voiceRooms.size,
     email: {
       state: mail.state,

@@ -1,0 +1,41 @@
+# A second Fly app for trying a release before it reaches covevoice.com.
+# It has its own database and its own address, never the live one.
+#
+#   fly apps create cove-staging
+#   fly secrets set -a cove-staging DATABASE_URL=... SITE_ORIGIN=https://cove-staging.fly.dev ...
+#   fly deploy --config fly.staging.toml
+#
+# docs/STAGING.md has the full one-time list.
+app = "cove-staging"
+primary_region = "lhr"
+
+[build]
+
+[env]
+  NODE_ENV = "production"
+  HOST = "::"
+  COVE_PORT = "8787"
+  TRUST_PROXY = "true"
+  ALLOW_SIGNUP = "true"
+  OPERATOR_NAME = "Cove staging"
+  SUPPORT_EMAIL = "support@covevoice.com"
+
+[http_service]
+  internal_port = 8787
+  force_https = true
+  # Staging may sleep. A test that needs a call should wake it first.
+  auto_stop_machines = true
+  auto_start_machines = true
+  min_machines_running = 0
+  processes = ["app"]
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "15s"
+    method = "GET"
+    path = "/api/config"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

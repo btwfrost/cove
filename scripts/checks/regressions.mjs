@@ -2,7 +2,8 @@
 // Run with: npm run check:regressions
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lastSeenLabel, nextLastSeen, nextPresence } from '../../src/lib/presence.ts';
+import { lastSeenLabel, nextLastSeen, nextPresence, shownPresence } from '../../src/lib/presence.ts';
+import { qualityLevel } from '../../src/lib/callQuality.ts';
 import {
   collectBackfill,
   mergeInTimeOrder,
@@ -228,6 +229,23 @@ test('a new DM message moves that row to the top without a refetch', () => {
   }));
   assert.deepEqual(touchDmList(entries, 'c').map((entry) => entry.dm.id), ['c', 'a', 'b']);
   assert.equal(touchDmList(entries, 'missing'), entries);
+});
+
+test('a saved status is not presence', () => {
+  const live = {};
+  assert.equal(shownPresence(live, { id: 'u1', status: 'online' }, 'me'), 'offline');
+  assert.equal(shownPresence({ u1: 'idle' }, { id: 'u1', status: 'online' }, 'me'), 'idle');
+  assert.equal(shownPresence(live, { id: 'me', status: 'dnd' }, 'me'), 'dnd');
+  assert.equal(shownPresence(live, { id: 'bot', status: 'offline', isBot: true }, 'me'), 'online');
+});
+
+test('call quality has clear edges', () => {
+  assert.equal(qualityLevel(null, null), 'checking');
+  assert.equal(qualityLevel(40, 0), 'good');
+  assert.equal(qualityLevel(300, 0), 'fair');
+  assert.equal(qualityLevel(40, 3), 'fair');
+  assert.equal(qualityLevel(600, 0), 'poor');
+  assert.equal(qualityLevel(40, 6), 'poor');
 });
 
 test('the last seen label stays short and honest', () => {

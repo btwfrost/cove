@@ -65,6 +65,66 @@ jobs:
       - name: Seed checks
         run: npm run check:seed
 
+  call:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      NODE_ENV: test
+      HOST: 127.0.0.1
+      ALLOW_SIGNUP: 'true'
+      MAILJET_API_KEY: ''
+      MAILJET_SECRET_KEY: ''
+      COVE_EMAIL_DEBUG: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build
+        env:
+          NODE_ENV: production
+        run: npm run build
+
+      - name: Install the test browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Start the app
+        run: |
+          npm start > /tmp/cove-call.log 2>&1 &
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:8787/api/config >/dev/null && exit 0
+            sleep 1
+          done
+          echo "The app did not answer."
+          cat /tmp/cove-call.log
+          exit 1
+
+      - name: Call with a camera and a screen
+        run: npm run check:call
+
+      - name: Show the server log on failure
+        if: failure()
+        run: cat /tmp/cove-call.log
+
   desktop:
     runs-on: ubuntu-latest
     steps:

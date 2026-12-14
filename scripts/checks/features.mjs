@@ -312,6 +312,40 @@ async function runTest(t) {
     'joining again does not post a second welcome message',
   );
 
+  // A new member of a public server cannot fill a channel in one second. The
+  // pause ends when the membership is fifteen minutes old.
+  const raidChannel = await apiFetch(base, `/api/guilds/${guild.id}/channels`, {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'raid-test', type: 'text' },
+  });
+  assert.equal(raidChannel.status, 201, `raid channel: ${JSON.stringify(raidChannel.data)}`);
+  const raidChannelId = raidChannel.data.channel.id;
+  await db.run('UPDATE guilds SET listed = true WHERE id = $1', [guild.id]);
+  const firstRaidMessage = await apiFetch(base, `/api/channels/${raidChannelId}/messages`, {
+    method: 'POST',
+    cookie: member,
+    body: { content: 'first' },
+  });
+  const secondRaidMessage = await apiFetch(base, `/api/channels/${raidChannelId}/messages`, {
+    method: 'POST',
+    cookie: member,
+    body: { content: 'second' },
+  });
+  assert.equal(firstRaidMessage.status, 201, JSON.stringify(firstRaidMessage.data));
+  assert.equal(secondRaidMessage.status, 429, JSON.stringify(secondRaidMessage.data));
+  assert.match(String(secondRaidMessage.data.error), /New members/);
+  await db.run(
+    'UPDATE guild_members SET joined_at = $1 WHERE guild_id = $2 AND user_id = $3',
+    [Date.now() - 16 * 60_000, guild.id, memberId],
+  );
+  await db.run('UPDATE guilds SET listed = false WHERE id = $1', [guild.id]);
+  const removedRaidChannel = await apiFetch(base, `/api/channels/${raidChannelId}`, {
+    method: 'DELETE',
+    cookie: owner,
+  });
+  assert.ok([200, 204].includes(removedRaidChannel.status), 'the raid channel is removed');
+
   const changedWelcome = await apiFetch(base, `/api/guilds/${guild.id}`, {
     method: 'PATCH',
     cookie: owner,

@@ -1,0 +1,50 @@
+name: Live canary
+
+# Every fifteen minutes, check the live site from outside. A failure opens one
+# issue and later failures comment on it, so the inbox does not fill with noise.
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  canary:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install the database client
+        run: npm ci --omit=dev
+
+      - name: Check the live site
+        id: check
+        run: |
+          set +e
+          node scripts/checks/canary.mjs 2>&1 | tee /tmp/canary.log
+          echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update one issue
+        if: steps.check.outputs.code != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TITLE="Live canary failed"
+          BODY=$(printf 'The live canary failed at %s UTC.\n\n```\n%s\n```' "$(date -u '+%Y-%m-%d %H:%M')" "$(cat /tmp/canary.log)")
+          NUMBER=$(gh issue list --state open --search "$TITLE in:title" --json number --jq '.[0].number')
+          if [ -n "$NUMBER" ]; then
+            gh issue comment "$NUMBER" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
+
+      - name: Fail the workflow with the canary result
+        if: steps.check.outputs.code != '0'
+        run: exit 1

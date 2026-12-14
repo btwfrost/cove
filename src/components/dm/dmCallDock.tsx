@@ -19,6 +19,7 @@ import {
 } from '../../lib/voice';
 import { Avatar } from '../ui';
 import { ScreenCard } from '../screenCard';
+import { CallQualityDot } from '../callQuality';
 import { callTime } from './shared';
 
 const NO_ROOM: { userId: string; muted: boolean; deafened: boolean }[] = [];
@@ -82,10 +83,11 @@ export function DmCallDock() {
           <span className="block truncate text-sm font-semibold text-white">
             {ringing ? `Calling ${peer.displayName}…` : `In a call with ${peer.displayName}`}
           </span>
-          <span className="block text-[11px] text-slate-400">
+          <span className="flex items-center gap-1.5 text-[11px] text-slate-400">
             {ringing ? 'Ringing…' : callTime(voice.connectedAt ? now - voice.connectedAt : 0)}
             {' · '}
             Direct message
+            {ringing ? null : <CallQualityDot peerId={peer.id} />}
           </span>
         </span>
       </button>

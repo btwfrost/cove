@@ -7,6 +7,7 @@ import { Avatar, Button, Field, inputClass } from '../ui';
 import { blockPerson } from '../layout/actions';
 import { acceptFriendRequest, openProfile, removeFriendLink } from '../userActions';
 import { startDm } from './shared';
+import { shownPresence } from '../../lib/presence';
 
 type Tab = 'all' | 'online' | 'pending' | 'add';
 
@@ -14,6 +15,7 @@ type Tab = 'all' | 'online' | 'pending' | 'add';
 export function FriendsView() {
   const friends = useApp((state) => state.friends);
   const presence = useApp((state) => state.presence);
+  const me = useApp((state) => state.user);
   const [tab, setTab] = useState<Tab>('all');
   const [handle, setHandle] = useState('');
   const [busy, setBusy] = useState(false);
@@ -23,7 +25,7 @@ export function FriendsView() {
     void refreshFriends();
   }, []);
 
-  const statusOf = (user: User) => presence[user.id] ?? user.status;
+  const statusOf = (user: User) => shownPresence(presence, user, me?.id);
   const all = friends?.friends ?? [];
   const online = all.filter((user) => statusOf(user) !== 'offline' && statusOf(user) !== 'invisible');
   const pending = (friends?.incoming ?? []).length + (friends?.outgoing ?? []).length;

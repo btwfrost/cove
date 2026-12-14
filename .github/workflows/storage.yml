@@ -1,0 +1,52 @@
+name: Storage
+
+# Once a week, read how many picture bytes still sit in Postgres. An issue asks
+# for the R2 migration before the database grows without anyone noticing.
+on:
+  schedule:
+    - cron: '0 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  storage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install the database client
+        run: npm ci --omit=dev
+
+      - name: Check the media bytes
+        id: check
+        env:
+          DATABASE_URL: ${{ secrets.COVE_DATABASE_URL }}
+        run: |
+          set +e
+          node scripts/checks/storage.mjs 2>&1 | tee /tmp/storage.log
+          echo "code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+
+      - name: Open or update one issue
+        if: steps.check.outputs.code != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TITLE="Storage is above the alert limit"
+          BODY=$(printf 'The weekly storage check failed at %s UTC.\n\n```\n%s\n```\n\nFollow docs/R2.md, then close this issue.' "$(date -u '+%Y-%m-%d %H:%M')" "$(cat /tmp/storage.log)")
+          NUMBER=$(gh issue list --state open --search "$TITLE in:title" --json number --jq '.[0].number')
+          if [ -n "$NUMBER" ]; then
+            gh issue comment "$NUMBER" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
+
+      - name: Fail the workflow with the storage result
+        if: steps.check.outputs.code != '0'
+        run: exit 1

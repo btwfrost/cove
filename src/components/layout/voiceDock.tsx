@@ -28,6 +28,7 @@ import { IconButton } from './iconButton';
 import { CameraMenu } from '../cameraMenu';
 import { VideoSurface } from '../videoSurface';
 import { ScreenCard } from '../screenCard';
+import { CallQualityDot } from '../callQuality';
 
 /** An empty room is closed after this long, so a call cannot sit open all day. */
 const ALONE_LIMIT_MS = 60 * 60 * 1000;
@@ -105,7 +106,10 @@ export function VoiceDock() {
             {voice.connecting ? (
               'Opening microphone'
             ) : (
-              <span title="Round trip to the Cove server">{ping ?? '—'} ms</span>
+              <>
+                <CallQualityDot />
+                <span title="Round trip to the Cove server">{ping ?? '—'} ms</span>
+              </>
             )}
           </p>
         </div>

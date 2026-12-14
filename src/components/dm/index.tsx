@@ -16,6 +16,7 @@ import {
   subscribeScreens,
 } from '../../lib/voice';
 import { loadDmMessages, markDmRead } from '../../lib/chat';
+import { shownPresence } from '../../lib/presence';
 import { api } from '../../lib/api';
 import type { User } from '../../lib/types';
 import { Button, EmptyState } from '../ui';
@@ -76,7 +77,7 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
     };
   }, [dmId]);
 
-  const status = useApp((state) => state.presence[peer.id] ?? peer.status);
+  const status = useApp((state) => shownPresence(state.presence, peer, state.user?.id));
   const lastSeen = useApp((state) => state.lastSeenAt[peer.id]);
   const lastSeenStale = useApp((state) => Boolean(state.presenceStale[peer.id]));
   const voice = useApp((state) => state.voice);

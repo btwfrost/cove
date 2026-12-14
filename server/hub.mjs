@@ -1,6 +1,8 @@
 import { guildIdsForUser, guildMemberIds } from './rooms.mjs';
 import { channelAccess } from './perms.mjs';
 import { BUS_ON, forwardEvent, remoteOnlineIds } from './bus.mjs';
+import { all } from './db.mjs';
+import { friendIds } from './friends.mjs';
 
 /** @type {Map<string, Set<import('ws').WebSocket>>} */
 const sockets = new Map();
@@ -136,14 +138,42 @@ export function sendToUsers(userIds, payload) {
   forwardEvent(ids, payload);
 }
 
-/** Everyone who shares at least one guild with the user. */
-export async function sendToPeers(userId, payload) {
+/**
+ * Everyone who should see this user's presence and small profile changes:
+ * people in a shared server, accepted friends and direct-message partners,
+ * never a person who blocked them or whom they blocked. A direct message can
+ * outlive a friendship, so its two people are included on their own.
+ */
+export async function audienceOf(userId) {
   const ids = new Set();
   for (const guildId of await guildIdsForUser(userId)) {
     for (const memberId of await guildMemberIds(guildId)) ids.add(memberId);
   }
+  for (const id of await friendIds(userId)) ids.add(id);
+  const dmPeers = await all(
+    `SELECT CASE WHEN user_a = $1 THEN user_b ELSE user_a END AS id
+       FROM dms WHERE user_a = $1 OR user_b = $1`,
+    [userId],
+  );
+  for (const row of dmPeers) ids.add(row.id);
   ids.delete(userId);
-  sendToUsers([...ids], payload);
+  if (ids.size === 0) return [];
+  const rows = await all(
+    `SELECT u.id FROM users u
+      WHERE u.id = ANY($1::text[])
+        AND NOT EXISTS (
+          SELECT 1 FROM blocks b
+           WHERE (b.blocker_id = $2 AND b.blocked_id = u.id)
+              OR (b.blocker_id = u.id AND b.blocked_id = $2)
+        )`,
+    [[...ids], userId],
+  );
+  return rows.map((row) => row.id);
+}
+
+/** Everyone who should hear a small update about the user. */
+export async function sendToPeers(userId, payload) {
+  sendToUsers(await audienceOf(userId), payload);
 }
 
 export async function broadcastGuild(guildId, payload, exceptUserId) {

@@ -1,0 +1,48 @@
+name: Restore drill
+
+# Once a month, take a real backup of the live database, restore it into a
+# throwaway Postgres on the runner, compare every table, and boot the app
+# against the copy. This is the check that proves the nightly backup works.
+on:
+  schedule:
+    # 04:00 UTC on the first day of every month.
+    - cron: '0 4 1 * *'
+  workflow_dispatch:
+
+jobs:
+  drill:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: ${{ secrets.COVE_DATABASE_URL }}
+      RESTORE_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      COVE_RESTORE_DRILL: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install
+        run: npm ci
+
+      - name: Build
+        env:
+          NODE_ENV: production
+        run: npm run build
+
+      - name: Back up, restore and start the copy
+        run: npm run check:restore

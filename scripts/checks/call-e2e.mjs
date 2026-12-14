@@ -1,0 +1,256 @@
+// A real direct call between two browsers, with a camera and a shared screen.
+//
+// It starts nothing itself: point CALL_BASE at a running server (the CI job
+// starts one on a throwaway database first). The camera is Chrome's fake
+// device; getDisplayMedia is replaced with a moving canvas so the screen share
+// works in headless browsers and sends real frames.
+//
+// What it proves: a call connects, the other side receives the camera and the
+// screen, and turning the camera off keeps the screen and the call alive.
+import { chromium } from 'playwright';
+import { mkdir } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+const BASE = String(process.env.CALL_BASE || 'http://127.0.0.1:8787').replace(/\/$/, '');
+const STAMP = Date.now().toString(36);
+const PASSWORD = 'Cove-call-test-2026';
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const results = path.join(os.tmpdir(), 'cove-call-e2e');
+await mkdir(results, { recursive: true });
+let failures = 0;
+
+function note(ok, label, detail = '') {
+  if (!ok) failures += 1;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${detail ? ` — ${detail}` : ''}`);
+}
+
+async function until(fn, timeout, step = 500) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    if (await fn()) return true;
+    await wait(step);
+  }
+  return false;
+}
+
+async function api(context, method, pathname, data) {
+  const response = await context.request.fetch(`${BASE}${pathname}`, {
+    method,
+    data,
+    failOnStatusCode: false,
+  });
+  let body = null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  return { status: response.status(), body };
+}
+
+async function makeAccount(browser, name) {
+  const context = await browser.newContext();
+  await context.addInitScript(() => {
+    window.__wsLog = [];
+    const Native = window.WebSocket;
+    window.WebSocket = new Proxy(Native, {
+      construct(target, args) {
+        const socket = new target(...args);
+        socket.addEventListener('close', (event) => {
+          window.__wsLog.push({ code: event.code, reason: String(event.reason).slice(0, 60) });
+        });
+        return socket;
+      },
+    });
+    // A real picker cannot open in a headless test. A moving canvas gives the
+    // app a real video track, so the screen path is the same after this call.
+    if (navigator.mediaDevices) {
+      navigator.mediaDevices.getDisplayMedia = async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 360;
+        const draw = canvas.getContext('2d');
+        let tick = 0;
+        const timer = setInterval(() => {
+          tick += 1;
+          draw.fillStyle = tick % 2 === 0 ? '#14532d' : '#3ee0bb';
+          draw.fillRect(0, 0, canvas.width, canvas.height);
+        }, 250);
+        const stream = canvas.captureStream(4);
+        const track = stream.getVideoTracks()[0];
+        track?.addEventListener('ended', () => clearInterval(timer));
+        return stream;
+      };
+    }
+  });
+  const page = await context.newPage();
+  const username = `${name}_${STAMP}`;
+  const registered = await api(context, 'POST', '/api/auth/register', {
+    username,
+    displayName: name === 'call_a' ? 'Call A' : 'Call B',
+    password: PASSWORD,
+    email: `${username}@example.test`,
+  });
+  if (registered.status !== 201) {
+    throw new Error(`register ${username}: ${registered.status} ${JSON.stringify(registered.body)}`);
+  }
+  if (registered.body?.verify) {
+    if (!registered.body.debugCode) {
+      throw new Error('email verification is on and no debug code came back; turn mail off for this test');
+    }
+    const verified = await api(context, 'POST', '/api/auth/verify-email', {
+      username,
+      code: registered.body.debugCode,
+    });
+    if (verified.status !== 200) {
+      throw new Error(`verify ${username}: ${verified.status} ${JSON.stringify(verified.body)}`);
+    }
+  }
+  const me = await api(context, 'GET', '/api/me');
+  if (me.status !== 200 || !me.body?.user?.id) {
+    throw new Error(`me ${username}: ${me.status}`);
+  }
+  return { context, page, username, user: me.body.user };
+}
+
+async function cleanup(account) {
+  if (!account) return;
+  try {
+    const boot = await api(account.context, 'GET', '/api/bootstrap');
+    for (const guild of boot.body?.guilds ?? []) {
+      await api(account.context, 'DELETE', `/api/guilds/${guild.id}`);
+    }
+    await api(account.context, 'DELETE', '/api/account', { password: PASSWORD, confirm: 'DELETE' });
+  } catch {
+    /* the throwaway database may already be gone */
+  }
+  await account.context.close().catch(() => undefined);
+}
+
+async function videoCount(page) {
+  return page.evaluate(
+    () => [...document.querySelectorAll('video')].filter((video) => video.videoWidth > 0).length,
+  );
+}
+
+const browser = await chromium.launch({
+  headless: true,
+  args: [
+    '--use-fake-ui-for-media-stream',
+    '--use-fake-device-for-media-stream',
+    '--autoplay-policy=no-user-gesture-required',
+  ],
+});
+
+let a = null;
+let b = null;
+try {
+  const config = await fetch(`${BASE}/api/config`);
+  note(config.ok, 'the server answers', `${BASE}`);
+  if (!config.ok) throw new Error('server is not running');
+
+  a = await makeAccount(browser, 'call_a');
+  b = await makeAccount(browser, 'call_b');
+  note(true, 'two accounts made');
+
+  const friend = await api(a.context, 'POST', '/api/friends/request', { username: b.username });
+  note(friend.status === 201, 'friend request', String(friend.status));
+  const accept = await api(b.context, 'POST', '/api/friends/accept', { userId: a.user.id });
+  note(accept.status === 200, 'friend accepted', String(accept.status));
+  const dm = await api(a.context, 'POST', '/api/dms', { userId: b.user.id });
+  const dmId = dm.body?.dm?.id ?? dm.body?.id;
+  note(dm.status === 201 && Boolean(dmId), 'direct message opened', String(dm.status));
+  if (!dmId) throw new Error('no dm id');
+
+  await a.page.goto(`${BASE}/dm/${dmId}`, { waitUntil: 'domcontentloaded' });
+  await b.page.goto(`${BASE}/dm/${dmId}`, { waitUntil: 'domcontentloaded' });
+  await a.page.locator('[title="Call"]').first().waitFor({ timeout: 20000 });
+  note(true, 'both opened the conversation');
+
+  await a.page.locator('[title="Call"]').first().click();
+  const ringing = await until(
+    async () => (await b.page.getByRole('button', { name: 'Join', exact: true }).count()) > 0,
+    20000,
+  );
+  note(ringing, 'the other side rings');
+  if (!ringing) throw new Error('no ring');
+  await b.page.getByRole('button', { name: 'Join', exact: true }).first().click();
+
+  const joined = await until(
+    async () => (await b.page.locator('text=In a call with').count()) > 0,
+    20000,
+  );
+  note(joined, 'the other side joined');
+  if (!joined) throw new Error('no call');
+
+  const quality = await until(
+    async () => (await a.page.locator('[title^="Connection:"]').count()) > 0,
+    15000,
+  );
+  note(quality, 'the call shows a quality dot');
+
+  await a.page.locator('[title="Turn the camera on"]').first().click();
+  const cameraOn = await until(
+    async () => (await a.page.locator('[title="Turn the camera off"]').count()) > 0,
+    15000,
+  );
+  note(cameraOn, 'camera on');
+
+  await a.page.locator('[title="Share screen"]').first().click();
+  const sharing = await until(
+    async () => (await a.page.locator('[title="Stop sharing"]').count()) > 0,
+    20000,
+  );
+  note(sharing, 'screen shared');
+
+  const twoPictures = await until(async () => (await videoCount(b.page)) >= 2, 25000);
+  note(twoPictures, 'the other side sees the camera and the screen', String(await videoCount(b.page)));
+  await b.page.screenshot({ path: path.join(results, 'before-camera-off.png') }).catch(() => {});
+
+  // The test that failed in the old build: the camera stops, the screen stays.
+  await a.page.locator('[title="Turn the camera off"]').first().click();
+  const onePicture = await until(async () => (await videoCount(b.page)) === 1, 20000);
+  const screenText = (await b.page.locator('text=Their screen').count()) > 0;
+  const stillInCall = (await b.page.locator('[title="Leave call"]').count()) > 0;
+  const closes = await b.page.evaluate(() => window.__wsLog ?? []);
+  note(onePicture, 'the camera picture leaves the other side');
+  note(screenText, 'the screen is still named on the other side');
+  note(stillInCall, 'the call is still open on the other side');
+  note(
+    !closes.some((entry) => entry.code === 1008),
+    'the server did not close the call for slow frames',
+    JSON.stringify(closes),
+  );
+  await b.page.screenshot({ path: path.join(results, 'after-camera-off.png') }).catch(() => {});
+
+  // The person is online while their socket is open. After it closes the other
+  // side must stop showing a green dot, even though the saved status column
+  // still says "online": that column is a preference, not presence.
+  const online = (await a.page.locator('[title="Online"]').count()) > 0;
+  note(online, 'the other side reads online while connected');
+  await b.context.close();
+  const offline = await until(
+    async () =>
+      (await a.page.locator('[title="Offline"], [title="Last seen"]').count()) > 0,
+    20000,
+  );
+  note(offline, 'the other side stops reading online after its socket closes');
+} catch (error) {
+  failures += 1;
+  console.error('error:', error.message);
+  for (const [name, side] of [['a', a], ['b', b]]) {
+    if (side) {
+      await side.page
+        .screenshot({ path: path.join(results, `error-${name}.png`) })
+        .catch(() => {});
+    }
+  }
+} finally {
+  await cleanup(a);
+  await cleanup(b);
+  await browser.close();
+}
+
+console.log(failures === 0 ? 'call e2e passed' : `call e2e failed: ${failures} problem(s)`);
+process.exit(failures === 0 ? 0 : 1);

@@ -4,6 +4,7 @@ import { readToken, userByToken } from './auth.mjs';
 import { botFromRequest, botScopes } from './bots.mjs';
 import {
   addSocket,
+  audienceOf,
   broadcastGuild,
   getPresence,
   onlineSnapshot,
@@ -63,12 +64,7 @@ function cookieToken(request) {
 }
 
 async function peersOf(userId) {
-  const ids = new Set();
-  for (const guildId of await guildIdsForUser(userId)) {
-    for (const memberId of await guildMemberIds(guildId)) ids.add(memberId);
-  }
-  ids.delete(userId);
-  return [...ids];
+  return audienceOf(userId);
 }
 
 // Abuse guards. A user can open a handful of tabs; a script gets refused.
@@ -85,10 +81,20 @@ const socketsByUser = new Map();
 const socketsByIp = new Map();
 
 let liveConnections = 0;
+let slowDownCloses = 0;
 
 /** Open sockets across every client, for the status page. */
 export function connectionCount() {
   return liveConnections;
+}
+
+/**
+ * Sockets closed because one client sent frames too fast. A rise here is a
+ * signal that a real client is bursting (a call starting, for example), so the
+ * status page shows it and the canary can watch it.
+ */
+export function slowDownCloseCount() {
+  return slowDownCloses;
 }
 
 function bump(map, key, delta) {
@@ -376,6 +382,8 @@ export function attachRealtime(server) {
         }
         messagesInWindow += 1;
         if (messagesInWindow > MAX_MESSAGES_PER_WINDOW) {
+          slowDownCloses += 1;
+          console.warn('[ws] slow down close', userId);
           ws.close(1008, 'Slow down');
           return;
         }

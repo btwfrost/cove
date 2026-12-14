@@ -18,7 +18,7 @@ import {
 } from 'lucide-react';
 import { closeModal, openModal, refreshFriends, toast, useApp } from '../lib/store';
 import type { GuildMember, User } from '../lib/types';
-import { lastSeenLabel } from '../lib/presence';
+import { lastSeenLabel, shownPresence } from '../lib/presence';
 import { useNow } from '../lib/useNow';
 import { Avatar, Banner, Button, STATUS_LABEL } from './ui';
 import { PlanBadge } from './support';
@@ -86,7 +86,7 @@ export function UserProfileModal({
   const self = person.id === me?.id;
   const rights = moderationRights(guild, person.id, me?.id ?? null);
   const relation = friendRelation(person.id);
-  const status = presence[person.id] ?? person.status ?? 'offline';
+  const status = shownPresence(presence, person, me?.id);
   const kept = Boolean(stale[person.id]);
   const seen = guild && (status === 'offline' || kept)
     ? lastSeenLabel(lastSeen[person.id], now + serverOffset)
