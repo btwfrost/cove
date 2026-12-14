@@ -3,7 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { Logo } from './ui';
 
-const UPDATED = '12 December 2026';
+const UPDATED = '14 December 2026';
 const CONTACT = '/contact';
 const EMAIL = 'support@covevoice.com';
 
@@ -91,6 +91,18 @@ const TERMS: Doc = {
       ],
     },
     {
+      heading: 'Plans, payments and refunds',
+      body: [
+        'Cove Free costs nothing. Cove Plus is US$5 a month and Cove Pro is US$10 a month. Prices are in US dollars. Tax is added or included as shown at checkout.',
+        'A paid plan renews automatically every month until you cancel. Stripe processes the payment. Cove stores the plan, the renewal date and Stripe customer and subscription ids. Cove never sees or stores your card number.',
+        'You can cancel at any time from the billing page. The plan stays active until the end of the period you paid for, then returns to Free. A plan change can take effect at once, with a prorated charge or credit from Stripe.',
+        'Payments are final and are not refunded, including for an unused part of a period, except where the law requires a refund. A donation is a one-time gift and is not refunded, except where the law requires it.',
+        'If you delete your account, a paid plan ends at once and the unused part is not refunded, except where the law requires a refund.',
+        'The operator may change a price for a future period. The new price is shown before it takes effect, and you can cancel first. A chargeback or payment reversal can pause the paid plan and its limits until the balance is paid.',
+        'Nothing in this section removes a refund or other right that consumer law gives you and that cannot be excluded.',
+      ],
+    },
+    {
       heading: 'Bots and automation',
       body: [
         'You may make a bot and give it a profile, a picture, a banner and a bio. A bot is an account controlled by its owner, and the owner is responsible for what it says and does.',
@@ -174,6 +186,8 @@ const PRIVACY: Doc = {
         'Safety: reports you send, with the reason, the time, and the ids involved, and private messages you send the operator from the contact page.',
         'Pictures: your profile picture, banner, bot pictures and server icons. The site makes a small copy for the avatar and the banner, and keeps GIFs as they are so they stay animated.',
         'Sign-in: a random session token in a cookie. It is not linked to your IP address.',
+        'Billing: your plan, renewal date and Stripe customer and subscription ids. Stripe handles the card, and Cove does not store the card number.',
+        'Donations: the amount, currency, date, Stripe checkout session id and status. A donation record is kept after account deletion but is no longer linked to you.',
       ],
     },
     {
@@ -181,7 +195,7 @@ const PRIVACY: Doc = {
       body: [
         'Voice audio. It travels between the browsers in a room. A relay only passes encrypted packets and does not record them.',
         'Your password in readable form. It cannot be read back, only compared.',
-        'Payment details. Cove takes no payments.',
+        'Your card number or security code. Stripe takes the payment and keeps the card details. Cove keeps only the plan and Stripe ids.',
       ],
     },
     {
@@ -191,6 +205,8 @@ const PRIVACY: Doc = {
         'To protect your account: send sign-in and password-reset codes to your verified email, and warn you when the password changes.',
         'To run bots: let a bot sign in with its token, show its profile, and let its owner see when it was last used.',
         'To keep people safe: catch spam and abuse, act on reports, and stop attacks with rate limits and a bot check.',
+        'To run a paid plan: take the monthly payment through Stripe, show your plan and renew or cancel it.',
+        'To record a donation and keep the accounts.',
         'We do not sell your data and we run no advertising.',
       ],
     },
@@ -205,7 +221,7 @@ const PRIVACY: Doc = {
     {
       heading: 'Who processes it',
       body: [
-        'Depending on how this instance is run, these services may process data: Cloudflare (DNS, the CDN, the Turnstile bot check and an optional TURN relay), Fly.io or another host (the app server), a PostgreSQL database provider, Mailjet (email) and Google Fonts (font files).',
+        'Depending on how this instance is run, these services may process data: Cloudflare (DNS, the CDN, the Turnstile bot check and an optional TURN relay), Fly.io or another host (the app server), a PostgreSQL database provider, Mailjet (email), Stripe (payments and invoices) and Google Fonts (font files).',
         'The operator of this instance can name the exact providers and data locations.',
       ],
     },
@@ -218,6 +234,7 @@ const PRIVACY: Doc = {
         'Reports are kept as a safety record, so a pattern of abuse can be seen. Reports you sent are deleted with your account.',
         'Expired sessions and login challenges are removed automatically. A sign-in or reset code stops working when it expires, and its row is deleted or replaced on the next use or request.',
         'Password-reset codes expire after 15 minutes. A used code is deleted at once.',
+        'Deleting an account cancels a paid plan at Stripe first. Stripe keeps invoices and payment records for as long as tax and accounting law requires. Cove deletes its own copy of the plan when the account is deleted. A donation record keeps its amount, date, currency and status without your account link for as long as tax and accounting law requires.',
       ],
     },
     {

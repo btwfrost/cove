@@ -33,6 +33,8 @@ export type User = {
   /** Paid plan saved from Stripe. */
   plan?: 'free' | 'plus' | 'pro';
   planRenewsAt?: number | null;
+  /** The Get started checklist was hidden and stays hidden. */
+  onboardingDismissed?: boolean;
 };
 
 export type Role = 'owner' | 'admin' | 'member';
@@ -375,7 +377,7 @@ export type ModalState =
   | { kind: 'new-dm' }
   | { kind: 'hangouts' }
   | { kind: 'notifications'; guildId: string; channelId?: string; label: string }
-  | { kind: 'mentions' }
+  | { kind: 'inbox' }
   | {
       kind: 'report';
       target: { userId?: string; messageId?: string; dmMessageId?: string; label: string };

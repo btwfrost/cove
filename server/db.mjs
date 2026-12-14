@@ -351,6 +351,9 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS plan TEXT NOT NULL DEFAULT 'free';
 -- When this account first copied or shared an invite link. The checklist uses
 -- this, not the automatic invite every new server receives.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS invite_shared_at BIGINT;
+-- Set when the account hides the Get started checklist. It follows the
+-- account to every device instead of only the browser that clicked X.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_dismissed_at BIGINT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_renews_at BIGINT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_customer_id TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS stripe_subscription_id TEXT;

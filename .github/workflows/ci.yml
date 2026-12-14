@@ -121,6 +121,9 @@ jobs:
       - name: Call with a camera and a screen
         run: npm run check:call
 
+      - name: Roles, Inbox and Get started
+        run: npm run check:ui
+
       - name: Show the server log on failure
         if: failure()
         run: cat /tmp/cove-call.log

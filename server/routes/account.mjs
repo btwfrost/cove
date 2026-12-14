@@ -575,6 +575,17 @@ export function addAccountRoutes(express, router, deps) {
     });
   });
 
+  // Hide the Get started checklist for this account, on every device. The
+  // browser also keeps a local flag, so the click is instant and survives an
+  // offline moment.
+  router.post('/me/onboarding/dismiss', requireAuth, async (req, res) => {
+    await run('UPDATE users SET onboarding_dismissed_at = $1 WHERE id = $2', [
+      now(),
+      req.user.id,
+    ]);
+    res.json({ ok: true });
+  });
+
   /** A new address needs the current password, then a code sent to it. */
   router.post('/me/email', requireAuth, async (req, res) => {
     if (!rateLimit(`email-change:${req.user.id}`, 5, 15 * 60_000)) {

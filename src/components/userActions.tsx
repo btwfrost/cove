@@ -16,9 +16,9 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { openModal, refreshFriends, store, toast } from '../lib/store';
-import type { Guild, GuildMember, User } from '../lib/types';
+import type { Guild, GuildMember, GuildRole, User } from '../lib/types';
 import type { MenuEntry } from './contextMenu';
-import { TIMEOUT_CHOICES } from './guildSettings/shared';
+import { refreshGuild, TIMEOUT_CHOICES } from './guildSettings/shared';
 import { blockPerson, copyText, openDmWith } from './layout/actions';
 
 export type Person = GuildMember | User;
@@ -148,6 +148,25 @@ export async function banPerson(guild: Guild, person: GuildMember) {
     toast(`${person.displayName} is banned.`, 'success');
   } catch (error) {
     toast(error instanceof Error ? error.message : 'Could not ban them.', 'error');
+  }
+}
+
+async function togglePersonRole(guild: Guild, person: GuildMember, role: GuildRole) {
+  const current = person.roleIds ?? [];
+  const next = current.includes(role.id)
+    ? current.filter((id) => id !== role.id)
+    : [...current, role.id];
+  try {
+    await api.setMemberRoles(guild.id, person.id, next);
+    await refreshGuild(guild.id);
+    toast(
+      next.includes(role.id)
+        ? `${person.displayName} has the ${role.name} role.`
+        : `${role.name} was taken away from ${person.displayName}.`,
+      'success',
+    );
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not change that role.', 'error');
   }
 }
 
@@ -333,6 +352,26 @@ export function userMenuEntries({
     }
     if (roleEntries.length > 0) {
       entries.push({ kind: 'submenu', label: 'Server role', icon: <Shield size={14} />, entries: roleEntries });
+    }
+
+    const madeRoles = (guild.roles ?? [])
+      .filter((role) => !['owner', 'admin', 'member'].includes(role.id))
+      .sort((a, b) => b.position - a.position);
+    if (madeRoles.length > 0) {
+      entries.push({
+        kind: 'submenu',
+        label: 'Custom roles',
+        icon: <Shield size={14} />,
+        entries: madeRoles.map((role) => {
+          const has = (target.roleIds ?? []).includes(role.id);
+          return {
+            kind: 'item' as const,
+            label: `${has ? 'Take away' : 'Give'} ${role.name}`,
+            icon: has ? <Check size={14} /> : <Shield size={14} />,
+            run: () => void togglePersonRole(guild, target, role),
+          };
+        }),
+      });
     }
   }
   if (rights.canKick && guild && rights.target) {

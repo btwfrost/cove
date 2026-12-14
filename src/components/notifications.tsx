@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Check, Hash, Loader2 } from 'lucide-react';
+import { Bell, Check, CheckCheck, Hash, Loader2, UserPlus, X } from 'lucide-react';
 import { api } from '../lib/api';
-import { closeModal, setActiveChannel, store, toast, useApp } from '../lib/store';
-import type { MentionItem } from '../lib/types';
+import {
+  closeModal,
+  refreshDms,
+  refreshFriends,
+  setActiveChannel,
+  setActiveDm,
+  store,
+  toast,
+  useApp,
+} from '../lib/store';
+import type { FriendLink, MentionItem } from '../lib/types';
 import { Avatar, EmptyState, Modal } from './ui';
 import { fullStamp } from '../lib/time';
 
@@ -166,31 +175,49 @@ function Choice({
   );
 }
 
-/** The last forty messages that named the signed-in person. */
-export function MentionsModal() {
+/** Mentions, friend requests and unread conversations in one place. */
+export function InboxModal() {
+  const [tab, setTab] = useState<'mentions' | 'requests' | 'unread'>('mentions');
   const [items, setItems] = useState<MentionItem[] | null>(null);
+  const [mentionUnread, setMentionUnread] = useState(0);
+  const [requests, setRequests] = useState<FriendLink[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const guilds = useApp((state) => state.guilds);
+  const dms = useApp((state) => state.dms);
+  const unread = dms.filter((entry) => entry.unread > 0);
 
   useEffect(() => {
     let alive = true;
     api
       .mentions()
-      .then(({ mentions }) => {
+      .then(({ mentions, unread: unreadMentions }) => {
         if (!alive) return;
         setItems(mentions);
+        setMentionUnread(unreadMentions);
         // Opening the list is reading it. The unread dots go away, the rows stay.
-        if (mentions.some((row) => !row.readAt)) void api.markMentionsRead().catch(() => undefined);
+        if (mentions.some((row) => !row.readAt)) {
+          setMentionUnread(0);
+          void api.markMentionsRead().catch(() => undefined);
+        }
       })
       .catch((err: unknown) => {
         if (alive) setError(err instanceof Error ? err.message : 'Could not load mentions.');
       });
+    api
+      .friends()
+      .then((friends) => {
+        if (alive) setRequests(friends.incoming);
+      })
+      .catch((err: unknown) => {
+        if (alive) toast(err instanceof Error ? err.message : 'Could not load friend requests.', 'error');
+      });
+    void refreshDms();
     return () => {
       alive = false;
     };
   }, []);
 
-  function open(item: MentionItem) {
+  function openMention(item: MentionItem) {
     const guild = guilds.find((entry) => entry.id === item.guildId);
     if (!guild) {
       toast('You are no longer in that server.', 'error');
@@ -201,57 +228,191 @@ export function MentionsModal() {
     closeModal();
   }
 
+  async function answer(request: FriendLink, accept: boolean) {
+    try {
+      if (accept) await api.acceptFriend(request.user.id);
+      else await api.declineFriend(request.user.id);
+      setRequests((list) => (list ?? []).filter((row) => row.user.id !== request.user.id));
+      await refreshFriends();
+      toast(
+        accept ? `You and ${request.user.displayName} are friends.` : 'Friend request declined.',
+        accept ? 'success' : 'info',
+      );
+    } catch (err) {
+      toast(err instanceof Error ? err.message : 'Could not answer that request.', 'error');
+    }
+  }
+
+  const tabs = [
+    { id: 'mentions' as const, label: 'Mentions', count: mentionUnread, icon: <Bell size={14} /> },
+    { id: 'requests' as const, label: 'Requests', count: requests?.length ?? 0, icon: <UserPlus size={14} /> },
+    { id: 'unread' as const, label: 'Unread', count: unread.length, icon: <CheckCheck size={14} /> },
+  ];
+
   return (
     <Modal
-      title="Mentions"
-      subtitle="Messages that named you, newest first."
+      title="Inbox"
+      subtitle="Mentions, friend requests and unread conversations in one place."
       onClose={closeModal}
       width="max-w-xl"
     >
-      {error ? (
-        <p className="py-6 text-center text-sm text-rose-300">{error}</p>
-      ) : items === null ? (
-        <p className="flex items-center justify-center gap-2 py-8 text-sm text-slate-400">
-          <Loader2 size={15} className="animate-spin" /> Loading mentions…
-        </p>
-      ) : items.length === 0 ? (
-        <EmptyState
-          icon={<Bell size={22} />}
-          title="No mentions yet"
-          body="When someone types @yourname in a channel you can read, it appears here."
-        />
-      ) : (
-        <ul className="max-h-[62vh] space-y-1.5 overflow-y-auto pr-1">
-          {items.map((item) => (
-            <li key={item.id}>
-              <button
-                type="button"
-                onClick={() => open(item)}
-                className={`flex w-full gap-2.5 rounded-xl border px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50 ${
-                  item.readAt ? 'border-ink-700 bg-ink-900/40' : 'border-tide-500/30 bg-tide-500/5'
-                }`}
+      <div className="mb-3 flex gap-1 rounded-xl bg-ink-900/70 p-1">
+        {tabs.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            onClick={() => setTab(entry.id)}
+            aria-pressed={tab === entry.id}
+            className={`flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium transition ${
+              tab === entry.id
+                ? 'bg-ink-700 text-white'
+                : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {entry.icon}
+            {entry.label}
+            {entry.count > 0 ? (
+              <span className="rounded-full bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-ink-900">
+                {entry.count > 99 ? '99+' : entry.count}
+              </span>
+            ) : null}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'mentions' ? (
+        error ? (
+          <p className="py-6 text-center text-sm text-rose-300">{error}</p>
+        ) : items === null ? (
+          <p className="flex items-center justify-center gap-2 py-8 text-sm text-slate-400">
+            <Loader2 size={15} className="animate-spin" /> Loading mentions…
+          </p>
+        ) : items.length === 0 ? (
+          <EmptyState
+            icon={<Bell size={22} />}
+            title="No mentions yet"
+            body="When someone types @yourname in a channel you can read, it appears here."
+          />
+        ) : (
+          <ul className="max-h-[58vh] space-y-1.5 overflow-y-auto pr-1">
+            {items.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  onClick={() => openMention(item)}
+                  className={`flex w-full gap-2.5 rounded-xl border px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50 ${
+                    item.readAt ? 'border-ink-700 bg-ink-900/40' : 'border-tide-500/30 bg-tide-500/5'
+                  }`}
+                >
+                  <Avatar
+                    name={item.author.displayName}
+                    color={item.author.avatarColor}
+                    src={item.author.avatarUrl}
+                    size={34}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-baseline gap-x-1.5">
+                      <span className="truncate text-sm font-semibold text-white">
+                        {item.author.displayName}
+                      </span>
+                      <span className="flex items-center gap-0.5 text-[11px] text-slate-500">
+                        <Hash size={10} /> {item.channelName}
+                      </span>
+                      <span className="text-[11px] text-slate-600">
+                        {item.guildName} · {fullStamp(item.createdAt)}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-slate-300">
+                      {item.content || 'Sent a file.'}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : tab === 'requests' ? (
+        requests === null ? (
+          <p className="flex items-center justify-center gap-2 py-8 text-sm text-slate-400">
+            <Loader2 size={15} className="animate-spin" /> Loading requests…
+          </p>
+        ) : requests.length === 0 ? (
+          <EmptyState
+            icon={<UserPlus size={22} />}
+            title="No friend requests"
+            body="When someone asks to be friends, the request waits here."
+          />
+        ) : (
+          <ul className="max-h-[58vh] space-y-1.5 overflow-y-auto pr-1">
+            {requests.map((request) => (
+              <li
+                key={request.user.id}
+                className="flex items-center gap-2.5 rounded-xl border border-ink-700 bg-ink-900/40 px-3 py-2.5"
               >
                 <Avatar
-                  name={item.author.displayName}
-                  color={item.author.avatarColor}
-                  src={item.author.avatarUrl}
+                  name={request.user.displayName}
+                  color={request.user.avatarColor}
+                  src={request.user.avatarUrl}
                   size={34}
                 />
-                <span className="min-w-0 flex-1">
-                  <span className="flex flex-wrap items-baseline gap-x-1.5">
-                    <span className="truncate text-sm font-semibold text-white">
-                      {item.author.displayName}
-                    </span>
-                    <span className="flex items-center gap-0.5 text-[11px] text-slate-500">
-                      <Hash size={10} /> {item.channelName}
-                    </span>
-                    <span className="text-[11px] text-slate-600">
-                      {item.guildName} · {fullStamp(item.createdAt)}
-                    </span>
-                  </span>
-                  <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-slate-300">
-                    {item.content || 'Sent a file.'}
-                  </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold text-white">
+                    {request.user.displayName}
+                  </p>
+                  <p className="truncate text-[11px] text-slate-500">
+                    @{request.user.username} · {fullStamp(request.at)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void answer(request, true)}
+                  title={`Accept ${request.user.displayName}`}
+                  className="rounded-lg bg-tide-400 px-2.5 py-1.5 text-[11px] font-semibold text-ink-900 transition hover:bg-tide-300"
+                >
+                  Accept
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void answer(request, false)}
+                  title="Decline"
+                  aria-label="Decline"
+                  className="rounded-lg border border-ink-600 p-1.5 text-slate-400 transition hover:text-slate-200"
+                >
+                  <X size={13} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : unread.length === 0 ? (
+        <EmptyState
+          icon={<CheckCheck size={22} />}
+          title="No unread messages"
+          body="Direct messages with something new wait here until you read them."
+        />
+      ) : (
+        <ul className="max-h-[58vh] space-y-1.5 overflow-y-auto pr-1">
+          {unread.map((entry) => (
+            <li key={entry.dm.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveDm(entry.dm.id);
+                  closeModal();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-xl border border-tide-500/30 bg-tide-500/5 px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50"
+              >
+                <Avatar
+                  name={entry.dm.peer.displayName}
+                  color={entry.dm.peer.avatarColor}
+                  src={entry.dm.peer.avatarUrl}
+                  size={34}
+                />
+                <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">
+                  {entry.dm.peer.displayName}
+                </span>
+                <span className="rounded-full bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-ink-900">
+                  {entry.unread > 99 ? '99+' : entry.unread}
                 </span>
               </button>
             </li>

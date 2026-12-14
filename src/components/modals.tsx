@@ -11,7 +11,7 @@ import { UserSettings } from './userSettings';
 import { UserProfileModal } from './userProfile';
 import { ReactionRoleModal } from './reactionRole';
 import { HangoutsModal } from './hangouts';
-import { MentionsModal, NotificationModal } from './notifications';
+import { InboxModal, NotificationModal } from './notifications';
 
 const COLORS = ['#3ee0bb', '#7c9cff', '#f7a3ff', '#ffb86b', '#ff7a8a', '#9fe870', '#8cd6ff', '#c6a4ff'];
 
@@ -71,8 +71,8 @@ export function Modals() {
           label={modal.label}
         />
       );
-    case 'mentions':
-      return <MentionsModal />;
+    case 'inbox':
+      return <InboxModal />;
     case 'report':
       return <ReportModal target={modal.target} />;
     default:

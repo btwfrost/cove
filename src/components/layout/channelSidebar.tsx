@@ -559,10 +559,10 @@ export function ChannelSidebar() {
               />
               <MenuItem
                 icon={<Bell size={15} />}
-                label="Mentions"
+                label="Inbox"
                 onClick={() => {
                   setMenuOpen(false);
-                  openModal({ kind: 'mentions' });
+                  openModal({ kind: 'inbox' });
                 }}
               />
               <MenuItem

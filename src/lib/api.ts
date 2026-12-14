@@ -207,6 +207,9 @@ export const api = {
     backgroundMediaId?: string | null;
   }) => request<{ user: User }>('/me', { method: 'PATCH', body: json(body) }),
 
+  dismissOnboarding: () =>
+    request<{ ok: true }>('/me/onboarding/dismiss', { method: 'POST' }),
+
   changeEmail: (body: { email: string; password: string; code?: string }) =>
     request<{ ok: true; pendingEmail: string; debugCode?: string }>('/me/email', {
       method: 'POST',

@@ -6,6 +6,7 @@
 import { all, one, run } from '../db.mjs';
 import { DUMMY_HASH, clearSessionCookie, verifyPassword } from '../auth.mjs';
 import { forgetMediaObject } from '../mediaStore.mjs';
+import { cancelSubscriptionNow } from '../billing.mjs';
 
 const HOUR = 60 * 60 * 1000;
 const MAX_EXPORT_MESSAGES = 10_000;
@@ -28,7 +29,10 @@ export function addPrivacyRoutes(_express, router, deps) {
       return fail(res, 403, 'The operator account cannot delete itself.');
     }
 
-    const row = await one('SELECT password_hash FROM users WHERE id = $1', [req.user.id]);
+    const row = await one(
+      'SELECT password_hash, plan, stripe_subscription_id FROM users WHERE id = $1',
+      [req.user.id],
+    );
     const valid = verifyPassword(
       String(req.body?.password ?? '').slice(0, 200),
       row ? row.password_hash : DUMMY_HASH,
@@ -44,6 +48,17 @@ export function addPrivacyRoutes(_express, router, deps) {
     ]);
     if (Number(owned?.n ?? 0) > 0) {
       return fail(res, 409, 'You own a server. Delete or hand over every server first.');
+    }
+
+    // Stop future charges before the account goes away. A failure keeps the
+    // account so the person can try again and is not billed forever.
+    if (row.plan && row.plan !== 'free' && row.stripe_subscription_id) {
+      try {
+        await cancelSubscriptionNow(row.stripe_subscription_id);
+      } catch (error) {
+        console.error('[account] subscription cancel failed', req.user.id, error.message);
+        return fail(res, 502, 'Could not stop your paid plan. Try again in a minute.');
+      }
     }
 
     // Remove the stored objects before the rows. When the bucket refuses, the

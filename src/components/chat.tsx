@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  Bell,
   Bookmark,
   Gem,
   Hash,
@@ -156,6 +157,15 @@ export function ChatView() {
           </>
         ) : null}
         <div className="ml-auto flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => openModal({ kind: 'inbox' })}
+            className="rounded-lg p-2 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+            title="Inbox"
+            aria-label="Inbox"
+          >
+            <Bell size={16} />
+          </button>
           <button
             type="button"
             onClick={() => setSavedOpen(true)}

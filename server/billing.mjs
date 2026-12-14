@@ -148,6 +148,36 @@ async function stripePost(path, params) {
   return data;
 }
 
+/**
+ * Stop a paid plan at once, before the account row is removed. Without this,
+ * Stripe would keep charging a person who has deleted their account.
+ */
+export async function cancelSubscriptionNow(subscriptionId) {
+  if (!subscriptionId) return;
+  const key = secretKey();
+  if (!key) {
+    const error = new Error('Billing is not set up yet.');
+    error.status = 503;
+    throw error;
+  }
+  const response = await fetch(`${baseUrl()}/v1/subscriptions/${encodeURIComponent(subscriptionId)}`, {
+    method: 'DELETE',
+    headers: {
+      authorization: `Bearer ${key}`,
+      accept: 'application/json',
+      'user-agent': 'Cove/1 billing',
+    },
+  });
+  // A subscription that Stripe already dropped is safe to treat as cancelled.
+  if (response.status === 404) return;
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const error = new Error(data?.error?.message || 'Stripe did not cancel the subscription.');
+    error.status = 502;
+    throw error;
+  }
+}
+
 function checkoutUrls(origin, plan) {
   if (plan === 'donation') {
     return {

@@ -25,6 +25,7 @@
     "check:health": "node --test scripts/checks/mail-health.mjs",
     "check:regressions": "node --experimental-strip-types --test scripts/checks/regressions.mjs scripts/checks/bus-retry.mjs scripts/checks/html-escape.mjs",
     "check:call": "node scripts/checks/call-e2e.mjs",
+    "check:ui": "node scripts/checks/ui-followups.mjs",
     "check:restore": "node scripts/checks/restore-drill.mjs",
     "check:canary": "node scripts/checks/canary.mjs",
     "check:storage": "node scripts/checks/storage.mjs",

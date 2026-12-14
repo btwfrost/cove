@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { Clock, Crown, Search, Shield } from 'lucide-react';
 import { guildById, useApp } from '../../lib/store';
 import { lastSeenLabel } from '../../lib/presence';
-import { memberRoleColor } from '../../lib/roles';
+import { memberRoleColor, memberRoles } from '../../lib/roles';
+import { BASE_ROLE_IDS } from '../guildSettings/shared';
 import { useNow } from '../../lib/useNow';
 import { useContextMenu, longPress } from '../contextMenu';
 import type { GuildMember } from '../../lib/types';
@@ -27,9 +28,19 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
 
   const groups = useMemo(() => {
     if (!guild) return [];
+    type Group = { key: string; label: string; color: string | null; members: GuildMember[] };
     const wanted = query.trim().toLowerCase();
-    const online: typeof guild.members = [];
-    const offline: typeof guild.members = [];
+    const madeRoles = (guild.roles ?? [])
+      .filter((role) => !BASE_ROLE_IDS.includes(role.id))
+      .sort((a, b) => b.position - a.position);
+    const buckets = new Map<string, Group>();
+
+    function add(key: string, label: string, color: string | null, member: GuildMember) {
+      const group = buckets.get(key) ?? { key, label, color, members: [] };
+      group.members.push(member);
+      buckets.set(key, group);
+    }
+
     for (const member of guild.members) {
       if (wanted) {
         const matches =
@@ -37,14 +48,37 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
           member.username.toLowerCase().includes(wanted);
         if (!matches) continue;
       }
-      const status = member.isBot ? 'online' : (presence[member.id] ?? 'offline');
-      if (status === 'offline') offline.push(member);
-      else online.push(member);
+      // Discord puts each person under their highest made role. A person with
+      // no made role falls back to owner, admin, bot or member.
+      const highest = memberRoles(guild, member)[0];
+      if (highest) add(`role:${highest.id}`, highest.name, highest.color, member);
+      else if (member.role === 'owner') add('base:owner', 'Owner', null, member);
+      else if (member.role === 'admin') add('base:admin', 'Admin', null, member);
+      else if (member.isBot) add('base:bots', 'Bots', null, member);
+      else add('base:members', 'Members', null, member);
     }
-    return [
-      { label: `Online — ${online.length}`, members: online },
-      { label: `Offline — ${offline.length}`, members: offline },
-    ].filter((group) => group.members.length > 0);
+
+    const order = [
+      ...madeRoles.map((role) => `role:${role.id}`),
+      'base:owner',
+      'base:admin',
+      'base:members',
+      'base:bots',
+    ];
+    const out: Group[] = [];
+    for (const key of order) {
+      const group = buckets.get(key);
+      if (!group) continue;
+      group.members.sort((a, b) => {
+        const aOnline = a.isBot || (presence[a.id] ?? 'offline') !== 'offline';
+        const bOnline = b.isBot || (presence[b.id] ?? 'offline') !== 'offline';
+        if (aOnline !== bOnline) return aOnline ? -1 : 1;
+        return a.displayName.localeCompare(b.displayName);
+      });
+      group.label = `${group.label} — ${group.members.length}`;
+      out.push(group);
+    }
+    return out;
   }, [guild, presence, query]);
 
   if (!guild) return null;
@@ -81,8 +115,15 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
       ) : null}
 
       {groups.map((group) => (
-        <div key={group.label} className="mb-4">
-          <p className="mb-2 px-1 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-slate-500">
+        <div key={group.key} className="mb-4">
+          <p className="mb-2 flex items-center gap-1.5 px-1 text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-slate-500">
+            {group.color ? (
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 rounded-full"
+                style={{ background: group.color }}
+              />
+            ) : null}
             {group.label}
           </p>
           <div className="space-y-0.5">

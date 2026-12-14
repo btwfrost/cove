@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, X } from 'lucide-react';
+import { api } from '../lib/api';
 import { openModal, useApp } from '../lib/store';
 
 function readFlag(key: string): boolean {
@@ -36,7 +37,7 @@ export function Onboarding() {
 
   if (!user) return null;
   const hidden = `cove:onboard-hidden:${user.id}`;
-  if (readFlag(hidden)) return null;
+  if (user.onboardingDismissed || readFlag(hidden)) return null;
   // Only a new account meets the checklist. An account that has been here for
   // a month does not need to be told how to send a message.
   const month = 30 * 24 * 60 * 60 * 1000;
@@ -92,6 +93,9 @@ export function Onboarding() {
           type="button"
           onClick={() => {
             writeFlag(hidden);
+            // The account flag hides it on every other device too. A failed
+            // request still leaves the local flag in place.
+            void api.dismissOnboarding().catch(() => undefined);
             bump((value) => value + 1);
           }}
           title="Hide the checklist"

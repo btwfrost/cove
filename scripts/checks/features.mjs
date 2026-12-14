@@ -254,6 +254,54 @@ async function runTest(t) {
   assert.equal(freshBoot.data.user.hasSentMessage, false, 'a fresh account has sent nothing yet');
   assert.equal(freshBoot.data.user.hasInvited, false, 'a fresh account has shared no invite yet');
 
+  // Hiding Get started follows the account, not only one browser.
+  const dismissed = await apiFetch(base, '/api/me/onboarding/dismiss', {
+    method: 'POST',
+    cookie: owner,
+  });
+  assert.equal(dismissed.status, 200, JSON.stringify(dismissed.data));
+  const dismissedBoot = await apiFetch(base, '/api/bootstrap', { cookie: owner });
+  assert.equal(dismissedBoot.data.user.onboardingDismissed, true);
+
+  // Account deletion must stop a paid plan before the row goes away.
+  const stripeSeen = [];
+  const fakeStripe = http.createServer((req, res) => {
+    stripeSeen.push({ method: req.method, url: req.url, auth: req.headers.authorization });
+    if (String(req.url).includes('sub_fail')) {
+      res.writeHead(500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'fake failure' } }));
+      return;
+    }
+    if (String(req.url).includes('sub_gone')) {
+      res.writeHead(404, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: 'no such subscription' } }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ id: 'sub_test', status: 'canceled' }));
+  });
+  await new Promise((resolve) => fakeStripe.listen(0, '127.0.0.1', resolve));
+  const stripePort = fakeStripe.address().port;
+  const oldStripeApi = process.env.STRIPE_API;
+  const oldStripeBase = process.env.STRIPE_API_BASE;
+  process.env.STRIPE_API = 'sk_test_fake';
+  process.env.STRIPE_API_BASE = `http://127.0.0.1:${stripePort}`;
+  try {
+    const { cancelSubscriptionNow } = await import('../../server/billing.mjs');
+    await cancelSubscriptionNow('sub_test');
+    assert.equal(stripeSeen[0].method, 'DELETE');
+    assert.equal(stripeSeen[0].url, '/v1/subscriptions/sub_test');
+    assert.equal(stripeSeen[0].auth, 'Bearer sk_test_fake');
+    await cancelSubscriptionNow('sub_gone');
+    await assert.rejects(() => cancelSubscriptionNow('sub_fail'), /fake failure/);
+  } finally {
+    await new Promise((resolve) => fakeStripe.close(resolve));
+    if (oldStripeApi === undefined) delete process.env.STRIPE_API;
+    else process.env.STRIPE_API = oldStripeApi;
+    if (oldStripeBase === undefined) delete process.env.STRIPE_API_BASE;
+    else process.env.STRIPE_API_BASE = oldStripeBase;
+  }
+
   const created = await apiFetch(base, '/api/guilds', {
     method: 'POST',
     cookie: owner,

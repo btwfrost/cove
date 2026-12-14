@@ -348,8 +348,9 @@ export function PlanCard() {
       </div>
 
       <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
-        Limits apply to each account. A plan can be cancelled at any time and stays active until the
-        end of the paid period.
+        Limits apply to each account. A plan renews each month and can be cancelled at any time. It
+        stays active until the end of the paid period. Payments are not refunded for an unused part,
+        except where the law requires a refund.
       </p>
     </section>
   );

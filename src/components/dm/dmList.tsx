@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { MessageSquarePlus, Users, UsersRound } from 'lucide-react';
+import { Bell, MessageSquarePlus, Users, UsersRound } from 'lucide-react';
 import { openFriends, refreshDms, setActiveDm, store, useApp } from '../../lib/store';
 import { prefetchDm } from '../../lib/chat';
 import { Avatar } from '../ui';
@@ -36,6 +36,8 @@ export function DmSidebar() {
   const presence = useApp((state) => state.presence);
   const me = useApp((state) => state.user);
   const dmCalls = useApp((state) => state.dmCalls);
+  const unreadDms = dms.reduce((total, entry) => total + (entry.unread > 0 ? 1 : 0), 0);
+  const inboxCount = incoming + unreadDms;
 
   useEffect(() => {
     if (!store.get().dms.length) void refreshDms();
@@ -79,7 +81,20 @@ export function DmSidebar() {
           <span className="min-w-0 flex-1 truncate">Friends</span>
           {incoming > 0 ? (
             <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
-              {incoming}
+              {incoming > 99 ? '99+' : incoming}
+            </span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          onClick={() => store.set({ modal: { kind: 'inbox' } })}
+          className="mt-1 flex w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left text-sm text-slate-300 transition hover:bg-ink-800/70 hover:text-white"
+        >
+          <Bell size={16} className="shrink-0 text-slate-400" />
+          <span className="min-w-0 flex-1 truncate">Inbox</span>
+          {inboxCount > 0 ? (
+            <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+              {inboxCount > 99 ? '99+' : inboxCount}
             </span>
           ) : null}
         </button>
