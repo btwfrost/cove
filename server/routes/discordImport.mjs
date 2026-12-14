@@ -220,6 +220,7 @@ export async function previewDiscord(guildId, token) {
       name: checked.value,
       color: hexColor(row.color),
       position: Number(row.position) || 0,
+      hoist: row.hoist === true,
     });
   }
   if (roles.some((role) => role.name.toLowerCase() === 'member' || role.name.toLowerCase() === 'admin')) {
@@ -356,8 +357,17 @@ export async function importDiscord({ userId, guildId, token, deps }) {
       ]);
       for (const role of structure.roles) {
         await client.query(
-          'INSERT INTO guild_roles (id, guild_id, name, color, permissions, position, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-          [crypto.randomUUID(), coveGuildId, role.name, role.color, 0, role.position, Date.now()],
+          'INSERT INTO guild_roles (id, guild_id, name, color, permissions, position, hoist, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+          [
+            crypto.randomUUID(),
+            coveGuildId,
+            role.name,
+            role.color,
+            0,
+            role.position,
+            role.hoist === true,
+            Date.now(),
+          ],
         );
       }
     });

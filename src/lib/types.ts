@@ -45,6 +45,8 @@ export type GuildRole = {
   color: string;
   permissions: string[];
   position: number;
+  /** True when this role gets its own group in the member list. */
+  hoist?: boolean;
   memberCount: number;
 };
 
@@ -301,6 +303,28 @@ export type MentionItem = {
   guildName: string;
   channelName: string;
   content: string;
+  createdAt: number;
+  readAt: number | null;
+  author: {
+    id: string;
+    username: string;
+    displayName: string;
+    avatarColor: string;
+    avatarUrl?: string | null;
+  };
+};
+
+/** One direct reply to a message this account wrote. */
+export type ReplyItem = {
+  id: string;
+  messageId: string;
+  parentId: string;
+  channelId: string;
+  guildId: string;
+  guildName: string;
+  channelName: string;
+  content: string;
+  parentContent: string;
   createdAt: number;
   readAt: number | null;
   author: {

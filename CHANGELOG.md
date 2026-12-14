@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Each made role has a **Show separately** switch. Only a role with the switch on gets its own group in the member list, so a server with many roles stays compact. A Discord import keeps the roles that already showed separately.
+
+- A direct reply to your message now waits in a new **Replies** tab in the Inbox, with the parent line. Opening the tab marks the list read. **Mark all read** clears replies too.
+
+- A paid plan sends a reminder email three days before it renews. The email names the date and price, links to the plan page and the terms, and says payments are not refunded for unused time. The claim is one database statement, so five app machines send one email, not five.
+
 - Made roles can be moved up or down in Server settings → Roles. The top role groups first in the member list and sets the colour of a name, as in Discord.
 
 - Each role group in the member list folds with a click and stays folded for that server. People who are offline now sit together in one group at the end.

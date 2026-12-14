@@ -85,8 +85,10 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
         add('base:offline', 'Offline', null, member);
         continue;
       }
-      const highest = memberRoles(guild, member)[0];
-      if (highest) add(`role:${highest.id}`, highest.name, highest.color, member);
+      // Only a role with "Show separately" makes a group. A person still keeps
+      // the colour of their highest role when no role makes a group.
+      const shown = memberRoles(guild, member).find((role) => role.hoist);
+      if (shown) add(`role:${shown.id}`, shown.name, shown.color, member);
       else if (member.role === 'owner') add('base:owner', 'Owner', null, member);
       else if (member.role === 'admin') add('base:admin', 'Admin', null, member);
       else if (member.isBot) add('base:bots', 'Bots', null, member);

@@ -191,6 +191,7 @@ function shapeRole(row, memberCount) {
     color: row.color,
     permissions: namesFromBits(row.permissions),
     position: row.position,
+    hoist: Boolean(row.hoist),
     memberCount,
   };
 }
@@ -491,6 +492,7 @@ async function guildPayload(guildId, userId) {
     color,
     permissions: namesFromBits(baseBits(id)),
     position,
+    hoist: false,
     memberCount: members.filter((member) => member.role === id).length,
   });
   const roles = [
@@ -503,6 +505,7 @@ async function guildPayload(guildId, userId) {
       color: role.color,
       permissions: namesFromBits(role.permissions),
       position: role.position,
+      hoist: Boolean(role.hoist),
       memberCount: assignments.filter((entry) => entry.role_id === role.id).length,
     })),
   ];

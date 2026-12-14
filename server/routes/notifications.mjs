@@ -131,6 +131,93 @@ export function addNotificationRoutes(router, deps) {
     });
   });
 
+  router.get('/replies', requireAuth, async (req, res) => {
+    if (!rateLimit(`replies:${req.user.id}`, 60, 60_000)) {
+      return fail(res, 429, 'Slow down a moment.');
+    }
+    const rows = await all(
+      `SELECT r.id, r.channel_id, r.guild_id, r.message_id, r.parent_id, r.created_at, r.read_at,
+              msg.content, parent.content AS parent_content,
+              u.id AS author_id, u.username, u.display_name,
+              u.avatar_color, u.avatar_media_id,
+              c.name AS channel_name, g.name AS guild_name
+         FROM reply_alerts r
+         JOIN messages msg ON msg.id = r.message_id
+         JOIN messages parent ON parent.id = r.parent_id
+         JOIN users u ON u.id = msg.author_id
+         JOIN channels c ON c.id = r.channel_id
+         JOIN guilds g ON g.id = r.guild_id
+        WHERE r.user_id = $1
+        ORDER BY r.created_at DESC
+        LIMIT 40`,
+      [req.user.id],
+    );
+
+    // A reply in a channel that later became private is not shown. Ask the
+    // permission rule once per channel, not once per row.
+    const seen = new Map();
+    const visible = [];
+    for (const row of rows) {
+      let allowed = seen.get(row.channel_id);
+      if (allowed === undefined) {
+        const member = await one(
+          'SELECT 1 AS ok FROM guild_members WHERE guild_id = $1 AND user_id = $2',
+          [row.guild_id, req.user.id],
+        );
+        allowed =
+          Boolean(member) &&
+          (await channelAccess(row.channel_id, row.guild_id, req.user.id, 'viewChannel')).ok;
+        seen.set(row.channel_id, allowed);
+      }
+      if (allowed) visible.push(row);
+    }
+
+    const unread = visible.filter((row) => !row.read_at).length;
+    res.json({
+      unread,
+      replies: visible.map((row) => ({
+        id: row.id,
+        messageId: row.message_id,
+        parentId: row.parent_id,
+        channelId: row.channel_id,
+        guildId: row.guild_id,
+        guildName: row.guild_name,
+        channelName: row.channel_name,
+        content: String(row.content ?? '').slice(0, 240),
+        parentContent: String(row.parent_content ?? '').slice(0, 120),
+        createdAt: row.created_at,
+        readAt: row.read_at ?? null,
+        author: {
+          id: row.author_id,
+          username: row.username,
+          displayName: row.display_name,
+          avatarColor: row.avatar_color,
+          avatarUrl: mediaUrl(row.avatar_media_id),
+        },
+      })),
+    });
+  });
+
+  router.post('/replies/read', requireAuth, async (req, res) => {
+    const ids = Array.isArray(req.body?.ids)
+      ? [...new Set(req.body.ids.map(String))].filter((id) =>
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id),
+        )
+      : [];
+    if (ids.length) {
+      await run(
+        'UPDATE reply_alerts SET read_at = $1 WHERE user_id = $2 AND id = ANY($3::text[]) AND read_at IS NULL',
+        [Date.now(), req.user.id, ids],
+      );
+    } else {
+      await run('UPDATE reply_alerts SET read_at = $1 WHERE user_id = $2 AND read_at IS NULL', [
+        Date.now(),
+        req.user.id,
+      ]);
+    }
+    res.json({ ok: true });
+  });
+
   router.post('/mentions/read', requireAuth, async (req, res) => {
     const ids = Array.isArray(req.body?.ids)
       ? [...new Set(req.body.ids.map(String))].filter((id) =>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Check, CheckCheck, Hash, Loader2, UserPlus, X } from 'lucide-react';
+import { Bell, Check, CheckCheck, Hash, Loader2, Reply, UserPlus, X } from 'lucide-react';
 import { api } from '../lib/api';
 import {
   closeModal,
@@ -13,7 +13,7 @@ import {
   useApp,
 } from '../lib/store';
 import { markDmRead, markRead } from '../lib/chat';
-import type { FriendLink, MentionItem } from '../lib/types';
+import type { FriendLink, MentionItem, ReplyItem } from '../lib/types';
 import { Avatar, EmptyState, Modal } from './ui';
 import { fullStamp } from '../lib/time';
 
@@ -179,9 +179,11 @@ function Choice({
 
 /** Mentions, friend requests and unread conversations in one place. */
 export function InboxModal() {
-  const [tab, setTab] = useState<'mentions' | 'requests' | 'unread'>('mentions');
+  const [tab, setTab] = useState<'mentions' | 'replies' | 'requests' | 'unread'>('mentions');
   const [items, setItems] = useState<MentionItem[] | null>(null);
   const [mentionUnread, setMentionUnread] = useState(0);
+  const [replies, setReplies] = useState<ReplyItem[] | null>(null);
+  const [replyUnread, setReplyUnread] = useState(0);
   const [requests, setRequests] = useState<FriendLink[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const guilds = useApp((state) => state.guilds);
@@ -205,6 +207,16 @@ export function InboxModal() {
       })
       .catch((err: unknown) => {
         if (alive) setError(err instanceof Error ? err.message : 'Could not load mentions.');
+      });
+    api
+      .replies()
+      .then(({ replies: rows, unread: unreadReplies }) => {
+        if (!alive) return;
+        setReplies(rows);
+        setReplyUnread(unreadReplies);
+      })
+      .catch((err: unknown) => {
+        if (alive) toast(err instanceof Error ? err.message : 'Could not load replies.', 'error');
       });
     api
       .friends()
@@ -250,7 +262,16 @@ export function InboxModal() {
     }
   }
 
-  /** Clears mentions, channels and direct messages in one go. */
+  // Opening the Replies tab is reading the list. The rows stay, the dot goes.
+  useEffect(() => {
+    if (tab !== 'replies' || replyUnread === 0) return;
+    const at = Date.now();
+    setReplyUnread(0);
+    setReplies((list) => (list ?? []).map((row) => (row.readAt ? row : { ...row, readAt: at })));
+    void api.markRepliesRead().catch(() => undefined);
+  }, [tab, replyUnread]);
+
+  /** Clears mentions, replies, channels and direct messages in one go. */
   function markAllRead() {
     for (const row of unreadChannels) markRead(row.channelId);
     for (const entry of unread) markDmRead(entry.dm.id);
@@ -259,12 +280,19 @@ export function InboxModal() {
       setMentionUnread(0);
       setItems((list) => (list ?? []).map((row) => (row.readAt ? row : { ...row, readAt: at })));
     }
+    if (replyUnread > 0) {
+      const at = Date.now();
+      setReplyUnread(0);
+      setReplies((list) => (list ?? []).map((row) => (row.readAt ? row : { ...row, readAt: at })));
+    }
     void api.markMentionsRead().catch(() => undefined);
+    void api.markRepliesRead().catch(() => undefined);
     toast('Inbox marked as read.', 'success');
   }
 
   const tabs = [
     { id: 'mentions' as const, label: 'Mentions', count: mentionUnread, icon: <Bell size={14} /> },
+    { id: 'replies' as const, label: 'Replies', count: replyUnread, icon: <Reply size={14} /> },
     { id: 'requests' as const, label: 'Requests', count: requests?.length ?? 0, icon: <UserPlus size={14} /> },
     {
       id: 'unread' as const,
@@ -281,7 +309,7 @@ export function InboxModal() {
       onClose={closeModal}
       width="max-w-xl"
     >
-      <div className="mb-3 flex gap-1 rounded-xl bg-ink-900/70 p-1">
+      <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-ink-900/70 p-1 sm:grid-cols-4">
         {tabs.map((entry) => (
           <button
             key={entry.id}
@@ -349,6 +377,58 @@ export function InboxModal() {
                     </span>
                     <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-slate-300">
                       {item.content || 'Sent a file.'}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      ) : tab === 'replies' ? (
+        replies === null ? (
+          <p className="flex items-center justify-center gap-2 py-8 text-sm text-slate-400">
+            <Loader2 size={15} className="animate-spin" /> Loading replies…
+          </p>
+        ) : replies.length === 0 ? (
+          <EmptyState
+            icon={<Reply size={22} />}
+            title="No replies yet"
+            body="When someone replies to one of your messages, it waits here."
+          />
+        ) : (
+          <ul className="max-h-[58vh] space-y-1.5 overflow-y-auto pr-1">
+            {replies.map((item) => (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  onClick={() => openChannelAt(item.guildId, item.channelId)}
+                  className={`flex w-full gap-2.5 rounded-xl border px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50 ${
+                    item.readAt ? 'border-ink-700 bg-ink-900/40' : 'border-tide-500/30 bg-tide-500/5'
+                  }`}
+                >
+                  <Avatar
+                    name={item.author.displayName}
+                    color={item.author.avatarColor}
+                    src={item.author.avatarUrl}
+                    size={34}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="flex flex-wrap items-baseline gap-x-1.5">
+                      <span className="truncate text-sm font-semibold text-white">
+                        {item.author.displayName}
+                      </span>
+                      <span className="flex items-center gap-0.5 text-[11px] text-slate-500">
+                        <Hash size={10} /> {item.channelName}
+                      </span>
+                      <span className="text-[11px] text-slate-600">
+                        {item.guildName} · {fullStamp(item.createdAt)}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 line-clamp-2 block text-xs leading-relaxed text-slate-300">
+                      {item.content || 'Sent a file.'}
+                    </span>
+                    <span className="mt-0.5 line-clamp-1 block text-[11px] text-slate-500">
+                      Replying to: {item.parentContent || 'a message'}
                     </span>
                   </span>
                 </button>

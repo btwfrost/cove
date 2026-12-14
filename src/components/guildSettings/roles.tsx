@@ -20,6 +20,9 @@ export function Roles({ guild }: { guild: Guild }) {
   const [color, setColor] = useState(COLORS[2]);
   const [perms, setPerms] = useState<PermissionName[]>([]);
   const [busy, setBusy] = useState(false);
+  const [hoistBusy, setHoistBusy] = useState<string | null>(null);
+  // A click moves the switch at once. The server answer clears the override.
+  const [hoistChoice, setHoistChoice] = useState<Record<string, boolean>>({});
 
   const counts = guild.members.reduce(
     (total, member) => {
@@ -93,6 +96,31 @@ export function Roles({ guild }: { guild: Guild }) {
       toast(error instanceof Error ? error.message : 'Could not move that role.', 'error');
     }
     setBusy(false);
+  }
+
+  /** Turns the member-list group for one role on or off. */
+  async function toggleHoist(role: GuildRole) {
+    if (hoistBusy) return;
+    const next = !(hoistChoice[role.id] ?? Boolean(role.hoist));
+    setHoistChoice((map) => ({ ...map, [role.id]: next }));
+    setHoistBusy(role.id);
+    try {
+      await api.updateRole(guild.id, role.id, { hoist: next });
+      await refreshGuild(guild.id);
+      setHoistChoice((map) => {
+        const copy = { ...map };
+        delete copy[role.id];
+        return copy;
+      });
+      toast(
+        next ? `${role.name} shows on its own.` : `${role.name} is back in its base group.`,
+        'success',
+      );
+    } catch (error) {
+      setHoistChoice((map) => ({ ...map, [role.id]: !next }));
+      toast(error instanceof Error ? error.message : 'Could not change that switch.', 'error');
+    }
+    setHoistBusy(null);
   }
 
   async function removeRole(role: GuildRole) {
@@ -246,6 +274,22 @@ export function Roles({ guild }: { guild: Guild }) {
                   ))
                 )}
               </div>
+              <label
+                className="mt-2 flex items-center gap-2 text-[11px] text-slate-400"
+                title="Show this role as its own group in the member list."
+              >
+                <input
+                  type="checkbox"
+                  checked={hoistChoice[role.id] ?? Boolean(role.hoist)}
+                  disabled={!isOwner || hoistBusy === role.id}
+                  onChange={() => void toggleHoist(role)}
+                  className="h-3.5 w-3.5 accent-tide-400"
+                />
+                Show separately
+                {hoistBusy === role.id ? (
+                  <span className="text-[10px] text-slate-500">Saving…</span>
+                ) : null}
+              </label>
             </li>
           ))}
         </ul>
@@ -315,7 +359,7 @@ export function Roles({ guild }: { guild: Guild }) {
 
         <p className="text-[11px] leading-relaxed text-slate-500">
           {isOwner
-            ? 'Made roles cannot give away the server: they never include managing the server or removing people. Hand them out in the Members tab. The top role groups first in the member list, and its colour wins.'
+            ? 'Made roles cannot give away the server: they never include managing the server or removing people. Hand them out in the Members tab. A role with “Show separately” gets its own group in the member list; the top such role groups first, and its colour wins.'
             : 'Only the owner can make or change roles. Ask them if you need one.'}
         </p>
       </div>

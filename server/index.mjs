@@ -31,6 +31,7 @@ import { landingPage } from './landing.mjs';
 import { importPage } from './importPage.mjs';
 import { bumpOnce, dayKey, onceKey } from './metrics.mjs';
 import { startMediaPrune } from './mediaPrune.mjs';
+import { startRenewalReminders } from './renewals.mjs';
 import { startHelperBot } from './helperBot.mjs';
 import { stripeWebhook } from './billing.mjs';
 import { turnstileEnabled, turnstileSiteKey } from './turnstile.mjs';
@@ -807,6 +808,7 @@ purgeSessions().catch(() => undefined);
 void warmStatusCounts();
 await initPolicy().catch(() => undefined);
 startMediaPrune();
+startRenewalReminders();
 setInterval(() => void purgeSessions().catch(() => undefined), 60 * 60_000).unref();
 
 const server = http.createServer(app);

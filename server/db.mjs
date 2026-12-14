@@ -290,8 +290,11 @@ CREATE TABLE IF NOT EXISTS guild_roles (
   color       TEXT NOT NULL DEFAULT '#9aa4b2',
   permissions INTEGER NOT NULL DEFAULT 0,
   position    INTEGER NOT NULL DEFAULT 0,
+  -- True when this role gets its own group in the member list.
+  hoist       BOOLEAN NOT NULL DEFAULT false,
   created_at  BIGINT NOT NULL
 );
+ALTER TABLE guild_roles ADD COLUMN IF NOT EXISTS hoist BOOLEAN NOT NULL DEFAULT false;
 
 CREATE TABLE IF NOT EXISTS guild_member_roles (
   guild_id TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
@@ -355,6 +358,10 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS invite_shared_at BIGINT;
 -- account to every device instead of only the browser that clicked X.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS onboarding_dismissed_at BIGINT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_renews_at BIGINT;
+-- One renewal reminder per paid period. The two values are claimed together,
+-- so only one app machine sends the email.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS renewal_reminder_at BIGINT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS renewal_reminder_for BIGINT;
 -- The plan terms this account accepted at checkout, and their date. The
 -- record makes the no-refund rule checkable later.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS plan_terms_accepted_at BIGINT;
@@ -571,6 +578,20 @@ CREATE TABLE IF NOT EXISTS mentions (
   read_at    BIGINT
 );
 CREATE INDEX IF NOT EXISTS idx_mentions_user ON mentions(user_id, created_at DESC);
+-- One row per direct reply to a person's message. It is separate from a
+-- mention, so each list can be read and cleared on its own.
+CREATE TABLE IF NOT EXISTS reply_alerts (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  parent_id  TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  guild_id   TEXT NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+  author_id  TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at BIGINT NOT NULL,
+  read_at    BIGINT
+);
+CREATE INDEX IF NOT EXISTS idx_reply_alerts_user ON reply_alerts(user_id, created_at DESC);
 -- A custom emoji a server can use as :name:. The picture is a media row, so
 -- the same upload, storage and prune rules apply.
 CREATE TABLE IF NOT EXISTS guild_emojis (

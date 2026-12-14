@@ -326,6 +326,7 @@ export function addMessageRoutes(router, deps) {
 
     // A reply sticks to a message in the same channel, and only to that.
     let parentId = null;
+    let parentAuthorId = null;
     let replyTo = null;
     const replyToRequested = String(req.body?.replyTo ?? '').trim();
     if (replyToRequested) {
@@ -337,6 +338,7 @@ export function addMessageRoutes(router, deps) {
       }
       const parentAuthor = await one('SELECT display_name FROM users WHERE id = $1', [parent.author_id]);
       parentId = parent.id;
+      parentAuthorId = parent.author_id;
       replyTo = {
         id: parent.id,
         authorName: parentAuthor?.display_name ?? 'Someone',
@@ -349,6 +351,44 @@ export function addMessageRoutes(router, deps) {
       'INSERT INTO messages (id, channel_id, author_id, content, parent_id, created_at, media_id, media_ids) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
       [id, channel.id, req.user.id, content, parentId, time, mediaId, mediaIds],
     );
+    // A direct reply is its own inbox alert. The parent author must still see
+    // the channel, and a block stops the alert in both directions.
+    if (parentId && parentAuthorId && parentAuthorId !== req.user.id) {
+      try {
+        const view = await channelAccess(
+          channel.id,
+          channel.guild_id,
+          parentAuthorId,
+          'viewChannel',
+        );
+        const blocked = await one(
+          `SELECT 1 AS blocked FROM blocks
+            WHERE (blocker_id = $1 AND blocked_id = $2)
+               OR (blocker_id = $2 AND blocked_id = $1)`,
+          [parentAuthorId, req.user.id],
+        );
+        if (view.ok && !blocked) {
+          await run(
+            `INSERT INTO reply_alerts
+               (id, user_id, message_id, parent_id, channel_id, guild_id, author_id, created_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+            [
+              crypto.randomUUID(),
+              parentAuthorId,
+              id,
+              parentId,
+              channel.id,
+              channel.guild_id,
+              req.user.id,
+              time,
+            ],
+          );
+        }
+      } catch (error) {
+        console.error('[reply] alert', error?.message ?? error);
+      }
+    }
+
     // Count the custom emoji this message used, so Server settings can show
     // which ones are worth keeping. A failed count must not fail the send.
     const usedEmoji = [...new Set([...content.matchAll(/:([a-z0-9_]{2,24}):/g)].map((hit) => hit[1]))];

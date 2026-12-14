@@ -968,8 +968,17 @@ export function addGuildRoutes(router, deps) {
     );
     const id = crypto.randomUUID();
     await run(
-      'INSERT INTO guild_roles (id, guild_id, name, color, permissions, position, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-      [id, guildId, name, roleColor(req.body?.color), bitsFromNames(parsed.names), (top?.top ?? 100) + 10, now()],
+      'INSERT INTO guild_roles (id, guild_id, name, color, permissions, position, hoist, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+      [
+        id,
+        guildId,
+        name,
+        roleColor(req.body?.color),
+        bitsFromNames(parsed.names),
+        (top?.top ?? 100) + 10,
+        req.body?.hoist === true,
+        now(),
+      ],
     );
     await auditLog(guildId, req.user.id, 'role_create', id, name);
     await afterMembershipChange(guildId);
@@ -1026,12 +1035,16 @@ export function addGuildRoutes(router, deps) {
         : parsePermissions(req.body.permissions);
     if (!parsed.ok) return fail(res, 400, `A made role cannot have ${parsed.bad}.`);
 
-    await run('UPDATE guild_roles SET name = $1, color = $2, permissions = $3 WHERE id = $4', [
-      name,
-      req.body?.color === undefined ? row.color : roleColor(req.body.color),
-      bitsFromNames(parsed.names),
-      roleId,
-    ]);
+    await run(
+      'UPDATE guild_roles SET name = $1, color = $2, permissions = $3, hoist = $4 WHERE id = $5',
+      [
+        name,
+        req.body?.color === undefined ? row.color : roleColor(req.body.color),
+        bitsFromNames(parsed.names),
+        req.body?.hoist === undefined ? Boolean(row.hoist) : req.body.hoist === true,
+        roleId,
+      ],
+    );
     await auditLog(guildId, req.user.id, 'role_edit', roleId, name);
     await afterMembershipChange(guildId, undefined, true);
 
@@ -1279,7 +1292,7 @@ export function addGuildRoutes(router, deps) {
       [guildId],
     );
     const roles = await all(
-      'SELECT name, color, permissions, position FROM guild_roles WHERE guild_id = $1 ORDER BY position DESC, created_at',
+      'SELECT name, color, permissions, position, hoist FROM guild_roles WHERE guild_id = $1 ORDER BY position DESC, created_at',
       [guildId],
     );
     return {
@@ -1297,6 +1310,7 @@ export function addGuildRoutes(router, deps) {
         color: row.color,
         permissions: Number(row.permissions) || 0,
         position: row.position,
+        hoist: Boolean(row.hoist),
       })),
     };
   }
@@ -1425,7 +1439,7 @@ export function addGuildRoutes(router, deps) {
         if (!checkedRole.ok) continue;
         const name = checkedRole.value;
         await client.query(
-          'INSERT INTO guild_roles (id, guild_id, name, color, permissions, position, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+          'INSERT INTO guild_roles (id, guild_id, name, color, permissions, position, hoist, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
           [
             crypto.randomUUID(),
             guildId,
@@ -1433,6 +1447,7 @@ export function addGuildRoutes(router, deps) {
             /^#[0-9a-fA-F]{6}$/.test(String(role?.color ?? '')) ? String(role.color) : '#9aa4b2',
             Math.max(0, Math.min(2 ** 31 - 1, Number(role?.permissions) || 0)),
             Number(role?.position) || 0,
+            role?.hoist === true,
             now(),
           ],
         );

@@ -14,7 +14,35 @@ import { mergeDmList, touchDmList } from '../../src/lib/dmList.ts';
 import { ChannelLoadGate } from '../../src/lib/loadGate.ts';
 import { quotaPercent, quotaState } from './quota-rules.mjs';
 import { directNeonUrl } from '../../server/dbUrl.mjs';
+import { renewalEmail, renewalReminderDue } from '../../server/renewalEmail.mjs';
 import { roleEventTouchesMe } from '../../src/lib/roleEvent.ts';
+
+test('a renewal reminder is due once, in the three days before the date', () => {
+  const now = Date.UTC(2027, 0, 10, 12);
+  const day = 24 * 60 * 60 * 1000;
+  assert.equal(renewalReminderDue({ renewsAt: now + 2 * day, reminderFor: null }, now), true);
+  assert.equal(renewalReminderDue({ renewsAt: now + 10 * day, reminderFor: null }, now), false);
+  assert.equal(renewalReminderDue({ renewsAt: now - day, reminderFor: null }, now), false);
+  assert.equal(
+    renewalReminderDue({ renewsAt: now + 2 * day, reminderFor: now + 2 * day }, now),
+    false,
+  );
+  assert.equal(
+    renewalReminderDue({ renewsAt: now + 2 * day, reminderFor: now + 30 * day }, now),
+    true,
+  );
+});
+
+test('the renewal email names the date, the price and the no-refund rule', () => {
+  const renewsAt = Date.UTC(2027, 0, 15, 12);
+  const mail = renewalEmail({ planName: 'Cove Plus', priceCents: 500, renewsAt });
+  assert.match(mail.subject, /Cove Plus/);
+  assert.match(mail.text, /January 15, 2027/);
+  assert.match(mail.text, /US\$5\.00/);
+  assert.match(mail.text, /not refunded/);
+  assert.match(mail.text, /cancel any time/i);
+  assert.match(mail.html, /Manage your plan/);
+});
 
 test('a Neon pooler URL becomes the direct host without touching secrets', () => {
   const pooled =

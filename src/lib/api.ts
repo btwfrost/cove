@@ -296,12 +296,15 @@ export const api = {
 
   guildRoles: (guildId: string) =>
     request<{ roles: GuildRole[] }>(`/guilds/${guildId}/roles`),
-  createRole: (guildId: string, body: { name: string; color: string; permissions: PermissionName[] }) =>
+  createRole: (
+    guildId: string,
+    body: { name: string; color: string; permissions: PermissionName[]; hoist?: boolean },
+  ) =>
     request<{ role: GuildRole }>(`/guilds/${guildId}/roles`, { method: 'POST', body: json(body) }),
   updateRole: (
     guildId: string,
     roleId: string,
-    body: { name?: string; color?: string; permissions?: PermissionName[] },
+    body: { name?: string; color?: string; permissions?: PermissionName[]; hoist?: boolean },
   ) =>
     request<{ role: GuildRole }>(`/guilds/${guildId}/roles/${roleId}`, {
       method: 'PATCH',
@@ -604,6 +607,10 @@ export const api = {
       method: 'POST',
       body: json(ids && ids.length ? { ids } : {}),
     }),
+  replies: () =>
+    request<{ unread: number; replies: import('./types').ReplyItem[] }>('/replies'),
+  markRepliesRead: () =>
+    request<{ ok: true }>('/replies/read', { method: 'POST', body: json({}) }),
   adminMetrics: (days = 14) =>
     request<{
       days: string[];

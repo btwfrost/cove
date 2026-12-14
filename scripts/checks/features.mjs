@@ -499,6 +499,29 @@ async function runTest(t) {
     'the list shows the saved role order',
   );
 
+  // "Show separately" is saved per role. A new role is compact by default.
+  const shownRole = await apiFetch(base, `/api/guilds/${guild.id}/roles`, {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'Shown Role', color: '#7c9cff', permissions: [], hoist: true },
+  });
+  assert.equal(shownRole.status, 201, `shown role: ${JSON.stringify(shownRole.data)}`);
+  assert.equal(shownRole.data.role.hoist, true, 'the switch is saved when the role is made');
+  const quietRole = await apiFetch(base, `/api/guilds/${guild.id}/roles`, {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'Quiet Role', color: '#9aa4b2', permissions: [] },
+  });
+  assert.equal(quietRole.status, 201);
+  assert.equal(quietRole.data.role.hoist, false, 'a role without the switch makes no group');
+  const switchedOff = await apiFetch(
+    base,
+    `/api/guilds/${guild.id}/roles/${shownRole.data.role.id}`,
+    { method: 'PATCH', cookie: owner, body: { hoist: false } },
+  );
+  assert.equal(switchedOff.status, 200, `switch off: ${JSON.stringify(switchedOff.data)}`);
+  assert.equal(switchedOff.data.role.hoist, false, 'the switch can be turned off');
+
   const parent = await apiFetch(base, `/api/channels/${general.id}/messages`, {
     method: 'POST',
     cookie: owner,
@@ -789,6 +812,34 @@ async function runTest(t) {
   assert.equal(readInbox.status, 200);
   const afterRead = await apiFetch(base, '/api/mentions', { cookie: member });
   assert.equal(afterRead.data.unread, 0, 'the mention is read after the list is opened');
+
+  // A direct reply is its own alert for the parent author. A reply to your
+  // own message is not an alert.
+  const ownReplies = await apiFetch(base, '/api/replies', { cookie: owner });
+  assert.equal(ownReplies.status, 200);
+  assert.equal(ownReplies.data.unread, 0, 'a reply to your own message is not an alert');
+  const replyAlert = await apiFetch(base, `/api/channels/${general.id}/messages`, {
+    method: 'POST',
+    cookie: member,
+    body: {
+      content: 'This reply should reach the owner.',
+      replyTo: mentionPost.data.message.id,
+    },
+  });
+  assert.ok([200, 201].includes(replyAlert.status), `reply alert: ${JSON.stringify(replyAlert.data)}`);
+  const replies = await apiFetch(base, '/api/replies', { cookie: owner });
+  assert.equal(replies.status, 200, `replies: ${JSON.stringify(replies.data)}`);
+  assert.equal(replies.data.unread, 1, 'one unread reply');
+  assert.equal(replies.data.replies[0].content, 'This reply should reach the owner.');
+  assert.match(replies.data.replies[0].parentContent, /read this/);
+  assert.equal(replies.data.replies[0].author.id, memberId);
+  const readReplies = await apiFetch(base, '/api/replies/read', {
+    method: 'POST',
+    cookie: owner,
+  });
+  assert.equal(readReplies.status, 200);
+  const afterReplies = await apiFetch(base, '/api/replies', { cookie: owner });
+  assert.equal(afterReplies.data.unread, 0, 'opening the reply list marks it read');
 
   // A name in a hidden channel is not a mention: no row, no push, no content.
   const staffRoom = await apiFetch(base, `/api/guilds/${guild.id}/channels`, {

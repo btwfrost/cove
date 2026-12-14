@@ -105,13 +105,39 @@ try {
     String(newsResult.status),
   );
 
+  // A new account gets a small personal server. Remove it, so the settings
+  // page and the member list show the server this test made.
+  const bootAfterCreate = await api(owner.context, 'GET', '/api/bootstrap');
+  for (const other of bootAfterCreate.body?.guilds ?? []) {
+    if (other.id !== guild.id) await api(owner.context, 'DELETE', `/api/guilds/${other.id}`);
+  }
+  note(true, 'the personal server was removed');
+
   const role = await api(owner.context, 'POST', `/api/guilds/${guild.id}/roles`, {
     name: 'Pink Team',
     color: '#ff7a8a',
     permissions: ['manageChannels'],
+    hoist: true,
   });
   note(role.status === 201, 'a made role exists', `${role.status} ${JSON.stringify(role.body)}`);
   const roleId = role.body?.role?.id;
+
+  // A second role has no switch. The owner holds it, so the owner must stay
+  // in the base group instead of getting a group of their own.
+  const quiet = await api(owner.context, 'POST', `/api/guilds/${guild.id}/roles`, {
+    name: 'Quiet Team',
+    color: '#8cd9ff',
+    permissions: [],
+  });
+  const quietId = quiet.body?.role?.id;
+  note(quiet.status === 201 && Boolean(quietId), 'a role without the switch exists');
+  const quietAssigned = await api(
+    owner.context,
+    'PUT',
+    `/api/guilds/${guild.id}/members/${owner.user.id}/roles`,
+    { roleIds: [quietId] },
+  );
+  note(quietAssigned.status === 200, 'the owner has the quiet role', String(quietAssigned.status));
 
   let invite = guild.inviteCode;
   if (!invite) {
@@ -146,10 +172,31 @@ try {
   });
   note(asked.status === 201, 'the member asked to be friends', String(asked.status));
 
+  const parentPost = await api(owner.context, 'POST', `/api/channels/${channel.id}/messages`, {
+    content: 'Please reply to this message.',
+  });
+  const replyPost = await api(member.context, 'POST', `/api/channels/${channel.id}/messages`, {
+    content: 'This is the reply alert.',
+    replyTo: parentPost.body?.message?.id,
+  });
+  note(
+    parentPost.status === 201 && replyPost.status === 201,
+    'a member replied to the owner',
+    `${parentPost.status}/${replyPost.status}`,
+  );
+
   await owner.page.goto(`${BASE}/g/${guild.id}/${channel.id}`, { waitUntil: 'domcontentloaded' });
   const group = owner.page.getByText(/Pink Team — 1/).first();
   const grouped = await group.waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
   note(grouped, 'the member list groups people by role');
+  note(
+    (await owner.page.getByText(/Quiet Team/).count()) === 0,
+    'a role without the switch makes no group',
+  );
+  note(
+    (await owner.page.getByText(/Owner — 1/).count()) === 1,
+    'a person without a shown role stays in the base group',
+  );
 
   const memberAside = owner.page.locator('aside').last();
   const groupHeader = owner.page.getByRole('button', { name: /Pink Team — 1/ }).first();
@@ -194,13 +241,26 @@ try {
     .catch(() => false);
   note(inbox, 'the Inbox opens');
   note(
-    (await owner.page.getByRole('button', { name: 'Requests' }).count()) === 1 &&
+    (await owner.page.getByRole('button', { name: /Replies/ }).count()) === 1 &&
+      (await owner.page.getByRole('button', { name: 'Requests' }).count()) === 1 &&
       (await owner.page.getByRole('button', { name: 'Unread' }).count()) === 1,
-    'the Inbox has mentions, requests and unread tabs',
+    'the Inbox has mentions, replies, requests and unread tabs',
   );
   note(
     (await owner.page.getByText('hello from the inbox test').count()) > 0,
     'the mention is in the Inbox',
+  );
+  await owner.page.getByRole('button', { name: /Replies/ }).click();
+  const replyShown = await owner.page
+    .getByText('This is the reply alert.')
+    .first()
+    .waitFor({ timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  note(replyShown, 'a reply to my message is in the Inbox');
+  note(
+    (await owner.page.getByText(/Replying to: Please reply to this message/).count()) === 1,
+    'the reply quotes the parent message',
   );
   await owner.page.getByRole('button', { name: /Requests/ }).click();
   const requestShown = await owner.page
@@ -287,6 +347,51 @@ try {
     note(restored, 'a role can be given from the member menu');
   } else {
     note(false, 'the member row was found for the role menu');
+  }
+
+  // The switch itself, from Server settings to the member list.
+  await owner.page.goto(`${BASE}/settings/server/roles`, { waitUntil: 'domcontentloaded' });
+  const rolesReady = await owner.page
+    .getByText('Made roles')
+    .first()
+    .waitFor({ timeout: 20000 })
+    .then(() => true)
+    .catch(() => false);
+  note(rolesReady, 'the roles settings page opens');
+  if (!rolesReady) {
+    console.log((await owner.page.locator('body').innerText()).slice(0, 1200));
+    await owner.page.screenshot({ path: path.join(os.tmpdir(), 'cove-roles-settings.png') });
+  }
+  const pinkRow = owner.page.locator('li').filter({ hasText: 'Pink Team' }).first();
+  const showSwitch = pinkRow.locator('input[type="checkbox"]').first();
+  const switchShown = await showSwitch
+    .waitFor({ timeout: 20000 })
+    .then(() => true)
+    .catch(() => false);
+  note(switchShown, 'a made role has a show separately switch');
+  if (switchShown) {
+    note(await showSwitch.isChecked(), 'the switch shows the current choice');
+    const saved = owner.page.waitForResponse(
+      (response) =>
+        response.url().includes(`/api/guilds/${guild.id}/roles/${roleId}`) &&
+        response.request().method() === 'PATCH' &&
+        response.ok(),
+      { timeout: 10000 },
+    );
+    await showSwitch.uncheck();
+    await saved.catch(() => null);
+    await owner.page.goto(`${BASE}/g/${guild.id}/${channel.id}`, {
+      waitUntil: 'domcontentloaded',
+    });
+    await owner.page.getByText(/Owner — 1/).first().waitFor({ timeout: 20000 }).catch(() => null);
+    note(
+      (await owner.page.getByText(/Pink Team — 1/).count()) === 0,
+      'turning the switch off hides the group',
+    );
+    note(
+      (await owner.page.getByText(/Members — 1/).count()) === 1,
+      'the member falls back to the base group',
+    );
   }
 
   await owner.page.goto(`${BASE}/settings/account`, { waitUntil: 'domcontentloaded' });
