@@ -18,14 +18,14 @@ import {
 import { loadDmMessages, markDmRead } from '../../lib/chat';
 import { shownPresence } from '../../lib/presence';
 import { api } from '../../lib/api';
-import type { User } from '../../lib/types';
+import type { DirectMessage } from '../../lib/types';
 import { Button, EmptyState } from '../ui';
 import { CallBar, DmScreens, IncomingCall } from './callStrip';
 import { DmComposer } from './dmComposer';
 import { DmHeader } from './dmHeader';
 import { DmMessageList } from './dmMessages';
 import { FriendsView } from './friendsView';
-import { callTime } from './shared';
+import { callTime, dmAvatarMember, dmMembersOf, dmTitle } from './shared';
 
 const NO_ROOM: { userId: string; muted: boolean; deafened: boolean }[] = [];
 
@@ -54,10 +54,18 @@ export function DmView() {
     );
   }
 
-  return <DmThread dmId={dmId} peer={dm.peer} />;
+  return <DmThread dmId={dmId} dm={dm} />;
 }
 
-function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
+function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
+  const own = useApp((state) => state.user);
+  const selfId = own?.id ?? null;
+  const peer = dm.peer;
+  const isGroup = Boolean(dm.isGroup);
+  const title = dmTitle(dm, selfId);
+  const members = dmMembersOf(dm, own);
+  const face = isGroup ? dmAvatarMember(dm, selfId) : peer;
+
   useEffect(() => {
     void loadDmMessages(dmId);
     markDmRead(dmId);
@@ -77,16 +85,20 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
     };
   }, [dmId]);
 
-  const status = useApp((state) => shownPresence(state.presence, peer, state.user?.id));
-  const lastSeen = useApp((state) => state.lastSeenAt[peer.id]);
-  const lastSeenStale = useApp((state) => Boolean(state.presenceStale[peer.id]));
+  const status = useApp((state) =>
+    peer ? shownPresence(state.presence, peer, state.user?.id) : 'offline',
+  );
+  const lastSeen = useApp((state) => (peer ? state.lastSeenAt[peer.id] : undefined));
+  const lastSeenStale = useApp((state) =>
+    peer ? Boolean(state.presenceStale[peer.id]) : false,
+  );
   const voice = useApp((state) => state.voice);
   const incomingCall = useApp((state) => state.dmCalls[dmId] ?? null);
   const inCall = voice.channelId === `dm:${dmId}`;
   // The room list is the source of truth for who has joined. `voice.peers` is
   // only the snapshot from the first join and never gains a late answer.
   const roomMembers = useApp((state) => state.voiceRooms[`dm:${dmId}`] ?? NO_ROOM);
-  const peerInRoom = roomMembers.some((entry) => entry.userId === peer.id);
+  const answered = roomMembers.some((entry) => entry.userId !== selfId);
 
   const [tick, setTick] = useState(Date.now());
   const [dialing, setDialing] = useState(false);
@@ -111,11 +123,11 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
     }
   }, [dialing, inCall]);
 
-  // The ringing bar stays until the other person joins. Joining the room alone
-  // is not an answer, and the ICE wait before `connecting` is not a failure.
+  // The ringing bar stays until someone joins. Joining the room alone is not
+  // an answer, and the ICE wait before `connecting` is not a failure.
   useEffect(() => {
-    if (dialing && peerInRoom) setDialing(false);
-  }, [dialing, peerInRoom]);
+    if (dialing && answered) setDialing(false);
+  }, [dialing, answered]);
 
   // A blocked microphone sets an error. Only that, or the timeout below, ends
   // the ringing state early; a slow ICE lookup must not cancel the call.
@@ -127,15 +139,18 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
     if (!dialing) return;
     const timer = window.setTimeout(() => {
       const room = store.get().voiceRooms[`dm:${dmId}`] ?? [];
-      const stillRinging = room.every((entry) => entry.userId !== peer.id);
+      const stillRinging = !room.some((entry) => entry.userId !== selfId);
       if (stillRinging) {
         setDialing(false);
         leaveVoice();
-        toast(`${peer.displayName} did not answer.`, 'info');
+        toast(
+          isGroup ? 'No one answered the group call.' : `${peer?.displayName ?? 'They'} did not answer.`,
+          'info',
+        );
       }
     }, 60_000);
     return () => window.clearTimeout(timer);
-  }, [dialing, dmId, peer.id, peer.displayName]);
+  }, [dialing, dmId, isGroup, peer?.displayName, selfId]);
 
   // The ring card and its 45-second timer belong to a call that is not joined.
   // Clear both the moment this call connects, so a late timer cannot hang up.
@@ -160,11 +175,16 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
   useSyncExternalStore(subscribeCameras, camerasVersion, () => 0);
   const sharing = isScreenSharing();
   const camera = isCameraOn();
+  const speaking = isGroup
+    ? roomMembers.some(
+        (entry) => entry.userId !== selfId && Boolean(voice.speaking[entry.userId]),
+      )
+    : Boolean(peer && voice.speaking[peer.id]);
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col bg-ink-800">
       <DmHeader
-        peer={peer}
+        dm={dm}
         status={status}
         lastSeen={lastSeen}
         stale={lastSeenStale}
@@ -175,21 +195,25 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
       {incomingCall && !inCall ? (
         <IncomingCall
           call={incomingCall}
+          isGroup={isGroup}
+          groupTitle={title}
           onJoin={() => void joinVoice(`dm:${dmId}`)}
           onIgnore={() => {
             dismissDmCall(dmId);
-            void api.declineCall(dmId);
+            if (!isGroup) void api.declineCall(dmId);
           }}
         />
       ) : null}
 
-      <DmMessageList dmId={dmId} peer={peer} />
+      <DmMessageList dmId={dmId} dm={dm} />
 
       {inCall || dialing ? (
         <CallBar
-          peer={peer}
+          peer={peer ?? undefined}
+          groupTitle={isGroup ? title : undefined}
+          groupColor={face?.avatarColor}
           muted={voice.muted}
-          speaking={Boolean(voice.speaking[peer.id])}
+          speaking={speaking}
           sharing={sharing}
           camera={camera}
           connecting={dialing || voice.connecting}
@@ -210,9 +234,9 @@ function DmThread({ dmId, peer }: { dmId: string; peer: User }) {
         />
       ) : null}
 
-      {inCall ? <DmScreens /> : null}
+      {inCall ? <DmScreens members={members} selfId={selfId} group={isGroup} /> : null}
 
-      <DmComposer dmId={dmId} peer={peer} />
+      <DmComposer dmId={dmId} dm={dm} />
     </div>
   );
 }

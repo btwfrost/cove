@@ -20,7 +20,7 @@ import {
 import { Avatar } from '../ui';
 import { ScreenCard } from '../screenCard';
 import { CallQualityDot } from '../callQuality';
-import { callTime } from './shared';
+import { callTime, dmAvatarMember, dmTitle } from './shared';
 
 const NO_ROOM: { userId: string; muted: boolean; deafened: boolean }[] = [];
 
@@ -39,7 +39,10 @@ export function DmCallDock() {
   useSyncExternalStore(subscribeCameras, camerasVersion, () => 0);
 
   const dmId = voice.channelId?.startsWith('dm:') ? voice.channelId.slice(3) : null;
-  const peer = dmId ? dms.find((entry) => entry.dm.id === dmId)?.dm.peer : undefined;
+  const dm = dmId ? dms.find((entry) => entry.dm.id === dmId)?.dm : undefined;
+  const isGroup = Boolean(dm?.isGroup);
+  const title = dm ? dmTitle(dm, selfId) : '';
+  const face = dm ? (isGroup ? dmAvatarMember(dm, selfId) : dm.peer) : null;
   const room = useApp((state) => (dmId ? (state.voiceRooms[`dm:${dmId}`] ?? NO_ROOM) : NO_ROOM));
   const inItsThread = view === 'dms' && activeDmId === dmId;
   // Joined the room but the other person has not: this is still a ringing call.
@@ -53,13 +56,25 @@ export function DmCallDock() {
     return () => window.clearInterval(timer);
   }, [dmId, inItsThread]);
 
-  if (!dmId || !peer || inItsThread) return null;
+  if (!dmId || !dm || inItsThread) return null;
 
   const shares = screenShares();
   const feeds = cameraFeeds();
   const sharing = isScreenSharing();
   const camera = isCameraOn();
   const canShare = Boolean(voice.channelId) && !voice.connecting;
+  const callName = isGroup ? title : (dm.peer?.displayName ?? 'Direct message');
+  const heading = ringing
+    ? `Calling ${callName}…`
+    : isGroup
+      ? `In ${callName} call`
+      : `In a call with ${callName}`;
+  const speaking = isGroup
+    ? room.some((entry) => entry.userId !== selfId && Boolean(voice.speaking[entry.userId]))
+    : Boolean(face && voice.speaking[face.id]);
+  const nameFor = (userId: string) =>
+    dm.members?.find((member) => member.id === userId)?.displayName ??
+    (!isGroup ? dm.peer?.displayName : null);
 
   return (
     <div className="fixed bottom-4 right-4 z-[60] w-[min(330px,calc(100vw-2rem))] overflow-hidden rounded-lg border border-ink-650 bg-ink-850/95 shadow-panel backdrop-blur">
@@ -73,21 +88,19 @@ export function DmCallDock() {
         title="Open this conversation"
       >
         <Avatar
-          name={peer.displayName}
-          color={peer.avatarColor}
+          name={isGroup ? title : (face?.displayName ?? callName)}
+          color={face?.avatarColor ?? '#5865f2'}
           size={38}
-          src={peer.avatarUrl}
-          speaking={Boolean(voice.speaking[peer.id])}
+          src={isGroup ? null : (face?.avatarUrl ?? null)}
+          speaking={speaking}
         />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold text-white">
-            {ringing ? `Calling ${peer.displayName}…` : `In a call with ${peer.displayName}`}
-          </span>
+          <span className="block truncate text-sm font-semibold text-white">{heading}</span>
           <span className="flex items-center gap-1.5 text-[11px] text-slate-400">
             {ringing ? 'Ringing…' : callTime(voice.connectedAt ? now - voice.connectedAt : 0)}
             {' · '}
-            Direct message
-            {ringing ? null : <CallQualityDot peerId={peer.id} />}
+            {isGroup ? 'Group call' : 'Direct message'}
+            {!ringing && !isGroup && face ? <CallQualityDot peerId={face.id} /> : null}
           </span>
         </span>
       </button>
@@ -156,7 +169,13 @@ export function DmCallDock() {
             >
               <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] text-slate-400">
                 <Video size={11} className="text-tide-300" />
-                <span className="truncate">{feed.local ? 'Your camera' : `${peer.displayName}'s camera`}</span>
+                <span className="truncate">
+                  {feed.local
+                    ? 'Your camera'
+                    : nameFor(feed.userId)
+                      ? `${nameFor(feed.userId)}'s camera`
+                      : 'Their camera'}
+                </span>
                 <span className="ml-auto flex items-center gap-1 font-semibold text-tide-300">
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-tide-400" />
                   LIVE
@@ -181,7 +200,13 @@ export function DmCallDock() {
             <ScreenCard
               key={share.userId}
               stream={share.stream}
-              title={share.local ? 'Your screen' : `${peer.displayName}'s screen`}
+              title={
+                share.local
+                  ? 'Your screen'
+                  : nameFor(share.userId)
+                    ? `${nameFor(share.userId)}'s screen`
+                    : 'Their screen'
+              }
               local={share.local}
               maxHeight="max-h-[30vh]"
               className="rounded-lg border border-ink-700 bg-black"

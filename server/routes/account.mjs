@@ -1034,7 +1034,11 @@ export function addAccountRoutes(express, router, deps) {
         [req.params.id],
       );
       const dm = await one(
-        'SELECT 1 AS ok FROM dm_messages m JOIN dms d ON d.id = m.dm_id WHERE (m.media_id = $1 OR $1 = ANY(m.media_ids)) AND (d.user_a = $2 OR d.user_b = $2) LIMIT 1',
+        `SELECT 1 AS ok FROM dm_messages m JOIN dms d ON d.id = m.dm_id
+          WHERE (m.media_id = $1 OR $1 = ANY(m.media_ids))
+            AND (EXISTS (SELECT 1 FROM dm_members dm WHERE dm.dm_id = d.id AND dm.user_id = $2)
+                 OR d.user_a = $2 OR d.user_b = $2)
+          LIMIT 1`,
         [req.params.id, viewer.id],
       );
       if (channel) {

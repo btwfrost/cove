@@ -6,6 +6,7 @@ import { upsertGuild } from '../lib/chat';
 import type { ChannelPermissionName, Guild } from '../lib/types';
 import { Button, Field, Modal, inputClass } from './ui';
 import { NewDmModal } from './direct';
+import { GroupDmModal } from './dm/groupDmModal';
 import { GuildSettings } from './guildSettings';
 import { UserSettings } from './userSettings';
 import { UserProfileModal } from './userProfile';
@@ -63,6 +64,8 @@ export function Modals() {
       return <JoinInvite initialCode={modal.code ?? ''} />;
     case 'new-dm':
       return <NewDmModal />;
+    case 'group-dm':
+      return <GroupDmModal dmId={modal.dmId} />;
     case 'hangouts':
       return <HangoutsModal />;
     case 'notifications':

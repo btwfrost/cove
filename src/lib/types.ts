@@ -233,6 +233,8 @@ export type Message = {
   pending?: boolean;
   /** Set when the message belongs to a direct message thread. */
   dmId?: string;
+  /** Who wrote a direct message, kept so former group members still show. */
+  author?: User | null;
   /** The message this one answers, for the quoted line above the text. */
   replyTo?: { id: string; authorName: string; content: string } | null;
   /** How many replies hang under this message. */
@@ -367,7 +369,14 @@ export type SearchUser = User & { relation: Relation };
 
 /* ---------------------------------------------------------------------- dms */
 
-export type DirectMessage = { id: string; peer: User };
+export type DirectMessage = {
+  id: string;
+  isGroup?: boolean;
+  name?: string | null;
+  peer: User | null;
+  /** Present on group messages; one to one threads use peer. */
+  members?: User[];
+};
 
 export type DmSummary = { dm: DirectMessage; unread: number };
 
@@ -414,6 +423,7 @@ export type ModalState =
   | { kind: 'user-profile'; userId: string; guildId?: string }
   | { kind: 'join-invite'; code?: string }
   | { kind: 'new-dm' }
+  | { kind: 'group-dm'; dmId?: string }
   | { kind: 'hangouts' }
   | { kind: 'notifications'; guildId: string; channelId?: string; label: string }
   | { kind: 'inbox' }

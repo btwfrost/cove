@@ -12,6 +12,7 @@ import { prefetchDm } from '../../lib/chat';
 import { Avatar } from '../ui';
 import { shownPresence } from '../../lib/presence';
 import { UserPanel } from '../panels';
+import { dmAvatarMember, dmTitle } from './shared';
 
 // One row is hovered at a time, so one shared timer is enough. A short hover
 // starts the read before the click; a sweep across the list starts nothing.
@@ -125,7 +126,12 @@ export function DmSidebar() {
           <div className="space-y-[2px]">
             {dms.map((entry) => {
               const active = entry.dm.id === activeDmId && view === 'dms';
-              const status = shownPresence(presence, entry.dm.peer, me?.id);
+              const dm = entry.dm;
+              const isGroup = Boolean(dm.isGroup);
+              const title = dmTitle(dm, me?.id);
+              const face = isGroup ? dmAvatarMember(dm, me?.id) : dm.peer;
+              const status =
+                !isGroup && dm.peer ? shownPresence(presence, dm.peer, me?.id) : undefined;
               return (
                 <button
                   key={entry.dm.id}
@@ -144,13 +150,13 @@ export function DmSidebar() {
                   }`}
                 >
                   <Avatar
-                    name={entry.dm.peer.displayName}
-                    color={entry.dm.peer.avatarColor}
+                    name={title}
+                    color={face?.avatarColor ?? '#5865f2'}
                     size={32}
                     status={status}
-                    src={entry.dm.peer.avatarUrl}
+                    src={isGroup ? null : (face?.avatarUrl ?? null)}
                   />
-                  <span className="min-w-0 flex-1 truncate">{entry.dm.peer.displayName}</span>
+                  <span className="min-w-0 flex-1 truncate">{title}</span>
                   {dmCalls[entry.dm.id] ? (
                     <span
                       className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-[#23a55a]"

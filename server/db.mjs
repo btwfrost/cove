@@ -196,8 +196,10 @@ CREATE INDEX IF NOT EXISTS idx_blocks_blocked ON blocks(blocked_id);
 
 CREATE TABLE IF NOT EXISTS dms (
   id         TEXT PRIMARY KEY,
-  user_a     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  user_b     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  user_a     TEXT REFERENCES users(id) ON DELETE CASCADE,
+  user_b     TEXT REFERENCES users(id) ON DELETE CASCADE,
+  is_group   BOOLEAN NOT NULL DEFAULT FALSE,
+  name       TEXT,
   created_at BIGINT NOT NULL,
   UNIQUE (user_a, user_b)
 );
@@ -645,6 +647,25 @@ CREATE TABLE IF NOT EXISTS poll_votes (
   PRIMARY KEY (message_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_poll_votes_message ON poll_votes(message_id);
+-- Group direct messages share the dms table. user_a and user_b stay for one
+-- to one threads; groups are described by dm_members instead.
+ALTER TABLE dms ALTER COLUMN user_a DROP NOT NULL;
+ALTER TABLE dms ALTER COLUMN user_b DROP NOT NULL;
+ALTER TABLE dms ADD COLUMN IF NOT EXISTS is_group BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE dms ADD COLUMN IF NOT EXISTS name TEXT;
+CREATE TABLE IF NOT EXISTS dm_members (
+  dm_id     TEXT NOT NULL REFERENCES dms(id) ON DELETE CASCADE,
+  user_id   TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  joined_at BIGINT NOT NULL,
+  PRIMARY KEY (dm_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_dm_members_user ON dm_members(user_id);
+INSERT INTO dm_members (dm_id, user_id, joined_at)
+SELECT id, user_a, created_at FROM dms WHERE user_a IS NOT NULL
+ON CONFLICT DO NOTHING;
+INSERT INTO dm_members (dm_id, user_id, joined_at)
+SELECT id, user_b, created_at FROM dms WHERE user_b IS NOT NULL
+ON CONFLICT DO NOTHING;
 `;
 
 /** Creates the tables. Safe to run on every boot. */

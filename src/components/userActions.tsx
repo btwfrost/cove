@@ -247,7 +247,7 @@ export function userMenuEntries({
     const canMessage =
       !person.isBot &&
       (relation === 'friend' ||
-        store.get().dms.some((entry) => entry.dm.peer.id === person.id));
+        store.get().dms.some((entry) => entry.dm.peer?.id === person.id));
     if (canMessage) {
       entries.push({
         kind: 'item',

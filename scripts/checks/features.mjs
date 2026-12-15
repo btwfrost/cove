@@ -1430,6 +1430,402 @@ async function runTest(t) {
   const memberNumbers = await apiFetch(base, '/api/admin/metrics', { cookie: member });
   assert.equal(memberNumbers.status, 403, 'only the operator reads the numbers');
 
+  /* ---------------------------------------------------------- group dms */
+
+  const groupmateId = crypto.randomUUID();
+  const lateId = crypto.randomUUID();
+  for (const [id, username, name] of [
+    [groupmateId, 'feature_group', 'Feature Group'],
+    [lateId, 'feature_late', 'Feature Late'],
+  ]) {
+    await db.run(
+      `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
+       VALUES ($1, $2, $3, $4, '#ffb86b', '1000', 'online', $5)`,
+      [id, username, name, hashPassword(password), now],
+    );
+  }
+  const groupmate = await login(base, 'feature_group', password);
+  const late = await login(base, 'feature_late', password);
+
+  const notFriendGroup = await apiFetch(base, '/api/dms/group', {
+    method: 'POST',
+    cookie: owner,
+    body: { userIds: [memberId, groupmateId], name: 'Weekend Crew' },
+  });
+  assert.equal(
+    notFriendGroup.status,
+    403,
+    'a group can only hold friends of the person making it',
+  );
+  const tooMany = await apiFetch(base, '/api/dms/group', {
+    method: 'POST',
+    cookie: owner,
+    body: { userIds: Array.from({ length: 10 }, () => crypto.randomUUID()), name: 'Too Big' },
+  });
+  assert.equal(tooMany.status, 400, 'a group holds at most ten people');
+  for (const [a, b] of [
+    [ownerId, groupmateId],
+    [memberId, groupmateId],
+  ]) {
+    await db.run(
+      "INSERT INTO friendships (id, requester_id, addressee_id, status, created_at) VALUES ($1, $2, $3, 'accepted', $4)",
+      [crypto.randomUUID(), a, b, now],
+    );
+  }
+
+  const groupCreate = await apiFetch(base, '/api/dms/group', {
+    method: 'POST',
+    cookie: owner,
+    body: { userIds: [memberId, groupmateId], name: '  Weekend Crew  ' },
+  });
+  assert.equal(groupCreate.status, 201, `create group: ${JSON.stringify(groupCreate.data)}`);
+  const groupDm = groupCreate.data.dm;
+  assert.equal(groupDm.isGroup, true, 'the new conversation is a group');
+  assert.equal(groupDm.name, 'Weekend Crew', 'the group keeps its name');
+  assert.equal(groupDm.peer, null, 'a group has no single peer');
+  assert.equal(groupDm.members.length, 3, 'all three people are in the group');
+
+  for (const cookie of [owner, member, groupmate]) {
+    const list = await apiFetch(base, '/api/dms', { cookie });
+    const entry = list.data.dms.find((row) => row.dm.id === groupDm.id);
+    assert.ok(entry, 'the group is in every member list');
+    assert.equal(entry.dm.isGroup, true);
+    assert.equal(entry.dm.name, 'Weekend Crew');
+    assert.equal(entry.dm.members.length, 3);
+  }
+
+  // One to one conversations keep working beside groups.
+  const directAgain = await apiFetch(base, '/api/dms', {
+    method: 'POST',
+    cookie: owner,
+    body: { userId: memberId },
+  });
+  assert.equal(directAgain.status, 201);
+  assert.equal(directAgain.data.dm.id, dmId, 'the old one to one thread is reused');
+  assert.equal(directAgain.data.dm.isGroup, false);
+  assert.equal(directAgain.data.dm.peer.id, memberId);
+
+  const groupOwnerSocket = await socketFor(owner);
+  const groupMemberSocket = await socketFor(member);
+  const groupmateSocket = await socketFor(groupmate);
+  const groupLateSocket = await socketFor(late);
+  try {
+    const groupPost = await apiFetch(base, `/api/dms/${groupDm.id}/messages`, {
+      method: 'POST',
+      cookie: owner,
+      body: { content: 'Hello group.', id: crypto.randomUUID() },
+    });
+    assert.equal(groupPost.status, 201, `group message: ${JSON.stringify(groupPost.data)}`);
+    const groupMessageId = groupPost.data.message.id;
+    const memberPush = await groupMemberSocket.next(
+      (data) => data.type === 'dm:create' && data.message?.id === groupMessageId,
+    );
+    const groupmatePush = await groupmateSocket.next(
+      (data) => data.type === 'dm:create' && data.message?.id === groupMessageId,
+    );
+    assert.equal(memberPush.dm?.isGroup, true, 'the pushed group view is a group');
+    assert.ok(memberPush.unread >= 1, 'a group message counts as unread for other members');
+    assert.equal(groupmatePush.message.content, 'Hello group.');
+
+    for (const cookie of [member, groupmate]) {
+      const list = await apiFetch(base, '/api/dms', { cookie });
+      const entry = list.data.dms.find((row) => row.dm.id === groupDm.id);
+      assert.ok(entry.unread >= 1, 'group messages mark the conversation unread');
+      assert.equal(entry.dm.lastMessage.content, 'Hello group.');
+    }
+    const ownerGroupList = await apiFetch(base, '/api/dms', { cookie: owner });
+    assert.equal(
+      ownerGroupList.data.dms.find((row) => row.dm.id === groupDm.id)?.unread,
+      0,
+      'your own group message is not unread',
+    );
+
+    const groupTyping = groupMemberSocket.next(
+      (data) => data.type === 'dm:typing' && data.dmId === groupDm.id && data.userId === ownerId,
+    );
+    await apiFetch(base, `/api/dms/${groupDm.id}/typing`, { method: 'POST', cookie: owner });
+    assert.equal((await groupTyping).displayName, 'Feature Owner', 'group typing reaches other members');
+
+    const renamePush = groupMemberSocket.next(
+      (data) => data.type === 'dm:change' && data.dmId === groupDm.id && data.dm?.name === 'Saturday Crew',
+    );
+    const renamed = await apiFetch(base, `/api/dms/${groupDm.id}`, {
+      method: 'PATCH',
+      cookie: member,
+      body: { name: ' Saturday Crew ' },
+    });
+    assert.equal(renamed.status, 200, `rename group: ${JSON.stringify(renamed.data)}`);
+    assert.equal(renamed.data.dm.name, 'Saturday Crew');
+    assert.equal((await renamePush).dm.name, 'Saturday Crew', 'renaming reaches every member');
+
+    const notFriendAdd = await apiFetch(base, `/api/dms/${groupDm.id}/members`, {
+      method: 'POST',
+      cookie: owner,
+      body: { userIds: [lateId] },
+    });
+    assert.equal(notFriendAdd.status, 403, 'only friends can be added to a group');
+    await db.run(
+      "INSERT INTO friendships (id, requester_id, addressee_id, status, created_at) VALUES ($1, $2, $3, 'accepted', $4)",
+      [crypto.randomUUID(), ownerId, lateId, now],
+    );
+    const lateChange = groupLateSocket.next(
+      (data) => data.type === 'dm:change' && data.dmId === groupDm.id && data.dm?.members?.length === 4,
+    );
+    const added = await apiFetch(base, `/api/dms/${groupDm.id}/members`, {
+      method: 'POST',
+      cookie: owner,
+      body: { userIds: [lateId] },
+    });
+    assert.equal(added.status, 200, `add member: ${JSON.stringify(added.data)}`);
+    assert.equal(added.data.dm.members.length, 4, 'the added friend joins the group');
+    const lateView = await lateChange;
+    assert.equal(lateView.dm.members.length, 4);
+    const lateHistory = await apiFetch(base, `/api/dms/${groupDm.id}/messages`, { cookie: late });
+    assert.equal(lateHistory.status, 200, 'a new group member can read the history');
+    assert.ok(lateHistory.data.messages.some((row) => row.id === groupMessageId));
+    assert.equal(
+      lateHistory.data.messages.find((row) => row.id === groupMessageId)?.author?.displayName,
+      'Feature Owner',
+      'old messages carry their writer for a newly added member',
+    );
+    const lateListAfterAdd = await apiFetch(base, '/api/dms', { cookie: late });
+    assert.equal(
+      lateListAfterAdd.data.dms.find((row) => row.dm.id === groupDm.id)?.unread,
+      0,
+      'history from before joining is not counted as unread',
+    );
+    const groupmatePost = await apiFetch(base, `/api/dms/${groupDm.id}/messages`, {
+      method: 'POST',
+      cookie: groupmate,
+      body: { content: 'A line from the groupmate.', id: crypto.randomUUID() },
+    });
+    assert.equal(groupmatePost.status, 201, 'a second member writes in the group');
+    const duplicateAdd = await apiFetch(base, `/api/dms/${groupDm.id}/members`, {
+      method: 'POST',
+      cookie: owner,
+      body: { userIds: [lateId] },
+    });
+    assert.equal(duplicateAdd.status, 409, 'an existing member is not added twice');
+
+    // Saved group messages and search name the group, not a missing peer.
+    const groupSave = await apiFetch(base, `/api/dm-messages/${groupMessageId}/save`, {
+      method: 'PUT',
+      cookie: member,
+      body: {},
+    });
+    assert.equal(groupSave.status, 200);
+    const savedGroups = await apiFetch(base, '/api/saved', { cookie: member });
+    const savedGroup = savedGroups.data.saved.find((row) => row.id === groupMessageId);
+    assert.ok(savedGroup, 'a group message can be saved');
+    assert.equal(savedGroup.dmName, 'Saturday Crew', 'a saved group message names the group');
+    const searchGroup = await apiFetch(base, '/api/search/messages?q=Hello%20group', {
+      cookie: member,
+    });
+    assert.ok(
+      searchGroup.data.results.some(
+        (row) => row.dmId === groupDm.id && row.channelName === 'Saturday Crew',
+      ),
+      'search finds group messages and names the group',
+    );
+    // A removed member no longer finds or reads the group.
+    const groupRoom = `dm:${groupDm.id}`;
+
+    // A group call rings every other member and holds more than two people.
+    groupOwnerSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: groupRoom }));
+    const groupOwnerJoin = await groupOwnerSocket.next(
+      (data) => data.type === 'voice:joined' && data.channelId === groupRoom,
+    );
+    assert.deepEqual(groupOwnerJoin.peers, [], 'the first caller starts alone');
+    for (const socket of [groupMemberSocket, groupmateSocket, groupLateSocket]) {
+      const ring = await socket.next(
+        (data) => data.type === 'dm:call' && data.dmId === groupDm.id && data.from?.id === ownerId,
+      );
+      assert.equal(ring.channelId, groupRoom, 'every other member is rung');
+    }
+    groupMemberSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: groupRoom }));
+    const groupMemberJoin = await groupMemberSocket.next(
+      (data) => data.type === 'voice:joined' && data.channelId === groupRoom,
+    );
+    assert.deepEqual(groupMemberJoin.peers, [ownerId], 'the second member joins the group call');
+    await groupOwnerSocket.next(
+      (data) => data.type === 'voice:join' && data.channelId === groupRoom && data.userId === memberId,
+    );
+    groupmateSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: groupRoom }));
+    const groupmateJoin = await groupmateSocket.next(
+      (data) => data.type === 'voice:joined' && data.channelId === groupRoom,
+    );
+    assert.equal(groupmateJoin.peers.length, 2, 'a group call has room for a third person');
+    assert.ok(groupmateJoin.peers.includes(ownerId) && groupmateJoin.peers.includes(memberId));
+    groupLateSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: groupRoom }));
+    const lateJoin = await groupLateSocket.next(
+      (data) => data.type === 'voice:joined' && data.channelId === groupRoom,
+    );
+    assert.equal(lateJoin.peers.length, 3, 'a fourth member joins the same call');
+
+    // Everyone leaves; the empty room ends the call for the members.
+    for (const socket of [groupOwnerSocket, groupMemberSocket, groupmateSocket, groupLateSocket]) {
+      socket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: groupRoom }));
+    }
+    await groupOwnerSocket.next(
+      (data) => data.type === 'voice:leave' && data.channelId === groupRoom && data.userId === lateId,
+    );
+    await groupOwnerSocket.next(
+      (data) => data.type === 'dm:call-end' && data.dmId === groupDm.id,
+    );
+
+    // Removing someone from the group also takes them out of the call and
+    // makes the conversation disappear for them.
+    groupmateSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: groupRoom }));
+    await groupmateSocket.next(
+      (data) => data.type === 'voice:joined' && data.channelId === groupRoom,
+    );
+    const removedEvent = groupmateSocket.next(
+      (data) => data.type === 'dm:removed' && data.dmId === groupDm.id,
+    );
+    const removedVoice = groupmateSocket.next(
+      (data) => data.type === 'voice:leave' && data.channelId === groupRoom && data.userId === groupmateId,
+    );
+    const afterRemoveChange = groupOwnerSocket.next(
+      (data) => data.type === 'dm:change' && data.dmId === groupDm.id && data.dm?.members?.length === 3,
+    );
+    const removed = await apiFetch(base, `/api/dms/${groupDm.id}/members/${groupmateId}`, {
+      method: 'DELETE',
+      cookie: owner,
+    });
+    assert.equal(removed.status, 200, `remove member: ${JSON.stringify(removed.data)}`);
+    assert.equal(removed.data.dm.members.length, 3);
+    await removedEvent;
+    await removedVoice;
+    assert.equal((await afterRemoveChange).dm.members.length, 3);
+    const removedList = await apiFetch(base, '/api/dms', { cookie: groupmate });
+    assert.ok(!removedList.data.dms.some((row) => row.dm.id === groupDm.id), 'the group leaves their list');
+    const removedRead = await apiFetch(base, `/api/dms/${groupDm.id}/messages`, { cookie: groupmate });
+    assert.equal(removedRead.status, 404, 'a removed member cannot read group messages');
+    const gracefulHistory = await apiFetch(base, `/api/dms/${groupDm.id}/messages`, { cookie: member });
+    assert.equal(
+      gracefulHistory.data.messages.find((row) => row.content === 'A line from the groupmate.')?.author
+        ?.displayName,
+      'Feature Group',
+      'a removed member keeps their name on old messages',
+    );
+    const removedSave = await apiFetch(base, `/api/dm-messages/${groupMessageId}/save`, {
+      method: 'PUT',
+      cookie: groupmate,
+      body: {},
+    });
+    assert.equal(removedSave.status, 404, 'a removed member cannot save group messages');
+    const removedTyping = await apiFetch(base, `/api/dms/${groupDm.id}/typing`, {
+      method: 'POST',
+      cookie: groupmate,
+    });
+    assert.equal(removedTyping.status, 404, 'a removed member cannot type in the group');
+    const removedCall = groupmateSocket.next(
+      (data) => data.type === 'voice:error' && data.message === 'That call is not yours to join.',
+    );
+    groupmateSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: groupRoom }));
+    await removedCall;
+
+    // One person leaves, then another: the group disappears when only one is left.
+    const leaveSelf = await apiFetch(base, `/api/dms/${groupDm.id}/members/${lateId}`, {
+      method: 'DELETE',
+      cookie: late,
+    });
+    assert.equal(leaveSelf.status, 200, 'a member can leave a group');
+    const afterLeave = await apiFetch(base, '/api/dms', { cookie: owner });
+    const remainingGroup = afterLeave.data.dms.find((row) => row.dm.id === groupDm.id);
+    assert.ok(remainingGroup, 'the group stays while two people remain');
+    assert.equal(remainingGroup.dm.members.length, 2);
+    const lastLeave = await apiFetch(base, `/api/dms/${groupDm.id}/members/${memberId}`, {
+      method: 'DELETE',
+      cookie: member,
+    });
+    assert.equal(lastLeave.status, 200, 'leaving the last pair closes the group');
+    for (const cookie of [owner, member]) {
+      const list = await apiFetch(base, '/api/dms', { cookie });
+      assert.ok(!list.data.dms.some((row) => row.dm.id === groupDm.id), 'a closed group is gone');
+    }
+
+    // Adding a third person to a one to one thread turns that thread into a
+    // group and keeps its history. A new one to one thread still works.
+    const directLate = await apiFetch(base, '/api/dms', {
+      method: 'POST',
+      cookie: owner,
+      body: { userId: lateId },
+    });
+    assert.equal(directLate.status, 201, `one to one with late: ${JSON.stringify(directLate.data)}`);
+    const directLateId = directLate.data.dm.id;
+    assert.equal(directLate.data.dm.isGroup, false);
+    const directLateMessage = await apiFetch(base, `/api/dms/${directLateId}/messages`, {
+      method: 'POST',
+      cookie: owner,
+      body: { content: 'History before the group.', id: crypto.randomUUID() },
+    });
+    assert.equal(directLateMessage.status, 201);
+    const converted = await apiFetch(base, `/api/dms/${directLateId}/members`, {
+      method: 'POST',
+      cookie: owner,
+      body: { userIds: [memberId] },
+    });
+    assert.equal(converted.status, 200, `convert one to one: ${JSON.stringify(converted.data)}`);
+    assert.equal(converted.data.dm.id, directLateId, 'the conversation id stays the same');
+    assert.equal(converted.data.dm.isGroup, true, 'adding a third person makes a group');
+    assert.equal(converted.data.dm.members.length, 3);
+    const convertedHistory = await apiFetch(base, `/api/dms/${directLateId}/messages`, {
+      cookie: late,
+    });
+    assert.equal(convertedHistory.status, 200);
+    assert.equal(convertedHistory.data.messages[0].content, 'History before the group.');
+    const freshDirect = await apiFetch(base, '/api/dms', {
+      method: 'POST',
+      cookie: owner,
+      body: { userId: lateId },
+    });
+    assert.equal(freshDirect.status, 201);
+    assert.notEqual(freshDirect.data.dm.id, directLateId, 'a new one to one thread opens after the conversion');
+    assert.equal(freshDirect.data.dm.isGroup, false);
+
+    // Blocking stops a one to one thread from being turned into a group to
+    // get around the block, and a group cannot join two people who blocked
+    // each other.
+    const blockedPairDm = await apiFetch(base, '/api/dms', {
+      method: 'POST',
+      cookie: member,
+      body: { userId: groupmateId },
+    });
+    assert.equal(blockedPairDm.status, 201, `blocked pair dm: ${JSON.stringify(blockedPairDm.data)}`);
+    const blockedPairId = blockedPairDm.data.dm.id;
+    const blockResult = await apiFetch(base, `/api/blocks/${groupmateId}`, {
+      method: 'POST',
+      cookie: member,
+    });
+    assert.equal(blockResult.status, 200, 'the member blocks the groupmate');
+    const blockedConvert = await apiFetch(base, `/api/dms/${blockedPairId}/members`, {
+      method: 'POST',
+      cookie: groupmate,
+      body: { userIds: [ownerId] },
+    });
+    assert.equal(
+      blockedConvert.status,
+      403,
+      'a blocked one to one conversation cannot be turned into a group',
+    );
+    const blockedGroup = await apiFetch(base, '/api/dms/group', {
+      method: 'POST',
+      cookie: owner,
+      body: { userIds: [memberId, groupmateId], name: 'Blocked pair' },
+    });
+    assert.equal(
+      blockedGroup.status,
+      403,
+      'a new group cannot hold two people who blocked each other',
+    );
+  } finally {
+    groupOwnerSocket.ws.close();
+    groupMemberSocket.ws.close();
+    groupmateSocket.ws.close();
+    groupLateSocket.ws.close();
+  }
+
   /* --------------------------------------------------------- public pages */
 
   for (const pathname of ['/support', '/plans', '/pricing', '/donate']) {

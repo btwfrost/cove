@@ -17,7 +17,7 @@ import {
   setPresence,
 } from './hub.mjs';
 import { channelAccess, viewableChannelIds } from './perms.mjs';
-import { dmById, dmForUser, otherMember } from './dm.mjs';
+import { dmById, dmForUser, dmMemberIds, otherMember } from './dm.mjs';
 import { isBlockedEither } from './friends.mjs';
 import { visitorAddressOf } from './client-ip.mjs';
 import { notifyUser } from './push.mjs';
@@ -141,8 +141,12 @@ async function roomContext(roomId, userId) {
   if (isDmRoom(roomId)) {
     const dm = await dmForUser(dmIdOf(roomId), userId);
     if (!dm) return null;
-    // A block also ends calling: neither person may join or stay in the call.
-    if (await isBlockedEither(userId, otherMember(dm, userId))) return null;
+    // A block also ends calling in a one to one thread. Groups stay reachable
+    // for the other members even when two of them have blocked each other.
+    if (!dm.is_group) {
+      const peerId = otherMember(dm, userId);
+      if (peerId && (await isBlockedEither(userId, peerId))) return null;
+    }
     return { dm };
   }
   if (isHangoutRoom(roomId)) {
@@ -185,7 +189,7 @@ async function announce(roomId, payload, exceptUserId) {
   if (isDmRoom(roomId)) {
     const dm = await dmById(dmIdOf(roomId));
     if (!dm) return;
-    for (const id of [dm.user_a, dm.user_b]) {
+    for (const id of await dmMemberIds(dm.id)) {
       if (id !== exceptUserId) sendToUser(id, payload);
     }
     return;
@@ -217,7 +221,7 @@ async function endCallIfEmpty(roomId) {
   if (!isDmRoom(roomId) || (await roomMembersAll(roomId)).length > 0) return;
   const dm = await dmById(dmIdOf(roomId));
   if (!dm) return;
-  for (const id of [dm.user_a, dm.user_b]) sendToUser(id, { type: 'dm:call-end', dmId: dm.id });
+  for (const id of await dmMemberIds(dm.id)) sendToUser(id, { type: 'dm:call-end', dmId: dm.id });
 }
 
 function clientIp(request) {
@@ -516,21 +520,32 @@ export function attachRealtime(server) {
               return;
             }
 
-            if (access.dm) {
+            if (access.dm && !access.dm.is_group) {
               const peerId = otherMember(access.dm, userId);
-              if (await isBlockedEither(userId, peerId)) {
+              if (peerId && (await isBlockedEither(userId, peerId))) {
                 sendToUser(userId, { type: 'voice:error', message: 'You cannot call this person.' });
                 return;
               }
             }
 
-            // A dm call is two people; a channel room holds eight. People in
-            // other regions sit in the same room, so they count too.
+            // A one to one call is two people, a group call holds every member
+            // up to ten, and a channel room holds eight. People in other
+            // regions sit in the same room, so they count too.
+            const dmMembersList = access.dm ? await dmMemberIds(access.dm.id) : [];
+            const dmCap = access.dm
+              ? access.dm.is_group
+                ? Math.min(10, Math.max(2, dmMembersList.length))
+                : 2
+              : MAX_PARTICIPANTS;
             const existing = (await roomMembersAll(roomId)).filter((id) => id !== userId).length;
-            if (access.dm ? existing >= 2 : existing >= MAX_PARTICIPANTS - 1) {
+            if (access.dm ? existing >= dmCap : existing >= MAX_PARTICIPANTS - 1) {
               sendToUser(userId, {
                 type: 'voice:error',
-                message: access.dm ? 'That call already has two people.' : 'That voice room is full (8 people).',
+                message: access.dm
+                  ? access.dm.is_group
+                    ? 'That call is full.'
+                    : 'That call already has two people.'
+                  : 'That voice room is full (8 people).',
               });
               return;
             }
@@ -552,7 +567,7 @@ export function attachRealtime(server) {
             // A second check after joining closes the race where two people
             // take the last seat at once.
             if (
-              (access.dm && members.length > 2) ||
+              (access.dm && members.length > dmCap) ||
               (!access.dm && members.length > MAX_PARTICIPANTS)
             ) {
               leaveRoom(roomId, userId);
@@ -560,7 +575,9 @@ export function attachRealtime(server) {
               sendToUser(userId, {
                 type: 'voice:error',
                 message: access.dm
-                  ? 'That call already has two people.'
+                  ? access.dm.is_group
+                    ? 'That call is full.'
+                    : 'That call already has two people.'
                   : 'That voice room is full (8 people).',
               });
               return;
@@ -583,9 +600,19 @@ export function attachRealtime(server) {
             );
 
             if (access.dm) {
-              const peerId = otherMember(access.dm, userId);
-              if (!(await roomMembersAll(roomId)).includes(peerId)) {
-                sendToUser(peerId, {
+              const roomNow = await roomMembersAll(roomId);
+              // A first caller rings the group. A later joiner does not ring the
+              // members already in the call, and a one to one call still rings
+              // the other person until they answer.
+              const targets = access.dm.is_group
+                ? existing === 0
+                  ? dmMembersList.filter((id) => id !== userId && !roomNow.includes(id))
+                  : []
+                : [otherMember(access.dm, userId)].filter(
+                    (id) => id && id !== userId && !roomNow.includes(id),
+                  );
+              for (const targetId of targets) {
+                sendToUser(targetId, {
                   type: 'dm:call',
                   dmId: access.dm.id,
                   channelId: roomId,
@@ -599,13 +626,13 @@ export function attachRealtime(server) {
                 });
                 // A closed tab or a phone in a pocket still rings. A calm tab
                 // already shows the call card, so it does not get a second alert.
-                if (!hasSockets(peerId))
-                  void notifyUser(peerId, {
-                  title: 'Incoming call',
-                  body: `${user.displayName} is calling you`,
-                  url: `/dm/${access.dm.id}`,
-                  tag: `call-${access.dm.id}`,
-                });
+                if (!hasSockets(targetId))
+                  void notifyUser(targetId, {
+                    title: 'Incoming call',
+                    body: `${user.displayName} is calling you`,
+                    url: `/dm/${access.dm.id}`,
+                    tag: `call-${access.dm.id}`,
+                  });
               }
             }
             return;
@@ -613,7 +640,6 @@ export function attachRealtime(server) {
 
           case 'voice:leave': {
             const roomId = String(msg.channelId ?? '');
-            if (!(await roomContext(roomId, userId))) return;
             if (!(await roomMembersAll(roomId)).includes(userId)) return;
             leaveRoom(roomId, userId);
             forgetRemoteVoice();

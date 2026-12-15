@@ -66,7 +66,7 @@ export function UserProfileModal({
     ? guilds.find((entry) => entry.id === guildId && entry.members.some((m) => m.id === userId)) ?? null
     : null;
   const member = guild?.members.find((entry) => entry.id === userId) ?? null;
-  const dmPeer = dms.find((entry) => entry.dm.peer.id === userId)?.dm.peer ?? null;
+  const dmPeer = dms.find((entry) => entry.dm.peer?.id === userId)?.dm.peer ?? null;
   const friend = friends?.friends.find((entry) => entry.id === userId) ?? null;
   const incoming = friends?.incoming.find((entry) => entry.user.id === userId)?.user ?? null;
   const outgoing = friends?.outgoing.find((entry) => entry.user.id === userId)?.user ?? null;

@@ -1,10 +1,11 @@
 import { useEffect, useRef } from 'react';
 import { Phone, PhoneOff } from 'lucide-react';
-import { dismissDmCall, setActiveDm, toast, useApp } from '../../lib/store';
+import { dismissDmCall, setActiveDm, store, toast, useApp } from '../../lib/store';
 import { api } from '../../lib/api';
 import { joinVoice } from '../../lib/socket';
 import { startRinging, stopRinging } from '../../lib/sounds';
 import { Avatar } from '../ui';
+import { dmTitle } from './shared';
 
 /**
  * Rings for any call, not only the conversation on screen. The timer for a
@@ -18,6 +19,7 @@ export function CallRinger() {
   const voice = useApp((state) => state.voice);
   const view = useApp((state) => state.view);
   const activeDmId = useApp((state) => state.activeDmId);
+  const selfId = useApp((state) => state.user?.id ?? null);
   const timers = useRef(new Map<string, number>());
   const live = Object.entries(calls).filter(([dmId]) => voice.channelId !== `dm:${dmId}`);
   const [currentId, current] = live[0] ?? [];
@@ -42,7 +44,8 @@ export function CallRinger() {
       const timer = window.setTimeout(() => {
         timers.current.delete(dmId);
         dismissDmCall(dmId);
-        void api.declineCall(dmId);
+        const entry = store.get().dms.find((item) => item.dm.id === dmId);
+        if (!entry?.dm.isGroup) void api.declineCall(dmId);
         toast(`Missed call from ${call.displayName}.`, 'info');
       }, 45_000);
       timers.current.set(dmId, timer);
@@ -68,7 +71,10 @@ export function CallRinger() {
   // Keep this floating card for every other view, so the Join button is not
   // drawn twice on one screen.
   if (view === 'dms' && activeDmId === currentId) return null;
-  const peer = dms.find((entry) => entry.dm.id === currentId)?.dm.peer;
+  const dm = dms.find((entry) => entry.dm.id === currentId)?.dm;
+  const peer = dm?.peer;
+  const isGroup = Boolean(dm?.isGroup);
+  const title = dm ? dmTitle(dm, selfId) : '';
 
   return (
     <div className="fixed bottom-4 right-4 z-[70] w-[min(330px,calc(100vw-2rem))] rounded-lg border border-ink-650 bg-ink-850/95 p-3 shadow-panel backdrop-blur">
@@ -86,7 +92,9 @@ export function CallRinger() {
         <div className="min-w-0 flex-1">
           <p className="truncate text-sm font-semibold text-white">{current.displayName} is calling</p>
           <p className="truncate text-[11px] text-slate-400">
-            Direct message{peer ? ` · @${peer.username}` : ''}
+            {isGroup && dm
+              ? `Group call · ${title}`
+              : `Direct message${peer ? ` · @${peer.username}` : ''}`}
           </p>
         </div>
       </div>
@@ -105,7 +113,8 @@ export function CallRinger() {
           type="button"
           onClick={() => {
             dismissDmCall(currentId);
-            void api.declineCall(currentId);
+            const entry = store.get().dms.find((item) => item.dm.id === currentId);
+            if (!entry?.dm.isGroup) void api.declineCall(currentId);
           }}
           className="flex flex-1 items-center justify-center gap-1.5 rounded-[4px] border border-ink-600 px-3 py-2 text-xs text-slate-300 transition hover:border-rose-500/50 hover:text-white"
         >

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.20
+
+- Group direct messages: start a named group with two or more friends from **New message → New group message**, or add someone to a one-to-one conversation to turn it into a group without losing its history. Members can rename the group, add friends, remove people, or leave; groups hold up to 10 people. Messages, mentions, typing, unread counts, saved messages, search and attachments work for every member, and a removed member loses access to the conversation and its files.
+
+- Group calls: a call in a group rings every other member and holds the conversation's members (up to 10) in one audio, video and screen-sharing call. Ignoring a group ring only dismisses it locally, one person leaving keeps the call open for the rest, and removal from the group takes that person out of the call.
+
+- One-to-one direct messages and calls keep working beside groups, including the existing block and decline behavior.
+
 ## 1.0.19
 
 - Polls in text channels: a poll button in the message box builds a question with 2 to 10 answers and a length from 1 hour to 1 week or no end time. Each person has one vote and can move or remove it. The card shows live bars and counts, hides each voter's choice from other people while keeping the voter's own sessions in step, locks when the poll ends, and deletes its votes with the message. Poll questions cannot be edited into normal text, and a new poll obeys the same new-member pause and slow mode as a message.

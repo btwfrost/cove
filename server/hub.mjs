@@ -180,7 +180,12 @@ export async function audienceOf(userId) {
   for (const id of await friendIds(userId)) ids.add(id);
   const dmPeers = await all(
     `SELECT CASE WHEN user_a = $1 THEN user_b ELSE user_a END AS id
-       FROM dms WHERE user_a = $1 OR user_b = $1`,
+       FROM dms WHERE user_a = $1 OR user_b = $1
+     UNION
+     SELECT other.user_id AS id
+       FROM dm_members mine
+       JOIN dm_members other ON other.dm_id = mine.dm_id AND other.user_id <> mine.user_id
+      WHERE mine.user_id = $1`,
     [userId],
   );
   for (const row of dmPeers) ids.add(row.id);

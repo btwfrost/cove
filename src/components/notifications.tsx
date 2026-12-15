@@ -16,6 +16,7 @@ import { markDmRead, markRead } from '../lib/chat';
 import type { FriendLink, MentionItem, ReplyItem } from '../lib/types';
 import { Avatar, EmptyState, Modal } from './ui';
 import { fullStamp } from '../lib/time';
+import { dmAvatarMember, dmTitle } from './dm/shared';
 
 /**
  * A server or channel can stop phone notices. Cove only pushes a mention, so
@@ -188,6 +189,7 @@ export function InboxModal() {
   const [error, setError] = useState<string | null>(null);
   const guilds = useApp((state) => state.guilds);
   const dms = useApp((state) => state.dms);
+  const selfId = useApp((state) => state.user?.id ?? null);
   const unread = dms.filter((entry) => entry.unread > 0);
   const unreadChannels = useApp((state) => unreadChannelRows(state));
 
@@ -561,13 +563,13 @@ export function InboxModal() {
                       className="flex w-full items-center gap-2.5 rounded-[4px] border border-tide-500/30 bg-tide-500/5 px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50"
                     >
                       <Avatar
-                        name={entry.dm.peer.displayName}
-                        color={entry.dm.peer.avatarColor}
-                        src={entry.dm.peer.avatarUrl}
+                        name={dmTitle(entry.dm, selfId)}
+                        color={dmAvatarMember(entry.dm, selfId)?.avatarColor ?? '#5865f2'}
+                        src={entry.dm.isGroup ? null : dmAvatarMember(entry.dm, selfId)?.avatarUrl}
                         size={34}
                       />
                       <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">
-                        {entry.dm.peer.displayName}
+                        {dmTitle(entry.dm, selfId)}
                       </span>
                       <span className="rounded-[4px] bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-white">
                         {entry.unread > 99 ? '99+' : entry.unread}

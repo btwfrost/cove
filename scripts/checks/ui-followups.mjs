@@ -38,9 +38,17 @@ async function makeAccount(browser, name) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const username = `${name}_${STAMP}`;
+  const displayName =
+    name === 'ui_owner'
+      ? 'UI Owner'
+      : name === 'ui_member'
+        ? 'UI Member'
+        : name === 'ui_third'
+          ? 'UI Third'
+          : 'UI User';
   const registered = await api(context, 'POST', '/api/auth/register', {
     username,
-    displayName: name === 'ui_owner' ? 'UI Owner' : 'UI Member',
+    displayName,
     password: PASSWORD,
     email: `${username}@example.test`,
   });
@@ -80,6 +88,7 @@ async function cleanup(account) {
 const browser = await chromium.launch({ headless: true });
 let owner = null;
 let member = null;
+let third = null;
 try {
   const config = await fetch(`${BASE}/api/config`);
   note(config.ok, 'the server answers', BASE);
@@ -517,7 +526,240 @@ try {
     .then(() => true)
     .catch(() => false);
   note(cardLine, 'the privacy page names Stripe and the card handling');
+
+  /* ------------------------------------------------------------ group dms */
+
+  third = await makeAccount(browser, 'ui_third');
+  note(true, 'a third account was made');
+  const thirdFriend = await api(owner.context, 'POST', '/api/friends/request', {
+    username: third.username,
+  });
+  const thirdAccept = await api(third.context, 'POST', '/api/friends/accept', {
+    userId: owner.user.id,
+  });
+  note(
+    thirdFriend.status === 201 && thirdAccept.status === 200,
+    'the owner and third account are friends',
+    `${thirdFriend.status}/${thirdAccept.status}`,
+  );
+
+  await owner.page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
+  const homeButton = owner.page.getByRole('button', { name: 'Direct messages' }).first();
+  const homeShown = await homeButton.waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
+  if (homeShown) await homeButton.click();
+  const newMessage = owner.page.getByRole('button', { name: 'New message' }).first();
+  const newMessageShown = await newMessage
+    .waitFor({ timeout: 15000 })
+    .then(() => true)
+    .catch(() => false);
+  note(newMessageShown, 'direct messages open with a new message button');
+  if (newMessageShown) {
+    await newMessage.click();
+    const newDialog = owner.page.getByRole('dialog');
+    const newDialogShown = await newDialog
+      .waitFor({ timeout: 10000 })
+      .then(() => true)
+      .catch(() => false);
+    note(newDialogShown, 'the new message dialog opens');
+    if (newDialogShown) {
+      const groupButton = newDialog.getByRole('button', { name: /New group message/ });
+      note((await groupButton.count()) > 0, 'the new message dialog offers a group message');
+      await groupButton.first().click();
+      const groupDialog = owner.page.getByRole('dialog');
+      const groupDialogShown = await groupDialog
+        .getByRole('heading', { name: 'New group message' })
+        .waitFor({ timeout: 10000 })
+        .then(() => true)
+        .catch(() => false);
+      note(groupDialogShown, 'the new group dialog opens');
+      if (groupDialogShown) {
+        const groupName = `Launch Crew ${STAMP}`;
+        await groupDialog.getByLabel('Group name').fill(groupName);
+        await groupDialog.getByRole('button', { name: /UI Member/ }).first().click();
+        await groupDialog.getByRole('button', { name: /UI Third/ }).first().click();
+        const groupCreated = owner.page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/dms/group') &&
+            response.request().method() === 'POST' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await groupDialog.getByRole('button', { name: 'Create group' }).click();
+        const groupCreatedOk = await groupCreated.then((r) => r.ok()).catch(() => false);
+        note(groupCreatedOk, 'the group is created from the browser');
+        const groupHeading = owner.page.locator('header h1', { hasText: groupName }).first();
+        const groupOpen = await groupHeading
+          .waitFor({ timeout: 15000 })
+          .then(() => true)
+          .catch(() => false);
+        note(groupOpen, 'the new group conversation opens');
+        if (groupOpen) {
+          const ownerDms = await api(owner.context, 'GET', '/api/dms');
+          const group = ownerDms.body?.dms?.find(
+            (entry) => entry.dm.name === groupName && entry.dm.isGroup,
+          )?.dm;
+          note(
+            Boolean(group) && group.members?.length === 3,
+            'the group holds the owner and two friends',
+          );
+          if (group) {
+            const box = owner.page.getByPlaceholder(`Message ${groupName}`);
+            const boxShown = await box.waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
+            note(boxShown, 'the group has its own message box');
+            if (boxShown) {
+              const groupMessage = 'Hello group from the browser.';
+              const posted = owner.page.waitForResponse(
+                (response) =>
+                  response.url().includes(`/api/dms/${group.id}/messages`) &&
+                  response.request().method() === 'POST' &&
+                  response.ok(),
+                { timeout: 10000 },
+              );
+              await box.fill(groupMessage);
+              await box.press('Enter');
+              note(
+                await posted.then((r) => r.ok()).catch(() => false),
+                'a group message is sent from the browser',
+              );
+              const messageShown = await owner.page
+                .getByText(groupMessage)
+                .first()
+                .waitFor({ timeout: 10000 })
+                .then(() => true)
+                .catch(() => false);
+              note(messageShown, 'the group message shows in the thread');
+            }
+
+            const settingsButton = owner.page.getByRole('button', { name: 'Group settings' }).first();
+            note((await settingsButton.count()) > 0, 'the group header has a settings button');
+            await settingsButton.click();
+            const settingsDialog = owner.page.getByRole('dialog');
+            const settingsOpen = await settingsDialog
+              .getByRole('heading', { name: 'Group settings' })
+              .waitFor({ timeout: 10000 })
+              .then(() => true)
+              .catch(() => false);
+            note(settingsOpen, 'group settings open');
+            if (settingsOpen) {
+              note(
+                (await settingsDialog.getByText('UI Member').count()) > 0 &&
+                  (await settingsDialog.getByText('UI Third').count()) > 0,
+                'group settings list the members',
+              );
+              const renamedName = `Renamed Crew ${STAMP}`;
+              await settingsDialog.getByLabel('Group name').fill(renamedName);
+              const renamed = owner.page.waitForResponse(
+                (response) =>
+                  response.url().endsWith(`/api/dms/${group.id}`) &&
+                  response.request().method() === 'PATCH' &&
+                  response.ok(),
+                { timeout: 10000 },
+              );
+              await settingsDialog.getByRole('button', { name: 'Save name' }).click();
+              note(
+                await renamed.then((r) => r.ok()).catch(() => false),
+                'the group name is saved',
+              );
+              const afterRename = await api(owner.context, 'GET', '/api/dms');
+              note(
+                afterRename.body?.dms?.find((entry) => entry.dm.id === group.id)?.dm?.name ===
+                  renamedName,
+                'the renamed group keeps its new name',
+              );
+
+              const removeButton = settingsDialog.getByRole('button', {
+                name: 'Remove UI Third',
+              });
+              const removeShown = await removeButton
+                .waitFor({ timeout: 10000 })
+                .then(() => true)
+                .catch(() => false);
+              note(removeShown, 'a friend can be removed from the group');
+              if (removeShown) {
+                const removed = owner.page.waitForResponse(
+                  (response) =>
+                    response.url().includes(`/api/dms/${group.id}/members/`) &&
+                    response.request().method() === 'DELETE' &&
+                    response.ok(),
+                  { timeout: 10000 },
+                );
+                await removeButton.click();
+                note(
+                  await removed.then((r) => r.ok()).catch(() => false),
+                  'the remove member request succeeds',
+                );
+                const afterRemove = await api(owner.context, 'GET', '/api/dms');
+                const afterRemoveGroup = afterRemove.body?.dms?.find(
+                  (entry) => entry.dm.id === group.id,
+                )?.dm;
+                note(
+                  afterRemoveGroup?.members?.length === 2,
+                  'the group drops the removed person',
+                );
+                const thirdDms = await api(third.context, 'GET', '/api/dms');
+                note(
+                  !thirdDms.body?.dms?.some((entry) => entry.dm.id === group.id),
+                  'the removed person loses the group',
+                );
+                const addButton = settingsDialog.getByRole('button', { name: 'Add UI Third' });
+                const addShown = await addButton
+                  .waitFor({ timeout: 10000 })
+                  .then(() => true)
+                  .catch(() => false);
+                note(addShown, 'the removed friend is offered to add back');
+                if (addShown) {
+                  const added = owner.page.waitForResponse(
+                    (response) =>
+                      response.url().endsWith(`/api/dms/${group.id}/members`) &&
+                      response.request().method() === 'POST' &&
+                      response.ok(),
+                    { timeout: 10000 },
+                  );
+                  await addButton.click();
+                  note(
+                    await added.then((r) => r.ok()).catch(() => false),
+                    'a friend can be added back to the group',
+                  );
+                  const afterAdd = await api(owner.context, 'GET', '/api/dms');
+                  note(
+                    afterAdd.body?.dms?.find((entry) => entry.dm.id === group.id)?.dm?.members
+                      ?.length === 3,
+                    'the group holds three people again',
+                  );
+                }
+              }
+              await owner.page.keyboard.press('Escape');
+              const renamedHeading = owner.page.locator('header h1', { hasText: renamedName }).first();
+              note(
+                await renamedHeading.waitFor({ timeout: 10000 }).then(() => true).catch(() => false),
+                'the renamed group shows in the open thread',
+              );
+            }
+
+            await third.page.goto(`${BASE}/dm/${group.id}`, { waitUntil: 'domcontentloaded' });
+            const thirdHeading = third.page
+              .locator('header h1', { hasText: `Renamed Crew ${STAMP}` })
+              .first();
+            const thirdOpen = await thirdHeading
+              .waitFor({ timeout: 20000 })
+              .then(() => true)
+              .catch(() => false);
+            note(thirdOpen, 'the added friend opens the group from its link');
+            note(
+              (await third.page.getByText('Hello group from the browser.').count()) > 0,
+              'the added friend reads the group history',
+            );
+            note(
+              (await third.page.getByText('3 members').count()) > 0,
+              'the group header shows the member count',
+            );
+          }
+        }
+      }
+    }
+  }
 } finally {
+  await cleanup(third);
   await cleanup(member);
   await cleanup(owner);
   await browser.close().catch(() => undefined);

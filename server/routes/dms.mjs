@@ -17,7 +17,7 @@ import {
 import { broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
 import { notifyUser } from '../push.mjs';
 import { bumpOnce } from '../metrics.mjs';
-import { invalidateGuildCache } from '../rooms.mjs';
+import { invalidateGuildCache, leaveRoom, roomMembers, roomMembersAll } from '../rooms.mjs';
 import { cachedIceServers } from '../rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
 import {
@@ -30,8 +30,11 @@ import {
   requestsFor,
 } from '../friends.mjs';
 import {
+  dmById,
   dmForUser,
   dmList,
+  dmMemberIds,
+  dmOtherMemberIds,
   dmPayload,
   openDm,
   otherMember,
@@ -106,6 +109,34 @@ export function addDmRoutes(router, deps) {
     REPORT_REASONS,
   } = deps;
 
+  const GROUP_MAX = 10;
+  const groupName = (value) => plainText(value, 100) || null;
+
+  /** Sends each member their own view of a renamed or reshaped group. */
+  async function broadcastDmChange(dm) {
+    for (const memberId of await dmMemberIds(dm.id)) {
+      const view = await dmPayload(dm, memberId);
+      sendToUser(memberId, { type: 'dm:change', dmId: dm.id, dm: view.dm, unread: view.unread });
+    }
+  }
+
+  /** Takes a removed person out of any call the conversation still holds. */
+  async function removeFromDmCall(dmId, targetId, remainingIds) {
+    const roomId = `dm:${dmId}`;
+    if (!roomMembers(roomId).includes(targetId)) return;
+    leaveRoom(roomId, targetId);
+    // The removed person already gets dm:removed, which leaves the call on
+    // their own devices. Everyone left in the room hears the seat open.
+    for (const id of remainingIds) {
+      sendToUser(id, { type: 'voice:leave', channelId: roomId, userId: targetId });
+    }
+    if ((await roomMembersAll(roomId)).length === 0) {
+      for (const id of [targetId, ...remainingIds]) {
+        sendToUser(id, { type: 'dm:call-end', dmId });
+      }
+    }
+  }
+
   /* ----------------------------------------------------------------- friends */
 
   router.get('/friends', requireAuth, async (req, res) => {
@@ -138,7 +169,7 @@ export function addDmRoutes(router, deps) {
     // A block must stop a call that is already ringing or open, not only
     // future messages.
     const call = await one(
-      'SELECT id FROM dms WHERE (user_a = $1 AND user_b = $2) OR (user_a = $2 AND user_b = $1)',
+      'SELECT id FROM dms WHERE is_group = FALSE AND ((user_a = $1 AND user_b = $2) OR (user_a = $2 AND user_b = $1))',
       [req.user.id, targetId],
     );
     if (call) {
@@ -276,12 +307,279 @@ export function addDmRoutes(router, deps) {
     res.json({ dms: await dmList(req.user.id) });
   });
 
-  // Ignore, or a ring that timed out, ends the call for both people. Without
-  // this the caller sits alone in an empty room until they leave by hand.
+  // A named group message, with at least three people in total.
+  router.post('/dms/group', requireAuth, async (req, res) => {
+    if (!rateLimit(`dm-group:${req.user.id}`, 20, 60_000))
+      return fail(res, 429, 'Slow down a moment.');
+    const raw = Array.isArray(req.body?.userIds) ? req.body.userIds : [];
+    const userIds = [...new Set(raw.map((value) => String(value ?? '')).filter(Boolean))];
+    if (userIds.includes(req.user.id)) return fail(res, 400, 'You cannot add yourself.');
+    if (userIds.length < 2) return fail(res, 400, 'Pick at least two friends.');
+    if (userIds.length > GROUP_MAX - 1)
+      return fail(res, 400, `Group messages hold up to ${GROUP_MAX} people.`);
+    const rawName = String(req.body?.name ?? '').trim();
+    if (rawName.length > 100) return fail(res, 400, 'Group names stay under 100 characters.');
+    const name = groupName(rawName);
+    for (const userId of userIds) {
+      if (!UUID.test(userId)) return fail(res, 400, 'Pick people from your friend list.');
+      const target = await one('SELECT * FROM users WHERE id = $1', [userId]);
+      if (!target) return fail(res, 404, 'No such person.');
+      if (await isBlockedEither(req.user.id, userId))
+        return fail(res, 403, 'You cannot add someone you blocked.');
+      if (!(await areFriends(req.user.id, userId)))
+        return fail(res, 403, 'You can only add friends to a group.');
+    }
+    const pairBlocked = await one(
+      `SELECT 1 AS ok FROM blocks
+        WHERE blocker_id = ANY($1::text[]) AND blocked_id = ANY($1::text[])
+        LIMIT 1`,
+      [[req.user.id, ...userIds]],
+    );
+    if (pairBlocked) return fail(res, 403, 'You cannot add people who have blocked each other.');
+    const id = crypto.randomUUID();
+    const at = now();
+    const members = [req.user.id, ...userIds];
+    await tx(async (client) => {
+      await client.query(
+        'INSERT INTO dms (id, user_a, user_b, is_group, name, created_at) VALUES ($1, NULL, NULL, TRUE, $2, $3)',
+        [id, name, at],
+      );
+      for (let index = 0; index < members.length; index += 1) {
+        await client.query(
+          'INSERT INTO dm_members (dm_id, user_id, joined_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+          [id, members[index], at + index],
+        );
+      }
+    });
+    const dm = await dmById(id);
+    const mine = await dmPayload(dm, req.user.id);
+    for (const userId of userIds) {
+      const view = await dmPayload(dm, userId);
+      sendToUser(userId, { type: 'dm:change', dmId: id, dm: view.dm, unread: view.unread });
+      if (!hasSockets(userId)) {
+        void notifyUser(userId, {
+          title: req.user.displayName || req.user.username,
+          body: name
+            ? `Added you to ${name}.`
+            : 'Started a group message with you.',
+          url: `/dm/${id}`,
+          tag: `dm-${id}`,
+        });
+      }
+    }
+    res.status(201).json(mine);
+  });
+
+  // Rename a group message. An empty name goes back to the member list.
+  router.patch('/dms/:dmId', requireAuth, async (req, res) => {
+    const dm = await dmForUser(req.params.dmId, req.user.id);
+    if (!dm) return fail(res, 404, 'Conversation not found.');
+    if (!dm.is_group) return fail(res, 400, 'Only group messages can be named.');
+    const rawName = String(req.body?.name ?? '').trim();
+    if (rawName.length > 100) return fail(res, 400, 'Group names stay under 100 characters.');
+    await run('UPDATE dms SET name = $1 WHERE id = $2', [groupName(rawName), dm.id]);
+    const updated = await dmById(dm.id);
+    await broadcastDmChange(updated);
+    res.json(await dmPayload(updated, req.user.id));
+  });
+
+  // Add friends to a group. Adding someone to a one to one thread turns that
+  // thread into a group and keeps its history.
+  router.post('/dms/:dmId/members', requireAuth, async (req, res) => {
+    if (!rateLimit(`dm-add:${req.user.id}`, 60, 60_000))
+      return fail(res, 429, 'Slow down a moment.');
+    const dm = await dmForUser(req.params.dmId, req.user.id);
+    if (!dm) return fail(res, 404, 'Conversation not found.');
+    const raw = Array.isArray(req.body?.userIds)
+      ? req.body.userIds
+      : req.body?.userId
+        ? [req.body.userId]
+        : [];
+    const candidates = [
+      ...new Set(raw.map((value) => String(value ?? '')).filter(Boolean)),
+    ].filter((id) => id !== req.user.id);
+    if (!candidates.length) return fail(res, 400, 'Pick someone to add.');
+    const current = await dmMemberIds(dm.id);
+    const fresh = candidates.filter((id) => !current.includes(id));
+    if (!fresh.length) return fail(res, 409, 'They are already in this group.');
+    if (current.length + fresh.length > GROUP_MAX)
+      return fail(res, 400, `Group messages hold up to ${GROUP_MAX} people.`);
+    for (const userId of fresh) {
+      if (!UUID.test(userId)) return fail(res, 400, 'Pick someone from your friend list.');
+      const target = await one('SELECT id FROM users WHERE id = $1', [userId]);
+      if (!target) return fail(res, 404, 'No such person.');
+      if (await isBlockedEither(req.user.id, userId))
+        return fail(res, 403, 'You cannot add someone you blocked.');
+      if (!(await areFriends(req.user.id, userId)))
+        return fail(res, 403, 'You can only add friends to a group.');
+      for (const memberId of current) {
+        if (await isBlockedEither(userId, memberId))
+          return fail(res, 403, 'Someone in this group has blocked that person.');
+      }
+    }
+    const at = now();
+    let addedIds = [];
+    try {
+      addedIds = await tx(async (client) => {
+        // Lock the conversation row so two adds cannot pass the ten person
+        // limit together or race a one to one conversion.
+        const locked = await client.query('SELECT * FROM dms WHERE id = $1 FOR UPDATE', [dm.id]);
+        const row = locked.rows[0];
+        if (!row) throw Object.assign(new Error('Conversation not found.'), { status: 404 });
+        const existingRows = await client.query(
+          'SELECT user_id FROM dm_members WHERE dm_id = $1 ORDER BY joined_at, user_id',
+          [dm.id],
+        );
+        let lockedIds = existingRows.rows.map((item) => item.user_id);
+        if (!lockedIds.length) lockedIds = [row.user_a, row.user_b].filter(Boolean);
+        const toAdd = fresh.filter((id) => !lockedIds.includes(id));
+        if (!toAdd.length) {
+          throw Object.assign(new Error('They are already in this group.'), { status: 409 });
+        }
+        if (lockedIds.length + toAdd.length > GROUP_MAX) {
+          throw Object.assign(
+            new Error(`Group messages hold up to ${GROUP_MAX} people.`),
+            { status: 400 },
+          );
+        }
+        if (!row.is_group) {
+          // A blocked one to one thread must not become a group to get around
+          // the block. The pair check runs under the same row lock as the
+          // conversion, so a simultaneous block cannot slip in between.
+          const pair = [row.user_a, row.user_b].filter(Boolean);
+          if (pair.length === 2) {
+            const blocked = await client.query(
+              `SELECT 1 AS ok FROM blocks
+                WHERE (blocker_id = $1 AND blocked_id = $2)
+                   OR (blocker_id = $2 AND blocked_id = $1)
+                LIMIT 1`,
+              [pair[0], pair[1]],
+            );
+            if (blocked.rows.length) {
+              throw Object.assign(new Error('You cannot add people to this conversation.'), {
+                status: 403,
+              });
+            }
+          }
+          for (let index = 0; index < lockedIds.length; index += 1) {
+            await client.query(
+              'INSERT INTO dm_members (dm_id, user_id, joined_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+              [dm.id, lockedIds[index], at - lockedIds.length + index],
+            );
+          }
+          await client.query('UPDATE dms SET is_group = TRUE, user_a = NULL, user_b = NULL WHERE id = $1', [
+            dm.id,
+          ]);
+        }
+        for (let index = 0; index < toAdd.length; index += 1) {
+          await client.query(
+            'INSERT INTO dm_members (dm_id, user_id, joined_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+            [dm.id, toAdd[index], at + index],
+          );
+          // Old history is not new mail for someone who just joined.
+          await client.query(
+            `INSERT INTO dm_reads (dm_id, user_id, last_read_at) VALUES ($1, $2, $3)
+             ON CONFLICT (dm_id, user_id) DO NOTHING`,
+            [dm.id, toAdd[index], at],
+          );
+        }
+        return toAdd;
+      });
+    } catch (error) {
+      if (error?.status) return fail(res, error.status, error.message);
+      throw error;
+    }
+    const updated = await dmById(dm.id);
+    await broadcastDmChange(updated);
+    for (const userId of addedIds) {
+      if (!hasSockets(userId)) {
+        void notifyUser(userId, {
+          title: req.user.displayName || req.user.username,
+          body: updated.name
+            ? `Added you to ${updated.name}.`
+            : 'Added you to a group message.',
+          url: `/dm/${dm.id}`,
+          tag: `dm-${dm.id}`,
+        });
+      }
+    }
+    res.json(await dmPayload(updated, req.user.id));
+  });
+
+  // Leave a group, or remove another member from it.
+  router.delete('/dms/:dmId/members/:userId', requireAuth, async (req, res) => {
+    const dm = await dmForUser(req.params.dmId, req.user.id);
+    if (!dm) return fail(res, 404, 'Conversation not found.');
+    if (!dm.is_group) return fail(res, 400, 'Only group messages can remove people.');
+    const targetId = String(req.params.userId ?? '');
+    if (!targetId) return fail(res, 404, 'They are not in this group.');
+    let remaining = [];
+    let dissolved = false;
+    try {
+      const outcome = await tx(async (client) => {
+        // The same row lock as adding people keeps two removals from passing
+        // each other and leaving a group with one person in it.
+        const locked = await client.query('SELECT * FROM dms WHERE id = $1 FOR UPDATE', [dm.id]);
+        const row = locked.rows[0];
+        if (!row || !row.is_group) {
+          throw Object.assign(new Error('Conversation not found.'), { status: 404 });
+        }
+        const rows = await client.query(
+          'SELECT user_id FROM dm_members WHERE dm_id = $1 ORDER BY joined_at, user_id',
+          [dm.id],
+        );
+        const ids = rows.rows.map((item) => item.user_id);
+        if (!ids.includes(req.user.id)) {
+          throw Object.assign(new Error('Conversation not found.'), { status: 404 });
+        }
+        if (!ids.includes(targetId)) {
+          throw Object.assign(new Error('They are not in this group.'), { status: 404 });
+        }
+        const left = ids.filter((id) => id !== targetId);
+        await client.query('DELETE FROM dm_members WHERE dm_id = $1 AND user_id = $2', [
+          dm.id,
+          targetId,
+        ]);
+        await client.query('DELETE FROM dm_reads WHERE dm_id = $1 AND user_id = $2', [
+          dm.id,
+          targetId,
+        ]);
+        const gone = left.length < 2;
+        if (gone) await client.query('DELETE FROM dms WHERE id = $1', [dm.id]);
+        return { left, gone };
+      });
+      remaining = outcome.left;
+      dissolved = outcome.gone;
+    } catch (error) {
+      if (error?.status) return fail(res, error.status, error.message);
+      throw error;
+    }
+    sendToUser(targetId, { type: 'dm:removed', dmId: dm.id });
+    await removeFromDmCall(dm.id, targetId, remaining);
+    if (dissolved) {
+      for (const id of remaining) sendToUser(id, { type: 'dm:removed', dmId: dm.id });
+      res.json({ ok: true });
+      return;
+    }
+    const updated = await dmById(dm.id);
+    await broadcastDmChange(updated);
+    if (targetId === req.user.id) res.json({ ok: true });
+    else res.json(await dmPayload(updated, req.user.id));
+  });
+
+  // Ignore, or a ring that timed out, ends a one to one call for both people.
+  // In a group, ignoring only dismisses the local ring; the call goes on.
   router.post('/dms/:dmId/decline-call', requireAuth, async (req, res) => {
     const dm = await dmForUser(req.params.dmId, req.user.id);
     if (!dm) return fail(res, 404, 'Conversation not found.');
-    for (const id of [dm.user_a, dm.user_b]) sendToUser(id, { type: 'dm:call-end', dmId: dm.id });
+    if (dm.is_group) {
+      sendToUser(req.user.id, { type: 'dm:call-end', dmId: dm.id });
+      res.json({ ok: true });
+      return;
+    }
+    for (const id of await dmMemberIds(dm.id)) {
+      sendToUser(id, { type: 'dm:call-end', dmId: dm.id });
+    }
     res.json({ ok: true });
   });
 
@@ -297,7 +595,7 @@ export function addDmRoutes(router, deps) {
   router.post('/dms/:dmId/messages', requireAuth, async (req, res) => {
     const dm = await dmForUser(req.params.dmId, req.user.id);
     if (!dm) return fail(res, 404, 'Conversation not found.');
-    if (await isBlockedEither(req.user.id, otherMember(dm, req.user.id)))
+    if (!dm.is_group && (await isBlockedEither(req.user.id, otherMember(dm, req.user.id))))
       return fail(res, 403, 'You cannot message this person.');
     if (!rateLimit(`dm:${req.user.id}`, 12, 10_000)) return fail(res, 429, 'Slow down a moment.');
 
@@ -364,28 +662,47 @@ export function addDmRoutes(router, deps) {
     );
     void bumpOnce('first_message', req.user.id, { lifetime: true });
 
-    const message = shapeDmMessage(row, await mediaItemsFor(mediaIds));
+    const author = publicUserFromSession(req.user);
+    const message = shapeDmMessage(row, await mediaItemsFor(mediaIds), author);
     const payload = {
       type: 'dm:create',
       dmId: dm.id,
       message,
-      author: publicUserFromSession(req.user),
+      author,
     };
-    sendToUser(req.user.id, payload);
-    const peerId = otherMember(dm, req.user.id);
-    sendToUser(peerId, payload);
-    // A closed tab or a sleeping phone still hears about a new message.
-    if (!hasSockets(peerId)) {
-      void notifyUser(peerId, {
-        title: req.user.displayName || req.user.username,
-        body: content
-          ? content.slice(0, 80)
-          : message.mediaType === 'file'
-            ? 'Sent a file.'
-            : 'Sent a picture.',
-        url: `/dm/${dm.id}`,
-        tag: `dm-${dm.id}`,
-      });
+    const pushBody = content
+      ? content.slice(0, 80)
+      : message.mediaType === 'file'
+        ? 'Sent a file.'
+        : 'Sent a picture.';
+    const senderName = req.user.displayName || req.user.username;
+    if (dm.is_group) {
+      for (const memberId of await dmMemberIds(dm.id)) {
+        const view = await dmPayload(dm, memberId);
+        sendToUser(memberId, { ...payload, dm: view.dm, unread: view.unread });
+        // A closed tab or a sleeping phone still hears about a new message.
+        if (memberId !== req.user.id && !hasSockets(memberId)) {
+          void notifyUser(memberId, {
+            title: dm.name ? `${senderName} · ${dm.name}` : senderName,
+            body: pushBody,
+            url: `/dm/${dm.id}`,
+            tag: `dm-${dm.id}`,
+          });
+        }
+      }
+    } else {
+      sendToUser(req.user.id, payload);
+      const peerId = otherMember(dm, req.user.id);
+      sendToUser(peerId, payload);
+      // A closed tab or a sleeping phone still hears about a new message.
+      if (!hasSockets(peerId)) {
+        void notifyUser(peerId, {
+          title: senderName,
+          body: pushBody,
+          url: `/dm/${dm.id}`,
+          tag: `dm-${dm.id}`,
+        });
+      }
     }
     res.status(201).json({ message });
   });
@@ -420,12 +737,18 @@ export function addDmRoutes(router, deps) {
     const message = shapeDmMessage(
       { ...existing, content, edited_at: edited },
       await mediaItemsFor(ids),
+      publicUserFromSession(req.user),
     );
-    const peerId = otherMember(dm, req.user.id);
-    const blocked = await isBlockedEither(req.user.id, peerId);
     const payload = { type: 'dm:update', dmId: dm.id, message };
     sendToUser(req.user.id, payload);
-    if (!blocked) sendToUser(peerId, payload);
+    if (dm.is_group) {
+      for (const memberId of await dmOtherMemberIds(dm.id, req.user.id)) {
+        sendToUser(memberId, payload);
+      }
+    } else {
+      const peerId = otherMember(dm, req.user.id);
+      if (!(await isBlockedEither(req.user.id, peerId))) sendToUser(peerId, payload);
+    }
     res.json({ message });
   });
 
@@ -441,20 +764,33 @@ export function addDmRoutes(router, deps) {
       return fail(res, 403, 'You can only delete your own messages.');
 
     await run('DELETE FROM dm_messages WHERE id = $1', [existing.id]);
-    // The other person may have that message counted as unread. Send the new
-    // count so their tab title and badge both drop by one.
-    const peerId = otherMember(dm, req.user.id);
-    const blocked = await isBlockedEither(req.user.id, peerId);
-    const peerView = await dmPayload(dm, peerId);
-    const payload = {
-      type: 'dm:delete',
-      dmId: dm.id,
-      messageId: existing.id,
-      authorId: existing.author_id,
-      unread: peerView.unread,
-    };
-    sendToUser(req.user.id, payload);
-    if (!blocked) sendToUser(peerId, payload);
+    // Other members may have that message counted as unread. Send each their
+    // new count so their tab title and badge both drop by one.
+    if (dm.is_group) {
+      for (const memberId of await dmMemberIds(dm.id)) {
+        const view = await dmPayload(dm, memberId);
+        sendToUser(memberId, {
+          type: 'dm:delete',
+          dmId: dm.id,
+          messageId: existing.id,
+          authorId: existing.author_id,
+          unread: view.unread,
+        });
+      }
+    } else {
+      const peerId = otherMember(dm, req.user.id);
+      const blocked = await isBlockedEither(req.user.id, peerId);
+      const peerView = await dmPayload(dm, peerId);
+      const payload = {
+        type: 'dm:delete',
+        dmId: dm.id,
+        messageId: existing.id,
+        authorId: existing.author_id,
+        unread: peerView.unread,
+      };
+      sendToUser(req.user.id, payload);
+      if (!blocked) sendToUser(peerId, payload);
+    }
     res.json({ ok: true });
   });
 
@@ -467,14 +803,16 @@ export function addDmRoutes(router, deps) {
        ON CONFLICT (dm_id, user_id) DO UPDATE SET last_read_at = excluded.last_read_at`,
       [dm.id, req.user.id, at],
     );
-    const peerId = otherMember(dm, req.user.id);
-    if (!(await isBlockedEither(req.user.id, peerId))) {
-      sendToUser(peerId, {
-        type: 'dm:read',
-        dmId: dm.id,
-        userId: req.user.id,
-        at,
-      });
+    if (!dm.is_group) {
+      const peerId = otherMember(dm, req.user.id);
+      if (!(await isBlockedEither(req.user.id, peerId))) {
+        sendToUser(peerId, {
+          type: 'dm:read',
+          dmId: dm.id,
+          userId: req.user.id,
+          at,
+        });
+      }
     }
     res.json({ ok: true });
   });
@@ -484,14 +822,19 @@ export function addDmRoutes(router, deps) {
       return fail(res, 429, 'Slow down a moment.');
     const dm = await dmForUser(req.params.dmId, req.user.id);
     if (!dm) return fail(res, 404, 'Conversation not found.');
-    if (await isBlockedEither(req.user.id, otherMember(dm, req.user.id)))
+    if (!dm.is_group && (await isBlockedEither(req.user.id, otherMember(dm, req.user.id))))
       return fail(res, 403, 'You cannot message this person.');
-    sendToUser(otherMember(dm, req.user.id), {
-      type: 'dm:typing',
-      dmId: dm.id,
-      userId: req.user.id,
-      displayName: req.user.displayName,
-    });
+    const recipients = dm.is_group
+      ? await dmOtherMemberIds(dm.id, req.user.id)
+      : [otherMember(dm, req.user.id)];
+    for (const memberId of recipients) {
+      sendToUser(memberId, {
+        type: 'dm:typing',
+        dmId: dm.id,
+        userId: req.user.id,
+        displayName: req.user.displayName,
+      });
+    }
     res.json({ ok: true });
   });
 }

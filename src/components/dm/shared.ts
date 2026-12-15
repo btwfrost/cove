@@ -1,6 +1,6 @@
 import { api } from '../../lib/api';
 import { setActiveDm, store, toast } from '../../lib/store';
-import type { GuildMember, Message, User } from '../../lib/types';
+import type { DirectMessage, GuildMember, Message, User } from '../../lib/types';
 import { markRecentDm } from '../../lib/dmList';
 
 export const NO_MESSAGES: Message[] = [];
@@ -20,6 +20,33 @@ export async function startDm(userId: string) {
   } catch (error) {
     toast(error instanceof Error ? error.message : 'Could not open that conversation.', 'error');
   }
+}
+
+/** The name shown for a conversation: its own name, or the people in it. */
+export function dmTitle(dm: DirectMessage, currentUserId?: string | null) {
+  const custom = dm.name?.trim();
+  if (custom) return custom;
+  if (!dm.isGroup) return dm.peer?.displayName ?? 'Direct message';
+  const members = dm.members ?? [];
+  const others = members.filter((member) => member.id !== currentUserId);
+  const list = others.length ? others : members;
+  return list.length ? list.map((member) => member.displayName).join(', ') : 'Group';
+}
+
+/** Everyone in a conversation, including the viewer. */
+export function dmMembersOf(dm: DirectMessage, me?: User | null): User[] {
+  if (dm.members?.length) return dm.members;
+  const list: User[] = [];
+  if (me) list.push(me);
+  if (dm.peer && dm.peer.id !== me?.id) list.push(dm.peer);
+  return list;
+}
+
+/** The face or colour to show for a conversation row. */
+export function dmAvatarMember(dm: DirectMessage, currentUserId?: string | null) {
+  if (!dm.isGroup) return dm.peer;
+  const members = dm.members ?? [];
+  return members.find((member) => member.id !== currentUserId) ?? members[0] ?? dm.peer ?? null;
 }
 
 /** The message row expects a guild member; a DM has no roles. */

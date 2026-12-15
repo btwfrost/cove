@@ -1127,13 +1127,24 @@ export function addMessageRoutes(router, deps) {
         `SELECT s.saved_at, m.id, m.dm_id, m.author_id, m.content, m.created_at,
                 m.media_id, m.media_ids,
                 u.display_name, u.avatar_color, u.avatar_media_id,
-                peer.display_name AS peer_name
+                COALESCE(
+                  NULLIF(d.name, ''),
+                  CASE WHEN d.is_group THEN (
+                    SELECT string_agg(u2.display_name, ', ' ORDER BY m2.joined_at)
+                      FROM dm_members m2 JOIN users u2 ON u2.id = m2.user_id
+                     WHERE m2.dm_id = d.id
+                  ) ELSE peer.display_name END,
+                  'Group'
+                ) AS peer_name
            FROM saved_dm_messages s
            JOIN dm_messages m ON m.id = s.dm_message_id
            JOIN dms d ON d.id = m.dm_id
            JOIN users u ON u.id = m.author_id
-           JOIN users peer ON peer.id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END
+           LEFT JOIN users peer ON NOT d.is_group
+             AND peer.id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END
           WHERE s.user_id = $1
+            AND (EXISTS (SELECT 1 FROM dm_members dm WHERE dm.dm_id = d.id AND dm.user_id = $1)
+                 OR d.user_a = $1 OR d.user_b = $1)
           ORDER BY s.saved_at DESC
           LIMIT $2`,
         [req.user.id, MAX_SAVED],
@@ -1391,13 +1402,24 @@ export function addMessageRoutes(router, deps) {
 
     const dmRows = await all(
       `SELECT m.id, m.content, m.created_at, m.dm_id,
-              p.username AS peer_username, p.display_name AS peer_name,
+              p.username AS peer_username,
+              COALESCE(
+                NULLIF(d.name, ''),
+                CASE WHEN d.is_group THEN (
+                  SELECT string_agg(u2.display_name, ', ' ORDER BY m2.joined_at)
+                    FROM dm_members m2 JOIN users u2 ON u2.id = m2.user_id
+                   WHERE m2.dm_id = d.id
+                ) ELSE p.display_name END,
+                'Group'
+              ) AS peer_name,
               u.id AS author_id, u.username, u.display_name, u.avatar_color, u.avatar_media_id
          FROM dm_messages m
          JOIN dms d ON d.id = m.dm_id
-         JOIN users p ON p.id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END
+         LEFT JOIN users p ON NOT d.is_group
+           AND p.id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END
          JOIN users u ON u.id = m.author_id
-        WHERE (d.user_a = $1 OR d.user_b = $1)
+        WHERE (EXISTS (SELECT 1 FROM dm_members dm WHERE dm.dm_id = d.id AND dm.user_id = $1)
+               OR d.user_a = $1 OR d.user_b = $1)
           AND m.content ILIKE $2 ESCAPE '\\'
           AND m.created_at > $3
         ORDER BY m.created_at DESC

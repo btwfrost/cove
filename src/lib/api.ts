@@ -402,6 +402,26 @@ export const api = {
 
   openDm: (userId: string) =>
     request<{ dm: DirectMessage }>('/dms', { method: 'POST', body: json({ userId }) }),
+  createGroupDm: (userIds: string[], name?: string) =>
+    request<{ dm: DirectMessage; unread?: number }>('/dms/group', {
+      method: 'POST',
+      body: json({ userIds, name }),
+    }),
+  renameDm: (dmId: string, name: string) =>
+    request<{ dm: DirectMessage; unread?: number }>(`/dms/${dmId}`, {
+      method: 'PATCH',
+      body: json({ name }),
+    }),
+  addDmMembers: (dmId: string, userIds: string[]) =>
+    request<{ dm: DirectMessage; unread?: number }>(`/dms/${dmId}/members`, {
+      method: 'POST',
+      body: json({ userIds }),
+    }),
+  removeDmMember: (dmId: string, userId: string) =>
+    request<{ ok?: true; dm?: DirectMessage; unread?: number }>(
+      `/dms/${dmId}/members/${userId}`,
+      { method: 'DELETE' },
+    ),
   dms: () => request<{ dms: DmSummary[] }>('/dms'),
   dmMessages: (dmId: string) =>
     request<{ messages: Message[] }>(`/dms/${dmId}/messages`),

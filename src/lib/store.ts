@@ -3,6 +3,7 @@ import { mergeDmList, recentDmIds } from './dmList';
 import { api } from './api';
 import type {
   Bootstrap,
+  DirectMessage,
   DmSummary,
   Friends,
   Guild,
@@ -440,6 +441,16 @@ export function setActiveDm(dmId: string) {
 export function markDmLocal(dmId: string) {
   store.set((state) => ({
     dms: state.dms.map((entry) => (entry.dm.id === dmId ? { ...entry, unread: 0 } : entry)),
+  }));
+}
+
+export function upsertDmSummary(dm: DirectMessage, unread?: number) {
+  store.set((state) => ({
+    dms: state.dms.some((entry) => entry.dm.id === dm.id)
+      ? state.dms.map((entry) =>
+          entry.dm.id === dm.id ? { dm, unread: unread ?? entry.unread } : entry,
+        )
+      : [{ dm, unread: unread ?? 0 }, ...state.dms],
   }));
 }
 

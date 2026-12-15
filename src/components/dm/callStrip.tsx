@@ -27,10 +27,14 @@ export type IncomingCallInfo = {
 /** The ring at the top of the thread when the other person calls. */
 export function IncomingCall({
   call,
+  isGroup = false,
+  groupTitle,
   onJoin,
   onIgnore,
 }: {
   call: IncomingCallInfo;
+  isGroup?: boolean;
+  groupTitle?: string;
   onJoin: () => void;
   onIgnore: () => void;
 }) {
@@ -39,7 +43,9 @@ export function IncomingCall({
       <Avatar name={call.displayName} color={call.avatarColor} size={34} src={call.avatarUrl} />
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-semibold text-white">{call.displayName} is calling</p>
-        <p className="text-[11px] text-slate-400">One to one voice call</p>
+        <p className="truncate text-[11px] text-slate-400">
+          {isGroup ? `Group call${groupTitle ? ` · ${groupTitle}` : ''}` : 'One to one voice call'}
+        </p>
       </div>
       <button
         type="button"
@@ -62,6 +68,8 @@ export function IncomingCall({
 /** The bar that shows a live call: time, mute, share screen, hang up. */
 export function CallBar({
   peer,
+  groupTitle,
+  groupColor,
   muted,
   speaking = false,
   sharing,
@@ -73,7 +81,9 @@ export function CallBar({
   onCamera,
   onLeave,
 }: {
-  peer: User;
+  peer?: User | null;
+  groupTitle?: string;
+  groupColor?: string;
   muted: boolean;
   speaking?: boolean;
   sharing: boolean;
@@ -85,22 +95,29 @@ export function CallBar({
   onCamera?: () => void;
   onLeave: () => void;
 }) {
+  const isGroup = !peer;
+  const label = peer ? peer.displayName : groupTitle?.trim() || 'Group';
   return (
     <div className="mx-3 mb-1 flex items-center gap-2 rounded-lg border border-ink-700 bg-ink-850/80 px-3 py-2 sm:mx-5">
       <Avatar
-        name={peer.displayName}
-        color={peer.avatarColor}
+        name={label}
+        color={peer?.avatarColor ?? groupColor ?? '#5865f2'}
         size={26}
-        src={peer.avatarUrl}
+        src={peer?.avatarUrl ?? null}
         speaking={speaking && !muted}
       />
       <div className="min-w-0 flex-1">
         <p className="truncate text-xs font-semibold text-white">
-          {connecting ? `Calling ${peer.displayName}…` : `In a call with ${peer.displayName}`}
+          {connecting
+            ? `Calling ${label}…`
+            : isGroup
+              ? `In ${label} call`
+              : `In a call with ${peer?.displayName ?? label}`}
         </p>
         <p className="flex items-center gap-1.5 text-[10px] text-slate-400">
           {connecting ? 'Ringing…' : seconds}
-          {connecting ? null : <CallQualityDot peerId={peer.id} />}
+          {connecting || !peer ? null : <CallQualityDot peerId={peer.id} />}
+          {!connecting && isGroup ? <span>Group call</span> : null}
         </p>
       </div>
       <button
@@ -152,14 +169,22 @@ export function CallBar({
   );
 }
 
-/** Every screen and every camera on show in this one to one call. */
-export function DmScreens() {
+/** Every screen and every camera on show in this call. */
+export function DmScreens({
+  members,
+  selfId,
+  group = false,
+}: { members?: User[]; selfId?: string | null; group?: boolean } = {}) {
   const version = useSyncExternalStore(subscribeScreens, screensVersion, () => 0);
   void version;
   useSyncExternalStore(subscribeCameras, camerasVersion, () => 0);
   const shares = screenShares();
   const feeds = cameraFeeds();
   if (!shares.length && !feeds.length) return null;
+  const nameOf = (userId: string) => {
+    if (!group || userId === selfId) return null;
+    return members?.find((member) => member.id === userId)?.displayName ?? null;
+  };
   return (
     <div className="mx-3 mb-1 space-y-2 sm:mx-5">
       {feeds.map((feed) => (
@@ -170,7 +195,11 @@ export function DmScreens() {
           <div className="flex items-center gap-2 px-2 py-1">
             <Video size={11} className="text-tide-300" />
             <p className="min-w-0 flex-1 truncate text-[11px] text-slate-400">
-              {feed.local ? 'Your camera' : 'Their camera'}
+              {feed.local
+                ? 'Your camera'
+                : nameOf(feed.userId)
+                  ? `${nameOf(feed.userId)}'s camera`
+                  : 'Their camera'}
             </p>
             <span className="flex items-center gap-1 text-[10px] font-semibold tracking-wide text-tide-300">
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-tide-400" />
@@ -189,7 +218,13 @@ export function DmScreens() {
         <ScreenCard
           key={share.userId}
           stream={share.stream}
-          title={share.local ? 'You are sharing your screen' : 'Their screen'}
+          title={
+            share.local
+              ? 'You are sharing your screen'
+              : nameOf(share.userId)
+                ? `${nameOf(share.userId)}'s screen`
+                : 'Their screen'
+          }
           local={share.local}
           muted
           maxHeight="max-h-[320px]"

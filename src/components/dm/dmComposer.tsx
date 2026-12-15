@@ -4,7 +4,7 @@ import { api } from '../../lib/api';
 import { sendDmGif, sendDmMessage } from '../../lib/chat';
 import { toast, useApp } from '../../lib/store';
 import { prepareImage } from '../../lib/image';
-import type { User } from '../../lib/types';
+import type { DirectMessage } from '../../lib/types';
 import { EmojiPicker } from '../chat/emojiPicker';
 import { GifPicker } from '../chat/gifPicker';
 import {
@@ -15,11 +15,12 @@ import {
   type MentionPerson,
   type MentionState,
 } from '../chat/mentionMenu';
-import { NO_TYPERS } from './shared';
+import { NO_TYPERS, dmTitle } from './shared';
 
 /** The message box in a direct message: words, files, emoji, GIFs. */
-export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
+export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
   const me = useApp((state) => state.user);
+  const peer = dm.peer;
   const [value, setValue] = useState('');
   const [sending, setSending] = useState(false);
   const [media, setMedia] = useState<
@@ -35,10 +36,20 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const typingAt = useRef(0);
-  const people = useMemo<MentionPerson[]>(
-    () => [{ id: peer.id, username: peer.username, displayName: peer.displayName }],
-    [peer],
-  );
+  const people = useMemo<MentionPerson[]>(() => {
+    if (dm.isGroup) {
+      return (dm.members ?? [])
+        .filter((member) => member.id !== me?.id)
+        .map((member) => ({
+          id: member.id,
+          username: member.username,
+          displayName: member.displayName,
+        }));
+    }
+    return peer
+      ? [{ id: peer.id, username: peer.username, displayName: peer.displayName }]
+      : [];
+  }, [dm, me?.id, peer]);
   const suggestions = useMemo(
     () => (mention ? filterMentions(people, mention.query) : []),
     [mention, people],
@@ -121,6 +132,21 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
   }
 
   const typing = typers.filter((entry) => entry.until > Date.now());
+  const typingLabel =
+    typing.length === 1
+      ? `${typing[0].displayName} is typing…`
+      : typing.length > 1
+        ? `${typing
+            .slice(0, 3)
+            .map((entry) => entry.displayName)
+            .join(', ')}${typing.length > 3 ? ` and ${typing.length - 3} more` : ''} are typing…`
+        : null;
+  const title = dmTitle(dm, me?.id);
+  const placeholder = dm.isGroup
+    ? `Message ${title}`
+    : peer
+      ? `Message @${peer.username}`
+      : 'Message';
 
   function autoGrow() {
     const node = textareaRef.current;
@@ -196,7 +222,7 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
         <MentionMenu people={suggestions} active={mentionIndex} onPick={pickMention} />
       ) : null}
       <div className="flex h-5 items-center gap-1.5 px-1 text-[13px] text-[#dbdee1]">
-        {typing.length > 0 ? <span>{peer.displayName} is typing…</span> : null}
+        {typingLabel ? <span>{typingLabel}</span> : null}
       </div>
       {media.length > 0 || uploading ? (
         <div className="mb-1.5 flex flex-wrap gap-1.5">
@@ -290,7 +316,7 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
               void submit();
             }
           }}
-          placeholder={`Message @${peer.username}`}
+          placeholder={placeholder}
           maxLength={4000}
           className="max-h-[200px] min-h-[24px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-[1.375rem] text-[#dbdee1] placeholder:text-ink-500 focus:outline-none"
         />

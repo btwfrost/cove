@@ -1,12 +1,12 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { GuildMember, Message, User } from '../../lib/types';
+import type { DirectMessage, GuildMember, Message } from '../../lib/types';
 import { buildMentionSet } from '../../lib/mentions';
 import { store, useApp } from '../../lib/store';
 import { takeJump } from '../../lib/jump';
 import { Avatar } from '../ui';
 import { MessageRow, sameDay } from '../chat';
 import { DayDivider } from '../chat/dayDivider';
-import { NO_MESSAGES, asMember } from './shared';
+import { NO_MESSAGES, asMember, dmAvatarMember, dmMembersOf, dmTitle } from './shared';
 import {
   holdAnchor,
   holdBottom,
@@ -17,7 +17,7 @@ import {
 } from '../../lib/scrollMemory';
 
 /** The messages of one conversation, with pictures, edit and delete. */
-export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
+export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
   const messages = useApp((state) => state.dmMessages[dmId] ?? NO_MESSAGES);
   const currentUserId = useApp((state) => state.user?.id ?? null);
   const own = useApp((state) => state.user);
@@ -35,8 +35,18 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
   const olderRun = useRef<Promise<boolean> | null>(null);
   const hasMessages = messages.length > 0;
 
-  const members: GuildMember[] = own ? [asMember(own), asMember(peer)] : [asMember(peer)];
-  const knownMentions = useMemo(() => buildMentionSet(null, null, peer), [peer]);
+  const peer = dm.peer;
+  const isGroup = Boolean(dm.isGroup);
+  const title = dmTitle(dm, own?.id);
+  const members: GuildMember[] = [];
+  for (const person of [...(own ? [own] : []), ...dmMembersOf(dm, own)]) {
+    if (!members.some((entry) => entry.id === person.id)) members.push(asMember(person));
+  }
+  const knownMentions = useMemo(
+    () => buildMentionSet(null, members, peer),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [dm, own],
+  );
 
   /** One page of older direct messages. */
   async function fetchOlderDm() {
@@ -326,17 +336,41 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
       >
         {messages.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
-            <Avatar
-              name={peer.displayName}
-              color={peer.avatarColor}
-              size={80}
-              src={peer.avatarUrl}
-            />
-            <h2 className="mt-3 text-[20px] font-bold leading-6 text-white">{peer.displayName}</h2>
-            <p className="max-w-md text-[15px] leading-6 text-ink-400">
-              This is the start of your direct message history with @{peer.username}. Send a
-              message to get the conversation going.
-            </p>
+            {isGroup || !peer ? (
+              <>
+                <Avatar
+                  name={title}
+                  color={dmAvatarMember(dm, own?.id)?.avatarColor ?? '#5865f2'}
+                  size={80}
+                  src={null}
+                />
+                <h2 className="mt-3 text-[20px] font-bold leading-6 text-white">{title}</h2>
+                <p className="max-w-md text-[15px] leading-6 text-ink-400">
+                  This is the start of your group conversation with{' '}
+                  {members
+                    .filter((member) => member.id !== own?.id)
+                    .map((member) => member.displayName)
+                    .join(', ') || 'your friends'}
+                  . Send a message to get things going.
+                </p>
+              </>
+            ) : (
+              <>
+                <Avatar
+                  name={peer.displayName}
+                  color={peer.avatarColor}
+                  size={80}
+                  src={peer.avatarUrl}
+                />
+                <h2 className="mt-3 text-[20px] font-bold leading-6 text-white">
+                  {peer.displayName}
+                </h2>
+                <p className="max-w-md text-[15px] leading-6 text-ink-400">
+                  This is the start of your direct message history with @{peer.username}. Send a
+                  message to get the conversation going.
+                </p>
+              </>
+            )}
           </div>
         ) : (
           messages.map((message, index) => {
@@ -347,7 +381,9 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
               !newDay &&
               previous.authorId === message.authorId &&
               message.createdAt - previous.createdAt < 7 * 60_000;
-            const member = members.find((entry) => entry.id === message.authorId) ?? null;
+            const member =
+              members.find((entry) => entry.id === message.authorId) ??
+              (message.author ? asMember(message.author) : null);
 
             return (
               <div key={message.id} data-message-id={message.id}>

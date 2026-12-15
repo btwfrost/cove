@@ -1,4 +1,4 @@
-/** One to one messages between friends. */
+/** Direct messages: one to one, and named groups. */
 import crypto from 'node:crypto';
 import { all, one, run } from './db.mjs';
 import { mediaUrl, publicUser } from './public.mjs';
@@ -14,7 +14,10 @@ export async function dmById(id) {
 
 export async function dmBetween(a, b) {
   const [userA, userB] = ordered(a, b);
-  return one('SELECT * FROM dms WHERE user_a = $1 AND user_b = $2', [userA, userB]);
+  return one(
+    'SELECT * FROM dms WHERE user_a = $1 AND user_b = $2 AND is_group = FALSE',
+    [userA, userB],
+  );
 }
 
 export async function openDm(a, b) {
@@ -22,24 +25,71 @@ export async function openDm(a, b) {
   if (existing) return existing;
   const id = crypto.randomUUID();
   const [userA, userB] = ordered(a, b);
-  await run('INSERT INTO dms (id, user_a, user_b, created_at) VALUES ($1, $2, $3, $4)', [
-    id,
-    userA,
-    userB,
-    Date.now(),
-  ]);
+  const at = Date.now();
+  await run(
+    'INSERT INTO dms (id, user_a, user_b, is_group, name, created_at) VALUES ($1, $2, $3, FALSE, NULL, $4)',
+    [id, userA, userB, at],
+  );
+  await run(
+    'INSERT INTO dm_members (dm_id, user_id, joined_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+    [id, userA, at],
+  );
+  await run(
+    'INSERT INTO dm_members (dm_id, user_id, joined_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+    [id, userB, at],
+  );
   return dmById(id);
 }
 
-/** The dm when this user is one of the two people in it, else null. */
+/** Every member of a conversation, oldest first. Legacy pairs are included. */
+export async function dmMemberIds(dmId) {
+  const rows = await all(
+    'SELECT user_id FROM dm_members WHERE dm_id = $1 ORDER BY joined_at, user_id',
+    [dmId],
+  );
+  if (rows.length) return rows.map((row) => row.user_id);
+  const dm = await dmById(dmId);
+  if (!dm) return [];
+  return [dm.user_a, dm.user_b].filter(Boolean);
+}
+
+/** The other people in a conversation, never the viewer. */
+export async function dmOtherMemberIds(dmId, userId) {
+  return (await dmMemberIds(dmId)).filter((id) => id !== userId);
+}
+
+/** The dm when this user is a member, else null. */
 export async function dmForUser(dmId, userId) {
   const dm = await dmById(dmId);
   if (!dm) return null;
-  return dm.user_a === userId || dm.user_b === userId ? dm : null;
+  if (dm.user_a === userId || dm.user_b === userId) return dm;
+  const row = await one('SELECT 1 AS ok FROM dm_members WHERE dm_id = $1 AND user_id = $2', [
+    dmId,
+    userId,
+  ]);
+  return row ? dm : null;
 }
 
+/** The other person in a one to one thread, or null for a group. */
 export function otherMember(dm, userId) {
+  if (!dm || dm.is_group) return null;
   return dm.user_a === userId ? dm.user_b : dm.user_a;
+}
+
+/** Everyone in a group, in the order they joined. */
+export async function dmMembers(dm) {
+  const rows = await all(
+    `SELECT u.* FROM dm_members m
+       JOIN users u ON u.id = m.user_id
+      WHERE m.dm_id = $1
+      ORDER BY m.joined_at, u.display_name`,
+    [dm.id],
+  );
+  if (rows.length) return rows.map((row) => publicUser(row));
+  const ids = [dm.user_a, dm.user_b].filter(Boolean);
+  if (!ids.length) return [];
+  const fallback = await all('SELECT * FROM users WHERE id = ANY($1::text[])', [ids]);
+  return fallback.map((row) => publicUser(row));
 }
 
 /** The ids of every file on a row, in order. */
@@ -75,13 +125,15 @@ export async function mediaItemsFor(ids) {
   return (ids ?? []).flatMap((id) => (map.has(id) ? [map.get(id)] : []));
 }
 
-export function shapeDmMessage(row, items = null) {
+export function shapeDmMessage(row, items = null, author = null) {
   const list = items ?? mediaIdsOf(row).map((id) => ({ url: mediaUrl(id), type: 'image', name: null, size: null }));
   const first = list[0] ?? null;
   return {
     id: row.id,
     dmId: row.dm_id,
     authorId: row.author_id,
+    // A snapshot so a removed member's words keep their name and face.
+    author: author ?? null,
     content: row.content,
     createdAt: row.created_at,
     editedAt: row.edited_at ?? null,
@@ -94,8 +146,6 @@ export function shapeDmMessage(row, items = null) {
 }
 
 export async function dmPayload(dm, viewerId) {
-  const peerId = otherMember(dm, viewerId);
-  const peer = await one('SELECT * FROM users WHERE id = $1', [peerId]);
   const read = await one('SELECT last_read_at FROM dm_reads WHERE dm_id = $1 AND user_id = $2', [
     dm.id,
     viewerId,
@@ -106,17 +156,33 @@ export async function dmPayload(dm, viewerId) {
     [dm.id],
   );
   const lastItems = last ? await mediaItemsFor(mediaIdsOf(last)) : [];
+  const lastAuthor = last ? await one('SELECT * FROM users WHERE id = $1', [last.author_id]) : null;
   const unread = await one(
     `SELECT COUNT(*)::int AS n FROM dm_messages
       WHERE dm_id = $1 AND author_id <> $2 AND created_at > $3`,
     [dm.id, viewerId, lastReadAt],
   );
+  const base = {
+    id: dm.id,
+    isGroup: Boolean(dm.is_group),
+    name: dm.is_group ? (dm.name ?? null) : null,
+    lastReadAt,
+    lastMessage: last
+      ? shapeDmMessage(last, lastItems, lastAuthor ? publicUser(lastAuthor) : null)
+      : null,
+  };
+  if (dm.is_group) {
+    return {
+      dm: { ...base, peer: null, members: await dmMembers(dm) },
+      unread: unread?.n ?? 0,
+    };
+  }
+  const peerId = otherMember(dm, viewerId);
+  const peer = peerId ? await one('SELECT * FROM users WHERE id = $1', [peerId]) : null;
   return {
     dm: {
-      id: dm.id,
+      ...base,
       peer: peer ? publicUser(peer) : null,
-      lastReadAt,
-      lastMessage: last ? shapeDmMessage(last, lastItems) : null,
     },
     unread: unread?.n ?? 0,
   };
@@ -124,11 +190,13 @@ export async function dmPayload(dm, viewerId) {
 
 export async function dmList(userId) {
   // One read for the whole list: peer, read marker, last message and unread
-  // count come back together. The old loop opened four queries per row, so a
-  // full sidebar could wait on hundreds of round trips.
+  // count come back together. Groups use dm_members and load their member
+  // lists in one more query below.
   const rows = await all(
     `SELECT d.id AS dm_id,
-            u.*,
+            d.is_group,
+            d.name AS dm_name,
+            p.*,
             COALESCE(r.last_read_at, 0) AS last_read_at,
             lm.id AS last_message_id,
             lm.author_id AS last_author_id,
@@ -139,7 +207,8 @@ export async function dmList(userId) {
             lm.media_ids AS last_media_ids,
             COALESCE(un.n, 0) AS unread
        FROM dms d
-       JOIN users u ON u.id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END
+       LEFT JOIN users p ON NOT d.is_group
+         AND p.id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END
        LEFT JOIN dm_reads r ON r.dm_id = d.id AND r.user_id = $1
        LEFT JOIN LATERAL (
          SELECT m.id, m.author_id, m.content, m.created_at, m.edited_at, m.media_id, m.media_ids
@@ -153,16 +222,34 @@ export async function dmList(userId) {
            FROM dm_messages m
           WHERE m.dm_id = d.id AND m.author_id <> $1 AND m.created_at > COALESCE(r.last_read_at, 0)
        ) un ON TRUE
-      WHERE (d.user_a = $1 OR d.user_b = $1)
-        AND NOT EXISTS (
+      WHERE (EXISTS (SELECT 1 FROM dm_members m WHERE m.dm_id = d.id AND m.user_id = $1)
+             OR d.user_a = $1 OR d.user_b = $1)
+        AND (d.is_group OR (p.id IS NOT NULL AND NOT EXISTS (
           SELECT 1 FROM blocks b
-           WHERE (b.blocker_id = $1 AND b.blocked_id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END)
-              OR (b.blocked_id = $1 AND b.blocker_id = CASE WHEN d.user_a = $1 THEN d.user_b ELSE d.user_a END)
-        )
+           WHERE (b.blocker_id = $1 AND b.blocked_id = p.id)
+              OR (b.blocked_id = $1 AND b.blocker_id = p.id)
+        )))
       ORDER BY COALESCE(lm.created_at, d.created_at) DESC
       LIMIT 100`,
     [userId],
   );
+
+  const groupIds = rows.filter((row) => row.is_group).map((row) => row.dm_id);
+  const groupMembers = new Map();
+  if (groupIds.length) {
+    const memberRows = await all(
+      `SELECT m.dm_id, u.* FROM dm_members m
+         JOIN users u ON u.id = m.user_id
+        WHERE m.dm_id = ANY($1::text[])
+        ORDER BY m.joined_at, u.display_name`,
+      [groupIds],
+    );
+    for (const row of memberRows) {
+      const list = groupMembers.get(row.dm_id) ?? [];
+      list.push(publicUser(row));
+      groupMembers.set(row.dm_id, list);
+    }
+  }
 
   const lastMessages = rows.flatMap((row) =>
     row.last_message_id
@@ -175,6 +262,13 @@ export async function dmList(userId) {
       : [],
   );
   const mediaMap = await mediaItemsByIds(lastMessages.flatMap(mediaIdsOf));
+  const lastAuthorIds = [
+    ...new Set(rows.flatMap((row) => (row.last_author_id ? [row.last_author_id] : []))),
+  ];
+  const lastAuthorRows = lastAuthorIds.length
+    ? await all('SELECT * FROM users WHERE id = ANY($1::text[])', [lastAuthorIds])
+    : [];
+  const lastAuthorMap = new Map(lastAuthorRows.map((row) => [row.id, publicUser(row)]));
   return rows.map((row) => {
     const last = row.last_message_id
       ? shapeDmMessage(
@@ -191,15 +285,20 @@ export async function dmList(userId) {
           mediaIdsOf({ media_id: row.last_media_id, media_ids: row.last_media_ids }).flatMap(
             (id) => (mediaMap.has(id) ? [mediaMap.get(id)] : []),
           ),
+          lastAuthorMap.get(row.last_author_id) ?? null,
         )
       : null;
+    const base = {
+      id: row.dm_id,
+      isGroup: Boolean(row.is_group),
+      name: row.is_group ? (row.dm_name ?? null) : null,
+      lastReadAt: row.last_read_at,
+      lastMessage: last,
+    };
     return {
-      dm: {
-        id: row.dm_id,
-        peer: publicUser(row),
-        lastReadAt: row.last_read_at,
-        lastMessage: last,
-      },
+      dm: row.is_group
+        ? { ...base, peer: null, members: groupMembers.get(row.dm_id) ?? [] }
+        : { ...base, peer: publicUser(row) },
       unread: row.unread,
     };
   });
@@ -218,10 +317,17 @@ export async function recentDmMessages(dmId, before, limit) {
         );
   rows.reverse();
   const map = await mediaItemsByIds(rows.flatMap(mediaIdsOf));
+  const authorRows = rows.length
+    ? await all('SELECT * FROM users WHERE id = ANY($1::text[])', [
+        [...new Set(rows.map((row) => row.author_id))],
+      ])
+    : [];
+  const authors = new Map(authorRows.map((row) => [row.id, publicUser(row)]));
   return rows.map((row) =>
     shapeDmMessage(
       row,
       mediaIdsOf(row).flatMap((id) => (map.has(id) ? [map.get(id)] : [])),
+      authors.get(row.author_id) ?? null,
     ),
   );
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Search, UserPlus } from 'lucide-react';
+import { Search, UserPlus, Users } from 'lucide-react';
 import { api } from '../../lib/api';
 import { refreshFriends, store, toast } from '../../lib/store';
 import type { SearchUser } from '../../lib/types';
@@ -71,6 +71,14 @@ export function NewDmModal() {
             maxLength={20}
           />
         </div>
+
+        <button
+          type="button"
+          onClick={() => store.set({ modal: { kind: 'group-dm' } })}
+          className="flex w-full items-center justify-center gap-2 rounded-[4px] border border-ink-600 px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-tide-500/50 hover:text-white"
+        >
+          <Users size={14} /> New group message
+        </button>
 
         <div className="max-h-72 space-y-1 overflow-y-auto">
           {results === null ? (

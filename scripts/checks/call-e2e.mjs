@@ -86,9 +86,16 @@ async function makeAccount(browser, name) {
   });
   const page = await context.newPage();
   const username = `${name}_${STAMP}`;
+  const displayNames = {
+    call_a: 'Call A',
+    call_b: 'Call B',
+    call_g1: 'Call G1',
+    call_g2: 'Call G2',
+    call_g3: 'Call G3',
+  };
   const registered = await api(context, 'POST', '/api/auth/register', {
     username,
-    displayName: name === 'call_a' ? 'Call A' : 'Call B',
+    displayName: displayNames[name] ?? name,
     password: PASSWORD,
     email: `${username}@example.test`,
   });
@@ -145,6 +152,9 @@ const browser = await chromium.launch({
 
 let a = null;
 let b = null;
+let g1 = null;
+let g2 = null;
+let g3 = null;
 try {
   const config = await fetch(`${BASE}/api/config`);
   note(config.ok, 'the server answers', `${BASE}`);
@@ -301,10 +311,103 @@ try {
     20000,
   );
   note(offline, 'the other side stops reading online after its socket closes');
+
+  /* --------------------------------------------------------- group call */
+
+  g1 = await makeAccount(browser, 'call_g1');
+  g2 = await makeAccount(browser, 'call_g2');
+  g3 = await makeAccount(browser, 'call_g3');
+  note(true, 'three group accounts made');
+  for (const other of [g2, g3]) {
+    const ask = await api(g1.context, 'POST', '/api/friends/request', { username: other.username });
+    const yes = await api(other.context, 'POST', '/api/friends/accept', { userId: g1.user.id });
+    note(ask.status === 201 && yes.status === 200, `group friend ${other.username} added`);
+  }
+  const groupName = `Call Group ${STAMP}`;
+  const group = await api(g1.context, 'POST', '/api/dms/group', {
+    userIds: [g2.user.id, g3.user.id],
+    name: groupName,
+  });
+  const groupId = group.body?.dm?.id;
+  note(group.status === 201 && Boolean(groupId), 'the call group was made', String(group.status));
+  if (!groupId) throw new Error('no group dm id');
+
+  for (const side of [g1, g2, g3]) {
+    await side.page.goto(`${BASE}/dm/${groupId}`, { waitUntil: 'domcontentloaded' });
+    await side.page.locator('[title="Call"]').first().waitFor({ timeout: 20000 });
+  }
+  note(true, 'all three opened the group conversation');
+
+  await g1.page.locator('[title="Call"]').first().click();
+  const groupRinging = await until(
+    async () =>
+      (await g2.page.locator(`text=Call G1 is calling`).count()) > 0 &&
+      (await g3.page.locator(`text=Call G1 is calling`).count()) > 0 &&
+      (await g2.page.locator(`text=Group call · ${groupName}`).count()) > 0 &&
+      (await g3.page.locator(`text=Group call · ${groupName}`).count()) > 0,
+    20000,
+  );
+  note(groupRinging, 'both other group members ring with the group call label');
+  if (!groupRinging) throw new Error('group did not ring');
+
+  await g2.page.getByRole('button', { name: 'Join', exact: true }).first().click();
+  const g2Joined = await until(
+    async () => (await g2.page.locator(`text=In ${groupName} call`).count()) > 0,
+    20000,
+  );
+  note(g2Joined, 'the second member joins the group call');
+  const g1Connected = await until(
+    async () => (await g1.page.locator(`text=In ${groupName} call`).count()) > 0,
+    20000,
+  );
+  note(g1Connected, 'the caller sees the group call answer');
+
+  await g3.page.getByRole('button', { name: 'Join', exact: true }).first().click();
+  const g3Joined = await until(
+    async () => (await g3.page.locator(`text=In ${groupName} call`).count()) > 0,
+    20000,
+  );
+  note(g3Joined, 'the third member joins the same group call');
+  if (!g3Joined) throw new Error('third member did not join');
+
+  // A camera from the middle member must reach both of the others, which
+  // proves the browser mesh carries more than one peer in a group call.
+  await g2.page.locator('[title="Turn the camera on"]').first().click();
+  const bothSeeCamera = await until(
+    async () => (await videoCount(g1.page)) >= 1 && (await videoCount(g3.page)) >= 1,
+    30000,
+  );
+  note(
+    bothSeeCamera,
+    'both other members receive the group camera feed',
+    `${await videoCount(g1.page)}/${await videoCount(g3.page)}`,
+  );
+  await g1.page.screenshot({ path: path.join(results, 'group-call.png') }).catch(() => {});
+
+  await g2.page.locator('[title="Leave call"]').first().click();
+  const stayedAfterLeave = await until(
+    async () =>
+      (await g1.page.locator(`text=In ${groupName} call`).count()) > 0 &&
+      (await g3.page.locator(`text=In ${groupName} call`).count()) > 0,
+    10000,
+  );
+  note(stayedAfterLeave, 'one member leaving keeps the group call open for the others');
+  await g1.page.locator('[title="Leave call"]').first().click();
+  const g3Stayed = await until(
+    async () => (await g3.page.locator(`text=In ${groupName} call`).count()) > 0,
+    10000,
+  );
+  note(g3Stayed, 'the last pair keeps the call after another leaves');
+  await g3.page.locator('[title="Leave call"]').first().click();
+  const groupEnded = await until(
+    async () => (await g3.page.locator(`text=In ${groupName} call`).count()) === 0,
+    10000,
+  );
+  note(groupEnded, 'the last member can leave the group call');
 } catch (error) {
   failures += 1;
   console.error('error:', error.message);
-  for (const [name, side] of [['a', a], ['b', b]]) {
+  for (const [name, side] of [['a', a], ['b', b], ['g1', g1], ['g2', g2], ['g3', g3]]) {
     if (side) {
       await side.page
         .screenshot({ path: path.join(results, `error-${name}.png`) })
@@ -312,6 +415,9 @@ try {
     }
   }
 } finally {
+  await cleanup(g1);
+  await cleanup(g2);
+  await cleanup(g3);
   await cleanup(a);
   await cleanup(b);
   await browser.close();

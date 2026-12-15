@@ -37,7 +37,16 @@ import {
   voiceChannelId,
   voiceRoomEpoch,
 } from './voice';
-import type { Bootstrap, Channel, Guild, GuildMember, Message, User, VoicePeer } from './types';
+import type {
+  Bootstrap,
+  Channel,
+  DirectMessage,
+  Guild,
+  GuildMember,
+  Message,
+  User,
+  VoicePeer,
+} from './types';
 
 let socket: WebSocket | null = null;
 let attempts = 0;
@@ -290,11 +299,23 @@ function dispatch(payload: Record<string, unknown>) {
               ),
             }
           : null,
-        dms: state.dms.map((entry) =>
-          entry.dm.peer.id === user.id
-            ? { ...entry, dm: { ...entry.dm, peer: { ...entry.dm.peer, ...user } } }
-            : entry,
-        ),
+        dms: state.dms.map((entry) => {
+          if (!entry.dm.isGroup && entry.dm.peer?.id === user.id) {
+            return { ...entry, dm: { ...entry.dm, peer: { ...entry.dm.peer, ...user } } };
+          }
+          if (entry.dm.isGroup && entry.dm.members?.some((member) => member.id === user.id)) {
+            return {
+              ...entry,
+              dm: {
+                ...entry.dm,
+                members: entry.dm.members.map((member) =>
+                  member.id === user.id ? { ...member, ...user } : member,
+                ),
+              },
+            };
+          }
+          return entry;
+        }),
       }));
       return;
     }
@@ -713,14 +734,14 @@ function dispatch(payload: Record<string, unknown>) {
       const dmId = String(payload.dmId);
       const message = payload.message as Message | undefined;
       const author = payload.author as User | undefined;
-      const dm = payload.dm as { id: string; peer: User } | undefined;
-      if (dmId && !message && dm?.peer) {
-        // Opening a conversation sends no message. The peer still needs the
-        // row, or their first reply has nowhere to appear.
-        const known = store.get().dms.some((entry) => entry.dm.id === dm.id);
+      const incoming = payload.dm as DirectMessage | undefined;
+      if (dmId && !message && incoming?.id) {
+        // Opening a conversation or starting a group sends no message. The
+        // other people still need the row, or their first reply has nowhere to appear.
+        const known = store.get().dms.some((entry) => entry.dm.id === incoming.id);
         if (!known) {
-          markRecentDm(dm.id);
-          store.set((state) => ({ dms: [{ dm, unread: 0 }, ...state.dms] }));
+          markRecentDm(incoming.id);
+          store.set((state) => ({ dms: [{ dm: incoming, unread: 0 }, ...state.dms] }));
         }
         return;
       }
@@ -733,7 +754,9 @@ function dispatch(payload: Record<string, unknown>) {
           showNotice(author.displayName, short(message.content), () => setActiveDm(dmId));
         }
         const loaded = Boolean(state.dmMessages[dmId]);
-        if (loaded) replaceDmMessage(dmId, { ...message, dmId });
+        if (loaded) {
+          replaceDmMessage(dmId, { ...message, dmId, author: message.author ?? author ?? null });
+        }
         // An open conversation is only read while the tab is in front. A
         // background tab still gets its count and shows it when the person returns.
         if (
@@ -744,12 +767,32 @@ function dispatch(payload: Record<string, unknown>) {
         ) {
           markDmRead(dmId);
         }
-        if (!state.dms.some((entry) => entry.dm.id === dmId) && author) {
+        const known = state.dms.some((entry) => entry.dm.id === dmId);
+        if (incoming?.id) {
+          const unread = Number(payload.unread);
+          markRecentDm(dmId);
+          store.set((snapshot) => {
+            const viewing =
+              snapshot.view === 'dms' && snapshot.activeDmId === dmId && document.hasFocus();
+            const own = author?.id === snapshot.user?.id;
+            const nextUnread = viewing || own ? 0 : Number.isFinite(unread) ? unread : 1;
+            return {
+              dms: touchDmList(
+                snapshot.dms.some((entry) => entry.dm.id === dmId)
+                  ? snapshot.dms.map((entry) =>
+                      entry.dm.id === dmId ? { ...entry, dm: incoming, unread: nextUnread } : entry,
+                    )
+                  : [{ dm: incoming, unread: nextUnread }, ...snapshot.dms],
+                dmId,
+              ),
+            };
+          });
+        } else if (!known && author) {
           markRecentDm(dmId);
           store.set((snapshot) => ({
             dms: [
               {
-                dm: { id: dmId, peer: author },
+                dm: { id: dmId, peer: author, isGroup: false, name: null },
                 unread:
                   author.id === snapshot.user?.id ||
                   (snapshot.view === 'dms' && snapshot.activeDmId === dmId && document.hasFocus())
@@ -780,6 +823,49 @@ function dispatch(payload: Record<string, unknown>) {
           // made the sidebar refetch on every single message.
         }
       }
+      return;
+    }
+
+    case 'dm:change': {
+      const dm = payload.dm as DirectMessage | undefined;
+      if (dm?.id) {
+        const unread = Number(payload.unread);
+        markRecentDm(dm.id);
+        store.set((snapshot) => ({
+          dms: snapshot.dms.some((entry) => entry.dm.id === dm.id)
+            ? snapshot.dms.map((entry) =>
+                entry.dm.id === dm.id
+                  ? { ...entry, dm, unread: Number.isFinite(unread) ? unread : entry.unread }
+                  : entry,
+              )
+            : [{ dm, unread: Number.isFinite(unread) ? unread : 0 }, ...snapshot.dms],
+        }));
+      } else if (payload.dmId) {
+        void refreshDms();
+      }
+      return;
+    }
+
+    case 'dm:removed': {
+      const dmId = String(payload.dmId ?? '');
+      if (!dmId) return;
+      const state = store.get();
+      const wasMember = state.dms.some((entry) => entry.dm.id === dmId);
+      if (state.voice.channelId === `dm:${dmId}`) leaveVoice();
+      dismissDmCall(dmId);
+      store.set((snapshot) => ({
+        dms: snapshot.dms.filter((entry) => entry.dm.id !== dmId),
+        dmCalls: Object.fromEntries(
+          Object.entries(snapshot.dmCalls).filter(([id]) => id !== dmId),
+        ),
+        dmMessages: Object.fromEntries(
+          Object.entries(snapshot.dmMessages).filter(([id]) => id !== dmId),
+        ),
+        dmRead: Object.fromEntries(Object.entries(snapshot.dmRead).filter(([id]) => id !== dmId)),
+        typing: Object.fromEntries(Object.entries(snapshot.typing).filter(([id]) => id !== dmId)),
+        activeDmId: snapshot.activeDmId === dmId ? null : snapshot.activeDmId,
+      }));
+      if (wasMember) toast('You are no longer in that group.', 'info');
       return;
     }
 
