@@ -5,8 +5,10 @@ import { short, showNotice } from './notify';
 import {
   applyBootstrap,
   dismissDmCall,
+  dropLocalDms,
   markDmLocal,
   noticeMuted,
+  pruneGroupDmState,
   refreshDms,
   setActiveChannel,
   setActiveDm,
@@ -840,6 +842,7 @@ function dispatch(payload: Record<string, unknown>) {
               )
             : [{ dm, unread: Number.isFinite(unread) ? unread : 0 }, ...snapshot.dms],
         }));
+        pruneGroupDmState(dm);
       } else if (payload.dmId) {
         void refreshDms();
       }
@@ -852,19 +855,7 @@ function dispatch(payload: Record<string, unknown>) {
       const state = store.get();
       const wasMember = state.dms.some((entry) => entry.dm.id === dmId);
       if (state.voice.channelId === `dm:${dmId}`) leaveVoice();
-      dismissDmCall(dmId);
-      store.set((snapshot) => ({
-        dms: snapshot.dms.filter((entry) => entry.dm.id !== dmId),
-        dmCalls: Object.fromEntries(
-          Object.entries(snapshot.dmCalls).filter(([id]) => id !== dmId),
-        ),
-        dmMessages: Object.fromEntries(
-          Object.entries(snapshot.dmMessages).filter(([id]) => id !== dmId),
-        ),
-        dmRead: Object.fromEntries(Object.entries(snapshot.dmRead).filter(([id]) => id !== dmId)),
-        typing: Object.fromEntries(Object.entries(snapshot.typing).filter(([id]) => id !== dmId)),
-        activeDmId: snapshot.activeDmId === dmId ? null : snapshot.activeDmId,
-      }));
+      dropLocalDms([dmId]);
       if (wasMember) toast('You are no longer in that group.', 'info');
       return;
     }
@@ -905,7 +896,13 @@ function dispatch(payload: Record<string, unknown>) {
       const displayName = String(payload.displayName ?? 'Someone');
       const state = store.get();
       if (state.activeDmId !== dmId || !userId) return;
-      const existing = (state.typing[dmId] ?? []).filter((entry) => entry.userId !== userId);
+      const before = state.typing[dmId] ?? [];
+      const existing = before.filter((entry) => entry.userId !== userId);
+      if (payload.stop) {
+        if (existing.length === before.length) return;
+        store.set({ typing: { ...state.typing, [dmId]: existing } });
+        return;
+      }
       store.set({
         typing: {
           ...state.typing,

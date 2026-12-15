@@ -1,5 +1,5 @@
-import { ArrowLeft, Ban, Flag, HelpCircle, Phone, PhoneOff, UserPlus } from 'lucide-react';
-import { lastSeenLabel } from '../../lib/presence';
+import { ArrowLeft, Ban, Flag, HelpCircle, Phone, PhoneOff, Shield, UserPlus } from 'lucide-react';
+import { lastSeenLabel, shownPresence } from '../../lib/presence';
 import { openFriends, openModal, store, useApp } from '../../lib/store';
 import type { DirectMessage, User } from '../../lib/types';
 import { useNow } from '../../lib/useNow';
@@ -25,6 +25,7 @@ export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall }: 
   const serverOffset = useApp((state) => state.serverOffset);
   const currentUserId = useApp((state) => state.user?.id ?? null);
   const me = useApp((state) => state.user);
+  const presence = useApp((state) => state.presence);
   const menu = useContextMenu();
   const isGroup = Boolean(dm.isGroup);
   const peer = dm.peer;
@@ -33,11 +34,19 @@ export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall }: 
   const face = isGroup ? dmAvatarMember(dm, currentUserId) : peer;
   const away = status === 'offline' || status === 'invisible';
   const seen = !isGroup && (away || stale) ? lastSeenLabel(lastSeen, now + serverOffset) : null;
+  const onlineCount = isGroup
+    ? members.filter(
+        (member) =>
+          member.id !== currentUserId &&
+          shownPresence(presence, member, currentUserId) === 'online',
+      ).length
+    : 0;
   const entries = () =>
     peer ? userMenuEntries({ person: peer, guild: null, currentUserId }) : [];
   const iconButton =
     'rounded p-1.5 text-ink-400 transition hover:bg-ink-700 hover:text-white';
   const openGroup = () => openModal({ kind: 'group-dm', dmId: dm.id });
+  const openSafety = () => openModal({ kind: 'group-safety', dmId: dm.id });
 
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 bg-ink-800 px-3 shadow-[0_1px_0_rgba(0,0,0,0.2)] sm:px-4">
@@ -65,7 +74,14 @@ export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall }: 
           <div className="min-w-0">
             <h1 className="truncate text-[15px] font-semibold leading-5 text-white">{title}</h1>
             <p className="truncate text-[11px] leading-4 text-ink-400">
-              {isGroup ? `${members.length} members` : 'Direct message'}
+              {isGroup ? (
+                <>
+                  {members.length} members
+                  {onlineCount > 0 ? ` · ${onlineCount} online` : ''}
+                </>
+              ) : (
+                'Direct message'
+              )}
             </p>
           </div>
         </button>
@@ -132,7 +148,17 @@ export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall }: 
         >
           {inCall ? <PhoneOff size={20} /> : <Phone size={20} />}
         </button>
-        {!isGroup && peer ? (
+        {isGroup ? (
+          <button
+            type="button"
+            onClick={openSafety}
+            title="Group safety"
+            aria-label="Group safety"
+            className="rounded p-1.5 text-rose-300 transition hover:bg-rose-500/15 hover:text-rose-200"
+          >
+            <Shield size={20} />
+          </button>
+        ) : peer ? (
           <>
             <button
               type="button"

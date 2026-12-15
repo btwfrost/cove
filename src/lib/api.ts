@@ -80,6 +80,7 @@ export const api = {
     userId?: string;
     messageId?: string;
     dmMessageId?: string;
+    dmId?: string;
     reason: 'spam' | 'harassment' | 'hate' | 'sexual' | 'violence' | 'scam' | 'other';
     note?: string;
   }) => request<{ ok: true }>('/reports', { method: 'POST', body: json(body) }),
@@ -94,6 +95,7 @@ export const api = {
         reporter: { id: string; username: string; displayName: string };
         target: { id: string; username: string; displayName: string } | null;
         guildName: string | null;
+        dmName: string | null;
       }[];
     }>('/reports'),
   markReport: (id: string, handled: boolean) =>

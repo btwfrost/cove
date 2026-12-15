@@ -160,11 +160,13 @@ export function addModerationRoutes(router, deps) {
               reporter.display_name AS reporter_name,
               target.username AS target_username,
               target.display_name AS target_name,
-              g.name AS guild_name
+              g.name AS guild_name,
+              COALESCE(grp.name, r.dm_name) AS resolved_dm_name
          FROM reports r
          JOIN users reporter ON reporter.id = r.reporter_id
          LEFT JOIN users target ON target.id = r.target_user_id
          LEFT JOIN guilds g ON g.id = r.guild_id
+         LEFT JOIN dms grp ON grp.id = r.dm_id AND grp.is_group = TRUE
         ORDER BY r.created_at DESC LIMIT 100`,
       [],
     );
@@ -181,6 +183,7 @@ export function addModerationRoutes(router, deps) {
           ? { id: row.target_user_id, username: row.target_username, displayName: row.target_name }
           : null,
         guildName: row.guild_name ?? null,
+        dmName: row.dm_id ? (row.resolved_dm_name ?? 'Group message') : null,
         messageId: row.message_id ?? null,
         dmMessageId: row.dm_message_id ?? null,
       })),
@@ -226,10 +229,14 @@ export function addModerationRoutes(router, deps) {
     const userId = String(req.body?.userId ?? '').trim();
     const messageId = String(req.body?.messageId ?? '').trim();
     const dmMessageId = String(req.body?.dmMessageId ?? '').trim();
-    if (!userId && !messageId && !dmMessageId) return fail(res, 400, 'Pick what to report.');
+    const dmId = String(req.body?.dmId ?? '').trim();
+    if (!userId && !messageId && !dmMessageId && !dmId)
+      return fail(res, 400, 'Pick what to report.');
 
     let targetUserId = null;
     let guildId = null;
+    let groupDmId = null;
+    let groupDmName = null;
 
     if (messageId) {
       const row = await one('SELECT * FROM messages WHERE id = $1', [messageId]);
@@ -245,6 +252,21 @@ export function addModerationRoutes(router, deps) {
       if (!row) return fail(res, 404, 'Message not found.');
       if (!(await dmForUser(row.dm_id, req.user.id))) return fail(res, 404, 'Message not found.');
       targetUserId = row.author_id;
+      // A message in a group report keeps its group, not only the message.
+      const group = await one('SELECT * FROM dms WHERE id = $1 AND is_group = TRUE', [row.dm_id]);
+      if (group) {
+        groupDmId = group.id;
+        groupDmName = group.name ?? null;
+      }
+    }
+
+    if (dmId) {
+      const dm = await one('SELECT * FROM dms WHERE id = $1 AND is_group = TRUE', [dmId]);
+      if (!dm || !(await dmForUser(dm.id, req.user.id)))
+        return fail(res, 404, 'Conversation not found.');
+      if (groupDmId && groupDmId !== dm.id) return fail(res, 400, 'Pick one conversation.');
+      groupDmId = dm.id;
+      groupDmName = dm.name ?? null;
     }
 
     if (userId && userId !== targetUserId) {
@@ -253,7 +275,7 @@ export function addModerationRoutes(router, deps) {
       if (!targetUserId) targetUserId = target.id;
     }
 
-    if (!targetUserId) return fail(res, 400, 'Pick what to report.');
+    if (!targetUserId && !groupDmId) return fail(res, 400, 'Pick what to report.');
     if (targetUserId === req.user.id) return fail(res, 400, 'You cannot report yourself.');
 
     // The same report twice in ten minutes is one report, not two.
@@ -262,7 +284,8 @@ export function addModerationRoutes(router, deps) {
         WHERE reporter_id = $1 AND reason = $2 AND created_at > $3
           AND target_user_id IS NOT DISTINCT FROM $4
           AND message_id IS NOT DISTINCT FROM $5
-          AND dm_message_id IS NOT DISTINCT FROM $6`,
+          AND dm_message_id IS NOT DISTINCT FROM $6
+          AND dm_id IS NOT DISTINCT FROM $7`,
       [
         req.user.id,
         reason,
@@ -270,20 +293,23 @@ export function addModerationRoutes(router, deps) {
         targetUserId,
         messageId || null,
         dmMessageId || null,
+        groupDmId,
       ],
     );
     if (already) return res.json({ ok: true });
 
     await run(
       `INSERT INTO reports
-         (id, reporter_id, target_user_id, message_id, dm_message_id, guild_id, reason, note, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+         (id, reporter_id, target_user_id, message_id, dm_message_id, dm_id, dm_name, guild_id, reason, note, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
       [
         crypto.randomUUID(),
         req.user.id,
         targetUserId,
         messageId || null,
         dmMessageId || null,
+        groupDmId,
+        groupDmName,
         guildId,
         reason,
         note,

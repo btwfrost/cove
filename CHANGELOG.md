@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.21
+
+- Group safety controls: a shield button in the group header and a shortcut in Group settings open **Group safety**. From there any member can report the group, view a member's profile, report a member, block a member, or leave. Blocking someone now removes them from every group you share, takes them out of that group's call, and prevents them from being added back. Reports on a group, or on a member or message inside it, appear in the operator inbox with the group name, even after the group changes or closes.
+
+- Group DMs match one-to-one DMs more closely: the header shows how many members are online, member lists show presence dots, profiles open for every group member even without a friendship, and typing indicators clear when the message arrives or after a few seconds. Sending a message also clears your typing label at once.
+
 ## 1.0.20
 
 - Group direct messages: start a named group with two or more friends from **New message → New group message**, or add someone to a one-to-one conversation to turn it into a group without losing its history. Members can rename the group, add friends, remove people, or leave; groups hold up to 10 people. Messages, mentions, typing, unread counts, saved messages, search and attachments work for every member, and a removed member loses access to the conversation and its files.

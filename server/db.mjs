@@ -235,6 +235,8 @@ CREATE TABLE IF NOT EXISTS reports (
   target_user_id TEXT,
   message_id     TEXT,
   dm_message_id  TEXT,
+  dm_id          TEXT,
+  dm_name        TEXT,
   guild_id       TEXT,
   reason         TEXT NOT NULL,
   note           TEXT,
@@ -397,6 +399,9 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_id TEXT;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS media_ids TEXT[];
 ALTER TABLE dm_messages ADD COLUMN IF NOT EXISTS media_ids TEXT[];
 ALTER TABLE reports ADD COLUMN IF NOT EXISTS handled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS dm_id TEXT;
+-- The group name at report time, so a report still has context after a rename or dissolve.
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS dm_name TEXT;
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS retention_days INTEGER;
 -- A server is private until its owner lists it in the public directory.
 ALTER TABLE guilds ADD COLUMN IF NOT EXISTS listed BOOLEAN NOT NULL DEFAULT FALSE;

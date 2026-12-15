@@ -204,6 +204,8 @@ export function openProfile(person: Person, guild?: Guild | null) {
     kind: 'user-profile',
     userId: person.id,
     ...(guild ? { guildId: guild.id } : {}),
+    // Keeps former group members viewable after they leave the conversation.
+    snapshot: person,
   });
 }
 

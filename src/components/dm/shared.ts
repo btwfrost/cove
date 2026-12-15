@@ -1,5 +1,6 @@
 import { api } from '../../lib/api';
-import { setActiveDm, store, toast } from '../../lib/store';
+import { leaveVoice } from '../../lib/socket';
+import { dropLocalDms, setActiveDm, store, toast, upsertDmSummary } from '../../lib/store';
 import type { DirectMessage, GuildMember, Message, User } from '../../lib/types';
 import { markRecentDm } from '../../lib/dmList';
 
@@ -47,6 +48,35 @@ export function dmAvatarMember(dm: DirectMessage, currentUserId?: string | null)
   if (!dm.isGroup) return dm.peer;
   const members = dm.members ?? [];
   return members.find((member) => member.id !== currentUserId) ?? members[0] ?? dm.peer ?? null;
+}
+
+function dropLocalDm(dmId: string) {
+  if (store.get().voice.channelId === `dm:${dmId}`) leaveVoice();
+  dropLocalDms([dmId]);
+}
+
+/** Leaves a group or removes another member, with the local list kept in step. */
+export async function removeGroupMember(dmId: string, person: User, meId?: string | null) {
+  try {
+    const result = await api.removeDmMember(dmId, person.id);
+    if (person.id === meId) {
+      const stillThere = store.get().dms.some((entry) => entry.dm.id === dmId);
+      if (stillThere) {
+        dropLocalDm(dmId);
+        toast('You left the group.', 'info');
+      }
+    } else if (result.dm) {
+      upsertDmSummary(result.dm, result.unread);
+      toast(`${person.displayName} removed from the group.`, 'info');
+    } else {
+      if (store.get().dms.some((entry) => entry.dm.id === dmId)) dropLocalDm(dmId);
+      toast(`${person.displayName} removed from the group.`, 'info');
+    }
+    return true;
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not remove that person.', 'error');
+    return false;
+  }
 }
 
 /** The message row expects a guild member; a DM has no roles. */

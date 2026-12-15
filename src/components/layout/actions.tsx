@@ -1,6 +1,13 @@
 import { api } from '../../lib/api';
 import { markRecentDm } from '../../lib/dmList';
-import { refreshDms, refreshFriends, setActiveDm, store, toast } from '../../lib/store';
+import {
+  applyBlockLocally,
+  refreshDms,
+  refreshFriends,
+  setActiveDm,
+  store,
+  toast,
+} from '../../lib/store';
 import { leaveVoice } from '../../lib/socket';
 
 /** Shared work for the right-click menus, so every panel does the same thing. */
@@ -33,30 +40,28 @@ export async function openDmWith(userId: string) {
   }
 }
 
-export async function blockPerson(userId: string, name: string) {
-  if (!window.confirm(`Block ${name}? They cannot message or call you, and a friendship ends.`)) return;
+export async function blockPerson(userId: string, name: string): Promise<boolean> {
+  if (
+    !window.confirm(
+      `Block ${name}? Your friendship ends, they cannot message or call you, and they are removed from groups you share.`,
+    )
+  ) {
+    return false;
+  }
   try {
     await api.blockUser(userId);
-    const before = store.get();
-    const blockedDms = before.dms
-      .filter((entry) => entry.dm.peer?.id === userId)
-      .map((entry) => entry.dm.id);
-    if (blockedDms.some((id) => before.voice.channelId === `dm:${id}`)) leaveVoice();
-    store.set((state) => ({
-      dms: state.dms.filter((entry) => entry.dm.peer?.id !== userId),
-      dmCalls: Object.fromEntries(
-        Object.entries(state.dmCalls).filter(([id]) => !blockedDms.includes(id)),
-      ),
-      activeDmId:
-        state.dms.find((entry) => entry.dm.id === state.activeDmId)?.dm.peer?.id === userId
-          ? null
-          : state.activeDmId,
-    }));
+    const removedIds = applyBlockLocally(userId);
+    const channelId = store.get().voice.channelId;
+    if (channelId?.startsWith('dm:') && removedIds.includes(channelId.slice(3))) {
+      leaveVoice();
+    }
     void refreshFriends();
     void refreshDms();
     toast(`${name} is blocked.`, 'success');
+    return true;
   } catch (error) {
     toast(error instanceof Error ? error.message : 'Could not block that person.', 'error');
+    return false;
   }
 }
 

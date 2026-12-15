@@ -1494,6 +1494,65 @@ async function runTest(t) {
     assert.equal(entry.dm.members.length, 3);
   }
 
+  // A group can be reported as a whole; only its members may do that.
+  const groupReport = await apiFetch(base, '/api/reports', {
+    method: 'POST',
+    cookie: groupmate,
+    body: { dmId: groupDm.id, reason: 'harassment', note: 'Group safety test' },
+  });
+  assert.equal(groupReport.status, 201, `report a group: ${JSON.stringify(groupReport.data)}`);
+  const outsiderReport = await apiFetch(base, '/api/reports', {
+    method: 'POST',
+    cookie: outsider,
+    body: { dmId: groupDm.id, reason: 'spam' },
+  });
+  assert.equal(outsiderReport.status, 404, 'an outsider cannot report a group');
+  const memberReport = await apiFetch(base, '/api/reports', {
+    method: 'POST',
+    cookie: groupmate,
+    body: { userId: ownerId, dmId: groupDm.id, reason: 'harassment', note: 'Member safety test' },
+  });
+  assert.equal(memberReport.status, 201, `report a member in a group: ${JSON.stringify(memberReport.data)}`);
+  const operatorReports = await apiFetch(base, '/api/reports', { cookie: owner });
+  assert.equal(operatorReports.status, 200, 'the operator reads the report inbox');
+  const reportedGroup = operatorReports.data.reports.find((row) => row.note === 'Group safety test');
+  assert.equal(reportedGroup?.dmName, 'Weekend Crew', 'a group report keeps the group name');
+  const reportedMember = operatorReports.data.reports.find((row) => row.note === 'Member safety test');
+  assert.equal(reportedMember?.target?.id, ownerId, 'a member report names the member');
+  assert.equal(reportedMember?.dmName, 'Weekend Crew', 'a member report keeps the group name');
+
+  // A report keeps the group name even after the group closes.
+  const snapshotCreate = await apiFetch(base, '/api/dms/group', {
+    method: 'POST',
+    cookie: owner,
+    body: { userIds: [memberId, groupmateId], name: 'Snapshot Crew' },
+  });
+  assert.equal(snapshotCreate.status, 201, `snapshot group: ${JSON.stringify(snapshotCreate.data)}`);
+  const snapshotDm = snapshotCreate.data.dm;
+  const snapshotReport = await apiFetch(base, '/api/reports', {
+    method: 'POST',
+    cookie: groupmate,
+    body: { dmId: snapshotDm.id, reason: 'spam', note: 'Snapshot test' },
+  });
+  assert.equal(snapshotReport.status, 201, `snapshot report: ${JSON.stringify(snapshotReport.data)}`);
+  for (const [cookie, userId] of [
+    [owner, ownerId],
+    [member, memberId],
+  ]) {
+    const left = await apiFetch(base, `/api/dms/${snapshotDm.id}/members/${userId}`, {
+      method: 'DELETE',
+      cookie,
+    });
+    assert.equal(left.status, 200, 'a member leaves the snapshot group');
+  }
+  const afterDissolveReports = await apiFetch(base, '/api/reports', { cookie: owner });
+  const dissolvedReport = afterDissolveReports.data.reports.find((row) => row.note === 'Snapshot test');
+  assert.equal(
+    dissolvedReport?.dmName,
+    'Snapshot Crew',
+    'a report keeps the group name after the group closes',
+  );
+
   // One to one conversations keep working beside groups.
   const directAgain = await apiFetch(base, '/api/dms', {
     method: 'POST',
@@ -1517,12 +1576,32 @@ async function runTest(t) {
     });
     assert.equal(groupPost.status, 201, `group message: ${JSON.stringify(groupPost.data)}`);
     const groupMessageId = groupPost.data.message.id;
+    const messageReport = await apiFetch(base, '/api/reports', {
+      method: 'POST',
+      cookie: groupmate,
+      body: { dmMessageId: groupMessageId, reason: 'spam', note: 'Group message report test' },
+    });
+    assert.equal(messageReport.status, 201, `report a group message: ${JSON.stringify(messageReport.data)}`);
+    const afterMessageReport = await apiFetch(base, '/api/reports', { cookie: owner });
+    const reportedMessage = afterMessageReport.data.reports.find(
+      (row) => row.note === 'Group message report test',
+    );
+    assert.equal(reportedMessage?.target?.id, ownerId, 'a group message report names its author');
+    assert.equal(reportedMessage?.dmName, 'Weekend Crew', 'a group message report keeps the group name');
     const memberPush = await groupMemberSocket.next(
       (data) => data.type === 'dm:create' && data.message?.id === groupMessageId,
     );
     const groupmatePush = await groupmateSocket.next(
       (data) => data.type === 'dm:create' && data.message?.id === groupMessageId,
     );
+    const typingStop = await groupMemberSocket.next(
+      (data) =>
+        data.type === 'dm:typing' &&
+        data.dmId === groupDm.id &&
+        data.userId === ownerId &&
+        data.stop === true,
+    );
+    assert.equal(typingStop.stop, true, 'sending a group message stops its typing label');
     assert.equal(memberPush.dm?.isGroup, true, 'the pushed group view is a group');
     assert.ok(memberPush.unread >= 1, 'a group message counts as unread for other members');
     assert.equal(groupmatePush.message.content, 'Hello group.');
@@ -1819,6 +1898,55 @@ async function runTest(t) {
       403,
       'a new group cannot hold two people who blocked each other',
     );
+
+    // Blocking protects shared groups: the blocked person leaves every shared
+    // group, loses its history and call, and cannot be added back.
+    const lateRemoved = groupLateSocket.next(
+      (data) => data.type === 'dm:removed' && data.dmId === directLateId,
+    );
+    const blockLate = await apiFetch(base, `/api/blocks/${lateId}`, {
+      method: 'POST',
+      cookie: owner,
+    });
+    assert.equal(blockLate.status, 200, 'the owner blocks the late member');
+    await lateRemoved;
+    const ownerAfterBlock = await apiFetch(base, '/api/dms', { cookie: owner });
+    const blockedGroupEntry = ownerAfterBlock.data.dms.find((row) => row.dm.id === directLateId);
+    assert.ok(blockedGroupEntry, 'the shared group stays for the people left');
+    assert.ok(
+      blockedGroupEntry.dm.members.every((member) => member.id !== lateId),
+      'the blocked person is removed from the shared group',
+    );
+    const lateAfterBlock = await apiFetch(base, '/api/dms', { cookie: late });
+    assert.ok(
+      !lateAfterBlock.data.dms.some((row) => row.dm.id === directLateId),
+      'the blocked person loses the shared group',
+    );
+    const lateGroupRead = await apiFetch(base, `/api/dms/${directLateId}/messages`, {
+      cookie: late,
+    });
+    assert.equal(lateGroupRead.status, 404, 'the blocked person cannot read the group');
+    const reAddLate = await apiFetch(base, `/api/dms/${directLateId}/members`, {
+      method: 'POST',
+      cookie: owner,
+      body: { userIds: [lateId] },
+    });
+    assert.equal(reAddLate.status, 403, 'a blocked person cannot be added back to the group');
+    const reAddLateByMember = await apiFetch(base, `/api/dms/${directLateId}/members`, {
+      method: 'POST',
+      cookie: member,
+      body: { userIds: [lateId] },
+    });
+    assert.equal(
+      reAddLateByMember.status,
+      403,
+      'another member cannot add someone blocked by a group member',
+    );
+    const lateGroupCall = groupLateSocket.next(
+      (data) => data.type === 'voice:error' && data.message === 'That call is not yours to join.',
+    );
+    groupLateSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: `dm:${directLateId}` }));
+    await lateGroupCall;
   } finally {
     groupOwnerSocket.ws.close();
     groupMemberSocket.ws.close();

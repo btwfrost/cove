@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Check, Copy, Flag, Loader2, Minus, Share2, ShieldCheck, Trash2, Users, X } from 'lucide-react';
 import { api } from '../lib/api';
 import { closeModal, store, toast, useApp } from '../lib/store';
@@ -6,7 +6,6 @@ import { upsertGuild } from '../lib/chat';
 import type { ChannelPermissionName, Guild } from '../lib/types';
 import { Button, Field, Modal, inputClass } from './ui';
 import { NewDmModal } from './direct';
-import { GroupDmModal } from './dm/groupDmModal';
 import { GuildSettings } from './guildSettings';
 import { UserSettings } from './userSettings';
 import { UserProfileModal } from './userProfile';
@@ -15,6 +14,14 @@ import { HangoutsModal } from './hangouts';
 import { InboxModal, NotificationModal } from './notifications';
 
 const COLORS = ['#5865f2', '#7c9cff', '#f7a3ff', '#ffb86b', '#ff7a8a', '#9fe870', '#8cd6ff', '#c6a4ff'];
+
+// Group dialogs load on demand, so their controls stay out of the first load.
+const GroupDmModal = lazy(() =>
+  import('./dm/groupDmModal').then((module) => ({ default: module.GroupDmModal })),
+);
+const GroupSafetyModal = lazy(() =>
+  import('./dm/groupSafetyModal').then((module) => ({ default: module.GroupSafetyModal })),
+);
 
 export function Modals() {
   const modal = useApp((state) => state.modal);
@@ -59,13 +66,29 @@ export function Modals() {
     case 'custom-status':
       return <CustomStatusModal />;
     case 'user-profile':
-      return <UserProfileModal userId={modal.userId} guildId={modal.guildId} />;
+      return (
+        <UserProfileModal
+          userId={modal.userId}
+          guildId={modal.guildId}
+          snapshot={modal.snapshot}
+        />
+      );
     case 'join-invite':
       return <JoinInvite initialCode={modal.code ?? ''} />;
     case 'new-dm':
       return <NewDmModal />;
     case 'group-dm':
-      return <GroupDmModal dmId={modal.dmId} />;
+      return (
+        <Suspense fallback={null}>
+          <GroupDmModal dmId={modal.dmId} />
+        </Suspense>
+      );
+    case 'group-safety':
+      return (
+        <Suspense fallback={null}>
+          <GroupSafetyModal dmId={modal.dmId} />
+        </Suspense>
+      );
     case 'hangouts':
       return <HangoutsModal />;
     case 'notifications':
@@ -1036,7 +1059,13 @@ const REASONS = [
 function ReportModal({
   target,
 }: {
-  target: { userId?: string; messageId?: string; dmMessageId?: string; label: string };
+  target: {
+    userId?: string;
+    messageId?: string;
+    dmMessageId?: string;
+    dmId?: string;
+    label: string;
+  };
 }) {
   const [reason, setReason] = useState<(typeof REASONS)[number][0]>('spam');
   const [note, setNote] = useState('');
@@ -1051,6 +1080,7 @@ function ReportModal({
         userId: target.userId,
         messageId: target.messageId,
         dmMessageId: target.dmMessageId,
+        dmId: target.dmId,
         reason,
         note: note.trim() || undefined,
       });

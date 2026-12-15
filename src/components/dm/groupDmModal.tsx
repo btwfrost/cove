@@ -1,12 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, LogOut, UserPlus, Users } from 'lucide-react';
+import { Check, LogOut, Shield, UserPlus, Users } from 'lucide-react';
 import { api } from '../../lib/api';
-import { closeModal, refreshFriends, setActiveDm, store, toast, upsertDmSummary, useApp } from '../../lib/store';
+import { shownPresence } from '../../lib/presence';
+import {
+  closeModal,
+  openModal,
+  refreshFriends,
+  setActiveDm,
+  store,
+  toast,
+  upsertDmSummary,
+  useApp,
+} from '../../lib/store';
 import { markRecentDm } from '../../lib/dmList';
-import { leaveVoice } from '../../lib/socket';
 import type { User } from '../../lib/types';
 import { Avatar, Modal, inputClass } from '../ui';
-import { dmMembersOf } from './shared';
+import { openProfile } from '../userActions';
+import { dmMembersOf, removeGroupMember } from './shared';
 
 /**
  * Creates a group message, or edits one: name, friends to add, people to
@@ -18,6 +28,7 @@ export function GroupDmModal({ dmId }: { dmId?: string }) {
     dmId ? (state.dms.find((entry) => entry.dm.id === dmId)?.dm ?? null) : null,
   );
   const friends = useApp((state) => state.friends?.friends ?? []);
+  const presence = useApp((state) => state.presence);
   const [name, setName] = useState(dmId ? (dm?.name ?? '') : '');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
@@ -93,34 +104,10 @@ export function GroupDmModal({ dmId }: { dmId?: string }) {
 
   async function removePerson(person: User) {
     if (!dmId || busy) return;
+    if (!window.confirm(`Remove ${person.displayName} from the group?`)) return;
     setBusy(`remove:${person.id}`);
-    try {
-      const result = await api.removeDmMember(dmId, person.id);
-      if (person.id === me?.id) {
-        // The socket dm:removed event often arrives first and cleans up. Only
-        // show the leave notice if this response got here first.
-        const stillThere = store.get().dms.some((entry) => entry.dm.id === dmId);
-        if (stillThere) {
-          if (store.get().voice.channelId === `dm:${dmId}`) leaveVoice();
-          store.set((state) => ({
-            dms: state.dms.filter((entry) => entry.dm.id !== dmId),
-            dmCalls: Object.fromEntries(
-              Object.entries(state.dmCalls).filter(([id]) => id !== dmId),
-            ),
-            activeDmId: state.activeDmId === dmId ? null : state.activeDmId,
-          }));
-          closeModal();
-          toast('You left the group.', 'info');
-        }
-      } else if (result.dm) {
-        upsertDmSummary(result.dm, result.unread);
-        toast(`${person.displayName} removed from the group.`, 'info');
-      } else {
-        closeModal();
-      }
-    } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not remove that person.', 'error');
-    }
+    const ok = await removeGroupMember(dmId, person, me?.id);
+    if (ok && !store.get().dms.some((entry) => entry.dm.id === dmId)) closeModal();
     setBusy(null);
   }
 
@@ -268,21 +255,29 @@ export function GroupDmModal({ dmId }: { dmId?: string }) {
                   key={member.id}
                   className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-ink-750/60"
                 >
-                  <Avatar
-                    name={member.displayName}
-                    color={member.avatarColor}
-                    size={28}
-                    src={member.avatarUrl}
-                  />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-slate-100">
-                      {member.displayName}
-                      {self ? ' (you)' : ''}
+                  <button
+                    type="button"
+                    onClick={() => openProfile(member)}
+                    aria-label={`Open ${member.displayName}'s profile`}
+                    className="flex min-w-0 flex-1 items-center gap-3 rounded text-left transition hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tide-400"
+                  >
+                    <Avatar
+                      name={member.displayName}
+                      color={member.avatarColor}
+                      size={28}
+                      src={member.avatarUrl}
+                      status={shownPresence(presence, member, me?.id)}
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-slate-100">
+                        {member.displayName}
+                        {self ? ' (you)' : ''}
+                      </span>
+                      <span className="block truncate text-[11px] text-slate-500">
+                        @{member.username}
+                      </span>
                     </span>
-                    <span className="block truncate text-[11px] text-slate-500">
-                      @{member.username}
-                    </span>
-                  </span>
+                  </button>
                   {isGroup ? (
                     <button
                       type="button"
@@ -301,6 +296,22 @@ export function GroupDmModal({ dmId }: { dmId?: string }) {
             })}
           </div>
         </div>
+
+        {isGroup ? (
+          <button
+            type="button"
+            onClick={() => openModal({ kind: 'group-safety', dmId })}
+            className="flex w-full items-start gap-2.5 rounded-lg border border-ink-700 bg-ink-900/40 px-3 py-2 text-left transition hover:border-rose-500/40 hover:bg-ink-900/70"
+          >
+            <Shield size={15} className="mt-0.5 shrink-0 text-rose-300" />
+            <span className="min-w-0">
+              <span className="block text-xs font-medium text-slate-200">Group safety</span>
+              <span className="block text-[11px] text-slate-500">
+                Report the group, report or block a member, or leave.
+              </span>
+            </span>
+          </button>
+        ) : null}
 
         <div>
           <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
@@ -326,6 +337,7 @@ export function GroupDmModal({ dmId }: { dmId?: string }) {
                     color={friend.avatarColor}
                     size={28}
                     src={friend.avatarUrl}
+                    status={shownPresence(presence, friend, me?.id)}
                   />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium text-slate-100">

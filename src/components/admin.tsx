@@ -224,18 +224,22 @@ export function AdminPage() {
                   </span>
                   <span>{new Date(report.createdAt).toLocaleString()}</span>
                   {report.guildName ? <span>in {report.guildName}</span> : null}
+                  {report.dmName ? <span>in {report.dmName}</span> : null}
                 </div>
                 <p className="mt-1.5 text-sm text-slate-200">
                   {report.reporter.displayName}{' '}
                   <span className="text-slate-500">@{report.reporter.username}</span>
                   {report.target ? (
                     <>
-                      {' '}reported{' '}
+                      {' '}
+                      reported{' '}
                       <span className="text-slate-100">
                         {report.target.displayName}{' '}
                         <span className="text-slate-500">@{report.target.username}</span>
                       </span>
                     </>
+                  ) : report.dmName ? (
+                    <> reported this group</>
                   ) : null}
                 </p>
                 {report.note ? (

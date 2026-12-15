@@ -420,14 +420,21 @@ export type ModalState =
   | { kind: 'reaction-role'; messageId: string; channelId: string }
   | { kind: 'user-settings'; tab?: string }
   | { kind: 'custom-status' }
-  | { kind: 'user-profile'; userId: string; guildId?: string }
+  | { kind: 'user-profile'; userId: string; guildId?: string; snapshot?: User }
   | { kind: 'join-invite'; code?: string }
   | { kind: 'new-dm' }
   | { kind: 'group-dm'; dmId?: string }
+  | { kind: 'group-safety'; dmId: string }
   | { kind: 'hangouts' }
   | { kind: 'notifications'; guildId: string; channelId?: string; label: string }
   | { kind: 'inbox' }
   | {
       kind: 'report';
-      target: { userId?: string; messageId?: string; dmMessageId?: string; label: string };
+      target: {
+        userId?: string;
+        messageId?: string;
+        dmMessageId?: string;
+        dmId?: string;
+        label: string;
+      };
     };

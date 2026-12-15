@@ -454,6 +454,97 @@ export function upsertDmSummary(dm: DirectMessage, unread?: number) {
   }));
 }
 
+/** Clears every local trace of conversations that are gone. */
+export function dropLocalDms(ids: string[]) {
+  if (!ids.length) return;
+  const gone = new Set(ids);
+  store.set((state) => ({
+    dms: state.dms.filter((entry) => !gone.has(entry.dm.id)),
+    dmCalls: Object.fromEntries(Object.entries(state.dmCalls).filter(([id]) => !gone.has(id))),
+    dmMessages: Object.fromEntries(
+      Object.entries(state.dmMessages).filter(([id]) => !gone.has(id)),
+    ),
+    dmRead: Object.fromEntries(Object.entries(state.dmRead).filter(([id]) => !gone.has(id))),
+    typing: Object.fromEntries(Object.entries(state.typing).filter(([id]) => !gone.has(id))),
+    activeDmId: state.activeDmId && gone.has(state.activeDmId) ? null : state.activeDmId,
+  }));
+}
+
+/** Drops group rings and typing labels from people who are no longer members. */
+export function pruneGroupDmState(dm: DirectMessage) {
+  if (!dm.isGroup) return;
+  const memberIds = new Set((dm.members ?? []).map((member) => member.id));
+  store.set((state) => {
+    const calls = Object.entries(state.dmCalls);
+    const keptCalls = calls.filter(([id, call]) => id !== dm.id || memberIds.has(call.userId));
+    const callsChanged = keptCalls.length !== calls.length;
+    const typers = state.typing[dm.id];
+    const keptTypers = typers?.filter((entry) => memberIds.has(entry.userId));
+    const typingChanged = Boolean(typers && keptTypers && keptTypers.length !== typers.length);
+    if (!callsChanged && !typingChanged) return {};
+    return {
+      ...(callsChanged ? { dmCalls: Object.fromEntries(keptCalls) } : {}),
+      ...(typingChanged && keptTypers
+        ? { typing: { ...state.typing, [dm.id]: keptTypers } }
+        : {}),
+    };
+  });
+}
+
+/**
+ * Removes a newly blocked person from local conversations in one update:
+ * a one to one chat goes, a shared group drops them, and a group left with
+ * fewer than two people closes. Returns the ids of closed conversations.
+ */
+export function applyBlockLocally(userId: string): string[] {
+  const before = store.get();
+  const surviving = before.dms.flatMap((entry) => {
+    if (!entry.dm.isGroup) return entry.dm.peer?.id === userId ? [] : [entry];
+    const members = entry.dm.members ?? [];
+    if (!members.some((member) => member.id === userId)) return [entry];
+    const rest = members.filter((member) => member.id !== userId);
+    if (rest.length < 2) return [];
+    return [{ ...entry, dm: { ...entry.dm, members: rest } }];
+  });
+  const survivingById = new Map(surviving.map((entry) => [entry.dm.id, entry]));
+  const removed = new Set(
+    before.dms.map((entry) => entry.dm.id).filter((id) => !survivingById.has(id)),
+  );
+  store.set((state) => {
+    const typing: typeof state.typing = {};
+    for (const [id, list] of Object.entries(state.typing)) {
+      if (removed.has(id)) continue;
+      const entry = survivingById.get(id);
+      if (!entry?.dm.isGroup) {
+        typing[id] = list;
+        continue;
+      }
+      const memberIds = new Set((entry.dm.members ?? []).map((member) => member.id));
+      typing[id] = list.filter((item) => memberIds.has(item.userId));
+    }
+    return {
+      dms: surviving,
+      dmCalls: Object.fromEntries(
+        Object.entries(state.dmCalls).filter(([id, call]) => {
+          if (removed.has(id)) return false;
+          const entry = survivingById.get(id);
+          if (entry?.dm.isGroup) {
+            return Boolean((entry.dm.members ?? []).some((member) => member.id === call.userId));
+          }
+          return true;
+        }),
+      ),
+      typing,
+      dmMessages: Object.fromEntries(
+        Object.entries(state.dmMessages).filter(([id]) => !removed.has(id)),
+      ),
+      dmRead: Object.fromEntries(Object.entries(state.dmRead).filter(([id]) => !removed.has(id))),
+      activeDmId: state.activeDmId && removed.has(state.activeDmId) ? null : state.activeDmId,
+    };
+  });
+  return [...removed];
+}
+
 export function dismissDmCall(dmId: string) {
   store.set((state) => {
     if (!state.dmCalls[dmId]) return {};

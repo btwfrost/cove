@@ -31,6 +31,7 @@ export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
   const attaching = useRef(false);
   const [gifOpen, setGifOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const [mention, setMention] = useState<MentionState>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -56,6 +57,16 @@ export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
   );
 
   const typers = useApp((state) => state.typing[dmId] ?? NO_TYPERS);
+  const hasTyping = typers.some((entry) => entry.until > now);
+
+  // A typing label must clear even when nobody sends another key press. The
+  // timer stops once the last label has expired.
+  useEffect(() => {
+    if (!hasTyping) return;
+    setNow(Date.now());
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [hasTyping]);
 
   useEffect(() => {
     setValue('');
@@ -131,7 +142,7 @@ export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
     if (fileRef.current) fileRef.current.value = '';
   }
 
-  const typing = typers.filter((entry) => entry.until > Date.now());
+  const typing = typers.filter((entry) => entry.until > now);
   const typingLabel =
     typing.length === 1
       ? `${typing[0].displayName} is typing…`
@@ -192,6 +203,7 @@ export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
     if (sent) {
       setValue('');
       setMedia([]);
+      typingAt.current = 0;
       if (textareaRef.current) textareaRef.current.style.height = 'auto';
     }
     setSending(false);

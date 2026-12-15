@@ -130,8 +130,19 @@ export function DmSidebar() {
               const isGroup = Boolean(dm.isGroup);
               const title = dmTitle(dm, me?.id);
               const face = isGroup ? dmAvatarMember(dm, me?.id) : dm.peer;
-              const status =
-                !isGroup && dm.peer ? shownPresence(presence, dm.peer, me?.id) : undefined;
+              const groupOnline =
+                isGroup &&
+                (dm.members ?? []).some(
+                  (member) =>
+                    member.id !== me?.id && shownPresence(presence, member, me?.id) === 'online',
+                );
+              const status = isGroup
+                ? groupOnline
+                  ? 'online'
+                  : undefined
+                : dm.peer
+                  ? shownPresence(presence, dm.peer, me?.id)
+                  : undefined;
               return (
                 <button
                   key={entry.dm.id}

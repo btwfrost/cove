@@ -50,8 +50,8 @@ export function BlockedPeople() {
         <Ban size={15} className="text-rose-300" /> Blocked people
       </p>
       <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
-        A blocked person cannot message you, call you, or send a friend request. They are not told
-        about the block.
+        A blocked person cannot message you, call you, or send a friend request. They are also
+        removed from groups you share. They are not told who blocked them.
       </p>
 
       {loading ? (

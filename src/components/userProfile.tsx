@@ -44,9 +44,11 @@ import { customStatusLabel } from '../lib/customStatus';
 export function UserProfileModal({
   userId,
   guildId,
+  snapshot,
 }: {
   userId: string;
   guildId?: string;
+  snapshot?: User;
 }) {
   const me = useApp((state) => state.user);
   const guilds = useApp((state) => state.guilds);
@@ -67,10 +69,13 @@ export function UserProfileModal({
     : null;
   const member = guild?.members.find((entry) => entry.id === userId) ?? null;
   const dmPeer = dms.find((entry) => entry.dm.peer?.id === userId)?.dm.peer ?? null;
+  const dmMember =
+    dms.flatMap((entry) => entry.dm.members ?? []).find((entry) => entry.id === userId) ?? null;
   const friend = friends?.friends.find((entry) => entry.id === userId) ?? null;
   const incoming = friends?.incoming.find((entry) => entry.user.id === userId)?.user ?? null;
   const outgoing = friends?.outgoing.find((entry) => entry.user.id === userId)?.user ?? null;
-  const person: GuildMember | User | null = member ?? dmPeer ?? friend ?? incoming ?? outgoing ?? null;
+  const person: GuildMember | User | null =
+    member ?? dmPeer ?? dmMember ?? friend ?? incoming ?? outgoing ?? snapshot ?? null;
 
   useEffect(() => {
     if (!friends) void refreshFriends();
