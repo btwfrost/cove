@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The home page now points at fresh logo, icon and screenshot URLs, and unhashed pictures revalidate at the edge, so a CDN cache cannot keep showing the old teal homepage after a deploy.
+
 - Cove now runs in Tokyo as well as London, Virginia, Frankfurt, Singapore and San Jose: one small machine in each of the six regions Fly lists, for about $15.50 a month before tax (inside the $20 budget). The home page and status page show all six places, and the status page shows each one's state and round-trip time.
 
 - GIFs picked from Giphy no longer fail as "too large": the picker chooses a smaller Giphy rendition that fits within 10 MB, and the server falls back to a smaller rendition when a pasted Giphy link is over the cap. Previews use the same 10 MB limit.

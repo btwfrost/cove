@@ -699,10 +699,12 @@ if (fs.existsSync(indexFile)) {
       index: false,
       setHeaders(res, filePath) {
         if (filePath.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache');
-        // Pictures change only at deploy time, so a day of caching saves the
-        // same 30 KB download on every visit.
+        // Unhashed pictures and icons keep their name across releases. Let the
+        // edge hold a copy for a minute and make browsers revalidate with the
+        // ETag, so a deploy that changes the logo or a screenshot shows up
+        // instead of a day-old cached copy.
         if (/\.(webp|png|jpe?g|svg|woff2?)$/i.test(filePath)) {
-          res.setHeader('Cache-Control', 'public, max-age=86400');
+          res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
         }
         if (filePath.endsWith('index.html')) {
           // The page shell changes only at deploy time, so the edge may keep it

@@ -128,7 +128,7 @@ const STYLE = `
 
 const HEADER = `
     <header>
-      <img src="/logo.svg" alt="Cove logo" width="32" height="32" />
+      <img src="/logo.svg?v=2" alt="Cove logo" width="32" height="32" />
       <a class="name" href="/">Cove</a>
       <nav>
         <a href="/servers" class="hide-phone">Servers</a>
@@ -147,7 +147,7 @@ const LANDING_HEADER = `
     <header class="l-bar">
       <div class="l-bar-in">
         <a class="l-brand" href="/" aria-label="Cove home">
-          <img src="/logo.svg" alt="" width="30" height="30" />
+          <img src="/logo.svg?v=2" alt="" width="30" height="30" />
           <span>Cove</span>
         </a>
         <nav class="l-nav" aria-label="Main">
@@ -173,7 +173,7 @@ const LANDING_FOOTER = `
       <div class="l-foot-top">
         <div class="l-foot-brand">
           <a class="l-brand" href="/">
-            <img src="/logo.svg" alt="" width="30" height="30" />
+            <img src="/logo.svg?v=2" alt="" width="30" height="30" />
             <span>Cove</span>
           </a>
           <p>Chat and voice for friends, clubs and small teams. Use it free at
@@ -317,7 +317,7 @@ export function page({
     <meta name="twitter:description" content="${safeDescription}" />
     <meta name="twitter:image" content="${ORIGIN}${image}" />
     <meta name="twitter:image:alt" content="${imageAlt}" />
-    <link rel="icon" type="image/svg+xml" href="/logo.svg" />${preload ? `\n    <link rel="preload" as="image" href="${preload}" fetchpriority="high" />` : ''}
+    <link rel="icon" type="image/svg+xml" href="/logo.svg?v=2" />${preload ? `\n    <link rel="preload" as="image" href="${preload}" fetchpriority="high" />` : ''}
     <style>${STYLE}${css}</style>${pageSchema ? `\n    <script type="application/ld+json">\n${pageSchema}\n    </script>` : ''}
   </head>
   <body>
@@ -727,7 +727,7 @@ function downloadJsonLd(build) {
       softwareVersion: build.version,
       downloadUrl: `${ORIGIN}/download/windows`,
       fileSize: `${build.mb}MB`,
-      screenshot: `${ORIGIN}/landing-app.webp`,
+      screenshot: `${ORIGIN}/landing-app.webp?v=2`,
       license: 'https://github.com/btwfrost/cove/blob/main/LICENSE',
       codeRepository: 'https://github.com/btwfrost/cove',
       offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },

@@ -476,10 +476,10 @@ const BODY = `
               <span class="l-shot-voice"><span class="l-live"></span> Lounge is open</span>
             </div>
             <picture>
-              <source media="(max-width: 700px)" srcset="/landing-app-phone.webp" width="760" height="1559" />
+              <source media="(max-width: 700px)" srcset="/landing-app-phone.webp?v=2" width="760" height="1559" />
               <img
-                src="/landing-app.webp"
-                srcset="/landing-app-small.webp 760w, /landing-app.webp 1440w"
+                src="/landing-app.webp?v=2"
+                srcset="/landing-app-small.webp?v=2 760w, /landing-app.webp?v=2 1440w"
                 sizes="(max-width: 959px) 92vw, 640px"
                 width="1440" height="900" fetchpriority="high" decoding="async"
                 alt="The Cove app on a desktop: a server called Pinewood with text channels and a voice room, a conversation between four friends in #general, and the list of members online on the right."
@@ -793,7 +793,7 @@ function structuredData(build) {
           applicationCategory: 'CommunicationApplication',
           operatingSystem: 'Web, Windows 10, Windows 11',
           softwareVersion: build.version,
-          screenshot: `${PUBLIC_ORIGIN}/landing-app.webp`,
+          screenshot: `${PUBLIC_ORIGIN}/landing-app.webp?v=2`,
           downloadUrl: `${PUBLIC_ORIGIN}/download/windows`,
           fileSize: `${build.mb}MB`,
           license: 'https://github.com/btwfrost/cove/blob/main/LICENSE',
@@ -930,7 +930,7 @@ export function landingPage(servers = []) {
           .join(''),
       ),
     jsonLd: structuredData(build),
-    preload: '/landing-app.webp',
+    preload: '/landing-app.webp?v=2',
     css: CSS,
     chrome: 'landing',
   });
