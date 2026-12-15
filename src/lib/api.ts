@@ -1,4 +1,6 @@
+import type { Appearance } from './theme';
 import type {
+  AccountSession,
   AuditEntry,
   BotListing,
   Bootstrap,
@@ -7,7 +9,14 @@ import type {
   ChannelOverride,
   DirectMessage,
   DirectoryServer,
+  DmInvite,
+  DmInviteLink,
+  DmNotifyPref,
   DmSummary,
+  MessageDraft,
+  MissedCall,
+  ReportContext,
+  ScheduledMessage,
   EmailInvite,
   Friends,
   Guild,
@@ -22,6 +31,7 @@ import type {
   ReactionRole,
   SavedMessage,
   SearchUser,
+  ServerLayout,
   User,
 } from './types';
 
@@ -96,12 +106,14 @@ export const api = {
         target: { id: string; username: string; displayName: string } | null;
         guildName: string | null;
         dmName: string | null;
+        context: ReportContext | null;
+        operatorNote: string | null;
       }[];
     }>('/reports'),
-  markReport: (id: string, handled: boolean) =>
-    request<{ ok: true; handled: boolean }>(`/reports/${id}`, {
+  markReport: (id: string, body: { handled?: boolean; operatorNote?: string | null }) =>
+    request<{ ok: true; handled: boolean; operatorNote: string | null }>(`/reports/${id}`, {
       method: 'PATCH',
-      body: json({ handled }),
+      body: json(body),
     }),
   operatorContact: () =>
     request<{
@@ -213,6 +225,20 @@ export const api = {
 
   dismissOnboarding: () =>
     request<{ ok: true }>('/me/onboarding/dismiss', { method: 'POST' }),
+
+  /** Save the theme, background and dim level to this account for every device. */
+  saveAppearance: (appearance: Appearance) =>
+    request<{ appearance: Appearance }>('/account/appearance', {
+      method: 'PUT',
+      body: json({ appearance }),
+    }),
+
+  /** Save server folders and order to this account for every device. */
+  saveServerLayout: (serverLayout: ServerLayout) =>
+    request<{ serverLayout: ServerLayout }>('/account/server-layout', {
+      method: 'PUT',
+      body: json({ serverLayout }),
+    }),
 
   changeEmail: (body: { email: string; password: string; code?: string }) =>
     request<{ ok: true; pendingEmail: string; debugCode?: string }>('/me/email', {
@@ -442,6 +468,60 @@ export const api = {
     request<{ ok: true }>(`/dms/${dmId}/typing`, { method: 'POST' }),
   declineCall: (dmId: string) =>
     request<{ ok: true }>(`/dms/${dmId}/decline-call`, { method: 'POST' }),
+
+  dmNotify: (dmId: string) => request<DmNotifyPref>(`/dms/${dmId}/notify`),
+  setDmNotify: (dmId: string, pref: DmNotifyPref) =>
+    request<{ ok: true; level: string; sound: boolean }>(`/dms/${dmId}/notify`, {
+      method: 'PUT',
+      body: json(pref),
+    }),
+  dmInvites: () => request<{ invites: DmInvite[] }>('/dm-invites'),
+  sendDmInvite: (dmId: string, userId: string) =>
+    request<{ ok: true; inviteId: string }>(`/dms/${dmId}/invites`, {
+      method: 'POST',
+      body: json({ userId }),
+    }),
+  acceptDmInvite: (id: string) =>
+    request<DmSummary>(`/dm-invites/${id}/accept`, { method: 'POST' }),
+  declineDmInvite: (id: string) =>
+    request<{ ok: true }>(`/dm-invites/${id}/decline`, { method: 'POST' }),
+  dmInviteLink: (dmId: string) => request<{ link: DmInviteLink | null }>(`/dms/${dmId}/invite-link`),
+  createDmInviteLink: (dmId: string) =>
+    request<{ link: DmInviteLink }>(`/dms/${dmId}/invite-link`, { method: 'POST' }),
+  revokeDmInviteLink: (dmId: string) =>
+    request<{ ok: true }>(`/dms/${dmId}/invite-link`, { method: 'DELETE' }),
+  joinDmInviteLink: (code: string) =>
+    request<DmSummary>(`/dm-invite-links/${encodeURIComponent(code)}/join`, { method: 'POST' }),
+  missedCalls: (dmId: string) => request<{ missed: MissedCall[] }>(`/dms/${dmId}/missed`),
+  reportMissedCall: (dmId: string, callerId: string) =>
+    request<{ missed: MissedCall }>(`/dms/${dmId}/missed`, {
+      method: 'POST',
+      body: json({ callerId }),
+    }),
+  dismissMissedCall: (dmId: string, missedId: string) =>
+    request<{ ok: true }>(`/dms/${dmId}/missed/${missedId}`, { method: 'DELETE' }),
+
+  sessions: () =>
+    request<{ sessions: AccountSession[]; logins: { id: string; device: string; at: number }[] }>(
+      '/account/sessions',
+    ),
+  signOutSession: (id: string) =>
+    request<{ ok: true }>(`/account/sessions/${id}`, { method: 'DELETE' }),
+  signOutOtherSessions: () =>
+    request<{ ok: true; signedOut: number }>('/account/sessions', { method: 'DELETE' }),
+
+  drafts: () => request<{ drafts: MessageDraft[] }>('/drafts'),
+  saveDraft: (scope: string, content: string) =>
+    request<{ ok: true; saved: boolean }>('/drafts', { method: 'PUT', body: json({ scope, content }) }),
+  scheduled: () => request<{ scheduled: ScheduledMessage[] }>('/scheduled'),
+  scheduleMessage: (body: {
+    scope: 'channel' | 'dm';
+    targetId: string;
+    content: string;
+    sendAt: number;
+  }) => request<{ scheduled: ScheduledMessage }>('/scheduled', { method: 'POST', body: json(body) }),
+  cancelScheduled: (id: string) =>
+    request<{ ok: true }>(`/scheduled/${id}`, { method: 'DELETE' }),
 
   twoFactorSetup: (password: string) =>
     request<{ secret: string; otpauthUrl: string; recoveryCodes: string[] }>('/2fa/setup', {

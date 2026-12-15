@@ -350,7 +350,16 @@ try {
   note(groupRinging, 'both other group members ring with the group call label');
   if (!groupRinging) throw new Error('group did not ring');
 
-  await g2.page.getByRole('button', { name: 'Join', exact: true }).first().click();
+  // A reload while the call is open loses socket events. The DM list carries
+  // the server's active-call snapshot, so the Join call card must still show.
+  await g2.page.reload({ waitUntil: 'domcontentloaded' });
+  await g2.page.locator('[title="Call"]').first().waitFor({ timeout: 20000 });
+  const joinCardAfterReload = await until(
+    async () => (await g2.page.getByRole('button', { name: 'Join call', exact: true }).count()) > 0,
+    20000,
+  );
+  note(joinCardAfterReload, 'a reloaded member still sees the Join call card');
+  await g2.page.getByRole('button', { name: 'Join call', exact: true }).first().click();
   const g2Joined = await until(
     async () => (await g2.page.locator(`text=In ${groupName} call`).count()) > 0,
     20000,
@@ -369,6 +378,24 @@ try {
   );
   note(g3Joined, 'the third member joins the same group call');
   if (!g3Joined) throw new Error('third member did not join');
+
+  const mixerSlider = g2.page.getByLabel('Volume for Call G1');
+  const mixerShown = await mixerSlider
+    .waitFor({ timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  note(mixerShown, 'a call volume slider shows for another member');
+  if (mixerShown) {
+    await mixerSlider.fill('50');
+    const saved = await g2.page.evaluate(() => localStorage.getItem('cove.volumes'));
+    let volumes = {};
+    try {
+      volumes = JSON.parse(saved ?? '{}');
+    } catch {
+      volumes = {};
+    }
+    note(volumes[g1.user.id] === 0.5, 'the per-person volume is kept on this device');
+  }
 
   // A camera from the middle member must reach both of the others, which
   // proves the browser mesh carries more than one peer in a group call.

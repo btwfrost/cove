@@ -7,7 +7,6 @@ import type { ChannelPermissionName, Guild } from '../lib/types';
 import { Button, Field, Modal, inputClass } from './ui';
 import { NewDmModal } from './direct';
 import { GuildSettings } from './guildSettings';
-import { UserSettings } from './userSettings';
 import { UserProfileModal } from './userProfile';
 import { ReactionRoleModal } from './reactionRole';
 import { HangoutsModal } from './hangouts';
@@ -21,6 +20,12 @@ const GroupDmModal = lazy(() =>
 );
 const GroupSafetyModal = lazy(() =>
   import('./dm/groupSafetyModal').then((module) => ({ default: module.GroupSafetyModal })),
+);
+const ScheduleModal = lazy(() =>
+  import('./scheduleModal').then((module) => ({ default: module.ScheduleModal })),
+);
+const UserSettings = lazy(() =>
+  import('./userSettings').then((module) => ({ default: module.UserSettings })),
 );
 
 export function Modals() {
@@ -62,7 +67,11 @@ export function Modals() {
     case 'reaction-role':
       return <ReactionRoleModal messageId={modal.messageId} channelId={modal.channelId} />;
     case 'user-settings':
-      return <UserSettings initialTab={modal.tab} />;
+      return (
+        <Suspense fallback={null}>
+          <UserSettings initialTab={modal.tab} />
+        </Suspense>
+      );
     case 'custom-status':
       return <CustomStatusModal />;
     case 'user-profile':
@@ -87,6 +96,12 @@ export function Modals() {
       return (
         <Suspense fallback={null}>
           <GroupSafetyModal dmId={modal.dmId} />
+        </Suspense>
+      );
+    case 'schedule':
+      return (
+        <Suspense fallback={null}>
+          <ScheduleModal scope={modal.scope} targetId={modal.targetId} initial={modal.initial} />
         </Suspense>
       );
     case 'hangouts':

@@ -1,14 +1,19 @@
-import { useEffect } from 'react';
-import { Bell, Plus, Users, UsersRound } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Bell, Check, Plus, Users, UsersRound, X } from 'lucide-react';
 import {
   openFriends,
   refreshDms,
   setActiveDm,
   store,
+  toast,
   unreadChannelRows,
+  upsertDmSummary,
   useApp,
 } from '../../lib/store';
+import { api } from '../../lib/api';
 import { prefetchDm } from '../../lib/chat';
+import { markRecentDm } from '../../lib/dmList';
+import type { DmInvite } from '../../lib/types';
 import { Avatar } from '../ui';
 import { shownPresence } from '../../lib/presence';
 import { UserPanel } from '../panels';
@@ -44,6 +49,9 @@ export function DmSidebar() {
   const presence = useApp((state) => state.presence);
   const me = useApp((state) => state.user);
   const dmCalls = useApp((state) => state.dmCalls);
+  const invitesVersion = useApp((state) => state.invitesVersion);
+  const [invites, setInvites] = useState<DmInvite[]>([]);
+  const [inviteBusy, setInviteBusy] = useState<string | null>(null);
   const unreadDms = dms.reduce((total, entry) => total + (entry.unread > 0 ? 1 : 0), 0);
   const unreadChannels = useApp((state) => unreadChannelRows(state));
   const inboxCount = incoming + unreadDms + unreadChannels.length;
@@ -52,6 +60,47 @@ export function DmSidebar() {
     if (!store.get().dms.length) void refreshDms();
     return stopDmPrefetch;
   }, []);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .dmInvites()
+      .then((result) => {
+        if (alive) setInvites(result.invites);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [me?.id, invitesVersion]);
+
+  async function acceptInvite(invite: DmInvite) {
+    if (inviteBusy) return;
+    setInviteBusy(invite.id);
+    try {
+      const result = await api.acceptDmInvite(invite.id);
+      setInvites((list) => list.filter((item) => item.id !== invite.id));
+      markRecentDm(result.dm.id);
+      upsertDmSummary(result.dm, result.unread);
+      setActiveDm(result.dm.id);
+      toast(`You joined ${invite.groupName ?? 'the group'}.`, 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not join the group.', 'error');
+    }
+    setInviteBusy(null);
+  }
+
+  async function declineInvite(invite: DmInvite) {
+    if (inviteBusy) return;
+    setInviteBusy(invite.id);
+    try {
+      await api.declineDmInvite(invite.id);
+      setInvites((list) => list.filter((item) => item.id !== invite.id));
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not decline the invitation.', 'error');
+    }
+    setInviteBusy(null);
+  }
 
   const navRow =
     'flex h-10 w-full items-center gap-3 rounded-[4px] px-2 text-left text-[15px] font-medium transition';
@@ -114,6 +163,58 @@ export function DmSidebar() {
       </div>
 
       <div className="mt-4 flex-1 overflow-y-auto px-2 pb-3">
+        {invites.length > 0 ? (
+          <div className="mb-3">
+            <p className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-[0.02em] text-ink-400">
+              Group invitations
+            </p>
+            <div className="space-y-1">
+              {invites.map((invite) => (
+                <div
+                  key={invite.id}
+                  className="rounded-[4px] border border-ink-700 bg-ink-900/50 px-2 py-2"
+                >
+                  <div className="flex items-center gap-2">
+                    <Avatar
+                      name={invite.groupName ?? invite.inviter?.displayName ?? 'Group'}
+                      color={invite.inviter?.avatarColor ?? '#5865f2'}
+                      size={26}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-xs font-medium text-white">
+                        {invite.groupName ?? 'Group message'}
+                      </p>
+                      <p className="truncate text-[10px] text-slate-500">
+                        {invite.inviter?.displayName ?? 'Someone'} invited you
+                      </p>
+                    </div>
+                  </div>
+                  <div className="mt-1.5 flex gap-1.5">
+                    <button
+                      type="button"
+                      disabled={inviteBusy === invite.id}
+                      onClick={() => void acceptInvite(invite)}
+                      aria-label={`Accept invite to ${invite.groupName ?? 'group'}`}
+                      className="flex flex-1 items-center justify-center gap-1 rounded-[4px] bg-tide-400 px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-tide-500 disabled:opacity-50"
+                    >
+                      <Check size={11} /> Accept
+                    </button>
+                    <button
+                      type="button"
+                      disabled={inviteBusy === invite.id}
+                      onClick={() => void declineInvite(invite)}
+                      aria-label={`Decline invite to ${invite.groupName ?? 'group'}`}
+                      className="flex flex-1 items-center justify-center gap-1 rounded-[4px] border border-ink-600 px-2 py-1 text-[11px] text-slate-300 transition hover:border-rose-500/50 hover:text-rose-200 disabled:opacity-50"
+                    >
+                      <X size={11} /> Decline
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         <p className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-[0.02em] text-ink-400">
           Direct messages
         </p>

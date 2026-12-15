@@ -41,13 +41,20 @@ export function CallRinger() {
   useEffect(() => {
     for (const [dmId, call] of Object.entries(calls)) {
       if (voice.channelId === `dm:${dmId}` || timers.current.has(dmId)) continue;
+      const entry = store.get().dms.find((item) => item.dm.id === dmId);
+      const isGroup = Boolean(entry?.dm.isGroup);
+      // A group ring stops after 30 seconds. The server records the missed
+      // call and sends a `dm:missed` event, so a closed tab, an offline
+      // phone, a Do Not Disturb member and a reloaded page still get the
+      // entry. A direct call keeps its 45-second ring.
       const timer = window.setTimeout(() => {
         timers.current.delete(dmId);
         dismissDmCall(dmId);
-        const entry = store.get().dms.find((item) => item.dm.id === dmId);
-        if (!entry?.dm.isGroup) void api.declineCall(dmId);
-        toast(`Missed call from ${call.displayName}.`, 'info');
-      }, 45_000);
+        if (!isGroup) {
+          void api.declineCall(dmId);
+          toast(`Missed call from ${call.displayName}.`, 'info');
+        }
+      }, isGroup ? 30_000 : 45_000);
       timers.current.set(dmId, timer);
     }
     for (const [dmId, timer] of timers.current) {

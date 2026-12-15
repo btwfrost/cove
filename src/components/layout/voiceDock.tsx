@@ -11,8 +11,10 @@ import {
   screenShares,
   screensVersion,
   selfLevelValue,
+  holdToTalkEnabled,
   setDeafened,
   setMuted,
+  setPushToTalk,
   startCamera,
   startScreenShare,
   stopCamera,
@@ -29,6 +31,7 @@ import { CameraMenu } from '../cameraMenu';
 import { VideoSurface } from '../videoSurface';
 import { ScreenCard } from '../screenCard';
 import { CallQualityDot } from '../callQuality';
+import { VoiceMixer } from '../voiceMixer';
 
 /** An empty room is closed after this long, so a call cannot sit open all day. */
 const ALONE_LIMIT_MS = 60 * 60 * 1000;
@@ -50,6 +53,13 @@ export function VoiceDock() {
   const channel = useApp((state) =>
     state.voice.channelId ? channelById(state, state.voice.channelId)?.channel ?? null : null,
   );
+  const guild = useApp((state) => guildById(state, state.activeGuildId));
+  const mixerPeople = room
+    .filter((person) => person.userId !== me?.id)
+    .map((person) => ({
+      id: person.userId,
+      name: guild?.members.find((member) => member.id === person.userId)?.displayName ?? 'Someone',
+    }));
   const speakingNow = Boolean(me?.id && voice.speaking[me.id] && !voice.muted && !voice.deafened);
 
   // Wait a full hour with nobody else in the call, then close it for the user.
@@ -127,7 +137,17 @@ export function VoiceDock() {
         >
           <IconButton
             active={voice.muted || voice.deafened || speakingNow}
-            onClick={() => setMuted(!voice.muted)}
+            onClick={() => {
+              if (!holdToTalkEnabled()) setMuted(!voice.muted);
+            }}
+            onPointerDown={(event) => {
+              if (!holdToTalkEnabled() || voice.deafened) return;
+              event.preventDefault();
+              event.currentTarget.setPointerCapture?.(event.pointerId);
+              setPushToTalk(true);
+            }}
+            onPointerUp={() => setPushToTalk(false)}
+            onPointerLeave={() => setPushToTalk(false)}
             title={voice.muted ? 'Unmute' : speakingNow ? 'Talking' : 'Mute'}
           >
             {voice.muted || voice.deafened ? (
@@ -174,6 +194,7 @@ export function VoiceDock() {
           </IconButton>
         ) : null}
       </div>
+      <VoiceMixer people={mixerPeople} />
       <div
         className="mt-2 h-1 overflow-hidden rounded-full bg-ink-700/70"
         role="meter"

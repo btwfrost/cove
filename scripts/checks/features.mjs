@@ -221,6 +221,8 @@ async function runTest(t) {
       COVE_PERM_CACHE_MS: '0',
       SITE_ORIGIN: base,
       OPERATOR_USERNAME: 'feature_owner',
+      COVE_ANALYTICS: 'on',
+      COVE_RING_TIMEOUT_MS: '1500',
       DISCORD_API_BASE: discordMock.url,
       DISCORD_MEDIA_BASE: discordMock.url,
     },
@@ -1953,6 +1955,722 @@ async function runTest(t) {
     groupmateSocket.ws.close();
     groupLateSocket.ws.close();
   }
+
+  /* --------------------------------------- notices, invites, sessions, plans */
+
+  const comfortGuestId = crypto.randomUUID();
+  const declineGuestId = crypto.randomUUID();
+  const sessionUserId = crypto.randomUUID();
+  for (const [id, username, name] of [
+    [comfortGuestId, 'feature_comfort', 'Feature Comfort'],
+    [declineGuestId, 'feature_decline', 'Feature Decline'],
+    [sessionUserId, 'feature_session', 'Feature Session'],
+  ]) {
+    await db.run(
+      `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
+       VALUES ($1, $2, $3, $4, '#8cd6ff', '1000', 'online', $5)`,
+      [id, username, name, hashPassword(password), now],
+    );
+  }
+  const comfortGuest = await login(base, 'feature_comfort', password);
+  const declineGuest = await login(base, 'feature_decline', password);
+  for (const friendId of [comfortGuestId, declineGuestId, outsiderId]) {
+    await db.run(
+      "INSERT INTO friendships (id, requester_id, addressee_id, status, created_at) VALUES ($1, $2, $3, 'accepted', $4)",
+      [crypto.randomUUID(), ownerId, friendId, now],
+    );
+  }
+
+  const comfortGroupCreate = await apiFetch(base, '/api/dms/group', {
+    method: 'POST',
+    cookie: owner,
+    body: { userIds: [memberId, comfortGuestId], name: 'Comfort Crew' },
+  });
+  assert.equal(comfortGroupCreate.status, 201, `comfort group: ${JSON.stringify(comfortGroupCreate.data)}`);
+  const comfortGroup = comfortGroupCreate.data.dm;
+
+  // Group notice choices: mentions only still rings for a mention, and a muted
+  // group drops both the sound flag and the phone push.
+  const defaultNotify = await apiFetch(base, `/api/dms/${comfortGroup.id}/notify`, {
+    cookie: comfortGuest,
+  });
+  assert.deepEqual(defaultNotify.data, { level: 'all', sound: true });
+  const guestNotify = await apiFetch(base, `/api/dms/${comfortGroup.id}/notify`, {
+    method: 'PUT',
+    cookie: comfortGuest,
+    body: { level: 'mentions', sound: true },
+  });
+  assert.equal(guestNotify.status, 200);
+  const memberNotify = await apiFetch(base, `/api/dms/${comfortGroup.id}/notify`, {
+    method: 'PUT',
+    cookie: member,
+    body: { level: 'none', sound: true },
+  });
+  assert.equal(memberNotify.status, 200);
+
+  const notifyOwnerSocket = await socketFor(owner);
+  const notifyMemberSocket = await socketFor(member);
+  const notifyGuestSocket = await socketFor(comfortGuest);
+  try {
+    const quietPost = await apiFetch(base, `/api/dms/${comfortGroup.id}/messages`, {
+      method: 'POST',
+      cookie: owner,
+      body: { content: 'Quiet group line.', id: crypto.randomUUID() },
+    });
+    assert.equal(quietPost.status, 201);
+    const quietId = quietPost.data.message.id;
+    const quietGuest = await notifyGuestSocket.next(
+      (data) => data.type === 'dm:create' && data.message?.id === quietId,
+    );
+    assert.equal(quietGuest.silent, true, 'mentions-only without a mention is silent');
+    const quietMember = await notifyMemberSocket.next(
+      (data) => data.type === 'dm:create' && data.message?.id === quietId,
+    );
+    assert.equal(quietMember.silent, true, 'a muted group message is silent');
+
+    const mentionPost = await apiFetch(base, `/api/dms/${comfortGroup.id}/messages`, {
+      method: 'POST',
+      cookie: owner,
+      body: { content: 'Hello @feature_comfort please look.', id: crypto.randomUUID() },
+    });
+    assert.equal(mentionPost.status, 201);
+    const mentionId = mentionPost.data.message.id;
+    const mentionGuest = await notifyGuestSocket.next(
+      (data) => data.type === 'dm:create' && data.message?.id === mentionId,
+    );
+    assert.equal(mentionGuest.silent, false, 'a mention breaks through mentions-only');
+    const mentionMember = await notifyMemberSocket.next(
+      (data) => data.type === 'dm:create' && data.message?.id === mentionId,
+    );
+    assert.equal(mentionMember.silent, true, 'a muted group stays silent even for a mention');
+
+    const soundOffSave = await apiFetch(base, `/api/dms/${comfortGroup.id}/notify`, {
+      method: 'PUT',
+      cookie: comfortGuest,
+      body: { level: 'all', sound: false },
+    });
+    assert.equal(soundOffSave.status, 200);
+    const soundOffPost = await apiFetch(base, `/api/dms/${comfortGroup.id}/messages`, {
+      method: 'POST',
+      cookie: owner,
+      body: { content: 'Quiet line with sound off.', id: crypto.randomUUID() },
+    });
+    assert.equal(soundOffPost.status, 201);
+    const soundOffGuest = await notifyGuestSocket.next(
+      (data) => data.type === 'dm:create' && data.message?.id === soundOffPost.data.message.id,
+    );
+    assert.equal(
+      soundOffGuest.silent,
+      true,
+      'turning sound off makes a group message silent even with all notices',
+    );
+    await apiFetch(base, `/api/dms/${comfortGroup.id}/notify`, {
+      method: 'PUT',
+      cookie: comfortGuest,
+      body: { level: 'mentions', sound: true },
+    });
+  } finally {
+    notifyOwnerSocket.ws.close();
+    notifyMemberSocket.ws.close();
+    notifyGuestSocket.ws.close();
+  }
+
+  // Invitations can be declined, accepted, or replaced by a revocable link.
+  const declinedInvite = await apiFetch(base, `/api/dms/${comfortGroup.id}/invites`, {
+    method: 'POST',
+    cookie: owner,
+    body: { userId: declineGuestId },
+  });
+  assert.equal(declinedInvite.status, 201, `send invite: ${JSON.stringify(declinedInvite.data)}`);
+  const pendingDecline = await apiFetch(base, '/api/dm-invites', { cookie: declineGuest });
+  assert.ok(
+    pendingDecline.data.invites.some((invite) => invite.id === declinedInvite.data.inviteId),
+    'the invitee sees the pending invitation',
+  );
+  const declined = await apiFetch(base, `/api/dm-invites/${declinedInvite.data.inviteId}/decline`, {
+    method: 'POST',
+    cookie: declineGuest,
+  });
+  assert.equal(declined.status, 200, 'an invitation can be declined');
+  const afterDecline = await apiFetch(base, `/api/dm-invites`, { cookie: declineGuest });
+  assert.ok(
+    !afterDecline.data.invites.some((invite) => invite.id === declinedInvite.data.inviteId),
+    'a declined invitation disappears',
+  );
+
+  const acceptedInvite = await apiFetch(base, `/api/dms/${comfortGroup.id}/invites`, {
+    method: 'POST',
+    cookie: owner,
+    body: { userId: outsiderId },
+  });
+  assert.equal(acceptedInvite.status, 201, `send second invite: ${JSON.stringify(acceptedInvite.data)}`);
+  const accepted = await apiFetch(base, `/api/dm-invites/${acceptedInvite.data.inviteId}/accept`, {
+    method: 'POST',
+    cookie: outsider,
+  });
+  assert.equal(accepted.status, 200, 'an invitation can be accepted');
+  assert.ok(
+    accepted.data.dm.members.some((member) => member.id === outsiderId),
+    'accepting an invitation adds the person to the group',
+  );
+
+  const noLink = await apiFetch(base, `/api/dms/${comfortGroup.id}/invite-link`, { cookie: owner });
+  assert.equal(noLink.data.link, null, 'a group has no link until one is made');
+  const madeLink = await apiFetch(base, `/api/dms/${comfortGroup.id}/invite-link`, {
+    method: 'POST',
+    cookie: owner,
+  });
+  assert.equal(madeLink.status, 201, `make invite link: ${JSON.stringify(madeLink.data)}`);
+  const linkCode = madeLink.data.link.code;
+  const joinedByLink = await apiFetch(base, `/api/dm-invite-links/${linkCode}/join`, {
+    method: 'POST',
+    cookie: declineGuest,
+  });
+  assert.equal(joinedByLink.status, 200, `join by link: ${JSON.stringify(joinedByLink.data)}`);
+  assert.ok(
+    joinedByLink.data.dm.members.some((member) => member.id === declineGuestId),
+    'an invite link adds the signed-in person',
+  );
+  const revoked = await apiFetch(base, `/api/dms/${comfortGroup.id}/invite-link`, {
+    method: 'DELETE',
+    cookie: owner,
+  });
+  assert.equal(revoked.status, 200, 'the invite link can be revoked');
+  const afterRevoke = await apiFetch(base, `/api/dms/${comfortGroup.id}/invite-link`, {
+    cookie: owner,
+  });
+  assert.equal(afterRevoke.data.link, null, 'a revoked link is gone');
+  const lateJoin = await apiFetch(base, `/api/dm-invite-links/${linkCode}/join`, {
+    method: 'POST',
+    cookie: late,
+  });
+  assert.equal(lateJoin.status, 404, 'a revoked link cannot be used');
+
+  // Missed group calls leave a short private list.
+  const missedPost = await apiFetch(base, `/api/dms/${comfortGroup.id}/missed`, {
+    method: 'POST',
+    cookie: comfortGuest,
+    body: { callerId: ownerId },
+  });
+  assert.equal(missedPost.status, 201, `log missed call: ${JSON.stringify(missedPost.data)}`);
+  const missedList = await apiFetch(base, `/api/dms/${comfortGroup.id}/missed`, {
+    cookie: comfortGuest,
+  });
+  assert.equal(missedList.data.missed[0]?.caller?.id, ownerId, 'the missed call names the caller');
+  const missedByOutsider = await apiFetch(base, `/api/dms/${comfortGroup.id}/missed`, {
+    method: 'POST',
+    cookie: late,
+    body: { callerId: ownerId },
+  });
+  assert.equal(missedByOutsider.status, 404, 'outsiders cannot write missed calls');
+  const missedDismiss = await apiFetch(
+    base,
+    `/api/dms/${comfortGroup.id}/missed/${missedPost.data.missed.id}`,
+    { method: 'DELETE', cookie: comfortGuest },
+  );
+  assert.equal(missedDismiss.status, 200, 'a missed call can be dismissed');
+
+  // Group calls announce an open room, respect Do Not Disturb, and clear it.
+  const callGuestSocket = await socketFor(comfortGuest);
+  const callMemberSocket = await socketFor(member);
+  const callOwnerSocket = await socketFor(owner);
+  try {
+    await db.run("UPDATE users SET status = 'dnd' WHERE id = $1", [comfortGuestId]);
+    const room = `dm:${comfortGroup.id}`;
+    callOwnerSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: room }));
+    await callOwnerSocket.next((data) => data.type === 'voice:joined' && data.channelId === room);
+    const guestActive = await callGuestSocket.next(
+      (data) => data.type === 'dm:call-active' && data.dmId === comfortGroup.id && data.active === true,
+    );
+    assert.equal(guestActive.count, 1, 'the active call shows how many people are in it');
+    const memberActive = await callMemberSocket.next(
+      (data) => data.type === 'dm:call-active' && data.dmId === comfortGroup.id && data.active === true,
+    );
+    assert.equal(memberActive.count, 1);
+    const memberRing = await callMemberSocket.next(
+      (data) => data.type === 'dm:call' && data.dmId === comfortGroup.id,
+    );
+    assert.equal(memberRing.from.id, ownerId, 'online members ring');
+    const callSnapshot = await apiFetch(base, '/api/dms', { cookie: member });
+    const snapshotEntry = callSnapshot.data.dms.find((entry) => entry.dm.id === comfortGroup.id);
+    assert.equal(
+      snapshotEntry?.activeCall?.count,
+      1,
+      'the DM list carries the open group-call snapshot for reloads and late opens',
+    );
+    const guestNoRing = await callGuestSocket
+      .next((data) => data.type === 'dm:call' && data.dmId === comfortGroup.id, 700)
+      .then(() => false)
+      .catch(() => true);
+    assert.equal(guestNoRing, true, 'a person on Do Not Disturb is not rung');
+    callOwnerSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: room }));
+    const guestEnded = await callGuestSocket.next(
+      (data) => data.type === 'dm:call-active' && data.dmId === comfortGroup.id && data.active === false,
+    );
+    assert.equal(guestEnded.count, 0, 'the active call clears when the room empties');
+  } finally {
+    callGuestSocket.ws.close();
+    callMemberSocket.ws.close();
+    callOwnerSocket.ws.close();
+  }
+
+  // The server records the missed call when the ring timeout runs out, even
+  // for a Do Not Disturb or offline member, and tells open tabs.
+  const missedOwnerSocket = await socketFor(owner);
+  const missedMemberSocket = await socketFor(member);
+  try {
+    const room = `dm:${comfortGroup.id}`;
+    missedOwnerSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: room }));
+    await missedOwnerSocket.next((data) => data.type === 'voice:joined' && data.channelId === room);
+    const missedEvent = await missedMemberSocket.next(
+      (data) => data.type === 'dm:missed' && data.dmId === comfortGroup.id,
+      4000,
+    );
+    assert.equal(missedEvent.missed?.caller?.id, ownerId, 'the server names the caller in a missed call');
+    const memberMissed = await apiFetch(base, `/api/dms/${comfortGroup.id}/missed`, {
+      cookie: member,
+    });
+    assert.equal(
+      memberMissed.data.missed[0]?.id,
+      missedEvent.missed.id,
+      'the server missed-call entry is stored for an unanswered ring',
+    );
+    const dndMissed = await apiFetch(base, `/api/dms/${comfortGroup.id}/missed`, {
+      cookie: comfortGuest,
+    });
+    assert.equal(
+      dndMissed.data.missed[0]?.caller?.id,
+      ownerId,
+      'a Do Not Disturb or offline member still gets the missed-call entry',
+    );
+    missedOwnerSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: room }));
+    await missedMemberSocket.next(
+      (data) =>
+        data.type === 'dm:call-active' && data.dmId === comfortGroup.id && data.active === false,
+      2000,
+    );
+  } finally {
+    missedOwnerSocket.ws.close();
+    missedMemberSocket.ws.close();
+  }
+
+  // Reports keep a bounded snapshot of the message and nearby lines, plus a
+  // private operator note that only the operator can change.
+  const contextPost = await apiFetch(base, `/api/channels/${general.id}/messages`, {
+    method: 'POST',
+    cookie: owner,
+    body: { content: 'Context snapshot message.' },
+  });
+  assert.equal(contextPost.status, 201, `context message: ${JSON.stringify(contextPost.data)}`);
+  const contextReport = await apiFetch(base, '/api/reports', {
+    method: 'POST',
+    cookie: member,
+    body: { messageId: contextPost.data.message.id, reason: 'spam', note: 'Context snapshot test' },
+  });
+  assert.equal(contextReport.status, 201, `context report: ${JSON.stringify(contextReport.data)}`);
+  const reportsWithContext = await apiFetch(base, '/api/reports', { cookie: owner });
+  const contextRow = reportsWithContext.data.reports.find((row) => row.note === 'Context snapshot test');
+  assert.equal(contextRow?.context?.kind, 'channel', 'a channel report stores its snapshot kind');
+  assert.equal(contextRow?.context?.message?.content, 'Context snapshot message.', 'the snapshot keeps the reported text');
+  assert.equal(contextRow?.context?.channelName, 'general', 'the snapshot keeps the channel name');
+  assert.ok(Array.isArray(contextRow?.context?.nearby), 'the snapshot keeps nearby lines');
+  const groupContextRow = reportsWithContext.data.reports.find((row) => row.note === 'Group safety test');
+  assert.equal(groupContextRow?.context?.kind, 'group', 'a group report snapshots the group');
+  assert.ok(
+    groupContextRow?.context?.members?.includes('Feature Owner'),
+    'the group snapshot keeps member names',
+  );
+  const messageContextRow = reportsWithContext.data.reports.find(
+    (row) => row.note === 'Group message report test',
+  );
+  assert.equal(messageContextRow?.context?.message?.content, 'Hello group.', 'a message report keeps its text');
+  const noteSave = await apiFetch(base, `/api/reports/${contextRow.id}`, {
+    method: 'PATCH',
+    cookie: owner,
+    body: { operatorNote: '  private context note  ' },
+  });
+  assert.equal(noteSave.status, 200, 'an operator can save a private note');
+  assert.equal(noteSave.data.operatorNote, 'private context note');
+  const memberNote = await apiFetch(base, `/api/reports/${contextRow.id}`, {
+    method: 'PATCH',
+    cookie: member,
+    body: { operatorNote: 'not allowed' },
+  });
+  assert.equal(memberNote.status, 403, 'a normal account cannot write operator notes');
+  const handledWithNote = await apiFetch(base, `/api/reports/${contextRow.id}`, {
+    method: 'PATCH',
+    cookie: owner,
+    body: { handled: true },
+  });
+  assert.equal(handledWithNote.data.handled, true);
+  assert.equal(handledWithNote.data.operatorNote, 'private context note', 'handling a report keeps its note');
+
+  // Signed-in devices: a new login alerts open tabs and creates a new row.
+  const sessionLoginA = await apiFetch(base, '/api/auth/login', {
+    method: 'POST',
+    body: { username: 'feature_session', password },
+  });
+  assert.equal(sessionLoginA.status, 200, `session login A: ${JSON.stringify(sessionLoginA.data)}`);
+  const sessionA = sessionLoginA.cookie;
+  const sessionSocket = await socketFor(sessionA);
+  const sessionLoginB = await apiFetch(base, '/api/auth/login', {
+    method: 'POST',
+    body: { username: 'feature_session', password },
+  });
+  assert.equal(sessionLoginB.status, 200);
+  const sessionB = sessionLoginB.cookie;
+  const signInAlert = await sessionSocket.next((data) => data.type === 'security:alert');
+  assert.ok(signInAlert.device, 'a new sign-in sends a device notice');
+  const sessionList = await apiFetch(base, '/api/account/sessions', { cookie: sessionA });
+  assert.equal(sessionList.status, 200, 'the session list answers');
+  const currentSession = sessionList.data.sessions.find((row) => row.current);
+  assert.ok(currentSession, 'the current device is marked');
+  assert.ok(sessionList.data.sessions.length >= 2, 'both sign-ins are listed');
+  assert.ok(sessionList.data.logins.length >= 2, 'recent sign-ins are recorded');
+  assert.ok(currentSession.device.length > 0, 'each device has a short readable name');
+  const otherSession = sessionList.data.sessions.find((row) => !row.current);
+  const signOutOne = await apiFetch(base, `/api/account/sessions/${otherSession.id}`, {
+    method: 'DELETE',
+    cookie: sessionA,
+  });
+  assert.equal(signOutOne.status, 200, 'one device can be signed out');
+  const revokedMe = await apiFetch(base, '/api/me', { cookie: sessionB });
+  assert.equal(revokedMe.status, 401, 'a signed-out device loses its session');
+  const keptMe = await apiFetch(base, '/api/me', { cookie: sessionA });
+  assert.equal(keptMe.status, 200, 'the current device stays signed in');
+  const sessionLoginC = await apiFetch(base, '/api/auth/login', {
+    method: 'POST',
+    body: { username: 'feature_session', password },
+  });
+  const sessionC = sessionLoginC.cookie;
+  const signOutAll = await apiFetch(base, '/api/account/sessions', {
+    method: 'DELETE',
+    cookie: sessionA,
+  });
+  assert.equal(signOutAll.status, 200, 'all other devices can be signed out');
+  assert.ok(signOutAll.data.signedOut >= 1);
+  const revokedAll = await apiFetch(base, '/api/me', { cookie: sessionC });
+  assert.equal(revokedAll.status, 401, 'sign out all other devices ends them');
+  const stillHere = await apiFetch(base, '/api/me', { cookie: sessionA });
+  assert.equal(stillHere.status, 200, 'sign out all keeps this device');
+  sessionSocket.ws.close();
+
+  // Drafts save per conversation and can be cleared.
+  const draftScope = `channel:${general.id}`;
+  const draftSave = await apiFetch(base, '/api/drafts', {
+    method: 'PUT',
+    cookie: owner,
+    body: { scope: draftScope, content: 'Draft in progress' },
+  });
+  assert.equal(draftSave.status, 200, 'a draft can be saved');
+  const draftList = await apiFetch(base, '/api/drafts', { cookie: owner });
+  assert.equal(
+    draftList.data.drafts.find((row) => row.scope === draftScope)?.content,
+    'Draft in progress',
+    'the draft is returned for its conversation',
+  );
+  await apiFetch(base, '/api/drafts', {
+    method: 'PUT',
+    cookie: owner,
+    body: { scope: draftScope, content: '' },
+  });
+  const draftAfterClear = await apiFetch(base, '/api/drafts', { cookie: owner });
+  assert.ok(
+    !draftAfterClear.data.drafts.some((row) => row.scope === draftScope),
+    'clearing a draft removes it',
+  );
+  await apiFetch(base, '/api/drafts', {
+    method: 'PUT',
+    cookie: owner,
+    body: { scope: draftScope, content: 'Owner-only draft' },
+  });
+  const memberDrafts = await apiFetch(base, '/api/drafts', { cookie: member });
+  assert.ok(
+    !memberDrafts.data.drafts.some((row) => row.scope === draftScope),
+    'drafts are private to each account',
+  );
+  await apiFetch(base, '/api/drafts', {
+    method: 'PUT',
+    cookie: owner,
+    body: { scope: draftScope, content: '' },
+  });
+  const badDraft = await apiFetch(base, '/api/drafts', {
+    method: 'PUT',
+    cookie: owner,
+    body: { scope: 'bad', content: 'Nope' },
+  });
+  assert.equal(badDraft.status, 400, 'a draft needs a real conversation');
+  const hiddenDraft = await apiFetch(base, '/api/drafts', {
+    method: 'PUT',
+    cookie: outsider,
+    body: { scope: draftScope, content: 'Outsider' },
+  });
+  assert.equal(hiddenDraft.status, 404, 'a draft cannot target a channel you cannot see');
+
+  // Scheduled messages deliver on time, and a canceled one never sends.
+  const sendAt = Date.now() + 1800;
+  const scheduledChannel = await apiFetch(base, '/api/scheduled', {
+    method: 'POST',
+    cookie: owner,
+    body: { scope: 'channel', targetId: general.id, content: 'Scheduled hello from API', sendAt },
+  });
+  assert.equal(scheduledChannel.status, 201, `schedule channel: ${JSON.stringify(scheduledChannel.data)}`);
+  const scheduledDm = await apiFetch(base, '/api/scheduled', {
+    method: 'POST',
+    cookie: owner,
+    body: { scope: 'dm', targetId: dmId, content: 'Scheduled dm from API', sendAt },
+  });
+  assert.equal(scheduledDm.status, 201, `schedule dm: ${JSON.stringify(scheduledDm.data)}`);
+  const scheduledCancel = await apiFetch(base, '/api/scheduled', {
+    method: 'POST',
+    cookie: owner,
+    body: { scope: 'channel', targetId: general.id, content: 'Canceled scheduled line', sendAt: sendAt + 50 },
+  });
+  assert.equal(scheduledCancel.status, 201);
+  const scheduledList = await apiFetch(base, '/api/scheduled', { cookie: owner });
+  assert.ok(
+    scheduledList.data.scheduled.some((row) => row.id === scheduledChannel.data.scheduled.id),
+    'the scheduled list shows the queued message',
+  );
+  const cancelResult = await apiFetch(base, `/api/scheduled/${scheduledCancel.data.scheduled.id}`, {
+    method: 'DELETE',
+    cookie: owner,
+  });
+  assert.equal(cancelResult.status, 200, 'a scheduled message can be canceled');
+  const tooSoon = await apiFetch(base, '/api/scheduled', {
+    method: 'POST',
+    cookie: owner,
+    body: { scope: 'channel', targetId: general.id, content: 'Too soon', sendAt: Date.now() - 5000 },
+  });
+  assert.equal(tooSoon.status, 400, 'a time in the past is refused');
+  const everyoneScheduled = await apiFetch(base, '/api/scheduled', {
+    method: 'POST',
+    cookie: member,
+    body: {
+      scope: 'channel',
+      targetId: general.id,
+      content: '@everyone scheduled ping',
+      sendAt: Date.now() + 5000,
+    },
+  });
+  assert.equal(
+    everyoneScheduled.status,
+    403,
+    'a scheduled @everyone needs the mention permission at queue time',
+  );
+  let channelDelivered = false;
+  let dmDelivered = false;
+  for (let attempt = 0; attempt < 24 && !(channelDelivered && dmDelivered); attempt += 1) {
+    await sleep(500);
+    if (!channelDelivered) {
+      const page = await apiFetch(base, `/api/channels/${general.id}/messages?limit=100`, {
+        cookie: owner,
+      });
+      channelDelivered = (page.data.messages ?? []).some(
+        (message) => message.content === 'Scheduled hello from API',
+      );
+    }
+    if (!dmDelivered) {
+      const dmPage = await apiFetch(base, `/api/dms/${dmId}/messages?limit=100`, { cookie: owner });
+      dmDelivered = (dmPage.data.messages ?? []).some(
+        (message) => message.content === 'Scheduled dm from API',
+      );
+    }
+  }
+  assert.ok(channelDelivered, 'a scheduled channel message is sent when due');
+  assert.ok(dmDelivered, 'a scheduled direct message is sent when due');
+  const afterSchedule = await apiFetch(base, `/api/channels/${general.id}/messages?limit=100`, {
+    cookie: owner,
+  });
+  assert.ok(
+    !(afterSchedule.data.messages ?? []).some((message) => message.content === 'Canceled scheduled line'),
+    'a canceled scheduled message is never sent',
+  );
+
+  // A scheduled channel message cannot bypass slow mode: if the sender uses
+  // the slow-mode slot just before the scheduled time, delivery moves forward.
+  await db.run('UPDATE channels SET slowmode_seconds = 10 WHERE id = $1', [general.id]);
+  try {
+    const guarded = await apiFetch(base, '/api/scheduled', {
+      method: 'POST',
+      cookie: owner,
+      body: {
+        scope: 'channel',
+        targetId: general.id,
+        content: 'Slow-mode guarded scheduled line',
+        sendAt: Date.now() + 1100,
+      },
+    });
+    assert.equal(guarded.status, 201, `guarded scheduled line: ${JSON.stringify(guarded.data)}`);
+    await sleep(900);
+    const live = await apiFetch(base, `/api/channels/${general.id}/messages`, {
+      method: 'POST',
+      cookie: owner,
+      body: { content: 'Live line takes the slow slot.' },
+    });
+    assert.equal(live.status, 201, 'the live line uses the slow-mode slot');
+    await sleep(2800);
+    const guardedPage = await apiFetch(base, `/api/channels/${general.id}/messages?limit=100`, {
+      cookie: owner,
+    });
+    assert.ok(
+      !(guardedPage.data.messages ?? []).some(
+        (message) => message.content === 'Slow-mode guarded scheduled line',
+      ),
+      'slow mode moves a scheduled message forward instead of letting it bypass',
+    );
+    const stillQueued = await apiFetch(base, '/api/scheduled', { cookie: owner });
+    assert.ok(
+      stillQueued.data.scheduled.some((row) => row.id === guarded.data.scheduled.id),
+      'the deferred scheduled message stays in the queue',
+    );
+    await apiFetch(base, `/api/scheduled/${guarded.data.scheduled.id}`, {
+      method: 'DELETE',
+      cookie: owner,
+    });
+  } finally {
+    await db.run('UPDATE channels SET slowmode_seconds = 0 WHERE id = $1', [general.id]);
+  }
+
+  /* ---------------------------------- appearance, server folders and pages */
+
+  const badAppearance = await apiFetch(base, '/api/account/appearance', {
+    method: 'PUT',
+    cookie: owner,
+    body: {
+      appearance: { theme: 'not-a-theme', customUrl: 'javascript:alert(1)', dim: 999 },
+    },
+  });
+  assert.equal(badAppearance.status, 200, 'appearance saves safe defaults');
+  assert.deepEqual(badAppearance.data.appearance, {
+    theme: 'midnight',
+    customUrl: '',
+    dim: 80,
+  });
+
+  const savedAppearance = await apiFetch(base, '/api/account/appearance', {
+    method: 'PUT',
+    cookie: owner,
+    body: {
+      appearance: { theme: 'aurora', customUrl: 'https://example.com/bg.jpg', dim: 55 },
+    },
+  });
+  assert.equal(savedAppearance.status, 200, 'a theme can be saved to the account');
+  assert.equal(savedAppearance.data.appearance.theme, 'aurora');
+  const appearanceBoot = await apiFetch(base, '/api/bootstrap', { cookie: owner });
+  assert.deepEqual(
+    appearanceBoot.data.appearance,
+    { theme: 'aurora', customUrl: 'https://example.com/bg.jpg', dim: 55 },
+    'the saved appearance comes back on bootstrap',
+  );
+  const memberAppearanceBoot = await apiFetch(base, '/api/bootstrap', { cookie: member });
+  assert.equal(memberAppearanceBoot.data.appearance, null, 'appearance belongs to one account');
+  const noAppearanceAuth = await apiFetch(base, '/api/account/appearance', {
+    method: 'PUT',
+    body: { appearance: { theme: 'ocean', customUrl: '', dim: 30 } },
+  });
+  assert.equal(noAppearanceAuth.status, 401, 'appearance needs sign-in');
+
+  const extraGuildCreate = await apiFetch(base, '/api/guilds', {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'Rail Folder Test' },
+  });
+  assert.equal(extraGuildCreate.status, 201, 'a second server was made for the rail');
+  const extraGuild = extraGuildCreate.data.guild;
+  const folderId = crypto.randomUUID();
+  const layoutSave = await apiFetch(base, '/api/account/server-layout', {
+    method: 'PUT',
+    cookie: owner,
+    body: {
+      serverLayout: {
+        items: [
+          { type: 'folder', id: folderId, name: 'Work', color: '#3ba55d', guildIds: [guild.id] },
+          { type: 'guild', id: extraGuild.id },
+        ],
+      },
+    },
+  });
+  assert.equal(layoutSave.status, 200, `save server layout: ${JSON.stringify(layoutSave.data)}`);
+  assert.equal(layoutSave.data.serverLayout.items[0]?.type, 'folder');
+  assert.equal(layoutSave.data.serverLayout.items[0]?.guildIds?.[0], guild.id);
+  const layoutBoot = await apiFetch(base, '/api/bootstrap', { cookie: owner });
+  assert.deepEqual(
+    layoutBoot.data.serverLayout,
+    layoutSave.data.serverLayout,
+    'server folders and order come back on bootstrap',
+  );
+  const memberLayoutBoot = await apiFetch(base, '/api/bootstrap', { cookie: member });
+  assert.equal(memberLayoutBoot.data.serverLayout, null, 'server layout belongs to one account');
+
+  const dirtyLayout = await apiFetch(base, '/api/account/server-layout', {
+    method: 'PUT',
+    cookie: owner,
+    body: {
+      serverLayout: {
+        items: [
+          {
+            type: 'folder',
+            id: 'not-a-uuid',
+            name: '  Work\troom  ',
+            color: 'red',
+            guildIds: [guild.id, '00000000-0000-4000-8000-000000000000'],
+          },
+          { type: 'guild', id: guild.id },
+          { type: 'guild', id: extraGuild.id },
+        ],
+      },
+    },
+  });
+  assert.equal(dirtyLayout.status, 200, 'a dirty layout is cleaned, not stored raw');
+  const cleanItems = dirtyLayout.data.serverLayout.items;
+  assert.equal(cleanItems.length, 2, 'the duplicate server and unknown id are gone');
+  assert.match(cleanItems[0].id, /^[0-9a-f-]{36}$/, 'a bad folder id is replaced');
+  assert.equal(cleanItems[0].name, 'Work room', 'folder name is cleaned');
+  assert.equal(cleanItems[0].color, '#5865f2', 'a bad folder colour gets the default');
+  assert.deepEqual(cleanItems[0].guildIds, [guild.id], 'only a real member server stays in the folder');
+  assert.equal(cleanItems[1].id, extraGuild.id);
+  const badLayout = await apiFetch(base, '/api/account/server-layout', {
+    method: 'PUT',
+    cookie: owner,
+    body: { serverLayout: 'nope' },
+  });
+  assert.equal(badLayout.status, 400, 'a non-object layout is refused');
+  const noLayoutAuth = await apiFetch(base, '/api/account/server-layout', {
+    method: 'PUT',
+    body: { serverLayout: { items: [] } },
+  });
+  assert.equal(noLayoutAuth.status, 401, 'a server layout needs sign-in');
+
+  const exported = await apiFetch(base, '/api/account/export', { cookie: owner });
+  assert.equal(exported.status, 200, 'the account export answers');
+  assert.equal(exported.data?.profile?.appearance?.theme, 'aurora', 'the export keeps the saved theme');
+  assert.equal(exported.data?.profile?.appearance?.dim, 55, 'the export keeps the saved dim level');
+  const exportedLayout = exported.data?.profile?.serverLayout?.items ?? [];
+  assert.equal(exportedLayout[0]?.type, 'folder', 'the export keeps the server folder');
+  assert.equal(exportedLayout[0]?.name, 'Work room');
+  assert.deepEqual(exportedLayout[0]?.guildIds, [guild.id], 'the exported folder keeps its server');
+  assert.equal(exportedLayout[1]?.id, extraGuild.id, 'the exported layout keeps the server order');
+
+  const analyticsTag =
+    '<script defer src="https://stats.pastesite.com/script.js" data-website-id="071867d9-8de3-4ec1-8593-5a9db9e37913"></script>';
+  const landingResponse = await fetch(`${base}/`);
+  const landingHtml = await landingResponse.text();
+  assert.ok(landingHtml.includes(analyticsTag), 'the landing page loads the Umami script');
+  const cspHeader = landingResponse.headers.get('content-security-policy') ?? '';
+  assert.match(cspHeader, /script-src[^;]*https:\/\/stats\.pastesite\.com/, 'CSP allows the Umami script');
+  assert.match(cspHeader, /connect-src[^;]*https:\/\/stats\.pastesite\.com/, 'CSP allows Umami to send events');
+  assert.ok(
+    !/no tracking/i.test(landingHtml),
+    'the landing page no longer claims there is no analytics at all',
+  );
+  const faqResponse = await fetch(`${base}/faq`);
+  const faqHtml = await faqResponse.text();
+  assert.ok(faqHtml.includes(analyticsTag), 'the FAQ page loads the Umami script');
+  assert.match(faqHtml, /Umami analytics from stats\.pastesite\.com/, 'the FAQ names the analytics service');
+  const privacyShell = await fetch(`${base}/privacy`);
+  const privacyHtml = await privacyShell.text();
+  assert.ok(privacyHtml.includes(analyticsTag), 'the legal pages load the Umami script');
 
   /* --------------------------------------------------------- public pages */
 

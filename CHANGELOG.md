@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.0.22
+
+- Chat scroll on refresh: a direct message or channel restores its place before the first paint, keeps the saved distance while older pages load instead of showing the top of the chat, and a phone refresh inside a chat stays in the chat instead of opening the channel drawer.
+
+- Server folders and order: drag one server onto another to make a Discord-style folder, drag servers onto a folder or between rail slots to arrange them, and use the folder panel or right-click/long-press menu to rename, colour, move or remove. The layout is saved to the account and follows every device.
+
+- Appearance follows the account: the theme, background picture or link and dim level are saved on the server and applied on the web app, the Windows app and a phone at sign-in or reload.
+
+- Umami analytics: the site now loads the Umami script from `stats.pastesite.com` with website id `071867d9-8de3-4ec1-8593-5a9db9e37913`; the content security policy allows that host, and the privacy notice, terms, FAQ, landing page and README describe the cookie-free page counter. Self-hosted copies keep the script and CSP host off unless `COVE_ANALYTICS=on` is set. The legal pages are dated 15 December 2026.
+
+- Account export now includes the saved appearance and server folder layout.
+
+- Group notice controls: each group member can choose **All messages**, **Mentions only** or **Muted**, and a sound/phone-notice switch. Mentions still alert someone on Mentions only; a muted group sends no sound and no phone push, and turning the sound switch off stops both too. The choice lives in Group settings and is saved on the server.
+
+- Group calls now show a **Join call** card in the thread while a call is open, with how many people are in it, including after a reload, reconnect or late open. A group ring stops after 30 seconds and the server records the missed-call entry at the top of the thread, even for a closed tab, offline phone or Do Not Disturb member; the entry can be dismissed. People on Do Not Disturb see the open call card but their tabs and phones do not ring.
+
+- Group invitations: adding a friend to a group now sends an invitation that the friend can accept or decline from the direct-message sidebar. A group also has a revocable invite link that opens `/dm-invite/<code>` and joins the signed-in person once; revoking it stops the link at once.
+
+- Reports now keep a bounded snapshot of what was reported, the lines around it, the channel and server or group member names, even after a group changes or closes. Operators also have a private note on each report that only they can read or edit.
+
+- Signed-in devices in Privacy and safety: shows every open session with its short device name, created and last-active times, and a list of recent sign-ins. You can sign out one device or all other devices; a new sign-in sends a live notice to open tabs.
+
+- Voice comfort controls: per-person volume sliders in a call, hold-to-talk with Space or by holding the mic button, and a browser noise-suppression switch beside the existing noise gate, microphone and speaker pickers. Volume choices are kept on this device only.
+
+- Saved drafts and scheduled messages: channel and direct-message boxes keep a draft per conversation on the server with a local copy, restored when you return. A clock button schedules a text message up to 30 days ahead; a scheduled message can be canceled before it sends, and the server delivers due messages with current permissions, blocks, `@everyone`, new-member pause and slow mode checked again. Drafts are stored per account on the server and keyed per account in the browser, so a shared browser cannot leak one person's draft to another.
+
+- Bundle budget: Account settings and the operator inbox now load on demand. The first-load script is 137.6 KB gzipped, under the 150 KB limit, and all scripts and styles stay under 260 KB.
+
 ## 1.0.21
 
 - Group safety controls: a shield button in the group header and a shortcut in Group settings open **Group safety**. From there any member can report the group, view a member's profile, report a member, block a member, or leave. Blocking someone now removes them from every group you share, takes them out of that group's call, and prevents them from being added back. Reports on a group, or on a member or message inside it, appear in the operator inbox with the group name, even after the group changes or closes.

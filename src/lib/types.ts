@@ -1,3 +1,5 @@
+import type { Appearance } from './theme';
+
 export type PresenceStatus = 'online' | 'idle' | 'dnd' | 'invisible' | 'offline';
 
 export type User = {
@@ -170,6 +172,21 @@ export type Guild = {
   welcomeMessage?: string;
 };
 
+/** One folder of servers in the left rail, like a Discord folder. */
+export type ServerFolder = {
+  type: 'folder';
+  id: string;
+  name: string;
+  color: string;
+  guildIds: string[];
+};
+
+/** A single server or a folder, in the order shown in the rail. */
+export type ServerLayoutItem = { type: 'guild'; id: string } | ServerFolder;
+
+/** Saved per account so the rail order and folders follow every device. */
+export type ServerLayout = { items: ServerLayoutItem[] };
+
 /** One row of the public server directory. */
 export type DirectoryServer = {
   id: string;
@@ -292,6 +309,10 @@ export type Bootstrap = {
   };
   /** Messages this account saved, so a bookmark reads the right state at once. */
   savedIds?: string[];
+  /** Theme, background and dim level saved to this account. */
+  appearance?: Appearance | null;
+  /** Server folders and order saved to this account. */
+  serverLayout?: ServerLayout | null;
   siteOrigin?: string | null;
 };
 
@@ -378,7 +399,72 @@ export type DirectMessage = {
   members?: User[];
 };
 
-export type DmSummary = { dm: DirectMessage; unread: number };
+export type DmSummary = {
+  dm: DirectMessage;
+  unread: number;
+  /** Group calls only: the server's current open-call snapshot. */
+  activeCall?: { count: number } | null;
+};
+
+export type DmNotifyPref = { level: 'all' | 'mentions' | 'none'; sound: boolean };
+
+export type DmInvite = {
+  id: string;
+  dmId: string;
+  groupName: string | null;
+  createdAt: number;
+  inviter: User | null;
+};
+
+export type DmInviteLink = { code: string; path: string };
+
+export type MissedCall = {
+  id: string;
+  dmId: string;
+  createdAt: number;
+  caller: User;
+};
+
+export type MessageDraft = { scope: string; content: string; updatedAt: number };
+
+export type ScheduledMessage = {
+  id: string;
+  scope: 'channel' | 'dm';
+  targetId: string;
+  content: string;
+  sendAt: number;
+  createdAt: number;
+  channelName: string | null;
+  guildName: string | null;
+  dmName: string | null;
+};
+
+export type AccountSession = {
+  id: string;
+  device: string;
+  createdAt: number;
+  lastSeenAt: number;
+  current: boolean;
+};
+
+export type LoginEvent = { id: string; device: string; at: number };
+
+export type ReportContextLine = {
+  id?: string;
+  author: string;
+  content: string;
+  createdAt: number;
+};
+
+export type ReportContext = {
+  kind: 'channel' | 'group' | 'direct';
+  guildName?: string | null;
+  channelName?: string | null;
+  dmName?: string | null;
+  message?: { author: string; content: string; createdAt: number };
+  nearby?: ReportContextLine[];
+  members?: string[];
+};
 
 export type Hangout = {
   id: string;
@@ -425,6 +511,7 @@ export type ModalState =
   | { kind: 'new-dm' }
   | { kind: 'group-dm'; dmId?: string }
   | { kind: 'group-safety'; dmId: string }
+  | { kind: 'schedule'; scope: 'channel' | 'dm'; targetId: string; initial: string }
   | { kind: 'hangouts' }
   | { kind: 'notifications'; guildId: string; channelId?: string; label: string }
   | { kind: 'inbox' }

@@ -5,8 +5,9 @@
 // - one promise in the first screen, two actions, one real screenshot;
 // - the rows below argue in plain sentences, not slogans;
 // - every number on this page is a real limit from the server or the README;
-// - no web font, no analytics, no script: the whole page is HTML and one inline
-//   stylesheet, so it paints in one round trip.
+// - no web font and no app code: the whole page is HTML and one inline
+//   stylesheet, plus one deferred Umami analytics script, so it paints in one
+//   round trip.
 import { installer, page } from './pages.mjs';
 import { PUBLIC_HOST, PUBLIC_ORIGIN, SUPPORT_EMAIL } from './instance.mjs';
 import { regionBlurb, regionList, regionSentence } from './regions.mjs';
@@ -68,7 +69,7 @@ const CSS = `
   }
   .l-brand img { width: 30px; height: 30px; display: block; }
   .l-nav { display: flex; align-items: center; gap: 0.15rem; margin-left: 1.25rem; }
-  /* No script on this page, so the small screen keeps the two ways in and
+  /* No app script on this page, so the small screen keeps the two ways in and
      drops the section links, which are reachable by scrolling anyway. */
   @media (max-width: 960px) { .l-nav { display: none; } }
   .l-nav a {
@@ -651,7 +652,7 @@ __COMMUNITY__
           </div>
           <ul>
             <li>The core features on this page, for everyone</li>
-            <li>No ads, no tracker, no data sold</li>
+            <li>No ads, no ad tracker, no data sold</li>
             <li>Read the code, change it, run your own copy</li>
             <li>The free plan's limits are technical, not a trick</li>
           </ul>
@@ -699,9 +700,9 @@ __COMMUNITY__
             <summary>How is this different from Discord?</summary>
             <p>
               Discord is a large company product with a paid tier. Cove is a small
-              hosted service and an open source app: no phone number, no tracking and
-              no heavy client. Use ${PUBLIC_HOST}, or run your own copy. It has fewer
-              features, and it says so.
+              hosted service and an open source app: no phone number, no ad tracking and
+              no heavy client. A cookie-free Umami counter records page views only. Use
+              ${PUBLIC_HOST}, or run your own copy. It has fewer features, and it says so.
             </p>
           </details>
           <details>
@@ -828,7 +829,7 @@ function structuredData(build) {
               name: 'How is this different from Discord?',
               acceptedAnswer: {
                 '@type': 'Answer',
-                text: 'Discord is a large company product with a paid tier. Cove is one small open source app: no phone number, no tracking, no heavy client, and you can host it yourself. It has fewer features, and it says so.',
+                text: 'Discord is a large company product with a paid tier. Cove is one small open source app: no phone number, no ad tracking, no heavy client, and you can host it yourself. A cookie-free Umami counter records page views only. It has fewer features, and it says so.',
               },
             },
             {

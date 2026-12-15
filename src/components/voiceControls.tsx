@@ -2,7 +2,11 @@ import { useEffect, useState } from 'react';
 import { toast } from '../lib/store';
 import {
   BITRATE_CHOICES,
+  browserNoiseSuppressionEnabled,
+  holdToTalkEnabled,
   noiseGateEnabled,
+  setBrowserNoiseSuppression,
+  setHoldToTalk,
   setNoiseGate,
   setVoiceBitrate,
   switchMicrophone,
@@ -32,6 +36,8 @@ const selectClass =
 /** Microphone, speaker, noise gate and voice quality. Mounted in the Account tab. */
 export function VoiceControls() {
   const [gate, setGate] = useState(() => noiseGateEnabled());
+  const [noiseSuppression, setNoiseSuppression] = useState(() => browserNoiseSuppressionEnabled());
+  const [ptt, setPtt] = useState(() => holdToTalkEnabled());
   const [kbps, setKbps] = useState(() => voiceBitrate());
   const [inputs, setInputs] = useState<AudioChoice[]>([]);
   const [outputs, setOutputs] = useState<AudioChoice[]>([]);
@@ -146,6 +152,66 @@ export function VoiceControls() {
           <span
             className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-ink-900 transition-transform duration-200 ease-out ${
               gate ? 'translate-x-[16px]' : 'translate-x-0'
+            }`}
+          />
+        </span>
+      </button>
+
+      <button
+        type="button"
+        aria-pressed={noiseSuppression}
+        onClick={() => {
+          const next = !noiseSuppression;
+          setNoiseSuppression(next);
+          setBrowserNoiseSuppression(next);
+          toast(next ? 'Noise suppression on.' : 'Noise suppression off.', 'info');
+        }}
+        className="flex w-full items-center justify-between rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-left transition hover:border-ink-500"
+      >
+        <span>
+          <span className="block text-sm font-medium text-slate-200">Browser noise suppression</span>
+          <span className="mt-0.5 block text-xs text-slate-500">
+            Removes background noise before it reaches the call. Reopens the mic when changed.
+          </span>
+        </span>
+        <span
+          className={`relative h-6 w-10 shrink-0 rounded-full transition-colors duration-200 ${
+            noiseSuppression ? 'bg-tide-400' : 'bg-ink-600'
+          }`}
+        >
+          <span
+            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-ink-900 transition-transform duration-200 ease-out ${
+              noiseSuppression ? 'translate-x-[16px]' : 'translate-x-0'
+            }`}
+          />
+        </span>
+      </button>
+
+      <button
+        type="button"
+        aria-pressed={ptt}
+        onClick={() => {
+          const next = !ptt;
+          setPtt(next);
+          setHoldToTalk(next);
+          toast(next ? 'Hold-to-talk on. Hold Space to speak.' : 'Hold-to-talk off.', 'info');
+        }}
+        className="flex w-full items-center justify-between rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-left transition hover:border-ink-500"
+      >
+        <span>
+          <span className="block text-sm font-medium text-slate-200">Hold-to-talk</span>
+          <span className="mt-0.5 block text-xs text-slate-500">
+            Keep your mic muted. Hold Space or the mic button while you speak.
+          </span>
+        </span>
+        <span
+          className={`relative h-6 w-10 shrink-0 rounded-full transition-colors duration-200 ${
+            ptt ? 'bg-tide-400' : 'bg-ink-600'
+          }`}
+        >
+          <span
+            className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-ink-900 transition-transform duration-200 ease-out ${
+              ptt ? 'translate-x-[16px]' : 'translate-x-0'
             }`}
           />
         </span>

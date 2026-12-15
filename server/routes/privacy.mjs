@@ -10,6 +10,7 @@ import { cancelSubscriptionNow } from '../billing.mjs';
 import { closeUserSockets } from '../hub.mjs';
 import { postEveryPeer } from '../bus.mjs';
 import { invalidateGuildCache } from '../rooms.mjs';
+import { parseAppearance, parseServerLayout } from '../preferences.mjs';
 
 const HOUR = 60 * 60 * 1000;
 const MAX_EXPORT_MESSAGES = 10_000;
@@ -97,7 +98,8 @@ export function addPrivacyRoutes(_express, router, deps) {
     }
 
     const user = await one(
-      'SELECT id, username, display_name, created_at, accent, bio FROM users WHERE id = $1',
+      `SELECT id, username, display_name, created_at, accent, bio, appearance, server_layout
+         FROM users WHERE id = $1`,
       [req.user.id],
     );
     if (!user) return fail(res, 401, 'Sign in again.');
@@ -134,6 +136,9 @@ export function addPrivacyRoutes(_express, router, deps) {
       ),
     ]);
 
+    const serverLayout = parseServerLayout(user.server_layout, {
+      guildIds: new Set(joined.map((row) => row.id)),
+    });
     const payload = {
       exportedAt: new Date().toISOString(),
       profile: {
@@ -142,6 +147,8 @@ export function addPrivacyRoutes(_express, router, deps) {
         createdAt: user.created_at,
         accent: user.accent ?? null,
         bio: user.bio ?? null,
+        appearance: parseAppearance(user.appearance),
+        serverLayout,
       },
       serversOwned: owned.map((row) => ({
         id: row.id,

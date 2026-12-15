@@ -16,8 +16,7 @@ import {
   userByToken,
   verifyPassword,
 } from '../auth.mjs';
-import { broadcastChannel, broadcastGuild, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
-import { notifyUser } from '../push.mjs';
+import { broadcastChannel, broadcastGuild, sendToPeers, sendToUser } from '../hub.mjs';
 import { invalidateGuildCache } from '../rooms.mjs';
 import { cachedIceServers } from '../rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
@@ -40,7 +39,7 @@ import {
 import { mediaUrl, publicUser, publicUserFromSession } from '../public.mjs';
 import { planSearchDays } from '../billing.mjs';
 import { bumpOnce } from '../metrics.mjs';
-import { notificationLevel } from '../notifyPrefs.mjs';
+import { deliverChannelMentions } from '../channelDelivery.mjs';
 import {
   NAME_POLICY,
   cleanChannelName,
@@ -508,74 +507,19 @@ export function addMessageRoutes(router, deps) {
       author: publicUserFromSession(req.user),
     });
 
-    // `@name` reaches a person who has no tab open. One push per person per
-    // message, never to the author, and `@everyone` is not a person.
-    const handles = [
-      ...new Set(
-        [...content.matchAll(/@([a-zA-Z0-9_.-]{2,32})/g)]
-          .map((match) => match[1].toLowerCase())
-          .filter((name) => name !== 'everyone' && name !== 'here'),
-      ),
-    ];
-    if (handles.length > 0) {
-      const candidates = await all(
-        `SELECT u.id
-           FROM guild_members gm
-           JOIN users u ON u.id = gm.user_id
-          WHERE gm.guild_id = $1
-            AND lower(u.username) = ANY($2)
-            AND u.id <> $3
-            -- A blocked person must not ring the phone of the person who blocked
-            -- them, even in a shared server.
-            AND NOT EXISTS (
-              SELECT 1 FROM blocks b
-               WHERE (b.blocker_id = u.id AND b.blocked_id = $3)
-                  OR (b.blocker_id = $3 AND b.blocked_id = u.id)
-            )`,
-        [channel.guild_id, handles, req.user.id],
-      );
-      // A name in a hidden channel is not a mention for someone who cannot see
-      // that channel. Filter before the row and before any push, or the push
-      // text would carry private-channel content out of the room.
-      const people = [];
-      for (const person of candidates) {
-        const view = await channelAccess(channel.id, channel.guild_id, person.id, 'viewChannel');
-        if (view.ok) people.push(person);
-      }
-      if (people.length > 0) {
-        // One row per mentioned person, written with one statement. The inbox
-        // reads these rows, so it never walks the message text again.
-        await run(
-          `INSERT INTO mentions (id, user_id, message_id, channel_id, guild_id, author_id, created_at)
-           SELECT * FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[])
-           ON CONFLICT (id) DO NOTHING`,
-          [
-            people.map(() => crypto.randomUUID()),
-            people.map((person) => person.id),
-            people.map(() => id),
-            people.map(() => channel.id),
-            people.map(() => channel.guild_id),
-            people.map(() => req.user.id),
-            people.map(() => time),
-          ],
-        ).catch((error) => console.error('[mention] row', error.message));
-      }
-      for (const person of people) {
-        // A server or channel set to "none" sends no phone notice. The mention
-        // still appears in the inbox, so the person can read it later.
-        if ((await notificationLevel(person.id, channel.guild_id, channel.id)) === 'none') {
-          continue;
-        }
-        if (hasSockets(person.id)) continue;
-        // One line per mention, so an operator can see the push was tried.
-        void notifyUser(person.id, {
-          title: req.user.displayName || req.user.username,
-          body: content ? content.slice(0, 80) : 'Sent a file.',
-          url: `/g/${channel.guild_id}/${channel.id}`,
-          tag: `mention-${id}`,
-        }).then((sent) => console.log(`[mention] ${person.id} push sent to ${sent}`));
-      }
-    }
+    // `@name` reaches a person who has no tab open. The shared helper also
+    // writes inbox mention rows for the scheduled path.
+    await deliverChannelMentions({
+      channel,
+      author: {
+        id: req.user.id,
+        username: req.user.username,
+        displayName: req.user.displayName,
+      },
+      messageId: id,
+      content,
+      at: time,
+    });
 
     res.status(201).json({ message });
   });

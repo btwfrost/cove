@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Download, X } from 'lucide-react';
 import { api, ApiError } from './lib/api';
 import {
@@ -30,9 +30,9 @@ import { ContactPage } from './components/contact';
 import { StatusPage } from './components/status';
 import { DonatePage, PlansPage, SupportPage } from './components/support';
 import { ResetPage } from './components/reset';
-import { AdminPage } from './components/admin';
 import { BotsPage } from './components/bots';
 import { CallRinger } from './components/dm/callRinger';
+import { PushToTalk } from './components/layout/pushToTalk';
 import { DmCallDock } from './components/dm/dmCallDock';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
@@ -43,6 +43,13 @@ import { useDesktopOutdated } from './lib/desktopVersion';
 import { readAppearance, saveAppearance } from './lib/theme';
 
 const INVITE_PATH = /^\/invite\/([a-zA-Z0-9]+)\/?$/;
+const DM_INVITE_PATH = /^\/dm-invite\/([A-Za-z0-9_-]{4,64})\/?$/;
+const DmInviteJoin = lazy(() =>
+  import('./components/dm/dmInviteJoin').then((module) => ({ default: module.DmInviteJoin })),
+);
+const AdminPage = lazy(() =>
+  import('./components/admin').then((module) => ({ default: module.AdminPage })),
+);
 const GUILD_PATH = /^\/g\/([0-9a-fA-F-]{36})\/([0-9a-fA-F-]{36})\/?$/;
 const DM_PATH = /^\/dm\/([0-9a-fA-F-]{36})\/?$/;
 
@@ -126,11 +133,14 @@ async function boot() {
     // only to replace it made two reads and a visible swap.
     const openGuild = wanted && wantedChannel ? wanted : firstGuild;
     const openChannel = wanted && wantedChannel ? wantedChannel : firstText;
+    // A refresh inside a chat stays in that chat on a phone too. Leaving the
+    // mobile drawer open covered the conversation the reader was in.
     store.set({
-      view: 'guild',
+      view: dmHit ? 'dms' : 'guild',
       activeGuildId: openGuild ? openGuild.id : null,
       activeChannelId: openChannel ? openChannel.id : null,
-      activeDmId: null,
+      activeDmId: dmHit ? dmHit[1] : null,
+      mobile: dmHit || (wanted && wantedChannel) ? 'chat' : 'channels',
     });
 
     startSocket();
@@ -286,7 +296,7 @@ export default function App() {
       }
     }
     if (
-      /^\/(settings|terms|privacy|rules|contact|status|admin|bots|invite|support|plans|pricing|donate)/.test(here)
+      /^\/(settings|terms|privacy|rules|contact|status|admin|bots|invite|dm-invite|support|plans|pricing|donate)/.test(here)
     ) {
       return;
     }
@@ -347,7 +357,13 @@ export default function App() {
     return new URLSearchParams(window.location.search).has('donation') ? <DonatePage /> : <SupportPage />;
   }
   if (legalPath === '/reset') return <ResetPage />;
-  if (legalPath === '/admin') return <AdminPage />;
+  if (legalPath === '/admin') {
+    return (
+      <Suspense fallback={<Splash />}>
+        <AdminPage />
+      </Suspense>
+    );
+  }
 
   if (phase === 'anon')
     return (
@@ -358,10 +374,20 @@ export default function App() {
     );
   if (legalPath === '/bots') return <BotsPage />;
 
+  const dmInvite = DM_INVITE_PATH.exec(window.location.pathname);
+  if (dmInvite) {
+    return (
+      <Suspense fallback={<Splash />}>
+        <DmInviteJoin code={dmInvite[1]} />
+      </Suspense>
+    );
+  }
+
   return (
     <>
       <Workspace />
       <CallRinger />
+      <PushToTalk />
       <DmCallDock />
       <VoicePictures />
       <Modals />

@@ -436,8 +436,10 @@ function MessageList({
 
     void (async () => {
       if (applySaved()) return;
-      // The saved message can be older than the newest page. Walk back until it
-      // is in the DOM, so the reader lands on the same words, not a clamped pixel.
+      // The saved message can be older than the newest page. Keep the list at
+      // the saved distance while that page arrives, so the first paint is not
+      // the top of the chat; then walk back until the message is in the DOM.
+      node.scrollTop = Math.min(saved.top, Math.max(0, node.scrollHeight - node.clientHeight));
       let pages = 0;
       while (!cancelled && pages < 12) {
         if (store.get().hasMore[channelId] === false) break;

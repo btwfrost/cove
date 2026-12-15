@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, FileText, Plus, Reply, Send, Smile, X } from 'lucide-react';
+import { BarChart3, Clock, FileText, Plus, Reply, Send, Smile, X } from 'lucide-react';
 import { api } from '../../lib/api';
-import { guildById, toast, useApp } from '../../lib/store';
+import { useDraft } from '../../lib/drafts';
+import { guildById, openModal, toast, useApp } from '../../lib/store';
 import { prepareImage } from '../../lib/image';
 import { createPoll, sendGif, sendMessage, type ReplyTarget } from '../../lib/chat';
 import { EmojiPicker } from './emojiPicker';
@@ -91,6 +92,20 @@ export function Composer({
     // A mouse or trackpad still gets the caret, as before.
     if (!window.matchMedia('(pointer: coarse)').matches) textareaRef.current?.focus();
   }, [channelId]);
+
+  const draft = useDraft(`channel:${channelId}`, value, setValue);
+
+  useEffect(() => {
+    function onClear(event: Event) {
+      const detail = (event as CustomEvent<{ scope?: string; targetId?: string }>).detail;
+      if (detail?.scope !== 'channel' || detail.targetId !== channelId) return;
+      draft.clear();
+      setMedia([]);
+      if (textareaRef.current) textareaRef.current.style.height = 'auto';
+    }
+    window.addEventListener('cove:clear-composer', onClear);
+    return () => window.removeEventListener('cove:clear-composer', onClear);
+  }, [channelId, draft.clear]);
 
   useEffect(() => {
     if (replyTo) textareaRef.current?.focus();
@@ -255,7 +270,7 @@ export function Composer({
     // words, the files and the reply target, so nothing is picked again.
     const sent = await sendMessage(channelId, content, replyTo ?? undefined, media);
     if (sent) {
-      setValue('');
+      draft.clear();
       setMedia([]);
       if (textareaRef.current) textareaRef.current.style.height = 'auto';
       onCancelReply();
@@ -499,6 +514,18 @@ export function Composer({
           maxLength={4000}
           className="max-h-[200px] min-h-[24px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-[1.375rem] text-[#dbdee1] placeholder:text-ink-500 focus:outline-none"
         />
+        <button
+          type="button"
+          onClick={() =>
+            openModal({ kind: 'schedule', scope: 'channel', targetId: channelId, initial: value })
+          }
+          disabled={!value.trim() || media.length > 0}
+          title="Schedule message"
+          aria-label="Schedule message"
+          className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded p-1.5 text-ink-400 transition hover:bg-ink-650 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Clock size={20} />
+        </button>
         <button
           type="button"
           onClick={() => {

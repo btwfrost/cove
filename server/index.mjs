@@ -33,9 +33,16 @@ import { bumpOnce, dayKey, onceKey } from './metrics.mjs';
 import { startMediaPrune } from './mediaPrune.mjs';
 import { startRenewalReminders } from './renewals.mjs';
 import { startHelperBot } from './helperBot.mjs';
+import { startScheduledMessages } from './scheduled.mjs';
 import { stripeWebhook } from './billing.mjs';
 import { turnstileEnabled, turnstileSiteKey } from './turnstile.mjs';
-import { PUBLIC_HOST, PUBLIC_ORIGIN, SITE_ORIGIN } from './instance.mjs';
+import {
+  ANALYTICS_TAG,
+  PUBLIC_HOST,
+  PUBLIC_ORIGIN,
+  SITE_ORIGIN,
+  analyticsEnabled,
+} from './instance.mjs';
 
 // A failed request must never end the whole service. Express 4 does not catch a
 // rejected handler, so this is the last line of defence: log it and keep going.
@@ -76,14 +83,19 @@ app.use((req, res, next) => {
   res.redirect(301, `${PUBLIC_ORIGIN}${req.originalUrl}`);
 });
 
+// Self-hosted copies do not load the official analytics account. The script tag
+// in index.html is removed below when analytics is off for this instance.
+const ANALYTICS_ON = analyticsEnabled();
+const ANALYTICS_ORIGIN = ANALYTICS_ON ? ' https://stats.pastesite.com' : '';
+
 const CSP = [
   "default-src 'self'",
-  "script-src 'self' https://challenges.cloudflare.com https://static.cloudflareinsights.com",
+  `script-src 'self' https://challenges.cloudflare.com https://static.cloudflareinsights.com${ANALYTICS_ORIGIN}`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob:",
-  "connect-src 'self' ws: wss: https://challenges.cloudflare.com https://cloudflareinsights.com",
+  `connect-src 'self' ws: wss: https://challenges.cloudflare.com https://cloudflareinsights.com${ANALYTICS_ORIGIN}`,
   "frame-src https://challenges.cloudflare.com",
   "object-src 'none'",
   "base-uri 'self'",
@@ -232,6 +244,7 @@ app.get('/robots.txt', (_req, res) => {
       'Disallow: /invite/',
       'Disallow: /g/',
       'Disallow: /dm/',
+      'Disallow: /dm-invite/',
       'Disallow: /turnstile-embed',
       'Disallow: /download/windows',
       '',
@@ -398,7 +411,7 @@ const PAGE_META = {
   '/privacy': {
     title: 'Cove privacy notice',
     description:
-      'What Cove stores, where it sits, how long it stays, and how to ask for a copy or for deletion: messages, pictures, sign-in and technical logs.',
+      'What Cove stores, where it sits, how long it stays, the cookie-free Umami analytics, and how to ask for a copy or for deletion: messages, pictures, sign-in and technical logs.',
   },
   '/contact': {
     title: 'Contact the Cove operator',
@@ -419,6 +432,7 @@ try {
   // Replace the official origin at runtime so canonical, share and noscript
   // links point at the address this copy really uses.
   if (SITE_ORIGIN) shellHtml = shellHtml.replaceAll('https://covevoice.com', SITE_ORIGIN);
+  if (!ANALYTICS_ON) shellHtml = shellHtml.replace(ANALYTICS_TAG, '');
 } catch {
   // No build on disk; express.static below serves what exists.
 }
@@ -426,7 +440,7 @@ try {
 // The app shell is private. These addresses must still answer 200 so the app
 // can open, but search engines must not index them or their invite codes.
 const PRIVATE_APP_PATH =
-  /^\/(?:app|reset|friends|dms|bots|admin|support|plans|pricing|donate|settings(?:\/.*)?|invite\/[a-zA-Z0-9]+|g\/[0-9a-fA-F-]{36}\/[0-9a-fA-F-]{36}|dm\/[0-9a-fA-F-]{36})\/?$/i;
+  /^\/(?:app|reset|friends|dms|bots|admin|support|plans|pricing|donate|settings(?:\/.*)?|invite\/[a-zA-Z0-9]+|g\/[0-9a-fA-F-]{36}\/[0-9a-fA-F-]{36}|dm\/[0-9a-fA-F-]{36}|dm-invite\/[A-Za-z0-9_-]{4,64})\/?$/i;
 
 function isPrivateAppPath(pathname) {
   return PRIVATE_APP_PATH.test(pathname);
@@ -855,6 +869,7 @@ void warmStatusCounts();
 await initPolicy().catch(() => undefined);
 startMediaPrune();
 startRenewalReminders();
+startScheduledMessages();
 setInterval(() => void purgeSessions().catch(() => undefined), 60 * 60_000).unref();
 
 const server = http.createServer(app);

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { MessageSquarePlus } from 'lucide-react';
+import { MessageSquarePlus, Phone, PhoneMissed, X } from 'lucide-react';
 import { dismissDmCall, dmById, store, toast, useApp } from '../../lib/store';
 import { joinVoice, leaveVoice } from '../../lib/socket';
 import {
@@ -18,8 +18,9 @@ import {
 import { loadDmMessages, markDmRead } from '../../lib/chat';
 import { shownPresence } from '../../lib/presence';
 import { api } from '../../lib/api';
-import type { DirectMessage } from '../../lib/types';
+import type { DirectMessage, MissedCall } from '../../lib/types';
 import { Button, EmptyState } from '../ui';
+import { VoiceMixer } from '../voiceMixer';
 import { CallBar, DmScreens, IncomingCall } from './callStrip';
 import { DmComposer } from './dmComposer';
 import { DmHeader } from './dmHeader';
@@ -34,10 +35,28 @@ export function DmView() {
   const view = useApp((state) => state.view);
   const dmId = useApp((state) => state.activeDmId);
   const dm = useApp((state) => dmById(state, state.activeDmId));
+  // A deep link sets the conversation id before the list arrives. Keep a calm
+  // loading line during that fetch instead of a dead-end "Pick a conversation".
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (!dmId || dm) {
+      setWaited(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setWaited(true), 2500);
+    return () => window.clearTimeout(timer);
+  }, [dmId, dm]);
 
   if (view === 'friends') return <FriendsView />;
 
   if (!dm || !dmId) {
+    if (dmId && !waited) {
+      return (
+        <div className="flex h-full items-center justify-center bg-ink-800 px-6 text-center text-sm text-slate-400">
+          Opening conversation…
+        </div>
+      );
+    }
     return (
       <div className="flex h-full items-center justify-center bg-ink-800">
         <EmptyState
@@ -94,6 +113,8 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
   );
   const voice = useApp((state) => state.voice);
   const incomingCall = useApp((state) => state.dmCalls[dmId] ?? null);
+  const activeCall = useApp((state) => state.dmActiveCalls[dmId] ?? null);
+  const missedVersion = useApp((state) => state.missedVersion);
   const inCall = voice.channelId === `dm:${dmId}`;
   // The room list is the source of truth for who has joined. `voice.peers` is
   // only the snapshot from the first join and never gains a late answer.
@@ -102,7 +123,21 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
 
   const [tick, setTick] = useState(Date.now());
   const [dialing, setDialing] = useState(false);
+  const [missed, setMissed] = useState<MissedCall[]>([]);
   const joinedRinging = useRef(false);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .missedCalls(dmId)
+      .then((result) => {
+        if (alive) setMissed(result.missed);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [dmId, missedVersion]);
 
   // The ring and the missed-call timer are global (see callRinger.tsx), so a
   // call rings even when another conversation or a server is on screen.
@@ -148,7 +183,7 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
           'info',
         );
       }
-    }, 60_000);
+    }, isGroup ? 30_000 : 60_000);
     return () => window.clearTimeout(timer);
   }, [dialing, dmId, isGroup, peer?.displayName, selfId]);
 
@@ -205,6 +240,57 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
         />
       ) : null}
 
+      {isGroup && activeCall && !inCall && !dialing && !incomingCall ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-700 bg-tide-500/10 px-4 py-2 text-xs text-slate-200">
+          <span className="flex items-center gap-2">
+            <Phone size={14} className="text-tide-300" />
+            <span>
+              {activeCall.count === 1
+                ? '1 person is in a call in this group.'
+                : `${activeCall.count} people are in a call in this group.`}
+            </span>
+          </span>
+          <button
+            type="button"
+            onClick={() => void joinVoice(`dm:${dmId}`)}
+            className="rounded-[4px] bg-tide-400 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-tide-500"
+          >
+            Join call
+          </button>
+        </div>
+      ) : null}
+
+      {missed.length > 0 ? (
+        <div className="space-y-1 border-b border-ink-700 bg-ink-850/60 px-4 py-2">
+          {missed.map((entry) => (
+            <div key={entry.id} className="flex items-center gap-2 text-xs text-slate-300">
+              <PhoneMissed size={13} className="shrink-0 text-rose-400" />
+              <span className="min-w-0 flex-1 truncate">
+                {isGroup ? 'Missed group call' : 'Missed call'} from{' '}
+                <strong>{entry.caller.displayName}</strong> ·{' '}
+                {new Date(entry.createdAt).toLocaleString([], {
+                  month: 'short',
+                  day: 'numeric',
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
+              <button
+                type="button"
+                aria-label="Dismiss missed call"
+                onClick={() => {
+                  setMissed((list) => list.filter((item) => item.id !== entry.id));
+                  void api.dismissMissedCall(dmId, entry.id).catch(() => undefined);
+                }}
+                className="rounded p-1 text-slate-500 hover:bg-ink-700 hover:text-white"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       <DmMessageList dmId={dmId} dm={dm} />
 
       {inCall || dialing ? (
@@ -231,6 +317,14 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
             setDialing(false);
             leaveVoice();
           }}
+        />
+      ) : null}
+
+      {inCall ? (
+        <VoiceMixer
+          people={members
+            .filter((member) => member.id !== selfId)
+            .map((member) => ({ id: member.id, name: member.displayName }))}
         />
       ) : null}
 

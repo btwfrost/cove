@@ -43,7 +43,9 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 
 ## Features
 
-- Servers with invite codes and roles: the owner can make a member an admin (or take it back), hand over the server, and remove people; admins can manage channels and remove members but never change roles. Rename, colour, delete.
+- Servers with invite codes and roles: the owner can make a member an admin (or take it back), hand over the server, and remove people; admins can manage channels and remove members but never change roles. Rename, colour, delete. The server rail supports Discord-style folders, drag-and-drop order and right-click or long-press actions, saved to the account so it follows every device.
+- Appearance that follows the account: the theme, background picture or link and dim level are saved on the server and shown on the web app, the Windows app and a phone. The server rail order and folders are saved in the same way.
+- Umami analytics: the app shell and server-written pages load a deferred Umami script from `stats.pastesite.com` (website id `071867d9-8de3-4ec1-8593-5a9db9e37913`). It counts page views without cookies or advertising. The content security policy allows that host; the privacy notice and terms describe it. A self-hosted copy does not load it unless `COVE_ANALYTICS=on` is set; the official host `covevoice.com` turns it on by default.
 - A public server directory at `/servers`: anyone can browse the servers that their owners chose to list and join one without an invite. Joins are capped per server and per address, and a person who just joined waits five seconds between channel messages for fifteen minutes. A server is private until its owner turns the listing on, and the listing shows only the name, icon, short description, tags and member count.
 - Tags and official servers in the directory: a listed server carries up to three tags from a fixed list (gaming, music, tech, art, study, sports, community, voice), the page filters by one, and servers the operator runs appear first. Each listed server also has a page at `/servers/<id>` with its name, note and member count, and the sitemap lists it so a search engine can read it.
 - Invite people by email: an owner or admin types an address, Cove sends a one-use link, and the link works after sign-in or account creation. Pending invitations are listed in the server's Invites tab and can be cancelled. `npm run seed:official <username>` fills the directory with four official servers for a topic; run it again to refresh their text and tags.
@@ -145,7 +147,11 @@ What is on by default:
 - WebSocket handshake checks `Origin`, so another site cannot open a socket with your cookie.
 - CSP, HSTS (behind TLS), `X-Frame-Options: DENY`, `nosniff`, restrictive `Permissions-Policy` (microphone, camera and screen capture for this site only), no `X-Powered-By`.
 - Replies and threads: hover a message and press Reply, or click `N replies` to open a 340 px thread panel with its own composer.
-- Screen share in a voice room, a noise gate, and a voice quality picker (24, 32 or 48 kbps).
+- Screen share in a voice room, a noise gate, browser noise suppression, per-person call volume, hold-to-talk, and a voice quality picker (24, 32 or 48 kbps).
+- Group direct messages hold up to 10 people, with per-group notice choices (all messages, mentions only, or muted), accept-or-decline invitations, a revocable invite link, open-call cards, 30-second group ring timeout, Do Not Disturb respect and dismissible missed-call entries.
+- Message drafts are kept per channel or conversation on the server with a local copy; scheduled text messages can be sent up to 30 days ahead and canceled before they go out.
+- Reports in the operator inbox include a bounded snapshot of the reported message and nearby lines, plus a private operator note.
+- Privacy and safety lists signed-in devices with recent sign-ins, and can sign out one device or all other devices; a new sign-in alerts open tabs.
 - Slow mode per text channel (off, 5, 10, 30 or 60 seconds) and an old-message limit per server (off, 30, 90 or 365 days).
 - Notices when Cove is closed, through the browser push service; the server reads `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` and stays quiet when they are missing.
 - Message search in the quick palette (Ctrl K): words from the last year in the channels you can read and your own direct messages, 30 results, 30 searches a minute.
@@ -177,7 +183,7 @@ Three pages ship with the app and are linked from sign-in, from account settings
 
 - `/rules` — the community rules: what may not be posted, what counts as abuse of the service, voice recording, and how reporting works.
 - `/terms` — age (13+), the account, ownership of your messages, acceptable use, ending your use, limits of responsibility, changes and law.
-- `/privacy` — what is stored (account, messages, reports), what is never stored (voice audio, readable passwords), who processes it (Cloudflare, Fly.io, Neon, Mailjet, Stripe, Google Fonts), how long, your choices, cookies, and where the data sits.
+- `/privacy` — what is stored (account, messages, reports, appearance and server folders), what is never stored (voice audio, readable passwords), who processes it (Cloudflare, Fly.io, Neon, Mailjet, Stripe, Google Fonts, Umami analytics), how long, your choices, cookies, analytics and where the data sits.
 
 Reports go to a `reports` table with the reporter, the target, the reason, the note and the time. Nothing is auto-deleted: the operator reads the report and acts. The reported person is never told who reported them.
 

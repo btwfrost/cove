@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, LogOut, Shield, UserPlus, Users } from 'lucide-react';
+import { Check, Copy, Link2, LogOut, Shield, Trash2, UserPlus, Users } from 'lucide-react';
 import { api } from '../../lib/api';
 import { shownPresence } from '../../lib/presence';
 import {
@@ -13,7 +13,7 @@ import {
   useApp,
 } from '../../lib/store';
 import { markRecentDm } from '../../lib/dmList';
-import type { User } from '../../lib/types';
+import type { DmInviteLink, DmNotifyPref, User } from '../../lib/types';
 import { Avatar, Modal, inputClass } from '../ui';
 import { openProfile } from '../userActions';
 import { dmMembersOf, removeGroupMember } from './shared';
@@ -29,20 +29,42 @@ export function GroupDmModal({ dmId }: { dmId?: string }) {
   );
   const friends = useApp((state) => state.friends?.friends ?? []);
   const presence = useApp((state) => state.presence);
+  const isGroup = Boolean(dm?.isGroup);
   const [name, setName] = useState(dmId ? (dm?.name ?? '') : '');
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
+  const [notify, setNotify] = useState<DmNotifyPref>({ level: 'all', sound: true });
+  const [link, setLink] = useState<DmInviteLink | null>(null);
 
   useEffect(() => {
     if (!store.get().friends) void refreshFriends();
   }, []);
 
   useEffect(() => {
+    if (!dmId || !isGroup) return;
+    let alive = true;
+    api
+      .dmNotify(dmId)
+      .then((pref) => {
+        if (alive) setNotify(pref);
+      })
+      .catch(() => undefined);
+    api
+      .dmInviteLink(dmId)
+      .then((result) => {
+        if (alive) setLink(result.link);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [dmId, isGroup]);
+
+  useEffect(() => {
     if (dmId && !dm) closeModal();
   }, [dmId, dm]);
 
   const GROUP_MAX = 10;
-  const isGroup = Boolean(dm?.isGroup);
   const members = useMemo(() => dmMembersOf(dm ?? { id: '', peer: null }, me), [dm, me]);
   const full = members.length >= GROUP_MAX;
   const memberIds = useMemo(() => new Set(members.map((member) => member.id)), [members]);
@@ -93,13 +115,67 @@ export function GroupDmModal({ dmId }: { dmId?: string }) {
     if (!dmId || busy) return;
     setBusy(`add:${person.id}`);
     try {
-      const result = await api.addDmMembers(dmId, [person.id]);
-      upsertDmSummary(result.dm, result.unread);
-      toast(`${person.displayName} added to the group.`, 'success');
+      if (isGroup) {
+        await api.sendDmInvite(dmId, person.id);
+        toast(`Invitation sent to ${person.displayName}.`, 'success');
+      } else {
+        const result = await api.addDmMembers(dmId, [person.id]);
+        upsertDmSummary(result.dm, result.unread);
+        toast(`${person.displayName} added to the group.`, 'success');
+      }
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not add that person.', 'error');
     }
     setBusy(null);
+  }
+
+  async function updateNotify(next: DmNotifyPref) {
+    if (!dmId || !isGroup) return;
+    const before = notify;
+    setNotify(next);
+    try {
+      await api.setDmNotify(dmId, next);
+    } catch (error) {
+      setNotify(before);
+      toast(error instanceof Error ? error.message : 'Could not save that choice.', 'error');
+    }
+  }
+
+  async function makeLink() {
+    if (!dmId || busy) return;
+    setBusy('link');
+    try {
+      const result = await api.createDmInviteLink(dmId);
+      setLink(result.link);
+      toast('Invite link ready.', 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not create an invite link.', 'error');
+    }
+    setBusy(null);
+  }
+
+  async function revokeLink() {
+    if (!dmId || busy) return;
+    setBusy('link');
+    try {
+      await api.revokeDmInviteLink(dmId);
+      setLink(null);
+      toast('Invite link revoked.', 'info');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not revoke the link.', 'error');
+    }
+    setBusy(null);
+  }
+
+  async function copyLink() {
+    if (!link) return;
+    const url = `${window.location.origin}${link.path}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      toast('Invite link copied.', 'success');
+    } catch {
+      window.prompt('Copy this invite link:', url);
+    }
   }
 
   async function removePerson(person: User) {
@@ -211,7 +287,7 @@ export function GroupDmModal({ dmId }: { dmId?: string }) {
       title={isGroup ? 'Group settings' : 'Add people'}
       subtitle={
         isGroup
-          ? 'Change the name, add friends, or remove people from this group.'
+          ? 'Change the name, invite friends, set notices, or remove people from this group.'
           : 'Add a friend to turn this conversation into a group.'
       }
       onClose={closeModal}
@@ -240,6 +316,97 @@ export function GroupDmModal({ dmId }: { dmId?: string }) {
                 Save name
               </button>
             </div>
+          </div>
+        ) : null}
+
+        {isGroup ? (
+          <div className="space-y-2 rounded-lg border border-ink-700 bg-ink-900/40 p-3">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              Notifications
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {([
+                ['all', 'All messages'],
+                ['mentions', 'Mentions only'],
+                ['none', 'Muted'],
+              ] as const).map(([level, label]) => (
+                <button
+                  key={level}
+                  type="button"
+                  aria-pressed={notify.level === level}
+                  onClick={() => void updateNotify({ ...notify, level })}
+                  className={`rounded-[4px] border px-2.5 py-1 text-[11px] font-medium transition ${
+                    notify.level === level
+                      ? 'border-tide-400/70 bg-tide-500/20 text-white'
+                      : 'border-ink-600 text-slate-300 hover:border-tide-500/50 hover:text-white'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <label className="flex items-center gap-2 text-xs text-slate-300">
+              <input
+                type="checkbox"
+                checked={notify.sound}
+                disabled={notify.level === 'none'}
+                onChange={(event) => void updateNotify({ ...notify, sound: event.target.checked })}
+              />
+              Play a sound and send phone notices
+            </label>
+            <p className="text-[11px] text-slate-500">
+              Turning this off keeps the group quiet on this account. Mentions only still alerts you
+              when someone writes @yourname.
+            </p>
+          </div>
+        ) : null}
+
+        {isGroup ? (
+          <div className="space-y-2 rounded-lg border border-ink-700 bg-ink-900/40 p-3">
+            <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
+              <Link2 size={12} /> Invite link
+            </p>
+            {link ? (
+              <>
+                <div className="flex gap-2">
+                  <input
+                    readOnly
+                    aria-label="Group invite link"
+                    value={`${window.location.origin}${link.path}`}
+                    className={`${inputClass} text-[11px]`}
+                    onFocus={(event) => event.target.select()}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void copyLink()}
+                    aria-label="Copy invite link"
+                    className="flex shrink-0 items-center gap-1 rounded-[4px] bg-tide-400 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-tide-500"
+                  >
+                    <Copy size={12} /> Copy
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  disabled={Boolean(busy)}
+                  onClick={() => void revokeLink()}
+                  className="flex items-center gap-1 rounded-[4px] border border-ink-600 px-2.5 py-1 text-[11px] text-slate-300 transition hover:border-rose-500/50 hover:text-rose-200 disabled:opacity-50"
+                >
+                  <Trash2 size={12} /> Revoke link
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                disabled={Boolean(busy)}
+                onClick={() => void makeLink()}
+                className="flex items-center gap-1.5 rounded-[4px] border border-ink-600 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 transition hover:border-tide-500/60 hover:text-white disabled:opacity-50"
+              >
+                <Link2 size={12} /> Create invite link
+              </button>
+            )}
+            <p className="text-[11px] text-slate-500">
+              Anyone signed in with this link can join the group until you revoke it.
+            </p>
           </div>
         ) : null}
 
@@ -315,7 +482,7 @@ export function GroupDmModal({ dmId }: { dmId?: string }) {
 
         <div>
           <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Add friends
+            {isGroup ? 'Invite friends' : 'Add friends'}
           </p>
           <div className="max-h-48 space-y-1 overflow-y-auto">
             {full ? (
@@ -324,7 +491,9 @@ export function GroupDmModal({ dmId }: { dmId?: string }) {
               </p>
             ) : addable.length === 0 ? (
               <p className="px-2 py-2 text-xs text-slate-500">
-                No friends are left to add. Friends can only be added by someone in the group.
+                {isGroup
+                  ? 'No friends are left to invite.'
+                  : 'No friends are left to add.'}
               </p>
             ) : (
               addable.map((friend) => (
@@ -351,10 +520,10 @@ export function GroupDmModal({ dmId }: { dmId?: string }) {
                     type="button"
                     disabled={Boolean(busy) || full}
                     onClick={() => void addPerson(friend)}
-                    aria-label={`Add ${friend.displayName}`}
+                    aria-label={`${isGroup ? 'Invite' : 'Add'} ${friend.displayName}`}
                     className="flex items-center gap-1 rounded-[4px] border border-ink-600 px-2 py-1 text-[11px] text-slate-300 transition hover:border-tide-500/60 hover:text-white disabled:opacity-50"
                   >
-                    <UserPlus size={12} /> Add
+                    <UserPlus size={12} /> {isGroup ? 'Invite' : 'Add'}
                   </button>
                 </div>
               ))

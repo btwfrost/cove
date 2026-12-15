@@ -160,6 +160,9 @@ function publishSelfLevel(next: number) {
 /* ------------------------------------------------------- settings and sound */
 
 const NOISE_GATE_KEY = 'cove.noisegate';
+const NOISE_SUPPRESSION_KEY = 'cove.noisesuppress';
+const HOLD_TO_TALK_KEY = 'cove.holdtotalk';
+const VOLUMES_KEY = 'cove.volumes';
 const BITRATE_KEY = 'cove.bitrate';
 export const BITRATE_CHOICES = [24, 32, 48] as const;
 
@@ -170,6 +173,98 @@ export function noiseGateEnabled(): boolean {
   } catch {
     return true;
   }
+}
+
+/** Browser noise suppression is on unless someone turned it off. */
+export function browserNoiseSuppressionEnabled(): boolean {
+  try {
+    return localStorage.getItem(NOISE_SUPPRESSION_KEY) !== 'off';
+  } catch {
+    return true;
+  }
+}
+
+/** Changes the microphone constraint and reopens the mic when a call is live. */
+export function setBrowserNoiseSuppression(on: boolean) {
+  try {
+    localStorage.setItem(NOISE_SUPPRESSION_KEY, on ? 'on' : 'off');
+  } catch {
+    /* private mode is fine */
+  }
+  if (channelId) void switchMicrophone(preferredInput());
+}
+
+/** Hold-to-talk keeps the mic closed until Space or the mic button is held. */
+export function holdToTalkEnabled(): boolean {
+  try {
+    return localStorage.getItem(HOLD_TO_TALK_KEY) === 'on';
+  } catch {
+    return false;
+  }
+}
+
+let pttHeld = false;
+
+export function setHoldToTalk(on: boolean) {
+  try {
+    localStorage.setItem(HOLD_TO_TALK_KEY, on ? 'on' : 'off');
+  } catch {
+    /* private mode is fine */
+  }
+  if (!on) {
+    pttHeld = false;
+    return;
+  }
+  pttHeld = false;
+  if (channelId && !muted) setMuted(true, true);
+}
+
+export function setPushToTalk(held: boolean) {
+  if (!holdToTalkEnabled() || held === pttHeld) return;
+  pttHeld = held;
+  if (held) {
+    if (muted) setMuted(false, true);
+  } else if (!muted) {
+    setMuted(true, true);
+  }
+}
+
+function readPersonVolumes(): Record<string, number> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(VOLUMES_KEY) ?? '{}') as Record<string, unknown>;
+    const clean: Record<string, number> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      const number = Number(value);
+      if (Number.isFinite(number)) clean[key] = Math.min(1, Math.max(0, number));
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+let personVolumes = readPersonVolumes();
+
+/** A copy of every saved per-person volume, for mixer sliders. */
+export function readPersonVolumesMap(): Record<string, number> {
+  return { ...personVolumes };
+}
+
+export function personVolume(userId: string): number {
+  return personVolumes[userId] ?? 1;
+}
+
+/** Sets how loud one other person is on this device only. */
+export function setPersonVolume(userId: string, value: number) {
+  const next = Math.min(1, Math.max(0, Number(value) || 0));
+  personVolumes = { ...personVolumes, [userId]: next };
+  try {
+    localStorage.setItem(VOLUMES_KEY, JSON.stringify(personVolumes));
+  } catch {
+    /* private mode is fine */
+  }
+  const element = audioElements.get(userId);
+  if (element) element.volume = next;
 }
 
 function readBitrate(): number {
@@ -802,6 +897,7 @@ function makeAudio(remoteId: string, stream: MediaStream) {
   }
   element.srcObject = stream;
   element.muted = deafened;
+  element.volume = personVolume(remoteId);
   void applySink(element, preferredOutput());
   void element.play().catch(() => {
     // Autoplay can be blocked after a tab switch. The next click or key press
@@ -1038,7 +1134,7 @@ export async function joinVoice(targetChannelId: string) {
   const request = navigator.mediaDevices.getUserMedia({
     audio: {
       echoCancellation: true,
-      noiseSuppression: true,
+      noiseSuppression: browserNoiseSuppressionEnabled(),
       autoGainControl: true,
       channelCount: 1,
       sampleRate: { ideal: 48_000 },
@@ -1090,12 +1186,13 @@ export async function joinVoice(targetChannelId: string) {
   const micStream = gated ?? stream;
   localStream = micStream;
   channelId = targetChannelId;
-  muted = false;
+  muted = holdToTalkEnabled() && !pttHeld;
   deafened = false;
   const track = micStream.getAudioTracks()[0];
   if (track) track.enabled = !muted;
   attachAnalyser('self', micStream);
   startSpeakingLoop();
+  if (muted) setVoiceState({ muted: true });
 
   send({ type: 'voice:join', channelId, muted, deafened });
 }
@@ -1314,7 +1411,7 @@ export async function retryVoice() {
   await joinVoice(room);
 }
 
-export function setMuted(value: boolean) {
+export function setMuted(value: boolean, quiet = false) {
   const changed = muted !== value;
   muted = value;
   for (const stream of [localStream, rawStream]) {
@@ -1329,7 +1426,7 @@ export function setMuted(value: boolean) {
   }
   syncOwnEntry(value, deafened);
   if (channelId) send({ type: 'voice:state', channelId, muted: value, deafened });
-  if (changed) playSound(value ? 'mute' : 'unmute');
+  if (changed && !quiet) playSound(value ? 'mute' : 'unmute');
 }
 
 export function setDeafened(value: boolean) {
@@ -1357,7 +1454,7 @@ export async function switchMicrophone(deviceId: string) {
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: true,
-        noiseSuppression: true,
+        noiseSuppression: browserNoiseSuppressionEnabled(),
         autoGainControl: true,
         channelCount: 1,
         sampleRate: { ideal: 48_000 },

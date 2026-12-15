@@ -671,6 +671,77 @@ ON CONFLICT DO NOTHING;
 INSERT INTO dm_members (dm_id, user_id, joined_at)
 SELECT id, user_b, created_at FROM dms WHERE user_b IS NOT NULL
 ON CONFLICT DO NOTHING;
+-- Per-group notice choices: all, mentions, or none, plus a sound switch.
+CREATE TABLE IF NOT EXISTS dm_notify_prefs (
+  dm_id  TEXT NOT NULL REFERENCES dms(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  level  TEXT NOT NULL DEFAULT 'all',
+  sound  BOOLEAN NOT NULL DEFAULT TRUE,
+  PRIMARY KEY (dm_id, user_id)
+);
+-- A pending invitation to a group. Accepting adds the person; declining deletes it.
+CREATE TABLE IF NOT EXISTS dm_group_invites (
+  id         TEXT PRIMARY KEY,
+  dm_id      TEXT NOT NULL REFERENCES dms(id) ON DELETE CASCADE,
+  inviter_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  invitee_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dm_invites_invitee ON dm_group_invites(invitee_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_dm_invites_pair ON dm_group_invites(dm_id, invitee_id);
+-- One shareable link per group. A new link replaces the code; revoke sets revoked_at.
+CREATE TABLE IF NOT EXISTS dm_invite_links (
+  dm_id      TEXT PRIMARY KEY REFERENCES dms(id) ON DELETE CASCADE,
+  code       TEXT NOT NULL UNIQUE,
+  created_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at BIGINT NOT NULL,
+  revoked_at BIGINT
+);
+-- Missed group or direct call notices, kept until the person dismisses them.
+CREATE TABLE IF NOT EXISTS dm_missed_calls (
+  id         TEXT PRIMARY KEY,
+  dm_id      TEXT NOT NULL REFERENCES dms(id) ON DELETE CASCADE,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  caller_id  TEXT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_dm_missed_user ON dm_missed_calls(dm_id, user_id, created_at DESC);
+-- Report context and the operator's private follow-up note.
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS context TEXT;
+ALTER TABLE reports ADD COLUMN IF NOT EXISTS operator_note TEXT;
+-- Device label and last activity for the signed-in devices list.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS device TEXT NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_seen_at BIGINT NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS login_events (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  device     TEXT NOT NULL DEFAULT '',
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_login_events_user ON login_events(user_id, created_at DESC);
+-- Unsent message text kept per person and per conversation or channel.
+CREATE TABLE IF NOT EXISTS message_drafts (
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  scope      TEXT NOT NULL,
+  content    TEXT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  PRIMARY KEY (user_id, scope)
+);
+-- Messages the server sends later. Only text is scheduled.
+CREATE TABLE IF NOT EXISTS scheduled_messages (
+  id         TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  scope      TEXT NOT NULL,
+  target_id  TEXT NOT NULL,
+  content    TEXT NOT NULL,
+  send_at    BIGINT NOT NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_scheduled_due ON scheduled_messages(send_at);
+CREATE INDEX IF NOT EXISTS idx_scheduled_user ON scheduled_messages(user_id, send_at);
+-- Appearance and server rail folders travel with the account across devices.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS appearance TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS server_layout TEXT;
 `;
 
 /** Creates the tables. Safe to run on every boot. */

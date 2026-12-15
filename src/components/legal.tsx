@@ -3,7 +3,7 @@ import { ArrowLeft } from 'lucide-react';
 import { useApp } from '../lib/store';
 import { Logo } from './ui';
 
-const UPDATED = '14 December 2026';
+const UPDATED = '15 December 2026';
 const CONTACT = '/contact';
 const EMAIL = 'support@covevoice.com';
 
@@ -79,6 +79,7 @@ const TERMS: Doc = {
         'You must be at least 13 years old, or the minimum age in your country if that is higher.',
         'Give true information, keep your password private, keep your email secure, and turn on two-factor if you can.',
         'You are responsible for what happens on your account. Tell the operator at once if someone else gets in.',
+        'Your theme, background choices and server folders are saved to your account, so they appear on your other devices.',
         'Cove may send service email: sign-in codes, password reset codes and security notices. These are not marketing messages.',
       ],
     },
@@ -111,6 +112,13 @@ const TERMS: Doc = {
         'A bot must not pretend to be a person, a moderator, Cove staff, or another user. Do not use one to evade a ban, a rate limit or a block.',
         'The bot API may be rate-limited, changed or stopped. Do not use it to scrape the service or to send bulk unsolicited messages.',
         'Bot profiles are public to the people who can see the bot. Upload only a picture or banner you have the right to use.',
+      ],
+    },
+    {
+      heading: 'Analytics',
+      body: [
+        'Cove loads a privacy-friendly analytics script from stats.pastesite.com to count page views and understand which pages are used. It sets no cookies, does not follow you across other sites and is not used for advertising.',
+        'The privacy notice explains what the analytics service records and how to block it.',
       ],
     },
     {
@@ -179,7 +187,7 @@ const PRIVACY: Doc = {
     {
       heading: 'What we store',
       body: [
-        'Account: username, display name, email address, a bcrypt hash of your password (never the password itself), avatar colour, status, accent colour, bio, and — if you turn it on — your two-factor secret and hashed two-factor recovery codes.',
+        'Account: username, display name, email address, a bcrypt hash of your password (never the password itself), avatar colour, status, accent colour, bio, your appearance choice (theme, background link and dim level) and your server folders and server order, and — if you turn it on — your two-factor secret and hashed two-factor recovery codes.',
         'Account recovery: hashed single-use recovery codes and the time the set was made. The codes themselves are not stored.',
         'Email security: a hashed sign-in or password-reset code, its expiry time and the number of wrong tries. The code itself is not stored.',
         'Content: your messages, reactions, servers and channels, friend requests, direct messages, and voice room joins.',
@@ -208,6 +216,7 @@ const PRIVACY: Doc = {
         'To keep people safe: catch spam and abuse, act on reports, and stop attacks with rate limits and a bot check.',
         'To run a paid plan: take the monthly payment through Stripe, show your plan and renew or cancel it, and remind you before it renews.',
         'To record a donation and keep the accounts.',
+        'To see which pages people use: Cove loads Umami analytics from stats.pastesite.com. It records page views with the page address, referring page, browser, device type and approximate location from the request. We use the totals to improve the site. It is not used for advertising.',
         'We do not sell your data and we run no advertising.',
       ],
     },
@@ -222,7 +231,7 @@ const PRIVACY: Doc = {
     {
       heading: 'Who processes it',
       body: [
-        'Depending on how this instance is run, these services may process data: Cloudflare (DNS, the CDN, the Turnstile bot check and an optional TURN relay), Fly.io or another host (the app server), a PostgreSQL database provider, Mailjet (email), Stripe (payments and invoices) and Google Fonts (font files).',
+        'Depending on how this instance is run, these services may process data: Cloudflare (DNS, the CDN, the Turnstile bot check and an optional TURN relay), Fly.io or another host (the app server), a PostgreSQL database provider, Mailjet (email), Stripe (payments and invoices), Google Fonts (font files) and Umami analytics (stats.pastesite.com or the operator’s analytics host).',
         'The operator of this instance can name the exact providers and data locations.',
       ],
     },
@@ -245,6 +254,7 @@ const PRIVACY: Doc = {
         'You can delete a bot you own. That revokes its token, removes it from its servers, and removes its bio and pictures. Its old messages stay, shown with the name they were sent under.',
         'You can turn two-factor on or off, and see your two-factor recovery codes when you set it up.',
         'You can make a set of account recovery codes in Account settings. They work once and are replaced when you make a new set.',
+        'Analytics is only used for site totals. If you do not want the analytics script to load, block stats.pastesite.com with your browser’s tracking protection or an extension. The app still works.',
         'To export or delete your account and its data, use the contact page and pick “Privacy”, or write to support@covevoice.com. This is done within 30 days.',
         'You may ask to correct your email or other account data. You may also complain to the data-protection authority where you live.',
       ],
@@ -252,7 +262,7 @@ const PRIVACY: Doc = {
     {
       heading: 'Cookies and children',
       body: [
-        'Cove sets one cookie: the session cookie. It is HttpOnly, SameSite=Lax, and Secure on https. There are no tracking cookies.',
+        'Cove sets one cookie: the session cookie. It is HttpOnly, SameSite=Lax, and Secure on https. The Umami analytics script does not set cookies and does not follow you across other sites.',
         'The Turnstile widget, when the operator enables it, may set its own cookie on the sign-up and sign-in pages to tell people from bots.',
         'Cove is not for children under 13. If you believe a child made an account, report it and it will be closed.',
       ],

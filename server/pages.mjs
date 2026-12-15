@@ -1,10 +1,10 @@
 // Two pages with real text, written on the server so a search engine reads them
-// without running JavaScript. They share one small stylesheet and no scripts,
-// apart from the FAQ's structured data block.
+// without running JavaScript. They share one small stylesheet, plus the FAQ's
+// structured data block and one deferred Umami analytics script.
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { PUBLIC_HOST, PUBLIC_ORIGIN } from './instance.mjs';
+import { PUBLIC_HOST, PUBLIC_ORIGIN, analyticsScriptTag } from './instance.mjs';
 
 /** Text that goes into a title or an attribute. `page` owns this, not callers. */
 function escapeText(value) {
@@ -290,6 +290,7 @@ export function page({
   // two values that reach <title> and the meta attributes.
   const safeTitle = escapeText(title);
   const safeDescription = escapeText(description);
+  const analytics = analyticsScriptTag();
   return `<!doctype html>
 <html lang="en" class="dark">
   <head>
@@ -318,7 +319,7 @@ export function page({
     <meta name="twitter:image" content="${ORIGIN}${image}" />
     <meta name="twitter:image:alt" content="${imageAlt}" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg?v=2" />${preload ? `\n    <link rel="preload" as="image" href="${preload}" fetchpriority="high" />` : ''}
-    <style>${STYLE}${css}</style>${pageSchema ? `\n    <script type="application/ld+json">\n${pageSchema}\n    </script>` : ''}
+    <style>${STYLE}${css}</style>${pageSchema ? `\n    <script type="application/ld+json">\n${pageSchema}\n    </script>` : ''}${analytics ? `\n    ${analytics}` : ''}
   </head>
   <body>
 ${header}
@@ -378,7 +379,7 @@ const ABOUT = `
       <h2>What Cove does not do</h2>
       <p>
         Cove has no app store listing, no Nitro-style extras, no animated stickers and no bot marketplace.
-        It has no advertising and no tracker that follows you to other sites. It does not sell data.
+        It has no advertising and no tracker that follows you to other sites. It loads a cookie-free Umami analytics script to count page views. It does not sell data.
         It also does not pretend to be a large company: a small app runs the live site, so a long
         outage is possible and you should not use Cove as the only copy of anything you care about.
       </p>
@@ -656,7 +657,7 @@ const FAQ_ITEMS = [
     q: 'What does Cove store about me?',
     a: [
       'Your username, a hashed password, your profile text and picture, your messages, your pictures and your sign-in sessions. If you turn on two-factor sign-in, Cove keeps a secret for your authenticator app and hashed recovery codes.',
-      'There is no advertising tracker and no third-party analytics script. Messages sit in the PostgreSQL database used by this Cove instance. The privacy notice lists each item and how long it stays.',
+      'There is no advertising tracker. Cove loads Umami analytics from stats.pastesite.com to count page views; it sets no cookies and is not used for ads. Messages sit in the PostgreSQL database used by this Cove instance. The privacy notice lists each item and how long it stays.',
     ],
   },
   {

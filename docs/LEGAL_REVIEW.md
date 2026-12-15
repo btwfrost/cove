@@ -51,6 +51,10 @@ The public text is in `src/components/legal.tsx` and is served at `/terms`,
 - [ ] Review whether voice metadata, IP addresses and server logs are personal
       data under the operator's law. The notice says voice audio is not stored;
       make sure relay and access logs match that statement.
+- [ ] Keep the Umami analytics disclosure true: the script host
+      (`stats.pastesite.com`), website id, what it records, the cookie-free
+      claim and the block instruction. Accept the analytics provider's data
+      processing terms if the operator needs them.
 
 ## Content, copyright and moderation
 

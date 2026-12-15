@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { ArrowLeft, Bot, CheckCircle2, Copy, ImagePlus, KeyRound, LogOut, Mail, Palette, ShieldAlert, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
+import { ArrowLeft, Bot, CheckCircle2, Copy, ImagePlus, KeyRound, Laptop, LogOut, Mail, Palette, ShieldAlert, ShieldCheck, Sparkles, Trash2 } from 'lucide-react';
 import { api } from '../lib/api';
 import { askNotifyPermission, notifyEnabled, setNotifyEnabled } from '../lib/notify';
 import { ACCENTS, applyAccent, closeModal, store, toast, useApp } from '../lib/store';
-import type { PresenceStatus, User } from '../lib/types';
+import type { AccountSession, PresenceStatus, User } from '../lib/types';
 import { Avatar, Banner, Button, Field, STATUS_LABEL, StatusDot, inputClass } from './ui';
 import { PicturePicker } from './picture';
 import { TwoFactorPanel } from './twofactor';
@@ -299,7 +299,7 @@ function Profile() {
   );
 }
 
-/** Theme and background choices. These stay on this device. */
+/** Theme, background and dim choices. These follow the account on every device. */
 function Appearance() {
   const user = useApp((state) => state.user);
   const [choice, setChoice] = useState<AppearanceChoice>(() => {
@@ -315,6 +315,9 @@ function Appearance() {
     setChoice(next);
     setLink(next.customUrl);
     saveAppearance(next);
+    void api.saveAppearance(next).catch((error) => {
+      toast(error instanceof Error ? error.message : 'Could not save your appearance.', 'error');
+    });
     if (message) toast(message, 'success');
   }
 
@@ -367,7 +370,7 @@ function Appearance() {
         const { user: updated } = await api.updateMe({ backgroundMediaId: null });
         applyUser(updated);
       }
-      save({ ...choice, customUrl: clean }, 'Background saved on this device.');
+      save({ ...choice, customUrl: clean }, 'Background saved to your account.');
     } catch (error) {
       toast(error instanceof Error ? error.message : 'Could not use that link.', 'error');
     }
@@ -382,7 +385,8 @@ function Appearance() {
         </p>
         <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
           Each theme changes the background, the glass panels and the borders across the whole
-          app: chat, settings, calls and pop-outs. It stays on this device.
+          app: chat, settings, calls and pop-outs. It follows your account on the web, the
+          Windows app and a phone.
         </p>
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           {THEMES.map((theme) => {
@@ -430,7 +434,7 @@ function Appearance() {
         </p>
         <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
           Use a wide picture behind the whole app. PNG, JPEG, WebP or GIF. The picture is resized
-          before it is uploaded.
+          before it is uploaded and follows your account.
         </p>
 
         {choice.customUrl ? (
@@ -503,8 +507,7 @@ function Appearance() {
           value={choice.dim}
           onChange={(event) => {
             const next = { ...choice, dim: Number(event.target.value) };
-            setChoice(next);
-            saveAppearance(next);
+            save(next);
           }}
           className="mt-1 w-full accent-tide-400"
         />
@@ -1196,6 +1199,8 @@ function Privacy() {
 
       <TwoFactorPanel />
 
+      <SignedInDevices />
+
       <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
         <p className="text-sm font-medium text-slate-200">Sign out</p>
         <p className="mt-0.5 text-xs text-slate-500">Ends this session on this device.</p>
@@ -1208,6 +1213,132 @@ function Privacy() {
           <LogOut size={15} /> Sign out
         </Button>
       </div>
+    </div>
+  );
+}
+
+function SignedInDevices() {
+  const [sessions, setSessions] = useState<AccountSession[] | null>(null);
+  const [logins, setLogins] = useState<{ id: string; device: string; at: number }[]>([]);
+  const [busy, setBusy] = useState<string | null>(null);
+
+  function load() {
+    return api
+      .sessions()
+      .then((result) => {
+        setSessions(result.sessions);
+        setLogins(result.logins);
+      })
+      .catch(() => undefined);
+  }
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  async function signOutOne(session: AccountSession) {
+    if (busy) return;
+    setBusy(session.id);
+    try {
+      await api.signOutSession(session.id);
+      toast('Device signed out.', 'info');
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not sign out that device.', 'error');
+    }
+    setBusy(null);
+  }
+
+  async function signOutOthers() {
+    if (busy) return;
+    if (!window.confirm('Sign out every other device?')) return;
+    setBusy('all');
+    try {
+      const result = await api.signOutOtherSessions();
+      toast(
+        result.signedOut > 0
+          ? `Signed out ${result.signedOut} other ${result.signedOut === 1 ? 'device' : 'devices'}.`
+          : 'No other devices were signed in.',
+        'info',
+      );
+      await load();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not sign out the other devices.', 'error');
+    }
+    setBusy(null);
+  }
+
+  const others = (sessions ?? []).filter((session) => !session.current);
+
+  return (
+    <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
+      <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
+        <Laptop size={16} className="text-tide-300" /> Signed-in devices
+      </p>
+      <p className="mt-0.5 text-xs text-slate-500">
+        Devices with an open Cove session. Sign out any device you do not use.
+      </p>
+      {sessions === null ? (
+        <p className="mt-2 text-xs text-slate-500">Loading devices…</p>
+      ) : (
+        <ul className="mt-2 space-y-1.5">
+          {sessions.map((session) => (
+            <li
+              key={session.id}
+              className="flex flex-wrap items-center gap-2 rounded-md border border-ink-700 bg-ink-900/60 px-2.5 py-2"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-medium text-slate-200">
+                  {session.device}
+                  {session.current ? (
+                    <span className="ml-2 rounded bg-tide-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-tide-200">
+                      This device
+                    </span>
+                  ) : null}
+                </p>
+                <p className="truncate text-[11px] text-slate-500">
+                  Signed in {new Date(session.createdAt).toLocaleString()} · Last active{' '}
+                  {new Date(session.lastSeenAt).toLocaleString()}
+                </p>
+              </div>
+              {!session.current ? (
+                <button
+                  type="button"
+                  disabled={Boolean(busy)}
+                  onClick={() => void signOutOne(session)}
+                  className="rounded-[4px] border border-ink-600 px-2 py-1 text-[11px] text-slate-300 transition hover:border-rose-500/50 hover:text-rose-200 disabled:opacity-50"
+                >
+                  Sign out
+                </button>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {others.length > 0 ? (
+        <button
+          type="button"
+          disabled={Boolean(busy)}
+          onClick={() => void signOutOthers()}
+          className="mt-2 rounded-[4px] border border-ink-600 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-rose-500/50 hover:text-rose-200 disabled:opacity-50"
+        >
+          Sign out all other devices
+        </button>
+      ) : null}
+      {logins.length > 0 ? (
+        <div className="mt-3 border-t border-ink-700 pt-2">
+          <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+            Recent sign-ins
+          </p>
+          <ul className="mt-1 space-y-0.5 text-[11px] text-slate-400">
+            {logins.slice(0, 5).map((login) => (
+              <li key={login.id} className="truncate">
+                {login.device} · {new Date(login.at).toLocaleString()}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
     </div>
   );
 }

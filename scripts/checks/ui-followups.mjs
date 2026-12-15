@@ -68,6 +68,42 @@ async function makeAccount(browser, name) {
   return { context, page, username, user: me.body.user, displayName: me.body.user.displayName };
 }
 
+async function seedLongMessages(account, pathname, marker) {
+  for (let index = 1; index <= 6; index += 1) {
+    const content = `${index === 6 ? marker : `Height ${index} ${marker}`}\n${'line of text for chat height\n'.repeat(45)}`;
+    let sent = await api(account.context, 'POST', pathname, { content });
+    if (sent.status === 429) {
+      await new Promise((resolve) => setTimeout(resolve, 11000));
+      sent = await api(account.context, 'POST', pathname, { content });
+    }
+    if (sent.status !== 201 && sent.status !== 200) {
+      throw new Error(`seed messages: ${sent.status} ${JSON.stringify(sent.body)}`);
+    }
+  }
+}
+
+async function scrollSnapshot(page, marker) {
+  const list = page.locator('.overflow-y-auto').filter({ hasText: marker }).last();
+  await list.waitFor({ timeout: 15000 });
+  const state = () =>
+    list.evaluate((node) => ({
+      top: node.scrollTop,
+      max: node.scrollHeight - node.clientHeight,
+      bottom: node.scrollHeight - node.scrollTop - node.clientHeight,
+    }));
+  const anchor = () =>
+    list.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const rows = [...node.querySelectorAll('[data-message-id]')];
+      const row = rows.find((entry) => entry.getBoundingClientRect().bottom > box.top + 1);
+      return {
+        id: row?.dataset.messageId ?? null,
+        offset: row ? Math.round(row.getBoundingClientRect().top - box.top) : null,
+      };
+    });
+  return { list, state, anchor };
+}
+
 async function cleanup(account) {
   if (!account) return;
   try {
@@ -373,7 +409,11 @@ try {
 
   // The switch itself, from Server settings to the member list.
   await owner.page.goto(`${BASE}/g/${guild.id}/${channel.id}`, { waitUntil: 'domcontentloaded' });
-  await owner.page.getByRole('button', { name: new RegExp(guild.name) }).first().click();
+  await owner.page
+    .locator('aside')
+    .getByRole('button', { name: new RegExp(guild.name) })
+    .first()
+    .click();
   const menuRoles = await owner.page
     .getByRole('button', { name: 'Roles', exact: true })
     .waitFor({ timeout: 5000 })
@@ -510,6 +550,78 @@ try {
     note(await plusButton.isEnabled(), 'the terms tick unlocks the paid plan');
   }
 
+  const noiseButton = owner.page.getByRole('button', { name: /Browser noise suppression/ }).first();
+  const noiseShown = await noiseButton
+    .waitFor({ timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  note(noiseShown, 'voice settings show browser noise suppression');
+  if (noiseShown) {
+    const before = await noiseButton.getAttribute('aria-pressed');
+    await noiseButton.click();
+    const after = await noiseButton.getAttribute('aria-pressed');
+    const savedNoise = await owner.page.evaluate(() => localStorage.getItem('cove.noisesuppress'));
+    note(
+      before !== after && (savedNoise === 'off' || savedNoise === 'on'),
+      'noise suppression toggles and saves on this device',
+    );
+    await noiseButton.click();
+  }
+  const pttButton = owner.page.getByRole('button', { name: /Hold-to-talk/ }).first();
+  const pttShown = await pttButton
+    .waitFor({ timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  note(pttShown, 'voice settings show hold-to-talk');
+  if (pttShown) {
+    const before = await pttButton.getAttribute('aria-pressed');
+    await pttButton.click();
+    const after = await pttButton.getAttribute('aria-pressed');
+    const savedPtt = await owner.page.evaluate(() => localStorage.getItem('cove.holdtotalk'));
+    note(
+      before !== after && (savedPtt === 'on' || savedPtt === 'off'),
+      'hold-to-talk toggles and saves on this device',
+    );
+    await pttButton.click();
+  }
+  const privacyTab = owner.page.getByRole('button', { name: 'Privacy and safety' }).first();
+  if ((await privacyTab.count()) > 0) {
+    const secondContext = await browser.newContext();
+    const secondLogin = await api(secondContext, 'POST', '/api/auth/login', {
+      username: owner.username,
+      password: PASSWORD,
+    });
+    note(secondLogin.status === 200, 'a second sign-in is recorded');
+    await secondContext.close().catch(() => undefined);
+    await privacyTab.click();
+    const devicesHeading = owner.page.getByText('Signed-in devices').first();
+    const devicesShown = await devicesHeading
+      .waitFor({ timeout: 10000 })
+      .then(() => true)
+      .catch(() => false);
+    note(devicesShown, 'privacy settings show signed-in devices');
+    if (devicesShown) {
+      const thisDevice = await owner.page
+        .getByText('This device')
+        .first()
+        .waitFor({ timeout: 10000 })
+        .then(() => true)
+        .catch(() => false);
+      note(thisDevice, 'the signed-in devices list marks this device');
+      const recentSignIns = await owner.page
+        .getByText('Recent sign-ins')
+        .first()
+        .waitFor({ timeout: 10000 })
+        .then(() => true)
+        .catch(() => false);
+      note(recentSignIns, 'the signed-in devices panel lists recent sign-ins');
+      note(
+        (await owner.page.getByRole('button', { name: 'Sign out all other devices' }).count()) > 0,
+        'the signed-in devices panel offers signing out other devices',
+      );
+    }
+  }
+
   await owner.page.goto(`${BASE}/terms`, { waitUntil: 'domcontentloaded' });
   const refundLine = await owner.page
     .getByText(/Payments are final and are not refunded/)
@@ -607,6 +719,104 @@ try {
             const boxShown = await box.waitFor({ timeout: 10000 }).then(() => true).catch(() => false);
             note(boxShown, 'the group has its own message box');
             if (boxShown) {
+              const draftText = 'Saved draft from the browser.';
+              await box.fill(draftText);
+              await owner.page.waitForTimeout(750);
+              const draftSaved = await api(owner.context, 'GET', '/api/drafts');
+              note(
+                draftSaved.body?.drafts?.some(
+                  (row) => row.scope === `dm:${group.id}` && row.content === draftText,
+                ),
+                'a typed group message is saved as a draft',
+              );
+              const clockButton = owner.page
+                .getByRole('button', { name: 'Schedule message' })
+                .first();
+              const clockShown = await clockButton.isEnabled().catch(() => false);
+              note(clockShown, 'the group message box offers a schedule button');
+              if (clockShown) {
+                await clockButton.click();
+                const scheduleDialog = owner.page.getByRole('dialog');
+                const scheduleOpen = await scheduleDialog
+                  .getByRole('heading', { name: 'Schedule a message' })
+                  .waitFor({ timeout: 10000 })
+                  .then(() => true)
+                  .catch(() => false);
+                note(scheduleOpen, 'the schedule dialog opens');
+                if (scheduleOpen) {
+                  const when = new Date(Date.now() + 24 * 60 * 60_000);
+                  const pad = (value) => String(value).padStart(2, '0');
+                  const whenValue = `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(
+                    when.getDate(),
+                  )}T${pad(when.getHours())}:${pad(when.getMinutes())}`;
+                  await scheduleDialog.locator('#schedule-when').fill(whenValue);
+                  const scheduled = owner.page.waitForResponse(
+                    (response) =>
+                      response.url().endsWith('/api/scheduled') &&
+                      response.request().method() === 'POST' &&
+                      response.ok(),
+                    { timeout: 10000 },
+                  );
+                  await scheduleDialog
+                    .getByRole('button', { name: 'Schedule', exact: true })
+                    .click();
+                  const scheduledResponse = await scheduled.catch(() => null);
+                  let scheduledId = null;
+                  if (scheduledResponse) {
+                    const scheduledBody = await scheduledResponse.json().catch(() => null);
+                    scheduledId = scheduledBody?.scheduled?.id ?? null;
+                  }
+                  note(Boolean(scheduledId), 'a group message is scheduled from the browser');
+                  await scheduleDialog
+                    .waitFor({ state: 'detached', timeout: 5000 })
+                    .catch(() => undefined);
+                  note(
+                    (await box.inputValue().catch(() => null)) === '',
+                    'scheduling clears the group message box',
+                  );
+                  if (scheduledId) {
+                    await box.fill('x');
+                    await clockButton.click();
+                    const reopen = owner.page.getByRole('dialog');
+                    const reopenOpen = await reopen
+                      .getByRole('heading', { name: 'Schedule a message' })
+                      .waitFor({ timeout: 10000 })
+                      .then(() => true)
+                      .catch(() => false);
+                    const cancelButton = reopen.getByRole('button', {
+                      name: 'Cancel scheduled message',
+                    });
+                    const cancelShown =
+                      reopenOpen &&
+                      (await cancelButton
+                        .first()
+                        .waitFor({ timeout: 10000 })
+                        .then(() => true)
+                        .catch(() => false));
+                    note(cancelShown, 'the schedule dialog lists the queued message');
+                    if (cancelShown) {
+                      const canceled = owner.page.waitForResponse(
+                        (response) =>
+                          response.url().endsWith(`/api/scheduled/${scheduledId}`) &&
+                          response.request().method() === 'DELETE' &&
+                          response.ok(),
+                        { timeout: 10000 },
+                      );
+                      await cancelButton.first().click();
+                      note(
+                        await canceled.then((r) => r.ok()).catch(() => false),
+                        'a scheduled group message is canceled from the browser',
+                      );
+                    }
+                    await reopen
+                      .getByRole('button', { name: 'Cancel', exact: true })
+                      .first()
+                      .click();
+                  }
+                  await box.fill('');
+                  await owner.page.waitForTimeout(650);
+                }
+              }
               const groupMessage = 'Hello group from the browser.';
               const posted = owner.page.waitForResponse(
                 (response) =>
@@ -667,6 +877,100 @@ try {
                 'the renamed group keeps its new name',
               );
 
+              const mentionsOnly = settingsDialog.getByRole('button', { name: 'Mentions only' });
+              const noticeChoices = await mentionsOnly
+                .waitFor({ timeout: 10000 })
+                .then(() => true)
+                .catch(() => false);
+              note(noticeChoices, 'group settings offer notice choices');
+              if (noticeChoices) {
+                const notifySaved = owner.page.waitForResponse(
+                  (response) =>
+                    response.url().endsWith(`/api/dms/${group.id}/notify`) &&
+                    response.request().method() === 'PUT' &&
+                    response.ok(),
+                  { timeout: 10000 },
+                );
+                await mentionsOnly.click();
+                note(
+                  await notifySaved.then((r) => r.ok()).catch(() => false),
+                  'a group notice choice is saved',
+                );
+                const notifyState = await api(
+                  owner.context,
+                  'GET',
+                  `/api/dms/${group.id}/notify`,
+                );
+                note(
+                  notifyState.body?.level === 'mentions',
+                  'the notice choice reaches the server',
+                );
+                await settingsDialog.getByRole('button', { name: 'All messages' }).click();
+                await owner.page.waitForTimeout(250);
+              }
+
+              const createLink = settingsDialog.getByRole('button', {
+                name: 'Create invite link',
+              });
+              const linkOffered = await createLink
+                .waitFor({ timeout: 10000 })
+                .then(() => true)
+                .catch(() => false);
+              note(linkOffered, 'group settings offer an invite link');
+              if (linkOffered) {
+                const linkMade = owner.page.waitForResponse(
+                  (response) =>
+                    response.url().endsWith(`/api/dms/${group.id}/invite-link`) &&
+                    response.request().method() === 'POST' &&
+                    response.ok(),
+                  { timeout: 10000 },
+                );
+                await createLink.click();
+                note(
+                  await linkMade.then((r) => r.ok()).catch(() => false),
+                  'an invite link is made',
+                );
+                const linkInput = settingsDialog.getByLabel('Group invite link');
+                const linkShown = await linkInput
+                  .waitFor({ timeout: 10000 })
+                  .then(() => true)
+                  .catch(() => false);
+                note(
+                  linkShown && (await linkInput.inputValue()).includes('/dm-invite/'),
+                  'the invite link is shown',
+                );
+                if (linkShown) {
+                  const linkUrl = await linkInput.inputValue();
+                  await third.page.goto(linkUrl, { waitUntil: 'domcontentloaded' });
+                  const landed = await third.page
+                    .waitForURL((url) => url.pathname === `/dm/${group.id}`, { timeout: 15000 })
+                    .then(() => true)
+                    .catch(() => false);
+                  note(landed, 'an invite link opens the group for a signed-in member');
+                  if (landed) {
+                    const landedHeading = await third.page
+                      .locator('header h1', { hasText: renamedName })
+                      .first()
+                      .waitFor({ timeout: 10000 })
+                      .then(() => true)
+                      .catch(() => false);
+                    note(landedHeading, 'the invite landing page opens the group thread');
+                  }
+                }
+                const linkRevoked = owner.page.waitForResponse(
+                  (response) =>
+                    response.url().endsWith(`/api/dms/${group.id}/invite-link`) &&
+                    response.request().method() === 'DELETE' &&
+                    response.ok(),
+                  { timeout: 10000 },
+                );
+                await settingsDialog.getByRole('button', { name: 'Revoke link' }).click();
+                note(
+                  await linkRevoked.then((r) => r.ok()).catch(() => false),
+                  'the invite link is revoked',
+                );
+              }
+
               const removeButton = settingsDialog.getByRole('button', {
                 name: 'Remove UI Third',
               });
@@ -702,25 +1006,33 @@ try {
                   !thirdDms.body?.dms?.some((entry) => entry.dm.id === group.id),
                   'the removed person loses the group',
                 );
-                const addButton = settingsDialog.getByRole('button', { name: 'Add UI Third' });
-                const addShown = await addButton
+                const inviteButton = settingsDialog.getByRole('button', { name: 'Invite UI Third' });
+                const inviteShown = await inviteButton
                   .waitFor({ timeout: 10000 })
                   .then(() => true)
                   .catch(() => false);
-                note(addShown, 'the removed friend is offered to add back');
-                if (addShown) {
-                  const added = owner.page.waitForResponse(
+                note(inviteShown, 'the removed friend is offered an invitation back');
+                if (inviteShown) {
+                  const invited = owner.page.waitForResponse(
                     (response) =>
-                      response.url().endsWith(`/api/dms/${group.id}/members`) &&
+                      response.url().endsWith(`/api/dms/${group.id}/invites`) &&
                       response.request().method() === 'POST' &&
                       response.ok(),
                     { timeout: 10000 },
                   );
-                  await addButton.click();
-                  note(
-                    await added.then((r) => r.ok()).catch(() => false),
-                    'a friend can be added back to the group',
-                  );
+                  await inviteButton.click();
+                  const inviteBody = await invited
+                    .then((response) => response.json())
+                    .catch(() => null);
+                  note(Boolean(inviteBody?.inviteId), 'a friend can be invited to the group');
+                  if (inviteBody?.inviteId) {
+                    const accepted = await api(
+                      third.context,
+                      'POST',
+                      `/api/dm-invites/${inviteBody.inviteId}/accept`,
+                    );
+                    note(accepted.status === 200, 'the invited friend accepts the invitation');
+                  }
                   const afterAdd = await api(owner.context, 'GET', '/api/dms');
                   note(
                     afterAdd.body?.dms?.find((entry) => entry.dm.id === group.id)?.dm?.members
@@ -746,10 +1058,13 @@ try {
               .then(() => true)
               .catch(() => false);
             note(thirdOpen, 'the added friend opens the group from its link');
-            note(
-              (await third.page.getByText('Hello group from the browser.').count()) > 0,
-              'the added friend reads the group history',
-            );
+            const historySeen = await third.page
+              .getByText('Hello group from the browser.')
+              .first()
+              .waitFor({ timeout: 10000 })
+              .then(() => true)
+              .catch(() => false);
+            note(historySeen, 'the added friend reads the group history');
             note(
               (await third.page.getByText(/3 members/).count()) > 0,
               'the group header shows the member count',
@@ -1058,6 +1373,252 @@ try {
             }
           }
         }
+      }
+    }
+  }
+
+  /* ------------------------------------ refresh scroll, theme, server folders */
+
+  const channelUrl = `${BASE}/g/${guild.id}/${channel.id}`;
+  const channelMarker = `Channel scroll marker ${STAMP}`;
+  await seedLongMessages(member, `/api/channels/${channel.id}/messages`, channelMarker);
+  await owner.page.setViewportSize({ width: 1440, height: 900 });
+  await owner.page.goto(channelUrl, { waitUntil: 'domcontentloaded' });
+  await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
+  await owner.page.waitForTimeout(500);
+  const channelScroll = await scrollSnapshot(owner.page, channelMarker);
+  const channelStart = await channelScroll.state();
+  note(
+    channelStart.max > 100 && channelStart.bottom <= 4,
+    'the channel opens at the newest message',
+    JSON.stringify(channelStart),
+  );
+  await owner.page.reload({ waitUntil: 'domcontentloaded' });
+  await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
+  await owner.page.waitForTimeout(600);
+  const channelReloaded = await channelScroll.state();
+  note(
+    channelReloaded.bottom <= 4 && channelReloaded.top > 0,
+    'a channel refresh stays at the newest message',
+    JSON.stringify(channelReloaded),
+  );
+  await channelScroll.list.evaluate((node) => {
+    node.scrollTop = Math.min(240, Math.max(0, node.scrollHeight - node.clientHeight - 40));
+  });
+  await owner.page.waitForTimeout(500);
+  const channelAnchorBefore = await channelScroll.anchor();
+  await owner.page.reload({ waitUntil: 'domcontentloaded' });
+  await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
+  await owner.page.waitForTimeout(700);
+  const channelAnchorAfter = await channelScroll.anchor();
+  note(
+    Boolean(channelAnchorBefore.id) &&
+      channelAnchorAfter.id === channelAnchorBefore.id &&
+      Math.abs((channelAnchorAfter.offset ?? 0) - (channelAnchorBefore.offset ?? 0)) <= 2,
+    'a channel refresh restores an older scroll place',
+    `${JSON.stringify(channelAnchorBefore)} -> ${JSON.stringify(channelAnchorAfter)}`,
+  );
+  await owner.page.setViewportSize({ width: 390, height: 844 });
+  await owner.page.reload({ waitUntil: 'domcontentloaded' });
+  await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
+  await owner.page.waitForTimeout(500);
+  const channelDrawer = await owner.page.getByRole('navigation', { name: 'Servers' }).boundingBox();
+  note(
+    !channelDrawer || channelDrawer.x + channelDrawer.width <= 1,
+    'a phone refresh stays in the channel chat',
+    JSON.stringify(channelDrawer),
+  );
+  await owner.page.setViewportSize({ width: 1440, height: 900 });
+
+  const openDmResult = await api(owner.context, 'POST', '/api/dms', {
+    userId: member.user.id,
+  });
+  const dmId = openDmResult.body?.dm?.id;
+  note(Boolean(dmId), 'a direct message is open for the refresh check', String(openDmResult.status));
+  if (dmId) {
+    const dmMarker = `DM scroll marker ${STAMP}`;
+    await seedLongMessages(member, `/api/dms/${dmId}/messages`, dmMarker);
+    await owner.page.goto(`${BASE}/dm/${dmId}`, { waitUntil: 'domcontentloaded' });
+    await owner.page.getByText(dmMarker).first().waitFor({ timeout: 20000 });
+    await owner.page.waitForTimeout(500);
+    const dmScroll = await scrollSnapshot(owner.page, dmMarker);
+    const dmStart = await dmScroll.state();
+    await owner.page.reload({ waitUntil: 'domcontentloaded' });
+    await owner.page.getByText(dmMarker).first().waitFor({ timeout: 20000 });
+    await owner.page.waitForTimeout(600);
+    const dmReloaded = await dmScroll.state();
+    note(
+      dmStart.max > 100 && dmReloaded.bottom <= 4 && dmReloaded.top > 0,
+      'a direct message refresh stays at the newest message',
+      JSON.stringify(dmReloaded),
+    );
+    await dmScroll.list.evaluate((node) => {
+      node.scrollTop = Math.min(220, Math.max(0, node.scrollHeight - node.clientHeight - 40));
+    });
+    await owner.page.waitForTimeout(500);
+    const dmAnchorBefore = await dmScroll.anchor();
+    await owner.page.reload({ waitUntil: 'domcontentloaded' });
+    await owner.page.getByText(dmMarker).first().waitFor({ timeout: 20000 });
+    await owner.page.waitForTimeout(700);
+    const dmAnchorAfter = await dmScroll.anchor();
+    note(
+      Boolean(dmAnchorBefore.id) &&
+        dmAnchorAfter.id === dmAnchorBefore.id &&
+        Math.abs((dmAnchorAfter.offset ?? 0) - (dmAnchorBefore.offset ?? 0)) <= 2,
+      'a direct message refresh restores an older scroll place',
+      `${JSON.stringify(dmAnchorBefore)} -> ${JSON.stringify(dmAnchorAfter)}`,
+    );
+    await owner.page.setViewportSize({ width: 390, height: 844 });
+    await owner.page.reload({ waitUntil: 'domcontentloaded' });
+    await owner.page.getByText(dmMarker).first().waitFor({ timeout: 20000 });
+    await owner.page.waitForTimeout(500);
+    const dmDrawer = await owner.page.getByRole('navigation', { name: 'Servers' }).boundingBox();
+    note(
+      !dmDrawer || dmDrawer.x + dmDrawer.width <= 1,
+      'a phone refresh stays in the direct message chat',
+      JSON.stringify(dmDrawer),
+    );
+    await owner.page.setViewportSize({ width: 1440, height: 900 });
+  }
+
+  // The theme is saved to the account, so a second signed-in device paints it.
+  const savedTheme = await api(owner.context, 'PUT', '/api/account/appearance', {
+    appearance: { theme: 'aurora', customUrl: '', dim: 42 },
+  });
+  note(savedTheme.status === 200, 'a theme is saved to the account', String(savedTheme.status));
+  const deviceContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const deviceLogin = await api(deviceContext, 'POST', '/api/auth/login', {
+      username: owner.username,
+      password: PASSWORD,
+    });
+    note(deviceLogin.status === 200, 'a second device signs in', String(deviceLogin.status));
+    const devicePage = await deviceContext.newPage();
+    await devicePage.goto(channelUrl, { waitUntil: 'domcontentloaded' });
+    const themeApplied = await devicePage
+      .waitForFunction(() => document.body.dataset.coveTheme === 'aurora', { timeout: 20000 })
+      .then(() => true)
+      .catch(() => false);
+    const dimApplied = await devicePage
+      .evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--cove-bg-dim').trim())
+      .catch(() => '');
+    note(themeApplied && dimApplied === '0.42', 'the second device shows the saved theme and dim level', `${themeApplied} ${dimApplied}`);
+  } finally {
+    await deviceContext.close().catch(() => undefined);
+  }
+
+  // A Discord-style folder from a drag, renamed in the folder panel, then the
+  // folder is removed and the servers reordered from the menu.
+  const secondGuildResult = await api(owner.context, 'POST', '/api/guilds', {
+    name: `Rail Two ${STAMP}`,
+  });
+  const secondGuild = secondGuildResult.body?.guild;
+  note(secondGuildResult.status === 201 && Boolean(secondGuild), 'a second server exists for the rail');
+  if (secondGuild) {
+    await owner.page.goto(channelUrl, { waitUntil: 'domcontentloaded' });
+    await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
+    const firstButton = owner.page.locator(`[data-guild-id="${guild.id}"]`);
+    const secondButton = owner.page.locator(`[data-guild-id="${secondGuild.id}"]`);
+    await secondButton.waitFor({ timeout: 15000 });
+    const folderPut = owner.page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/account/server-layout') &&
+        response.request().method() === 'PUT' &&
+        response.ok(),
+      { timeout: 15000 },
+    );
+    await secondButton.dragTo(firstButton);
+    const folderSaved = await folderPut.catch(() => null);
+    note(Boolean(folderSaved?.ok()), 'dragging one server onto another makes a folder');
+    const newFolderButton = owner.page.getByRole('button', { name: 'New folder folder' });
+    const folderShown = await newFolderButton
+      .waitFor({ timeout: 10000 })
+      .then(() => true)
+      .catch(() => false);
+    note(folderShown, 'the new folder shows in the rail');
+    if (folderShown) {
+      await newFolderButton.click();
+      const folderDialog = owner.page.getByRole('dialog');
+      await folderDialog.waitFor({ timeout: 10000 });
+      const folderName = `Friends ${STAMP}`;
+      const renamePut = owner.page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/account/server-layout') &&
+          response.request().method() === 'PUT' &&
+          response.ok(),
+        { timeout: 10000 },
+      );
+      await folderDialog.getByLabel('Folder name').fill(folderName);
+      await folderDialog.getByLabel('Folder name').press('Enter');
+      note(Boolean((await renamePut.catch(() => null))?.ok()), 'the folder name is saved', folderName);
+      await owner.page.reload({ waitUntil: 'domcontentloaded' });
+      await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
+      const renamedFolder = owner.page.getByRole('button', { name: `${folderName} folder` });
+      const renamedShown = await renamedFolder
+        .waitFor({ timeout: 10000 })
+        .then(() => true)
+        .catch(() => false);
+      note(renamedShown, 'the folder and its name survive a refresh');
+      if (renamedShown) {
+        await renamedFolder.click();
+        const reopened = owner.page.getByRole('dialog');
+        await reopened.waitFor({ timeout: 10000 });
+        note(
+          (await reopened.locator('[data-popup-guild-id]').count()) === 2,
+          'both servers are inside the folder',
+        );
+        const colourPut = owner.page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/account/server-layout') &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await reopened.getByRole('button', { name: 'Folder colour 2' }).click();
+        note(Boolean((await colourPut.catch(() => null))?.ok()), 'a folder colour is saved');
+        await reopened.getByLabel('Folder name').fill('Wrong folder name');
+        await reopened.getByLabel('Folder name').press('Escape');
+        await reopened.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+        note(
+          (await owner.page.getByRole('button', { name: `${folderName} folder` }).count()) === 1,
+          'Escape cancels a folder rename',
+        );
+        await owner.page.getByRole('button', { name: `${folderName} folder` }).click();
+        const reopenedForDelete = owner.page.getByRole('dialog');
+        await reopenedForDelete.waitFor({ timeout: 10000 });
+        const deletePut = owner.page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/account/server-layout') &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await reopenedForDelete.getByRole('button', { name: 'Delete folder' }).click();
+        note(Boolean((await deletePut.catch(() => null))?.ok()), 'a folder can be removed');
+        await firstButton.waitFor({ timeout: 10000 });
+        await secondButton.waitFor({ timeout: 10000 });
+        const orderPut = owner.page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/account/server-layout') &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await secondButton.click({ button: 'right' });
+        const moveUp = owner.page.getByRole('menuitem', { name: 'Move up' });
+        if (await moveUp.isEnabled()) {
+          await moveUp.click();
+        } else {
+          await owner.page.getByRole('menuitem', { name: 'Move down' }).click();
+        }
+        note(Boolean((await orderPut.catch(() => null))?.ok()), 'a server can be moved in the rail order');
+        const layoutAfterOrder = await api(owner.context, 'GET', '/api/bootstrap');
+        const order = layoutAfterOrder.body?.serverLayout?.items ?? [];
+        note(
+          order.length === 2 && order.every((item) => item.type === 'guild'),
+          'the rail order is saved on the account',
+          JSON.stringify(order),
+        );
       }
     }
   }

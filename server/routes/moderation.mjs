@@ -102,6 +102,122 @@ export function addModerationRoutes(router, deps) {
     REPORT_REASONS,
   } = deps;
 
+  function reportClip(value, limit = 500) {
+    return String(value ?? '').replace(/\r\n/g, '\n').slice(0, limit);
+  }
+
+  function parseContext(raw) {
+    if (!raw) return null;
+    try {
+      return JSON.parse(String(raw));
+    } catch {
+      return null;
+    }
+  }
+
+  /** A bounded copy of what was reported and the lines around it. */
+  async function buildReportContext({ messageId, dmMessageId, groupDmId }) {
+    if (messageId) {
+      const msg = await one(
+        `SELECT m.id, m.content, m.created_at, m.channel_id, u.username, u.display_name,
+                c.name AS channel_name, g.name AS guild_name
+           FROM messages m JOIN users u ON u.id = m.author_id
+           JOIN channels c ON c.id = m.channel_id
+           JOIN guilds g ON g.id = c.guild_id
+          WHERE m.id = $1`,
+        [messageId],
+      );
+      if (msg) {
+        const before = await all(
+          `SELECT m.id, m.content, m.created_at, u.display_name FROM messages m
+             JOIN users u ON u.id = m.author_id
+            WHERE m.channel_id = $1 AND m.id <> $2 AND m.created_at <= $3
+            ORDER BY m.created_at DESC LIMIT 5`,
+          [msg.channel_id, msg.id, msg.created_at],
+        );
+        const after = await all(
+          `SELECT m.id, m.content, m.created_at, u.display_name FROM messages m
+             JOIN users u ON u.id = m.author_id
+            WHERE m.channel_id = $1 AND m.id <> $2 AND m.created_at > $3
+            ORDER BY m.created_at ASC LIMIT 5`,
+          [msg.channel_id, msg.id, msg.created_at],
+        );
+        return {
+          kind: 'channel',
+          guildName: msg.guild_name ?? null,
+          channelName: msg.channel_name ?? null,
+          message: {
+            author: msg.display_name || msg.username,
+            content: reportClip(msg.content),
+            createdAt: msg.created_at,
+          },
+          nearby: [...before.reverse(), ...after].map((row) => ({
+            id: row.id,
+            author: row.display_name,
+            content: reportClip(row.content, 240),
+            createdAt: row.created_at,
+          })),
+        };
+      }
+    }
+    if (dmMessageId) {
+      const msg = await one(
+        `SELECT m.id, m.content, m.created_at, m.dm_id, u.username, u.display_name,
+                d.is_group, d.name AS dm_name
+           FROM dm_messages m JOIN users u ON u.id = m.author_id
+           JOIN dms d ON d.id = m.dm_id
+          WHERE m.id = $1`,
+        [dmMessageId],
+      );
+      if (msg) {
+        const before = await all(
+          `SELECT m.id, m.content, m.created_at, u.display_name FROM dm_messages m
+             JOIN users u ON u.id = m.author_id
+            WHERE m.dm_id = $1 AND m.id <> $2 AND m.created_at <= $3
+            ORDER BY m.created_at DESC LIMIT 5`,
+          [msg.dm_id, msg.id, msg.created_at],
+        );
+        const after = await all(
+          `SELECT m.id, m.content, m.created_at, u.display_name FROM dm_messages m
+             JOIN users u ON u.id = m.author_id
+            WHERE m.dm_id = $1 AND m.id <> $2 AND m.created_at > $3
+            ORDER BY m.created_at ASC LIMIT 5`,
+          [msg.dm_id, msg.id, msg.created_at],
+        );
+        return {
+          kind: msg.is_group ? 'group' : 'direct',
+          dmName: msg.dm_name ?? null,
+          message: {
+            author: msg.display_name || msg.username,
+            content: reportClip(msg.content),
+            createdAt: msg.created_at,
+          },
+          nearby: [...before.reverse(), ...after].map((row) => ({
+            id: row.id,
+            author: row.display_name,
+            content: reportClip(row.content, 240),
+            createdAt: row.created_at,
+          })),
+        };
+      }
+    }
+    if (groupDmId) {
+      const group = await one('SELECT name FROM dms WHERE id = $1', [groupDmId]);
+      const members = await all(
+        `SELECT u.username, u.display_name FROM dm_members m
+           JOIN users u ON u.id = m.user_id
+          WHERE m.dm_id = $1 ORDER BY m.joined_at, u.display_name LIMIT 12`,
+        [groupDmId],
+      );
+      return {
+        kind: 'group',
+        dmName: group?.name ?? null,
+        members: members.map((row) => row.display_name || row.username),
+      };
+    }
+    return null;
+  }
+
   /* ------------------------------------------------------------- contact */
 
   // A private note to the operator. Nothing here is ever public.
@@ -186,6 +302,8 @@ export function addModerationRoutes(router, deps) {
         dmName: row.dm_id ? (row.resolved_dm_name ?? 'Group message') : null,
         messageId: row.message_id ?? null,
         dmMessageId: row.dm_message_id ?? null,
+        context: parseContext(row.context),
+        operatorNote: row.operator_note ?? null,
       })),
     });
   });
@@ -193,9 +311,27 @@ export function addModerationRoutes(router, deps) {
   router.patch('/reports/:id', requireAuth, async (req, res) => {
     const operator = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
     if (req.user.username !== operator) return fail(res, 403, 'Not yours to change.');
-    const handled = Boolean(req.body?.handled);
-    await run('UPDATE reports SET handled = $1 WHERE id = $2', [handled, req.params.id]);
-    res.json({ ok: true, handled });
+    const body = req.body ?? {};
+    const hasHandled = Object.prototype.hasOwnProperty.call(body, 'handled');
+    const hasNote = Object.prototype.hasOwnProperty.call(body, 'operatorNote');
+    const existing = await one('SELECT handled, operator_note FROM reports WHERE id = $1', [
+      req.params.id,
+    ]);
+    if (!existing) return fail(res, 404, 'Report not found.');
+    const handled = hasHandled ? Boolean(body.handled) : Boolean(existing.handled);
+    const rawNote = typeof body.operatorNote === 'string' ? body.operatorNote : '';
+    const operatorNote = hasNote
+      ? rawNote
+          .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+          .trim()
+          .slice(0, 1000) || null
+      : existing.operator_note;
+    await run('UPDATE reports SET handled = $1, operator_note = $2 WHERE id = $3', [
+      handled,
+      operatorNote,
+      req.params.id,
+    ]);
+    res.json({ ok: true, handled, operatorNote });
   });
 
   router.patch('/contact/:id', requireAuth, async (req, res) => {
@@ -298,10 +434,15 @@ export function addModerationRoutes(router, deps) {
     );
     if (already) return res.json({ ok: true });
 
+    const context = await buildReportContext({
+      messageId: messageId || null,
+      dmMessageId: dmMessageId || null,
+      groupDmId,
+    });
     await run(
       `INSERT INTO reports
-         (id, reporter_id, target_user_id, message_id, dm_message_id, dm_id, dm_name, guild_id, reason, note, created_at)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+         (id, reporter_id, target_user_id, message_id, dm_message_id, dm_id, dm_name, guild_id, reason, note, context, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
       [
         crypto.randomUUID(),
         req.user.id,
@@ -313,6 +454,7 @@ export function addModerationRoutes(router, deps) {
         guildId,
         reason,
         note,
+        context ? JSON.stringify(context) : null,
         now(),
       ],
     );

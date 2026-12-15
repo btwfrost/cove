@@ -1,6 +1,8 @@
 import { useRef, useSyncExternalStore } from 'react';
 import { mergeDmList, recentDmIds } from './dmList';
 import { api } from './api';
+import { normalizeServerLayout } from './serverLayout';
+import { saveAppearance } from './theme';
 import type {
   Bootstrap,
   DirectMessage,
@@ -11,6 +13,7 @@ import type {
   ModalState,
   ReactionRole,
   PresenceStatus,
+  ServerLayout,
   Toast,
   User,
   VoicePeer,
@@ -22,6 +25,8 @@ export type State = {
   phase: 'loading' | 'anon' | 'ready' | 'offline';
   user: User | null;
   guilds: Guild[];
+  /** Server folders and order saved to the account; null uses server order. */
+  serverLayout: ServerLayout | null;
   readState: Record<string, number>;
   channelMeta: Record<string, number>;
   siteOrigin: string | null;
@@ -76,6 +81,12 @@ export type State = {
     string,
     { userId: string; displayName: string; avatarUrl?: string | null; avatarColor: string; at: number }
   >;
+  /** Group calls that have at least one person in the room. */
+  dmActiveCalls: Record<string, { count: number; at: number }>;
+  /** Bumped when this person's missed-call list changes. */
+  missedVersion: number;
+  /** Bumped when a group invitation arrives. */
+  invitesVersion: number;
   voice: {
     channelId: string | null;
     connecting: boolean;
@@ -98,6 +109,7 @@ export const initialState: State = {
   phase: 'loading',
   user: null,
   guilds: [],
+  serverLayout: null,
   readState: {},
   channelMeta: {},
   siteOrigin: null,
@@ -134,6 +146,9 @@ export const initialState: State = {
   dmMessages: {},
   dmRead: {},
   dmCalls: {},
+  dmActiveCalls: {},
+  missedVersion: 0,
+  invitesVersion: 0,
   voice: {
     channelId: null,
     connecting: false,
@@ -285,10 +300,14 @@ export function applyBootstrap(data: Bootstrap) {
       if (typeof member.lastSeenAt === 'number') lastSeenAt[member.id] = member.lastSeenAt;
     }
   }
+  // The server is the source of truth for appearance and server folders, so a
+  // choice made on the web app reaches the Windows app and a phone.
+  if (data.appearance) saveAppearance(data.appearance);
   store.set({
     phase: 'ready',
     user: data.user,
     guilds: data.guilds,
+    serverLayout: data.serverLayout ?? null,
     readState: data.readState,
     channelMeta: data.channelMeta ?? {},
     notificationPrefs: data.notificationPrefs ?? { guilds: {}, channels: {} },
@@ -423,7 +442,22 @@ export function refreshDms(force = true): Promise<void> {
     try {
       const { dms } = await api.dms();
       dmsAt = Date.now();
-      store.set((state) => ({ dms: mergeDmList(state.dms, dms, recentDmIds()) }));
+      store.set((state) => {
+        // The list carries the server's active group-call snapshot, so a
+        // reload, reconnect or late open still shows the Join card.
+        const nextCalls = { ...state.dmActiveCalls };
+        const at = Date.now();
+        for (const entry of dms) {
+          if (!entry.dm.isGroup) continue;
+          const count = entry.activeCall?.count ?? 0;
+          if (count > 0) nextCalls[entry.dm.id] = { count, at };
+          else delete nextCalls[entry.dm.id];
+        }
+        return {
+          dms: mergeDmList(state.dms, dms, recentDmIds()),
+          dmActiveCalls: nextCalls,
+        };
+      });
     } catch {
       /* the socket event will retry */
     } finally {
@@ -461,6 +495,9 @@ export function dropLocalDms(ids: string[]) {
   store.set((state) => ({
     dms: state.dms.filter((entry) => !gone.has(entry.dm.id)),
     dmCalls: Object.fromEntries(Object.entries(state.dmCalls).filter(([id]) => !gone.has(id))),
+    dmActiveCalls: Object.fromEntries(
+      Object.entries(state.dmActiveCalls).filter(([id]) => !gone.has(id)),
+    ),
     dmMessages: Object.fromEntries(
       Object.entries(state.dmMessages).filter(([id]) => !gone.has(id)),
     ),
@@ -545,6 +582,14 @@ export function applyBlockLocally(userId: string): string[] {
   return [...removed];
 }
 
+export function bumpMissedCalls() {
+  store.set((state) => ({ missedVersion: state.missedVersion + 1 }));
+}
+
+export function bumpInvites() {
+  store.set((state) => ({ invitesVersion: state.invitesVersion + 1 }));
+}
+
 export function dismissDmCall(dmId: string) {
   store.set((state) => {
     if (!state.dmCalls[dmId]) return {};
@@ -586,6 +631,38 @@ export function openModal(modal: ModalState) {
 
 export function closeModal() {
   store.set({ modal: { kind: 'none' } });
+}
+
+let layoutSaving = false;
+let layoutPending: ServerLayout | null = null;
+
+async function flushServerLayout() {
+  if (layoutSaving) return;
+  layoutSaving = true;
+  try {
+    while (layoutPending) {
+      const target = layoutPending;
+      layoutPending = null;
+      try {
+        await api.saveServerLayout(target);
+      } catch (error) {
+        toast(
+          error instanceof Error ? error.message : 'Could not save your server layout.',
+          'error',
+        );
+      }
+    }
+  } finally {
+    layoutSaving = false;
+  }
+}
+
+/** Save the rail order and folders at once; one request runs at a time. */
+export function updateServerLayout(layout: ServerLayout) {
+  const next = normalizeServerLayout(layout, store.get().guilds);
+  store.set({ serverLayout: next });
+  layoutPending = next;
+  void flushServerLayout();
 }
 
 export function setActiveChannel(guildId: string, channelId: string) {

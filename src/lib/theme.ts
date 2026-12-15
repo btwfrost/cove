@@ -1,8 +1,10 @@
 /**
  * App-wide appearance: a theme and an optional background picture.
  *
- * The choice is kept on this device. The picture can be uploaded through the
- * normal media route, so a link to it stays short and safe.
+ * The choice is saved to the account with /api/account/appearance, so it
+ * follows the person to the web app, the Windows app and a phone. A local copy
+ * paints the right theme before the first network answer; the picture can be
+ * uploaded through the normal media route, so a link to it stays short and safe.
  */
 
 export type ThemeId =

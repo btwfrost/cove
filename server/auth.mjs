@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { one, pickColor, run, tx } from './db.mjs';
+import { sendToUser } from './hub.mjs';
 import { customStatusOf } from './customStatus.mjs';
 
 export const COOKIE_NAME = 'cove_session';
@@ -112,13 +113,52 @@ export async function changePasswordAndRevoke(
   });
 }
 
-export async function createSession(userId) {
+/** A short, readable device name from the browser agent. No address is kept. */
+export function deviceLabel(request) {
+  const ua = String(request?.headers?.['user-agent'] ?? '');
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /CoveDesktop|Electron/i.test(ua)
+      ? 'Cove app'
+      : /Firefox\//.test(ua)
+        ? 'Firefox'
+        : /Chrome\//.test(ua)
+          ? 'Chrome'
+          : /Safari\//.test(ua)
+            ? 'Safari'
+            : 'Browser';
+  const system = /Android/i.test(ua)
+    ? 'Android'
+    : /iPhone|iPad|iPod/i.test(ua)
+      ? 'iOS'
+      : /Windows/i.test(ua)
+        ? 'Windows'
+        : /Mac OS X|Macintosh/i.test(ua)
+          ? 'macOS'
+          : /Linux/i.test(ua)
+            ? 'Linux'
+            : 'device';
+  return `${browser} on ${system}`.slice(0, 60);
+}
+
+export async function createSession(userId, meta = {}) {
   const token = crypto.randomBytes(32).toString('base64url');
-  await run('INSERT INTO sessions (token, user_id, created_at) VALUES ($1, $2, $3)', [
-    token,
+  const at = Date.now();
+  const device = String(meta.device ?? '').slice(0, 60) || 'Unknown device';
+  await run(
+    'INSERT INTO sessions (token, user_id, created_at, device, last_seen_at) VALUES ($1, $2, $3, $4, $5)',
+    [token, userId, at, device, at],
+  );
+  await run(
+    'INSERT INTO login_events (id, user_id, device, created_at) VALUES ($1, $2, $3, $4)',
+    [crypto.randomUUID(), userId, device, at],
+  );
+  void run('DELETE FROM login_events WHERE user_id = $1 AND created_at < $2', [
     userId,
-    Date.now(),
-  ]);
+    at - 30 * 24 * 60 * 60_000,
+  ]).catch(() => undefined);
+  // People already signed in on another device get a live notice.
+  sendToUser(userId, { type: 'security:alert', device, at });
   return token;
 }
 
@@ -135,6 +175,7 @@ export async function purgeSessions() {
   }
 }
 
+const sessionTouched = new Map();
 const TOKEN_SHAPE = /^[A-Za-z0-9._~-]{1,200}$/;
 
 export function readToken(req) {
@@ -173,6 +214,16 @@ export async function userByToken(token) {
     [token, Date.now() - SESSION_MS],
   );
   if (!row) return null;
+  // Touch the session at most once a minute, so the device list has a useful
+  // last-active time without a write on every request.
+  const at = Date.now();
+  if (at - (sessionTouched.get(token) ?? 0) > 60_000) {
+    sessionTouched.set(token, at);
+    if (sessionTouched.size > 5000) sessionTouched.clear();
+    void run('UPDATE sessions SET last_seen_at = $1 WHERE token = $2', [at, token]).catch(
+      () => undefined,
+    );
+  }
   return {
     id: row.id,
     username: row.username,

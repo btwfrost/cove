@@ -202,6 +202,9 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
 
     void (async () => {
       if (applySaved()) return;
+      // Hold the saved distance while older pages load, so refresh never paints
+      // the top of the conversation first.
+      node.scrollTop = Math.min(saved.top, Math.max(0, node.scrollHeight - node.clientHeight));
       let pages = 0;
       while (!cancelled && pages < 12) {
         const height = node.scrollHeight;

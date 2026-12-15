@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { all, one, run } from './db.mjs';
 import { readToken, userByToken } from './auth.mjs';
@@ -75,6 +76,10 @@ const MAX_SOCKETS_PER_USER = 20;
 const MAX_SOCKETS_PER_IP = 100;
 const MAX_MESSAGES_PER_WINDOW = 40;
 const MESSAGE_WINDOW_MS = 10_000;
+// A group ring stops after 30 seconds. The server owns the missed-call entry,
+// so a closed tab, an offline phone, a Do Not Disturb member and a reloaded
+// page still get the entry. Tests shorten this through the environment.
+const RING_TIMEOUT_MS = Math.max(100, Number(process.env.COVE_RING_TIMEOUT_MS) || 30_000);
 
 /** @type {Map<string, number>} */
 const socketsByUser = new Map();
@@ -222,6 +227,22 @@ async function endCallIfEmpty(roomId) {
   const dm = await dmById(dmIdOf(roomId));
   if (!dm) return;
   for (const id of await dmMemberIds(dm.id)) sendToUser(id, { type: 'dm:call-end', dmId: dm.id });
+}
+
+/** Tells every group member whether a call is open and how many are in it. */
+async function syncCallActive(roomId) {
+  if (!isDmRoom(roomId)) return;
+  const dm = await dmById(dmIdOf(roomId));
+  if (!dm || !dm.is_group) return;
+  const count = (await roomMembersAll(roomId)).length;
+  const payload = {
+    type: 'dm:call-active',
+    dmId: dm.id,
+    channelId: roomId,
+    active: count > 0,
+    count,
+  };
+  for (const id of await dmMemberIds(dm.id)) sendToUser(id, payload);
 }
 
 function clientIp(request) {
@@ -441,6 +462,7 @@ export function attachRealtime(server) {
         for (const roomId of left) {
           await announce(roomId, { type: 'voice:leave', channelId: roomId, userId });
           await endCallIfEmpty(roomId);
+          await syncCallActive(roomId);
         }
         const leftAt = Date.now();
         await run('UPDATE users SET last_seen = $1 WHERE id = $2', [leftAt, userId]);
@@ -556,6 +578,7 @@ export function attachRealtime(server) {
               await announce(oldRoomId, { type: 'voice:leave', channelId: oldRoomId, userId });
               forgetRemoteVoice();
               await endCallIfEmpty(oldRoomId);
+              await syncCallActive(oldRoomId);
             }
 
             joinRoom(roomId, userId, {
@@ -599,6 +622,7 @@ export function attachRealtime(server) {
               userId,
             );
 
+            await syncCallActive(roomId);
             if (access.dm) {
               const roomNow = await roomMembersAll(roomId);
               // A first caller rings the group. A later joiner does not ring the
@@ -611,7 +635,19 @@ export function attachRealtime(server) {
                 : [otherMember(access.dm, userId)].filter(
                     (id) => id && id !== userId && !roomNow.includes(id),
                   );
+              // People on Do Not Disturb still see the open call card, but
+              // their tabs and phones do not ring.
+              const statuses = new Map(
+                targets.length
+                  ? (
+                      await all('SELECT id, status FROM users WHERE id = ANY($1::text[])', [
+                        targets,
+                      ])
+                    ).map((row) => [row.id, row.status])
+                  : [],
+              );
               for (const targetId of targets) {
+                if (statuses.get(targetId) === 'dnd') continue;
                 sendToUser(targetId, {
                   type: 'dm:call',
                   dmId: access.dm.id,
@@ -634,6 +670,56 @@ export function attachRealtime(server) {
                     tag: `call-${access.dm.id}`,
                   });
               }
+              if (access.dm.is_group && targets.length > 0) {
+                const dmId = access.dm.id;
+                const timer = setTimeout(async () => {
+                  try {
+                    const present = await roomMembersAll(roomId);
+                    // The caller ended the call before the ring ran out.
+                    if (present.length === 0) return;
+                    const stillThere = new Set(present);
+                    const absent = targets.filter((id) => !stillThere.has(id));
+                    if (absent.length === 0) return;
+                    const memberRows = await all(
+                      'SELECT user_id FROM dm_members WHERE dm_id = $1 AND user_id = ANY($2::text[])',
+                      [dmId, absent],
+                    );
+                    const members = new Set(memberRows.map((row) => row.user_id));
+                    const at = Date.now();
+                    for (const targetId of absent) {
+                      if (!members.has(targetId)) continue;
+                      const id = crypto.randomUUID();
+                      await run(
+                        'INSERT INTO dm_missed_calls (id, dm_id, user_id, caller_id, created_at) VALUES ($1, $2, $3, $4, $5)',
+                        [id, dmId, targetId, userId, at],
+                      );
+                      await run('DELETE FROM dm_missed_calls WHERE user_id = $1 AND created_at < $2', [
+                        targetId,
+                        at - 7 * 24 * 60 * 60_000,
+                      ]);
+                      sendToUser(targetId, {
+                        type: 'dm:missed',
+                        dmId,
+                        missed: {
+                          id,
+                          dmId,
+                          createdAt: at,
+                          caller: {
+                            id: userId,
+                            username: user.username,
+                            displayName: user.displayName || user.username,
+                            avatarColor: user.avatarColor ?? '#5865f2',
+                            avatarUrl: user.avatarUrl ?? null,
+                          },
+                        },
+                      });
+                    }
+                  } catch (error) {
+                    console.error('[ring] missed call', error?.message ?? error);
+                  }
+                }, RING_TIMEOUT_MS);
+                timer.unref?.();
+              }
             }
             return;
           }
@@ -645,6 +731,7 @@ export function attachRealtime(server) {
             forgetRemoteVoice();
             await announce(roomId, { type: 'voice:leave', channelId: roomId, userId });
             await endCallIfEmpty(roomId);
+            await syncCallActive(roomId);
             return;
           }
 

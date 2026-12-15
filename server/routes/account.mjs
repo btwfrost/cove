@@ -5,6 +5,7 @@ import {
   createSession,
   createUser,
   destroySession,
+  deviceLabel,
   readToken,
   requireAuth,
   setSessionCookie,
@@ -35,6 +36,7 @@ import {
   areFriends,
   friendList,
   friendshipBetween,
+  isBlockedEither,
   relationFor,
   requestsFor,
 } from '../friends.mjs';
@@ -90,6 +92,7 @@ import {
 import { installer } from '../pages.mjs';
 import { planUploadBytes } from '../billing.mjs';
 import { bump, bumpOnce, dayKey, onceKey } from '../metrics.mjs';
+import { cleanAppearance, cleanServerLayout, parseAppearance, parseServerLayout } from '../preferences.mjs';
 
 // The first build with the Turnstile sign-in and the current updater. Older
 // desktop builds cannot finish a login, so they get a clear update message
@@ -131,6 +134,7 @@ export function addAccountRoutes(express, router, deps) {
     afterMembershipChange,
     memberPayload,
     channelFor,
+    memberTimeout,
     acceptSecondFactor,
     reactionsFor,
     shapeMessage,
@@ -241,7 +245,7 @@ export function addAccountRoutes(express, router, deps) {
 
     if (!wantsEmail) {
       await createGuildFor(user.id, `${displayName}'s Cove`, pickColor(user.id));
-      const token = await createSession(user.id);
+      const token = await createSession(user.id, { device: deviceLabel(req) });
       setSessionCookie(req, res, token);
       res.status(201).json({ user });
       return;
@@ -308,7 +312,7 @@ export function addAccountRoutes(express, router, deps) {
     if (!hasGuild) {
       await createGuildFor(row.id, `${row.display_name}'s Cove`, pickColor(row.id));
     }
-    const token = await createSession(row.id);
+    const token = await createSession(row.id, { device: deviceLabel(req) });
     setSessionCookie(req, res, token);
     res.json({ user: { ...publicUser(row), email: row.email, emailVerified: true } });
   });
@@ -384,7 +388,7 @@ export function addAccountRoutes(express, router, deps) {
       return;
     }
 
-    const token = await createSession(row.id);
+    const token = await createSession(row.id, { device: deviceLabel(req) });
     setSessionCookie(req, res, token);
     res.json({ user: publicUser(row) });
   });
@@ -559,7 +563,7 @@ export function addAccountRoutes(express, router, deps) {
     }
 
     await run('DELETE FROM login_challenges WHERE token = $1', [challenge]);
-    const token = await createSession(row.id);
+    const token = await createSession(row.id, { device: deviceLabel(req) });
     setSessionCookie(req, res, token);
     res.json({ user: publicUser(row) });
   });
@@ -572,6 +576,187 @@ export function addAccountRoutes(express, router, deps) {
       void postEveryPeer('/internal/revoke-session', { token }).catch(() => undefined);
     }
     clearSessionCookie(res, req);
+    res.json({ ok: true });
+  });
+
+  /* ------------------------------------------------------- signed-in devices */
+
+  function sessionId(token) {
+    return crypto.createHash('sha256').update(String(token)).digest('hex').slice(0, 16);
+  }
+
+  router.get('/account/sessions', requireAuth, async (req, res) => {
+    const rows = await all(
+      'SELECT token, device, created_at, last_seen_at FROM sessions WHERE user_id = $1 AND created_at > $2 ORDER BY created_at DESC',
+      [req.user.id, now() - 30 * 24 * 60 * 60_000],
+    );
+    const currentId = sessionId(req.sessionToken);
+    const logins = await all(
+      'SELECT id, device, created_at FROM login_events WHERE user_id = $1 ORDER BY created_at DESC LIMIT 10',
+      [req.user.id],
+    );
+    res.json({
+      sessions: rows.map((row) => ({
+        id: sessionId(row.token),
+        device: row.device || 'Unknown device',
+        createdAt: row.created_at,
+        lastSeenAt: Number(row.last_seen_at) || row.created_at,
+        current: sessionId(row.token) === currentId,
+      })),
+      logins: logins.map((row) => ({ id: row.id, device: row.device || 'Unknown device', at: row.created_at })),
+    });
+  });
+
+  router.delete('/account/sessions', requireAuth, async (req, res) => {
+    const rows = await all(
+      'SELECT token FROM sessions WHERE user_id = $1 AND token <> $2',
+      [req.user.id, req.sessionToken],
+    );
+    if (rows.length) {
+      await run('DELETE FROM sessions WHERE user_id = $1 AND token <> $2', [
+        req.user.id,
+        req.sessionToken,
+      ]);
+      for (const row of rows) {
+        closeSessionSockets(row.token, 'signed out elsewhere');
+        void postEveryPeer('/internal/revoke-session', { token: row.token }).catch(() => undefined);
+      }
+    }
+    res.json({ ok: true, signedOut: rows.length });
+  });
+
+  router.delete('/account/sessions/:id', requireAuth, async (req, res) => {
+    const rows = await all('SELECT token FROM sessions WHERE user_id = $1', [req.user.id]);
+    const match = rows.find((row) => sessionId(row.token) === req.params.id);
+    if (!match) return fail(res, 404, 'That device is not signed in.');
+    if (match.token === req.sessionToken)
+      return fail(res, 400, 'Use Sign out to end this device.');
+    await run('DELETE FROM sessions WHERE token = $1', [match.token]);
+    closeSessionSockets(match.token, 'signed out elsewhere');
+    void postEveryPeer('/internal/revoke-session', { token: match.token }).catch(() => undefined);
+    res.json({ ok: true });
+  });
+
+  /* ------------------------------------------------------ drafts and schedule */
+
+  function validScope(scope) {
+    return /^(channel|dm):[A-Za-z0-9-]{8,64}$/.test(String(scope ?? ''));
+  }
+
+  router.get('/drafts', requireAuth, async (req, res) => {
+    const rows = await all(
+      'SELECT scope, content, updated_at FROM message_drafts WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 200',
+      [req.user.id],
+    );
+    res.json({
+      drafts: rows.map((row) => ({ scope: row.scope, content: row.content, updatedAt: row.updated_at })),
+    });
+  });
+
+  router.put('/drafts', requireAuth, async (req, res) => {
+    if (!rateLimit(`drafts:${req.user.id}`, 240, 60_000))
+      return fail(res, 429, 'Slow down a moment.');
+    const scope = String(req.body?.scope ?? '');
+    if (!validScope(scope)) return fail(res, 400, 'That draft is not valid.');
+    const [kind, targetId] = scope.split(':');
+    if (kind === 'channel') {
+      const channel = await channelFor(targetId, req.user.id);
+      if (!channel || !(await channelAccess(channel.id, channel.guild_id, req.user.id, 'viewChannel')).ok)
+        return fail(res, 404, 'Channel not found.');
+    } else {
+      const dm = await dmForUser(targetId, req.user.id);
+      if (!dm) return fail(res, 404, 'Conversation not found.');
+    }
+    const content = typeof req.body?.content === 'string' ? req.body.content.slice(0, MAX_MESSAGE) : '';
+    if (!content.trim()) {
+      await run('DELETE FROM message_drafts WHERE user_id = $1 AND scope = $2', [req.user.id, scope]);
+      res.json({ ok: true, saved: false });
+      return;
+    }
+    await run(
+      `INSERT INTO message_drafts (user_id, scope, content, updated_at) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (user_id, scope) DO UPDATE SET content = EXCLUDED.content, updated_at = EXCLUDED.updated_at`,
+      [req.user.id, scope, content, now()],
+    );
+    res.json({ ok: true, saved: true, updatedAt: now() });
+  });
+
+  const SCHEDULED_SELECT = `SELECT s.*,
+         c.name AS channel_name, g.name AS guild_name,
+         d.name AS dm_name, d.is_group AS dm_is_group
+    FROM scheduled_messages s
+    LEFT JOIN channels c ON s.scope = 'channel' AND c.id = s.target_id
+    LEFT JOIN guilds g ON g.id = c.guild_id
+    LEFT JOIN dms d ON s.scope = 'dm' AND d.id = s.target_id`;
+
+  function scheduledView(row) {
+    return {
+      id: row.id,
+      scope: row.scope,
+      targetId: row.target_id,
+      content: row.content,
+      sendAt: Number(row.send_at),
+      createdAt: Number(row.created_at),
+      channelName: row.scope === 'channel' ? (row.channel_name ?? null) : null,
+      guildName: row.scope === 'channel' ? (row.guild_name ?? null) : null,
+      dmName: row.scope === 'dm' && row.dm_is_group ? (row.dm_name ?? null) : null,
+    };
+  }
+
+  router.get('/scheduled', requireAuth, async (req, res) => {
+    const rows = await all(
+      `${SCHEDULED_SELECT} WHERE s.user_id = $1 ORDER BY s.send_at ASC LIMIT 100`,
+      [req.user.id],
+    );
+    res.json({ scheduled: rows.map(scheduledView) });
+  });
+
+  router.post('/scheduled', requireAuth, async (req, res) => {
+    if (!rateLimit(`schedule:${req.user.id}`, 30, 60_000))
+      return fail(res, 429, 'Slow down a moment.');
+    const scope = String(req.body?.scope ?? '');
+    const targetId = String(req.body?.targetId ?? '');
+    if (!['channel', 'dm'].includes(scope) || !UUID.test(targetId))
+      return fail(res, 400, 'Pick a conversation.');
+    const content = contactText(req.body?.content);
+    if (!content) return fail(res, 400, 'Write a message first.');
+    if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
+    const sendAt = Number(req.body?.sendAt);
+    const at = now();
+    if (!Number.isFinite(sendAt) || sendAt < at + 1000 || sendAt > at + 30 * 24 * 60 * 60_000)
+      return fail(res, 400, 'Pick a time between 1 second and 30 days from now.');
+    if (scope === 'channel') {
+      const channel = await channelFor(targetId, req.user.id);
+      if (!channel || channel.type !== 'text') return fail(res, 404, 'Channel not found.');
+      const seen = await channelAccess(channel.id, channel.guild_id, req.user.id, 'viewChannel');
+      const send = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
+      if (!seen.ok || !send.ok) return fail(res, 403, 'You cannot send messages there.');
+      if ((await memberTimeout(channel.guild_id, req.user.id)) > at)
+        return fail(res, 403, 'You are timed out in this server.');
+      if (/@(everyone|here)\b/i.test(content) && (send.bits & BITS.mentionEveryone) === 0)
+        return fail(res, 403, 'You cannot ping everyone in this server.');
+    } else {
+      const dm = await dmForUser(targetId, req.user.id);
+      if (!dm) return fail(res, 404, 'Conversation not found.');
+      if (!dm.is_group && (await isBlockedEither(req.user.id, otherMember(dm, req.user.id))))
+        return fail(res, 403, 'You cannot message this person.');
+    }
+    const id = crypto.randomUUID();
+    await run(
+      `INSERT INTO scheduled_messages (id, user_id, scope, target_id, content, send_at, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [id, req.user.id, scope, targetId, content, sendAt, at],
+    );
+    const row = await one(`${SCHEDULED_SELECT} WHERE s.id = $1`, [id]);
+    res.status(201).json({ scheduled: scheduledView(row) });
+  });
+
+  router.delete('/scheduled/:id', requireAuth, async (req, res) => {
+    const removed = await run('DELETE FROM scheduled_messages WHERE id = $1 AND user_id = $2', [
+      req.params.id,
+      req.user.id,
+    ]);
+    if (!removed) return fail(res, 404, 'That scheduled message is gone.');
     res.json({ ok: true });
   });
 
@@ -1209,7 +1394,7 @@ export function addAccountRoutes(express, router, deps) {
     // the channel history loads. Without this, a refresh shows "Get started"
     // for a moment, then hides it when the first page of messages arrives.
     const account = await one(
-      `SELECT created_at, invite_shared_at,
+      `SELECT created_at, invite_shared_at, appearance, server_layout,
               (EXISTS (SELECT 1 FROM messages WHERE author_id = $1)
                OR EXISTS (SELECT 1 FROM dm_messages WHERE author_id = $1)) AS sent
          FROM users WHERE id = $1`,
@@ -1238,6 +1423,9 @@ export function addAccountRoutes(express, router, deps) {
     const self = { ...req.user };
     delete self.stripeCustomerId;
     delete self.stripeSubscriptionId;
+    delete self.appearance;
+    delete self.server_layout;
+    const visibleGuildIds = new Set(guilds.map((guild) => guild.id));
 
     res.json({
       user: {
@@ -1255,6 +1443,8 @@ export function addAccountRoutes(express, router, deps) {
         ...savedRows.map((row) => row.message_id),
         ...savedDmRows.map((row) => row.dm_message_id),
       ],
+      appearance: parseAppearance(account?.appearance),
+      serverLayout: parseServerLayout(account?.server_layout, { guildIds: visibleGuildIds }),
       siteOrigin: process.env.SITE_ORIGIN || null,
     });
   });
@@ -1271,6 +1461,37 @@ export function addAccountRoutes(express, router, deps) {
       req.user.id,
     ]);
     res.json({ ok: true, at });
+  });
+
+  // Appearance and server folders are account settings, not device settings.
+  // They travel to the Windows app, the web app and a phone on the next load.
+  router.put('/account/appearance', requireAuth, async (req, res) => {
+    if (!rateLimit(`appearance:${req.user.id}`, 120, 60_000))
+      return fail(res, 429, 'Slow down a moment.');
+    const appearance = cleanAppearance(req.body?.appearance);
+    if (!appearance) return fail(res, 400, 'That theme is not valid.');
+    await run('UPDATE users SET appearance = $1 WHERE id = $2', [
+      JSON.stringify(appearance),
+      req.user.id,
+    ]);
+    res.json({ appearance });
+  });
+
+  router.put('/account/server-layout', requireAuth, async (req, res) => {
+    if (!rateLimit(`server-layout:${req.user.id}`, 120, 60_000))
+      return fail(res, 429, 'Slow down a moment.');
+    if (!req.body?.serverLayout || typeof req.body.serverLayout !== 'object')
+      return fail(res, 400, 'That server layout is not valid.');
+    const rows = await all('SELECT guild_id FROM guild_members WHERE user_id = $1', [req.user.id]);
+    const serverLayout = cleanServerLayout(req.body.serverLayout, {
+      guildIds: new Set(rows.map((row) => row.guild_id)),
+    });
+    if (!serverLayout) return fail(res, 400, 'That server layout is not valid.');
+    await run('UPDATE users SET server_layout = $1 WHERE id = $2', [
+      JSON.stringify(serverLayout),
+      req.user.id,
+    ]);
+    res.json({ serverLayout });
   });
 
   router.patch('/me', requireAuth, async (req, res) => {

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 
 export function IconButton({
   children,
@@ -6,17 +6,26 @@ export function IconButton({
   title,
   active,
   danger,
+  onPointerDown,
+  onPointerUp,
+  onPointerLeave,
 }: {
   children: ReactNode;
   onClick: () => void;
   title: string;
   active?: boolean;
   danger?: boolean;
+  onPointerDown?: (event: ReactPointerEvent<HTMLButtonElement>) => void;
+  onPointerUp?: () => void;
+  onPointerLeave?: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      onPointerDown={onPointerDown}
+      onPointerUp={onPointerUp}
+      onPointerLeave={onPointerLeave}
       title={title}
       aria-label={title}
       className={`rounded p-1.5 transition ${

@@ -4,6 +4,8 @@ import { playSound } from './sounds';
 import { short, showNotice } from './notify';
 import {
   applyBootstrap,
+  bumpInvites,
+  bumpMissedCalls,
   dismissDmCall,
   dropLocalDms,
   markDmLocal,
@@ -230,6 +232,10 @@ function dispatch(payload: Record<string, unknown>) {
         ];
       }
       store.set({ voiceRooms: rooms });
+      // Re-read the DM list on every ready frame. A reconnect can miss call,
+      // missed-call and invitation events, and the list carries the current
+      // open group-call snapshot.
+      void refreshDms();
       return;
     }
 
@@ -681,6 +687,8 @@ function dispatch(payload: Record<string, unknown>) {
       if (!dmId || !from?.id) return;
       const state = store.get();
       if (state.voice.channelId === `dm:${dmId}` || state.user?.id === from.id) return;
+      // Do Not Disturb shows the open call card but never rings.
+      if (state.user?.status === 'dnd') return;
       store.set((snapshot) => ({
         dmCalls: {
           ...snapshot.dmCalls,
@@ -701,10 +709,58 @@ function dispatch(payload: Record<string, unknown>) {
       return;
     }
 
+    case 'security:alert': {
+      const device = String(payload.device ?? 'a new device');
+      toast(`New sign-in: ${device}.`, 'info');
+      return;
+    }
+
+    case 'dm:missed': {
+      const missed = payload.missed as { caller?: { displayName?: string } } | undefined;
+      bumpMissedCalls();
+      if (store.get().user?.status !== 'dnd' && missed?.caller?.displayName) {
+        toast(`Missed group call from ${missed.caller.displayName}.`, 'info');
+      }
+      return;
+    }
+
+    case 'dm:call-active': {
+      const dmId = String(payload.dmId ?? '');
+      if (!dmId) return;
+      const active = Boolean(payload.active) && Number(payload.count) > 0;
+      const count = Number(payload.count) || 1;
+      store.set((snapshot) => {
+        const next = { ...snapshot.dmActiveCalls };
+        if (active) next[dmId] = { count, at: Date.now() };
+        else delete next[dmId];
+        return { dmActiveCalls: next };
+      });
+      return;
+    }
+
+    case 'dm:invite': {
+      bumpInvites();
+      const invite = payload.invite as { inviter?: { displayName?: string }; groupName?: string | null } | undefined;
+      const who = invite?.inviter?.displayName ?? 'Someone';
+      toast(
+        invite?.groupName
+          ? `${who} invited you to ${invite.groupName}.`
+          : `${who} invited you to a group.`,
+        'info',
+      );
+      return;
+    }
+
     case 'dm:call-end': {
       const dmId = String(payload.dmId ?? '');
       if (!dmId) return;
       dismissDmCall(dmId);
+      store.set((snapshot) => {
+        if (!snapshot.dmActiveCalls[dmId]) return {};
+        const next = { ...snapshot.dmActiveCalls };
+        delete next[dmId];
+        return { dmActiveCalls: next };
+      });
       // The caller was waiting alone in the room. An ignore or a timeout ends
       // the call, so leave it instead of showing a timer with no one there.
       if (store.get().voice.channelId === `dm:${dmId}`) leaveVoice();
@@ -749,10 +805,21 @@ function dispatch(payload: Record<string, unknown>) {
       }
       if (dmId && message) {
         const state = store.get();
-        if (author && author.id !== state.user?.id && (!document.hasFocus() || state.activeDmId !== dmId)) {
+        const silent = Boolean(payload.silent);
+        if (
+          !silent &&
+          author &&
+          author.id !== state.user?.id &&
+          (!document.hasFocus() || state.activeDmId !== dmId)
+        ) {
           playSound('dm');
         }
-        if (author && author.id !== state.user?.id && state.activeDmId !== dmId) {
+        if (
+          !silent &&
+          author &&
+          author.id !== state.user?.id &&
+          state.activeDmId !== dmId
+        ) {
           showNotice(author.displayName, short(message.content), () => setActiveDm(dmId));
         }
         const loaded = Boolean(state.dmMessages[dmId]);

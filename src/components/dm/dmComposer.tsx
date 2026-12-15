@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, Plus, Send, Smile, X } from 'lucide-react';
+import { Clock, FileText, Plus, Send, Smile, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { sendDmGif, sendDmMessage } from '../../lib/chat';
-import { toast, useApp } from '../../lib/store';
+import { useDraft } from '../../lib/drafts';
+import { openModal, toast, useApp } from '../../lib/store';
 import { prepareImage } from '../../lib/image';
 import type { DirectMessage } from '../../lib/types';
 import { EmojiPicker } from '../chat/emojiPicker';
@@ -77,6 +78,20 @@ export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
     // A phone must not open the keyboard just because a conversation was picked.
     if (!window.matchMedia('(pointer: coarse)').matches) textareaRef.current?.focus();
   }, [dmId]);
+
+  const draft = useDraft(`dm:${dmId}`, value, setValue);
+
+  useEffect(() => {
+    function onClear(event: Event) {
+      const detail = (event as CustomEvent<{ scope?: string; targetId?: string }>).detail;
+      if (detail?.scope !== 'dm' || detail.targetId !== dmId) return;
+      draft.clear();
+      setMedia([]);
+      if (textareaRef.current) textareaRef.current.style.height = 'auto';
+    }
+    window.addEventListener('cove:clear-composer', onClear);
+    return () => window.removeEventListener('cove:clear-composer', onClear);
+  }, [dmId, draft.clear]);
 
   /** Uploads one or more picked files, in order. Five per message. */
   async function attachMany(picked: FileList | File[]) {
@@ -201,7 +216,7 @@ export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
     // Keep the words when the send is refused.
     const sent = await sendDmMessage(dmId, content, media);
     if (sent) {
-      setValue('');
+      draft.clear();
       setMedia([]);
       typingAt.current = 0;
       if (textareaRef.current) textareaRef.current.style.height = 'auto';
@@ -332,6 +347,18 @@ export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
           maxLength={4000}
           className="max-h-[200px] min-h-[24px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-[1.375rem] text-[#dbdee1] placeholder:text-ink-500 focus:outline-none"
         />
+        <button
+          type="button"
+          onClick={() =>
+            openModal({ kind: 'schedule', scope: 'dm', targetId: dmId, initial: value })
+          }
+          disabled={!value.trim() || media.length > 0}
+          title="Schedule message"
+          aria-label="Schedule message"
+          className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded p-1.5 text-ink-400 transition hover:bg-ink-650 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Clock size={18} />
+        </button>
         <div className="relative mb-0.5 shrink-0">
           <button
             type="button"

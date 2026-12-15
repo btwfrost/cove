@@ -4,8 +4,10 @@ import {
   cameraFeeds,
   cameraMirror,
   camerasVersion,
+  holdToTalkEnabled,
   screenShares,
   screensVersion,
+  setPushToTalk,
   subscribeCameras,
   subscribeScreens,
 } from '../../lib/voice';
@@ -122,7 +124,17 @@ export function CallBar({
       </div>
       <button
         type="button"
-        onClick={onMute}
+        onClick={() => {
+          if (!holdToTalkEnabled()) onMute();
+        }}
+        onPointerDown={(event) => {
+          if (!holdToTalkEnabled()) return;
+          event.preventDefault();
+          event.currentTarget.setPointerCapture?.(event.pointerId);
+          setPushToTalk(true);
+        }}
+        onPointerUp={() => setPushToTalk(false)}
+        onPointerLeave={() => setPushToTalk(false)}
         title={muted ? 'Unmute' : 'Mute'}
         className={`rounded-[4px] p-1.5 transition ${
           muted ? 'text-amber-300 hover:bg-ink-700' : 'text-slate-400 hover:bg-ink-700'

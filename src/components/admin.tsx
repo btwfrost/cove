@@ -20,6 +20,8 @@ export function AdminPage() {
   const [tab, setTab] = useState<'reports' | 'contact' | 'servers' | 'numbers'>('reports');
   const [numbers, setNumbers] = useState<Numbers | null>(null);
   const [numbersError, setNumbersError] = useState<string | null>(null);
+  const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [savingNote, setSavingNote] = useState<string | null>(null);
 
   useEffect(() => {
     document.title = 'Operator inbox — Cove';
@@ -61,12 +63,38 @@ export function AdminPage() {
       (list ?? []).map((one) => (one.id === report.id ? { ...one, handled: !one.handled } : one)),
     );
     try {
-      await api.markReport(report.id, !report.handled);
+      await api.markReport(report.id, { handled: !report.handled });
     } catch {
       setReports((list) =>
         (list ?? []).map((one) => (one.id === report.id ? { ...one, handled: report.handled } : one)),
       );
     }
+  }
+
+  async function saveReportNote(report: Report) {
+    if (savingNote) return;
+    setSavingNote(report.id);
+    const value = noteDrafts[report.id] ?? report.operatorNote ?? '';
+    try {
+      const result = await api.markReport(report.id, {
+        handled: report.handled,
+        operatorNote: value,
+      });
+      setReports((list) =>
+        (list ?? []).map((one) =>
+          one.id === report.id ? { ...one, operatorNote: result.operatorNote } : one,
+        ),
+      );
+      setNoteDrafts((current) => {
+        const next = { ...current };
+        delete next[report.id];
+        return next;
+      });
+      setNotice('Private note saved.');
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Could not save the note.');
+    }
+    setSavingNote(null);
   }
 
   async function toggleNote(note: Note) {
@@ -247,13 +275,72 @@ export function AdminPage() {
                     {report.note}
                   </p>
                 ) : null}
-                <button
-                  type="button"
-                  onClick={() => void toggleReport(report)}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-ink-600 px-2 py-1 text-[11px] text-slate-300 transition hover:text-white"
-                >
-                  <Check size={12} /> {report.handled ? 'Mark as new' : 'Mark handled'}
-                </button>
+                {report.context ? (
+                  <div className="mt-2 space-y-1.5 rounded-lg border border-ink-700 bg-ink-900/50 p-2 text-xs text-slate-300">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                      {report.context.message ? 'Reported message' : 'Conversation at report time'}
+                      {report.context.channelName ? ` · #${report.context.channelName}` : ''}
+                      {report.context.guildName ? ` · ${report.context.guildName}` : ''}
+                    </p>
+                    {report.context.message ? (
+                      <p className="whitespace-pre-line rounded bg-ink-950/50 p-2 text-slate-100">
+                        <span className="font-semibold">{report.context.message.author}:</span>{' '}
+                        {report.context.message.content}
+                      </p>
+                    ) : null}
+                    {report.context.nearby && report.context.nearby.length > 0 ? (
+                      <div className="space-y-0.5 text-[11px] text-slate-400">
+                        <p className="text-[10px] uppercase tracking-wide text-slate-500">Nearby</p>
+                        {report.context.nearby.map((line) => (
+                          <p key={line.id ?? `${line.createdAt}-${line.author}`} className="truncate">
+                            <span className="text-slate-300">{line.author}:</span> {line.content}
+                          </p>
+                        ))}
+                      </div>
+                    ) : null}
+                    {report.context.members && report.context.members.length > 0 ? (
+                      <p className="text-[11px] text-slate-400">
+                        Members: {report.context.members.join(', ')}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void toggleReport(report)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-ink-600 px-2 py-1 text-[11px] text-slate-300 transition hover:text-white"
+                  >
+                    <Check size={12} /> {report.handled ? 'Mark as new' : 'Mark handled'}
+                  </button>
+                </div>
+                <div className="mt-2">
+                  <label
+                    htmlFor={`report-note-${report.id}`}
+                    className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-slate-500"
+                  >
+                    Private operator note
+                  </label>
+                  <textarea
+                    id={`report-note-${report.id}`}
+                    rows={2}
+                    maxLength={1000}
+                    value={noteDrafts[report.id] ?? report.operatorNote ?? ''}
+                    onChange={(event) =>
+                      setNoteDrafts((current) => ({ ...current, [report.id]: event.target.value }))
+                    }
+                    placeholder="Only operators can see this note."
+                    className="w-full rounded-lg border border-ink-700 bg-ink-900/70 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-tide-500/60"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingNote === report.id}
+                    onClick={() => void saveReportNote(report)}
+                    className="mt-1 rounded-lg border border-ink-600 px-2 py-1 text-[11px] text-slate-300 transition hover:text-white disabled:opacity-50"
+                  >
+                    {savingNote === report.id ? 'Saving…' : 'Save note'}
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
