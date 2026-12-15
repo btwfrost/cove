@@ -212,6 +212,16 @@ export type Attachment = {
   size?: number | null;
 };
 
+export type Poll = {
+  question: string;
+  options: { text: string; votes: number }[];
+  totalVotes: number;
+  /** Omitted in some realtime events so another voter's choice stays private. */
+  myVote?: number | null;
+  expiresAt: number | null;
+  closed: boolean;
+};
+
 export type Message = {
   id: string;
   channelId: string;
@@ -239,6 +249,8 @@ export type Message = {
   mediaSize?: number | null;
   /** Every file on the message. Empty for a message with only words. */
   attachments?: Attachment[];
+  /** A poll attached to this message, when the message is a poll. */
+  poll?: Poll | null;
 };
 
 export type ReactionRole = {

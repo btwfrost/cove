@@ -21,6 +21,52 @@ import { fetchGif } from '../../server/gifFetch.mjs';
 import { cleanCustomStatus, customStatusOf } from '../../server/customStatus.mjs';
 import { customStatusLabel } from '../../src/lib/customStatus.ts';
 import { checkRegions, regionProblems } from './region-watch.mjs';
+import { splitLink } from '../../src/lib/textRules.ts';
+import { gifLink } from '../../src/lib/gifLink.ts';
+import { paymentUrl } from '../../src/lib/paymentUrl.ts';
+
+test('links trim trailing punctuation and unmatched closing brackets', () => {
+  assert.deepEqual(splitLink('https://example.com/a.'), { href: 'https://example.com/a', trail: '.' });
+  assert.deepEqual(splitLink('https://example.com/a(b)'), {
+    href: 'https://example.com/a(b)',
+    trail: '',
+  });
+  assert.deepEqual(splitLink('https://example.com/a(b)).'), {
+    href: 'https://example.com/a(b)',
+    trail: ').',
+  });
+  assert.deepEqual(splitLink('https://example.com/a,'), { href: 'https://example.com/a', trail: ',' });
+});
+
+test('only HTTPS Giphy GIF links play in messages', () => {
+  assert.equal(
+    gifLink(' https://media.giphy.com/media/abc/giphy.gif '),
+    'https://media.giphy.com/media/abc/giphy.gif',
+  );
+  assert.equal(gifLink('https://i.giphy.com/abc.gif'), 'https://i.giphy.com/abc.gif');
+  assert.equal(gifLink('http://media.giphy.com/abc.gif'), null);
+  assert.equal(gifLink('https://evil.example/abc.gif'), null);
+  assert.equal(gifLink('https://media.giphy.com.evil.example/abc.gif'), null);
+  assert.equal(gifLink('https://media.giphy.com/abc.png'), null);
+  assert.equal(gifLink('look https://media.giphy.com/abc.gif'), null);
+});
+
+test('payment redirects accept only HTTPS Stripe pages', () => {
+  assert.equal(
+    paymentUrl('https://checkout.stripe.com/c/pay/cs_test'),
+    'https://checkout.stripe.com/c/pay/cs_test',
+  );
+  assert.equal(paymentUrl('https://stripe.com/billing'), 'https://stripe.com/billing');
+  for (const bad of [
+    'javascript:alert(1)',
+    'http://checkout.stripe.com/x',
+    'https://stripe.com.evil.example/x',
+    'https://evilstripe.com/x',
+    'not a link',
+  ]) {
+    assert.throws(() => paymentUrl(bad));
+  }
+});
 
 test('a picked Giphy GIF chooses the best rendition under the 10 MB cap', () => {
   const make = (file, size) => ({

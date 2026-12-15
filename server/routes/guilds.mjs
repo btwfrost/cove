@@ -21,12 +21,13 @@ import {
   sendToUser,
 } from '../hub.mjs';
 import { notifyUser } from '../push.mjs';
-import { invalidateGuildCache, leaveGuildRooms } from '../rooms.mjs';
+import { invalidateGuildCache, leaveGuildRooms, leaveGuildRoomsAll } from '../rooms.mjs';
 import { forgetDirectory } from '../directory.mjs';
 import { planMaxGuilds } from '../billing.mjs';
 import { bump } from '../metrics.mjs';
 import { DIRECTORY_TAGS, cleanTags } from '../directoryTags.mjs';
 import { cachedIceServers } from '../rtc.mjs';
+import { postEveryPeer } from '../bus.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
 import {
   areFriends,
@@ -67,6 +68,7 @@ import {
   channelAccess,
   guildAccess,
   namesFromBits,
+  needsAdminTwoFactor,
   permissionsFor,
   forgetPermissions,
 } from '../perms.mjs';
@@ -142,11 +144,7 @@ export function addGuildRoutes(router, deps) {
    * member's own permission error stays exactly as it was.
    */
   async function adminNeedsTwoFactor(guildId, access, user) {
-    if (access.role !== ROLE_ADMIN) return null;
-    if (user?.twoFactorEnabled) return null;
-    const row = await one('SELECT require_admin_2fa FROM guilds WHERE id = $1', [guildId]);
-    if (!row?.require_admin_2fa) return null;
-    return 'This server asks admins to turn on two-factor sign-in first. Account, then Security.';
+    return needsAdminTwoFactor(guildId, access, user);
   }
 
   /**
@@ -236,7 +234,13 @@ export function addGuildRoutes(router, deps) {
       if (value === null || value === '') {
         await run('UPDATE guilds SET icon_media_id = NULL WHERE id = $1', [guildId]);
       } else if (typeof value === 'string' && UUID.test(value)) {
-        if (!(await ownsMedia(value, req.user.id))) return fail(res, 400, 'That image is not yours.');
+        const picture = await one('SELECT kind FROM media WHERE id = $1 AND owner_id = $2', [
+          value,
+          req.user.id,
+        ]);
+        if (!picture || picture.kind !== 'icon') {
+          return fail(res, 400, 'That image is not a server icon.');
+        }
         await run('UPDATE guilds SET icon_media_id = $1 WHERE id = $2', [value, guildId]);
       } else {
         return fail(res, 400, 'That image is not valid.');
@@ -299,9 +303,17 @@ export function addGuildRoutes(router, deps) {
     if (guild.owner_id !== req.user.id)
       return fail(res, 403, 'Only the owner can delete this server.');
 
+    for (const entry of await leaveGuildRoomsAll(guildId)) {
+      await broadcastGuild(guildId, {
+        type: 'voice:leave',
+        channelId: entry.channelId,
+        userId: entry.userId,
+      });
+    }
     await broadcastGuild(guildId, { type: 'guild:delete', guildId });
     await run('DELETE FROM guilds WHERE id = $1', [guildId]);
     invalidateGuildCache();
+    void postEveryPeer('/internal/evict-voice', { guildId }).catch(() => undefined);
     res.json({ ok: true });
   });
 
@@ -320,8 +332,16 @@ export function addGuildRoutes(router, deps) {
     const people = members.filter((member) => !member.is_bot);
 
     if (people.length <= 1) {
+      for (const entry of await leaveGuildRoomsAll(guildId)) {
+        await broadcastGuild(guildId, {
+          type: 'voice:leave',
+          channelId: entry.channelId,
+          userId: entry.userId,
+        });
+      }
       await broadcastGuild(guildId, { type: 'guild:delete', guildId });
       await run('DELETE FROM guilds WHERE id = $1', [guildId]);
+      void postEveryPeer('/internal/evict-voice', { guildId }).catch(() => undefined);
     } else {
       await run('DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
         guildId,
@@ -331,6 +351,13 @@ export function addGuildRoutes(router, deps) {
         guildId,
         req.user.id,
       ]);
+      for (const roomId of await leaveGuildRooms(req.user.id, guildId)) {
+        await broadcastChannel(roomId, guildId, {
+          type: 'voice:leave',
+          channelId: roomId,
+          userId: req.user.id,
+        });
+      }
       if (mine.role === 'owner') {
         const next = people.find((m) => m.user_id !== req.user.id);
         await run(
@@ -341,6 +368,9 @@ export function addGuildRoutes(router, deps) {
       }
       await broadcastGuild(guildId, { type: 'guild:members', guildId });
       sendToUser(req.user.id, { type: 'guild:removed', guildId });
+      void postEveryPeer('/internal/evict-voice', { guildId, userId: req.user.id }).catch(
+        () => undefined,
+      );
     }
     invalidateGuildCache();
     res.json({ ok: true });
@@ -373,6 +403,9 @@ export function addGuildRoutes(router, deps) {
   // Make a code with a use limit or an end time. A plain code stays unlimited.
   router.post('/guilds/:guildId/invites', requireAuth, async (req, res) => {
     const { guildId } = req.params;
+    if (!rateLimit(`invite-create:${req.user.id}`, 30, 60 * 60_000)) {
+      return fail(res, 429, 'Too many invites. Try again later.');
+    }
     const access = await guildAccess(guildId, req.user.id, 'createInvite');
     if (!access.ok) return fail(res, access.status, access.error);
     const maxUsesRaw = Number(req.body?.maxUses ?? 0);
@@ -1157,6 +1190,8 @@ export function addGuildRoutes(router, deps) {
     }
     const access = await guildAccess(req.params.guildId, req.user.id, 'manageGuild');
     if (!access.ok) return fail(res, access.status, access.error);
+    const blocked = await adminNeedsTwoFactor(req.params.guildId, access, req.user);
+    if (blocked) return fail(res, 403, blocked);
 
     const name = String(req.body?.name ?? '').trim().toLowerCase();
     if (!EMOJI_NAME.test(name)) {
@@ -1202,6 +1237,8 @@ export function addGuildRoutes(router, deps) {
   router.patch('/guilds/:guildId/emojis/:emojiId', requireAuth, async (req, res) => {
     const access = await guildAccess(req.params.guildId, req.user.id, 'manageGuild');
     if (!access.ok) return fail(res, access.status, access.error);
+    const blocked = await adminNeedsTwoFactor(req.params.guildId, access, req.user);
+    if (blocked) return fail(res, 403, blocked);
     const name = String(req.body?.name ?? '').trim().toLowerCase();
     if (!EMOJI_NAME.test(name)) {
       return fail(res, 400, 'Use 2 to 24 letters, numbers or underscores, like party_parrot.');
@@ -1225,6 +1262,8 @@ export function addGuildRoutes(router, deps) {
   router.put('/guilds/:guildId/emojis/order', requireAuth, async (req, res) => {
     const access = await guildAccess(req.params.guildId, req.user.id, 'manageGuild');
     if (!access.ok) return fail(res, access.status, access.error);
+    const blocked = await adminNeedsTwoFactor(req.params.guildId, access, req.user);
+    if (blocked) return fail(res, 403, blocked);
     const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
     if (!ids.length) return fail(res, 400, 'Send the emoji order.');
     const rows = await all('SELECT id FROM guild_emojis WHERE guild_id = $1', [
@@ -1250,6 +1289,8 @@ export function addGuildRoutes(router, deps) {
   router.delete('/guilds/:guildId/emojis/:emojiId', requireAuth, async (req, res) => {
     const access = await guildAccess(req.params.guildId, req.user.id, 'manageGuild');
     if (!access.ok) return fail(res, access.status, access.error);
+    const blocked = await adminNeedsTwoFactor(req.params.guildId, access, req.user);
+    if (blocked) return fail(res, 403, blocked);
     const row = await one(
       'SELECT media_id FROM guild_emojis WHERE id = $1 AND guild_id = $2',
       [req.params.emojiId, req.params.guildId],
@@ -1261,9 +1302,13 @@ export function addGuildRoutes(router, deps) {
     ]);
     // The same picture can be used by two servers if its owner added it to
     // both. Only remove the upload when no other emoji points at it.
-    const still = await one('SELECT 1 AS ok FROM guild_emojis WHERE media_id = $1 LIMIT 1', [
-      row.media_id,
-    ]);
+    const still = await one(
+      `SELECT 1 AS ok WHERE
+         EXISTS (SELECT 1 FROM guild_emojis WHERE media_id = $1)
+         OR EXISTS (SELECT 1 FROM guilds WHERE icon_media_id = $1)
+         OR EXISTS (SELECT 1 FROM users WHERE avatar_media_id = $1 OR banner_media_id = $1 OR background_media_id = $1)`,
+      [row.media_id],
+    );
     if (!still) {
       const picture = await one('SELECT id, url FROM media WHERE id = $1', [row.media_id]);
       if (picture) {
@@ -1322,6 +1367,8 @@ export function addGuildRoutes(router, deps) {
     const { guildId } = req.params;
     const access = await guildAccess(guildId, req.user.id, 'manageGuild');
     if (!access.ok) return fail(res, access.status, access.error);
+    const blocked = await adminNeedsTwoFactor(guildId, access, req.user);
+    if (blocked) return fail(res, 403, blocked);
     const guild = await one('SELECT name FROM guilds WHERE id = $1', [guildId]);
     if (!guild) return fail(res, 404, 'Server not found.');
     const checked = cleanGuildName(req.body?.name ?? guild.name);
@@ -1448,7 +1495,11 @@ export function addGuildRoutes(router, deps) {
             guildId,
             name,
             /^#[0-9a-fA-F]{6}$/.test(String(role?.color ?? '')) ? String(role.color) : '#9aa4b2',
-            Math.max(0, Math.min(2 ** 31 - 1, Number(role?.permissions) || 0)),
+            bitsFromNames(
+              namesFromBits(Number(role?.permissions) || 0).filter((name) =>
+                CUSTOM_PERMISSIONS.includes(name),
+              ),
+            ),
             Number(role?.position) || 0,
             role?.hoist === true,
             now(),

@@ -57,6 +57,17 @@ export async function leaveGuildRooms(userId, guildId) {
   return left;
 }
 
+/** Empties every local voice room that belongs to a deleted server. */
+export async function leaveGuildRoomsAll(guildId) {
+  const left = [];
+  for (const [channelId, users] of voiceRooms) {
+    if ((await guildIdForChannel(channelId)) !== guildId) continue;
+    for (const userId of [...users.keys()]) left.push({ channelId, userId });
+    voiceRooms.delete(channelId);
+  }
+  return left;
+}
+
 export function leaveAllRooms(userId) {
   const left = [];
   for (const [channelId, users] of voiceRooms) {

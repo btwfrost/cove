@@ -50,6 +50,7 @@ export async function cloudflareTurn(env = process.env, fetchImpl = fetch) {
       'content-type': 'application/json',
     },
     body: JSON.stringify({ ttl }),
+    signal: AbortSignal.timeout(6000),
   });
 
   if (!response.ok) {
@@ -98,6 +99,8 @@ export async function buildIceServers({ env = process.env, fetchImpl = fetch, on
 
 /** Cache so one page load does not hit the Cloudflare API per browser tab. */
 const cache = { at: 0, payload: null, key: '' };
+let inFlight = null;
+let inFlightKey = '';
 
 export async function cachedIceServers(env = process.env, fetchImpl = fetch) {
   const key = `${env.CF_TURN_KEY_ID ?? ''}|${env.TURN_URLS ?? ''}|${env.STUN_URLS ?? ''}`;
@@ -106,15 +109,31 @@ export async function cachedIceServers(env = process.env, fetchImpl = fetch) {
   if (cache.payload && cache.key === key && now - cache.at < (ttlSeconds - 60) * 1000) {
     return cache.payload;
   }
-  const payload = await buildIceServers({ env, fetchImpl });
-  cache.payload = payload;
-  cache.at = now;
-  cache.key = key;
-  return payload;
+  // A cold cache with a burst of page loads makes one TURN request, not one
+  // per visitor. The finished answer fills the cache for everyone.
+  if (inFlight && inFlightKey === key) return inFlight;
+  inFlightKey = key;
+  inFlight = (async () => {
+    try {
+      const payload = await buildIceServers({ env, fetchImpl });
+      cache.payload = payload;
+      cache.at = Date.now();
+      cache.key = key;
+      return payload;
+    } finally {
+      if (inFlightKey === key) {
+        inFlight = null;
+        inFlightKey = '';
+      }
+    }
+  })();
+  return inFlight;
 }
 
 export function resetIceCache() {
   cache.at = 0;
   cache.payload = null;
   cache.key = '';
+  inFlight = null;
+  inFlightKey = '';
 }

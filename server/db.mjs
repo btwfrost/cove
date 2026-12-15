@@ -628,6 +628,23 @@ CREATE TABLE IF NOT EXISTS saved_dm_messages (
   PRIMARY KEY (user_id, dm_message_id)
 );
 CREATE INDEX IF NOT EXISTS idx_saved_dm_user ON saved_dm_messages(user_id, saved_at DESC);
+-- A poll is a message with a question and 2 to 10 answers. One vote per
+-- person; changing an answer replaces the old row.
+CREATE TABLE IF NOT EXISTS polls (
+  message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  question   TEXT NOT NULL,
+  options    JSONB NOT NULL,
+  expires_at BIGINT,
+  created_at BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS poll_votes (
+  message_id   TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  user_id      TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  option_index INTEGER NOT NULL,
+  created_at   BIGINT NOT NULL,
+  PRIMARY KEY (message_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_poll_votes_message ON poll_votes(message_id);
 `;
 
 /** Creates the tables. Safe to run on every boot. */

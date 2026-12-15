@@ -6,6 +6,14 @@ const BUILD = '__COVE_BUILD__';
 const SHELL_CACHE = `cove-shell-${BUILD}`;
 const ASSET_CACHE = `cove-assets-${BUILD}`;
 const SHELL = '/';
+// Only app addresses may replace the offline shell. Public pages, downloads
+// and server pages must never be stored as the app or cached as a 122 MB file.
+const APP_SHELL_PATH =
+  /^\/(?:app|reset|friends|dms|bots|admin|support|plans|pricing|donate|settings(?:\/.*)?|g\/[0-9a-fA-F-]{36}\/[0-9a-fA-F-]{36}|dm\/[0-9a-fA-F-]{36})?\/?$/;
+
+function isAppShellPath(pathname) {
+  return pathname === '/' || APP_SHELL_PATH.test(pathname);
+}
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -32,23 +40,37 @@ async function fromCacheFirst(request, cacheName) {
   const hit = await cache.match(request);
   if (hit) return hit;
   const response = await fetch(request);
-  if (response.ok) cache.put(request, response.clone());
+  if (response.ok) void cache.put(request, response.clone()).catch(() => undefined);
   return response;
 }
 
 // Pages come from the network first. A cached page can point at a script that
 // a later deploy removed, which looked like a button that needed a refresh.
-// The cache is only a fallback for when the network is gone.
+// The cache is only a fallback for when the network is gone, and only an app
+// page may fill the offline shell.
 async function pageFromNetwork(request) {
-  const cache = await caches.open(SHELL_CACHE);
+  const url = new URL(request.url);
+  const cacheable = isAppShellPath(url.pathname);
+  let response;
   try {
-    const response = await fetch(request);
-    if (response.ok) void cache.put(SHELL, response.clone());
-    return response;
+    response = await fetch(request);
   } catch {
+    if (!cacheable) return Response.error();
+    const cache = await caches.open(SHELL_CACHE);
     const cached = await cache.match(SHELL);
     return cached || Response.error();
   }
+  if (
+    response.ok &&
+    cacheable &&
+    String(response.headers.get('content-type') || '')
+      .toLowerCase()
+      .includes('text/html')
+  ) {
+    const cache = await caches.open(SHELL_CACHE);
+    void cache.put(SHELL, response.clone()).catch(() => undefined);
+  }
+  return response;
 }
 
 // A notice that arrives while Cove is closed. The app subscribes through
@@ -71,9 +93,19 @@ self.addEventListener('push', (event) => {
   );
 });
 
+function sameOriginTarget(raw) {
+  try {
+    const url = new URL(String(raw || '/'), self.location.origin);
+    if (url.origin !== self.location.origin) return null;
+    return url.pathname + url.search + url.hash;
+  } catch {
+    return null;
+  }
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const target = (event.notification.data && event.notification.data.url) || '/';
+  const target = sameOriginTarget(event.notification.data && event.notification.data.url) || '/';
   event.waitUntil(
     (async () => {
       const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });

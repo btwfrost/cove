@@ -11,6 +11,7 @@
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import path from 'node:path';
+import WebSocket from 'ws';
 
 const PORT = 8879;
 const STUB_PORT = 8878;
@@ -127,6 +128,39 @@ async function call(method, route, { body, cookie, headers = {}, raw } = {}) {
   };
 }
 
+// Sends only the headers (plus the declared length) and waits for an answer.
+// A route that buffers the body first would hang until the timeout.
+function uploadStatusBeforeBody(route, cookie, declaredBytes) {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      `${base}${route}`,
+      {
+        method: 'POST',
+        timeout: 3000,
+        headers: {
+          origin: base,
+          cookie,
+          'content-type': 'application/octet-stream',
+          'content-length': String(declaredBytes),
+        },
+      },
+      (res) => {
+        res.resume();
+        res.on('end', () => {
+          req.destroy();
+          resolve(res.statusCode);
+        });
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy();
+      reject(new Error('upload guard timed out'));
+    });
+    req.on('error', reject);
+    req.flushHeaders();
+  });
+}
+
 const up = await waitForHealth();
 check('server boots on a fresh database', up, serverLog.slice(-400));
 if (!up) {
@@ -223,6 +257,20 @@ const fakePng = await call('POST', '/api/media?kind=message', {
 });
 check('an upload with the wrong bytes is refused', fakePng.status === 415, `got ${fakePng.status}`);
 
+// A declared size over the kind limit must be refused from the headers, before
+// the upload bytes are read or buffered.
+let earlyUploadStatus = 0;
+try {
+  earlyUploadStatus = await uploadStatusBeforeBody('/api/media?kind=emoji', cookieA, 2 * 1024 * 1024);
+} catch {
+  earlyUploadStatus = -1;
+}
+check(
+  'an upload over the kind limit is refused before its bytes are read',
+  earlyUploadStatus === 413,
+  `got ${earlyUploadStatus}`,
+);
+
 // HTML must stay text: it comes back as JSON, never as HTML.
 const htmlMessage = await call('POST', `/api/channels/${channelA?.id}/messages`, {
   cookie: cookieA,
@@ -237,6 +285,65 @@ check(
 const readBack = await call('GET', `/api/channels/${channelA?.id}/messages`, { cookie: cookieA });
 const stored = readBack.data?.messages?.find((one) => String(one.content).includes('onerror'));
 check('the HTML is stored unchanged as text', Boolean(stored) && stored.content.includes('<img'), JSON.stringify(stored?.content ?? '').slice(0, 80));
+
+// Slow mode must cover file-only messages that use mediaIds, not only text.
+const slowSet = await call('PATCH', `/api/channels/${channelA?.id}/slowmode`, {
+  cookie: cookieA,
+  body: { seconds: 5 },
+});
+const slowFile = await call('POST', '/api/media?kind=file&name=slow.txt', {
+  cookie: cookieA,
+  headers: { 'content-type': 'application/octet-stream' },
+  raw: Buffer.from('slow mode check'),
+});
+const slowFileId = slowFile.data?.media?.id;
+const slowFirst = await call('POST', `/api/channels/${channelA?.id}/messages`, {
+  cookie: cookieA,
+  body: { mediaIds: [slowFileId] },
+});
+const slowSecond = await call('POST', `/api/channels/${channelA?.id}/messages`, {
+  cookie: cookieA,
+  body: { mediaIds: [slowFileId] },
+});
+check(
+  'slow mode covers file-only messages',
+  slowSet.status === 200 && slowFile.status === 201 && slowFirst.status === 201 && slowSecond.status === 429,
+  `${slowSet.status}/${slowFile.status}/${slowFirst.status}/${slowSecond.status}`,
+);
+await call('PATCH', `/api/channels/${channelA?.id}/slowmode`, {
+  cookie: cookieA,
+  body: { seconds: 0 },
+});
+
+// An admin without two-factor cannot change retention or slow mode when the
+// owner turns the rule on; the owner stays exempt.
+const invite = await call('POST', `/api/guilds/${guildA?.id}/invite`, { cookie: cookieA });
+const joined = await call('POST', `/api/invites/${invite.data?.code}`, { cookie: cookieB, body: {} });
+const promoted = await call('PATCH', `/api/guilds/${guildA?.id}/members/${bootB.data.user.id}`, {
+  cookie: cookieA,
+  body: { role: 'admin' },
+});
+const ruleOn = await call('PATCH', `/api/guilds/${guildA?.id}/admin-2fa`, {
+  cookie: cookieA,
+  body: { require: true },
+});
+const retentionBlocked = await call('PATCH', `/api/guilds/${guildA?.id}/retention`, {
+  cookie: cookieB,
+  body: { days: 30 },
+});
+const slowBlocked = await call('PATCH', `/api/channels/${channelA?.id}/slowmode`, {
+  cookie: cookieB,
+  body: { seconds: 5 },
+});
+check(
+  'the admin two-factor rule covers retention and slow mode',
+  joined.status === 200 && promoted.status === 200 && ruleOn.status === 200 && retentionBlocked.status === 403 && slowBlocked.status === 403,
+  `invite ${invite.status} join ${joined.status} role ${promoted.status} rule ${ruleOn.status} retention ${retentionBlocked.status} slow ${slowBlocked.status}`,
+);
+await call('PATCH', `/api/guilds/${guildA?.id}/admin-2fa`, {
+  cookie: cookieA,
+  body: { require: false },
+});
 
 // A signed-out request may not read media that belongs to a private chat.
 const media = await call('POST', '/api/media?kind=message', {
@@ -279,10 +386,44 @@ const wanted = [
 const present = wanted.filter((name) => home.headers.get(name));
 check(`security headers on / (${present.length}/${wanted.length})`, present.length === wanted.length, wanted.filter((name) => !home.headers.get(name)).join(', '));
 
-// A session token must die on sign-out.
+// A session token must die on sign-out, and an open socket for that session
+// must close too.
+const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`, {
+  headers: { Cookie: outsider, Origin: base },
+});
+const wsReady = await new Promise((resolve) => {
+  const timer = setTimeout(() => resolve(false), 2500);
+  ws.on('message', (raw) => {
+    try {
+      if (JSON.parse(String(raw)).type === 'ready') {
+        clearTimeout(timer);
+        resolve(true);
+      }
+    } catch {
+      /* ignore non-JSON */
+    }
+  });
+  ws.on('error', () => {
+    clearTimeout(timer);
+    resolve(false);
+  });
+});
+const wsClose = new Promise((resolve) => {
+  const timer = setTimeout(() => resolve(0), 2500);
+  ws.on('close', (code) => {
+    clearTimeout(timer);
+    resolve(code);
+  });
+  ws.on('error', () => {
+    clearTimeout(timer);
+    resolve(-1);
+  });
+});
 await call('POST', '/api/auth/logout', { cookie: outsider });
+const closeCode = await wsClose;
 const afterLogout = await call('GET', '/api/bootstrap', { cookie: outsider });
 check('a token stops working after sign-out', afterLogout.status === 401, `got ${afterLogout.status}`);
+check('sign-out closes the open socket', wsReady && closeCode === 4401, `ready ${wsReady} close ${closeCode}`);
 
 // Clean up the three accounts and close their client.
 try {

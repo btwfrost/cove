@@ -84,7 +84,10 @@ export async function fetchGif(
       .split(';')[0]
       .trim()
       .toLowerCase();
-    if (!TYPES.has(mime)) return { ok: false, status: 400, error: 'That address is not a picture.' };
+    if (!TYPES.has(mime)) {
+      await answer.body?.cancel().catch(() => undefined);
+      return { ok: false, status: 400, error: 'That address is not a picture.' };
+    }
 
     const read = await readLimited(answer, cap);
     if (read.tooLarge) {

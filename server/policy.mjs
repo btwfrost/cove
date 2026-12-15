@@ -1,13 +1,12 @@
-// Slow mode and message retention: two small server rules that do not belong
-// in the main API file.
+// Slow-mode settings and message retention: two small server rules that do
+// not belong in the main API file.
 //
-// Slow mode is a guard in front of the message route. Retention is a hourly
-// delete of old messages for servers that asked for it.
+// Slow-mode enforcement runs inside the message route after its permission,
+// validation and reply checks. Retention is an hourly delete of old messages
+// for servers that asked for it.
 import { all, one, run } from './db.mjs';
 import { readToken, userByToken } from './auth.mjs';
-import { channelAccess, guildAccess } from './perms.mjs';
-
-import { take, waitSeconds } from './rate.mjs';
+import { channelAccess, guildAccess, needsAdminTwoFactor } from './perms.mjs';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -51,38 +50,6 @@ export async function initPolicy() {
 export function createPolicy(express) {
   const router = express.Router();
 
-  // Slow mode runs before the real message route and only refuses; it never
-  // answers a request itself on success.
-  router.post('/channels/:channelId/messages', async (req, res, next) => {
-    try {
-      const user = await userByToken(readToken(req));
-      if (!user) return next();
-      const channel = await one(
-        'SELECT id, guild_id, slowmode_seconds FROM channels WHERE id = $1',
-        [req.params.channelId],
-      );
-      const seconds = Number(channel?.slowmode_seconds ?? 0);
-      if (!channel || seconds <= 0) return next();
-      // A request the message route will reject anyway must not start the
-      // clock, or one failed send blocks the next good one.
-      // A picture or a GIF with no text is still a message, so it must wait too.
-      const text = req.body?.content;
-      const hasText = typeof text === 'string' && text.trim().length > 0;
-      const hasMedia = Boolean(req.body?.mediaId) || Boolean(req.body?.gif);
-      if (!hasText && !hasMedia) return next();
-      // One message per window: the window opens at the last accepted post and
-      // a refused try does not move it, so the wait is honest.
-      const key = `slow:${user.id}:${channel.id}`;
-      if (!take(key, 1, seconds * 1000)) {
-        res.status(429).json({ error: `Slow mode: wait ${waitSeconds(key)} s.` });
-        return;
-      }
-      return next();
-    } catch {
-      return next();
-    }
-  });
-
   router.get('/channels/:channelId/slowmode', async (req, res) => {
     const user = await userByToken(readToken(req));
     if (!user) return res.status(401).json({ error: 'Sign in first.' });
@@ -102,6 +69,8 @@ export function createPolicy(express) {
     if (!channel) return res.status(404).json({ error: 'No such channel.' });
     const access = await guildAccess(channel.guild_id, user.id, 'manageChannels');
     if (!access.ok) return res.status(access.status).json({ error: access.error });
+    const needsTwoFactor = await needsAdminTwoFactor(channel.guild_id, access, user);
+    if (needsTwoFactor) return res.status(403).json({ error: needsTwoFactor });
     const value = Number(req.body?.seconds);
     const allowed = [0, 5, 10, 30, 60];
     if (!allowed.includes(value)) {
@@ -132,6 +101,8 @@ export function createPolicy(express) {
     if (!user) return res.status(401).json({ error: 'Sign in first.' });
     const access = await guildAccess(req.params.guildId, user.id, 'manageGuild');
     if (!access.ok) return res.status(access.status).json({ error: access.error });
+    const needsTwoFactor = await needsAdminTwoFactor(req.params.guildId, access, user);
+    if (needsTwoFactor) return res.status(403).json({ error: needsTwoFactor });
     const value = Number(req.body?.days);
     const allowed = [0, 30, 90, 365];
     if (!allowed.includes(value)) {

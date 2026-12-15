@@ -36,6 +36,7 @@ import {
   updateRoomState,
 } from './rooms.mjs';
 import { forgetRemoteVoice } from './bus.mjs';
+import { take } from './rate.mjs';
 
 function queryToken(request) {
   try {
@@ -145,15 +146,30 @@ async function roomContext(roomId, userId) {
     return { dm };
   }
   if (isHangoutRoom(roomId)) {
-    // A hangout call is open only to the people in that hangout. The row is
-    // the whole rule; there are no channel overrides to ask about.
+    // A hangout call is open only to the people in that hangout, and nobody
+    // may join a hangout that holds someone who blocked them. The row is the
+    // whole rule; there are no channel overrides to ask about.
+    const hangoutId = hangoutIdOf(roomId);
     const member = await one(
       'SELECT 1 AS ok FROM hangout_members WHERE hangout_id = $1 AND user_id = $2',
-      [hangoutIdOf(roomId), userId],
+      [hangoutId, userId],
     );
-    return member ? { hangoutId: hangoutIdOf(roomId) } : null;
+    if (!member) return null;
+    const blocked = await one(
+      `SELECT 1 AS ok
+         FROM hangout_members hm
+         JOIN blocks b
+           ON (b.blocker_id = $2 AND b.blocked_id = hm.user_id)
+           OR (b.blocker_id = hm.user_id AND b.blocked_id = $2)
+        WHERE hm.hangout_id = $1 AND hm.user_id <> $2
+        LIMIT 1`,
+      [hangoutId, userId],
+    );
+    return blocked ? null : { hangoutId };
   }
-  const guildId = await guildIdForChannel(roomId);
+  const channel = await one('SELECT guild_id, type FROM channels WHERE id = $1', [roomId]);
+  if (!channel || channel.type !== 'voice') return null;
+  const guildId = channel.guild_id;
   if (!guildId) return null;
   if (!(await guildIdsForUser(userId)).includes(guildId)) return null;
   // A timeout keeps a person out of voice until it ends.
@@ -175,9 +191,17 @@ async function announce(roomId, payload, exceptUserId) {
     return;
   }
   if (isHangoutRoom(roomId)) {
-    const rows = await all('SELECT user_id FROM hangout_members WHERE hangout_id = $1', [
-      hangoutIdOf(roomId),
-    ]);
+    const actor = String(payload.userId ?? exceptUserId ?? '');
+    const rows = await all(
+      `SELECT hm.user_id FROM hangout_members hm
+        WHERE hm.hangout_id = $1
+          AND ($2 = '' OR NOT EXISTS (
+            SELECT 1 FROM blocks b
+             WHERE (b.blocker_id = $2 AND b.blocked_id = hm.user_id)
+                OR (b.blocker_id = hm.user_id AND b.blocked_id = $2)
+          ))`,
+      [hangoutIdOf(roomId), actor],
+    );
     for (const row of rows) {
       if (row.user_id !== exceptUserId) sendToUser(row.user_id, payload);
     }
@@ -242,6 +266,14 @@ export function attachRealtime(server) {
       }
     }
 
+    // A cheap per-IP handshake budget runs before any database lookup, so
+    // random cookies and tokens cannot turn a socket flood into a DB flood.
+    const ip = clientIp(request) || request.socket?.remoteAddress || 'unknown';
+    if (!take(`ws-handshake:${ip}`, 240, 60_000)) {
+      ws.close(1013, 'Too many attempts');
+      return;
+    }
+
     const token = cookieToken(request) ?? readToken(request);
     let user = await userByToken(token).catch(() => null);
     let isBot = false;
@@ -269,7 +301,8 @@ export function attachRealtime(server) {
     }
 
     const userId = user.id;
-    const ip = clientIp(request);
+    ws.coveUserId = userId;
+    ws.coveIsBot = isBot;
 
     if ((socketsByUser.get(userId) ?? 0) >= MAX_SOCKETS_PER_USER) {
       ws.close(1013, 'Too many connections');
@@ -516,6 +549,22 @@ export function attachRealtime(server) {
             });
             forgetRemoteVoice();
             const members = await roomMembersAll(roomId);
+            // A second check after joining closes the race where two people
+            // take the last seat at once.
+            if (
+              (access.dm && members.length > 2) ||
+              (!access.dm && members.length > MAX_PARTICIPANTS)
+            ) {
+              leaveRoom(roomId, userId);
+              forgetRemoteVoice();
+              sendToUser(userId, {
+                type: 'voice:error',
+                message: access.dm
+                  ? 'That call already has two people.'
+                  : 'That voice room is full (8 people).',
+              });
+              return;
+            }
             sendToUser(userId, {
               type: 'voice:joined',
               channelId: roomId,
@@ -565,6 +614,7 @@ export function attachRealtime(server) {
           case 'voice:leave': {
             const roomId = String(msg.channelId ?? '');
             if (!(await roomContext(roomId, userId))) return;
+            if (!(await roomMembersAll(roomId)).includes(userId)) return;
             leaveRoom(roomId, userId);
             forgetRemoteVoice();
             await announce(roomId, { type: 'voice:leave', channelId: roomId, userId });
@@ -576,6 +626,7 @@ export function attachRealtime(server) {
             const roomId = String(msg.channelId ?? '');
             const context = await roomContext(roomId, userId);
             if (!context || context.timeout) return;
+            if (!(await roomMembersAll(roomId)).includes(userId)) return;
             const patch = {};
             if (typeof msg.muted === 'boolean') patch.muted = msg.muted;
             if (typeof msg.deafened === 'boolean') patch.deafened = msg.deafened;
@@ -615,14 +666,43 @@ export function attachRealtime(server) {
             return;
         }
       } catch (error) {
-        console.error('[ws]', msg.type, error.message);
+        const label =
+          typeof msg?.type === 'string' && /^[a-z:-]{1,24}$/.test(msg.type) ? msg.type : 'event';
+        console.error('[ws]', label, error?.message ?? 'failed');
       }
     }
   });
 
+  let heartbeatTick = 0;
   const heartbeat = setInterval(() => {
+    heartbeatTick += 1;
     for (const ws of wss.clients) {
       if (ws.readyState === 1) ws.ping();
+    }
+    // A logged-out or expired session must not keep receiving events on an
+    // open socket. Logging out closes local sockets at once; this sweep also
+    // covers session expiry and other regions within a few minutes.
+    if (heartbeatTick % 6 === 0) {
+      void (async () => {
+        for (const ws of wss.clients) {
+          if (ws.readyState !== 1 || ws.coveIsBot || !ws.sessionToken) continue;
+          const valid = await userByToken(ws.sessionToken).catch(() => null);
+          if (valid) continue;
+          try {
+            ws.close(4401, 'signed out');
+            const timer = setTimeout(() => {
+              try {
+                ws.terminate();
+              } catch {
+                /* already gone */
+              }
+            }, 2_000);
+            timer.unref?.();
+          } catch {
+            /* the next sweep or the close handler retries */
+          }
+        }
+      })().catch(() => undefined);
     }
   }, 25_000);
   heartbeat.unref();

@@ -1,14 +1,18 @@
 # Changelog
 
-## Unreleased
+## 1.0.19
+
+- Polls in text channels: a poll button in the message box builds a question with 2 to 10 answers and a length from 1 hour to 1 week or no end time. Each person has one vote and can move or remove it. The card shows live bars and counts, hides each voter's choice from other people while keeping the voter's own sessions in step, locks when the poll ends, and deletes its votes with the message. Poll questions cannot be edited into normal text, and a new poll obeys the same new-member pause and slow mode as a message.
 
 - Custom status: the status menu now has **Set custom status**, with an optional emoji and up to 128 characters of text. It is saved on the account, updates live for other members, and shows in the member list, profile card and bottom-left user panel.
 
-- Chat formatting now covers Discord-style spoilers (`||hidden||`, click to reveal), underline (`__text__`), and the existing bold, italic, strike-through, code and links.
+- Chat formatting now covers Discord-style spoilers (`||hidden||`, click to reveal), underline (`__text__`), block quotes (`> text`), headings (`#`, `##`, `###`), bullet lists, masked links (`[label](https://address)`), trailing punctuation trimming on links, and the existing bold, italic, strike-through, code and links.
 
 - The Message button and menu item now appear only when a conversation can open (a friend or an existing direct message), instead of showing on a shared-server stranger and failing.
 
 - Security and bug fixes from the audit: 2FA recovery codes are consumed in one locked transaction; typing and voice signalling now require real channel access and room membership; deleting an account closes its live sockets on every region and clears stale caches; sign-up code resend gives one generic answer and has an IP limit; new invite codes carry 64 bits; bot-check requests time out after six seconds; Discord import emoji URLs must match the configured Discord media host; and cross-region member caches are cleared on changes with a short lifetime as a fallback.
+
+- More audit fixes: slow mode covers file-only messages and runs only after permission checks; the admin two-factor rule now covers slow mode, message retention, emoji, templates, email invites and bots; leaving or deleting a server clears voice-room membership; hangouts block members who blocked each other; edited messages and bot sends obey `@everyone`; all HTTP uploads are checked for sign-in, rate limit, kind and plan size before any bytes are read, and cross-site posts are refused first; logout closes that session's sockets on every region and expired sessions are swept; leaving or deleting a server clears voice seats on every region; downloads and visit counts use each visitor's real address; GIF previews stream under the size cap; TURN requests time out and share one request; public pages and handshakes are rate-limited; malformed requests no longer write passwords to logs; the service worker no longer caches downloads or public pages; payment redirects accept only HTTPS Stripe pages; external GIF embeds accept only Giphy hosts; PDF previews check the file signature; and push clicks stay on this site.
 
 - The voice dock at the bottom left of a server channel no longer overlaps: the channel name and ping sit on their own line, the disconnect button is at the right, and the mute, deafen, camera and screen buttons have their own row.
 

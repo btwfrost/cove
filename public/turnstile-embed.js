@@ -9,9 +9,21 @@
   if (!holder) return;
 
   const siteKey = holder.dataset.sitekey || '';
+  // A web parent gets its exact origin. The desktop sign-in page is a local
+  // file, whose opaque origin can only be reached with "*"; its CSP already
+  // limits who may frame this page.
+  let targetOrigin = '*';
+  try {
+    if (document.referrer) {
+      const ref = new URL(document.referrer);
+      if (ref.protocol === 'https:' || ref.protocol === 'http:') targetOrigin = ref.origin;
+    }
+  } catch {
+    targetOrigin = '*';
+  }
   const send = (message) => {
     try {
-      window.parent.postMessage(message, '*');
+      window.parent.postMessage(message, targetOrigin);
     } catch {
       /* the parent window is gone */
     }
@@ -52,6 +64,13 @@
   window.addEventListener('message', (event) => {
     if (event.source !== window.parent) return;
     if (event.data?.type !== 'cove:turnstile-reset') return;
+    // The embedded page allows only this origin and local file pages as
+    // ancestors. A local file parent may send an opaque "null" origin with
+    // no referrer, so accept that case too.
+    const localParent = !document.referrer || String(document.referrer).startsWith('file:');
+    if (event.origin !== window.location.origin && !(localParent && event.origin === 'null')) {
+      return;
+    }
     if (widget && window.turnstile) {
       try {
         window.turnstile.reset(widget);

@@ -6,8 +6,14 @@
 // secret leaks. Without the secret the routes answer 404, like a path that does
 // not exist.
 import { BUS_ON, MACHINE_ID, busSecretMatches } from './bus.mjs';
-import { closeUserSockets, deliverLocal, localOnlineIds } from './hub.mjs';
-import { invalidateGuildCache, roomSnapshot } from './rooms.mjs';
+import { closeSessionSockets, closeUserSockets, deliverLocal, localOnlineIds } from './hub.mjs';
+import {
+  guildMemberIds,
+  invalidateGuildCache,
+  leaveGuildRooms,
+  leaveGuildRoomsAll,
+  roomSnapshot,
+} from './rooms.mjs';
 import { ownRegion } from './regions.mjs';
 import { forgetLocalPermissions } from './perms.mjs';
 
@@ -84,6 +90,39 @@ export function createBusRouter(express) {
     const keepToken = String(req.body?.keepToken ?? '').slice(0, 200);
     if (!userId || userId.length > 64) return res.status(400).json({ error: 'bad user' });
     return res.json({ closed: closeUserSockets(userId, 'session revoked', { keepToken }) });
+  });
+
+  // Signing out one session closes that session's sockets on every machine.
+  router.post('/internal/revoke-session', (req, res) => {
+    const token = String(req.body?.token ?? '');
+    if (!token || token.length > 200) return res.status(400).json({ error: 'bad session' });
+    return res.json({ closed: closeSessionSockets(token, 'signed out') });
+  });
+
+  // A leave or server delete handled by one region also clears local voice
+  // seats on the other regions, so a modified client cannot stay connected.
+  router.post('/internal/evict-voice', async (req, res) => {
+    const guildId = String(req.body?.guildId ?? '');
+    const userId = req.body?.userId ? String(req.body.userId) : null;
+    if (!guildId || guildId.length > 64 || (userId && userId.length > 64)) {
+      return res.status(400).json({ error: 'bad voice eviction' });
+    }
+    const left = userId
+      ? (await leaveGuildRooms(userId, guildId)).map((channelId) => ({ channelId, userId }))
+      : await leaveGuildRoomsAll(guildId);
+    if (left.length) {
+      const members = await guildMemberIds(guildId);
+      for (const entry of left) {
+        deliverLocal(members, {
+          type: 'voice:leave',
+          channelId: entry.channelId,
+          userId: entry.userId,
+        });
+      }
+    }
+    if (userId) deliverLocal([userId], { type: 'guild:removed', guildId });
+    invalidateGuildCache(userId || undefined);
+    return res.json({ left: left.length });
   });
 
   return router;

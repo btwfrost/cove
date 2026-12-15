@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, Plus, Reply, Send, Smile, X } from 'lucide-react';
+import { BarChart3, FileText, Plus, Reply, Send, Smile, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { guildById, toast, useApp } from '../../lib/store';
 import { prepareImage } from '../../lib/image';
-import { sendGif, sendMessage, type ReplyTarget } from '../../lib/chat';
+import { createPoll, sendGif, sendMessage, type ReplyTarget } from '../../lib/chat';
 import { EmojiPicker } from './emojiPicker';
 import { GifPicker } from './gifPicker';
 import {
@@ -49,6 +49,11 @@ export function Composer({
   const attaching = useRef(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [gifOpen, setGifOpen] = useState(false);
+  const [pollOpen, setPollOpen] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState('');
+  const [pollOptions, setPollOptions] = useState(['', '']);
+  const [pollDuration, setPollDuration] = useState(24);
+  const [pollSending, setPollSending] = useState(false);
   const [mention, setMention] = useState<MentionState>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -77,6 +82,10 @@ export function Composer({
     setValue('');
     setMedia([]);
     setEmojiOpen(false);
+    setPollOpen(false);
+    setPollQuestion('');
+    setPollOptions(['', '']);
+    setPollDuration(24);
     setMention(null);
     // A phone must not open the keyboard just because a channel was picked.
     // A mouse or trackpad still gets the caret, as before.
@@ -211,6 +220,33 @@ export function Composer({
     textareaRef.current?.focus();
   }
 
+  function setPollOption(index: number, text: string) {
+    setPollOptions((current) => current.map((option, i) => (i === index ? text : option)));
+  }
+
+  async function submitPoll() {
+    const question = pollQuestion.trim();
+    const options = pollOptions.map((option) => option.trim()).filter(Boolean);
+    if (!question) {
+      toast('Write a poll question.', 'error');
+      return;
+    }
+    if (options.length < 2) {
+      toast('Add at least two answers.', 'error');
+      return;
+    }
+    if (pollSending) return;
+    setPollSending(true);
+    const sent = await createPoll(channelId, question, options, pollDuration);
+    if (sent) {
+      setPollOpen(false);
+      setPollQuestion('');
+      setPollOptions(['', '']);
+      setPollDuration(24);
+    }
+    setPollSending(false);
+  }
+
   async function submit() {
     const content = value.trim();
     if ((!content && media.length === 0) || sending) return;
@@ -252,6 +288,104 @@ export function Composer({
         <MentionMenu people={suggestions} active={mentionIndex} onPick={pickMention} />
       ) : null}
       <TypingIndicator channelId={channelId} />
+      {pollOpen ? (
+        <div className="mb-1.5 rounded-lg border border-ink-700 bg-ink-800 p-3">
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-[13px] font-semibold text-[#f2f3f5]">
+              <BarChart3 size={15} className="text-tide-300" /> Create poll
+            </span>
+            <button
+              type="button"
+              onClick={() => setPollOpen(false)}
+              title="Close poll builder"
+              aria-label="Close poll builder"
+              className="rounded p-0.5 text-ink-400 transition hover:text-white"
+            >
+              <X size={15} />
+            </button>
+          </div>
+          <input
+            value={pollQuestion}
+            onChange={(event) => setPollQuestion(event.target.value)}
+            maxLength={300}
+            placeholder="Ask a question"
+            aria-label="Poll question"
+            className="w-full rounded-md border border-ink-600 bg-ink-750 px-2.5 py-1.5 text-[14px] text-[#dbdee1] placeholder:text-ink-500 focus:border-tide-400 focus:outline-none"
+          />
+          <div className="mt-2 space-y-1.5">
+            {pollOptions.map((option, index) => (
+              <div key={index} className="flex items-center gap-1.5">
+                <input
+                  value={option}
+                  onChange={(event) => setPollOption(index, event.target.value)}
+                  maxLength={55}
+                  placeholder={`Answer ${index + 1}`}
+                  aria-label={`Answer ${index + 1}`}
+                  className="min-w-0 flex-1 rounded-md border border-ink-600 bg-ink-750 px-2.5 py-1.5 text-[13px] text-[#dbdee1] placeholder:text-ink-500 focus:border-tide-400 focus:outline-none"
+                />
+                {pollOptions.length > 2 ? (
+                  <button
+                    type="button"
+                    onClick={() => setPollOptions((current) => current.filter((_, i) => i !== index))}
+                    title="Remove answer"
+                    aria-label={`Remove answer ${index + 1}`}
+                    className="rounded p-1 text-ink-400 transition hover:text-white"
+                  >
+                    <X size={14} />
+                  </button>
+                ) : null}
+              </div>
+            ))}
+          </div>
+          {pollOptions.length < 10 ? (
+            <button
+              type="button"
+              onClick={() => setPollOptions((current) => [...current, ''])}
+              className="mt-1.5 text-[12px] font-medium text-tide-300 hover:text-tide-200"
+            >
+              + Add answer
+            </button>
+          ) : null}
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+            <label className="flex items-center gap-1.5 text-[12px] text-[#b5bac1]">
+              Poll length
+              <select
+                value={pollDuration}
+                onChange={(event) => setPollDuration(Number(event.target.value))}
+                aria-label="Poll length"
+                className="rounded-md border border-ink-600 bg-ink-750 px-2 py-1 text-[12px] text-[#dbdee1] focus:border-tide-400 focus:outline-none"
+              >
+                <option value={1}>1 hour</option>
+                <option value={24}>1 day</option>
+                <option value={72}>3 days</option>
+                <option value={168}>1 week</option>
+                <option value={0}>No end time</option>
+              </select>
+            </label>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setPollOpen(false)}
+                className="rounded-md px-2.5 py-1.5 text-[12px] font-medium text-[#b5bac1] transition hover:bg-ink-700 hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => void submitPoll()}
+                disabled={
+                  pollSending ||
+                  !pollQuestion.trim() ||
+                  pollOptions.filter((option) => option.trim()).length < 2
+                }
+                className="rounded-md bg-tide-400 px-3 py-1.5 text-[12px] font-semibold text-white transition hover:bg-tide-500 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {pollSending ? 'Posting…' : 'Post poll'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
       {replyTo ? (
         <div className="mb-1.5 flex items-center gap-2 rounded-t-lg bg-ink-750/80 px-4 py-2 text-[13px] text-ink-400">
           <Reply size={14} className="shrink-0 -scale-x-100 text-ink-400" />
@@ -365,6 +499,22 @@ export function Composer({
           maxLength={4000}
           className="max-h-[200px] min-h-[24px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-[1.375rem] text-[#dbdee1] placeholder:text-ink-500 focus:outline-none"
         />
+        <button
+          type="button"
+          onClick={() => {
+            setPollOpen((open) => !open);
+            setGifOpen(false);
+            setEmojiOpen(false);
+          }}
+          title="Create a poll"
+          aria-label="Create a poll"
+          aria-expanded={pollOpen}
+          className={`mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded p-1.5 transition hover:bg-ink-650 hover:text-white ${
+            pollOpen ? 'bg-ink-650 text-white' : 'text-ink-400'
+          }`}
+        >
+          <BarChart3 size={20} />
+        </button>
         <div className="relative mb-0.5 shrink-0">
           <button
             type="button"

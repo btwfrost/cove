@@ -65,6 +65,34 @@ export function closeUserSockets(userId, reason = 'session revoked', { keepToken
   return closed;
 }
 
+/** Ends one session's open sockets without touching the account's other devices. */
+export function closeSessionSockets(token, reason = 'signed out') {
+  if (!token) return 0;
+  let closed = 0;
+  for (const set of sockets.values()) {
+    for (const ws of [...set]) {
+      if (ws.sessionToken !== token) continue;
+      try {
+        if (ws.readyState === 1) {
+          ws.close(4401, reason);
+          closed += 1;
+          const timer = setTimeout(() => {
+            try {
+              ws.terminate();
+            } catch {
+              /* already gone */
+            }
+          }, 2_000);
+          timer.unref?.();
+        }
+      } catch {
+        /* one broken socket must not stop the others */
+      }
+    }
+  }
+  return closed;
+}
+
 export function isOnline(userId) {
   return sockets.has(userId);
 }

@@ -26,11 +26,17 @@ export async function saveMedia({ id, ownerId, kind, mime, bytes, createdAt, nam
   // server where the object sits in the private bucket.
   const key = `media/${id}`;
   await putObject(key, bytes, { contentType: mime });
-  await run(
-    `INSERT INTO media (id, owner_id, kind, mime, bytes, url, size, created_at, name)
-     VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8)`,
-    [id, ownerId, kind, mime, key, bytes.length, createdAt, name],
-  );
+  try {
+    await run(
+      `INSERT INTO media (id, owner_id, kind, mime, bytes, url, size, created_at, name)
+       VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8)`,
+      [id, ownerId, kind, mime, key, bytes.length, createdAt, name],
+    );
+  } catch (error) {
+    // No row means no pointer for the prune to follow; remove the object now.
+    await deleteObject(key).catch(() => undefined);
+    throw error;
+  }
   return { id, url: `/api/media/${id}`, mime };
 }
 

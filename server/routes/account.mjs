@@ -14,7 +14,14 @@ import {
   userByToken,
   verifyPassword,
 } from '../auth.mjs';
-import { broadcastGuild, closeUserSockets, hasSockets, sendToPeers, sendToUser } from '../hub.mjs';
+import {
+  broadcastGuild,
+  closeSessionSockets,
+  closeUserSockets,
+  hasSockets,
+  sendToPeers,
+  sendToUser,
+} from '../hub.mjs';
 import { postEveryPeer } from '../bus.mjs';
 import { forgetMediaObject, saveMedia } from '../mediaStore.mjs';
 import { getObject } from '../r2.mjs';
@@ -558,7 +565,12 @@ export function addAccountRoutes(express, router, deps) {
   });
 
   router.post('/auth/logout', async (req, res) => {
-    await destroySession(readToken(req));
+    const token = readToken(req);
+    await destroySession(token);
+    closeSessionSockets(token, 'signed out');
+    if (token) {
+      void postEveryPeer('/internal/revoke-session', { token }).catch(() => undefined);
+    }
     clearSessionCookie(res, req);
     res.json({ ok: true });
   });
@@ -839,6 +851,23 @@ export function addAccountRoutes(express, router, deps) {
 
   const chatMedia = (kind) => kind === 'message' || kind === 'video' || kind === 'file';
 
+  /** The exact byte cap for one upload kind and plan, checked before reading. */
+  function mediaCap(kind, plan) {
+    const chatLimit = chatMedia(kind) ? planUploadBytes(plan) : MAX_IMAGE;
+    const limitMb = Math.round(chatLimit / (1024 * 1024));
+    if (kind === 'emoji') return { bytes: 512 * 1024, error: 'Keep an emoji under 512 KB.' };
+    if (kind === 'video') {
+      return {
+        bytes: Math.min(MAX_VIDEO, chatLimit),
+        error: `That video is too large. Keep it under ${Math.min(8, limitMb)} MB.`,
+      };
+    }
+    if (kind === 'file') {
+      return { bytes: chatLimit, error: `That file is too large. Keep it under ${limitMb} MB.` };
+    }
+    return { bytes: chatLimit, error: `That image is too large. Keep it under ${limitMb} MB.` };
+  }
+
   /** A download name that cannot break the header or the file system. */
   function attachmentHeader(name) {
     const clean = String(name ?? 'file')
@@ -853,10 +882,9 @@ export function addAccountRoutes(express, router, deps) {
   router.post(
     '/media',
     requireAuth,
-    // Any type can arrive: the `file` kind is a download, never shown inline.
-    // The plan limit is applied below, before the bytes are stored.
-    express.raw({ type: () => true, limit: '31mb' }),
-    async (req, res) => {
+    // Check the budget, kind and size cap BEFORE reading any bytes. The raw
+    // reader then uses the exact cap for this account and this kind.
+    (req, res, next) => {
       if (!rateLimit(`media:${req.user.id}`, 20, 60 * 60_000)) {
         return fail(res, 429, 'Too many uploads. Try again later.');
       }
@@ -868,7 +896,22 @@ export function addAccountRoutes(express, router, deps) {
           'Pick avatar, banner, icon, background, message, video, file or emoji.',
         );
       }
-
+      const limit = mediaCap(kind, req.user.plan);
+      const stated = Number(req.headers['content-length'] ?? 0);
+      if (Number.isFinite(stated) && stated > limit.bytes) {
+        return fail(res, 413, limit.error);
+      }
+      req.mediaKind = kind;
+      return express.raw({ type: () => true, limit: limit.bytes })(req, res, (error) => {
+        if (!error) return next();
+        if (error?.type === 'entity.too.large' || error?.status === 413) {
+          return fail(res, 413, limit.error);
+        }
+        return next(error);
+      });
+    },
+    async (req, res) => {
+      const kind = req.mediaKind ?? String(req.query.kind ?? '');
       const body = Buffer.isBuffer(req.body) ? req.body : null;
       if (!body || body.length === 0) return fail(res, 400, 'Send a file.');
 

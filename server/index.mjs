@@ -299,22 +299,14 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-// A file upload sends raw bytes, even when the file itself is JSON. Read those
-// bytes before the JSON body reader can take the body away from the route.
-// Pro may send a 30 MB chat file, so the raw reader has room for it. The route
-// then applies the plan limit before it stores a byte.
-app.use('/api/media', express.raw({ type: () => true, limit: '31mb' }));
-// Stripe signs the raw bytes. This route must read them before express.json.
+// Stripe signs the raw bytes. This route must read them before any body parser
+// or cross-site guard; Stripe does not send a browser Origin header.
 app.post('/api/stripe/webhook', express.raw({ type: 'application/json', limit: '1mb' }), stripeWebhook);
-app.use(express.json({ limit: '96kb', strict: true }));
-
-// Events from the other machines of this app. Off unless COVE_PEERS and
-// COVE_BUS_SECRET are set, and refused for anything that came via the proxy.
-app.use(createBusRouter(express));
 
 // Cross-site request guard: a state-changing call must come from this origin.
 // Browsers send Origin on every non-GET fetch, so a hostile page is refused
-// even though the session cookie is sent automatically.
+// even though the session cookie is sent automatically. This runs before any
+// body parser, so a cross-site large post is rejected without reading it.
 app.use('/api', (req, res, next) => {
   if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
 
@@ -348,10 +340,25 @@ app.use('/api', (_req, res, next) => {
   next();
 });
 
+// JSON requests get a small reader. Upload routes keep their own raw reader
+// after authentication, the rate limit, the kind check and the per-plan byte
+// cap, so no upload bytes are buffered before those checks pass.
+const jsonReader = express.json({ limit: '96kb', strict: true });
+const UPLOAD_PATH = /^\/api\/(?:media|bot\/media)\/?$/;
+app.use((req, res, next) => {
+  if (UPLOAD_PATH.test(req.path)) return next();
+  return jsonReader(req, res, next);
+});
+
+// Events from the other machines of this app. Off unless COVE_PEERS and
+// COVE_BUS_SECRET are set, and refused for anything that came via the proxy.
+app.use(createBusRouter(express));
+
 app.get('/api/status', statusHandler);
 
-// Slow mode sits in front of the message route, and its two settings routes
-// need to answer before the main API router does.
+// The GIF routes and the slow-mode/retention settings routes need to answer
+// before the main API router does. Slow-mode enforcement runs inside the
+// message route after its permission and validation checks.
 app.use('/api', createGifRouter(express));
 app.use('/api', createPolicy(express));
 app.use('/api', createPush(express));
@@ -495,7 +502,8 @@ app.get(['/download/windows', '/download/exe'], async (req, res) => {
 
   // A 117 MB file is not a page. A dozen clicks an hour is plenty for one
   // person and stops a script from turning the download into free egress.
-  if (!take(`download:${visitorAddress(req) ?? 'unknown'}`, 12, 60 * 60_000)) {
+  const downloadAddress = req.clientIp || req.socket.remoteAddress || 'unknown';
+  if (!take(`download:${downloadAddress}`, 12, 60 * 60_000)) {
     return res.status(429).send('Too many downloads. Try again later.');
   }
 
@@ -610,9 +618,24 @@ app.get('/turnstile-embed', (_req, res) => {
 </html>`);
 });
 
+// Public pages that read the database get a cheap per-address budget. Tests
+// run with the production limiter off, so this only guards real traffic.
+const PUBLIC_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function publicPageLimit(req, res, limit = 180) {
+  if (!RATE_ENABLED) return true;
+  const key = req.clientIp || req.socket.remoteAddress || 'unknown';
+  const bucket = `page:${key}`;
+  if (take(bucket, limit, RATE_WINDOW_MS)) return true;
+  res.setHeader('Retry-After', String(waitSeconds(bucket)));
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(429).type('text/plain').send('Too many requests. Slow down.');
+  return false;
+}
+
 // The public server directory. Its list changes when an owner lists a server,
 // so one answer serves every visit for a minute.
 app.get('/servers', async (req, res) => {
+  if (!publicPageLimit(req, res, 240)) return;
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   try {
     res.setHeader(
@@ -630,6 +653,12 @@ app.get('/servers', async (req, res) => {
 // One page for each listed server, written so a search engine and a person
 // both read it without running the app.
 app.get('/servers/:guildId', async (req, res) => {
+  if (!publicPageLimit(req, res)) return;
+  if (!PUBLIC_UUID.test(String(req.params.guildId ?? ''))) {
+    res.setHeader('Cache-Control', 'no-store');
+    res.redirect(302, '/servers');
+    return;
+  }
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   try {
     const row = await publicServer(String(req.params.guildId ?? ''));
@@ -657,10 +686,16 @@ app.get('/import', (_req, res) => {
 
 // The page behind an invitation that arrived by email.
 app.get('/invite/:code', async (req, res) => {
+  if (!publicPageLimit(req, res)) return;
+  const code = String(req.params.code ?? '');
+  if (!/^[a-f0-9]{8,64}$/i.test(code)) {
+    res.redirect(302, '/app');
+    return;
+  }
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   try {
-    res.send(await invitePage(String(req.params.code ?? '')));
+    res.send(await invitePage(code));
   } catch (error) {
     console.error('[invite page]', error.message);
     res.redirect(302, '/app');
@@ -668,7 +703,8 @@ app.get('/invite/:code', async (req, res) => {
 });
 
 // Bots that their owners publish for other servers.
-app.get('/bots/directory', async (_req, res) => {
+app.get('/bots/directory', async (req, res) => {
+  if (!publicPageLimit(req, res)) return;
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   try {
     res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=600');
@@ -733,7 +769,8 @@ if (fs.existsSync(indexFile)) {
     }
     // One visit per browser per day, counted from a salted hash that is never
     // stored. The counter can tell a quiet day from a busy one and nothing else.
-    const address = visitorAddress(req);
+    if (!publicPageLimit(req, res, 300)) return;
+    const address = req.clientIp || req.socket.remoteAddress || '';
     if (address) {
       const digest = crypto
         .createHash('sha256')
@@ -788,9 +825,16 @@ if (fs.existsSync(indexFile)) {
   });
 }
 
-app.use((err, _req, res, _next) => {
-  console.error('[api]', err);
+app.use((err, req, res, _next) => {
   const status = Number(err?.status) || (err?.type === 'entity.too.large' ? 413 : 400);
+  // Never log the raw error object or err.body: a JSON parse error carries
+  // the request text, which can contain a password or other secret.
+  if (status >= 500) {
+    const message = String(err?.message ?? 'error').replace(/[\r\n]+/g, ' ').slice(0, 200);
+    console.error('[api]', req.method, req.path, status, err?.type ?? 'error', message);
+  } else {
+    console.warn('[api]', req.method, req.path, status, err?.type ?? 'bad-request');
+  }
   const message =
     status === 413
       ? 'That request is too large.'

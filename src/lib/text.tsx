@@ -3,9 +3,10 @@ import { Fragment, useMemo, useState } from 'react';
 import { emojiIndex } from './emoji';
 import { useApp } from './store';
 import type { GuildEmoji } from './types';
+import { splitLink } from './textRules';
 
 const TOKEN =
-  /(\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|\|\|[^|\n]+\|\||__[^_\n]+__|`[^`\n]+`|https?:\/\/[^\s<>"']+|@[a-zA-Z0-9_.]{2,20}|#[a-z0-9_-]{1,24}|:[a-z0-9_]{2,24}:)/g;
+  /(\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|\|\|[^|\n]+\|\||__[^_\n]+__|`[^`\n]+`|\[[^\]\n]{1,120}\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>"']+|@[a-zA-Z0-9_.]{2,20}|#[a-z0-9_-]{1,24}|:[a-z0-9_]{2,24}:)/g;
 
 /** Discord-style spoiler: hidden until clicked, then click again to hide. */
 function Spoiler({ text }: { text: string }) {
@@ -40,6 +41,7 @@ function safeLink(raw: string) {
   return /^https?:\/\//i.test(raw) ? raw : undefined;
 }
 
+
 function renderToken(
   token: string,
   key: string,
@@ -47,6 +49,23 @@ function renderToken(
   known?: ReadonlySet<string>,
   emojis?: ReadonlyMap<string, GuildEmoji>,
 ): ReactNode {
+  // [label](https://address) renders the label as the link text.
+  const masked = token.match(/^\[([^\]\n]{1,120})\]\((https?:\/\/[^\s)]+)\)$/);
+  if (masked) {
+    const href = safeLink(masked[2] ?? '');
+    if (!href) return <Fragment key={key}>{masked[1] ?? token}</Fragment>;
+    return (
+      <a
+        key={key}
+        href={href}
+        target="_blank"
+        rel="noreferrer noopener"
+        className="text-[#00a8fc] hover:underline"
+      >
+        {masked[1] ?? token}
+      </a>
+    );
+  }
   if (token.length > 2 && token.startsWith(':') && token.endsWith(':')) {
     const found = emojis?.get(token.slice(1, -1));
     // A server emoji is a picture in the line. A name no server knows stays
@@ -106,16 +125,19 @@ function renderToken(
     );
   }
   if (token.startsWith('http')) {
+    const { href, trail } = splitLink(token);
     return (
-      <a
-        key={key}
-        href={safeLink(token)}
-        target="_blank"
-        rel="noreferrer noopener"
-        className="text-[#00a8fc] hover:underline"
-      >
-        {token}
-      </a>
+      <Fragment key={key}>
+        <a
+          href={safeLink(href)}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="text-[#00a8fc] hover:underline"
+        >
+          {href}
+        </a>
+        {trail}
+      </Fragment>
     );
   }
   if (token.startsWith('@')) {
@@ -197,9 +219,56 @@ export function MessageText({
         blocks.push(<div key={`space-${index}-${lineIndex}`} className="h-2" />);
         return;
       }
+      const key = `${index}-${lineIndex}`;
+      const heading = line.match(/^(#{1,3})\s+(.+)$/);
+      if (heading) {
+        const level = (heading[1] ?? '#').length;
+        const style =
+          level === 1
+            ? 'text-[1.45rem] leading-[1.8rem] font-bold'
+            : level === 2
+              ? 'text-[1.25rem] leading-[1.6rem] font-bold'
+              : 'text-[1.08rem] leading-[1.4rem] font-semibold';
+        blocks.push(
+          <div
+            key={`line-${key}`}
+            className={`whitespace-pre-wrap break-words text-[#f2f3f5] ${style}`}
+          >
+            {inline(heading[2] ?? '', key, onMention, known, emojis)}
+          </div>,
+        );
+        return;
+      }
+      const quote = line.match(/^>\s?(.*)$/);
+      if (quote) {
+        blocks.push(
+          <blockquote
+            key={`line-${key}`}
+            className="my-0.5 whitespace-pre-wrap break-words border-l-4 border-ink-500 py-0.5 pl-3 text-[#dbdee1]"
+          >
+            {inline(quote[1] || ' ', key, onMention, known, emojis)}
+          </blockquote>,
+        );
+        return;
+      }
+      const bullet = line.match(/^[-*]\s+(.+)$/);
+      if (bullet) {
+        blocks.push(
+          <div
+            key={`line-${key}`}
+            className="flex gap-2 whitespace-pre-wrap break-words"
+          >
+            <span className="text-ink-400">•</span>
+            <span className="min-w-0 flex-1">
+              {inline(bullet[1] ?? '', key, onMention, known, emojis)}
+            </span>
+          </div>,
+        );
+        return;
+      }
       blocks.push(
-        <div key={`line-${index}-${lineIndex}`} className="whitespace-pre-wrap break-words">
-          {inline(line, `${index}-${lineIndex}`, onMention, known, emojis)}
+        <div key={`line-${key}`} className="whitespace-pre-wrap break-words">
+          {inline(line, key, onMention, known, emojis)}
         </div>,
       );
     });

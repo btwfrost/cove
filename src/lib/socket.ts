@@ -149,13 +149,14 @@ function connect() {
   };
 
   socket.onmessage = (event) => {
-    let payload: Record<string, unknown>;
+    let parsed: unknown;
     try {
-      payload = JSON.parse(String(event.data));
+      parsed = JSON.parse(String(event.data));
     } catch {
       return;
     }
-    dispatch(payload);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+    dispatch(parsed as Record<string, unknown>);
   };
 
   socket.onclose = (event) => {

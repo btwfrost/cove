@@ -470,10 +470,27 @@ export function replaceMessage(message: Message) {
   store.set((snapshot) => {
     const list = snapshot.messages[message.channelId];
     if (!list) return {};
-    const exists = list.some((m) => m.id === message.id);
+    const previous = list.find((m) => m.id === message.id);
+    const exists = Boolean(previous);
+    // Poll updates from other voters hide their choice. Keep the poll and my
+    // own vote when an edit, reaction or pin event does not carry them.
+    let poll = message.poll;
+    if (poll) {
+      const oldVote = previous?.poll?.myVote;
+      if (poll.myVote === undefined && oldVote !== undefined) {
+        poll = { ...poll, myVote: oldVote };
+      }
+    } else if (previous?.poll) {
+      poll = previous.poll;
+    }
+    const merged = exists
+      ? { ...message, pending: false, ...(poll ? { poll } : {}) }
+      : poll
+        ? { ...message, poll }
+        : message;
     // A retried event between machines can arrive late. Keep the list in time
     // order so the message lands where it belongs, not under newer ones.
-    const next = withOrderedMessage(list, exists ? { ...message, pending: false } : message);
+    const next = withOrderedMessage(list, merged);
     // A new reply makes the parent say one more reply, without a reload.
     const parentId = message.replyTo?.id;
     return {
@@ -488,6 +505,33 @@ export function replaceMessage(message: Message) {
       },
     };
   });
+}
+
+export async function createPoll(
+  channelId: string,
+  question: string,
+  options: string[],
+  durationHours: number,
+): Promise<boolean> {
+  try {
+    const { message } = await api.createPoll(channelId, { question, options, durationHours });
+    replaceMessage(message);
+    return true;
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not post that poll.', 'error');
+    return false;
+  }
+}
+
+export async function votePoll(messageId: string, optionIndex: number, remove = false) {
+  try {
+    const { message } = await api.votePoll(messageId, { optionIndex, remove });
+    replaceMessage(message);
+    return message;
+  } catch (error) {
+    toast(error instanceof Error ? error.message : 'Could not save that vote.', 'error');
+    return null;
+  }
 }
 
 export async function editMessage(messageId: string, content: string) {

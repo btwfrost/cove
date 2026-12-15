@@ -87,12 +87,20 @@ function AttachmentPreview({
       try {
         const res = await fetch(attachment.url, { credentials: 'same-origin' });
         if (!res.ok) throw new Error('The file could not be read.');
+        const stated = Number(res.headers.get('content-length') ?? 0);
         if (kind === 'text') {
+          if (stated > 2_000_000) throw new Error('This text file is too large to show here.');
           const text = await res.text();
           if (text.length > 300_000) throw new Error('This text file is too large to show here.');
           if (!cancelled) setState({ status: 'text', text });
         } else {
+          if (stated > 35 * 1024 * 1024) throw new Error('This PDF is too large to show here.');
           const blob = await res.blob();
+          if (blob.size > 35 * 1024 * 1024) throw new Error('This PDF is too large to show here.');
+          // A file named .pdf must really start with the PDF signature before
+          // the browser's PDF viewer opens it.
+          const head = await blob.slice(0, 5).text();
+          if (head !== '%PDF-') throw new Error('That file is not a PDF.');
           objectUrl = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
           if (cancelled) {
             URL.revokeObjectURL(objectUrl);

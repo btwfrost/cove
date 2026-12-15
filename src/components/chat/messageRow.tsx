@@ -25,30 +25,13 @@ import { memberRoleColor } from '../../lib/roles';
 import { useContextMenu, longPress } from '../contextMenu';
 import { openProfile, userMenuEntries } from '../userActions';
 import { MessageText } from '../../lib/text';
+import { gifLink } from '../../lib/gifLink';
 import type { GuildMember, Message, ReactionRole } from '../../lib/types';
 import { Avatar } from '../ui';
 import { AttachmentCard } from './attachmentCard';
+import { PollCard } from './pollCard';
 
 const EMOJI = ['👍', '🔥', '😂', '❤️', '🎉', '👀', '🙌', '✅'];
-
-/**
- * A message that is only an https link to a .gif plays in place. Nothing else
- * is loaded, and the address is checked before it is used.
- */
-function gifLink(content: string): string | null {
-  const text = content.trim();
-  if (!/^https:\/\/\S+$/.test(text)) return null;
-  let url: URL;
-  try {
-    url = new URL(text);
-  } catch {
-    return null;
-  }
-  if (url.protocol !== 'https:') return null;
-  if (!/\.gif$/i.test(url.pathname)) return null;
-  if (/["'<>]/.test(url.href)) return null;
-  return url.href;
-}
 
 export function MessageRow({
   message,
@@ -307,7 +290,7 @@ export function MessageRow({
                   <span className="truncate">{message.replyTo.content}</span>
                 </div>
               ) : null}
-              {message.content && !gifLink(message.content) ? (
+              {message.content && !gifLink(message.content) && !message.poll ? (
                 <MessageText
                   content={message.content}
                   known={knownMentions}
@@ -364,9 +347,10 @@ export function MessageRow({
                   </div>
                 );
               })()}
-              {!(message.attachments?.length ?? 0) && !message.mediaUrl && message.content ? (
+              {!(message.attachments?.length ?? 0) && !message.mediaUrl && message.content && !message.poll ? (
                 <GifInMessage content={message.content} />
               ) : null}
+              {message.poll ? <PollCard message={message} /> : null}
               {message.editedAt ? (
                 <span className="ml-1.5 align-baseline text-[10px] text-ink-500">(edited)</span>
               ) : null}
@@ -505,7 +489,7 @@ export function MessageRow({
             <Reply size={14} />
           </ToolButton>
         ) : null}
-        {isOwn && !editing ? (
+        {isOwn && !editing && !message.poll ? (
           <ToolButton title="Edit" onClick={onStartEdit}>
             <Pencil size={14} />
           </ToolButton>
@@ -552,10 +536,12 @@ export function MessageRow({
   );
 }
 
-/** Shows a GIF when the whole message is an https .gif link. */
+/** Shows a Giphy GIF when the whole message is such a link. */
 function GifInMessage({ content }: { content: string }) {
   const gif = gifLink(content);
+  const [failed, setFailed] = useState(false);
   if (!gif) return null;
+  if (failed) return <MessageText content={content} />;
   return (
     <a
       href={gif}
@@ -568,12 +554,9 @@ function GifInMessage({ content }: { content: string }) {
         src={gif}
         alt="GIF in the message"
         loading="lazy"
-        // Some GIF hosts refuse a request that names the page it came from.
+        // Giphy accepts a request with no referrer.
         referrerPolicy="no-referrer"
-        onError={(event) => {
-          // A dead link leaves the plain link above it, not a broken picture.
-          event.currentTarget.parentElement?.remove();
-        }}
+        onError={() => setFailed(true)}
         className="max-h-[260px] w-auto max-w-full object-contain"
       />
     </a>

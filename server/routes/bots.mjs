@@ -5,13 +5,14 @@ import { requireAuth } from '../auth.mjs';
 import { broadcastChannel, broadcastGuild, sendToUser } from '../hub.mjs';
 import { publicUser } from '../public.mjs';
 import {
-  ROLE_ADMIN,
-  ROLE_OWNER,
+  BITS,
+  guildAccess,
+  needsAdminTwoFactor,
   channelAccess,
   viewableChannelIds,
 } from '../perms.mjs';
 import { cleanDisplayName } from '../names.mjs';
-import { saveMedia } from '../mediaStore.mjs';
+import { forgetMediaObject, saveMedia } from '../mediaStore.mjs';
 import { invalidateGuildCache } from '../rooms.mjs';
 import { botFromRequest, botPayload, botScopes, hashBotToken, newBotToken } from '../bots.mjs';
 
@@ -86,13 +87,13 @@ async function serversFor(botId) {
   );
 }
 
-/** A caller may add a bot only where they run the server. */
-async function mayManage(guildId, userId) {
-  const row = await one('SELECT role FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
-    guildId,
-    userId,
-  ]);
-  return row && (row.role === ROLE_OWNER || row.role === ROLE_ADMIN);
+/** A caller may add a bot only where they manage the server and pass its 2FA rule. */
+async function mayManage(guildId, user) {
+  const access = await guildAccess(guildId, user.id, 'manageGuild');
+  if (!access.ok) return { ok: false, status: access.status, error: access.error };
+  const needsTwoFactor = await needsAdminTwoFactor(guildId, access, user);
+  if (needsTwoFactor) return { ok: false, status: 403, error: needsTwoFactor };
+  return { ok: true };
 }
 
 async function ownBot(botId, ownerId) {
@@ -320,9 +321,11 @@ export function addBotRoutes(express, router, deps) {
       await run('DELETE FROM guild_members WHERE user_id = $1', [bot.user_id]);
 
       // Remove this bot's uploads and any unreferenced bot pictures its owner
-      // uploaded. A picture still used by another bot is kept.
-      await run(
-        `DELETE FROM media
+      // uploaded. A picture still used by another bot is kept. The bucket
+      // object goes before the row, and a failed delete leaves the row for
+      // the daily prune instead of losing the only pointer to the object.
+      const uploads = await all(
+        `SELECT id, url FROM media
           WHERE owner_id = ANY($1::text[])
             AND kind IN ('bot-avatar', 'bot-banner')
             AND NOT EXISTS (
@@ -331,6 +334,14 @@ export function addBotRoutes(express, router, deps) {
             )`,
         [[bot.user_id, bot.owner_id]],
       );
+      for (const upload of uploads) {
+        try {
+          await forgetMediaObject(upload);
+          await run('DELETE FROM media WHERE id = $1', [upload.id]);
+        } catch {
+          /* the daily prune retries */
+        }
+      }
 
       invalidateGuildCache(bot.user_id);
       for (const entry of guilds) {
@@ -347,9 +358,8 @@ export function addBotRoutes(express, router, deps) {
     const bot = await ownBot(req.params.id, req.user.id);
     if (!bot) return fail(res, 404, 'No such bot.');
     const guildId = String(req.body?.guildId ?? '');
-    if (!(await mayManage(guildId, req.user.id))) {
-      return fail(res, 403, 'Only the owner or an admin of that server can add bots.');
-    }
+    const manage = await mayManage(guildId, req.user);
+    if (!manage.ok) return fail(res, manage.status, manage.error);
     await run(
       "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3) ON CONFLICT DO NOTHING",
       [guildId, bot.user_id, now()],
@@ -362,9 +372,8 @@ export function addBotRoutes(express, router, deps) {
   router.delete('/bots/:id/servers/:guildId', requireAuth, async (req, res) => {
     const bot = await ownBot(req.params.id, req.user.id);
     if (!bot) return fail(res, 404, 'No such bot.');
-    if (!(await mayManage(req.params.guildId, req.user.id))) {
-      return fail(res, 403, 'Only the owner or an admin of that server can remove bots.');
-    }
+    const manage = await mayManage(req.params.guildId, req.user);
+    if (!manage.ok) return fail(res, manage.status, manage.error);
     await run('DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
       req.params.guildId,
       bot.user_id,
@@ -441,8 +450,8 @@ export function addBotRoutes(express, router, deps) {
   router.post(
     '/bot/media',
     needs('write'),
-    express.raw({ type: ['image/*', 'application/octet-stream'], limit: '11mb' }),
-    async (req, res) => {
+    // Rate limit, kind and size cap run before the image bytes are buffered.
+    (req, res, next) => {
       if (!rateLimit(`bot-media:${req.bot.id}`, 20, 60 * 60_000)) {
         return fail(res, 429, 'Too many uploads. Try again later.');
       }
@@ -450,6 +459,23 @@ export function addBotRoutes(express, router, deps) {
       if (kind !== 'bot-avatar' && kind !== 'bot-banner') {
         return fail(res, 400, 'Pick bot-avatar or bot-banner.');
       }
+      const stated = Number(req.headers['content-length'] ?? 0);
+      if (Number.isFinite(stated) && stated > MAX_IMAGE) {
+        return fail(res, 413, 'That image is too large. Keep it under 10 MB.');
+      }
+      return express.raw({
+        type: ['image/*', 'application/octet-stream'],
+        limit: MAX_IMAGE,
+      })(req, res, (error) => {
+        if (!error) return next();
+        if (error?.type === 'entity.too.large' || error?.status === 413) {
+          return fail(res, 413, 'That image is too large. Keep it under 10 MB.');
+        }
+        return next(error);
+      });
+    },
+    async (req, res) => {
+      const kind = String(req.query.kind ?? '');
       const body = Buffer.isBuffer(req.body) ? req.body : null;
       if (!body || body.length === 0) return fail(res, 400, 'Send a file.');
       if (body.length > MAX_IMAGE) {
@@ -528,6 +554,9 @@ export function addBotRoutes(express, router, deps) {
     }
     const access = await channelAccess(channel.id, channel.guild_id, req.bot.id, 'sendMessages');
     if (!access.ok) return fail(res, 403, 'The bot cannot write in that channel.');
+    if (/@(everyone|here)\b/i.test(content) && (access.bits & BITS.mentionEveryone) === 0) {
+      return fail(res, 403, 'This bot cannot ping everyone in this server.');
+    }
     // A timeout covers the bot's own account and the person who runs it. A
     // bot must not become a side door around a moderator's decision.
     const timedOut = await one(

@@ -1206,7 +1206,8 @@ function dropRemoteVideo(remoteId: string) {
 }
 
 export function handleSignal(from: string, data: Signal) {
-  if (!channelId) return;
+  if (!channelId || !from) return;
+  if (!data || typeof data !== 'object' || typeof data.kind !== 'string') return;
 
   if (data.kind === 'bye') {
     onRemoteLeft(from);

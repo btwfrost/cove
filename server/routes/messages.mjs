@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 import { saveGif } from '../gifMedia.mjs';
+import { isGifUrl } from '../gifRules.mjs';
+import { take, waitSeconds } from '../rate.mjs';
 import { messageText, plainText } from '../text.mjs';
 import { AVATAR_COLORS, all, one, pickColor, run, tx } from '../db.mjs';
 import {
@@ -59,6 +61,7 @@ import {
   bitsFromNames,
   guildAccess,
   channelAccess,
+  viewableChannelIds,
   namesFromBits,
   permissionsFor,
   forgetPermissions,
@@ -122,6 +125,23 @@ export function addMessageRoutes(router, deps) {
     return (await memberTimeout(channel.guild_id, userId)) > now();
   }
 
+  /** New members of a public server wait five seconds between messages. */
+  async function newMemberPause(channel, user) {
+    if (user.isBot === true) return false;
+    const joined = await one(
+      `SELECT gm.joined_at, gm.role, g.listed
+         FROM guild_members gm JOIN guilds g ON g.id = gm.guild_id
+        WHERE gm.guild_id = $1 AND gm.user_id = $2`,
+      [channel.guild_id, user.id],
+    );
+    return (
+      joined?.listed === true &&
+      joined.role === 'member' &&
+      now() - Number(joined.joined_at) < 15 * 60_000 &&
+      !rateLimit(`new-member:${user.id}:${channel.guild_id}`, 1, 5000)
+    );
+  }
+
   /* --------------------------------------------------------------- messages */
 
   /** Adds every file on each row, in order, so a row can draw them. */
@@ -169,6 +189,64 @@ export function addMessageRoutes(router, deps) {
     return rows;
   }
 
+  /** Poll results and this viewer's own vote for a list of messages. */
+  async function pollsFor(messageIds, viewerId) {
+    const map = new Map();
+    if (!messageIds.length) return map;
+    const rows = await all('SELECT * FROM polls WHERE message_id = ANY($1::text[])', [messageIds]);
+    if (!rows.length) return map;
+    const ids = rows.map((row) => row.message_id);
+    const counts = await all(
+      `SELECT message_id, option_index, count(*)::int AS n
+         FROM poll_votes WHERE message_id = ANY($1::text[])
+        GROUP BY message_id, option_index`,
+      [ids],
+    );
+    const mine = viewerId
+      ? await all(
+          'SELECT message_id, option_index FROM poll_votes WHERE message_id = ANY($1::text[]) AND user_id = $2',
+          [ids, viewerId],
+        )
+      : [];
+    const countMap = new Map();
+    for (const entry of counts) {
+      const byOption = countMap.get(entry.message_id) ?? new Map();
+      byOption.set(entry.option_index, entry.n);
+      countMap.set(entry.message_id, byOption);
+    }
+    const mineMap = new Map(mine.map((entry) => [entry.message_id, entry.option_index]));
+    for (const row of rows) {
+      const byOption = countMap.get(row.message_id) ?? new Map();
+      const options = (Array.isArray(row.options) ? row.options : []).map((text, index) => ({
+        text: String(text),
+        votes: byOption.get(index) ?? 0,
+      }));
+      const totalVotes = options.reduce((sum, option) => sum + option.votes, 0);
+      map.set(row.message_id, {
+        question: row.question,
+        options,
+        totalVotes,
+        myVote: mineMap.has(row.message_id) ? mineMap.get(row.message_id) : null,
+        expiresAt: row.expires_at == null ? null : Number(row.expires_at),
+        closed: Boolean(row.expires_at != null && Number(row.expires_at) <= now()),
+      });
+    }
+    return map;
+  }
+
+  /** Adds poll results to already-shaped messages that have a poll. */
+  async function withPolls(messages, viewerId) {
+    const polls = await pollsFor(
+      messages.map((message) => message.id),
+      viewerId,
+    );
+    for (const message of messages) {
+      const poll = polls.get(message.id);
+      if (poll) message.poll = poll;
+    }
+    return messages;
+  }
+
   router.get('/channels/:channelId/messages', requireAuth, async (req, res) => {
     const channel = await channelVisible(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
@@ -198,8 +276,10 @@ export function addMessageRoutes(router, deps) {
       // channel shows a lock instead of a box that refuses the send.
       channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages'),
     ]);
+    const shaped = rows.map((row) => shapeMessage(row, reactions.get(row.id), info(row)));
+    await withPolls(shaped, req.user.id);
     res.json({
-      messages: rows.map((row) => shapeMessage(row, reactions.get(row.id), info(row))),
+      messages: shaped,
       hasMore: rows.length === limit,
       canSend: sendAccess.ok,
     });
@@ -229,10 +309,12 @@ export function addMessageRoutes(router, deps) {
     await withMedia(allRows);
     const reactions = await reactionsFor(allRows.map((entry) => entry.id));
     const info = await replyInfoFor(allRows);
-    res.json({
-      parent: shapeMessage(row, reactions.get(row.id), info(row)),
-      replies: replies.map((entry) => shapeMessage(entry, reactions.get(entry.id), info(entry))),
-    });
+    const parent = shapeMessage(row, reactions.get(row.id), info(row));
+    const shapedReplies = replies.map((entry) =>
+      shapeMessage(entry, reactions.get(entry.id), info(entry)),
+    );
+    await withPolls([parent, ...shapedReplies], req.user.id);
+    res.json({ parent, replies: shapedReplies });
   });
 
   router.post('/channels/:channelId/messages', requireAuth, async (req, res) => {
@@ -280,21 +362,8 @@ export function addMessageRoutes(router, deps) {
     // the pause ends on its own. Owners, admins and private servers are not
     // slowed down, because they are not the raid path. The pause is one per
     // server, not one per channel.
-    if (req.user.isBot !== true) {
-      const joined = await one(
-        `SELECT gm.joined_at, gm.role, g.listed
-           FROM guild_members gm JOIN guilds g ON g.id = gm.guild_id
-          WHERE gm.guild_id = $1 AND gm.user_id = $2`,
-        [channel.guild_id, req.user.id],
-      );
-      if (
-        joined?.listed === true &&
-        joined.role === 'member' &&
-        now() - Number(joined.joined_at) < 15 * 60_000 &&
-        !rateLimit(`new-member:${req.user.id}:${channel.guild_id}`, 1, 5000)
-      ) {
-        return fail(res, 429, 'New members wait five seconds between messages.');
-      }
+    if (await newMemberPause(channel, req.user)) {
+      return fail(res, 429, 'New members wait five seconds between messages.');
     }
 
     // A made role without the ping bit may not call the whole room.
@@ -304,18 +373,6 @@ export function addMessageRoutes(router, deps) {
 
     if (!rateLimit(`msg:${req.user.id}`, 12, 10_000)) {
       return fail(res, 429, 'Slow down a moment.');
-    }
-
-    // A GIF from the picker is fetched once and stored, so the message shows a
-    // picture and never the address.
-    if (gifIn && !mediaId) {
-      if (!rateLimit(`gifmsg:${req.user.id}`, 8, 60_000)) {
-        return fail(res, 429, 'Too many GIFs. Wait a moment.');
-      }
-      const saved = await saveGif(gifIn, req.user.id);
-      if (!saved.ok) return fail(res, saved.status, saved.error);
-      mediaIds.push(saved.id);
-      mediaId = mediaIds[0] ?? saved.id;
     }
 
     const requested = String(req.body?.id ?? '');
@@ -344,6 +401,35 @@ export function addMessageRoutes(router, deps) {
         authorName: parentAuthor?.display_name ?? 'Someone',
         content: String(parent.content).slice(0, 80),
       };
+    }
+
+    // Check the GIF link before taking a slow-mode slot, so a malformed or
+    // disallowed address cannot start the wait for the next real message.
+    if (gifIn && !mediaId && !isGifUrl(gifIn)) {
+      return fail(res, 400, 'That GIF link is not from Giphy.');
+    }
+
+    // Slow mode is checked here, after access, timeout, mention, media,
+    // duplicate and reply checks, so a refused request does not start the
+    // clock or skip the wait by sending only files.
+    const slowmode = Number(channel.slowmode_seconds ?? 0);
+    if (slowmode > 0) {
+      const key = `slow:${req.user.id}:${channel.id}`;
+      if (!take(key, 1, slowmode * 1000)) {
+        return fail(res, 429, `Slow mode: wait ${waitSeconds(key)} s.`);
+      }
+    }
+
+    // A GIF from the picker is fetched once and stored, so the message shows a
+    // picture and never the address.
+    if (gifIn && !mediaId) {
+      if (!rateLimit(`gifmsg:${req.user.id}`, 8, 60_000)) {
+        return fail(res, 429, 'Too many GIFs. Wait a moment.');
+      }
+      const saved = await saveGif(gifIn, req.user.id);
+      if (!saved.ok) return fail(res, saved.status, saved.error);
+      mediaIds.push(saved.id);
+      mediaId = mediaIds[0] ?? saved.id;
     }
 
     const time = now();
@@ -494,6 +580,165 @@ export function addMessageRoutes(router, deps) {
     res.status(201).json({ message });
   });
 
+  // A poll is one message with a question and 2 to 10 answers. The message
+  // text is the question, so search, replies and the inbox can show it.
+  router.post('/channels/:channelId/polls', requireAuth, async (req, res) => {
+    const channel = await channelVisible(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    if (channel.type !== 'text') return fail(res, 400, 'Polls only work in text channels.');
+    if (await memberIsTimedOut(channel, req.user.id)) {
+      return fail(res, 403, 'You are timed out in this server.');
+    }
+    const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
+    if (!access.ok) return fail(res, access.status, access.error);
+    if (await newMemberPause(channel, req.user)) {
+      return fail(res, 429, 'New members wait five seconds between messages.');
+    }
+
+    const question = messageText(req.body?.question ?? '');
+    if (!question) return fail(res, 400, 'Write a poll question.');
+    if (question.length > 300) return fail(res, 400, 'Keep the question under 300 characters.');
+    if (
+      /@(everyone|here)\b/i.test(question) &&
+      (access.bits & BITS.mentionEveryone) === 0
+    ) {
+      return fail(res, 403, 'You cannot ping everyone in this server.');
+    }
+    const rawOptions = Array.isArray(req.body?.options) ? req.body.options : [];
+    if (rawOptions.length < 2 || rawOptions.length > 10) {
+      return fail(res, 400, 'Add 2 to 10 answers.');
+    }
+    const options = [];
+    for (const value of rawOptions) {
+      const text = messageText(typeof value === 'string' ? value : value?.text ?? '');
+      if (!text) return fail(res, 400, 'Each answer needs text.');
+      if (text.length > 55) return fail(res, 400, 'Keep each answer under 55 characters.');
+      if (options.some((existing) => existing.toLowerCase() === text.toLowerCase())) {
+        return fail(res, 400, 'Answers must be different.');
+      }
+      options.push(text);
+    }
+    const durationHours = Number(req.body?.durationHours ?? 24);
+    if (![0, 1, 24, 72, 168].includes(durationHours)) {
+      return fail(res, 400, 'Pick a poll length from 1 hour to 1 week.');
+    }
+    if (!rateLimit(`msg:${req.user.id}`, 12, 10_000)) {
+      return fail(res, 429, 'Slow down a moment.');
+    }
+    const slowmode = Number(channel.slowmode_seconds ?? 0);
+    if (slowmode > 0) {
+      const key = `slow:${req.user.id}:${channel.id}`;
+      if (!take(key, 1, slowmode * 1000)) {
+        return fail(res, 429, `Slow mode: wait ${waitSeconds(key)} s.`);
+      }
+    }
+
+    const id = crypto.randomUUID();
+    const time = now();
+    const expiresAt = durationHours > 0 ? time + durationHours * 3_600_000 : null;
+    await tx(async (client) => {
+      await client.query(
+        'INSERT INTO messages (id, channel_id, author_id, content, created_at) VALUES ($1, $2, $3, $4, $5)',
+        [id, channel.id, req.user.id, question, time],
+      );
+      await client.query(
+        'INSERT INTO polls (message_id, question, options, expires_at, created_at) VALUES ($1, $2, $3::jsonb, $4, $5)',
+        [id, question, JSON.stringify(options), expiresAt, time],
+      );
+    });
+    void bumpOnce('first_message', req.user.id, { lifetime: true });
+    const fresh = {
+      id,
+      channel_id: channel.id,
+      author_id: req.user.id,
+      content: question,
+      parent_id: null,
+      created_at: time,
+      edited_at: null,
+      media_id: null,
+      media_ids: null,
+    };
+    const message = shapeMessage(fresh, [], { replyTo: null, replyCount: 0 });
+    message.poll = {
+      question,
+      options: options.map((text) => ({ text, votes: 0 })),
+      totalVotes: 0,
+      myVote: null,
+      expiresAt,
+      closed: false,
+    };
+    await broadcastChannel(channel.id, channel.guild_id, {
+      type: 'message:create',
+      message,
+      author: publicUserFromSession(req.user),
+    });
+    res.status(201).json({ message });
+  });
+
+  // One vote per person. Sending the same answer again removes the vote;
+  // picking another answer moves it.
+  router.post('/messages/:messageId/poll/vote', requireAuth, async (req, res) => {
+    if (!rateLimit(`poll:${req.user.id}`, 60, 60_000)) {
+      return fail(res, 429, 'Slow down a moment.');
+    }
+    const row = await one(
+      `SELECT m.id, m.channel_id, p.question, p.options, p.expires_at
+         FROM messages m JOIN polls p ON p.message_id = m.id
+        WHERE m.id = $1`,
+      [req.params.messageId],
+    );
+    if (!row) return fail(res, 404, 'Poll not found.');
+    const channel = await channelVisible(row.channel_id, req.user.id);
+    if (!channel) return fail(res, 404, 'Poll not found.');
+    if (await memberIsTimedOut(channel, req.user.id)) {
+      return fail(res, 403, 'You are timed out in this server.');
+    }
+    const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'addReactions');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const optionIndex = Number(req.body?.optionIndex);
+    const optionCount = Array.isArray(row.options) ? row.options.length : 0;
+    if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= optionCount) {
+      return fail(res, 400, 'Pick an answer.');
+    }
+    if (row.expires_at != null && Number(row.expires_at) <= now()) {
+      return fail(res, 400, 'This poll has closed.');
+    }
+    if (req.body?.remove === true) {
+      await run('DELETE FROM poll_votes WHERE message_id = $1 AND user_id = $2', [
+        row.id,
+        req.user.id,
+      ]);
+    } else {
+      await run(
+        `INSERT INTO poll_votes (message_id, user_id, option_index, created_at)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (message_id, user_id)
+         DO UPDATE SET option_index = EXCLUDED.option_index, created_at = EXCLUDED.created_at`,
+        [row.id, req.user.id, optionIndex, now()],
+      );
+    }
+    const fullRow = await one('SELECT * FROM messages WHERE id = $1', [row.id]);
+    await withMedia([fullRow]);
+    const reactions = await reactionsFor([fullRow.id]);
+    const info = await replyInfoFor([fullRow]);
+    const message = shapeMessage(fullRow, reactions.get(fullRow.id), info(fullRow));
+    const poll = (await pollsFor([fullRow.id], req.user.id)).get(fullRow.id);
+    if (poll) message.poll = poll;
+    if (message.poll) {
+      // Other people's screens must not learn this voter's choice. They keep
+      // their own vote and merge the new counts from this event.
+      const { myVote: _privateVote, ...publicPoll } = message.poll;
+      await broadcastChannel(channel.id, channel.guild_id, {
+        type: 'message:update',
+        message: { ...message, poll: publicPoll },
+      });
+      // Only this voter's own sessions learn which answer they picked, so a
+      // second open tab stays in step without showing the choice to anyone else.
+      sendToUser(req.user.id, { type: 'message:update', message });
+    }
+    res.json({ message });
+  });
+
   router.patch('/messages/:messageId', requireAuth, async (req, res) => {
     const row = await one('SELECT * FROM messages WHERE id = $1', [req.params.messageId]);
     if (!row) return fail(res, 404, 'Message not found.');
@@ -502,6 +747,9 @@ export function addMessageRoutes(router, deps) {
 
     const channel = await channelVisible(row.channel_id, req.user.id);
     if (!channel) return fail(res, 404, 'Message not found.');
+    if (await one('SELECT 1 AS ok FROM polls WHERE message_id = $1', [row.id])) {
+      return fail(res, 400, 'Polls cannot be edited.');
+    }
     // Losing send rights must also stop edits, or a muted member can rewrite
     // old text into anything.
     const canSend = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
@@ -513,6 +761,9 @@ export function addMessageRoutes(router, deps) {
     const content = messageText(req.body?.content);
     if (!content) return fail(res, 400, 'Message is empty.');
     if (content.length > MAX_MESSAGE) return fail(res, 400, 'Message is too long.');
+    if (/@(everyone|here)\b/i.test(content) && (canSend.bits & BITS.mentionEveryone) === 0) {
+      return fail(res, 403, 'You cannot ping everyone in this server.');
+    }
 
     const edited = now();
     await run('UPDATE messages SET content = $1, edited_at = $2 WHERE id = $3', [
@@ -1102,21 +1353,41 @@ export function addMessageRoutes(router, deps) {
       return;
     }
 
-    const guildRows = await all(
-      `SELECT m.id, m.content, m.created_at, m.channel_id,
-              c.name AS channel_name, g.id AS guild_id, g.name AS guild_name,
-              u.id AS author_id, u.username, u.display_name, u.avatar_color, u.avatar_media_id
-         FROM messages m
-         JOIN channels c ON c.id = m.channel_id
-         JOIN guilds g ON g.id = c.guild_id
-         JOIN guild_members gm ON gm.guild_id = g.id AND gm.user_id = $1
-         JOIN users u ON u.id = m.author_id
-        WHERE m.content ILIKE $2 ESCAPE '\\'
-          AND m.created_at > $3
-        ORDER BY m.created_at DESC
-        LIMIT 30`,
-      [req.user.id, pattern, since],
-    );
+    // Build the set of channels this person may see BEFORE the limit, so a
+    // hidden channel cannot push visible matches out of the 30 results.
+    const memberships = await all('SELECT guild_id FROM guild_members WHERE user_id = $1', [
+      req.user.id,
+    ]);
+    const visibleIds = [];
+    for (const entry of memberships) {
+      const channelRows = await all(
+        "SELECT id FROM channels WHERE guild_id = $1 AND type = 'text'",
+        [entry.guild_id],
+      );
+      const seen = await viewableChannelIds(
+        channelRows.map((row) => row.id),
+        entry.guild_id,
+        req.user.id,
+      );
+      for (const id of seen) visibleIds.push(id);
+    }
+    const guildRows = visibleIds.length
+      ? await all(
+          `SELECT m.id, m.content, m.created_at, m.channel_id,
+                  c.name AS channel_name, g.id AS guild_id, g.name AS guild_name,
+                  u.id AS author_id, u.username, u.display_name, u.avatar_color, u.avatar_media_id
+             FROM messages m
+             JOIN channels c ON c.id = m.channel_id
+             JOIN guilds g ON g.id = c.guild_id
+             JOIN users u ON u.id = m.author_id
+            WHERE m.channel_id = ANY($3::text[])
+              AND m.content ILIKE $1 ESCAPE '\\'
+              AND m.created_at > $2
+            ORDER BY m.created_at DESC
+            LIMIT 60`,
+          [pattern, since, visibleIds],
+        )
+      : [];
 
     const dmRows = await all(
       `SELECT m.id, m.content, m.created_at, m.dm_id,
@@ -1134,17 +1405,8 @@ export function addMessageRoutes(router, deps) {
       [req.user.id, pattern, since],
     );
 
-    // A word search never names a channel the caller cannot open.
-    const allowedChannels = new Set();
-    for (const row of guildRows) {
-      if (allowedChannels.has(row.channel_id)) continue;
-      const access = await channelAccess(row.channel_id, row.guild_id, req.user.id, 'viewChannel');
-      if (access.ok) allowedChannels.add(row.channel_id);
-    }
-    const visibleGuildRows = guildRows.filter((row) => allowedChannels.has(row.channel_id));
-
     const results = [
-      ...visibleGuildRows.map((row) => ({
+      ...guildRows.map((row) => ({
         id: row.id,
         channelId: row.channel_id,
         channelName: row.channel_name,

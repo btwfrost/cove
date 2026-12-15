@@ -251,6 +251,25 @@ export async function guildAccess(guildId, userId, permission) {
   return { ok: true, role: mine.role, bits: mine.bits };
 }
 
+const TWO_FACTOR_BITS =
+  BITS.manageGuild | BITS.manageChannels | BITS.kickMembers | BITS.timeoutMembers | BITS.banMembers;
+
+/**
+ * When an owner turns on "Require two-factor for admins", admins and holders
+ * of made roles with moderation or management bits need two-factor sign-in.
+ * The owner is never blocked. Returns null when allowed.
+ */
+export async function needsAdminTwoFactor(guildId, access, user) {
+  if (!user || user.twoFactorEnabled) return null;
+  if (access.role === ROLE_OWNER) return null;
+  const elevated =
+    access.role === ROLE_ADMIN || ((Number(access.bits) || 0) & TWO_FACTOR_BITS) !== 0;
+  if (!elevated) return null;
+  const row = await one('SELECT require_admin_2fa FROM guilds WHERE id = $1', [guildId]);
+  if (!row?.require_admin_2fa) return null;
+  return 'This server asks admins to turn on two-factor sign-in first. Account, then Security.';
+}
+
 /** Permission bits a member holds in one channel, after the channel overrides. */
 export async function channelBits(channelId, guildId, userId) {
   return cached(`c:${channelId}:${userId}`, () => loadChannelBits(channelId, guildId, userId));

@@ -421,9 +421,11 @@ export function addDmRoutes(router, deps) {
       { ...existing, content, edited_at: edited },
       await mediaItemsFor(ids),
     );
+    const peerId = otherMember(dm, req.user.id);
+    const blocked = await isBlockedEither(req.user.id, peerId);
     const payload = { type: 'dm:update', dmId: dm.id, message };
     sendToUser(req.user.id, payload);
-    sendToUser(otherMember(dm, req.user.id), payload);
+    if (!blocked) sendToUser(peerId, payload);
     res.json({ message });
   });
 
@@ -442,6 +444,7 @@ export function addDmRoutes(router, deps) {
     // The other person may have that message counted as unread. Send the new
     // count so their tab title and badge both drop by one.
     const peerId = otherMember(dm, req.user.id);
+    const blocked = await isBlockedEither(req.user.id, peerId);
     const peerView = await dmPayload(dm, peerId);
     const payload = {
       type: 'dm:delete',
@@ -451,7 +454,7 @@ export function addDmRoutes(router, deps) {
       unread: peerView.unread,
     };
     sendToUser(req.user.id, payload);
-    sendToUser(otherMember(dm, req.user.id), payload);
+    if (!blocked) sendToUser(peerId, payload);
     res.json({ ok: true });
   });
 
@@ -464,12 +467,15 @@ export function addDmRoutes(router, deps) {
        ON CONFLICT (dm_id, user_id) DO UPDATE SET last_read_at = excluded.last_read_at`,
       [dm.id, req.user.id, at],
     );
-    sendToUser(otherMember(dm, req.user.id), {
-      type: 'dm:read',
-      dmId: dm.id,
-      userId: req.user.id,
-      at,
-    });
+    const peerId = otherMember(dm, req.user.id);
+    if (!(await isBlockedEither(req.user.id, peerId))) {
+      sendToUser(peerId, {
+        type: 'dm:read',
+        dmId: dm.id,
+        userId: req.user.id,
+        at,
+      });
+    }
     res.json({ ok: true });
   });
 

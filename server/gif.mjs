@@ -5,6 +5,7 @@ import { take } from './rate.mjs';
 import { plainText } from './text.mjs';
 import { requireAuth } from './auth.mjs';
 import { isGifUrl, MAX_GIF_BYTES, pickGifUrl } from './gifRules.mjs';
+import { fetchGif } from './gifFetch.mjs';
 
 const TTL_MS = 10 * 60 * 1000;
 const PREVIEW_BYTES = MAX_GIF_BYTES;
@@ -114,24 +115,25 @@ export function createGifRouter(express) {
       return res.status(429).json({ error: 'Too many pictures. Slow down.' });
     }
     try {
-      const answer = await fetch(url, {
-        signal: AbortSignal.timeout(8000),
-        redirect: 'error',
-        headers: { accept: 'image/gif,image/webp,image/png,image/jpeg' },
+      // Streaming fetch with a byte cap and smaller-rendition fallback; an
+      // oversized or endless response is cancelled before it uses memory.
+      const result = await fetchGif(url, {
+        maxBytes: PREVIEW_BYTES,
+        fetchImpl: fetch,
+        timeoutMs: 9000,
+        perTryMs: 6000,
       });
-      const mime = String(answer.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
-      if (!answer.ok || !/^image\/(gif|webp|png|jpeg)$/.test(mime)) {
-        return res.status(502).json({ error: 'The picture did not answer.' });
+      if (!result.ok) {
+        const tooLarge = /too large/i.test(result.error ?? '');
+        return res
+          .status(tooLarge ? 413 : 502)
+          .json({ error: result.error ?? 'The picture did not answer.' });
       }
-      const stated = Number(answer.headers.get('content-length') ?? 0);
-      if (stated > PREVIEW_BYTES) return res.status(413).json({ error: 'That picture is too large.' });
-      const bytes = Buffer.from(await answer.arrayBuffer());
-      if (bytes.length > PREVIEW_BYTES) return res.status(413).json({ error: 'That picture is too large.' });
-      res.setHeader('Content-Type', mime);
-      res.setHeader('Content-Length', String(bytes.length));
+      res.setHeader('Content-Type', result.mime);
+      res.setHeader('Content-Length', String(result.bytes.length));
       res.setHeader('Cache-Control', 'private, max-age=3600');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.end(bytes);
+      res.end(result.bytes);
     } catch {
       res.status(502).json({ error: 'The picture did not answer.' });
     }

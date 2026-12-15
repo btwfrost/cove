@@ -16,6 +16,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { paymentUrl } from '../lib/paymentUrl';
 import { store, toast, useApp } from '../lib/store';
 import type { User } from '../lib/types';
 import { Button, Logo } from './ui';
@@ -244,7 +245,7 @@ export function PlanCard() {
         return;
       }
       if (!result.url) throw new Error('Stripe did not return a checkout link.');
-      window.location.assign(result.url);
+      window.location.assign(paymentUrl(result.url));
     } catch (problem) {
       toast(problem instanceof Error ? problem.message : 'Could not start checkout.', 'error');
       setBusy('');
@@ -256,7 +257,7 @@ export function PlanCard() {
     setBusy('portal');
     try {
       const { url } = await api.billingPortal();
-      window.location.assign(url);
+      window.location.assign(paymentUrl(url));
     } catch (problem) {
       toast(problem instanceof Error ? problem.message : 'Could not open billing.', 'error');
       setBusy('');
@@ -410,7 +411,7 @@ export function DonateButtons({ compact = false }: { compact?: boolean }) {
     setError('');
     try {
       const { url } = await api.donate(cents);
-      window.location.assign(url);
+      window.location.assign(paymentUrl(url));
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : 'Could not start the donation.');
       setBusy(0);

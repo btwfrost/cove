@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { all, one, run } from '../db.mjs';
 import { readToken, userByToken } from '../auth.mjs';
 import { broadcastGuild, getPresence, sendToPeers, sendToUser } from '../hub.mjs';
-import { guildAccess } from '../perms.mjs';
+import { guildAccess, needsAdminTwoFactor } from '../perms.mjs';
 import { mailConfigured, sendMail } from '../mail.mjs';
 import { inviteEmail } from '../mailInvite.mjs';
 import { bump } from '../metrics.mjs';
@@ -46,6 +46,8 @@ export function addEmailInviteRoutes(express, router, deps) {
     const { guildId } = req.params;
     const access = await canManage(guildId, req.user.id);
     if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await needsAdminTwoFactor(guildId, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
     if (!mailConfigured()) {
       return fail(res, 503, 'Email is not set up on this server.');
     }
@@ -129,6 +131,8 @@ export function addEmailInviteRoutes(express, router, deps) {
     const { guildId, id } = req.params;
     const access = await canManage(guildId, req.user.id);
     if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await needsAdminTwoFactor(guildId, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
     const removed = await run(
       'DELETE FROM email_invites WHERE id = $1 AND guild_id = $2 AND accepted_at IS NULL',
       [id, guildId],

@@ -718,6 +718,19 @@ export const api = {
       method: 'POST',
       body: json(body),
     }),
+  createPoll: (
+    channelId: string,
+    body: { question: string; options: string[]; durationHours: number },
+  ) =>
+    request<{ message: Message }>(`/channels/${channelId}/polls`, {
+      method: 'POST',
+      body: json(body),
+    }),
+  votePoll: (messageId: string, body: { optionIndex: number; remove?: boolean }) =>
+    request<{ message: Message }>(`/messages/${messageId}/poll/vote`, {
+      method: 'POST',
+      body: json(body),
+    }),
   editMessage: (id: string, content: string) =>
     request<{ message: Message }>(`/messages/${id}`, { method: 'PATCH', body: json({ content }) }),
   deleteMessage: (id: string) => request<{ ok: true }>(`/messages/${id}`, { method: 'DELETE' }),
