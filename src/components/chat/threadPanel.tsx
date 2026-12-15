@@ -157,7 +157,7 @@ export function ThreadPanel({
             onClick={onClose}
             title="Close thread"
             aria-label="Close thread"
-            className="ml-auto rounded-lg p-1.5 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+            className="ml-auto rounded-[4px] p-1.5 text-slate-400 transition hover:bg-ink-700 hover:text-white"
           >
             <X size={16} />
           </button>
@@ -170,7 +170,7 @@ export function ThreadPanel({
             <p className="text-sm text-slate-500">Loading…</p>
           ) : (
             <>
-              <div className="rounded-xl border border-ink-700 bg-ink-850 p-2.5">
+              <div className="rounded-lg border border-ink-700 bg-ink-850 p-2.5">
                 <div className="flex items-center gap-2 text-[11px] text-slate-500">
                   <span className="font-semibold text-slate-300">{nameFor(thread.parent)}</span>
                   <span>{fullStamp(thread.parent.createdAt)}</span>
@@ -211,11 +211,11 @@ export function ThreadPanel({
         </div>
 
         {!canSend ? (
-          <div className="shrink-0 border-t border-white/[0.045] px-3 py-3 text-xs text-slate-500">
+          <div className="shrink-0 border-t border-ink-700/70 px-3 py-3 text-xs text-slate-500">
             Only staff can post in this channel.
           </div>
         ) : (
-        <div className="relative shrink-0 border-t border-white/[0.045] p-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))]">
+        <div className="relative shrink-0 border-t border-ink-700/70 p-2.5 pb-[calc(0.625rem+env(safe-area-inset-bottom))]">
           {suggestions.length > 0 ? (
             <MentionMenu
               people={suggestions}
@@ -223,7 +223,7 @@ export function ThreadPanel({
               onPick={pickMention}
             />
           ) : null}
-          <div className="flex items-end gap-2 rounded-xl border border-white/[0.045] bg-ink-800/50 px-2.5 py-1.5">
+          <div className="flex items-end gap-2 rounded-lg border border-ink-650 bg-ink-750/70 px-2.5 py-1.5">
             <textarea
               ref={textareaRef}
               value={draft}
@@ -272,7 +272,7 @@ export function ThreadPanel({
               onClick={() => void send()}
               disabled={!draft.trim() || sending || !thread}
               title="Send reply"
-              className="mb-0.5 rounded-lg p-1.5 text-ink-900 transition disabled:cursor-not-allowed disabled:bg-ink-600 disabled:text-slate-500"
+              className="mb-0.5 rounded-[4px] p-1.5 text-white transition disabled:cursor-not-allowed disabled:bg-ink-600 disabled:text-slate-500"
               style={{ background: 'var(--accent)' }}
             >
               <Send size={14} />

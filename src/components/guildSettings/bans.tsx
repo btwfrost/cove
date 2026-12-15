@@ -61,7 +61,7 @@ export function Bans({ guild }: { guild: Guild }) {
       </div>
 
       {error ? (
-        <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+        <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
           {error}
         </p>
       ) : null}
@@ -69,7 +69,7 @@ export function Bans({ guild }: { guild: Guild }) {
       {bans === null ? (
         <p className="text-sm text-slate-500">Loading…</p>
       ) : bans.length === 0 ? (
-        <div className="rounded-xl border border-ink-700 bg-ink-900/50 px-3 py-6 text-center">
+        <div className="rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-6 text-center">
           <Gavel size={20} className="mx-auto text-slate-600" />
           <p className="mt-2 text-sm text-slate-400">No one is banned.</p>
           <p className="mt-1 text-xs text-slate-500">
@@ -77,7 +77,7 @@ export function Bans({ guild }: { guild: Guild }) {
           </p>
         </div>
       ) : (
-        <ul className="divide-y divide-ink-700/70 rounded-xl border border-ink-700">
+        <ul className="divide-y divide-ink-700/70 rounded-lg border border-ink-700">
           {bans.map((ban) => (
             <li key={ban.userId} className="flex flex-wrap items-center gap-2 px-3 py-2.5">
               <Avatar

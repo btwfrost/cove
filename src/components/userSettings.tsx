@@ -207,7 +207,7 @@ function Profile() {
 
   return (
     <form onSubmit={save} className="space-y-4">
-      <div className="overflow-hidden rounded-2xl border border-ink-700">
+      <div className="overflow-hidden rounded-lg border border-ink-700">
         <Banner src={bannerUrl} color={user.accent ?? user.avatarColor} height={96} />
         <div className="flex items-center gap-3 bg-ink-900/50 px-3 pb-3">
           <div className="-mt-7 rounded-full ring-4 ring-ink-800">
@@ -266,7 +266,7 @@ function Profile() {
               key={value}
               type="button"
               onClick={() => setStatus(value)}
-              className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-sm transition ${
+              className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-left text-sm transition ${
                 status === value
                   ? 'border-tide-500/60 bg-tide-500/10 text-tide-100'
                   : 'border-ink-600 text-slate-300 hover:border-ink-500'
@@ -376,7 +376,7 @@ function Appearance() {
 
   return (
     <div className="space-y-4">
-      <section className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+      <section className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
         <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
           <Palette size={15} className="text-tide-300" /> Theme
         </p>
@@ -393,7 +393,7 @@ function Appearance() {
                 type="button"
                 aria-pressed={active}
                 onClick={() => save({ ...choice, theme: theme.id })}
-                className={`theme-card overflow-hidden rounded-xl border text-left ${
+                className={`theme-card overflow-hidden rounded-lg border text-left ${
                   active ? 'is-active' : ''
                 }`}
               >
@@ -424,7 +424,7 @@ function Appearance() {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+      <section className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
         <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
           <ImagePlus size={15} className="text-tide-300" /> Your own background
         </p>
@@ -435,7 +435,7 @@ function Appearance() {
 
         {choice.customUrl ? (
           <div
-            className="mt-3 h-24 w-full rounded-xl border border-ink-600 bg-cover bg-center"
+            className="mt-3 h-24 w-full rounded-lg border border-ink-600 bg-cover bg-center"
             style={{ backgroundImage: `url("${choice.customUrl}")` }}
             role="img"
             aria-label="Your current background"
@@ -553,7 +553,7 @@ function Account() {
               type="button"
               disabled={busy}
               onClick={() => void saveAccent(value)}
-              className={`aspect-square w-full rounded-xl transition ${
+              className={`aspect-square w-full rounded-lg transition ${
                 accent === value ? 'ring-2 ring-white ring-offset-2 ring-offset-ink-800' : ''
               }`}
               style={{ background: value }}
@@ -599,7 +599,7 @@ function YourDataCard() {
   }
 
   return (
-    <section className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+    <section className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
       <p className="text-sm font-medium text-slate-200">Your data</p>
       <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
         Download a copy of your profile, messages and pictures, or delete the account.
@@ -618,7 +618,7 @@ function YourDataCard() {
       </div>
 
       {open ? (
-        <div className="mt-3 space-y-2 rounded-xl border border-red-400/30 bg-red-500/5 p-3">
+        <div className="mt-3 space-y-2 rounded-lg border border-red-400/30 bg-red-500/5 p-3">
           <p className="text-xs leading-relaxed text-slate-400">
             Your messages, pictures and memberships go with the account. A server you own
             must be deleted or handed over first. This cannot be undone.
@@ -803,7 +803,7 @@ function AccountSecurity() {
 
   return (
     <div className="space-y-4">
-      <section className="rounded-2xl border border-ink-700 bg-ink-900/50 p-4">
+      <section className="rounded-lg border border-ink-700 bg-ink-900/50 p-4">
         <p className="flex items-center gap-2 text-sm font-semibold text-slate-100">
           <Mail size={16} className="text-tide-300" /> Email
         </p>
@@ -907,7 +907,7 @@ function AccountSecurity() {
         )}
       </section>
 
-      <section className="rounded-2xl border border-ink-700 bg-ink-900/50 p-4">
+      <section className="rounded-lg border border-ink-700 bg-ink-900/50 p-4">
         <p className="flex items-center gap-2 text-sm font-semibold text-slate-100">
           <KeyRound size={16} className="text-tide-300" /> Password
         </p>
@@ -1042,7 +1042,7 @@ function RecoveryCodesPanel() {
   }
 
   return (
-    <section className="rounded-2xl border border-ink-700 bg-ink-900/50 p-4">
+    <section className="rounded-lg border border-ink-700 bg-ink-900/50 p-4">
       <p className="flex items-center gap-2 text-sm font-semibold text-slate-100">
         <ShieldCheck size={16} className="text-tide-300" /> Account recovery codes
       </p>
@@ -1059,7 +1059,7 @@ function RecoveryCodesPanel() {
       </p>
 
       {count === 0 ? (
-        <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-400/25 bg-amber-400/10 px-3 py-2.5">
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-400/25 bg-amber-400/10 px-3 py-2.5">
           <ShieldAlert size={15} className="mt-0.5 shrink-0 text-amber-300" />
           <div>
             <p className="text-xs font-medium text-amber-100">You have no recovery codes</p>
@@ -1079,7 +1079,7 @@ function RecoveryCodesPanel() {
       ) : null}
 
       {codes ? (
-        <div className="mt-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3">
+        <div className="mt-3 rounded-lg border border-amber-400/30 bg-amber-400/10 p-3">
           <p className="text-xs font-medium text-amber-200">
             Save these now. They will not be shown again. Making a new set replaces them all.
           </p>
@@ -1150,7 +1150,7 @@ function Notifications() {
           if (next) askNotifyPermission();
           toast(next ? 'Desktop notices on.' : 'Desktop notices off.', 'info');
         }}
-        className="flex w-full items-center justify-between rounded-2xl border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-left transition hover:border-ink-500"
+        className="flex w-full items-center justify-between rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-left transition hover:border-ink-500"
       >
         <span>
           <span className="block text-sm font-medium text-slate-200">Desktop notices</span>
@@ -1181,7 +1181,7 @@ function Privacy() {
   return (
     <div className="space-y-4">
       <BlockedPeople />
-      <div className="flex items-start gap-3 rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+      <div className="flex items-start gap-3 rounded-lg border border-ink-700 bg-ink-900/50 p-3">
         <ShieldCheck size={18} className="mt-0.5 shrink-0 text-tide-300" />
         <div>
           <p className="text-sm font-medium text-slate-200">How your account is kept safe</p>
@@ -1196,7 +1196,7 @@ function Privacy() {
 
       <TwoFactorPanel />
 
-      <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+      <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
         <p className="text-sm font-medium text-slate-200">Sign out</p>
         <p className="mt-0.5 text-xs text-slate-500">Ends this session on this device.</p>
         <Button
@@ -1215,7 +1215,7 @@ function Privacy() {
 function Developer() {
   return (
     <div className="space-y-4">
-      <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-4">
+      <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-4">
         <p className="flex items-center gap-2 text-sm font-semibold text-slate-100">
           <Bot size={17} className="text-tide-300" /> Bot dashboard
         </p>
@@ -1234,7 +1234,7 @@ function Developer() {
         </Button>
       </div>
 
-      <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-4">
+      <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-4">
         <p className="text-sm font-medium text-slate-200">Bots in a server</p>
         <p className="mt-1 text-xs leading-relaxed text-slate-500">
           Ask a server owner or admin to add your bot from the bot dashboard. Bots show a BOT tag,
@@ -1251,7 +1251,7 @@ function Legal() {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-4">
+      <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-4">
         <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
           <Sparkles size={15} className="text-tide-300" /> Cove {LOCAL_VERSION}
         </p>
@@ -1285,7 +1285,7 @@ function Legal() {
         </div>
       </div>
 
-      <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-4">
+      <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-4">
         <p className="text-sm font-medium text-slate-200">Where your data is</p>
         <ul className="mt-1 space-y-1 text-xs leading-relaxed text-slate-500">
           <li>Account, messages and pictures: the database chosen by this instance's operator.</li>
@@ -1309,7 +1309,7 @@ function Legal() {
 
 function UpdateCard() {
   return (
-    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+    <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
       <p className="text-sm font-medium text-slate-200">Cove {LOCAL_VERSION}</p>
       <p className="mt-0.5 text-xs text-slate-500">
         The page half of Cove updates as soon as the site does. The Windows shell checks on start,

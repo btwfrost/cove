@@ -738,7 +738,7 @@ function MessageError({ message, onRetry }: { message: string; onRetry: () => vo
       role="alert"
       className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center"
     >
-      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-ink-700 text-amber-300">
+      <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-ink-700 text-amber-300">
         !
       </div>
       <p className="font-display text-lg font-semibold text-white">Messages did not load.</p>

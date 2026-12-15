@@ -42,7 +42,7 @@ export function Danger({ guild }: { guild: Guild }) {
 
   return (
     <div className="space-y-3">
-      <div className="rounded-xl border border-ink-700 bg-ink-900/50 p-4">
+      <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-4">
         <p className="text-sm font-semibold text-slate-200">Leave this server</p>
         <p className="mt-1 text-xs text-slate-500">
           {guild.role === 'owner'
@@ -61,7 +61,7 @@ export function Danger({ guild }: { guild: Guild }) {
       </div>
 
       {guild.role === 'owner' ? (
-        <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-4">
+        <div className="rounded-lg border border-rose-500/30 bg-rose-500/5 p-4">
           <p className="text-sm font-semibold text-rose-200">Delete this server</p>
           <p className="mt-1 text-xs leading-relaxed text-rose-200/70">
             Every channel, message, invite and role is removed for everyone. There is no undo and no

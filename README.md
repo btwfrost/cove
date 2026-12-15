@@ -118,7 +118,7 @@ A picture or clip sent in a chat needs a signed-in member of that channel or tha
 
 **For people who use Cove: free.** Cove is free to use, with optional Plus and Pro plans that add more servers and a profile badge. There is no Nitro.
 
-The hosted instance runs on five small Fly machines (`shared-cpu-1x`, 256 MB) in `iad`, `lhr`, `fra`, `sin` and `sjc`. At current Fly list prices that is about **$14 a month before tax**, including the current extra-RAM charge, plus a yearly domain and any traffic above the small current amount. The database is Prisma Postgres on the free plan, Cloudflare is on the free plan, and Cloudflare TURN is optional at this size. Pictures live in the database, so there is no bucket or CDN bill. Voice is peer to peer and the API only passes small setup messages, so a long call adds no per-minute cost.
+The hosted instance runs on five small Fly machines (`shared-cpu-1x`, 256 MB) in `iad`, `lhr`, `fra`, `sin` and `sjc`. At current Fly list prices that is about **$14 a month before tax**, including the current extra-RAM charge, plus a yearly domain and any traffic above the small current amount. The database is Neon Postgres on the free plan, Cloudflare is on the free plan, and Cloudflare TURN is optional at this size. Pictures live in the database, so there is no bucket or CDN bill. Voice is peer to peer and the API only passes small setup messages, so a long call adds no per-minute cost.
 
 ## How voice stays cheap
 
@@ -174,7 +174,7 @@ Three pages ship with the app and are linked from sign-in, from account settings
 
 - `/rules` — the community rules: what may not be posted, what counts as abuse of the service, voice recording, and how reporting works.
 - `/terms` — age (13+), the account, ownership of your messages, acceptable use, ending your use, limits of responsibility, changes and law.
-- `/privacy` — what is stored (account, messages, reports), what is never stored (voice audio, readable passwords), who processes it (Cloudflare, Fly.io, Prisma, Mailjet, Google Fonts), how long, your choices, cookies, and where the data sits.
+- `/privacy` — what is stored (account, messages, reports), what is never stored (voice audio, readable passwords), who processes it (Cloudflare, Fly.io, Neon, Mailjet, Stripe, Google Fonts), how long, your choices, cookies, and where the data sits.
 
 Reports go to a `reports` table with the reporter, the target, the reason, the note and the time. Nothing is auto-deleted: the operator reads the report and acts. The reported person is never told who reported them.
 

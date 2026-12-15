@@ -91,10 +91,10 @@ export function TwoFactorPanel() {
   }
 
   return (
-    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+    <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
       <div className="flex items-start gap-3">
         <span
-          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
             enabled ? 'bg-tide-500/15 text-tide-300' : 'bg-ink-750 text-slate-400'
           }`}
         >
@@ -161,7 +161,7 @@ export function TwoFactorPanel() {
 
       {open && setup ? (
         <form onSubmit={enable} className="mt-3 space-y-3 border-t border-ink-700 pt-3">
-          <div className="rounded-xl border border-ink-700 bg-ink-850 p-3">
+          <div className="rounded-lg border border-ink-700 bg-ink-850 p-3">
             <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
               <KeyRound size={12} /> 1. Add this secret to your app
             </p>
@@ -184,7 +184,7 @@ export function TwoFactorPanel() {
             </p>
           </div>
 
-          <div className="rounded-xl border border-ink-700 bg-ink-850 p-3">
+          <div className="rounded-lg border border-ink-700 bg-ink-850 p-3">
             <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-500">
               2. Save these recovery codes
             </p>

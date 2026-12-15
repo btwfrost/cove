@@ -141,9 +141,9 @@ function BotProfileEditor({
   }
 
   return (
-    <form onSubmit={save} className="mt-4 overflow-hidden rounded-xl border border-tide-500/30 bg-black/20">
+    <form onSubmit={save} className="mt-4 overflow-hidden rounded-lg border border-tide-500/30 bg-black/20">
       <div
-        className="relative h-24 bg-gradient-to-r from-tide-500/25 via-ink-700 to-indigo-500/20"
+        className="relative h-24 bg-gradient-to-r from-tide-500/25 via-ink-700 to-tide-400/15"
         style={
           bannerUrl
             ? { backgroundImage: `url(${bannerUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
@@ -256,7 +256,7 @@ function BotProfileEditor({
           </button>
           <button
             disabled={busy || !displayName.trim()}
-            className="rounded-lg bg-tide-500 px-4 py-1.5 text-xs font-semibold text-ink-900 disabled:opacity-50"
+            className="rounded-[4px] bg-tide-500 px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
           >
             {busy ? 'Saving…' : 'Save profile'}
           </button>
@@ -309,7 +309,7 @@ function BotDirectoryEditor({
   return (
     <form
       onSubmit={save}
-      className="mt-3 rounded-xl border border-tide-500/30 bg-black/20 p-3"
+      className="mt-3 rounded-lg border border-tide-500/30 bg-black/20 p-3"
     >
       <p className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
         <Globe size={13} /> Public bot directory
@@ -361,7 +361,7 @@ function BotDirectoryEditor({
         </button>
         <button
           disabled={busy || (listed && !description.trim())}
-          className="rounded-lg bg-tide-500 px-4 py-1.5 text-xs font-semibold text-ink-900 disabled:opacity-50"
+          className="rounded-[4px] bg-tide-500 px-4 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
         >
           {busy ? 'Saving…' : 'Save listing'}
         </button>
@@ -526,7 +526,7 @@ export function BotsPage() {
       <header className="border-b border-white/10 px-5 py-4">
         <div className="mx-auto flex max-w-4xl items-center justify-between">
           <a href="/app" className="flex items-center gap-2 text-lg font-bold">
-            <span className="grid h-8 w-8 place-items-center rounded-lg bg-tide-500 text-ink-900">
+            <span className="grid h-8 w-8 place-items-center rounded-lg bg-tide-500 text-white">
               <Bot size={18} />
             </span>
             Cove bots
@@ -558,7 +558,7 @@ export function BotsPage() {
           </p>
         ) : null}
 
-        <section className="rounded-xl border border-white/10 bg-ink-850 p-4">
+        <section className="rounded-lg border border-white/10 bg-ink-850 p-4">
           <h2 className="flex items-center gap-2 text-sm font-semibold">
             <Plus size={16} /> New bot
           </h2>
@@ -585,7 +585,7 @@ export function BotsPage() {
             </label>
             <button
               disabled={busy || !name.trim() || !username.trim()}
-              className="rounded-lg bg-tide-500 px-4 py-2 text-sm font-semibold text-ink-900 disabled:opacity-50"
+              className="rounded-[4px] bg-tide-500 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
             >
               Create bot
             </button>
@@ -618,12 +618,12 @@ export function BotsPage() {
         <section className="space-y-3">
           <h2 className="text-sm font-semibold">Your bots</h2>
           {bots.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-white/10 px-4 py-8 text-center text-sm text-slate-400">
+            <p className="rounded-lg border border-dashed border-white/10 px-4 py-8 text-center text-sm text-slate-400">
               No bots yet. Make one above.
             </p>
           ) : null}
           {bots.map((bot) => (
-            <article key={bot.id} className="rounded-xl border border-white/10 bg-ink-850 p-4">
+            <article key={bot.id} className="rounded-lg border border-white/10 bg-ink-850 p-4">
               <div className="flex flex-wrap items-center gap-3">
                 {bot.avatarUrl ? (
                   <img
@@ -803,7 +803,7 @@ export function BotsPage() {
           ))}
         </section>
 
-        <section className="rounded-xl border border-white/10 bg-ink-850 p-4">
+        <section className="rounded-lg border border-white/10 bg-ink-850 p-4">
           <h2 className="text-sm font-semibold">Quick start</h2>
           <p className="mt-1 text-xs text-slate-400">
             The bot API is HTTPS + JSON. Every call sends{' '}
@@ -835,7 +835,7 @@ export function BotsPage() {
           </div>
         </section>
 
-        <section className="rounded-xl border border-white/10 bg-ink-850 p-4">
+        <section className="rounded-lg border border-white/10 bg-ink-850 p-4">
           <h2 className="text-sm font-semibold">Rules for bots</h2>
           <ul className="mt-2 space-y-1 text-xs leading-relaxed text-slate-400">
             <li>Follow the server rules and the Cove rules.</li>

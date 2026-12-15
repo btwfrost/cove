@@ -16,7 +16,7 @@ export function ScreenCard({
   muted,
   maxHeight = 'max-h-[320px]',
   fullscreen = false,
-  className = 'rounded-xl border border-ink-700 bg-black',
+  className = 'rounded-lg border border-ink-700 bg-black',
 }: {
   stream: MediaStream;
   /** The name line above the picture. */

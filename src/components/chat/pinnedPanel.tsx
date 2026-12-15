@@ -61,7 +61,7 @@ export function PinnedPanel({
   onClose={onClose}
 >
       {error ? (
-        <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-sm text-rose-200">{error}</p>
+        <p className="rounded-[4px] bg-rose-500/10 px-3 py-2 text-sm text-rose-200">{error}</p>
       ) : null}
       {pins === null && !error ? (
         <p className="px-1 py-3 text-sm text-slate-500">Loading pins…</p>
@@ -79,7 +79,7 @@ export function PinnedPanel({
       ) : null}
       <ul className="space-y-2">
         {pins?.map((message) => (
-          <li key={message.id} className="rounded-xl border border-ink-700 bg-ink-900/60 p-3">
+          <li key={message.id} className="rounded-[4px] border border-ink-700 bg-ink-850/60 p-3">
             <div className="flex items-center gap-2">
               <Avatar
                 name={message.authorName}

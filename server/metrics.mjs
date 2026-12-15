@@ -7,9 +7,9 @@ import crypto from 'node:crypto';
  * day, a fixed event name and a number. They never store an IP address, a
  * username, an email, a message, a server name or any other content.
  *
- * Each event is one statement, because Prisma Postgres counts every statement
- * against the monthly operation budget. `bumpOnce` adds a second statement
- * only on the day it first sees that key, so it stays cheap.
+ * Each event is one statement, so the database load stays small and predictable
+ * against the free compute allowance. `bumpOnce` adds a second statement only
+ * on the day it first sees that key, so it stays cheap.
  *
  * A "only once" key is an HMAC, never a raw user id or address. Set
  * METRICS_SECRET to keep keys stable across machines and restarts.

@@ -161,6 +161,8 @@ body[data-cove-theme] {
   --tide-400: 88 101 242;
   --tide-500: 71 82 196;
   --tide-600: 60 69 165;
+  --cove-panel-950: 17 18 20;
+  --cove-panel-alpha: 0.84;
   --cove-panel-900: 30 31 34;
   --cove-panel-850: 43 45 49;
   --cove-panel-800: 49 51 56;
@@ -173,21 +175,8 @@ body[data-cove-theme] {
 
 /* Midnight is the default: Discord's flat dark greys and blurple accent. */
 body[data-cove-theme='midnight'] {
-  --accent: #5865f2;
-  --tide-100: 224 227 255;
-  --tide-200: 201 205 251;
-  --tide-300: 165 176 255;
-  --tide-400: 88 101 242;
-  --tide-500: 71 82 196;
-  --tide-600: 60 69 165;
-  --cove-panel-900: 30 31 34;
-  --cove-panel-850: 43 45 49;
-  --cove-panel-800: 49 51 56;
-  --cove-panel-750: 56 58 64;
-  --cove-panel-700: 64 66 73;
-  --cove-panel-650: 78 80 88;
-  --cove-line: 120 130 150;
-  --cove-glow: 88 101 242;
+  /* Surfaces and accent come from the default palette above. */
+  --cove-panel-alpha: 1;
   background-color: #313338;
   background-image: none;
   background-attachment: scroll;
@@ -423,7 +412,7 @@ body[data-cove-theme='glass'] {
   background-color: #070d16;
   background-image:
     radial-gradient(ellipse at 8% 2%, rgb(92 164 255 / 0.4) 0%, transparent 54%),
-    radial-gradient(ellipse at 92% 18%, rgb(62 224 187 / 0.3) 0%, transparent 52%),
+    radial-gradient(ellipse at 92% 18%, rgb(139 92 255 / 0.3) 0%, transparent 52%),
     radial-gradient(ellipse at 55% 100%, rgb(160 100 255 / 0.36) 0%, transparent 58%),
     linear-gradient(145deg, #070d16 0%, #0c1826 52%, #151127 100%);
   background-attachment: fixed;
@@ -443,6 +432,7 @@ body[data-cove-theme][data-cove-accent='custom'] {
 
 /* A chosen picture wins over every built-in theme background. */
 body[data-cove-theme][data-cove-bg='custom'] {
+  --cove-panel-alpha: 0.72;
   background-color: #04070d;
   background-image:
     linear-gradient(
@@ -456,106 +446,34 @@ body[data-cove-theme][data-cove-bg='custom'] {
   background-attachment: fixed, fixed;
 }
 
-/* Ink surfaces become theme-tinted glass. The base shade is kept for text
-   contrast; the theme colour comes through at the edges and in the border. */
-body[data-cove-theme] .bg-ink-900 {
-  background-color: rgb(var(--cove-panel-900) / 0.86);
+/* Ink surfaces need no per-theme overrides: tailwind.config.js builds every
+   ink colour from --cove-panel-* and --cove-panel-alpha. */
+
+/* Discord's text hierarchy reads well on every dark panel tint. */
+body[data-cove-theme] .text-slate-100,
+body[data-cove-theme] .text-slate-200 {
+  color: #f2f3f5;
 }
 
-body[data-cove-theme] .bg-ink-850 {
-  background-color: rgb(var(--cove-panel-850) / 0.84);
+body[data-cove-theme] .text-slate-300 {
+  color: #dbdee1;
 }
 
-body[data-cove-theme] .bg-ink-800 {
-  background-color: rgb(var(--cove-panel-800) / 0.8);
+body[data-cove-theme] .text-slate-400 {
+  color: #b5bac1;
 }
 
-body[data-cove-theme] .bg-ink-750 {
-  background-color: rgb(var(--cove-panel-750) / 0.84);
-}
-
-body[data-cove-theme] .bg-ink-700 {
-  background-color: rgb(var(--cove-panel-700) / 0.86);
-}
-
-body[data-cove-theme] .bg-ink-650 {
-  background-color: rgb(var(--cove-panel-650) / 0.88);
-}
-
-/* Existing slash-opacity surfaces keep their softness but take the tint.
-   The classes are listed exactly: a substring match would also catch
-   hover:bg-ink-… classes and paint every row all the time. */
-body[data-cove-theme] .bg-ink-900\/30,
-body[data-cove-theme] .bg-ink-900\/40,
-body[data-cove-theme] .bg-ink-900\/50,
-body[data-cove-theme] .bg-ink-850\/60,
-body[data-cove-theme] .bg-ink-800\/40,
-body[data-cove-theme] .bg-ink-800\/50,
-body[data-cove-theme] .bg-ink-800\/60 {
-  background-color: rgb(var(--cove-panel-900) / 0.64);
-}
-
-body[data-cove-theme] .bg-ink-900\/60,
-body[data-cove-theme] .bg-ink-900\/70,
-body[data-cove-theme] .bg-ink-900\/80,
-body[data-cove-theme] .bg-ink-850\/70,
-body[data-cove-theme] .bg-ink-850\/80,
-body[data-cove-theme] .bg-ink-750\/60 {
-  background-color: rgb(var(--cove-panel-800) / 0.72);
-}
-
-body[data-cove-theme] .bg-ink-900\/90,
-body[data-cove-theme] .bg-ink-850\/95,
-body[data-cove-theme] .bg-ink-850\/98,
-body[data-cove-theme] .bg-ink-800\/95,
-body[data-cove-theme] .bg-ink-750\/80,
-body[data-cove-theme] .bg-ink-750\/95 {
-  background-color: rgb(var(--cove-panel-850) / 0.88);
-}
-
-body[data-cove-theme] .border-ink-700 {
-  border-color: rgb(var(--cove-line) / 0.18);
-}
-
-body[data-cove-theme] .border-ink-650 {
-  border-color: rgb(var(--cove-line) / 0.22);
-}
-
-body[data-cove-theme] .border-ink-600 {
-  border-color: rgb(var(--cove-line) / 0.24);
-}
-
-/* Hover and focus versions of the same ink surfaces. Exact classes are used
-   so a hover class cannot paint every row at rest. */
-body[data-cove-theme] .hover\:bg-ink-700:hover,
-body[data-cove-theme] .hover\:bg-ink-650:hover {
-  background-color: rgb(var(--cove-panel-700) / 0.78);
-}
-
-body[data-cove-theme] .hover\:bg-ink-800:hover {
-  background-color: rgb(var(--cove-panel-800) / 0.76);
-}
-
-body[data-cove-theme] .hover\:bg-ink-800\/70:hover,
-body[data-cove-theme] .hover\:bg-ink-800\/60:hover,
-body[data-cove-theme] .hover\:bg-ink-700\/60:hover,
-body[data-cove-theme] .hover\:bg-ink-700\/50:hover {
-  background-color: rgb(var(--cove-panel-800) / 0.68);
-}
-
-body[data-cove-theme] .hover\:bg-ink-750:hover,
-body[data-cove-theme] .hover\:bg-ink-750\/60:hover,
-body[data-cove-theme] .focus-visible\:bg-ink-750\/60:focus-visible {
-  background-color: rgb(var(--cove-panel-750) / 0.66);
-}
-
-body[data-cove-theme] .hover\:bg-ink-600:hover {
-  background-color: rgb(var(--cove-panel-650) / 0.9);
-}
-
-/* Small muted labels were hard to read on the stronger theme tints. */
 body[data-cove-theme] .text-slate-500 {
-  color: #94a3b8;
+  color: #949ba4;
+}
+
+body[data-cove-theme] .text-slate-600 {
+  color: #80848e;
+}
+
+body[data-cove-theme] .hover\:text-slate-200:hover,
+body[data-cove-theme] .hover\:text-slate-300:hover {
+  color: #dbdee1;
 }
 
 /* Settings is a full page, not a card. Keep its surface readable over a
@@ -647,148 +565,6 @@ body[data-cove-theme] *::-webkit-scrollbar-thumb:hover {
   }
 }
 
-/* ------------------------------------------------------ Discord surfaces */
-
-/* Discord Dark (the default) uses flat, exact surfaces without the translucent
-   glass tint the other themes use. These rules come last so they win. */
-body[data-cove-theme='midnight'] .bg-ink-900 {
-  background-color: #1e1f22;
-}
-body[data-cove-theme='midnight'] .bg-ink-850 {
-  background-color: #2b2d31;
-}
-body[data-cove-theme='midnight'] .bg-ink-800 {
-  background-color: #313338;
-}
-body[data-cove-theme='midnight'] .bg-ink-750 {
-  background-color: #383a40;
-}
-body[data-cove-theme='midnight'] .bg-ink-700 {
-  background-color: #404249;
-}
-body[data-cove-theme='midnight'] .bg-ink-650 {
-  background-color: #4e5058;
-}
-
-body[data-cove-theme='midnight'] .bg-ink-900\/30 {
-  background-color: rgb(30 31 34 / 0.3);
-}
-body[data-cove-theme='midnight'] .bg-ink-900\/40 {
-  background-color: rgb(30 31 34 / 0.4);
-}
-body[data-cove-theme='midnight'] .bg-ink-900\/50 {
-  background-color: rgb(30 31 34 / 0.5);
-}
-body[data-cove-theme='midnight'] .bg-ink-850\/60 {
-  background-color: rgb(43 45 49 / 0.6);
-}
-body[data-cove-theme='midnight'] .bg-ink-800\/40 {
-  background-color: rgb(49 51 56 / 0.4);
-}
-body[data-cove-theme='midnight'] .bg-ink-800\/50 {
-  background-color: rgb(49 51 56 / 0.5);
-}
-body[data-cove-theme='midnight'] .bg-ink-800\/60 {
-  background-color: rgb(49 51 56 / 0.6);
-}
-body[data-cove-theme='midnight'] .bg-ink-900\/60 {
-  background-color: rgb(30 31 34 / 0.6);
-}
-body[data-cove-theme='midnight'] .bg-ink-900\/70 {
-  background-color: rgb(30 31 34 / 0.7);
-}
-body[data-cove-theme='midnight'] .bg-ink-900\/80 {
-  background-color: #1e1f22;
-}
-body[data-cove-theme='midnight'] .bg-ink-900\/90 {
-  background-color: rgb(30 31 34 / 0.9);
-}
-body[data-cove-theme='midnight'] .bg-ink-850\/70 {
-  background-color: rgb(43 45 49 / 0.7);
-}
-body[data-cove-theme='midnight'] .bg-ink-850\/80 {
-  background-color: rgb(43 45 49 / 0.8);
-}
-body[data-cove-theme='midnight'] .bg-ink-850\/95,
-body[data-cove-theme='midnight'] .bg-ink-850\/98 {
-  background-color: #2b2d31;
-}
-body[data-cove-theme='midnight'] .bg-ink-800\/95 {
-  background-color: #313338;
-}
-body[data-cove-theme='midnight'] .bg-ink-750\/60 {
-  background-color: rgb(56 58 64 / 0.6);
-}
-body[data-cove-theme='midnight'] .bg-ink-750\/80 {
-  background-color: rgb(56 58 64 / 0.8);
-}
-body[data-cove-theme='midnight'] .bg-ink-750\/95 {
-  background-color: #383a40;
-}
-
-body[data-cove-theme='midnight'] .border-ink-700 {
-  border-color: #3f4147;
-}
-body[data-cove-theme='midnight'] .border-ink-700\/80,
-body[data-cove-theme='midnight'] .border-ink-700\/60,
-body[data-cove-theme='midnight'] .border-ink-700\/70 {
-  border-color: rgb(63 65 71 / 0.8);
-}
-body[data-cove-theme='midnight'] .border-ink-650 {
-  border-color: #3f4147;
-}
-body[data-cove-theme='midnight'] .border-ink-600 {
-  border-color: #4e5058;
-}
-
-body[data-cove-theme='midnight'] .hover\:bg-ink-800:hover {
-  background-color: #2b2d31;
-}
-body[data-cove-theme='midnight'] .hover\:bg-ink-800\/70:hover,
-body[data-cove-theme='midnight'] .hover\:bg-ink-800\/60:hover {
-  background-color: rgb(43 45 49 / 0.7);
-}
-body[data-cove-theme='midnight'] .hover\:bg-ink-750:hover,
-body[data-cove-theme='midnight'] .hover\:bg-ink-750\/60:hover,
-body[data-cove-theme='midnight'] .focus-visible\:bg-ink-750\/60:focus-visible {
-  background-color: rgb(56 58 64 / 0.7);
-}
-body[data-cove-theme='midnight'] .hover\:bg-ink-700:hover {
-  background-color: #404249;
-}
-body[data-cove-theme='midnight'] .hover\:bg-ink-700\/60:hover,
-body[data-cove-theme='midnight'] .hover\:bg-ink-700\/50:hover {
-  background-color: rgb(64 66 73 / 0.6);
-}
-body[data-cove-theme='midnight'] .hover\:bg-ink-650:hover {
-  background-color: #4e5058;
-}
-body[data-cove-theme='midnight'] .hover\:bg-ink-600:hover {
-  background-color: #5d6069;
-}
-
-/* Discord's type hierarchy on the dark theme. */
-body[data-cove-theme='midnight'] .text-slate-100,
-body[data-cove-theme='midnight'] .text-slate-200 {
-  color: #f2f3f5;
-}
-body[data-cove-theme='midnight'] .text-slate-300 {
-  color: #dbdee1;
-}
-body[data-cove-theme='midnight'] .text-slate-400 {
-  color: #b5bac1;
-}
-body[data-cove-theme='midnight'] .text-slate-500 {
-  color: #949ba4;
-}
-body[data-cove-theme='midnight'] .text-slate-600 {
-  color: #80848e;
-}
-body[data-cove-theme='midnight'] .hover\:text-slate-200:hover,
-body[data-cove-theme='midnight'] .hover\:text-slate-300:hover {
-  color: #dbdee1;
-}
-
 /* Every primary button and badge on the accent gets white text. */
 body[data-cove-theme] .bg-tide-400,
 body[data-cove-theme] .bg-tide-500,
@@ -796,6 +572,7 @@ body[data-cove-theme] .bg-tide-600 {
   color: #ffffff;
 }
 
+/* Discord Dark settings use the chat surface without blur. */
 body[data-cove-theme='midnight'] .settings-pane {
   background-color: #313338;
   backdrop-filter: none;

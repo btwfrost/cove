@@ -35,7 +35,7 @@ export function SoundSettings() {
   return (
     <div className="space-y-3">
       <div className="flex items-start gap-3">
-        <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-tide-500/10 text-tide-300">
+        <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-tide-500/10 text-tide-300">
           <Volume2 size={18} />
         </span>
         <div className="min-w-0 flex-1">
@@ -51,7 +51,7 @@ export function SoundSettings() {
         type="button"
         aria-pressed={master}
         onClick={toggleMaster}
-        className="flex w-full items-center justify-between rounded-2xl border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-left transition hover:border-ink-500"
+        className="flex w-full items-center justify-between rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-left transition hover:border-ink-500"
       >
         <span>
           <span className="block text-sm font-medium text-slate-200">All sounds</span>
@@ -60,7 +60,7 @@ export function SoundSettings() {
         <Switch on={master} />
       </button>
 
-      <div className="overflow-hidden rounded-2xl border border-ink-700 bg-ink-900/40">
+      <div className="overflow-hidden rounded-lg border border-ink-700 bg-ink-900/40">
         {SOUND_ORDER.map((name, index) => (
           <div
             key={name}

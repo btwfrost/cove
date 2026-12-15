@@ -217,7 +217,7 @@ function CreateGuild() {
         </form>
       ) : (
         <div className="space-y-4">
-          <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-3 text-xs leading-relaxed text-slate-400">
+          <div className="rounded-lg border border-ink-700 bg-ink-900/60 p-3 text-xs leading-relaxed text-slate-400">
             Add your own Discord bot to the server, then paste its token here. Cove reads
             the server once. The token is not saved. The icon, channels, categories and roles
             are copied; members and old messages are not.
@@ -251,7 +251,7 @@ function CreateGuild() {
           </Field>
           {importError ? <p className="text-xs text-rose-300">{importError}</p> : null}
           {preview ? (
-            <div className="rounded-xl border border-tide-500/30 bg-tide-500/5 p-3">
+            <div className="rounded-lg border border-tide-500/30 bg-tide-500/5 p-3">
               <p className="text-sm font-semibold text-white">{preview.name}</p>
               <p className="mt-1 text-xs text-slate-400">
                 {preview.counts.categories} categories · {preview.counts.channels} channels ·{' '}
@@ -398,11 +398,11 @@ function JoinInvite({ initialCode }: { initialCode: string }) {
               <img
                 src={preview.guild.iconUrl}
                 alt=""
-                className="h-11 w-11 shrink-0 rounded-xl object-cover"
+                className="h-11 w-11 shrink-0 rounded-lg object-cover"
               />
             ) : (
               <div
-                className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-base font-bold text-ink-900"
+                className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-base font-bold text-ink-900"
                 style={{ background: preview.guild.iconColor }}
               >
                 {preview.guild.name.slice(0, 1).toUpperCase()}
@@ -500,10 +500,10 @@ function InviteModal() {
       <div className="space-y-4">
         <div className="flex items-center gap-3 rounded-lg border border-ink-700 bg-ink-900/60 p-3">
           {guild.iconUrl ? (
-            <img src={guild.iconUrl} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" />
+            <img src={guild.iconUrl} alt="" className="h-11 w-11 shrink-0 rounded-lg object-cover" />
           ) : (
             <div
-              className="grid h-11 w-11 shrink-0 place-items-center rounded-xl text-base font-bold text-ink-900"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-base font-bold text-ink-900"
               style={{ background: guild.iconColor }}
             >
               {guild.name.slice(0, 1).toUpperCase()}
@@ -568,7 +568,7 @@ function InviteModal() {
           </Button>
         ) : null}
 
-        <p className="rounded-xl border border-ink-700 bg-ink-900/60 px-3 py-2 text-xs leading-relaxed text-slate-500">
+        <p className="rounded-lg border border-ink-700 bg-ink-900/60 px-3 py-2 text-xs leading-relaxed text-slate-500">
           This link has no expiry. Remove the server to revoke it.
         </p>
 
@@ -1071,7 +1071,7 @@ function ReportModal({
                 key={value}
                 type="button"
                 onClick={() => setReason(value)}
-                className={`rounded-xl border px-3 py-2 text-left text-sm transition ${
+                className={`rounded-lg border px-3 py-2 text-left text-sm transition ${
                   reason === value
                     ? 'border-tide-500/60 bg-tide-500/10 text-tide-100'
                     : 'border-ink-600 text-slate-300 hover:border-ink-500'
@@ -1196,7 +1196,7 @@ function ChannelPermissions({ channelId }: { channelId: string }) {
       <div className="space-y-3">
         {loading ? <p className="text-xs text-slate-400">Reading the current rules…</p> : null}
         {roles.map((role) => (
-          <div key={role.id} className="rounded-xl border border-ink-700 bg-ink-850/60 p-3">
+          <div key={role.id} className="rounded-lg border border-ink-700 bg-ink-850/60 p-3">
             <div className="flex items-center gap-2">
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-full"

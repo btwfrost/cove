@@ -65,7 +65,7 @@ export function StatusPage() {
         </p>
 
         <div
-          className={`mt-6 flex items-center gap-3 rounded-2xl border p-4 ${
+          className={`mt-6 flex items-center gap-3 rounded-lg border p-4 ${
             state === 'up'
               ? 'border-tide-500/40 bg-tide-500/10'
               : state === 'down'
@@ -97,7 +97,7 @@ export function StatusPage() {
         {status && status.servers.length > 0 ? (
           <section
             aria-labelledby="servers-title"
-            className="mt-4 rounded-2xl border border-ink-700 bg-ink-850 p-4"
+            className="mt-4 rounded-lg border border-ink-700 bg-ink-850 p-4"
           >
             <h2 id="servers-title" className="text-sm font-semibold text-slate-100">
               Where Cove runs
@@ -116,7 +116,7 @@ export function StatusPage() {
               {status.servers.map((server) => (
                 <li
                   key={server.code}
-                  className="flex items-center gap-2 rounded-xl border border-ink-700 bg-ink-900 px-3 py-2"
+                  className="flex items-center gap-2 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2"
                 >
                   <span
                     aria-hidden="true"
@@ -192,7 +192,7 @@ export function StatusPage() {
         ) : null}
 
         {!email.good ? (
-          <div className="mt-4 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4">
+          <div className="mt-4 rounded-lg border border-rose-500/40 bg-rose-500/10 p-4">
             <p className="text-sm font-semibold text-rose-100">{email.title}</p>
             <p className="mt-1 text-xs leading-relaxed text-rose-200/80">
               {email.body}
@@ -239,7 +239,7 @@ function Row({
   good: boolean;
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-ink-700 bg-ink-850 px-3 py-2.5">
+    <div className="flex items-center gap-3 rounded-lg border border-ink-700 bg-ink-850 px-3 py-2.5">
       <span className={`shrink-0 ${good ? 'text-tide-300' : 'text-rose-300'}`}>{icon}</span>
       <span className="flex-1 text-sm text-slate-300">{label}</span>
       <span className="text-sm font-medium capitalize text-slate-100">{value}</span>

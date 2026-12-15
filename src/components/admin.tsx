@@ -141,13 +141,13 @@ export function AdminPage() {
 
         <a
           href="/api/admin/users.csv"
-          className="mt-4 inline-flex items-center gap-2 rounded-xl border border-ink-600 px-3 py-2 text-sm text-slate-200 transition hover:border-ink-500 hover:text-white"
+          className="mt-4 inline-flex items-center gap-2 rounded-lg border border-ink-600 px-3 py-2 text-sm text-slate-200 transition hover:border-ink-500 hover:text-white"
         >
           Download the people list (CSV)
         </a>
 
         {error ? (
-          <div className="mt-6 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-200">
+          <div className="mt-6 rounded-lg border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-200">
             {error}
           </div>
         ) : null}
@@ -156,7 +156,7 @@ export function AdminPage() {
           <button
             type="button"
             onClick={() => setTab('reports')}
-            className={`flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition ${
+            className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition ${
               tab === 'reports' ? 'bg-ink-650 text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -168,7 +168,7 @@ export function AdminPage() {
           <button
             type="button"
             onClick={() => setTab('contact')}
-            className={`flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition ${
+            className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition ${
               tab === 'contact' ? 'bg-ink-650 text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -180,7 +180,7 @@ export function AdminPage() {
           <button
             type="button"
             onClick={() => setTab('servers')}
-            className={`flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition ${
+            className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition ${
               tab === 'servers' ? 'bg-ink-650 text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -189,7 +189,7 @@ export function AdminPage() {
           <button
             type="button"
             onClick={() => setTab('numbers')}
-            className={`flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium transition ${
+            className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition ${
               tab === 'numbers' ? 'bg-ink-650 text-white' : 'text-slate-400 hover:text-slate-200'
             }`}
           >
@@ -198,7 +198,7 @@ export function AdminPage() {
         </div>
 
         {notice ? (
-          <p className="mt-4 rounded-xl border border-tide-500/30 bg-tide-500/10 px-3 py-2 text-xs text-tide-100">
+          <p className="mt-4 rounded-lg border border-tide-500/30 bg-tide-500/10 px-3 py-2 text-xs text-tide-100">
             {notice}
           </p>
         ) : null}
@@ -207,14 +207,14 @@ export function AdminPage() {
           <ul className="mt-4 space-y-2">
             {reports === null ? <li className="text-sm text-slate-500">Loading…</li> : null}
             {reports?.length === 0 ? (
-              <li className="rounded-xl border border-ink-700 bg-ink-850 p-4 text-sm text-slate-400">
+              <li className="rounded-lg border border-ink-700 bg-ink-850 p-4 text-sm text-slate-400">
                 No reports yet.
               </li>
             ) : null}
             {reports?.map((report) => (
               <li
                 key={report.id}
-                className={`rounded-xl border p-3 ${
+                className={`rounded-lg border p-3 ${
                   report.handled ? 'border-ink-700 bg-ink-850/60 opacity-60' : 'border-ink-700 bg-ink-850'
                 }`}
               >
@@ -257,14 +257,14 @@ export function AdminPage() {
           <ul className="mt-4 space-y-2">
             {notes === null ? <li className="text-sm text-slate-500">Loading…</li> : null}
             {notes?.length === 0 ? (
-              <li className="rounded-xl border border-ink-700 bg-ink-850 p-4 text-sm text-slate-400">
+              <li className="rounded-lg border border-ink-700 bg-ink-850 p-4 text-sm text-slate-400">
                 No private messages yet.
               </li>
             ) : null}
             {notes?.map((note) => (
               <li
                 key={note.id}
-                className={`rounded-xl border p-3 ${
+                className={`rounded-lg border p-3 ${
                   note.handled ? 'border-ink-700 bg-ink-850/60 opacity-60' : 'border-ink-700 bg-ink-850'
                 }`}
               >
@@ -293,7 +293,7 @@ export function AdminPage() {
           </ul>
         ) : tab === 'servers' ? (
           <div className="mt-4 space-y-3">
-            <p className="rounded-xl border border-ink-700 bg-ink-900/50 p-3 text-xs leading-relaxed text-slate-400">
+            <p className="rounded-lg border border-ink-700 bg-ink-900/50 p-3 text-xs leading-relaxed text-slate-400">
               Any server on the public list can be removed here, even when you do not own it. A
               removal holds until you restore it: the owner cannot list the server again in the
               meantime. Both changes appear in that server's audit log, so its admins can see who
@@ -302,12 +302,12 @@ export function AdminPage() {
             <ul className="space-y-2">
               {servers === null ? <li className="text-sm text-slate-500">Loading…</li> : null}
               {servers?.length === 0 ? (
-                <li className="rounded-xl border border-ink-700 bg-ink-850 p-4 text-sm text-slate-400">
+                <li className="rounded-lg border border-ink-700 bg-ink-850 p-4 text-sm text-slate-400">
                   No server is on the public list, and none is blocked.
                 </li>
               ) : null}
               {servers?.map((server) => (
-                <li key={server.id} className="rounded-xl border border-ink-700 bg-ink-850 p-3">
+                <li key={server.id} className="rounded-lg border border-ink-700 bg-ink-850 p-3">
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-slate-100">
@@ -380,7 +380,7 @@ const METRIC_LABELS: [string, string][] = [
 function NumbersPanel({ numbers, error }: { numbers: Numbers | null; error: string | null }) {
   if (error) {
     return (
-      <p className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-200">
+      <p className="mt-4 rounded-lg border border-rose-500/40 bg-rose-500/10 p-4 text-sm text-rose-200">
         {error}
       </p>
     );
@@ -391,14 +391,14 @@ function NumbersPanel({ numbers, error }: { numbers: Numbers | null; error: stri
   const rates = numbers.rates ?? [];
   return (
     <div className="mt-4 space-y-3">
-      <p className="rounded-xl border border-ink-700 bg-ink-900/50 p-3 text-xs leading-relaxed text-slate-400">
+      <p className="rounded-lg border border-ink-700 bg-ink-900/50 p-3 text-xs leading-relaxed text-slate-400">
         Counters only: no name, address or message. Use this to see where a new person stops
         between the home page, an account, a server and the first message.
       </p>
 
       <div className="grid gap-2 sm:grid-cols-3">
         {rates.map((step) => (
-          <div key={step.id} className="rounded-xl border border-ink-700 bg-ink-850 p-3">
+          <div key={step.id} className="rounded-lg border border-ink-700 bg-ink-850 p-3">
             <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
               {step.label}
             </p>
@@ -417,7 +417,7 @@ function NumbersPanel({ numbers, error }: { numbers: Numbers | null; error: stri
         These are event rates, not a person-by-person cohort. A rate can pass 100% when people who
         signed up earlier act in this period.
       </p>
-      <div className="overflow-x-auto rounded-xl border border-ink-700">
+      <div className="overflow-x-auto rounded-lg border border-ink-700">
         <table className="w-full min-w-[640px] border-collapse text-left text-xs">
           <thead>
             <tr className="border-b border-ink-700 bg-ink-850 text-[10px] uppercase tracking-[0.12em] text-slate-500">

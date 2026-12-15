@@ -189,7 +189,7 @@ export function EmojiPicker({
             </div>
           )}
           {custom.length > 0 ? (
-            <div className="mb-2 rounded-xl border border-ink-700/70 bg-ink-900/40 p-1.5">
+            <div className="mb-2 rounded-lg border border-ink-700/70 bg-ink-900/40 p-1.5">
               <p className="px-1 pb-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-500">
                 {guild?.name ?? 'Server'} emoji
               </p>

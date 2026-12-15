@@ -226,11 +226,11 @@ export function UserProfileModal({
           </div>
 
           {person.bio ? (
-            <p className="mt-3 rounded-xl border border-ink-700 bg-ink-900/50 p-3 text-xs leading-relaxed text-slate-300">
+            <p className="mt-3 rounded-lg border border-ink-700 bg-ink-900/50 p-3 text-xs leading-relaxed text-slate-300">
               {person.bio}
             </p>
           ) : (
-            <p className="mt-3 rounded-xl border border-ink-700/60 bg-ink-900/30 p-3 text-xs text-slate-600">
+            <p className="mt-3 rounded-lg border border-ink-700/60 bg-ink-900/30 p-3 text-xs text-slate-600">
               No bio yet.
             </p>
           )}
@@ -343,7 +343,7 @@ export function UserProfileModal({
           </div>
 
           {person.isBot ? (
-            <p className="mt-3 rounded-xl border border-ink-700 bg-ink-900/40 p-2.5 text-[11px] leading-relaxed text-slate-500">
+            <p className="mt-3 rounded-lg border border-ink-700 bg-ink-900/40 p-2.5 text-[11px] leading-relaxed text-slate-500">
               Bots can send messages but cannot be friends, admins or server owners.
             </p>
           ) : null}
@@ -357,7 +357,7 @@ export function UserProfileModal({
                 <select
                   value={timeoutMinutes}
                   onChange={(event) => setTimeoutMinutes(Number(event.target.value))}
-                  className="min-w-0 flex-1 rounded-lg border border-ink-600 bg-ink-900 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-tide-500/60"
+                  className="min-w-0 flex-1 rounded-[4px] border border-ink-600 bg-ink-900 px-2 py-1.5 text-xs text-slate-200 outline-none focus:border-tide-500/60"
                   aria-label="Timeout length"
                 >
                   {TIMEOUT_CHOICES.map((choice) => (

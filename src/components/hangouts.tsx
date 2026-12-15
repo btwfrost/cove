@@ -111,7 +111,7 @@ export function HangoutsModal() {
               <Loader2 size={15} className="animate-spin" /> Loading hangouts…
             </p>
           ) : hangouts.length === 0 ? (
-            <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-5 text-center">
+            <div className="rounded-lg border border-ink-700 bg-ink-900/60 p-5 text-center">
               <UsersRound size={24} className="mx-auto text-slate-500" />
               <p className="mt-2 text-sm font-medium text-slate-200">No hangouts yet</p>
               <p className="mt-1 text-xs leading-relaxed text-slate-500">
@@ -125,9 +125,9 @@ export function HangoutsModal() {
                   <button
                     type="button"
                     onClick={() => setActive(hangout)}
-                    className="flex w-full items-center gap-3 rounded-xl border border-ink-700 bg-ink-850 px-3 py-2.5 text-left transition hover:border-ink-600 hover:bg-ink-800"
+                    className="flex w-full items-center gap-3 rounded-[4px] border border-ink-700 bg-ink-850 px-3 py-2.5 text-left transition hover:border-ink-600 hover:bg-ink-800"
                   >
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-tide-500/10 text-tide-300">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-tide-500/10 text-tide-300">
                       <MessageCircle size={17} />
                     </span>
                     <span className="min-w-0 flex-1">
@@ -200,11 +200,11 @@ function CreateHangout({
           Friends <span className="text-slate-500">({chosen.length}/9)</span>
         </p>
         {friends.length === 0 ? (
-          <p className="rounded-xl border border-ink-700 bg-ink-900/60 p-3 text-xs leading-relaxed text-slate-500">
+          <p className="rounded-lg border border-ink-700 bg-ink-900/60 p-3 text-xs leading-relaxed text-slate-500">
             Add a friend first. Hangouts are for friends, not for strangers.
           </p>
         ) : (
-          <div className="max-h-48 space-y-1 overflow-y-auto rounded-xl border border-ink-700 bg-ink-900/60 p-1.5">
+          <div className="max-h-48 space-y-1 overflow-y-auto rounded-lg border border-ink-700 bg-ink-900/60 p-1.5">
             {friends.map((friend) => {
               const on = chosen.includes(friend.id);
               return (
@@ -213,7 +213,7 @@ function CreateHangout({
                   type="button"
                   aria-pressed={on}
                   onClick={() => toggle(friend.id)}
-                  className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                  className={`flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left transition ${
                     on ? 'bg-tide-500/15 text-white' : 'text-slate-300 hover:bg-ink-800'
                   }`}
                 >
@@ -221,7 +221,7 @@ function CreateHangout({
                   <span className="min-w-0 flex-1 truncate text-sm">{friend.displayName}</span>
                   <span
                     className={`flex h-4 w-4 items-center justify-center rounded border text-[10px] ${
-                      on ? 'border-tide-400 bg-tide-400 text-ink-900' : 'border-ink-600'
+                      on ? 'border-tide-400 bg-tide-400 text-white' : 'border-ink-600'
                     }`}
                   >
                     {on ? '✓' : ''}
@@ -335,7 +335,7 @@ function HangoutChat({
         <button
           type="button"
           onClick={onBack}
-          className="rounded-lg p-1.5 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+          className="rounded-[4px] p-1.5 text-slate-400 transition hover:bg-ink-700 hover:text-white"
           aria-label="Back to hangouts"
         >
           <ArrowLeft size={16} />
@@ -354,7 +354,7 @@ function HangoutChat({
                 onClick={() => setMuted(!voice.muted)}
                 title={voice.muted ? 'Unmute' : 'Mute'}
                 aria-label={voice.muted ? 'Unmute' : 'Mute'}
-                className={`rounded-lg p-1.5 transition ${
+                className={`rounded-[4px] p-1.5 transition ${
                   voice.muted ? 'text-amber-300 hover:bg-ink-700' : 'text-slate-300 hover:bg-ink-700'
                 }`}
               >
@@ -368,7 +368,7 @@ function HangoutChat({
                 }}
                 title={camera ? 'Turn the camera off' : 'Turn the camera on'}
                 aria-label={camera ? 'Turn the camera off' : 'Turn the camera on'}
-                className={`rounded-lg p-1.5 transition ${
+                className={`rounded-[4px] p-1.5 transition ${
                   camera ? 'bg-tide-500/20 text-tide-200' : 'text-slate-300 hover:bg-ink-700'
                 }`}
               >
@@ -382,7 +382,7 @@ function HangoutChat({
                 }}
                 title={sharing ? 'Stop sharing' : 'Share screen'}
                 aria-label={sharing ? 'Stop sharing' : 'Share screen'}
-                className={`rounded-lg p-1.5 transition ${
+                className={`rounded-[4px] p-1.5 transition ${
                   sharing ? 'bg-tide-500/20 text-tide-200' : 'text-slate-300 hover:bg-ink-700'
                 }`}
               >
@@ -394,7 +394,7 @@ function HangoutChat({
                 onClick={() => leaveVoice()}
                 title="Leave the call"
                 aria-label="Leave the call"
-                className="rounded-lg p-1.5 text-rose-300 transition hover:bg-rose-500/15"
+                className="rounded-[4px] p-1.5 text-rose-300 transition hover:bg-rose-500/15"
               >
                 <PhoneOff size={15} />
               </button>
@@ -407,7 +407,7 @@ function HangoutChat({
                 startPending.current = true;
                 void joinVoice(roomId);
               }}
-              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-tide-500/30 bg-tide-500/10 px-2.5 text-xs font-medium text-tide-200 transition hover:border-tide-400 hover:text-tide-100 disabled:opacity-50"
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-[4px] border border-tide-500/40 bg-tide-500/10 px-2.5 text-xs font-medium text-tide-100 transition hover:border-tide-400 hover:bg-tide-500/15 disabled:opacity-50"
             >
               <Phone size={13} /> {voice.connecting ? 'Connecting…' : 'Start voice'}
             </button>
@@ -419,7 +419,7 @@ function HangoutChat({
           {feeds.map((feed) => (
             <div
               key={feed.userId}
-              className="overflow-hidden rounded-xl border border-ink-700 bg-black"
+              className="overflow-hidden rounded-lg border border-ink-700 bg-black"
             >
               <div className="flex items-center gap-1 px-2 py-1 text-[10px] text-slate-400">
                 <Video size={10} className="text-tide-300" />
@@ -446,12 +446,12 @@ function HangoutChat({
               local={share.local}
               controls
               maxHeight="max-h-[190px]"
-              className="rounded-xl border border-ink-700 bg-black"
+              className="rounded-lg border border-ink-700 bg-black"
             />
           ))}
         </div>
       ) : null}
-      <div className="min-h-48 flex-1 space-y-3 overflow-y-auto rounded-xl border border-ink-700 bg-ink-900/60 p-3">
+      <div className="min-h-48 flex-1 space-y-3 overflow-y-auto rounded-lg border border-ink-700 bg-ink-900/60 p-3">
         {loading ? (
           <p className="flex items-center gap-2 text-xs text-slate-500">
             <Loader2 size={13} className="animate-spin" /> Loading messages…

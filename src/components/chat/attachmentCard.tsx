@@ -27,7 +27,7 @@ export function AttachmentCard({ attachment }: { attachment: Attachment }) {
   const [preview, setPreview] = useState(false);
   return (
     <>
-      <div className="flex max-w-[340px] items-center gap-2.5 rounded-xl border border-ink-700 bg-ink-900 px-3 py-2.5">
+      <div className="flex max-w-[340px] items-center gap-2.5 rounded-lg border border-ink-700 bg-ink-900 px-3 py-2.5">
         <FileText size={20} className="shrink-0 text-tide-300" />
         <span className="min-w-0 flex-1">
           {kind ? (
@@ -133,7 +133,7 @@ function AttachmentPreview({
         role="dialog"
         aria-modal="true"
         aria-label={name}
-        className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-ink-650 bg-ink-800 shadow-2xl"
+        className="flex max-h-full w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-ink-650 bg-ink-800 shadow-2xl"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center gap-2 border-b border-ink-700 px-3 py-2">

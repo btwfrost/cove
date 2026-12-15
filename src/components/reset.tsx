@@ -125,8 +125,8 @@ export function ResetPage() {
           <Logo size={30} />
         </div>
 
-        <div className="mt-8 rounded-3xl border border-ink-700 bg-ink-850/80 p-5 shadow-panel sm:p-7">
-          <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-tide-500/10 text-tide-300">
+        <div className="mt-8 rounded-lg border border-ink-700 bg-ink-850/80 p-5 shadow-panel sm:p-7">
+          <span className="flex h-11 w-11 items-center justify-center rounded-lg bg-tide-500/10 text-tide-300">
             {stage === 'done' ? <KeyRound size={21} /> : method === 'code' ? <ShieldCheck size={21} /> : <Mail size={21} />}
           </span>
           <h1 className="mt-4 font-display text-2xl font-semibold tracking-tight text-white">
@@ -146,7 +146,7 @@ export function ResetPage() {
             <div
               role="tablist"
               aria-label="Reset method"
-              className="mt-5 grid grid-cols-2 gap-1 rounded-xl border border-ink-700 bg-ink-900 p-1"
+              className="mt-5 grid grid-cols-2 gap-1 rounded-[4px] border border-ink-700 bg-ink-900 p-1"
             >
               <button
                 type="button"
@@ -208,7 +208,7 @@ export function ResetPage() {
           {method === 'email' && stage === 'reset' ? (
             <form onSubmit={reset} className="mt-5 space-y-4">
               {notice ? (
-                <p className="rounded-xl border border-tide-500/30 bg-tide-500/10 px-3 py-2 text-xs leading-relaxed text-tide-200">
+                <p className="rounded-lg border border-tide-500/30 bg-tide-500/10 px-3 py-2 text-xs leading-relaxed text-tide-200">
                   {notice}
                 </p>
               ) : null}
@@ -312,13 +312,13 @@ export function ResetPage() {
           {stage === 'done' ? (
             <div className="mt-5">
               {notice ? (
-                <p className="mb-3 rounded-xl border border-tide-500/30 bg-tide-500/10 px-3 py-2 text-xs leading-relaxed text-tide-200">
+                <p className="mb-3 rounded-lg border border-tide-500/30 bg-tide-500/10 px-3 py-2 text-xs leading-relaxed text-tide-200">
                   {notice}
                 </p>
               ) : null}
               <a
                 href="/app"
-                className="block w-full rounded-xl px-4 py-2.5 text-center text-sm font-semibold text-ink-900"
+                className="block w-full rounded-[4px] px-4 py-2.5 text-center text-sm font-semibold text-white"
                 style={{ background: 'var(--accent)' }}
               >
                 Go to sign in
@@ -386,7 +386,7 @@ function PasswordFields({
 
 function ErrorLine({ text }: { text: string }) {
   return (
-    <p role="alert" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+    <p role="alert" className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
       {text}
     </p>
   );

@@ -321,7 +321,7 @@ function Menu({
         maxHeight: `calc(100dvh - ${MARGIN * 2}px)`,
         visibility: spot ? 'visible' : 'hidden',
       }}
-      className="fixed z-[80] animate-pop-in overflow-y-auto rounded-xl border border-ink-600 bg-ink-750 shadow-panel"
+      className="fixed z-[80] animate-pop-in overflow-y-auto rounded-lg border border-ink-600 bg-ink-750 shadow-panel"
     >
       <MenuList
         entries={entries}

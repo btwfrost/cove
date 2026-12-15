@@ -134,7 +134,7 @@ export function Emojis({ guild }: { guild: Guild }) {
       </div>
 
       {canEdit ? (
-        <div className="rounded-2xl border border-ink-700 bg-ink-850/60 p-4">
+        <div className="rounded-lg border border-ink-700 bg-ink-850/60 p-4">
           <p className="text-sm font-medium text-slate-200">Add an emoji</p>
           <div className="mt-3 flex flex-col gap-3 sm:flex-row sm:items-end">
             <label className="block flex-1">
@@ -151,7 +151,7 @@ export function Emojis({ guild }: { guild: Guild }) {
                 <span className="text-sm text-slate-500">:</span>
               </div>
             </label>
-            <label className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-2 rounded-xl border border-ink-600 px-3 text-xs font-medium text-slate-300 transition hover:border-ink-500 hover:text-white">
+            <label className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-2 rounded-lg border border-ink-600 px-3 text-xs font-medium text-slate-300 transition hover:border-ink-500 hover:text-white">
               <Upload size={14} />
               {file ? file.name.slice(0, 24) : 'Picture'}
               <input
@@ -180,13 +180,13 @@ export function Emojis({ guild }: { guild: Guild }) {
           </p>
         </div>
       ) : (
-        <p className="rounded-xl border border-ink-700 bg-ink-850/60 px-3 py-2 text-xs text-slate-400">
+        <p className="rounded-lg border border-ink-700 bg-ink-850/60 px-3 py-2 text-xs text-slate-400">
           Only the owner and admins can add emoji.
         </p>
       )}
 
       {rows.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-ink-700 px-4 py-10 text-center">
+        <div className="rounded-lg border border-dashed border-ink-700 px-4 py-10 text-center">
           <SmilePlus size={24} className="mx-auto text-slate-600" />
           <p className="mt-3 text-sm font-medium text-slate-300">No custom emoji yet</p>
           <p className="mt-1 text-xs text-slate-500">
@@ -198,7 +198,7 @@ export function Emojis({ guild }: { guild: Guild }) {
           {rows.map((emoji, index) => (
             <li
               key={emoji.id}
-              className="flex items-center gap-3 rounded-xl border border-ink-700 bg-ink-850/60 p-2.5"
+              className="flex items-center gap-3 rounded-lg border border-ink-700 bg-ink-850/60 p-2.5"
             >
               <img
                 src={emoji.url}

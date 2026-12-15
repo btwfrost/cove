@@ -800,7 +800,7 @@ app.use((err, _req, res, _next) => {
 
 await initDb().catch((error) => {
   console.error('[db] cannot reach the database:', error.message);
-  console.error('Check DATABASE_URL in .env (Prisma Console → Connect).');
+  console.error('Check DATABASE_URL in .env (Neon Console → Connect).');
   process.exit(1);
 });
 

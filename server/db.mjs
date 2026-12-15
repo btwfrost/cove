@@ -19,7 +19,7 @@ if (!configuredUrl) {
 // DB_POOLER=1 only when many serverless clients need the pooler.
 const connectionString = directNeonUrl(configuredUrl, process.env.DB_POOLER === '1');
 
-// A private CA can be supplied for a self-hosted database. Prisma Postgres and
+// A private CA can be supplied for a self-hosted database. Hosted Postgres and
 // other public hosts chain to a normal system root, so the certificate is
 // verified by default; turning verification off would let a network attacker
 // read or change every message.
@@ -28,7 +28,7 @@ const databaseCa = String(process.env.DATABASE_CA_CERT ?? '').replace(/\\n/g, '\
 export const pool = new pg.Pool({
   connectionString,
   max: Number(process.env.DB_POOL) || 6,
-  // Prisma Postgres needs TLS. A local Postgres usually does not.
+  // Hosted Postgres needs TLS. A local Postgres usually does not.
   ssl: /sslmode=(require|verify-ca|verify-full)|neon\.tech|prisma\.io/.test(connectionString)
     ? { rejectUnauthorized: true, ...(databaseCa ? { ca: databaseCa } : {}) }
     : undefined,

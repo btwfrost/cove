@@ -86,7 +86,7 @@ export function NewDmModal() {
                 type="button"
                 onClick={() => void pick(user)}
                 disabled={Boolean(busyId) || user.relation === 'self'}
-                className="flex w-full items-center gap-3 rounded-xl px-2 py-2 text-left transition hover:bg-ink-750 disabled:opacity-50"
+                className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition hover:bg-ink-750 disabled:opacity-50"
               >
                 <Avatar
                   name={user.displayName}

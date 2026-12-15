@@ -74,7 +74,7 @@ export function CameraMenu() {
             <>
               <div className="fixed inset-0 z-[75]" onClick={() => setOpen(false)} />
               <div
-                className="fixed z-[76] rounded-xl border border-ink-600 bg-ink-800 p-3 shadow-panel"
+                className="fixed z-[76] rounded-lg border border-ink-600 bg-ink-800 p-3 shadow-panel"
                 style={{ left, top, width }}
                 role="dialog"
                 aria-label="Camera options"

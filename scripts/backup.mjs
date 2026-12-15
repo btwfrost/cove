@@ -46,7 +46,7 @@ function write(stream, text) {
 
 const client = new pg.Client({
   connectionString: url,
-  // Neon and Prisma Postgres need TLS. A local Postgres usually does not.
+  // Hosted Postgres providers need TLS. A local Postgres usually does not.
   ssl: /sslmode=(require|verify-ca|verify-full)|neon\.tech|prisma\.io/.test(url)
     ? { rejectUnauthorized: true }
     : undefined,

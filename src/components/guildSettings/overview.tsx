@@ -40,7 +40,7 @@ export function Overview({ guild }: { guild: Guild }) {
 
   return (
     <form onSubmit={save} className="space-y-4">
-      <div className="overflow-hidden rounded-2xl border border-ink-700">
+      <div className="overflow-hidden rounded-lg border border-ink-700">
         <Banner color={color} height={64} />
         <div className="-mt-6 flex items-end gap-3 bg-ink-900/50 px-3 pb-3">
           <Avatar name={name || guild.name} color={color} size={52} rounded="squircle" src={guild.iconUrl} />
@@ -101,7 +101,7 @@ export function Overview({ guild }: { guild: Guild }) {
               type="button"
               disabled={!canEdit}
               onClick={() => setColor(value)}
-              className={`h-8 w-8 rounded-xl transition disabled:opacity-40 ${
+              className={`h-8 w-8 rounded-lg transition disabled:opacity-40 ${
                 color === value ? 'ring-2 ring-white ring-offset-2 ring-offset-ink-800' : ''
               }`}
               style={{ background: value }}
@@ -178,7 +178,7 @@ function WelcomeRow({ guild, canEdit }: { guild: Guild; canEdit: boolean }) {
   }
 
   return (
-    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+    <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
       <p className="text-sm font-medium text-slate-200">Join messages</p>
       <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
         New members get one greeting. Pick its channel and change its words. The default is
@@ -270,7 +270,7 @@ function TemplateRow({ guild, canEdit }: { guild: Guild; canEdit: boolean }) {
 
   if (!canEdit) return null;
   return (
-    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+    <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
       <p className="text-sm font-medium text-slate-200">Server templates</p>
       <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
         Save this server's text and voice channels, folders and roles. Use it to start a new
@@ -346,7 +346,7 @@ function DirectoryRow({ guild, isOwner }: { guild: Guild; isOwner: boolean }) {
   }
 
   return (
-    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+    <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm font-medium text-slate-200">Public directory</p>
@@ -493,7 +493,7 @@ function RetentionRow({ guild, canEdit }: { guild: Guild; canEdit: boolean }) {
   }
 
   return (
-    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+    <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
       <p className="text-sm font-medium text-slate-200">Old messages</p>
       <p className="mt-0.5 text-xs text-slate-500">
         Messages older than this are deleted. Files stay, text goes.
@@ -507,7 +507,7 @@ function RetentionRow({ guild, canEdit }: { guild: Guild; canEdit: boolean }) {
             onClick={() => void choose(option.value)}
             className={`rounded-lg px-2.5 py-1 text-xs transition ${
               days === option.value
-                ? 'bg-tide-400 font-semibold text-ink-900'
+                ? 'bg-tide-400 font-semibold text-white'
                 : 'border border-ink-600 text-slate-300 hover:text-white'
             }`}
           >
@@ -566,7 +566,7 @@ function TwoFactorRow({ guild, isOwner }: { guild: Guild; isOwner: boolean }) {
   }
 
   return (
-    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+    <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="text-sm font-medium text-slate-200">Require two-factor for admins</p>

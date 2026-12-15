@@ -28,7 +28,7 @@ export class ErrorBoundary extends Component<Props, State> {
     if (this.props.compact) {
       return (
         <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-500/15 text-rose-300">
+          <div className="flex h-12 w-12 items-center justify-center rounded-lg bg-rose-500/15 text-rose-300">
             <AlertTriangle size={22} />
           </div>
           <h2 className="font-display text-lg font-semibold text-white">This view stopped</h2>
@@ -38,7 +38,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <button
             type="button"
             onClick={this.reset}
-            className="inline-flex items-center gap-2 rounded-xl bg-ink-650 px-3.5 py-2 text-sm font-semibold text-slate-100 hover:bg-ink-600"
+            className="inline-flex items-center gap-2 rounded-lg bg-ink-650 px-3.5 py-2 text-sm font-semibold text-slate-100 hover:bg-ink-600"
           >
             <RotateCcw size={15} /> Try again
           </button>
@@ -66,7 +66,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <button
             type="button"
             onClick={this.reset}
-            className="rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-ink-700 hover:text-white"
+            className="rounded-lg px-4 py-2.5 text-sm font-semibold text-slate-300 hover:bg-ink-700 hover:text-white"
           >
             Try without reloading
           </button>

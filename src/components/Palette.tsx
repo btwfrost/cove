@@ -199,7 +199,7 @@ export function Palette({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-lg animate-pop-in overflow-hidden rounded-2xl border border-ink-600 bg-ink-800 shadow-panel">
+      <div className="w-full max-w-lg animate-pop-in overflow-hidden rounded-lg border border-ink-600 bg-ink-800 shadow-panel">
         <div className="flex items-center gap-2.5 border-b border-ink-700 px-4 py-3">
           <Search size={16} className="text-slate-500" />
           <input
@@ -261,7 +261,7 @@ export function Palette({
                 aria-current={itemIndex === index ? 'true' : undefined}
                 onMouseEnter={() => setIndex(itemIndex)}
                 onClick={() => choose(item)}
-                className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left transition ${
+                className={`flex w-full items-center gap-3 rounded-[4px] px-3 py-2.5 text-left transition ${
                   itemIndex === index ? 'bg-ink-650' : 'hover:bg-ink-700/60'
                 }`}
               >
@@ -312,7 +312,7 @@ export function Palette({
                   aria-current={row === index ? 'true' : undefined}
                   onMouseEnter={() => setIndex(row)}
                   onClick={() => openHit(hit)}
-                  className={`flex w-full items-start gap-3 rounded-xl px-3 py-2 text-left transition ${
+                  className={`flex w-full items-start gap-3 rounded-[4px] px-3 py-2 text-left transition ${
                     row === index ? 'bg-ink-650' : 'hover:bg-ink-700/60'
                   }`}
                 >

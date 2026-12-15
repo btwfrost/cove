@@ -52,7 +52,7 @@ export function PicturePicker({
       <div className="flex items-start gap-3">
         <div className="shrink-0">
           {kind === 'banner' ? (
-            <div className="w-24 overflow-hidden rounded-xl">
+            <div className="w-24 overflow-hidden rounded-lg">
               <Banner src={url} color={color} height={54} />
             </div>
           ) : (

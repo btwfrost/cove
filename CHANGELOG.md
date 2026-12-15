@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The remaining panels now match Discord Dark too: Inbox tabs and rows, thread and call panels, Hangouts, quick switch, profile cards, settings tabs, billing pages and the sign-in reset flow. Theme surfaces come from one set of CSS variables instead of per-theme override lists, so every theme still works and custom backgrounds show through. Docs now name Neon Postgres as the hosted database and the README screenshots show the new look. The app icons use the blurple mark, and stale old-look screenshots were removed from `docs/`.
+
 - The app now uses a Discord-style look throughout: the flat grey and blurple **Discord Dark** theme, a server icon rail, channel and member sidebars, chat rows, message box, friends and direct messages, sign-in card, server settings and public pages. All existing features and routes stay the same.
 
 - A renewal reminder is sent once per paid period. When the mail service answer times out, Cove keeps the claim instead of sending a second copy. `npm run check:renewals` tests this against a local database.

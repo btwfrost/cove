@@ -54,7 +54,7 @@ export function SidePanel({
             type="button"
             onClick={onClose}
             aria-label={`Close ${label.toLowerCase()}`}
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+            className="rounded-[4px] p-1.5 text-slate-400 transition hover:bg-ink-700 hover:text-white"
           >
             <X size={17} />
           </button>

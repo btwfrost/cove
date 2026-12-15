@@ -73,7 +73,7 @@ export function MentionMenu({
     <div
       role="listbox"
       aria-label="Mention someone"
-      className="absolute bottom-full left-2 z-40 mb-1 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-ink-600 bg-ink-800 p-1 shadow-panel"
+      className="absolute bottom-full left-2 z-40 mb-1 w-[min(20rem,calc(100vw-2rem))] overflow-hidden rounded-lg border border-ink-600 bg-ink-800 p-1 shadow-panel"
     >
       <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
         Mention someone

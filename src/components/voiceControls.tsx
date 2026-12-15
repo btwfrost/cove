@@ -27,7 +27,7 @@ const QUALITY_LABEL: Record<number, string> = {
 };
 
 const selectClass =
-  'w-full rounded-xl border border-ink-700 bg-ink-900/70 px-3 py-2 text-sm text-slate-200 outline-none transition focus:border-tide-500';
+  'w-full rounded-lg border border-ink-700 bg-ink-900/70 px-3 py-2 text-sm text-slate-200 outline-none transition focus:border-tide-500';
 
 /** Microphone, speaker, noise gate and voice quality. Mounted in the Account tab. */
 export function VoiceControls() {
@@ -130,7 +130,7 @@ export function VoiceControls() {
           setNoiseGate(next);
           toast(next ? 'Noise gate on.' : 'Noise gate off.', 'info');
         }}
-        className="flex w-full items-center justify-between rounded-2xl border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-left transition hover:border-ink-500"
+        className="flex w-full items-center justify-between rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-left transition hover:border-ink-500"
       >
         <span>
           <span className="block text-sm font-medium text-slate-200">Noise gate</span>
@@ -156,7 +156,7 @@ export function VoiceControls() {
           Voice quality
           <span className="normal-case tracking-normal text-slate-500">kilobits a second</span>
         </p>
-        <div className="grid grid-cols-3 gap-1 rounded-xl border border-ink-700 bg-ink-900/50 p-1">
+        <div className="grid grid-cols-3 gap-1 rounded-lg border border-ink-700 bg-ink-900/50 p-1">
           {BITRATE_CHOICES.map((value) => (
             <button
               key={value}

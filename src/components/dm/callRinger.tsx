@@ -65,7 +65,7 @@ export function CallRinger() {
   const peer = dms.find((entry) => entry.dm.id === currentId)?.dm.peer;
 
   return (
-    <div className="fixed bottom-4 right-4 z-[70] w-[min(330px,calc(100vw-2rem))] rounded-2xl border border-tide-500/40 bg-ink-850/95 p-3 shadow-[0_18px_60px_rgba(0,0,0,0.55)] backdrop-blur">
+    <div className="fixed bottom-4 right-4 z-[70] w-[min(330px,calc(100vw-2rem))] rounded-lg border border-ink-650 bg-ink-850/95 p-3 shadow-panel backdrop-blur">
       <div className="flex items-center gap-3">
         <span className="relative">
           <Avatar
@@ -101,7 +101,7 @@ export function CallRinger() {
             dismissDmCall(currentId);
             void api.declineCall(currentId);
           }}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-ink-600 px-3 py-2 text-xs text-slate-300 transition hover:border-rose-500/50 hover:text-white"
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-[4px] border border-ink-600 px-3 py-2 text-xs text-slate-300 transition hover:border-rose-500/50 hover:text-white"
         >
           <PhoneOff size={13} /> Ignore
         </button>

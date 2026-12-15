@@ -154,7 +154,7 @@ export function Invites({ guild }: { guild: Guild }) {
       </p>
 
       {canManage ? (
-        <div className="rounded-xl border border-ink-700 bg-ink-900/50 p-3">
+        <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
           <p className="text-sm font-medium text-slate-200">Limited invite</p>
           <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
             <label className="text-xs text-slate-400">
@@ -192,7 +192,7 @@ export function Invites({ guild }: { guild: Guild }) {
       {invites === null ? (
         <p className="text-sm text-slate-500">Loading invites…</p>
       ) : invites.length === 0 ? (
-        <div className="rounded-xl border border-ink-700 bg-ink-900/50 p-4 text-sm text-slate-400">
+        <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-4 text-sm text-slate-400">
           There is no live invite code.
           {canManage ? (
             <Button type="button" className="mt-3 w-full" disabled={busy} onClick={() => void rotate()}>
@@ -203,7 +203,7 @@ export function Invites({ guild }: { guild: Guild }) {
       ) : (
         <ul className="space-y-2">
           {invites.map((entry) => (
-            <li key={entry.code} className="rounded-xl border border-ink-700 bg-ink-900/50 p-3">
+            <li key={entry.code} className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
               <div className="flex items-center gap-2">
                 <code className="min-w-0 flex-1 truncate text-sm text-slate-200">{entry.code}</code>
                 <span className="shrink-0 text-[11px] text-slate-500">
@@ -253,7 +253,7 @@ export function Invites({ guild }: { guild: Guild }) {
       )}
 
       {canManage ? (
-        <div className="rounded-xl border border-ink-700 bg-ink-900/50 p-3">
+        <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
           <p className="text-sm font-medium text-slate-200">Invite by email</p>
           <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
             The invitee gets a link. It works once, then it stops. Email needs the mail

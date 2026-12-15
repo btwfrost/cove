@@ -147,7 +147,7 @@ function Choice({
   onChange: (level: 'all' | 'none') => void;
 }) {
   return (
-    <div className="rounded-xl border border-ink-700 bg-ink-900/60 p-3">
+    <div className="rounded-lg border border-ink-700 bg-ink-900/40 p-3">
       <div className="flex items-center gap-2">
         <Bell size={14} className="text-slate-400" />
         <p className="text-sm font-medium text-slate-200">{title}</p>
@@ -162,7 +162,7 @@ function Choice({
             disabled={busy}
             aria-pressed={value === level}
             onClick={() => onChange(level)}
-            className={`flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition ${
+            className={`flex min-h-[36px] flex-1 items-center justify-center gap-1.5 rounded-[4px] border px-3 text-xs font-medium transition ${
               value === level
                 ? 'border-tide-500/50 bg-tide-500/10 text-tide-200'
                 : 'border-ink-650 text-slate-400 hover:border-ink-500 hover:text-slate-200'
@@ -309,23 +309,23 @@ export function InboxModal() {
       onClose={closeModal}
       width="max-w-xl"
     >
-      <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-ink-900/70 p-1 sm:grid-cols-4">
+      <div className="mb-4 flex gap-1 overflow-x-auto border-b border-ink-700">
         {tabs.map((entry) => (
           <button
             key={entry.id}
             type="button"
             onClick={() => setTab(entry.id)}
             aria-pressed={tab === entry.id}
-            className={`flex min-h-[34px] flex-1 items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-medium transition ${
+            className={`-mb-px flex min-h-[38px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-xs font-medium transition ${
               tab === entry.id
-                ? 'bg-ink-700 text-white'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'border-tide-400 text-white'
+                : 'border-transparent text-slate-400 hover:border-ink-600 hover:text-slate-200'
             }`}
           >
             {entry.icon}
             {entry.label}
             {entry.count > 0 ? (
-              <span className="rounded-full bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-ink-900">
+              <span className="rounded-[4px] bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-white">
                 {entry.count > 99 ? '99+' : entry.count}
               </span>
             ) : null}
@@ -347,14 +347,14 @@ export function InboxModal() {
             body="When someone types @yourname in a channel you can read, it appears here."
           />
         ) : (
-          <ul className="max-h-[58vh] space-y-1.5 overflow-y-auto pr-1">
+          <ul className="max-h-[58vh] space-y-1 overflow-y-auto pr-1">
             {items.map((item) => (
               <li key={item.id}>
                 <button
                   type="button"
                   onClick={() => openMention(item)}
-                  className={`flex w-full gap-2.5 rounded-xl border px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50 ${
-                    item.readAt ? 'border-ink-700 bg-ink-900/40' : 'border-tide-500/30 bg-tide-500/5'
+                  className={`flex w-full gap-2.5 rounded-[4px] border px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50 ${
+                    item.readAt ? 'border-ink-700/70 bg-ink-850/60' : 'border-tide-500/30 bg-tide-500/5'
                   }`}
                 >
                   <Avatar
@@ -396,14 +396,14 @@ export function InboxModal() {
             body="When someone replies to one of your messages, it waits here."
           />
         ) : (
-          <ul className="max-h-[58vh] space-y-1.5 overflow-y-auto pr-1">
+          <ul className="max-h-[58vh] space-y-1 overflow-y-auto pr-1">
             {replies.map((item) => (
               <li key={item.id}>
                 <button
                   type="button"
                   onClick={() => openChannelAt(item.guildId, item.channelId)}
-                  className={`flex w-full gap-2.5 rounded-xl border px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50 ${
-                    item.readAt ? 'border-ink-700 bg-ink-900/40' : 'border-tide-500/30 bg-tide-500/5'
+                  className={`flex w-full gap-2.5 rounded-[4px] border px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50 ${
+                    item.readAt ? 'border-ink-700/70 bg-ink-850/60' : 'border-tide-500/30 bg-tide-500/5'
                   }`}
                 >
                   <Avatar
@@ -448,11 +448,11 @@ export function InboxModal() {
             body="When someone asks to be friends, the request waits here."
           />
         ) : (
-          <ul className="max-h-[58vh] space-y-1.5 overflow-y-auto pr-1">
+          <ul className="max-h-[58vh] space-y-1 overflow-y-auto pr-1">
             {requests.map((request) => (
               <li
                 key={request.user.id}
-                className="flex items-center gap-2.5 rounded-xl border border-ink-700 bg-ink-900/40 px-3 py-2.5"
+                className="flex items-center gap-2.5 rounded-[4px] border border-ink-700 bg-ink-850/60 px-3 py-2.5"
               >
                 <Avatar
                   name={request.user.displayName}
@@ -481,7 +481,7 @@ export function InboxModal() {
                   onClick={() => void answer(request, false)}
                   title="Decline"
                   aria-label="Decline"
-                  className="rounded-lg border border-ink-600 p-1.5 text-slate-400 transition hover:text-slate-200"
+                  className="rounded-[4px] border border-ink-600 p-1.5 text-slate-400 transition hover:text-slate-200"
                 >
                   <X size={13} />
                 </button>
@@ -504,7 +504,7 @@ export function InboxModal() {
             <button
               type="button"
               onClick={markAllRead}
-              className="rounded-lg border border-ink-600 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-tide-500/50 hover:text-white"
+              className="rounded-[4px] border border-ink-600 px-2 py-1 text-[11px] font-medium text-slate-300 transition hover:border-tide-500/50 hover:text-white"
             >
               Mark all read
             </button>
@@ -521,7 +521,7 @@ export function InboxModal() {
                     <button
                       type="button"
                       onClick={() => openChannelAt(row.guildId, row.channelId)}
-                      className="flex w-full items-center gap-2.5 rounded-xl border border-tide-500/30 bg-tide-500/5 px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50"
+                      className="flex w-full items-center gap-2.5 rounded-[4px] border border-tide-500/30 bg-tide-500/5 px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50"
                     >
                       <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-ink-800 text-slate-400">
                         <Hash size={15} />
@@ -534,7 +534,7 @@ export function InboxModal() {
                           {row.guildName}
                         </span>
                       </span>
-                      <span className="rounded-full bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-ink-900">
+                      <span className="rounded-[4px] bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-white">
                         {row.count > 99 ? '99+' : row.count}
                       </span>
                     </button>
@@ -558,7 +558,7 @@ export function InboxModal() {
                         setActiveDm(entry.dm.id);
                         closeModal();
                       }}
-                      className="flex w-full items-center gap-2.5 rounded-xl border border-tide-500/30 bg-tide-500/5 px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50"
+                      className="flex w-full items-center gap-2.5 rounded-[4px] border border-tide-500/30 bg-tide-500/5 px-3 py-2.5 text-left transition hover:border-ink-500 hover:bg-ink-700/50"
                     >
                       <Avatar
                         name={entry.dm.peer.displayName}
@@ -569,7 +569,7 @@ export function InboxModal() {
                       <span className="min-w-0 flex-1 truncate text-sm font-semibold text-white">
                         {entry.dm.peer.displayName}
                       </span>
-                      <span className="rounded-full bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-ink-900">
+                      <span className="rounded-[4px] bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-white">
                         {entry.unread > 99 ? '99+' : entry.unread}
                       </span>
                     </button>

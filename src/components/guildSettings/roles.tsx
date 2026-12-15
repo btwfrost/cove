@@ -149,7 +149,7 @@ export function Roles({ guild }: { guild: Guild }) {
             ['member', Users, 'Talks, joins voice, and invites people.', 'text-slate-300'],
           ] as const
         ).map(([role, Icon, text, tone]) => (
-          <div key={role} className="flex items-start gap-3 rounded-xl border border-ink-700 bg-ink-900/50 p-3">
+          <div key={role} className="flex items-start gap-3 rounded-lg border border-ink-700 bg-ink-900/50 p-3">
             <Icon size={17} className={`mt-0.5 shrink-0 ${tone}`} />
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold capitalize text-slate-100">
@@ -161,7 +161,7 @@ export function Roles({ guild }: { guild: Guild }) {
         ))}
       </div>
 
-      <div className="overflow-x-auto rounded-xl border border-ink-700">
+      <div className="overflow-x-auto rounded-lg border border-ink-700">
         <table className="w-full min-w-[380px] text-left text-xs">
           <thead className="bg-ink-900/70 text-slate-400">
             <tr>
@@ -199,7 +199,7 @@ export function Roles({ guild }: { guild: Guild }) {
         </div>
 
         {made.length === 0 && editing === null ? (
-          <p className="rounded-xl border border-ink-700 bg-ink-900/50 px-3 py-3 text-xs leading-relaxed text-slate-500">
+          <p className="rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-3 text-xs leading-relaxed text-slate-500">
             No made roles yet. A made role is a small set of powers you can hand out: for example a
             Helper who can make channels, or a Quiet role that cannot post.
           </p>
@@ -207,7 +207,7 @@ export function Roles({ guild }: { guild: Guild }) {
 
         <ul className="space-y-2">
           {made.map((role, index) => (
-            <li key={role.id} className="rounded-xl border border-ink-700 bg-ink-900/50 p-3">
+            <li key={role.id} className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
               <div className="flex flex-wrap items-center gap-2">
                 <span
                   className="h-3 w-3 shrink-0 rounded-full"
@@ -295,7 +295,7 @@ export function Roles({ guild }: { guild: Guild }) {
         </ul>
 
         {editing ? (
-          <div className="rounded-xl border border-tide-500/30 bg-ink-900/60 p-3">
+          <div className="rounded-lg border border-tide-500/30 bg-ink-900/60 p-3">
             <p className="text-sm font-semibold text-slate-200">
               {editing === 'new' ? 'New role' : 'Edit role'}
             </p>

@@ -62,7 +62,7 @@ export function DmCallDock() {
   const canShare = Boolean(voice.channelId) && !voice.connecting;
 
   return (
-    <div className="fixed bottom-4 right-4 z-[60] w-[min(330px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-tide-500/40 bg-ink-850/95 shadow-[0_18px_60px_rgba(0,0,0,0.55)] backdrop-blur">
+    <div className="fixed bottom-4 right-4 z-[60] w-[min(330px,calc(100vw-2rem))] overflow-hidden rounded-lg border border-ink-650 bg-ink-850/95 shadow-panel backdrop-blur">
       <button
         type="button"
         onClick={() => {
@@ -98,7 +98,7 @@ export function DmCallDock() {
           onClick={() => setMuted(!voice.muted)}
           title={voice.muted ? 'Unmute' : 'Mute'}
           aria-label={voice.muted ? 'Unmute' : 'Mute'}
-          className={`rounded-lg p-2 transition ${
+          className={`rounded-[4px] p-2 transition ${
             voice.muted || voice.deafened
               ? 'text-amber-300 hover:bg-ink-700'
               : 'text-slate-300 hover:bg-ink-700'
@@ -115,7 +115,7 @@ export function DmCallDock() {
           disabled={!canShare && !sharing}
           title={sharing ? 'Stop sharing' : 'Share screen'}
           aria-label={sharing ? 'Stop sharing' : 'Share screen'}
-          className={`rounded-lg p-2 transition disabled:cursor-not-allowed disabled:opacity-40 ${
+          className={`rounded-[4px] p-2 transition disabled:cursor-not-allowed disabled:opacity-40 ${
             sharing ? 'bg-tide-500/20 text-tide-200' : 'text-slate-300 hover:bg-ink-700'
           }`}
         >
@@ -130,7 +130,7 @@ export function DmCallDock() {
           disabled={voice.connecting && !camera}
           title={camera ? 'Turn the camera off' : 'Turn the camera on'}
           aria-label={camera ? 'Turn the camera off' : 'Turn the camera on'}
-          className={`rounded-lg p-2 transition disabled:cursor-not-allowed disabled:opacity-40 ${
+          className={`rounded-[4px] p-2 transition disabled:cursor-not-allowed disabled:opacity-40 ${
             camera ? 'bg-tide-500/20 text-tide-200' : 'text-slate-300 hover:bg-ink-700'
           }`}
         >
@@ -141,7 +141,7 @@ export function DmCallDock() {
           onClick={() => leaveVoice()}
           title="Leave call"
           aria-label="Leave call"
-          className="rounded-lg bg-rose-500/90 p-2 text-white transition hover:bg-rose-500"
+          className="rounded-[4px] bg-rose-500/90 p-2 text-white transition hover:bg-rose-500"
         >
           <PhoneOff size={16} />
         </button>

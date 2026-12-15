@@ -29,7 +29,7 @@ export function PushToggle() {
   }
 
   return (
-    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+    <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="flex items-center gap-1.5 text-sm font-medium text-slate-200">

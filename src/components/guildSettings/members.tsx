@@ -114,7 +114,7 @@ export function Members({ guild }: { guild: Guild }) {
         maxLength={40}
       />
 
-      <ul className="divide-y divide-ink-700/70 rounded-xl border border-ink-700">
+      <ul className="divide-y divide-ink-700/70 rounded-lg border border-ink-700">
         {shown.map((member) => {
           const mayTarget =
             member.id !== guild.members.find((one) => one.role === 'owner')?.id &&

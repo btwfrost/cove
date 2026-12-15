@@ -1,21 +1,29 @@
 /** @type {import('tailwindcss').Config} */
+
+// Panel surfaces follow the active theme through --cove-panel-* variables, so
+// one palette drives bg-ink-*, opacity modifiers, borders and hovers for every
+// theme. --cove-panel-alpha is 1 on the flat Discord Dark theme and below 1
+// where the glass themes should show their background through.
+const panel = (shade, fallback) =>
+  `rgb(var(--cove-panel-${shade}, ${fallback}) / calc(var(--cove-panel-alpha, 1) * <alpha-value>))`;
+
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
       colors: {
-        // Discord's dark surfaces: rail, sidebars, chat, inputs and borders.
+        // Discord's dark surfaces by default: rail, sidebars, chat, inputs.
         ink: {
-          950: '#111214',
-          900: '#1e1f22',
-          850: '#2b2d31',
-          800: '#313338',
-          750: '#383a40',
-          700: '#404249',
-          650: '#4e5058',
-          600: '#6d6f78',
-          500: '#80848e',
-          400: '#949ba4',
+          950: panel('950', '17 18 20'),
+          900: panel('900', '30 31 34'),
+          850: panel('850', '43 45 49'),
+          800: panel('800', '49 51 56'),
+          750: panel('750', '56 58 64'),
+          700: panel('700', '64 66 73'),
+          650: panel('650', '78 80 88'),
+          600: panel('600', '109 111 120'),
+          500: panel('500', '128 132 142'),
+          400: panel('400', '148 155 164'),
         },
         // Blurple replaces the old mint accent. Theme and Account settings can
         // still change these variables.

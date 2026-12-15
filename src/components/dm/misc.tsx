@@ -7,7 +7,7 @@ export function DmRailBadge() {
   const unread = useApp((state) => state.dms.reduce((total, entry) => total + entry.unread, 0));
   if (!unread) return null;
   return (
-    <span className="absolute -right-0.5 -top-0.5 min-w-[16px] rounded-full bg-tide-400 px-1 text-center text-[9px] font-bold leading-4 text-ink-900">
+    <span className="absolute -right-0.5 -top-0.5 min-w-[16px] rounded-full bg-tide-400 px-1 text-center text-[9px] font-bold leading-4 text-white">
       {unread > 9 ? '9+' : unread}
     </span>
   );

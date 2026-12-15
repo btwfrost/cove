@@ -67,7 +67,7 @@ export function ContactPage() {
         </p>
 
         {sent ? (
-          <div className="mt-8 rounded-2xl border border-tide-500/40 bg-tide-500/10 p-5">
+          <div className="mt-8 rounded-lg border border-tide-500/40 bg-tide-500/10 p-5">
             <p className="text-sm font-semibold text-tide-100">Message sent.</p>
             <p className="mt-1 text-sm leading-relaxed text-slate-300">
               The operator reads it and answers when there is something to say. Data requests are
@@ -94,7 +94,7 @@ export function ContactPage() {
                     key={value}
                     type="button"
                     onClick={() => setTopic(value)}
-                    className={`rounded-xl border px-3 py-2 text-left text-sm transition ${
+                    className={`rounded-lg border px-3 py-2 text-left text-sm transition ${
                       topic === value
                         ? 'border-tide-500/60 bg-tide-500/10 text-tide-100'
                         : 'border-ink-600 text-slate-300 hover:border-ink-500'
@@ -118,7 +118,7 @@ export function ContactPage() {
               />
             </Field>
 
-            <div className="rounded-xl border border-ink-700 bg-ink-900/50 p-3 text-[11px] leading-relaxed text-slate-500">
+            <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3 text-[11px] leading-relaxed text-slate-500">
               You must be signed in to send this, so the operator can answer you and so the form
               cannot be flooded. Messages are limited to three a day. This is not a public support
               desk: use the Report button for a person or a message, so the evidence is saved too.

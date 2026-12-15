@@ -98,7 +98,7 @@ export function ReactionRoleModal({
       onClose={closeModal}
     >
       <form onSubmit={save} className="space-y-4">
-        <div className="flex items-start gap-2 rounded-xl border border-tide-500/25 bg-tide-500/[0.06] px-3 py-2 text-xs leading-relaxed text-tide-100">
+        <div className="flex items-start gap-2 rounded-lg border border-tide-500/25 bg-tide-500/[0.06] px-3 py-2 text-xs leading-relaxed text-tide-100">
           <BadgeCheck size={15} className="mt-0.5 shrink-0" />
           <span>
             The message shows a small hint. A member can press the reaction under it to join the
@@ -135,7 +135,7 @@ export function ReactionRoleModal({
 
         <Field label="Role" hint={loading ? 'reading the message…' : undefined}>
           {roles.length === 0 ? (
-            <p className="rounded-xl border border-ink-700 bg-ink-850/60 px-3 py-2 text-xs text-slate-400">
+            <p className="rounded-lg border border-ink-700 bg-ink-850/60 px-3 py-2 text-xs text-slate-400">
               This server has no made roles yet. Make one in Server settings, then come back.
             </p>
           ) : (

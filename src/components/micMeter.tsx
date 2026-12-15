@@ -149,7 +149,7 @@ export function MicTest() {
         : 'good';
 
   return (
-    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+    <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
       <p className="text-sm font-medium text-slate-200">Test your microphone</p>
       <p className="mt-0.5 text-xs text-slate-500">
         Opens your mic here only. It does not join a room, and nothing is recorded.

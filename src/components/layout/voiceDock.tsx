@@ -85,7 +85,7 @@ export function VoiceDock() {
   if (voice.channelId?.startsWith('hangout:')) return null;
 
   return (
-    <div className="mx-2 mb-2 rounded-xl border border-tide-500/25 bg-tide-500/[0.07] p-3">
+    <div className="mx-2 mb-2 rounded-lg border border-tide-500/25 bg-tide-500/[0.07] p-3">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <p className="truncate text-xs font-semibold text-tide-200">
@@ -221,7 +221,7 @@ function ScreenShareLayerContent() {
       {feeds.map((feed) => (
         <div
           key={`camera-${feed.userId}`}
-          className="overflow-hidden rounded-xl border border-ink-600 bg-ink-950 shadow-panel"
+          className="overflow-hidden rounded-lg border border-ink-600 bg-ink-950 shadow-panel"
         >
           <div className="flex items-center gap-1.5 px-2 py-1.5 text-[11px] text-slate-300">
             <Video size={12} className="text-tide-300" />
@@ -243,7 +243,7 @@ function ScreenShareLayerContent() {
           title={`${nameOf(share.userId)}${share.local ? ' · your screen' : ''}`}
           local={share.local}
           maxHeight="max-h-[46vh]"
-          className="rounded-xl border border-ink-600 bg-ink-950 shadow-panel"
+          className="rounded-lg border border-ink-600 bg-ink-950 shadow-panel"
         />
       ))}
     </div>

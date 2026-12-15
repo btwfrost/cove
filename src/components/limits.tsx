@@ -46,7 +46,7 @@ export function LimitsCard({ compact = false }: { compact?: boolean }) {
   if (failed) return null;
 
   return (
-    <div className={`rounded-2xl border border-ink-700 bg-ink-900/50 ${compact ? 'p-2.5' : 'p-3'}`}>
+    <div className={`rounded-lg border border-ink-700 bg-ink-900/50 ${compact ? 'p-2.5' : 'p-3'}`}>
       {compact ? null : (
         <>
           <p className="text-sm font-medium text-slate-200">Your limits</p>

@@ -35,11 +35,11 @@ export function IncomingCall({
   onIgnore: () => void;
 }) {
   return (
-    <div className="mx-3 mt-3 flex items-center gap-3 rounded-2xl border border-tide-500/40 bg-tide-500/10 px-3 py-2.5 sm:mx-5">
+    <div className="mx-3 mt-3 flex items-center gap-3 rounded-lg border border-ink-650 bg-ink-850 px-3 py-2.5 shadow-panel sm:mx-5">
       <Avatar name={call.displayName} color={call.avatarColor} size={34} src={call.avatarUrl} />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-semibold text-tide-100">{call.displayName} is calling</p>
-        <p className="text-[11px] text-tide-200/70">One to one voice call</p>
+        <p className="truncate text-sm font-semibold text-white">{call.displayName} is calling</p>
+        <p className="text-[11px] text-slate-400">One to one voice call</p>
       </div>
       <button
         type="button"
@@ -51,7 +51,7 @@ export function IncomingCall({
       <button
         type="button"
         onClick={onIgnore}
-        className="rounded-lg border border-ink-600 px-3 py-1.5 text-xs text-slate-300 transition hover:text-white"
+        className="rounded-[4px] border border-ink-600 px-3 py-1.5 text-xs text-slate-300 transition hover:text-white"
       >
         Ignore
       </button>
@@ -86,7 +86,7 @@ export function CallBar({
   onLeave: () => void;
 }) {
   return (
-    <div className="mx-3 mb-1 flex items-center gap-2 rounded-xl border border-tide-500/30 bg-tide-500/[0.07] px-3 py-2 sm:mx-5">
+    <div className="mx-3 mb-1 flex items-center gap-2 rounded-lg border border-ink-700 bg-ink-850/80 px-3 py-2 sm:mx-5">
       <Avatar
         name={peer.displayName}
         color={peer.avatarColor}
@@ -95,7 +95,7 @@ export function CallBar({
         speaking={speaking && !muted}
       />
       <div className="min-w-0 flex-1">
-        <p className="truncate text-xs font-semibold text-tide-100">
+        <p className="truncate text-xs font-semibold text-white">
           {connecting ? `Calling ${peer.displayName}…` : `In a call with ${peer.displayName}`}
         </p>
         <p className="flex items-center gap-1.5 text-[10px] text-slate-400">
@@ -107,7 +107,7 @@ export function CallBar({
         type="button"
         onClick={onMute}
         title={muted ? 'Unmute' : 'Mute'}
-        className={`rounded-lg p-1.5 transition ${
+        className={`rounded-[4px] p-1.5 transition ${
           muted ? 'text-amber-300 hover:bg-ink-700' : 'text-slate-400 hover:bg-ink-700'
         }`}
       >
@@ -120,7 +120,7 @@ export function CallBar({
         title={sharing ? 'Stop sharing' : 'Share screen'}
         aria-label={sharing ? 'Stop sharing' : 'Share screen'}
         aria-pressed={sharing}
-        className={`rounded-lg p-1.5 transition disabled:cursor-not-allowed disabled:opacity-40 ${
+        className={`rounded-[4px] p-1.5 transition disabled:cursor-not-allowed disabled:opacity-40 ${
           sharing ? 'bg-tide-500/20 text-tide-200' : 'text-slate-400 hover:bg-ink-700'
         }`}
       >
@@ -133,7 +133,7 @@ export function CallBar({
         title={camera ? 'Turn the camera off' : 'Turn the camera on'}
         aria-label={camera ? 'Turn the camera off' : 'Turn the camera on'}
         aria-pressed={camera}
-        className={`rounded-lg p-1.5 transition disabled:cursor-not-allowed disabled:opacity-40 ${
+        className={`rounded-[4px] p-1.5 transition disabled:cursor-not-allowed disabled:opacity-40 ${
           camera ? 'bg-tide-500/20 text-tide-200' : 'text-slate-400 hover:bg-ink-700'
         }`}
       >
@@ -144,7 +144,7 @@ export function CallBar({
         type="button"
         onClick={onLeave}
         title="Leave call"
-        className="rounded-lg bg-rose-500/90 p-1.5 text-white transition hover:bg-rose-500"
+        className="rounded-[4px] bg-rose-500/90 p-1.5 text-white transition hover:bg-rose-500"
       >
         <PhoneOff size={15} />
       </button>
@@ -165,7 +165,7 @@ export function DmScreens() {
       {feeds.map((feed) => (
         <div
           key={`camera-${feed.userId}`}
-          className="overflow-hidden rounded-xl border border-ink-700 bg-black"
+          className="overflow-hidden rounded-lg border border-ink-700 bg-black"
         >
           <div className="flex items-center gap-2 px-2 py-1">
             <Video size={11} className="text-tide-300" />

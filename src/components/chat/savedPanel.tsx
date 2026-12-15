@@ -105,7 +105,7 @@ export function SavedPanel({ onClose }: { onClose: () => void }) {
               type="button"
               onClick={() => setQuery('')}
               aria-label="Clear the search"
-              className="absolute right-1 top-1/2 -translate-y-1/2 rounded-md p-1 text-slate-500 hover:text-white"
+              className="absolute right-1 top-1/2 -translate-y-1/2 rounded-[4px] p-1 text-slate-500 hover:text-white"
             >
               <X size={12} />
             </button>
@@ -114,7 +114,7 @@ export function SavedPanel({ onClose }: { onClose: () => void }) {
       }
     >
       {error ? (
-        <p className="rounded-xl bg-rose-500/10 px-3 py-2 text-sm text-rose-200">{error}</p>
+        <p className="rounded-[4px] bg-rose-500/10 px-3 py-2 text-sm text-rose-200">{error}</p>
       ) : null}
       {items === null && !error ? (
         <p className="px-1 py-3 text-sm text-slate-500">Loading saved messages…</p>
@@ -138,7 +138,7 @@ export function SavedPanel({ onClose }: { onClose: () => void }) {
         {shown?.map((message) => (
           <li
             key={message.id}
-            className="rounded-xl border border-ink-700 bg-ink-900/60 p-3 transition hover:border-ink-600"
+            className="rounded-[4px] border border-ink-700 bg-ink-850/60 p-3 transition hover:border-ink-600"
           >
             <div className="flex items-center gap-2">
               <Avatar
@@ -168,7 +168,7 @@ export function SavedPanel({ onClose }: { onClose: () => void }) {
                       src={file.url}
                       alt={file.name || 'Saved picture'}
                       loading="lazy"
-                      className="max-h-24 w-auto max-w-full rounded-lg border border-ink-700"
+                      className="max-h-24 w-auto max-w-full rounded-md border border-ink-700"
                     />
                   ) : (
                     <AttachmentCard key={`${file.url}-${index}`} attachment={file} />
@@ -183,7 +183,7 @@ export function SavedPanel({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 onClick={() => open(message)}
-                className="inline-flex min-w-0 items-center gap-1.5 rounded-lg border border-ink-600 px-2 py-1 text-[11px] font-medium text-slate-200 transition hover:border-tide-500/50 hover:text-tide-100"
+                className="inline-flex min-w-0 items-center gap-1.5 rounded-[4px] border border-ink-600 px-2 py-1 text-[11px] font-medium text-slate-200 transition hover:border-tide-500/50 hover:text-tide-100"
               >
                 <ExternalLink size={11} className="shrink-0" />
                 <span className="truncate">
@@ -203,7 +203,7 @@ export function SavedPanel({ onClose }: { onClose: () => void }) {
               <button
                 type="button"
                 onClick={() => void remove(message)}
-                className="ml-auto rounded-md p-1 text-slate-500 transition hover:bg-ink-700 hover:text-rose-300"
+                className="ml-auto rounded-[4px] p-1 text-slate-500 transition hover:bg-ink-700 hover:text-rose-300"
                 title="Remove from saved"
                 aria-label="Remove from saved"
               >

@@ -276,7 +276,7 @@ export function PlanCard() {
     : null;
 
   return (
-    <section className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+    <section className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
@@ -311,7 +311,7 @@ export function PlanCard() {
           return (
             <div
               key={plan.id}
-              className={`flex flex-col rounded-xl border p-3 ${
+              className={`flex flex-col rounded-lg border p-3 ${
                 active ? 'border-tide-500/40 bg-tide-500/10' : 'border-ink-700 bg-ink-850'
               }`}
             >
@@ -356,7 +356,7 @@ export function PlanCard() {
         })}
       </div>
 
-      <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-xs leading-relaxed text-slate-300">
+      <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-2.5 text-xs leading-relaxed text-slate-300">
         <input
           type="checkbox"
           checked={agree}
@@ -476,13 +476,13 @@ export function DonatePage() {
       {notice ? (
         <p
           role="status"
-          className="mx-auto mt-6 max-w-xl rounded-xl border border-tide-500/40 bg-tide-500/10 px-4 py-3 text-center text-sm text-tide-100"
+          className="mx-auto mt-6 max-w-xl rounded-lg border border-tide-500/40 bg-tide-500/10 px-4 py-3 text-center text-sm text-tide-100"
         >
           {notice}
         </p>
       ) : null}
 
-      <section className="mx-auto mt-6 max-w-2xl rounded-2xl border border-ink-700 bg-gradient-to-br from-ink-850 to-ink-900 p-5 sm:p-6">
+      <section className="mx-auto mt-6 max-w-2xl rounded-lg border border-ink-700 bg-ink-850 p-5 sm:p-6">
         <div className="flex items-center gap-2">
           <Heart size={18} className="text-rose-300" />
           <h2 className="font-display text-xl font-semibold text-white">Pick an amount</h2>
@@ -499,25 +499,25 @@ export function DonatePage() {
       <section className="mx-auto mt-4 grid max-w-2xl gap-2 text-sm sm:grid-cols-2">
         <a
           href="/faq"
-          className="rounded-xl border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
+          className="rounded-lg border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
         >
           Questions about Cove
         </a>
         <a
           href="/contact"
-          className="rounded-xl border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
+          className="rounded-lg border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
         >
           Ask the operator
         </a>
         <a
           href="/plans"
-          className="rounded-xl border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
+          className="rounded-lg border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
         >
           See paid plans
         </a>
         <a
           href="/support"
-          className="rounded-xl border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
+          className="rounded-lg border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
         >
           Get help
         </a>
@@ -536,14 +536,14 @@ function PublicPlanCard({ plan }: { plan: Plan }) {
 
   return (
     <article
-      className={`flex flex-col rounded-2xl border p-5 ${
+      className={`flex flex-col rounded-lg border p-5 ${
         plan.id === 'plus'
           ? 'border-tide-500/50 bg-tide-500/[0.07]'
           : 'border-ink-700 bg-ink-850'
       }`}
     >
       {plan.id === 'plus' ? (
-        <span className="mb-2 w-fit rounded-full bg-tide-400 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-ink-900">
+        <span className="mb-2 w-fit rounded-[4px] bg-tide-400 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
           Most popular
         </span>
       ) : null}
@@ -564,14 +564,14 @@ function PublicPlanCard({ plan }: { plan: Plan }) {
       {plan.id === 'free' ? (
         <a
           href={user ? '/app' : '/app?mode=register'}
-          className="mt-5 inline-flex min-h-10 items-center justify-center rounded-xl border border-ink-600 px-4 text-sm font-semibold text-slate-200 transition hover:bg-ink-700"
+          className="mt-5 inline-flex min-h-10 items-center justify-center rounded-[4px] border border-ink-600 px-4 text-sm font-semibold text-slate-200 transition hover:bg-ink-700"
         >
           {user ? 'Open Cove' : 'Start free'}
         </a>
       ) : user ? (
         <a
           href="/settings/account"
-          className={`mt-5 inline-flex min-h-10 items-center justify-center rounded-xl px-4 text-sm font-semibold transition ${
+          className={`mt-5 inline-flex min-h-10 items-center justify-center rounded-[4px] px-4 text-sm font-semibold transition ${
             active
               ? 'border border-ink-600 text-slate-200 hover:bg-ink-700'
               : 'bg-tide-400 text-white hover:bg-tide-500'
@@ -582,7 +582,7 @@ function PublicPlanCard({ plan }: { plan: Plan }) {
       ) : (
         <a
           href="/app?mode=register"
-          className="mt-5 inline-flex min-h-10 items-center justify-center rounded-xl border border-ink-600 px-4 text-sm font-semibold text-slate-200 transition hover:bg-ink-700"
+          className="mt-5 inline-flex min-h-10 items-center justify-center rounded-[4px] border border-ink-600 px-4 text-sm font-semibold text-slate-200 transition hover:bg-ink-700"
         >
           Make an account to upgrade
         </a>
@@ -612,7 +612,7 @@ export function PlansPage() {
         ))}
       </section>
 
-      <section className="mt-4 flex flex-col gap-2 rounded-2xl border border-ink-700 bg-ink-850 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <section className="mt-4 flex flex-col gap-2 rounded-lg border border-ink-700 bg-ink-850 p-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <p className="text-sm font-medium text-white">
             {user ? `You are on ${planLabel(user.plan)}.` : 'Plans belong to an account.'}
@@ -708,7 +708,7 @@ export function SupportPage() {
             <a
               key={`${entry.href}:${entry.title}`}
               href={entry.href}
-              className="group rounded-2xl border border-ink-700 bg-ink-850 p-4 transition hover:border-tide-500/40 hover:bg-ink-800"
+              className="group rounded-lg border border-ink-700 bg-ink-850 p-4 transition hover:border-tide-500/40 hover:bg-ink-800"
             >
               <p className="flex items-center gap-2 text-sm font-semibold text-white">
                 <Icon size={16} className="text-tide-300" />
@@ -723,7 +723,7 @@ export function SupportPage() {
         })}
       </section>
 
-      <section className="mt-4 grid gap-2 rounded-2xl border border-ink-700 bg-ink-850 p-4 sm:grid-cols-2">
+      <section className="mt-4 grid gap-2 rounded-lg border border-ink-700 bg-ink-850 p-4 sm:grid-cols-2">
         <a
           href="/contact"
           className="flex items-center justify-center gap-2 rounded-[3px] bg-tide-400 px-4 py-3 text-sm font-semibold text-white transition hover:bg-tide-500"
@@ -732,7 +732,7 @@ export function SupportPage() {
         </a>
         <a
           href="/status"
-          className="flex items-center justify-center gap-2 rounded-xl border border-ink-600 px-4 py-3 text-sm font-semibold text-slate-200 transition hover:bg-ink-700"
+          className="flex items-center justify-center gap-2 rounded-[4px] border border-ink-600 px-4 py-3 text-sm font-semibold text-slate-200 transition hover:bg-ink-700"
         >
           Check the service status <ArrowRight size={15} />
         </a>

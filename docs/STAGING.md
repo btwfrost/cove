@@ -14,8 +14,8 @@ the production bucket or the production domain.
    fly postgres attach cove-staging-db --app cove-staging   # sets DATABASE_URL
    ```
 
-   A Neon or Prisma Postgres database also works. Use a separate database for
-   staging; never reuse the live one.
+   A Neon Postgres database also works. Use a separate database for staging;
+   never reuse the live one.
 
 2. Set the secrets (the app refuses to start without a real `DATABASE_URL` and
    `SITE_ORIGIN`):

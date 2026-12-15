@@ -103,7 +103,7 @@ export function Audit({ guild }: { guild: Guild }) {
       </div>
 
       {error ? (
-        <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+        <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
           {error}
         </p>
       ) : null}
@@ -111,7 +111,7 @@ export function Audit({ guild }: { guild: Guild }) {
       {entries === null ? (
         <p className="text-sm text-slate-500">Loading…</p>
       ) : entries.length === 0 ? (
-        <div className="rounded-xl border border-ink-700 bg-ink-900/50 px-3 py-6 text-center">
+        <div className="rounded-lg border border-ink-700 bg-ink-900/50 px-3 py-6 text-center">
           <p className="text-sm text-slate-400">Nothing yet.</p>
           <p className="mt-1 text-xs text-slate-500">
             Kicks, bans, timeouts and role changes appear here.
@@ -119,7 +119,7 @@ export function Audit({ guild }: { guild: Guild }) {
         </div>
       ) : (
         <div className="space-y-2">
-          <ol className="divide-y divide-ink-700/70 rounded-xl border border-ink-700">
+          <ol className="divide-y divide-ink-700/70 rounded-lg border border-ink-700">
             {entries.map((entry) => (
               <li key={entry.id} className="px-3 py-2.5">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
@@ -146,7 +146,7 @@ export function Audit({ guild }: { guild: Guild }) {
               type="button"
               disabled={loading}
               onClick={() => void loadOlder()}
-              className="w-full rounded-xl border border-ink-700 px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-tide-500/50 hover:text-white disabled:opacity-50"
+              className="w-full rounded-lg border border-ink-700 px-3 py-2 text-xs font-medium text-slate-300 transition hover:border-tide-500/50 hover:text-white disabled:opacity-50"
             >
               {loading ? 'Loading…' : 'Load older entries'}
             </button>

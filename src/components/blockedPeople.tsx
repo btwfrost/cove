@@ -45,7 +45,7 @@ export function BlockedPeople() {
   }
 
   return (
-    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+    <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
       <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
         <Ban size={15} className="text-rose-300" /> Blocked people
       </p>
