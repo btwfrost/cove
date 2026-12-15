@@ -157,7 +157,7 @@ export function UserProfileModal({
         aria-modal="true"
         aria-label={`${person.displayName}'s profile`}
         onClick={(event) => event.stopPropagation()}
-        className="my-auto w-full max-w-sm overflow-hidden rounded-2xl border border-ink-600 bg-ink-850 shadow-panel"
+        className="my-auto w-full max-w-sm overflow-hidden rounded-lg border border-ink-900 bg-ink-850 shadow-panel"
       >
         <div className="relative">
           <Banner src={person.bannerUrl} color={person.avatarColor} height={104} />

@@ -341,7 +341,7 @@ export function applyAccent(accent?: string | null) {
 }
 
 export const ACCENTS = [
-  '#3ee0bb',
+  '#5865f2',
   '#7c9cff',
   '#f7a3ff',
   '#ffb86b',

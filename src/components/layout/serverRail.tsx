@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Compass, Gem, HelpCircle, MessageSquare, Plus } from 'lucide-react';
+import { Compass, Plus } from 'lucide-react';
 import { dmUnread, incomingRequests, openDms, openGuild, openModal, useApp } from '../../lib/store';
 import type { Guild } from '../../lib/types';
 import { Logo } from '../ui';
@@ -12,59 +12,40 @@ export function GuildRail() {
   const voiceChannelId = useApp((state) => state.voice.channelId);
   const view = useApp((state) => state.view);
   const dmBadge = useApp((state) => dmUnread(state) + incomingRequests(state));
+  const home = view === 'dms' || view === 'friends';
 
   return (
-    <nav className="flex h-full w-[68px] shrink-0 flex-col items-center gap-2 border-r border-white/[0.04] bg-ink-900 py-3">
-      <button
-        type="button"
-        onClick={() => {
-          const event = new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true });
-          window.dispatchEvent(event);
-        }}
-        className="group relative flex h-11 w-11 items-center justify-center rounded-2xl bg-white/[0.06] transition hover:rounded-xl hover:bg-white/[0.1]"
-        title="Quick switch (Ctrl K)"
-      >
-        <Logo size={30} />
-      </button>
-
-      <a
-        href="/support"
-        className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 transition hover:bg-ink-800 hover:text-white"
-        title="Help and support"
-        aria-label="Help and support"
-      >
-        <HelpCircle size={17} />
-      </a>
-      <a
-        href="/settings/account"
-        className="flex h-8 w-8 items-center justify-center rounded-xl text-tide-300 transition hover:bg-tide-500/10 hover:text-tide-100"
-        title="Plans and account upgrade"
-        aria-label="Plans and account upgrade"
-      >
-        <Gem size={16} />
-      </a>
-
-      <button
-        type="button"
-        onClick={openDms}
-        className={`relative flex h-11 w-11 items-center justify-center rounded-2xl transition ${
-          view === 'dms' || view === 'friends'
-            ? 'rounded-xl bg-tide-500/15 text-tide-300'
-            : 'bg-ink-800 text-slate-300 hover:rounded-xl hover:bg-ink-700 hover:text-white'
-        }`}
-        title="Direct messages"
-      >
-        <MessageSquare size={19} />
-        {dmBadge > 0 ? (
-          <span className="absolute -right-0.5 -top-0.5 min-w-[16px] rounded-full bg-tide-400 px-1 text-center text-[9px] font-bold leading-4 text-ink-900">
-            {dmBadge > 9 ? '9+' : dmBadge}
+    <nav
+      aria-label="Servers"
+      className="flex h-full w-[72px] shrink-0 flex-col items-center bg-ink-900"
+    >
+      <div className="flex w-full shrink-0 flex-col items-center pt-2">
+        <button
+          type="button"
+          onClick={openDms}
+          className="group relative flex h-12 w-full items-center justify-center"
+          title="Direct messages"
+          aria-label="Direct messages"
+        >
+          <span
+            className={`absolute left-0 top-1/2 w-1 -translate-y-1/2 rounded-r-full bg-white transition-all duration-200 ${
+              home ? 'h-10' : 'h-0 group-hover:h-5'
+            }`}
+          />
+          <span className="transition-transform duration-150 group-hover:scale-[1.03]">
+            <Logo size={48} />
           </span>
-        ) : null}
-      </button>
+          {dmBadge > 0 ? (
+            <span className="absolute right-1 top-0 min-w-[18px] rounded-full border-[3px] border-ink-900 bg-[#f23f43] px-1 text-center text-[11px] font-bold leading-[16px] text-white">
+              {dmBadge > 99 ? '99+' : dmBadge > 9 ? '9+' : dmBadge}
+            </span>
+          ) : null}
+        </button>
+      </div>
 
-      <div className="my-1 h-px w-8 bg-ink-700" />
+      <div className="my-2 h-0.5 w-8 shrink-0 rounded-full bg-ink-700" />
 
-      <div className="flex w-full flex-1 flex-col items-center gap-2 overflow-y-auto pb-2">
+      <div className="rail-scroll flex w-full flex-1 flex-col items-center gap-2 overflow-y-auto pb-2">
         {guilds.map((guild) => (
           <GuildIcon
             key={guild.id}
@@ -80,19 +61,25 @@ export function GuildRail() {
         <button
           type="button"
           onClick={() => openModal({ kind: 'create-guild' })}
-          className="flex h-11 w-11 items-center justify-center rounded-2xl border border-dashed border-ink-600 text-tide-400 transition hover:rounded-xl hover:border-tide-500 hover:bg-tide-500/10"
+          className="group relative flex h-12 w-full items-center justify-center"
           title="Create a server"
+          aria-label="Create a server"
         >
-          <Plus size={20} />
+          <span className="flex h-12 w-12 items-center justify-center rounded-[16px] bg-ink-800 text-[#23a55a] transition-all duration-200 group-hover:rounded-[14px] group-hover:bg-[#23a55a] group-hover:text-white">
+            <Plus size={24} />
+          </span>
         </button>
 
         <button
           type="button"
           onClick={() => openModal({ kind: 'join-invite' })}
-          className="flex h-11 w-11 items-center justify-center rounded-2xl border border-ink-700 text-slate-400 transition hover:rounded-xl hover:bg-ink-800 hover:text-white"
+          className="group relative flex h-12 w-full items-center justify-center"
           title="Join with an invite"
+          aria-label="Join with an invite"
         >
-          <Compass size={19} />
+          <span className="flex h-12 w-12 items-center justify-center rounded-[16px] bg-ink-800 text-[#23a55a] transition-all duration-200 group-hover:rounded-[14px] group-hover:bg-[#23a55a] group-hover:text-white">
+            <Compass size={24} />
+          </span>
         </button>
       </div>
     </nav>
@@ -118,16 +105,16 @@ function GuildIcon({
       type="button"
       onClick={onClick}
       title={guild.name}
-      className="group relative flex w-full items-center justify-center"
+      className="group relative flex h-12 w-full items-center justify-center"
     >
       <span
-        className={`absolute left-0 w-1 rounded-r-full bg-white transition-all ${
-          active ? 'h-8' : 'h-0 group-hover:h-4'
+        className={`absolute left-0 top-1/2 w-1 -translate-y-1/2 rounded-r-full bg-white transition-all duration-200 ${
+          active ? 'h-10' : 'h-0 group-hover:h-5'
         }`}
       />
       <span
-        className={`flex h-11 w-11 items-center justify-center overflow-hidden text-sm font-bold text-ink-900 transition-all ${
-          active ? 'rounded-xl' : 'rounded-2xl group-hover:rounded-xl'
+        className={`flex h-12 w-12 items-center justify-center overflow-hidden text-[15px] font-semibold text-white transition-all duration-200 ${
+          active ? 'rounded-[14px]' : 'rounded-[16px] group-hover:rounded-[14px]'
         }`}
         style={{ background: `linear-gradient(145deg, ${guild.iconColor}, ${guild.iconColor}c0)` }}
       >
@@ -145,7 +132,7 @@ function GuildIcon({
         )}
       </span>
       {hasVoice ? (
-        <span className="absolute bottom-0.5 right-2 h-2 w-2 rounded-full bg-tide-400 ring-2 ring-ink-900" />
+        <span className="absolute bottom-0 right-0.5 h-3 w-3 rounded-full bg-[#23a55a] ring-[3px] ring-ink-900" />
       ) : null}
     </button>
   );

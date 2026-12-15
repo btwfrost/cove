@@ -13,7 +13,7 @@ import { ReactionRoleModal } from './reactionRole';
 import { HangoutsModal } from './hangouts';
 import { InboxModal, NotificationModal } from './notifications';
 
-const COLORS = ['#3ee0bb', '#7c9cff', '#f7a3ff', '#ffb86b', '#ff7a8a', '#9fe870', '#8cd6ff', '#c6a4ff'];
+const COLORS = ['#5865f2', '#7c9cff', '#f7a3ff', '#ffb86b', '#ff7a8a', '#9fe870', '#8cd6ff', '#c6a4ff'];
 
 export function Modals() {
   const modal = useApp((state) => state.modal);
@@ -154,12 +154,12 @@ function CreateGuild() {
       subtitle="A home for your people. You can rename it later."
       onClose={closeModal}
     >
-      <div className="mb-4 grid grid-cols-2 rounded-xl border border-ink-700 bg-ink-900 p-1 text-sm">
+      <div className="mb-4 grid grid-cols-2 rounded-[4px] bg-ink-900 p-1 text-sm">
         <button
           type="button"
           onClick={() => setMode('new')}
-          className={`rounded-lg px-3 py-2 font-medium transition ${
-            mode === 'new' ? 'bg-ink-650 text-white' : 'text-slate-400 hover:text-slate-200'
+          className={`rounded-[3px] px-3 py-1.5 font-medium transition ${
+            mode === 'new' ? 'bg-ink-650 text-white' : 'text-ink-400 hover:text-[#dbdee1]'
           }`}
         >
           New server
@@ -167,8 +167,8 @@ function CreateGuild() {
         <button
           type="button"
           onClick={() => setMode('discord')}
-          className={`rounded-lg px-3 py-2 font-medium transition ${
-            mode === 'discord' ? 'bg-ink-650 text-white' : 'text-slate-400 hover:text-slate-200'
+          className={`rounded-[3px] px-3 py-1.5 font-medium transition ${
+            mode === 'discord' ? 'bg-ink-650 text-white' : 'text-ink-400 hover:text-[#dbdee1]'
           }`}
         >
           Import from Discord
@@ -196,7 +196,7 @@ function CreateGuild() {
                   key={value}
                   type="button"
                   onClick={() => setColor(value)}
-                  className={`h-8 w-8 rounded-xl transition ${
+                  className={`h-8 w-8 rounded-full transition ${
                     color === value ? 'ring-2 ring-white ring-offset-2 ring-offset-ink-800' : ''
                   }`}
                   style={{ background: value }}
@@ -393,7 +393,7 @@ function JoinInvite({ initialCode }: { initialCode: string }) {
         </Field>
 
         {preview ? (
-          <div className="flex items-center gap-3 rounded-2xl border border-tide-500/30 bg-tide-500/[0.06] p-3">
+          <div className="flex items-center gap-3 rounded-lg border border-tide-500/30 bg-tide-500/[0.06] p-3">
             {preview.guild.iconUrl ? (
               <img
                 src={preview.guild.iconUrl}
@@ -498,7 +498,7 @@ function InviteModal() {
       onClose={closeModal}
     >
       <div className="space-y-4">
-        <div className="flex items-center gap-3 rounded-2xl border border-ink-700 bg-ink-900/60 p-3">
+        <div className="flex items-center gap-3 rounded-lg border border-ink-700 bg-ink-900/60 p-3">
           {guild.iconUrl ? (
             <img src={guild.iconUrl} alt="" className="h-11 w-11 shrink-0 rounded-xl object-cover" />
           ) : (

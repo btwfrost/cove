@@ -37,14 +37,14 @@ function renderToken(
   }
   if (token.startsWith('**') && token.endsWith('**')) {
     return (
-      <strong key={key} className="font-semibold text-slate-100">
+      <strong key={key} className="font-bold text-inherit">
         {token.slice(2, -2)}
       </strong>
     );
   }
   if (token.startsWith('~~') && token.endsWith('~~')) {
     return (
-      <span key={key} className="text-slate-400 line-through">
+      <span key={key} className="text-ink-400 line-through">
         {token.slice(2, -2)}
       </span>
     );
@@ -60,7 +60,7 @@ function renderToken(
     return (
       <code
         key={key}
-        className="rounded bg-ink-700 px-1.5 py-0.5 font-mono text-[0.85em] text-tide-300"
+        className="rounded bg-ink-900 px-1 py-0.5 font-mono text-[0.85em] text-[#dbdee1]"
       >
         {token.slice(1, -1)}
       </code>
@@ -73,7 +73,7 @@ function renderToken(
         href={safeLink(token)}
         target="_blank"
         rel="noreferrer noopener"
-        className="text-tide-300 underline decoration-tide-500/40 underline-offset-2 hover:decoration-tide-300"
+        className="text-[#00a8fc] hover:underline"
       >
         {token}
       </a>
@@ -88,7 +88,7 @@ function renderToken(
         key={key}
         type="button"
         onClick={() => onMention?.(token.slice(1))}
-        className="rounded bg-tide-500/15 px-1 font-medium text-tide-300 hover:bg-tide-500/25"
+        className="rounded bg-tide-500/30 px-[2px] font-medium text-tide-100 transition hover:bg-tide-400 hover:text-white"
       >
         {token}
       </button>
@@ -96,7 +96,7 @@ function renderToken(
   }
   if (token.startsWith('#')) {
     return (
-      <span key={key} className="rounded bg-ink-650 px-1 font-medium text-slate-200">
+      <span key={key} className="rounded bg-tide-500/20 px-1 font-medium text-tide-100 transition hover:bg-tide-400 hover:text-white">
         {token}
       </span>
     );
@@ -145,7 +145,7 @@ export function MessageText({
       blocks.push(
         <pre
           key={`code-${index}`}
-          className="mt-1.5 overflow-x-auto rounded-lg border border-ink-650 bg-ink-900/80 p-3 font-mono text-[0.82rem] leading-relaxed text-slate-200"
+          className="mt-1.5 overflow-x-auto rounded-lg border border-ink-900 bg-ink-900 px-4 py-2 font-mono text-[0.85rem] leading-[1.3] text-[#dbdee1]"
         >
           <code>{trimmed.replace(/\n$/, '')}</code>
         </pre>,
@@ -166,7 +166,7 @@ export function MessageText({
     });
   });
 
-  return <div className="text-[0.94rem] leading-[1.45] text-slate-300">{blocks}</div>;
+  return <div className="text-[1rem] leading-[1.375rem] text-[#dbdee1]">{blocks}</div>;
 }
 
 export function plainPreview(content: string, limit = 90) {

@@ -32,11 +32,11 @@ export const THEMES: {
 }[] = [
   {
     id: 'midnight',
-    label: 'Midnight',
-    hint: 'The calm default. A cool blue glow behind dark glass.',
+    label: 'Discord Dark',
+    hint: 'Flat grey surfaces and blurple accents. The default.',
     preview:
-      'radial-gradient(ellipse at 18% 8%, #164e63 0%, transparent 55%), radial-gradient(ellipse at 88% 88%, #312e81 0%, transparent 58%), linear-gradient(135deg, #080b11 0%, #111827 58%, #1a2230 100%)',
-    accent: '#3ee0bb',
+      'linear-gradient(90deg, #1e1f22 0 22%, #2b2d31 22% 42%, #313338 42% 100%)',
+    accent: '#5865f2',
   },
   {
     id: 'space',
@@ -107,7 +107,7 @@ export const THEMES: {
     label: 'See-through',
     hint: 'Soft glass panels. Works best with your own picture.',
     preview:
-      'linear-gradient(135deg, rgba(120,180,255,0.5), rgba(62,224,187,0.28) 48%, rgba(180,120,255,0.44)), linear-gradient(140deg, #0a1220, #101b2e)',
+      'linear-gradient(135deg, rgba(120,180,255,0.5), rgba(88,101,242,0.34) 48%, rgba(180,120,255,0.44)), linear-gradient(140deg, #0a1220, #101b2e)',
     accent: '#9ed8ff',
   },
 ];

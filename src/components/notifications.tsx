@@ -472,7 +472,7 @@ export function InboxModal() {
                   type="button"
                   onClick={() => void answer(request, true)}
                   title={`Accept ${request.user.displayName}`}
-                  className="rounded-lg bg-tide-400 px-2.5 py-1.5 text-[11px] font-semibold text-ink-900 transition hover:bg-tide-300"
+                  className="rounded-[4px] bg-tide-400 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-tide-500"
                 >
                   Accept
                 </button>

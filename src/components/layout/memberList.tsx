@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Clock, Crown, Search, Shield } from 'lucide-react';
+import { BadgeCheck, ChevronDown, ChevronRight, Clock, Search } from 'lucide-react';
 import { guildById, useApp } from '../../lib/store';
 import { lastSeenLabel } from '../../lib/presence';
 import { memberRoleColor, memberRoles } from '../../lib/roles';
@@ -125,13 +125,13 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
     <aside
       className={
         mobile
-          ? 'flex h-full w-full flex-col overflow-y-auto bg-ink-850 px-3 py-4'
-          : 'hidden h-full w-[236px] shrink-0 flex-col overflow-y-auto border-l border-white/[0.04] bg-ink-850 px-3 py-4 xl:flex'
+          ? 'flex h-full w-full flex-col overflow-y-auto bg-ink-850 px-2 py-4'
+          : 'hidden h-full w-[240px] shrink-0 flex-col overflow-y-auto bg-ink-850 px-2 py-4 xl:flex'
       }
     >
       {bigServer ? (
         <div className="relative mb-3">
-          <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500" />
+          <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-500" />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -143,30 +143,30 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
             }}
             placeholder="Find a member"
             aria-label="Find a member"
-            className="w-full rounded-lg border border-ink-700 bg-ink-900/60 py-1.5 pl-7 pr-2 text-xs text-slate-200 outline-none transition placeholder:text-slate-600 focus:border-tide-500/60"
+            className="w-full rounded-[3px] border-0 bg-ink-900 py-1.5 pl-7 pr-2 text-[13px] text-[#dbdee1] outline-none transition placeholder:text-ink-500 focus:ring-1 focus:ring-tide-400"
           />
         </div>
       ) : null}
 
       {groups.length === 0 && query.trim() ? (
-        <p className="px-1 text-xs text-slate-500">No one matches “{query.trim()}”.</p>
+        <p className="px-2 text-[13px] text-ink-400">No one matches “{query.trim()}”.</p>
       ) : null}
 
       {groups.map((group) => {
         const folded = closed.includes(group.key);
         return (
-        <div key={group.key} className="mb-4">
+        <div key={group.key} className="mb-5">
           <button
             type="button"
             onClick={() => toggleGroup(group.key)}
             aria-expanded={!folded}
             title={folded ? `Show ${group.label}` : `Hide ${group.label}`}
-            className="mb-2 flex w-full items-center gap-1.5 rounded-lg px-1 py-0.5 text-left text-[0.65rem] font-semibold uppercase tracking-[0.14em] text-slate-500 transition hover:text-slate-300"
+            className="mb-0.5 flex h-7 w-full items-center gap-1 rounded-[4px] px-2 text-left text-[11px] font-semibold uppercase tracking-[0.02em] text-ink-400 transition hover:text-[#dbdee1]"
           >
             {folded ? (
-              <ChevronRight size={11} className="shrink-0" />
+              <ChevronRight size={12} className="shrink-0" />
             ) : (
-              <ChevronDown size={11} className="shrink-0" />
+              <ChevronDown size={12} className="shrink-0" />
             )}
             {group.color ? (
               <span
@@ -178,7 +178,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
             <span className="min-w-0 flex-1 truncate">{group.label}</span>
           </button>
           {folded ? null : (
-          <div className="space-y-0.5">
+          <div className="space-y-[1px]">
             {group.members.map((member) => {
               const status = member.isBot ? 'online' : (presence[member.id] ?? 'offline');
               const kept = Boolean(stale[member.id]);
@@ -198,42 +198,38 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                   }}
                   onContextMenu={(event) => menu.openEvent(event, entriesFor(member))}
                   {...longPress((x, y) => menu.openAt(x, y, entriesFor(member)))}
-                  className="flex w-full items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition hover:bg-ink-800"
+                  className={`group flex w-full items-center gap-3 rounded-[4px] px-2 py-[5px] text-left transition hover:bg-[#35373c] ${
+                    status === 'offline' ? 'opacity-40 hover:opacity-100' : ''
+                  }`}
                 >
                   <Avatar
                     name={member.displayName}
                     color={member.avatarColor}
-                    size={30}
+                    size={32}
                     status={status}
                     muted={kept}
                     src={member.avatarUrl}
                   />
                   <div className="min-w-0 flex-1">
                     <p
-                      className={`truncate text-[0.82rem] font-medium ${
-                        status === 'offline' ? 'text-slate-500' : roleColor ? '' : 'text-slate-200'
+                      className={`truncate text-[15px] font-medium leading-5 ${
+                        status === 'offline' ? 'text-[#dbdee1]' : roleColor ? '' : 'text-[#dbdee1]'
                       }`}
                       style={roleColor && status !== 'offline' ? { color: roleColor } : undefined}
                     >
                       {member.displayName}
                       {member.isBot ? (
-                        <span className="ml-1 rounded bg-white/10 px-1 py-px align-middle text-[9px] font-bold tracking-wide text-slate-400">
-                          BOT
+                        <span className="ml-1 inline-flex items-center gap-0.5 rounded bg-tide-400 px-1 py-0.5 align-middle text-[10px] font-semibold uppercase leading-none text-white">
+                          <BadgeCheck size={9} strokeWidth={2.5} /> BOT
                         </span>
                       ) : null}
                     </p>
-                    {member.role !== 'member' ? (
-                      <p className="flex items-center gap-1 text-[10px] text-slate-500">
-                        {member.role === 'owner' ? <Crown size={10} /> : <Shield size={10} />}
-                        {member.role === 'owner' ? 'Owner' : 'Admin'}
-                      </p>
-                    ) : null}
                     {(member.timeoutUntil ?? 0) > Date.now() ? (
-                      <p className="flex items-center gap-1 text-[10px] text-amber-300/80">
+                      <p className="flex items-center gap-1 text-[11px] text-amber-300/80">
                         <Clock size={10} /> Timed out
                       </p>
                     ) : null}
-                    {seen ? <p className="truncate text-[10px] text-slate-600">{seen}</p> : null}
+                    {seen ? <p className="truncate text-[11px] text-ink-500">{seen}</p> : null}
                   </div>
                 </button>
               );

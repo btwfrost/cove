@@ -18,12 +18,13 @@ export function IconButton({
       type="button"
       onClick={onClick}
       title={title}
-      className={`rounded-lg p-1.5 transition ${
+      aria-label={title}
+      className={`rounded p-1.5 transition ${
         danger
-          ? 'text-rose-300 hover:bg-rose-500/15'
+          ? 'text-[#f23f43] hover:bg-[#da373c]/20 hover:text-white'
           : active
-            ? 'bg-tide-500/20 text-tide-200'
-            : 'text-slate-400 hover:bg-ink-700 hover:text-white'
+            ? 'bg-ink-650 text-white'
+            : 'text-[#b5bac1] hover:bg-ink-750/60 hover:text-white'
       }`}
     >
       {children}

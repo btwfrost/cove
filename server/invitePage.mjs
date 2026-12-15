@@ -14,19 +14,19 @@ function escapeHtml(value) {
 
 const CSS = `
       .invite-box {
-        max-width: 30rem; border: 1px solid #1b2433; border-radius: 18px;
-        background: #0e131d; padding: 1.4rem 1.5rem; margin: 1.2rem 0;
+        max-width: 30rem; border: 1px solid #3f4147; border-radius: 18px;
+        background: #2b2d31; padding: 1.4rem 1.5rem; margin: 1.2rem 0;
       }
       .invite-box h1 { margin: 0 0 0.35rem; font-size: 1.5rem; }
       .invite-go {
         display: inline-block; margin-top: 0.6rem;
         font-weight: 600; font-size: 0.95rem; text-decoration: none;
-        color: #05221b; background: #3ee0bb; border-radius: 999px;
+        color: #ffffff; background: #5865f2; border-radius: 999px;
         padding: 0.6rem 1.1rem;
       }
-      .invite-go:hover { background: #6ceacb; color: #05221b; }
+      .invite-go:hover { background: #7983f5; color: #ffffff; }
       .invite-small { margin: 0.9rem 0 0; font-size: 0.8rem; color: #64748b; }
-      .invite-small a { color: #7dd3c7; }
+      .invite-small a { color: #c9cdfb; }
 `;
 
 export async function invitePage(code) {

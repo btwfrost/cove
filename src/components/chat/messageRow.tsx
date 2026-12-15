@@ -59,7 +59,6 @@ export function MessageRow({
   canPin,
   reactionRoles = [],
   knownMentions,
-  offline,
   currentUserId,
   editing,
   onStartEdit,
@@ -78,7 +77,6 @@ export function MessageRow({
   reactionRoles?: ReactionRole[];
   /** Names that may light up in the text. Built once per channel. */
   knownMentions: Set<string>;
-  offline: boolean;
   currentUserId: string | null;
   editing: boolean;
   onStartEdit: () => void;
@@ -198,15 +196,15 @@ export function MessageRow({
       {...longPress((x, y) => {
         if (member && !editing) menu.openAt(x, y, personEntries());
       })}
-      className={`group relative rounded-lg px-2 py-0.5 outline-none transition hover:bg-ink-750/60 focus-visible:bg-ink-750/60 ${
-        grouped ? '' : 'mt-3'
+      className={`group relative rounded-[4px] px-2 py-0.5 outline-none transition hover:bg-black/[0.06] focus-visible:bg-black/[0.06] ${
+        grouped ? '' : 'mt-[17px]'
       } ${message.pending ? 'opacity-60' : ''}`}
     >
-      <div className="flex gap-3">
-        <div className="w-9 shrink-0">
+      <div className="flex gap-4">
+        <div className="w-10 shrink-0">
           {grouped ? (
-            <span className="mt-1 hidden select-none text-[10px] text-slate-600 group-hover:block">
-              {timeOfDay(message.createdAt)}
+            <span className="mt-0.5 hidden select-none whitespace-nowrap text-right text-[11px] font-medium leading-[22px] text-ink-500 group-hover:block">
+              {timeOfDay(message.createdAt).replace(/^0/, '')}
             </span>
           ) : member ? (
             <button
@@ -216,43 +214,43 @@ export function MessageRow({
               aria-label={`Open ${name}'s profile`}
               className="rounded-full transition hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tide-400"
             >
-              <Avatar name={name} color={color} size={36} src={member.avatarUrl} />
+              <Avatar name={name} color={color} size={40} src={member.avatarUrl} />
             </button>
           ) : (
-            <Avatar name={name} color={color} size={36} />
+            <Avatar name={name} color={color} size={40} />
           )}
         </div>
 
         <div className="min-w-0 flex-1 pb-0.5">
           {grouped ? null : (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-baseline gap-2">
               {member ? (
                 <button
                   type="button"
                   onClick={showProfile}
                   onContextMenu={openPersonMenu}
-                  className="text-left text-[0.9rem] font-semibold text-slate-100 transition hover:underline"
+                  className="text-left text-[1rem] font-medium leading-[1.375rem] text-white transition hover:underline"
                   style={roleColor ? { color: roleColor } : undefined}
                 >
                   {name}
                 </button>
               ) : (
                 <span
-                  className="text-[0.9rem] font-semibold text-slate-100"
+                  className="text-[1rem] font-medium leading-[1.375rem] text-white"
                   style={roleColor ? { color: roleColor } : undefined}
                 >
                   {name}
                 </span>
               )}
-              {isOwn ? (
-                <span className="rounded bg-ink-650 px-1 py-[1px] text-[9px] font-bold uppercase tracking-wide text-slate-400">
-                  you
+              {member?.isBot ? (
+                <span className="inline-flex items-center gap-0.5 rounded bg-tide-400 px-1 py-0.5 text-[10px] font-semibold uppercase leading-none text-white">
+                  <BadgeCheck size={10} strokeWidth={2.5} /> BOT
                 </span>
               ) : null}
-              {offline ? (
-                <span className="text-[9px] uppercase tracking-wide text-slate-600">away</span>
-              ) : null}
-              <span className="text-[10px] text-slate-500" title={fullStamp(message.createdAt)}>
+              <span
+                className="text-[12px] font-medium leading-[1.375rem] text-ink-500"
+                title={fullStamp(message.createdAt)}
+              >
                 {fullStamp(message.createdAt)}
               </span>
               {message.pinned ? (
@@ -282,13 +280,13 @@ export function MessageRow({
                   if (event.key === 'Escape') onStopEdit();
                 }}
                 rows={3}
-                className="w-full resize-none rounded-lg border border-ink-600 bg-ink-900 px-3 py-2 text-sm text-slate-100 focus:border-tide-500/60 focus:outline-none"
+                className="w-full resize-none rounded-[4px] border border-ink-900 bg-ink-750 px-3 py-2 text-[15px] text-[#dbdee1] focus:outline-none focus:ring-1 focus:ring-tide-400"
               />
               <div className="mt-1 flex items-center gap-2 text-xs text-slate-500">
                 <button
                   type="button"
                   onClick={() => void saveEdit()}
-                  className="rounded-md bg-tide-400 px-2 py-1 font-semibold text-ink-900 hover:bg-tide-300"
+                  className="rounded-[3px] bg-tide-400 px-2 py-1 font-medium text-white hover:bg-tide-500"
                 >
                   Save
                 </button>
@@ -299,11 +297,11 @@ export function MessageRow({
               </div>
             </div>
           ) : (
-            <div className={grouped ? 'mt-0' : 'mt-0.5'}>
+            <div>
               {message.replyTo ? (
-                <div className="mb-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-slate-500">
-                  <Reply size={11} className="shrink-0" />
-                  <span className="shrink-0 font-medium text-slate-400">
+                <div className="mb-0.5 flex min-w-0 items-center gap-1.5 text-[13px] leading-[18px] text-[#b5bac1]">
+                  <Reply size={12} className="shrink-0 -scale-x-100" />
+                  <span className="shrink-0 font-medium text-[#dbdee1]">
                     {message.replyTo.authorName}
                   </span>
                   <span className="truncate">{message.replyTo.content}</span>
@@ -342,7 +340,7 @@ export function MessageRow({
                           playsInline
                           preload="metadata"
                           title={file.name || 'Video in the message'}
-                          className="block max-h-[260px] w-full max-w-[360px] rounded-xl border border-ink-700 bg-black"
+                          className="block max-h-[300px] w-full max-w-[400px] rounded-lg border border-ink-900 bg-black"
                         />
                       ) : file.type === 'image' ? (
                         <button
@@ -350,7 +348,7 @@ export function MessageRow({
                           type="button"
                           onClick={() => window.open(file.url, '_blank', 'noopener')}
                           title="Open the picture"
-                          className="block max-w-[320px] overflow-hidden rounded-xl border border-ink-700 bg-ink-900"
+                          className="block max-w-[400px] overflow-hidden rounded-lg border border-ink-900 bg-ink-900"
                         >
                           <img
                             src={file.url}
@@ -370,7 +368,7 @@ export function MessageRow({
                 <GifInMessage content={message.content} />
               ) : null}
               {message.editedAt ? (
-                <span className="ml-1.5 text-[10px] text-slate-600">(edited)</span>
+                <span className="ml-1.5 align-baseline text-[10px] text-ink-500">(edited)</span>
               ) : null}
               {reactionRoles.length > 0 ? (
                 <div className="mt-1 flex flex-wrap gap-1">
@@ -396,9 +394,9 @@ export function MessageRow({
             <button
               type="button"
               onClick={onOpenThread}
-              className="mt-1 flex items-center gap-1 text-[11px] font-medium text-tide-300 transition hover:text-tide-200"
+              className="mt-1 flex items-center gap-1.5 text-[13px] font-medium text-tide-300 transition hover:text-tide-200"
             >
-              <Reply size={11} />
+              <Reply size={13} className="-scale-x-100" />
               {message.replyCount} {message.replyCount === 1 ? 'reply' : 'replies'}
             </button>
           ) : null}
@@ -413,14 +411,14 @@ export function MessageRow({
                     type="button"
                     onClick={() => void reactTo(message.id, emoji)}
                     title={`${users.length} ${users.length === 1 ? 'reaction' : 'reactions'}`}
-                    className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition ${
+                    className={`flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[13px] font-medium transition ${
                       mine
-                        ? 'border-tide-500/50 bg-tide-500/15 text-tide-200'
-                        : 'border-ink-600 bg-ink-750 text-slate-300 hover:border-ink-500'
+                        ? 'border-tide-400 bg-tide-500/20 text-tide-100'
+                        : 'border-transparent bg-ink-750 text-[#b5bac1] hover:border-ink-600 hover:text-[#dbdee1]'
                     }`}
                   >
-                    <span>{emoji}</span>
-                    <span className="font-semibold">{users.length}</span>
+                    <span className="text-base leading-5">{emoji}</span>
+                    <span className="text-xs font-semibold">{users.length}</span>
                   </button>
                 );
               })}
@@ -430,9 +428,9 @@ export function MessageRow({
       </div>
 
       <div
-        className={`absolute -top-3 right-2 ${
+        className={`absolute -top-4 right-4 ${
           pickerOpen ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'
-        } items-center gap-0.5 rounded-lg border border-ink-600 bg-ink-750 p-0.5 shadow-panel`}
+        } items-center gap-0.5 rounded-lg border border-ink-900 bg-ink-800 p-0.5 shadow-panel`}
       >
         {message.dmId ? null : (
         <div className="relative">
@@ -442,7 +440,7 @@ export function MessageRow({
           {pickerOpen ? (
             <>
               <div className="fixed inset-0 z-20" onClick={() => setPickerOpen(false)} />
-              <div className="absolute right-0 top-8 z-30 flex animate-pop-in gap-1 rounded-xl border border-ink-600 bg-ink-800 p-1.5 shadow-panel">
+              <div className="absolute right-0 top-8 z-30 flex animate-pop-in gap-1 rounded-md border border-ink-900 bg-ink-800 p-1.5 shadow-panel">
                 {EMOJI.map((emoji) => (
                   <button
                     key={emoji}
@@ -564,7 +562,7 @@ function GifInMessage({ content }: { content: string }) {
       target="_blank"
       rel="noreferrer noopener"
       title="Open the GIF"
-      className="mt-1.5 block w-fit max-w-[320px] overflow-hidden rounded-xl border border-ink-700 bg-ink-900"
+      className="mt-1.5 block w-fit max-w-[400px] overflow-hidden rounded-lg border border-ink-900 bg-ink-900"
     >
       <img
         src={gif}
@@ -598,10 +596,10 @@ function ToolButton({
       type="button"
       title={title}
       onClick={onClick}
-      className={`rounded-md p-1.5 transition ${
+      className={`rounded p-1.5 transition ${
         danger
           ? 'bg-rose-500/20 text-rose-300'
-          : 'text-slate-400 hover:bg-ink-650 hover:text-white'
+          : 'text-ink-400 hover:bg-ink-650 hover:text-white'
       }`}
     >
       {children}

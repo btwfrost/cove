@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Bell, MessageSquarePlus, Users, UsersRound } from 'lucide-react';
+import { Bell, Plus, Users, UsersRound } from 'lucide-react';
 import {
   openFriends,
   refreshDms,
@@ -52,43 +52,38 @@ export function DmSidebar() {
     return stopDmPrefetch;
   }, []);
 
+  const navRow =
+    'flex h-10 w-full items-center gap-3 rounded-[4px] px-2 text-left text-[15px] font-medium transition';
+
   return (
-    <aside className="flex h-full w-[248px] shrink-0 flex-col border-r border-ink-800 bg-ink-850">
-      <div className="flex items-center justify-between gap-2 border-b border-ink-800 px-4 py-3.5">
-        <span className="font-display text-[0.95rem] font-semibold text-white">Direct messages</span>
-        <button
-          type="button"
-          onClick={() => store.set({ modal: { kind: 'hangouts' } })}
-          className="rounded-lg p-1 text-slate-400 transition hover:bg-ink-700 hover:text-white"
-          title="Hangouts"
-          aria-label="Hangouts"
-        >
-          <UsersRound size={17} />
-        </button>
+    <aside className="flex h-full min-w-0 flex-1 flex-col bg-ink-850 md:w-[240px] md:flex-none">
+      <div className="shrink-0 p-2">
         <button
           type="button"
           onClick={() => store.set({ modal: { kind: 'new-dm' } })}
-          className="rounded-lg p-1 text-slate-400 transition hover:bg-ink-700 hover:text-white"
           title="New message"
+          aria-label="New message"
+          className="flex h-9 w-full items-center gap-2 rounded-[4px] bg-ink-900 px-2.5 text-left text-[13px] font-medium text-ink-500 transition hover:bg-[#1a1b1e] hover:text-[#dbdee1]"
         >
-          <MessageSquarePlus size={17} />
+          <span className="min-w-0 flex-1 truncate">Find or start a conversation</span>
+          <Plus size={16} className="shrink-0 text-ink-400" />
         </button>
       </div>
 
-      <div className="px-2 pt-2">
+      <div className="shrink-0 space-y-[2px] px-2">
         <button
           type="button"
           onClick={openFriends}
-          className={`flex w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left text-sm transition ${
+          className={`${navRow} ${
             view === 'friends'
               ? 'bg-ink-700 text-white'
-              : 'text-slate-300 hover:bg-ink-800/70 hover:text-white'
+              : 'text-ink-400 hover:bg-ink-750/60 hover:text-[#dbdee1]'
           }`}
         >
-          <Users size={16} className="shrink-0 text-slate-400" />
+          <Users size={20} className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">Friends</span>
           {incoming > 0 ? (
-            <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+            <span className="min-w-[16px] rounded-full bg-[#f23f43] px-1 text-center text-[11px] font-bold leading-4 text-white">
               {incoming > 99 ? '99+' : incoming}
             </span>
           ) : null}
@@ -96,73 +91,80 @@ export function DmSidebar() {
         <button
           type="button"
           onClick={() => store.set({ modal: { kind: 'inbox' } })}
-          className="mt-1 flex w-full items-center gap-2 rounded-lg px-2 py-[7px] text-left text-sm text-slate-300 transition hover:bg-ink-800/70 hover:text-white"
+          className={`${navRow} text-ink-400 hover:bg-ink-750/60 hover:text-[#dbdee1]`}
         >
-          <Bell size={16} className="shrink-0 text-slate-400" />
+          <Bell size={20} className="shrink-0" />
           <span className="min-w-0 flex-1 truncate">Inbox</span>
           {inboxCount > 0 ? (
-            <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+            <span className="min-w-[16px] rounded-full bg-[#f23f43] px-1 text-center text-[11px] font-bold leading-4 text-white">
               {inboxCount > 99 ? '99+' : inboxCount}
             </span>
           ) : null}
         </button>
+        <button
+          type="button"
+          onClick={() => store.set({ modal: { kind: 'hangouts' } })}
+          title="Hangouts"
+          className={`${navRow} text-ink-400 hover:bg-ink-750/60 hover:text-[#dbdee1]`}
+        >
+          <UsersRound size={20} className="shrink-0" />
+          <span className="min-w-0 flex-1 truncate">Hangouts</span>
+        </button>
       </div>
 
-      <div className="mt-3 flex-1 overflow-y-auto px-2 pb-3">
-        <p className="mb-1 px-2 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-500">
-          Conversations
+      <div className="mt-4 flex-1 overflow-y-auto px-2 pb-3">
+        <p className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-[0.02em] text-ink-400">
+          Direct messages
         </p>
 
         {dms.length === 0 ? (
-          <p className="px-2 py-1 text-xs leading-relaxed text-slate-600">
-            No conversations yet. Add a friend, then press the plus.
+          <p className="px-2 py-1 text-[13px] leading-relaxed text-ink-500">
+            No conversations yet. Add a friend, then start a new message.
           </p>
         ) : (
-          dms.map((entry) => {
-            const active = entry.dm.id === activeDmId && view === 'dms';
-            const status = shownPresence(presence, entry.dm.peer, me?.id);
-            return (
-              <button
-                key={entry.dm.id}
-                type="button"
-                onClick={() => setActiveDm(entry.dm.id)}
-                onPointerEnter={() => startDmPrefetch(entry.dm.id)}
-                onPointerLeave={stopDmPrefetch}
-                onFocus={() => startDmPrefetch(entry.dm.id)}
-                onBlur={stopDmPrefetch}
-                className={`group flex w-full items-center gap-2 rounded-lg px-2 py-[6px] text-left text-sm transition ${
-                  active
-                    ? 'bg-ink-700 text-white'
-                    : entry.unread > 0
-                      ? 'text-slate-100 hover:bg-ink-800'
-                      : 'text-slate-400 hover:bg-ink-800/70 hover:text-slate-200'
-                }`}
-              >
-                <Avatar
-                  name={entry.dm.peer.displayName}
-                  color={entry.dm.peer.avatarColor}
-                  size={26}
-                  status={status}
-                  src={entry.dm.peer.avatarUrl}
-                />
-                <span
-                  className={`min-w-0 flex-1 truncate ${entry.unread > 0 ? 'font-semibold' : ''}`}
+          <div className="space-y-[2px]">
+            {dms.map((entry) => {
+              const active = entry.dm.id === activeDmId && view === 'dms';
+              const status = shownPresence(presence, entry.dm.peer, me?.id);
+              return (
+                <button
+                  key={entry.dm.id}
+                  type="button"
+                  onClick={() => setActiveDm(entry.dm.id)}
+                  onPointerEnter={() => startDmPrefetch(entry.dm.id)}
+                  onPointerLeave={stopDmPrefetch}
+                  onFocus={() => startDmPrefetch(entry.dm.id)}
+                  onBlur={stopDmPrefetch}
+                  className={`group flex h-[42px] w-full items-center gap-3 rounded-[4px] px-2 text-left text-[15px] transition ${
+                    active
+                      ? 'bg-ink-700 font-medium text-white'
+                      : entry.unread > 0
+                        ? 'font-medium text-white hover:bg-ink-750/60'
+                        : 'font-medium text-ink-400 hover:bg-ink-750/60 hover:text-[#dbdee1]'
+                  }`}
                 >
-                  {entry.dm.peer.displayName}
-                </span>
-                {dmCalls[entry.dm.id] ? (
-                  <span
-                    className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-tide-400"
-                    title="Calling you"
+                  <Avatar
+                    name={entry.dm.peer.displayName}
+                    color={entry.dm.peer.avatarColor}
+                    size={32}
+                    status={status}
+                    src={entry.dm.peer.avatarUrl}
                   />
-                ) : entry.unread > 0 ? (
-                  <span className="rounded-full bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-ink-900">
-                    {entry.unread > 99 ? '99+' : entry.unread}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })
+                  <span className="min-w-0 flex-1 truncate">{entry.dm.peer.displayName}</span>
+                  {dmCalls[entry.dm.id] ? (
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-[#23a55a]"
+                      title="Calling you"
+                    />
+                  ) : entry.unread > 0 ? (
+                    <span className="min-w-[16px] rounded-full bg-[#f23f43] px-1 text-center text-[11px] font-bold leading-4 text-white">
+                      {entry.unread > 99 ? '99+' : entry.unread}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
         )}
       </div>
 

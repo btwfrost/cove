@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { dayLabel } from '../../lib/time';
 import type { GuildMember, Message, User } from '../../lib/types';
 import { buildMentionSet } from '../../lib/mentions';
 import { store, useApp } from '../../lib/store';
 import { takeJump } from '../../lib/jump';
-import { Avatar, Banner } from '../ui';
+import { Avatar } from '../ui';
 import { MessageRow, sameDay } from '../chat';
+import { DayDivider } from '../chat/dayDivider';
 import { NO_MESSAGES, asMember } from './shared';
 import {
   holdAnchor,
@@ -21,7 +21,6 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
   const messages = useApp((state) => state.dmMessages[dmId] ?? NO_MESSAGES);
   const currentUserId = useApp((state) => state.user?.id ?? null);
   const own = useApp((state) => state.user);
-  const presence = useApp((state) => state.presence);
   const [editingId, setEditingId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -323,22 +322,20 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
           saveScroll(`dm:${dmId}`, node);
           if (node.scrollTop < 60 && !loadingOlder.current) void loadOlderOnScroll();
         }}
-        className="h-full overflow-y-auto overflow-x-hidden px-3 pb-4 pt-4 sm:px-5"
+        className="h-full overflow-y-auto overflow-x-hidden px-2 pb-4 pt-2"
       >
         {messages.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-            <div className="w-full max-w-sm overflow-hidden rounded-2xl border border-ink-700/60">
-              <Banner src={peer.bannerUrl} color={peer.avatarColor} height={82} />
-            </div>
+          <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
             <Avatar
               name={peer.displayName}
               color={peer.avatarColor}
-              size={56}
+              size={80}
               src={peer.avatarUrl}
             />
-            <p className="font-display text-lg font-semibold text-white">{peer.displayName}</p>
-            <p className="max-w-xs text-sm text-slate-500">
-              This is the start of your conversation with @{peer.username}.
+            <h2 className="mt-3 text-[20px] font-bold leading-6 text-white">{peer.displayName}</h2>
+            <p className="max-w-md text-[15px] leading-6 text-ink-400">
+              This is the start of your direct message history with @{peer.username}. Send a
+              message to get the conversation going.
             </p>
           </div>
         ) : (
@@ -349,20 +346,12 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
               Boolean(previous) &&
               !newDay &&
               previous.authorId === message.authorId &&
-              message.createdAt - previous.createdAt < 5 * 60_000;
+              message.createdAt - previous.createdAt < 7 * 60_000;
             const member = members.find((entry) => entry.id === message.authorId) ?? null;
 
             return (
               <div key={message.id} data-message-id={message.id}>
-                {newDay ? (
-                  <div className="my-4 flex items-center gap-3">
-                    <div className="h-px flex-1 bg-ink-700" />
-                    <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                      {dayLabel(message.createdAt)}
-                    </span>
-                    <div className="h-px flex-1 bg-ink-700" />
-                  </div>
-                ) : null}
+                {newDay ? <DayDivider at={message.createdAt} /> : null}
                 <MessageRow
                   message={message}
                   member={member}
@@ -370,7 +359,6 @@ export function DmMessageList({ dmId, peer }: { dmId: string; peer: User }) {
                   isOwn={currentUserId === message.authorId}
                   canDelete={currentUserId === message.authorId}
                   knownMentions={knownMentions}
-                  offline={(presence[message.authorId] ?? 'offline') === 'offline'}
                   currentUserId={currentUserId}
                   editing={editingId === message.id}
                   onStartEdit={() => setEditingId(message.id)}

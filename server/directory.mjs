@@ -91,22 +91,22 @@ const DIRECTORY_CSS = `
       .dir-card {
         display: flex; align-items: center; gap: 0.85rem;
         padding: 0.95rem 1rem; margin: 0;
-        border: 1px solid #1b2433; border-radius: 14px; background: #0e131d;
+        border: 1px solid #3f4147; border-radius: 14px; background: #2b2d31;
       }
       .dir-icon {
         width: 46px; height: 46px; border-radius: 13px; flex: none;
         display: grid; place-items: center; overflow: hidden;
-        font-weight: 700; font-size: 1.1rem; color: #06121a; text-decoration: none;
+        font-weight: 700; font-size: 1.1rem; color: #ffffff; text-decoration: none;
       }
       .dir-icon img { width: 100%; height: 100%; object-fit: cover; }
       .dir-main { min-width: 0; flex: 1; }
       .dir-main h2 { margin: 0; font-size: 1rem; line-height: 1.3; }
       .dir-main h2 a { color: #f8fafc; }
-      .dir-main h2 a:hover { color: #5eead4; }
+      .dir-main h2 a:hover { color: #a5b0ff; }
       .dir-check {
         display: inline-flex; align-items: center; justify-content: center;
         width: 16px; height: 16px; margin-left: 0.35rem; vertical-align: 2px;
-        border-radius: 999px; background: #3ee0bb; color: #05221b;
+        border-radius: 999px; background: #5865f2; color: #ffffff;
         font-size: 11px; font-weight: 800; line-height: 1;
       }
       .dir-blurb { margin: 0.15rem 0 0; font-size: 0.88rem; color: #94a3b8; }
@@ -114,25 +114,25 @@ const DIRECTORY_CSS = `
       .dir-tags { margin: 0.35rem 0 0; display: flex; flex-wrap: wrap; gap: 0.3rem; }
       .dir-tag {
         font-size: 0.7rem; letter-spacing: 0.02em; text-transform: uppercase;
-        color: #7dd3c7; border: 1px solid #1d3b3a; border-radius: 999px;
+        color: #c9cdfb; border: 1px solid #3c45a5; border-radius: 999px;
         padding: 0.1rem 0.45rem; text-decoration: none;
       }
-      .dir-tag.official { color: #05221b; background: #3ee0bb; border-color: #3ee0bb; }
+      .dir-tag.official { color: #ffffff; background: #5865f2; border-color: #5865f2; }
       .dir-join {
         flex: none; font-size: 0.85rem; font-weight: 600;
-        color: #05221b; background: #3ee0bb; border-radius: 999px;
+        color: #ffffff; background: #5865f2; border-radius: 999px;
         padding: 0.45rem 0.85rem; text-decoration: none;
       }
-      .dir-join:hover { background: #6ceacb; color: #05221b; }
+      .dir-join:hover { background: #7983f5; color: #ffffff; }
       .dir-filter { margin: 1.1rem 0 0; display: flex; flex-wrap: wrap; gap: 0.4rem; }
       .dir-filter a {
         font-size: 0.82rem; color: #94a3b8; text-decoration: none;
-        border: 1px solid #1b2433; border-radius: 999px; padding: 0.25rem 0.7rem;
+        border: 1px solid #3f4147; border-radius: 999px; padding: 0.25rem 0.7rem;
       }
-      .dir-filter a:hover { color: #f8fafc; border-color: #2b3a52; }
-      .dir-filter a[aria-current='page'] { color: #05221b; background: #3ee0bb; border-color: #3ee0bb; }
+      .dir-filter a:hover { color: #f8fafc; border-color: #404249; }
+      .dir-filter a[aria-current='page'] { color: #ffffff; background: #5865f2; border-color: #5865f2; }
       .dir-empty {
-        border: 1px dashed #263248; border-radius: 14px;
+        border: 1px dashed #404249; border-radius: 14px;
         padding: 1.25rem; margin: 1.5rem 0; color: #94a3b8;
       }
       .dir-empty p { margin: 0; }
@@ -170,7 +170,7 @@ function card(row) {
   const id = encodeURIComponent(row.id);
   const name = escapeHtml(row.name);
   const blurb = escapeHtml(row.directory_blurb ?? '');
-  const color = /^#[0-9a-fA-F]{6}$/.test(row.icon_color) ? row.icon_color : '#3ee0bb';
+  const color = /^#[0-9a-fA-F]{6}$/.test(row.icon_color) ? row.icon_color : '#5865f2';
   const count = Number(row.member_count) || 0;
   const icon = row.icon_media_id
     ? `<img src="/api/media/${encodeURIComponent(row.icon_media_id)}" alt="" loading="lazy" />`
@@ -262,7 +262,7 @@ export function serverPage(row) {
   const name = escapeHtml(row.name);
   const blurb = escapeHtml(row.directory_blurb ?? '');
   const count = Number(row.member_count) || 0;
-  const color = /^#[0-9a-fA-F]{6}$/.test(row.icon_color) ? row.icon_color : '#3ee0bb';
+  const color = /^#[0-9a-fA-F]{6}$/.test(row.icon_color) ? row.icon_color : '#5865f2';
   const icon = row.icon_media_id
     ? `<img src="/api/media/${encodeURIComponent(row.icon_media_id)}" alt="" />`
     : escapeHtml(String(row.name ?? '?').slice(0, 1).toUpperCase());

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The app now uses a Discord-style look throughout: the flat grey and blurple **Discord Dark** theme, a server icon rail, channel and member sidebars, chat rows, message box, friends and direct messages, sign-in card, server settings and public pages. All existing features and routes stay the same.
+
 - A renewal reminder is sent once per paid period. When the mail service answer times out, Cove keeps the claim instead of sending a second copy. `npm run check:renewals` tests this against a local database.
 
 - Roles are one click from the chat: a **Roles** item in the server menu opens Server settings → Roles, a profile card has an **Add a role** list, and a right-click on a person has **New role…**. The owner can give or take a made role without leaving the chat. The settings address follows the open tab, so a reload keeps the roles page.

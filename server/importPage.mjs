@@ -10,28 +10,28 @@ const CSS = `
         grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
       }
       .imp-card {
-        border: 1px solid #1b2433; border-radius: 14px; padding: 1rem 1.15rem;
-        background: #0e131d;
+        border: 1px solid #3f4147; border-radius: 14px; padding: 1rem 1.15rem;
+        background: #2b2d31;
       }
       .imp-card h3 { margin: 0 0 0.4rem; font-size: 1rem; color: #f8fafc; }
       .imp-card p, .imp-card li { font-size: 0.92rem; color: #a9b8cb; }
       .imp-card ul { margin: 0.4rem 0 0; padding-left: 1.1rem; }
       .imp-card li { margin: 0.15rem 0; }
-      .imp-yes { border-color: #1d3b3a; }
-      .imp-yes h3 { color: #5eead4; }
+      .imp-yes { border-color: #3c45a5; }
+      .imp-yes h3 { color: #a5b0ff; }
       .imp-no h3 { color: #fca5a5; }
       .imp-steps { counter-reset: step; list-style: none; padding: 0; margin: 1.2rem 0 0; }
       .imp-steps li {
         counter-increment: step; position: relative;
         margin: 0 0 0.75rem; padding: 0.85rem 1rem 0.85rem 3rem;
-        border: 1px solid #1b2433; border-radius: 12px; background: #0e131d;
+        border: 1px solid #3f4147; border-radius: 12px; background: #2b2d31;
       }
       .imp-steps li::before {
         content: counter(step);
         position: absolute; left: 0.85rem; top: 0.9rem;
         width: 1.45rem; height: 1.45rem; border-radius: 999px;
         display: grid; place-items: center;
-        background: #3ee0bb; color: #05221b;
+        background: #5865f2; color: #ffffff;
         font-size: 0.8rem; font-weight: 700;
       }
       .imp-steps strong { color: #f8fafc; }
@@ -46,10 +46,10 @@ const CSS = `
         display: inline-block; border-radius: 999px; padding: 0.6rem 1.05rem;
         font-size: 0.95rem; font-weight: 650;
       }
-      .imp-cta a.primary { background: #3ee0bb; color: #05221b; }
-      .imp-cta a.primary:hover { background: #6ceacb; color: #05221b; }
-      .imp-cta a.secondary { border: 1px solid #2b3a52; color: #dbe6f3; }
-      .imp-cta a.secondary:hover { border-color: #3ee0bb; color: #5eead4; }
+      .imp-cta a.primary { background: #5865f2; color: #ffffff; }
+      .imp-cta a.primary:hover { background: #7983f5; color: #ffffff; }
+      .imp-cta a.secondary { border: 1px solid #404249; color: #dbe6f3; }
+      .imp-cta a.secondary:hover { border-color: #5865f2; color: #c9cdfb; }
       .imp-faq h3 { margin: 1.4rem 0 0.25rem; font-size: 1rem; color: #f8fafc; }
       .imp-faq p { margin: 0.2rem 0 0; font-size: 0.94rem; }
     `;

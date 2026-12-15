@@ -41,7 +41,7 @@ export function DmView() {
     return (
       <div className="flex h-full items-center justify-center bg-ink-800">
         <EmptyState
-          icon={<MessageSquarePlus size={26} />}
+          icon={<MessageSquarePlus size={30} />}
           title="Pick a conversation"
           body="Open a friend on the left, or start a new message with someone by username."
           action={

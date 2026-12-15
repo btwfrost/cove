@@ -90,7 +90,7 @@ export function GifPicker({ onPick, onClose }: { onPick: (url: string) => void; 
   const shownError = error ?? (mode === 'trending' ? trendError : null);
 
   return (
-    <div className="absolute bottom-full left-0 z-30 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-2xl border border-ink-650 bg-ink-800 p-2 shadow-xl">
+    <div className="absolute bottom-full right-0 z-30 mb-2 w-[min(22rem,calc(100vw-2rem))] rounded-md border border-ink-900 bg-ink-800 p-2 shadow-panel">
       <div className="flex items-center gap-2">
         <input
           ref={input}

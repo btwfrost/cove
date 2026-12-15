@@ -160,7 +160,7 @@ export function EmojiPicker({
         role="dialog"
         aria-label="Choose an emoji"
         onKeyDown={key}
-        className="absolute bottom-12 left-0 z-30 w-[300px] max-w-[calc(100vw-2.5rem)] animate-pop-in rounded-2xl border border-ink-600 bg-ink-800 p-2 shadow-panel sm:w-[340px]"
+        className="absolute bottom-full right-0 z-30 mb-2 w-[300px] max-w-[calc(100vw-2.5rem)] animate-pop-in rounded-md border border-ink-900 bg-ink-800 p-2 shadow-panel sm:w-[340px]"
       >
         <input
           ref={searchRef}
@@ -169,7 +169,7 @@ export function EmojiPicker({
           onKeyDown={key}
           placeholder="Search emoji"
           aria-label="Search emoji"
-          className="mb-2 w-full rounded-lg border border-ink-600 bg-ink-900 px-2.5 py-1.5 text-xs text-slate-200 placeholder:text-slate-500 focus:border-tide-500/60 focus:outline-none"
+          className="mb-2 w-full rounded-[3px] border border-ink-900 bg-ink-900 px-2.5 py-1.5 text-[13px] text-[#dbdee1] placeholder:text-ink-500 focus:outline-none focus:ring-1 focus:ring-tide-400"
         />
         <div className="max-h-[220px] overflow-y-auto">
           {query.trim() ? null : (
@@ -181,7 +181,7 @@ export function EmojiPicker({
                   onClick={() => {
                     setQuery(group.name === 'Faces' ? '' : group.name.toLowerCase());
                   }}
-                  className="rounded-full border border-ink-650 px-2 py-0.5 text-[10px] text-slate-400 transition hover:border-ink-500 hover:text-white"
+                  className="rounded-full border border-ink-650 px-2 py-0.5 text-[11px] font-medium text-ink-400 transition hover:border-ink-500 hover:text-white"
                 >
                   {group.name}
                 </button>

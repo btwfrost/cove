@@ -33,21 +33,27 @@ export function UserPanel() {
     }
   }
 
+  const menuItem =
+    'flex w-full items-center gap-2.5 rounded-[4px] px-2 py-1.5 text-left text-[13px] font-medium transition';
+
   return (
-    <div className="relative border-t border-ink-800 bg-ink-900/70 px-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] pt-2 md:pb-2">
+    <div className="relative flex h-[52px] shrink-0 items-center gap-1 bg-[#232428] px-2 pb-[env(safe-area-inset-bottom)]">
       {menuOpen ? (
         <>
           <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
-          <div className="absolute bottom-full left-2 z-30 mb-1 w-52 animate-pop-in overflow-hidden rounded-xl border border-ink-600 bg-ink-750 p-1.5 shadow-panel">
+          <div className="absolute bottom-full left-2 z-30 mb-1 w-56 animate-pop-in overflow-hidden rounded-md border border-ink-900 bg-[#111214] p-1.5 shadow-panel">
+            <p className="px-2 pb-1 pt-0.5 text-[11px] font-semibold uppercase tracking-[0.02em] text-ink-400">
+              Status
+            </p>
             {(['online', 'idle', 'dnd', 'invisible'] as PresenceStatus[]).map((status) => (
               <button
                 key={status}
                 type="button"
                 onClick={() => void changeStatus(status)}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-slate-300 hover:bg-ink-650 hover:text-white"
+                className={`${menuItem} text-[#b5bac1] hover:bg-ink-650 hover:text-white`}
               >
-                <StatusDot status={status} ring={false} />
-                {STATUS_LABEL[status]}
+                <StatusDot status={status} ring={false} size={10} />
+                {status === 'idle' ? 'Idle' : status === 'dnd' ? 'Do Not Disturb' : STATUS_LABEL[status]}
               </button>
             ))}
             <div className="my-1 h-px bg-ink-650" />
@@ -57,9 +63,9 @@ export function UserPanel() {
                 setMenuOpen(false);
                 openModal({ kind: 'user-settings' });
               }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-slate-300 hover:bg-ink-650 hover:text-white"
+              className={`${menuItem} text-[#b5bac1] hover:bg-ink-650 hover:text-white`}
             >
-              <Settings size={15} className="text-slate-500" />
+              <Settings size={15} className="text-ink-400" />
               Account settings
             </button>
             <button
@@ -68,18 +74,19 @@ export function UserPanel() {
                 setMenuOpen(false);
                 openModal({ kind: 'user-settings', tab: 'account' });
               }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-tide-300 hover:bg-tide-500/10"
+              className={`${menuItem} text-tide-300 hover:bg-tide-500 hover:text-white`}
             >
               <Gem size={15} />
               Plans and upgrade
             </button>
+            <div className="my-1 h-px bg-ink-650" />
             <button
               type="button"
               onClick={() => {
                 setMenuOpen(false);
                 void api.logout().finally(() => window.location.reload());
               }}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-rose-300 hover:bg-rose-500/10"
+              className={`${menuItem} text-[#f23f43] hover:bg-[#da373c] hover:text-white`}
             >
               <LogOut size={15} />
               Sign out
@@ -88,41 +95,57 @@ export function UserPanel() {
         </>
       ) : null}
 
-      <div className="flex items-center gap-2 rounded-xl px-1.5 py-1">
-        <button
-          type="button"
-          onClick={() => setMenuOpen((open) => !open)}
-          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 text-left md:min-h-0"
-          title={`${user.displayName} (@${user.username}) — status and settings`}
-        >
-          <Avatar
-            name={user.displayName}
-            color={user.avatarColor}
-            size={34}
-            status={presence}
-            src={user.avatarUrl}
-          />
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-1 truncate text-[0.82rem] font-semibold text-slate-100">
-              <span className="truncate">{user.displayName}</span>
-              <PlanBadge plan={user.plan} />
-            </span>
-            <span className="block truncate text-[10px] text-slate-500">@{user.username}</span>
+      <button
+        type="button"
+        onClick={() => setMenuOpen((open) => !open)}
+        className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2 rounded-[4px] px-1 py-1 text-left transition hover:bg-ink-750/60 md:min-h-0"
+        title={`${user.displayName} (@${user.username}) — status and settings`}
+      >
+        <Avatar
+          name={user.displayName}
+          color={user.avatarColor}
+          size={32}
+          status={presence}
+          src={user.avatarUrl}
+        />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1 truncate text-[13px] font-semibold leading-4 text-white">
+            <span className="truncate">{user.displayName}</span>
+            <PlanBadge plan={user.plan} />
           </span>
-        </button>
+          <span className="block truncate text-[11px] leading-4 text-[#b5bac1]">
+            @{user.username}
+          </span>
+        </span>
+      </button>
+
+      <div className="flex shrink-0 items-center gap-0.5">
+        <span className={voice.muted ? 'text-[#f23f43]' : 'text-[#b5bac1]'}>
+          <IconButton
+            onClick={() => setMuted(!voice.muted)}
+            title={voice.muted ? 'Unmute' : 'Mute'}
+            active={voice.muted}
+          >
+            {voice.muted ? <MicOff size={18} /> : <Mic size={18} />}
+          </IconButton>
+        </span>
+        <span className={voice.deafened ? 'text-[#f23f43]' : 'text-[#b5bac1]'}>
+          <IconButton
+            onClick={() => setDeafened(!voice.deafened)}
+            title={voice.deafened ? 'Undeafen' : 'Deafen'}
+            active={voice.deafened}
+          >
+            {voice.deafened ? <VolumeX size={18} /> : <Headphones size={18} />}
+          </IconButton>
+        </span>
         <IconButton
-          onClick={() => setMuted(!voice.muted)}
-          title={voice.muted ? 'Unmute' : 'Mute'}
-          active={voice.muted}
+          onClick={() => {
+            setMenuOpen(false);
+            openModal({ kind: 'user-settings' });
+          }}
+          title="Account settings"
         >
-          {voice.muted ? <MicOff size={15} /> : <Mic size={15} />}
-        </IconButton>
-        <IconButton
-          onClick={() => setDeafened(!voice.deafened)}
-          title={voice.deafened ? 'Undeafen' : 'Deafen'}
-          active={voice.deafened}
-        >
-          {voice.deafened ? <VolumeX size={15} /> : <Headphones size={15} />}
+          <Settings size={18} />
         </IconButton>
       </div>
     </div>

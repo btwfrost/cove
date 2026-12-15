@@ -574,7 +574,7 @@ function PublicPlanCard({ plan }: { plan: Plan }) {
           className={`mt-5 inline-flex min-h-10 items-center justify-center rounded-xl px-4 text-sm font-semibold transition ${
             active
               ? 'border border-ink-600 text-slate-200 hover:bg-ink-700'
-              : 'bg-tide-400 text-ink-900 hover:bg-tide-300'
+              : 'bg-tide-400 text-white hover:bg-tide-500'
           }`}
         >
           {active ? 'Current plan' : `Choose ${plan.name}`}
@@ -625,7 +625,7 @@ export function PlansPage() {
         </div>
         <a
           href={user ? '/settings/account' : '/app?mode=register'}
-          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-tide-400 px-4 text-sm font-semibold text-ink-900 transition hover:bg-tide-300"
+          className="inline-flex min-h-10 shrink-0 items-center justify-center gap-1.5 rounded-[3px] bg-tide-400 px-4 text-sm font-semibold text-white transition hover:bg-tide-500"
         >
           {user ? 'Manage your plan' : 'Create a free account'} <ArrowRight size={15} />
         </a>
@@ -726,7 +726,7 @@ export function SupportPage() {
       <section className="mt-4 grid gap-2 rounded-2xl border border-ink-700 bg-ink-850 p-4 sm:grid-cols-2">
         <a
           href="/contact"
-          className="flex items-center justify-center gap-2 rounded-xl bg-tide-400 px-4 py-3 text-sm font-semibold text-ink-900 transition hover:bg-tide-300"
+          className="flex items-center justify-center gap-2 rounded-[3px] bg-tide-400 px-4 py-3 text-sm font-semibold text-white transition hover:bg-tide-500"
         >
           <HelpCircle size={16} /> Send a private message
         </a>

@@ -98,38 +98,38 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
   });
 
   return (
-    <div className="settings-pane fixed inset-0 z-50 flex flex-col bg-ink-900 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]">
-      <header className="flex shrink-0 items-center gap-3 border-b border-ink-700 px-4 py-3 sm:px-6">
+    <div className="settings-pane fixed inset-0 z-50 flex flex-col bg-ink-800 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)]">
+      <header className="flex h-12 shrink-0 items-center gap-3 border-b border-ink-900 bg-ink-800 px-4 sm:px-6">
         <button
           type="button"
           onClick={leave}
           title="Back"
           aria-label="Back to Cove"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-ink-600 text-slate-300 transition hover:border-ink-500 hover:text-white"
+          className="rounded p-1.5 text-ink-400 transition hover:bg-ink-700 hover:text-white"
         >
-          <ArrowLeft size={16} />
+          <ArrowLeft size={20} />
         </button>
-        <div className="min-w-0 flex-1">
-          <p className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-slate-500">
+        <div className="flex min-w-0 flex-1 items-baseline gap-3">
+          <p className="shrink-0 text-[11px] font-semibold uppercase tracking-[0.02em] text-ink-400">
             Server settings
           </p>
-          <p className="truncate font-display text-lg font-semibold text-white">{guild.name}</p>
+          <p className="truncate text-[15px] font-semibold text-white">{guild.name}</p>
         </div>
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-        <nav className="flex shrink-0 gap-1 overflow-x-auto border-b border-ink-800 p-2 sm:w-56 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:border-r sm:p-3">
+        <nav className="flex shrink-0 gap-0.5 overflow-x-auto border-b border-ink-900 bg-ink-850 p-2 sm:w-60 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:p-3">
           {tabs.map((entry) => (
             <button
               key={entry.id}
               type="button"
               onClick={() => changeTab(entry.id)}
-              className={`shrink-0 rounded-xl px-3 py-2 text-left text-sm font-medium transition ${
+              className={`shrink-0 rounded-[4px] px-2.5 py-1.5 text-left text-[15px] font-medium transition ${
                 tab === entry.id
-                  ? 'bg-ink-650 text-white'
+                  ? 'bg-ink-700 text-white'
                   : entry.id === 'danger'
-                    ? 'text-rose-300/80 hover:bg-rose-500/10 hover:text-rose-200'
-                    : 'text-slate-400 hover:bg-ink-700 hover:text-slate-200'
+                    ? 'text-[#f23f43] hover:bg-[#da373c] hover:text-white'
+                    : 'text-ink-400 hover:bg-ink-750/60 hover:text-[#dbdee1]'
               }`}
             >
               {entry.label}
@@ -137,8 +137,8 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
           ))}
         </nav>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6">
-          <div className="mx-auto w-full max-w-2xl">
+        <div className="min-h-0 flex-1 overflow-y-auto bg-ink-800 p-4 sm:p-6">
+          <div className="mx-auto w-full max-w-3xl">
             {tab === 'overview' ? <Overview guild={guild} /> : null}
             {tab === 'roles' ? <Roles guild={guild} /> : null}
             {tab === 'emoji' ? <Emojis guild={guild} /> : null}

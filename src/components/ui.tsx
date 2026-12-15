@@ -15,24 +15,24 @@ export function Logo({ size = 40, className = '' }: { size?: number; className?:
     >
       <defs>
         <linearGradient id={`g-${id}`} x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#7ff0d4" />
-          <stop offset="0.55" stopColor="#3ee0bb" />
-          <stop offset="1" stopColor="#0aa181" />
+          <stop offset="0" stopColor="#7983f5" />
+          <stop offset="0.55" stopColor="#5865f2" />
+          <stop offset="1" stopColor="#4752c4" />
         </linearGradient>
       </defs>
-      <rect x="2" y="2" width="60" height="60" rx="18" fill="#0d1119" />
+      <rect x="2" y="2" width="60" height="60" rx="16" fill={`url(#g-${id})`} />
       <rect
         x="2"
         y="2"
         width="60"
         height="60"
-        rx="18"
+        rx="16"
         fill="none"
-        stroke={`url(#g-${id})`}
-        strokeOpacity="0.35"
+        stroke="#ffffff"
+        strokeOpacity="0.14"
         strokeWidth="1.5"
       />
-      <g fill={`url(#g-${id})`} transform="translate(32 32) scale(0.072) translate(-256 -256)">
+      <g fill="#ffffff" transform="translate(32 32) scale(0.072) translate(-256 -256)">
         <rect x="84" y="171" width="56" height="170" rx="28" />
         <rect x="180" y="131" width="56" height="250" rx="28" />
         <rect x="276" y="106" width="56" height="300" rx="28" />
@@ -43,11 +43,11 @@ export function Logo({ size = 40, className = '' }: { size?: number; className?:
 }
 
 const STATUS_COLOR: Record<PresenceStatus, string> = {
-  online: 'bg-tide-400',
-  idle: 'bg-amber-400',
-  dnd: 'bg-rose-500',
-  invisible: 'bg-slate-500',
-  offline: 'bg-slate-500',
+  online: 'bg-[#23a55a]',
+  idle: 'bg-[#f0b232]',
+  dnd: 'bg-[#f23f43]',
+  invisible: 'bg-[#80848e]',
+  offline: 'bg-[#80848e]',
 };
 
 export const STATUS_LABEL: Record<PresenceStatus, string> = {
@@ -72,7 +72,7 @@ export function StatusDot({
 }) {
   return (
     <span
-      className={`block rounded-full ${muted ? 'bg-slate-600' : STATUS_COLOR[status]} ${
+      className={`block rounded-full ${muted ? 'bg-ink-500' : STATUS_COLOR[status]} ${
         ring ? 'ring-[3px] ring-ink-850' : ''
       }`}
       style={{ width: size, height: size }}
@@ -130,9 +130,13 @@ export function Avatar({
   return (
     <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>
       <span
-        className={`flex h-full w-full items-center justify-center overflow-hidden font-semibold text-ink-900 ${
+        className={`flex h-full w-full items-center justify-center overflow-hidden font-semibold text-white ${
           rounded === 'full' ? 'rounded-full' : 'rounded-2xl'
-        } ${speaking ? 'ring-2 ring-tide-400 ring-offset-2 ring-offset-ink-850' : ''}`}
+        } ${
+          speaking
+            ? 'ring-2 ring-[#23a55a] ring-offset-2 ring-offset-ink-850'
+            : ''
+        }`}
         style={{
           background: `linear-gradient(145deg, ${color}, ${color}bb)`,
           fontSize: Math.max(11, size * 0.36),
@@ -205,12 +209,12 @@ export function Button({
   variant?: 'primary' | 'ghost' | 'danger' | 'subtle';
 } & React.ButtonHTMLAttributes<HTMLButtonElement>) {
   const base =
-    'inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tide-400/60 disabled:cursor-not-allowed disabled:opacity-50';
+    'inline-flex items-center justify-center gap-2 rounded-[3px] px-4 py-2.5 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tide-300/70 disabled:cursor-not-allowed disabled:opacity-50';
   const styles = {
-    primary: 'bg-tide-400 text-ink-900 hover:bg-tide-300 active:bg-tide-500',
-    ghost: 'text-slate-300 hover:bg-ink-650 hover:text-white',
-    danger: 'bg-rose-500/90 text-white hover:bg-rose-500',
-    subtle: 'bg-ink-650 text-slate-200 hover:bg-ink-600',
+    primary: 'bg-tide-400 text-white hover:bg-tide-500 active:bg-tide-600',
+    ghost: 'text-[#b5bac1] hover:bg-ink-650 hover:text-white',
+    danger: 'bg-[#da373c] text-white hover:bg-[#a12828]',
+    subtle: 'bg-ink-650 text-white hover:bg-ink-600',
   }[variant];
   return (
     <button className={`${base} ${styles} ${className}`} {...props}>
@@ -232,9 +236,9 @@ export function Field({
 }) {
   return (
     <label className="block">
-      <span className="mb-1.5 flex items-baseline justify-between text-[0.7rem] font-semibold uppercase tracking-[0.14em] text-slate-400">
+      <span className="mb-2 flex items-baseline justify-between text-xs font-bold uppercase tracking-[0.02em] text-[#b5bac1]">
         {label}
-        {hint ? <span className="normal-case tracking-normal text-slate-500">{hint}</span> : null}
+        {hint ? <span className="font-medium normal-case tracking-normal text-ink-400">{hint}</span> : null}
       </span>
       {children}
       {error ? <span className="mt-1 block text-xs text-rose-400">{error}</span> : null}
@@ -243,7 +247,7 @@ export function Field({
 }
 
 export const inputClass =
-  'w-full rounded-xl border border-ink-600 bg-ink-900/70 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 transition focus:border-tide-500/70 focus:outline-none focus:ring-2 focus:ring-tide-500/20';
+  'w-full rounded-[3px] border border-ink-900 bg-ink-900 px-3 py-2.5 text-[15px] text-[#dbdee1] placeholder:text-ink-500 transition focus:border-tide-400 focus:outline-none focus:ring-1 focus:ring-tide-400';
 
 export function Modal({
   title,
@@ -274,30 +278,30 @@ export function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-0 backdrop-blur-sm sm:items-center sm:p-6"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-0 backdrop-blur-[2px] sm:items-center sm:p-6"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
     >
       <div
         ref={ref}
-        className={`max-h-[calc(100dvh-1rem)] w-full overflow-y-auto ${width} animate-pop-in rounded-t-3xl border border-ink-600 bg-ink-800 p-6 shadow-panel sm:max-h-[calc(100dvh-3rem)] sm:rounded-3xl`}
+        className={`max-h-[calc(100dvh-1rem)] w-full overflow-y-auto ${width} animate-pop-in rounded-t-lg border border-ink-900 bg-ink-800 p-6 shadow-panel sm:max-h-[calc(100dvh-3rem)] sm:rounded-md`}
         role="dialog"
         aria-modal="true"
         aria-label={title}
       >
         <div className="mb-5 flex items-start justify-between gap-4">
           <div>
-            <h2 className="font-display text-xl font-semibold text-white">{title}</h2>
-            {subtitle ? <p className="mt-1 text-sm text-slate-400">{subtitle}</p> : null}
+            <h2 className="text-2xl font-bold leading-8 text-white">{title}</h2>
+            {subtitle ? <p className="mt-1 text-sm text-ink-400">{subtitle}</p> : null}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-ink-650 hover:text-white"
+            className="rounded p-1 text-ink-400 transition hover:bg-ink-650 hover:text-white"
             aria-label="Close"
           >
-            <X size={18} />
+            <X size={20} />
           </button>
         </div>
         {children}
@@ -319,11 +323,11 @@ export function EmptyState({
 }) {
   return (
     <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
-      <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-ink-700 text-tide-300">
+      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#41434a] text-white">
         {icon}
       </div>
-      <h3 className="font-display text-lg font-semibold text-white">{title}</h3>
-      <p className="max-w-sm text-sm leading-relaxed text-slate-400">{body}</p>
+      <h3 className="text-xl font-bold text-white">{title}</h3>
+      <p className="max-w-sm text-sm leading-relaxed text-ink-400">{body}</p>
       {action}
     </div>
   );

@@ -95,7 +95,7 @@ export function InstallCard() {
       <button
         type="button"
         onClick={() => void install()}
-        className="shrink-0 rounded-full bg-tide-400 px-2.5 py-1 text-xs font-semibold text-ink-900 transition hover:bg-tide-300"
+        className="shrink-0 rounded-full bg-tide-400 px-2.5 py-1 text-xs font-semibold text-white transition hover:bg-tide-500"
       >
         Install app
       </button>

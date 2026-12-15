@@ -59,7 +59,7 @@ export class ErrorBoundary extends Component<Props, State> {
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="inline-flex items-center gap-2 rounded-xl bg-tide-400 px-4 py-2.5 text-sm font-semibold text-ink-900 hover:bg-tide-300"
+            className="inline-flex items-center gap-2 rounded-[3px] bg-tide-400 px-4 py-2.5 text-sm font-semibold text-white hover:bg-tide-500"
           >
             <RotateCcw size={16} /> Reload Cove
           </button>

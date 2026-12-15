@@ -79,7 +79,7 @@ export function ContactPage() {
               </Button>
               <a
                 href="/"
-                className="inline-flex items-center rounded-xl bg-tide-400 px-4 py-2.5 text-sm font-semibold text-ink-900 transition hover:bg-tide-300"
+                className="inline-flex items-center rounded-[3px] bg-tide-400 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-tide-500"
               >
                 Back to Cove
               </a>

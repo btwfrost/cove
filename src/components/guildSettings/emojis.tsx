@@ -170,7 +170,7 @@ export function Emojis({ guild }: { guild: Guild }) {
               type="button"
               onClick={() => void add()}
               disabled={busy || !file || !name.trim()}
-              className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-xl bg-tide-400 px-4 text-sm font-semibold text-ink-900 transition hover:bg-tide-300 disabled:opacity-50"
+              className="inline-flex min-h-[38px] items-center justify-center gap-2 rounded-[3px] bg-tide-400 px-4 text-sm font-semibold text-white transition hover:bg-tide-500 disabled:opacity-50"
             >
               {busy ? 'Adding…' : 'Add'}
             </button>

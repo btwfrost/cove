@@ -81,12 +81,12 @@ const STYLE = `
       * { box-sizing: border-box; }
       body {
         margin: 0;
-        background: #0a0d14;
-        color: #e2e8f0;
+        background: #1e1f22;
+        color: #dbdee1;
         font: 16px/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       }
-      a { color: #5eead4; text-decoration: none; }
-      a:hover { color: #99f6e4; }
+      a { color: #00a8fc; text-decoration: none; }
+      a:hover { color: #6dcfff; }
       header, main, footer { width: min(64rem, 100% - 2.5rem); margin: 0 auto; }
       header {
         display: flex; align-items: center; gap: 0.65rem;
@@ -102,8 +102,8 @@ const STYLE = `
         color: #9fb0c6; text-decoration: none; padding: 0.5rem 0.7rem; border-radius: 999px;
       }
       header nav a:hover { color: #f8fafc; background: rgba(255,255,255,0.05); }
-      header nav a.app { color: #05221b; background: #3ee0bb; font-weight: 600; padding: 0.55rem 1rem; }
-      header nav a.app:hover { background: #6ceacb; color: #05221b; }
+      header nav a.app { color: #ffffff; background: #5865f2; font-weight: 600; padding: 0.55rem 1rem; }
+      header nav a.app:hover { background: #4752c4; color: #ffffff; }
       main { padding: 2.5rem 0 3rem; }
       @media (max-width: 520px) {
         header nav { gap: 0; }
@@ -111,19 +111,18 @@ const STYLE = `
       }
       h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); line-height: 1.15; margin: 0 0 1rem; color: #f8fafc; }
       h2 { font-size: 1.2rem; margin: 2rem 0 0.5rem; color: #f8fafc; }
-      p, li { color: #c7d2e0; }
-      .lede { font-size: 1.1rem; color: #94a3b8; }
+      p, li { color: #b5bac1; }
+      .lede { font-size: 1.1rem; color: #b5bac1; }
       .card {
-        border: 1px solid #1b2433; border-radius: 14px; padding: 1rem 1.25rem;
-        background: #0e131d; margin: 1.5rem 0;
+        border: 1px solid #3f4147; border-radius: 8px; padding: 1rem 1.25rem;
+        background: #2b2d31; margin: 1.5rem 0;
       }
       footer {
-        padding: 1.5rem 0 3rem; border-top: 1px solid #1b2433;
-        font-size: 0.9rem; color: #94a3b8;
+        padding: 1.5rem 0 3rem; border-top: 1px solid #3f4147;
+        font-size: 0.9rem; color: #949ba4;
       }
-      footer a { color: #94a3b8; text-decoration: none; }
-      footer a:hover { color: #5eead4; }
-      footer a:hover { color: #5eead4; }
+      footer a { color: #949ba4; text-decoration: none; }
+      footer a:hover { color: #c9cdfb; }
       footer ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
     `;
 
@@ -300,7 +299,7 @@ export function page({
     <meta name="description" content="${safeDescription}" />
     <link rel="canonical" href="${url}" />
     <meta name="robots" content="${robots}" />
-    <meta name="theme-color" content="#0a0d14" />
+    <meta name="theme-color" content="#1e1f22" />
     <meta property="og:site_name" content="Cove" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="${url}" />

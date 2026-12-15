@@ -1,5 +1,4 @@
 import { useCallback, useState } from 'react';
-import { ShieldCheck, Gauge, Waves, Users } from 'lucide-react';
 import { api } from '../lib/api';
 import { useApp } from '../lib/store';
 import { Button, Field, Logo, inputClass } from './ui';
@@ -153,85 +152,34 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
     setCode('');
   }
 
+  const registering = mode === 'register';
+
   return (
-    <div className="relative flex min-h-[100dvh] w-full flex-col overflow-x-hidden overflow-y-auto bg-ink-900 pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] lg:flex-row">
-      <div className="pointer-events-none absolute -left-40 top-[-10%] h-[520px] w-[520px] rounded-full bg-tide-500/10 blur-[120px]" />
-      <div className="pointer-events-none absolute bottom-[-20%] right-[-10%] h-[480px] w-[480px] rounded-full bg-indigo-500/10 blur-[120px]" />
+    <div className="relative flex min-h-[100dvh] w-full items-center justify-center overflow-x-hidden overflow-y-auto bg-[#101116] px-4 py-8 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
+      {/* A soft, blurred colour field behind the card, like a blurple backdrop photo. */}
+      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden bg-[#0f1017]">
+        <div className="absolute -left-32 -top-40 h-[70vmax] w-[70vmax] rounded-full bg-[#5865f2]/70 blur-[130px]" />
+        <div className="absolute -bottom-48 -right-32 h-[65vmax] w-[65vmax] rounded-full bg-[#7c3aed]/60 blur-[140px]" />
+        <div className="absolute left-1/2 top-1/4 h-[42vmax] w-[42vmax] -translate-x-1/2 rounded-full bg-[#1d9bd1]/40 blur-[120px]" />
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_0%,rgba(8,9,13,0.62)_100%)]" />
+      </div>
 
-      <section className="relative z-10 hidden flex-1 flex-col justify-center px-8 py-14 sm:px-14 lg:flex lg:px-16">
-        <div className="flex items-center gap-3">
-          <Logo size={44} />
-          <span className="font-display text-2xl font-semibold tracking-tight text-white">Cove</span>
+      <div className="relative z-10 w-full max-w-[480px]">
+        <div className="mb-5 flex items-center justify-center gap-2.5">
+          <Logo size={36} />
+          <span className="text-2xl font-bold tracking-tight text-white">Cove</span>
         </div>
-        <h1 className="mt-10 max-w-xl font-display text-4xl font-semibold leading-[1.05] tracking-tight text-white sm:text-5xl">
-          Voice that keeps up.
-          <span className="block text-tide-300">Rooms that stay calm.</span>
-        </h1>
-        <p className="mt-5 max-w-md text-base leading-relaxed text-slate-400">
-          Servers, text channels and peer-to-peer voice. Sound arrives in under a frame, not a
-          second. No downloads, no boosts, no noise.
-        </p>
 
-        <ul className="mt-9 grid max-w-lg gap-3 sm:grid-cols-2">
-          {[
-            { icon: Gauge, title: 'Direct audio paths', body: 'Peer voice skips the middle hop.' },
-            { icon: Waves, title: 'Live speaking rings', body: 'See who is talking at a glance.' },
-            { icon: ShieldCheck, title: 'Private by default', body: 'Private servers, hashed keys.' },
-            { icon: Users, title: 'Up to 8 in a room', body: 'Fast mesh, zero per-minute cost.' },
-          ].map((item) => (
-            <li
-              key={item.title}
-              className="flex items-start gap-3 rounded-2xl border border-ink-700/80 bg-ink-850/60 p-4"
-            >
-              <item.icon size={18} className="mt-0.5 shrink-0 text-tide-400" />
-              <div>
-                <p className="text-sm font-semibold text-slate-100">{item.title}</p>
-                <p className="mt-0.5 text-xs leading-relaxed text-slate-500">{item.body}</p>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="relative z-10 flex w-full flex-1 items-start justify-start border-ink-700/70 bg-ink-850/70 px-6 py-8 backdrop-blur sm:px-10 sm:py-12 lg:w-[460px] lg:flex-none lg:items-center lg:justify-center lg:border-l lg:px-6">
-        <div className="w-full max-w-sm">
-          <div className="mb-6 flex items-center gap-3 lg:hidden">
-            <Logo size={36} />
-            <span className="font-display text-xl font-semibold tracking-tight text-white">Cove</span>
-          </div>
-          <div className="mb-6 lg:hidden">
-            <h1 className="font-display text-2xl font-semibold tracking-tight text-white">
-              {mode === 'login' ? 'Welcome back' : 'Make your account'}
-            </h1>
-            <p className="mt-1 text-sm leading-relaxed text-slate-400">
-              {mode === 'login'
-                ? 'Sign in to your server.'
-                : 'One minute, then your own server is ready.'}
-            </p>
-          </div>
-          <div className="mb-6 flex rounded-xl border border-ink-700 bg-ink-900/60 p-1">
-            {(['login', 'register'] as Mode[]).map((value) => (
-              <button
-                key={value}
-                type="button"
-                onClick={() => switchMode(value)}
-                className={`flex-1 rounded-lg px-3 py-2 text-sm font-semibold transition ${
-                  mode === value
-                    ? 'bg-ink-650 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {value === 'login' ? 'Sign in' : 'Create account'}
-              </button>
-            ))}
-          </div>
-
+        <div className="rounded-md bg-ink-800 p-6 shadow-[0_8px_32px_rgba(0,0,0,0.45)] sm:p-8">
           {challenge ? (
-            <form onSubmit={submitCode} className="space-y-4">
-              <p className="rounded-xl border border-ink-700 bg-ink-900/60 px-3 py-2 text-xs leading-relaxed text-slate-400">
-                Two-factor is on for this account. Open your authenticator app and type the
-                6-digit code. A recovery code works too.
-              </p>
+            <form onSubmit={submitCode} className="space-y-5">
+              <div className="text-center">
+                <h1 className="text-2xl font-bold leading-8 text-white">Two-factor sign in</h1>
+                <p className="mt-1 text-[15px] leading-5 text-ink-400">
+                  Open your authenticator app and type the 6-digit code. A recovery code works
+                  too.
+                </p>
+              </div>
               <Field label="Authentication code">
                 <input
                   className={`${inputClass} tracking-[0.3em]`}
@@ -247,13 +195,13 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
               </Field>
 
               {error ? (
-                <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+                <p className="rounded-[3px] border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
                   {error}
                 </p>
               ) : null}
 
               <Button type="submit" className="w-full" disabled={busy || code.trim().length < 6}>
-                {busy ? 'Checking…' : 'Continue'}
+                {busy ? 'Checking…' : 'Log In'}
               </Button>
 
               <button
@@ -264,18 +212,21 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
                   setError(null);
                   resetBotCheck();
                 }}
-                className="w-full text-center text-xs text-slate-500 transition hover:text-slate-300"
+                className="w-full text-center text-[13px] font-medium text-tide-300 hover:underline"
               >
                 Use a different account
               </button>
             </form>
           ) : verify ? (
-            <form onSubmit={submitVerify} className="space-y-4">
-              <p className="rounded-xl border border-ink-700 bg-ink-900/60 px-3 py-2 text-xs leading-relaxed text-slate-400">
-                Type the 6-digit code sent to{' '}
-                <span className="text-slate-200">{verify.email || 'your email'}</span>. If it
-                expired, send a new one.
-              </p>
+            <form onSubmit={submitVerify} className="space-y-5">
+              <div className="text-center">
+                <h1 className="text-2xl font-bold leading-8 text-white">Check your email</h1>
+                <p className="mt-1 text-[15px] leading-5 text-ink-400">
+                  Type the 6-digit code sent to{' '}
+                  <span className="text-[#dbdee1]">{verify.email || 'your email'}</span>. If it
+                  expired, send a new one.
+                </p>
+              </div>
               <Field label="Email code">
                 <input
                   className={`${inputClass} tracking-[0.3em]`}
@@ -291,12 +242,12 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
               </Field>
 
               {notice ? (
-                <p className="rounded-xl border border-tide-500/30 bg-tide-500/10 px-3 py-2 text-sm text-tide-200">
+                <p className="rounded-[3px] border border-tide-500/40 bg-tide-500/15 px-3 py-2 text-sm text-tide-100">
                   {notice}
                 </p>
               ) : null}
               {error ? (
-                <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+                <p className="rounded-[3px] border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
                   {error}
                 </p>
               ) : null}
@@ -305,12 +256,12 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
                 {busy ? 'Checking…' : 'Verify and continue'}
               </Button>
 
-              <div className="flex items-center justify-between text-xs">
+              <div className="flex items-center justify-between text-[13px]">
                 <button
                   type="button"
                   onClick={() => void resend()}
                   disabled={busy}
-                  className="text-slate-400 transition hover:text-slate-200 disabled:opacity-50"
+                  className="text-ink-400 transition hover:text-white disabled:opacity-50"
                 >
                   Send a new code
                 </button>
@@ -322,151 +273,169 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
                     setError(null);
                     resetBotCheck();
                   }}
-                  className="text-slate-500 transition hover:text-slate-300"
+                  className="text-ink-400 transition hover:text-white"
                 >
                   Use another account
                 </button>
               </div>
             </form>
           ) : (
-          <form onSubmit={submit} className="space-y-4">
-            <Field label={mode === 'login' ? 'Username or email' : 'Username'} hint={mode === 'register' ? 'letters, numbers, . or _' : undefined}>
-              <input
-                className={inputClass}
-                value={username}
-                onChange={(event) => setUsername(event.target.value)}
-                autoComplete="username"
-                                  placeholder={mode === 'login' ? 'tidewalker or you@example.com' : 'tidewalker'}
-                  required
-                  minLength={3}
-                  maxLength={mode === 'login' ? 254 : 20}
-                autoCapitalize="none"
-                spellCheck={false}
-              />
-            </Field>
-
-            {mode === 'register' ? (
-              <Field label="Display name" hint="optional">
-                <input
-                  className={inputClass}
-                  value={displayName}
-                  onChange={(event) => setDisplayName(event.target.value)}
-                  placeholder="Tide Walker"
-                  maxLength={32}
-                />
-              </Field>
-            ) : null}
-
-            {mode === 'register' && emailSignup ? (
-              <Field label="Email" hint="we send a 6-digit code">
-                <input
-                  className={inputClass}
-                  type="email"
-                  value={email}
-                  onChange={(event) => setEmail(event.target.value)}
-                  autoComplete="email"
-                  placeholder="you@example.com"
-                  required
-                  maxLength={254}
-                />
-              </Field>
-            ) : null}
-
-            <Field label="Password" hint={mode === 'register' ? '8 characters or more' : undefined}>
-              <input
-                className={inputClass}
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                placeholder="••••••••"
-                required
-                minLength={mode === 'register' ? 8 : 1}
-              />
-            </Field>
-
-            {mode === 'login' ? (
-              <p className="-mt-2 text-right text-xs">
-                <a
-                  href={`/reset${username.trim() ? `?identifier=${encodeURIComponent(username.trim())}` : ''}`}
-                  className="text-slate-400 transition hover:text-slate-200"
-                >
-                  Forgot password?
-                </a>
-              </p>
-            ) : null}
-
-            {siteKey ? (
-              <div>
-                <Turnstile
-                  key={botReset}
-                  siteKey={siteKey}
-                  onToken={onToken}
-                  onExpire={onExpire}
-                />
-                <p className="mt-1 text-center text-[10px] text-slate-600">
-                  Protected by Cloudflare Turnstile
+            <>
+              <div className="mb-5 text-center">
+                <h1 className="text-2xl font-bold leading-8 text-white">
+                  {registering ? 'Create an account' : 'Welcome back!'}
+                </h1>
+                <p className="mt-1 text-[15px] leading-5 text-ink-400">
+                  {registering
+                    ? 'We are glad to see you! Enter your details to make your account.'
+                    : 'We are so excited to see you again!'}
                 </p>
               </div>
-            ) : null}
 
-            {error ? (
-              <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
-                {error}
+              <form onSubmit={submit} className="space-y-5">
+                <Field
+                  label={registering ? 'Username' : 'Username or email'}
+                  hint={registering ? 'letters, numbers, . or _' : undefined}
+                >
+                  <input
+                    className={inputClass}
+                    value={username}
+                    onChange={(event) => setUsername(event.target.value)}
+                    autoComplete="username"
+                    placeholder={registering ? 'tidewalker' : 'tidewalker or you@example.com'}
+                    required
+                    minLength={3}
+                    maxLength={registering ? 20 : 254}
+                    autoCapitalize="none"
+                    spellCheck={false}
+                  />
+                </Field>
+
+                {registering ? (
+                  <Field label="Display name" hint="optional">
+                    <input
+                      className={inputClass}
+                      value={displayName}
+                      onChange={(event) => setDisplayName(event.target.value)}
+                      placeholder="Tide Walker"
+                      maxLength={32}
+                    />
+                  </Field>
+                ) : null}
+
+                {registering && emailSignup ? (
+                  <Field label="Email" hint="we send a 6-digit code">
+                    <input
+                      className={inputClass}
+                      type="email"
+                      value={email}
+                      onChange={(event) => setEmail(event.target.value)}
+                      autoComplete="email"
+                      placeholder="you@example.com"
+                      required
+                      maxLength={254}
+                    />
+                  </Field>
+                ) : null}
+
+                <Field label="Password" hint={registering ? '8 characters or more' : undefined}>
+                  <input
+                    className={inputClass}
+                    type="password"
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    autoComplete={registering ? 'new-password' : 'current-password'}
+                    placeholder="••••••••"
+                    required
+                    minLength={registering ? 8 : 1}
+                  />
+                </Field>
+
+                {!registering ? (
+                  <p className="-mt-2 text-right text-[13px]">
+                    <a
+                      href={`/reset${username.trim() ? `?identifier=${encodeURIComponent(username.trim())}` : ''}`}
+                      className="font-medium text-tide-300 hover:underline"
+                    >
+                      Forgot your password?
+                    </a>
+                  </p>
+                ) : null}
+
+                {siteKey ? (
+                  <div>
+                    <Turnstile
+                      key={botReset}
+                      siteKey={siteKey}
+                      onToken={onToken}
+                      onExpire={onExpire}
+                    />
+                    <p className="mt-1 text-center text-[10px] text-ink-500">
+                      Protected by Cloudflare Turnstile
+                    </p>
+                  </div>
+                ) : null}
+
+                {error ? (
+                  <p className="rounded-[3px] border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-sm text-rose-200">
+                    {error}
+                  </p>
+                ) : null}
+
+                <Button
+                  type="submit"
+                  className="w-full py-2.5 font-medium"
+                  disabled={
+                    busy ||
+                    !botChecked ||
+                    (registering && emailSignup && !email.trim())
+                  }
+                >
+                  {busy
+                    ? 'One moment…'
+                    : !botChecked
+                      ? 'Finish the bot check'
+                      : registering
+                        ? 'Create my account'
+                        : 'Sign in'}
+                </Button>
+              </form>
+
+              <p className="mt-4 text-[14px] text-ink-400">
+                {registering ? 'Already have an account?' : 'Need an account?'}{' '}
+                <button
+                  type="button"
+                  onClick={() => switchMode(registering ? 'login' : 'register')}
+                  className="font-medium text-tide-300 hover:underline"
+                >
+                  {registering ? 'Sign in' : 'Register'}
+                </button>
               </p>
-            ) : null}
-
-            <Button
-              type="submit"
-              className="w-full"
-              disabled={
-                busy ||
-                !botChecked ||
-                (mode === 'register' && emailSignup && !email.trim())
-              }
-            >
-              {busy
-                ? 'One moment…'
-                : !botChecked
-                  ? 'Finish the bot check'
-                  : mode === 'login'
-                    ? 'Sign in'
-                    : 'Create my account'}
-            </Button>
-          </form>
+            </>
           )}
-
-          <p className="mt-5 text-center text-xs leading-relaxed text-slate-500">
-            New accounts start with their own server,{' '}
-            <span className="text-slate-400">#welcome</span> and{' '}
-            <span className="text-slate-400">#general</span> channels, and a voice lounge.
-          </p>
-
-          <p className="mt-3 text-center text-[11px] leading-relaxed text-slate-600">
-            By continuing you agree to the{' '}
-            <a href="/terms" className="text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline">
-              terms
-            </a>{' '}
-            and the{' '}
-            <a href="/rules" className="text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline">
-              rules
-            </a>
-            . Read the{' '}
-            <a href="/privacy" className="text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline">
-              privacy notice
-            </a>
-            . New here? Read{' '}
-            <a href="/about" className="text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline">
-              about Cove
-            </a>{' '}
-            or the{' '}
-            <a href="/faq" className="text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline">
-              questions and answers
-            </a>
-            .
-          </p>
         </div>
-      </section>
+
+        <p className="mt-5 text-center text-xs leading-relaxed text-white/60">
+          By continuing you agree to the{' '}
+          <a href="/terms" className="text-white/80 underline-offset-2 hover:underline">
+            terms
+          </a>{' '}
+          and the{' '}
+          <a href="/rules" className="text-white/80 underline-offset-2 hover:underline">
+            rules
+          </a>
+          . Read the{' '}
+          <a href="/privacy" className="text-white/80 underline-offset-2 hover:underline">
+            privacy notice
+          </a>
+          .
+        </p>
+        <p className="mt-2 text-center text-[11px] text-white/40">
+          New accounts start with their own server, #welcome and #general channels, and a voice
+          lounge. <a href="/about" className="underline-offset-2 hover:underline">About Cove</a> ·{' '}
+          <a href="/faq" className="underline-offset-2 hover:underline">Questions</a>
+        </p>
+      </div>
     </div>
   );
 }

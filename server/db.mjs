@@ -671,7 +671,7 @@ export async function closeDb() {
 }
 
 export const AVATAR_COLORS = [
-  '#3ee0bb',
+  '#5865f2',
   '#7c9cff',
   '#f7a3ff',
   '#ffb86b',

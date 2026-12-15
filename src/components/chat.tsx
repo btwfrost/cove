@@ -135,110 +135,124 @@ export function ChatView() {
 
   return (
     <div className="flex h-full min-w-0 flex-1 flex-col bg-ink-800">
-      <header className="chat-header flex h-14 shrink-0 items-center gap-2 border-b border-white/[0.04] bg-ink-800/60 px-3 backdrop-blur sm:px-5">
+      <header className="chat-header flex h-12 shrink-0 items-center gap-2 bg-ink-800 px-3 shadow-[0_1px_0_rgba(0,0,0,0.2)] sm:px-4">
         <button
           type="button"
           onClick={() => store.set({ mobile: 'channels' })}
-          className="-ml-1 rounded-lg p-1.5 text-slate-400 transition hover:bg-ink-700 hover:text-white md:hidden"
+          className="-ml-1 rounded p-1.5 text-ink-400 transition hover:bg-ink-700 hover:text-white md:hidden"
           aria-label="Back to channels"
         >
-          <ArrowLeft size={18} />
+          <ArrowLeft size={20} />
         </button>
         {channel.type === 'voice' ? (
-          <Volume2 size={17} className="text-slate-400" />
+          <Volume2 size={24} className="shrink-0 text-[#80848e]" />
         ) : (
-          <Hash size={17} className="text-slate-400" />
+          <Hash size={24} className="shrink-0 text-[#80848e]" />
         )}
-        <h1 className="min-w-0 truncate text-[0.95rem] font-semibold text-white">{channel.name}</h1>
+        <h1 className="min-w-0 max-w-[45%] shrink-0 truncate text-[16px] font-semibold leading-5 text-white">
+          {channel.name}
+        </h1>
         {channel.topic ? (
           <>
-            <span className="hidden h-4 w-px bg-ink-600 sm:block" />
-            <p className="chat-topic hidden min-w-0 truncate text-xs text-slate-500 sm:block">{channel.topic}</p>
+            <span className="mx-1 hidden h-6 w-px shrink-0 bg-ink-600 sm:block" />
+            <p className="chat-topic hidden min-w-0 flex-1 truncate text-[14px] leading-5 text-[#b5bac1] sm:block">
+              {channel.topic}
+            </p>
           </>
-        ) : null}
-        <div className="ml-auto flex items-center gap-1">
+        ) : (
+          <span className="min-w-0 flex-1" />
+        )}
+        <div className="ml-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
           <button
             type="button"
             onClick={() => openModal({ kind: 'inbox' })}
-            className="rounded-lg p-2 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+            className="rounded p-1 text-[#b5bac1] transition hover:bg-ink-700 hover:text-white sm:p-1.5"
             title="Inbox"
             aria-label="Inbox"
           >
-            <Bell size={16} />
+            <Bell size={20} />
           </button>
           <button
             type="button"
             onClick={() => setSavedOpen(true)}
-            className="rounded-lg p-2 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+            className="rounded p-1 text-[#b5bac1] transition hover:bg-ink-700 hover:text-white sm:p-1.5"
             title="Saved messages"
             aria-label="Saved messages"
           >
-            <Bookmark size={16} />
+            <Bookmark size={20} />
           </button>
           {channel.type === 'text' ? (
             <button
               type="button"
               onClick={() => setPinsOpen(true)}
-              className="rounded-lg p-2 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+              className="rounded p-1 text-[#b5bac1] transition hover:bg-ink-700 hover:text-white sm:p-1.5"
               title="Pinned messages"
               aria-label="Pinned messages"
             >
-              <Pin size={16} />
+              <Pin size={20} />
             </button>
           ) : null}
           {channel.type === 'text' ? (
             <button
               type="button"
               onClick={() => setFindInChannel(true)}
-              className="rounded-lg p-2 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+              className="rounded p-1 text-[#b5bac1] transition hover:bg-ink-700 hover:text-white sm:p-1.5"
               title={`Search in #${channel.name}`}
               aria-label={`Search in #${channel.name}`}
             >
-              <Search size={16} />
+              <Search size={20} />
             </button>
           ) : null}
           <button
             type="button"
+            title="Search (Ctrl K)"
+            aria-label="Search (Ctrl K)"
             onClick={() =>
               window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
             }
-            className="chat-search-hint hidden rounded-lg px-2 py-1.5 text-xs text-slate-500 transition hover:bg-ink-700 hover:text-slate-200 sm:block"
+            className="chat-search-hint hidden h-6 min-w-[130px] items-center gap-1.5 rounded-[4px] bg-ink-900 px-1.5 text-[13px] text-ink-500 transition hover:bg-ink-750 hover:text-[#dbdee1] sm:flex"
           >
-            Search <kbd className="ml-1 rounded border border-ink-600 px-1 text-[10px]">Ctrl K</kbd>
+            <Search size={13} className="shrink-0" />
+            <span className="flex-1 text-left">Search</span>
+            <kbd className="rounded border border-ink-600 px-1 text-[10px] font-medium leading-4">
+              Ctrl K
+            </kbd>
           </button>
           {guild ? (
             <button
               type="button"
               onClick={() => openModal({ kind: 'invite' })}
-              className="rounded-lg p-2 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+              className="hidden rounded p-1 text-[#b5bac1] transition hover:bg-ink-700 hover:text-white sm:block sm:p-1.5"
               title="Invite people"
+              aria-label="Invite people"
             >
-              <UserPlus size={17} />
+              <UserPlus size={20} />
             </button>
           ) : null}
           <a
             href="/support"
-            className="rounded-lg p-2 text-slate-400 transition hover:bg-ink-700 hover:text-white"
+            className="rounded p-1 text-[#b5bac1] transition hover:bg-ink-700 hover:text-white sm:p-1.5"
             title="Help and support"
             aria-label="Help and support"
           >
-            <HelpCircle size={17} />
+            <HelpCircle size={20} />
           </a>
           <a
             href="/settings/account"
-            className="rounded-lg p-2 text-tide-300 transition hover:bg-tide-500/10 hover:text-tide-100"
+            className="hidden rounded p-1 text-tide-300 transition hover:bg-ink-700 hover:text-white sm:block sm:p-1.5"
             title="Plans and account upgrade"
             aria-label="Plans and account upgrade"
           >
-            <Gem size={17} />
+            <Gem size={20} />
           </a>
           <button
             type="button"
             onClick={() => store.set({ mobile: 'members' })}
-            className="rounded-lg p-2 text-slate-400 transition hover:bg-ink-700 hover:text-white xl:hidden"
+            className="rounded p-1 text-[#b5bac1] transition hover:bg-ink-700 hover:text-white sm:p-1.5 xl:hidden"
             title="Members"
+            aria-label="Members"
           >
-            <Users size={17} />
+            <Users size={20} />
           </button>
         </div>
       </header>
@@ -330,7 +344,6 @@ function MessageList({
   const members = guild?.members ?? NO_MEMBERS;
   const role = guild?.role ?? 'member';
   const currentUserId = useApp((state) => state.user?.id ?? null);
-  const presence = useApp((state) => state.presence);
   // One lookup and one mention set per channel, not one of each per row.
   const memberById = useMemo(
     () => new Map(members.map((member) => [member.id, member])),
@@ -613,6 +626,7 @@ function MessageList({
   }
 
   const canModerate = role === 'owner' || role === 'admin';
+  const channelName = guild?.channels.find((entry) => entry.id === channelId)?.name ?? 'channel';
 
   const beforeRender = scrollRef.current;
   if (beforeRender && !restoring.current) {
@@ -625,7 +639,7 @@ function MessageList({
       <div
         ref={scrollRef}
         onScroll={onScroll}
-        className="h-full overflow-y-auto overflow-x-hidden px-3 pb-4 pt-4 sm:px-5"
+        className="h-full overflow-y-auto overflow-x-hidden px-2 pb-4 pt-2"
       >
         {messages.length === 0 ? (
           loading ? (
@@ -636,21 +650,24 @@ function MessageList({
               onRetry={() => void loadMessages(channelId, false, true)}
             />
           ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-ink-700 text-tide-300">
-                <Hash size={22} />
+            <div className="flex h-full flex-col justify-end gap-2 px-3 pb-2 sm:px-4">
+              <div className="flex h-[68px] w-[68px] items-center justify-center rounded-full bg-[#41434a] text-white">
+                <Hash size={40} strokeWidth={2} />
               </div>
-              <p className="font-display text-lg font-semibold text-white">This is the start.</p>
-              <p className="max-w-xs text-sm text-slate-500">
-                Say hello, share a link, or open a voice room and talk.
+              <h2 className="mt-2 text-[28px] font-bold leading-9 text-white sm:text-[32px]">
+                Welcome to #{channelName}!
+              </h2>
+              <p className="max-w-md text-[15px] leading-6 text-[#b5bac1] sm:text-[16px]">
+                This is the start of the #{channelName} channel. Say hello, share a link, or
+                open a voice room and talk.
               </p>
               {guild ? (
                 <button
                   type="button"
                   onClick={() => openModal({ kind: 'invite' })}
-                  className="mt-1 inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-tide-500/35 bg-tide-500/10 px-3 text-xs font-medium text-tide-200 transition hover:border-tide-400 hover:text-tide-100"
+                  className="mt-1 inline-flex min-h-[38px] w-fit items-center gap-1.5 rounded-[3px] bg-tide-400 px-4 text-sm font-medium text-white transition hover:bg-tide-500"
                 >
-                  <UserPlus size={14} /> Invite someone
+                  <UserPlus size={16} /> Invite someone
                 </button>
               ) : null}
             </div>
@@ -663,7 +680,7 @@ function MessageList({
               Boolean(previous) &&
               !newDay &&
               previous.authorId === message.authorId &&
-              message.createdAt - previous.createdAt < 5 * 60_000;
+              message.createdAt - previous.createdAt < 7 * 60_000;
             const member = memberById.get(message.authorId) ?? null;
             const isOwn = currentUserId === message.authorId;
 
@@ -679,7 +696,6 @@ function MessageList({
                   canPin={canPin}
                   reactionRoles={reactionRoles[message.id] ?? NO_REACTION_ROLES}
                   knownMentions={knownMentions}
-                  offline={(presence[message.authorId] ?? 'offline') === 'offline'}
                   currentUserId={currentUserId}
                   editing={editingId === message.id}
                   onStartEdit={() => setEditingId(message.id)}
@@ -730,7 +746,7 @@ function MessageError({ message, onRetry }: { message: string; onRetry: () => vo
       <button
         type="button"
         onClick={onRetry}
-        className="rounded-xl bg-tide-400 px-4 py-2 text-sm font-semibold text-ink-900 transition hover:bg-tide-300"
+        className="rounded-[3px] bg-tide-400 px-4 py-2 text-sm font-medium text-white transition hover:bg-tide-500"
       >
         Try again
       </button>

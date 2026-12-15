@@ -104,24 +104,24 @@ export function VoiceStage({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 overflow-y-auto px-5 py-8">
-      <div className="w-full max-w-2xl rounded-3xl border border-ink-700 bg-ink-850/80 p-6 sm:p-8">
+      <div className="w-full max-w-2xl rounded-lg border border-ink-900 bg-ink-850 p-6 sm:p-8">
         <div className="flex items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-tide-500/10 text-tide-300">
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-tide-500/15 text-tide-300">
             <Volume2 size={22} />
           </div>
           <div className="min-w-0">
-            <h2 className="truncate font-display text-xl font-semibold text-white">{name}</h2>
-            <p className="text-xs text-slate-500">
+            <h2 className="truncate text-[20px] font-bold text-white">{name}</h2>
+            <p className="text-[13px] text-ink-400">
               {topic || 'Peer voice · up to 8 people · no per-minute cost'}
             </p>
           </div>
         </div>
 
-        <div className="mt-6 min-h-[150px] rounded-2xl border border-ink-700/70 bg-ink-900/50 p-4">
+        <div className="mt-6 min-h-[150px] rounded-lg border border-ink-900 bg-ink-900/40 p-4">
           {people.length === 0 ? (
             <div className="flex h-[120px] flex-col items-center justify-center gap-2 text-center">
-              <Volume2 size={22} className="text-slate-600" />
-              <p className="text-sm text-slate-500">
+              <Volume2 size={22} className="text-ink-500" />
+              <p className="text-sm text-ink-400">
                 The room is quiet. Be the first to drop in.
               </p>
             </div>
@@ -130,10 +130,10 @@ export function VoiceStage({
               {people.map(({ occupant, member }) => (
                 <div
                   key={occupant.userId}
-                  className={`flex flex-col items-center gap-2 rounded-xl border p-3 transition ${
+                  className={`flex flex-col items-center gap-2 rounded-lg border p-3 transition ${
                     voice.speaking[occupant.userId]
-                      ? 'border-tide-500/60 bg-tide-500/[0.06]'
-                      : 'border-ink-700/60 bg-ink-800/40'
+                      ? 'border-tide-400/60 bg-tide-500/[0.12]'
+                      : 'border-ink-700/60 bg-ink-800/60'
                   }`}
                 >
                   <Avatar
@@ -143,11 +143,11 @@ export function VoiceStage({
                     src={member!.avatarUrl}
                     speaking={Boolean(voice.speaking[occupant.userId])}
                   />
-                  <span className="max-w-full truncate text-xs font-medium text-slate-200">
+                  <span className="max-w-full truncate text-[13px] font-medium text-[#dbdee1]">
                     {member!.displayName}
                     {occupant.userId === own?.id ? ' (you)' : ''}
                   </span>
-                  <span className="flex items-center gap-1 text-[10px] text-slate-500">
+                  <span className="flex items-center gap-1 text-[11px] text-ink-400">
                     {occupant.deafened ? (
                       <>
                         <VolumeX size={11} /> deafened
@@ -174,12 +174,12 @@ export function VoiceStage({
               <button
                 type="button"
                 onClick={() => setMuted(!voice.muted)}
-                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-semibold transition ${
                   voice.muted || voice.deafened
                     ? 'bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
                     : speakingNow
                       ? 'bg-tide-500/25 text-tide-100 ring-2 ring-tide-400/70'
-                      : 'bg-ink-700 text-slate-200 hover:bg-ink-600'
+                      : 'bg-ink-700 text-[#dbdee1] hover:bg-ink-650'
                 }`}
               >
                 {voice.muted || voice.deafened ? (
@@ -194,10 +194,10 @@ export function VoiceStage({
               <button
                 type="button"
                 onClick={() => setDeafened(!voice.deafened)}
-                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-semibold transition ${
                   voice.deafened
                     ? 'bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
-                    : 'bg-ink-700 text-slate-200 hover:bg-ink-600'
+                    : 'bg-ink-700 text-[#dbdee1] hover:bg-ink-650'
                 }`}
               >
                 {voice.deafened ? <VolumeX size={16} /> : <Headphones size={16} />}
@@ -209,10 +209,10 @@ export function VoiceStage({
                   if (camera) void stopCamera();
                   else void startCamera();
                 }}
-                className={`flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-semibold transition ${
                   camera
                     ? 'bg-tide-500/25 text-tide-100 ring-2 ring-tide-400/70'
-                    : 'bg-ink-700 text-slate-200 hover:bg-ink-600'
+                    : 'bg-ink-700 text-[#dbdee1] hover:bg-ink-650'
                 }`}
               >
                 {camera ? <VideoOff size={16} /> : <Video size={16} />}
@@ -222,7 +222,7 @@ export function VoiceStage({
               <button
                 type="button"
                 onClick={() => leaveVoice()}
-                className="flex items-center gap-2 rounded-xl bg-rose-500/90 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-rose-500"
+                className="flex items-center gap-2 rounded-lg bg-[#da373c] px-4 py-2 text-[14px] font-semibold text-white transition hover:bg-[#a12828]"
               >
                 <PhoneOff size={16} />
                 Leave
@@ -233,7 +233,7 @@ export function VoiceStage({
               type="button"
               onClick={() => void toggle()}
               disabled={busy || connecting}
-              className="flex items-center gap-2 rounded-xl bg-tide-400 px-5 py-2.5 text-sm font-semibold text-ink-900 transition hover:bg-tide-300 disabled:opacity-60"
+              className="flex items-center gap-2 rounded-lg bg-tide-400 px-5 py-2 text-[14px] font-semibold text-white transition hover:bg-tide-500 disabled:opacity-60"
             >
               {busy || connecting ? 'Opening mic…' : 'Join voice'}
             </button>
@@ -241,7 +241,7 @@ export function VoiceStage({
         </div>
 
         {voice.error ? (
-          <p className="mt-4 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-center text-xs text-rose-200">
+          <p className="mt-4 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-center text-xs text-rose-200">
             {voice.error}
           </p>
         ) : null}
@@ -249,14 +249,14 @@ export function VoiceStage({
         {health.failed ? (
           <div
             role="alert"
-            className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-center text-xs text-amber-100"
+            className="mt-4 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-center text-xs text-amber-100"
           >
             <p>{health.reason ?? 'The call could not connect.'}</p>
             <button
               type="button"
               disabled={health.retrying}
               onClick={() => void retryVoice()}
-              className="mt-2 rounded-full bg-amber-300 px-2.5 py-1 text-xs font-semibold text-ink-900 transition hover:bg-amber-200 disabled:opacity-60"
+              className="mt-2 rounded bg-amber-300 px-2.5 py-1 text-xs font-semibold text-[#111214] transition hover:bg-amber-200 disabled:opacity-60"
             >
               {health.retrying ? 'Trying…' : 'Try again'}
             </button>
@@ -273,7 +273,7 @@ export function VoiceStage({
             return (
               <div
                 key={feed.userId}
-                className="overflow-hidden rounded-2xl border border-ink-700 bg-black"
+                className="overflow-hidden rounded-lg border border-ink-900 bg-black"
               >
                 <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] text-slate-400">
                   <Video size={11} className="text-tide-300" />
@@ -307,19 +307,19 @@ export function VoiceStage({
                 local={share.local}
                 controls
                 maxHeight="max-h-[46vh]"
-                className="rounded-2xl border border-ink-700 bg-black"
+                className="rounded-lg border border-ink-900 bg-black"
               />
             );
           })}
         </div>
       ) : null}
 
-      <p className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-600">
+      <p className="flex flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 text-[11px] text-ink-500">
         <StatusDot status="online" ring={false} size={6} />
         {health.relay === 'on' ? (
-          <span className="text-slate-500">Relay: on.</span>
+          <span className="text-ink-400">Relay: on.</span>
         ) : health.relay === 'off' ? (
-          <span className="text-slate-500">Relay: not configured.</span>
+          <span className="text-ink-400">Relay: not configured.</span>
         ) : null}
         <span>Voice and camera go straight between browsers. Nothing is recorded.</span>
       </p>

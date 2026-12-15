@@ -3,14 +3,14 @@
 @tailwind utilities;
 
 :root {
-  /* Accent used by buttons and highlights. Users can change it in settings. */
-  --accent: #3ee0bb;
-  --tide-100: 201 246 236;
-  --tide-200: 159 240 221;
-  --tide-300: 110 232 204;
-  --tide-400: 62 224 187;
-  --tide-500: 53 193 161;
-  --tide-600: 43 157 131;
+  /* Blurple accent used by buttons and highlights. Users can change it in settings. */
+  --accent: #5865f2;
+  --tide-100: 224 227 255;
+  --tide-200: 201 205 251;
+  --tide-300: 165 176 255;
+  --tide-400: 88 101 242;
+  --tide-500: 71 82 196;
+  --tide-600: 60 69 165;
 }
 
 @layer base {
@@ -34,9 +34,9 @@
 
   body {
     margin: 0;
-    background-color: #0a0d14;
-    color: #e2e8f0;
-    font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    background-color: #313338;
+    color: #dbdee1;
+    font-family: 'gg sans', 'Noto Sans', 'Inter', ui-sans-serif, system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     overscroll-behavior: none;
@@ -76,29 +76,29 @@
   }
 
   ::selection {
-    background: rgb(62 224 187 / 0.28);
+    background: rgb(88 101 242 / 0.35);
     color: #f8fafc;
   }
 
   * {
     scrollbar-width: thin;
-    scrollbar-color: #2b3648 transparent;
+    scrollbar-color: #1a1b1e transparent;
   }
 
   *::-webkit-scrollbar {
-    width: 9px;
-    height: 9px;
+    width: 8px;
+    height: 8px;
   }
 
   *::-webkit-scrollbar-thumb {
-    background: #2b3648;
+    background: #1a1b1e;
     border-radius: 999px;
     border: 2px solid transparent;
     background-clip: padding-box;
   }
 
   *::-webkit-scrollbar-thumb:hover {
-    background: #3a475c;
+    background: #111214;
     background-clip: padding-box;
   }
 
@@ -154,47 +154,43 @@
    channel variables so every ink surface follows the theme without a long
    selector list. */
 body[data-cove-theme] {
-  --accent: #3ee0bb;
-  --tide-100: 201 246 236;
-  --tide-200: 159 240 221;
-  --tide-300: 110 232 204;
-  --tide-400: 62 224 187;
-  --tide-500: 53 193 161;
-  --tide-600: 43 157 131;
-  --cove-panel-900: 8 11 17;
-  --cove-panel-850: 11 16 24;
-  --cove-panel-800: 14 20 30;
-  --cove-panel-750: 19 27 39;
-  --cove-panel-700: 25 35 50;
-  --cove-panel-650: 32 44 60;
-  --cove-line: 120 170 190;
-  --cove-glow: 62 224 187;
+  --accent: #5865f2;
+  --tide-100: 224 227 255;
+  --tide-200: 201 205 251;
+  --tide-300: 165 176 255;
+  --tide-400: 88 101 242;
+  --tide-500: 71 82 196;
+  --tide-600: 60 69 165;
+  --cove-panel-900: 30 31 34;
+  --cove-panel-850: 43 45 49;
+  --cove-panel-800: 49 51 56;
+  --cove-panel-750: 56 58 64;
+  --cove-panel-700: 64 66 73;
+  --cove-panel-650: 78 80 88;
+  --cove-line: 120 130 150;
+  --cove-glow: 88 101 242;
 }
 
+/* Midnight is the default: Discord's flat dark greys and blurple accent. */
 body[data-cove-theme='midnight'] {
-  --accent: #3ee0bb;
-  --tide-100: 201 246 236;
-  --tide-200: 159 240 221;
-  --tide-300: 110 232 204;
-  --tide-400: 62 224 187;
-  --tide-500: 53 193 161;
-  --tide-600: 43 157 131;
-  --cove-panel-900: 8 12 19;
-  --cove-panel-850: 10 16 24;
-  --cove-panel-800: 13 20 30;
-  --cove-panel-750: 18 27 39;
-  --cove-panel-700: 24 35 49;
-  --cove-panel-650: 31 44 60;
-  --cove-line: 100 170 190;
-  --cove-glow: 62 224 187;
-  background-color: #070a10;
-  background-image:
-    radial-gradient(ellipse at 15% 0%, rgb(20 184 166 / 0.18) 0%, transparent 42%),
-    radial-gradient(ellipse at 86% 100%, rgb(79 70 229 / 0.16) 0%, transparent 46%),
-    repeating-linear-gradient(0deg, rgb(255 255 255 / 0.018) 0 1px, transparent 1px 42px),
-    repeating-linear-gradient(90deg, rgb(255 255 255 / 0.018) 0 1px, transparent 1px 42px),
-    linear-gradient(140deg, #080b11 0%, #0d1320 58%, #151d2c 100%);
-  background-attachment: fixed;
+  --accent: #5865f2;
+  --tide-100: 224 227 255;
+  --tide-200: 201 205 251;
+  --tide-300: 165 176 255;
+  --tide-400: 88 101 242;
+  --tide-500: 71 82 196;
+  --tide-600: 60 69 165;
+  --cove-panel-900: 30 31 34;
+  --cove-panel-850: 43 45 49;
+  --cove-panel-800: 49 51 56;
+  --cove-panel-750: 56 58 64;
+  --cove-panel-700: 64 66 73;
+  --cove-panel-650: 78 80 88;
+  --cove-line: 120 130 150;
+  --cove-glow: 88 101 242;
+  background-color: #313338;
+  background-image: none;
+  background-attachment: scroll;
 }
 
 body[data-cove-theme='space'] {
@@ -649,4 +645,166 @@ body[data-cove-theme] *::-webkit-scrollbar-thumb:hover {
   .theme-card:hover {
     transform: none;
   }
+}
+
+/* ------------------------------------------------------ Discord surfaces */
+
+/* Discord Dark (the default) uses flat, exact surfaces without the translucent
+   glass tint the other themes use. These rules come last so they win. */
+body[data-cove-theme='midnight'] .bg-ink-900 {
+  background-color: #1e1f22;
+}
+body[data-cove-theme='midnight'] .bg-ink-850 {
+  background-color: #2b2d31;
+}
+body[data-cove-theme='midnight'] .bg-ink-800 {
+  background-color: #313338;
+}
+body[data-cove-theme='midnight'] .bg-ink-750 {
+  background-color: #383a40;
+}
+body[data-cove-theme='midnight'] .bg-ink-700 {
+  background-color: #404249;
+}
+body[data-cove-theme='midnight'] .bg-ink-650 {
+  background-color: #4e5058;
+}
+
+body[data-cove-theme='midnight'] .bg-ink-900\/30 {
+  background-color: rgb(30 31 34 / 0.3);
+}
+body[data-cove-theme='midnight'] .bg-ink-900\/40 {
+  background-color: rgb(30 31 34 / 0.4);
+}
+body[data-cove-theme='midnight'] .bg-ink-900\/50 {
+  background-color: rgb(30 31 34 / 0.5);
+}
+body[data-cove-theme='midnight'] .bg-ink-850\/60 {
+  background-color: rgb(43 45 49 / 0.6);
+}
+body[data-cove-theme='midnight'] .bg-ink-800\/40 {
+  background-color: rgb(49 51 56 / 0.4);
+}
+body[data-cove-theme='midnight'] .bg-ink-800\/50 {
+  background-color: rgb(49 51 56 / 0.5);
+}
+body[data-cove-theme='midnight'] .bg-ink-800\/60 {
+  background-color: rgb(49 51 56 / 0.6);
+}
+body[data-cove-theme='midnight'] .bg-ink-900\/60 {
+  background-color: rgb(30 31 34 / 0.6);
+}
+body[data-cove-theme='midnight'] .bg-ink-900\/70 {
+  background-color: rgb(30 31 34 / 0.7);
+}
+body[data-cove-theme='midnight'] .bg-ink-900\/80 {
+  background-color: #1e1f22;
+}
+body[data-cove-theme='midnight'] .bg-ink-900\/90 {
+  background-color: rgb(30 31 34 / 0.9);
+}
+body[data-cove-theme='midnight'] .bg-ink-850\/70 {
+  background-color: rgb(43 45 49 / 0.7);
+}
+body[data-cove-theme='midnight'] .bg-ink-850\/80 {
+  background-color: rgb(43 45 49 / 0.8);
+}
+body[data-cove-theme='midnight'] .bg-ink-850\/95,
+body[data-cove-theme='midnight'] .bg-ink-850\/98 {
+  background-color: #2b2d31;
+}
+body[data-cove-theme='midnight'] .bg-ink-800\/95 {
+  background-color: #313338;
+}
+body[data-cove-theme='midnight'] .bg-ink-750\/60 {
+  background-color: rgb(56 58 64 / 0.6);
+}
+body[data-cove-theme='midnight'] .bg-ink-750\/80 {
+  background-color: rgb(56 58 64 / 0.8);
+}
+body[data-cove-theme='midnight'] .bg-ink-750\/95 {
+  background-color: #383a40;
+}
+
+body[data-cove-theme='midnight'] .border-ink-700 {
+  border-color: #3f4147;
+}
+body[data-cove-theme='midnight'] .border-ink-700\/80,
+body[data-cove-theme='midnight'] .border-ink-700\/60,
+body[data-cove-theme='midnight'] .border-ink-700\/70 {
+  border-color: rgb(63 65 71 / 0.8);
+}
+body[data-cove-theme='midnight'] .border-ink-650 {
+  border-color: #3f4147;
+}
+body[data-cove-theme='midnight'] .border-ink-600 {
+  border-color: #4e5058;
+}
+
+body[data-cove-theme='midnight'] .hover\:bg-ink-800:hover {
+  background-color: #2b2d31;
+}
+body[data-cove-theme='midnight'] .hover\:bg-ink-800\/70:hover,
+body[data-cove-theme='midnight'] .hover\:bg-ink-800\/60:hover {
+  background-color: rgb(43 45 49 / 0.7);
+}
+body[data-cove-theme='midnight'] .hover\:bg-ink-750:hover,
+body[data-cove-theme='midnight'] .hover\:bg-ink-750\/60:hover,
+body[data-cove-theme='midnight'] .focus-visible\:bg-ink-750\/60:focus-visible {
+  background-color: rgb(56 58 64 / 0.7);
+}
+body[data-cove-theme='midnight'] .hover\:bg-ink-700:hover {
+  background-color: #404249;
+}
+body[data-cove-theme='midnight'] .hover\:bg-ink-700\/60:hover,
+body[data-cove-theme='midnight'] .hover\:bg-ink-700\/50:hover {
+  background-color: rgb(64 66 73 / 0.6);
+}
+body[data-cove-theme='midnight'] .hover\:bg-ink-650:hover {
+  background-color: #4e5058;
+}
+body[data-cove-theme='midnight'] .hover\:bg-ink-600:hover {
+  background-color: #5d6069;
+}
+
+/* Discord's type hierarchy on the dark theme. */
+body[data-cove-theme='midnight'] .text-slate-100,
+body[data-cove-theme='midnight'] .text-slate-200 {
+  color: #f2f3f5;
+}
+body[data-cove-theme='midnight'] .text-slate-300 {
+  color: #dbdee1;
+}
+body[data-cove-theme='midnight'] .text-slate-400 {
+  color: #b5bac1;
+}
+body[data-cove-theme='midnight'] .text-slate-500 {
+  color: #949ba4;
+}
+body[data-cove-theme='midnight'] .text-slate-600 {
+  color: #80848e;
+}
+body[data-cove-theme='midnight'] .hover\:text-slate-200:hover,
+body[data-cove-theme='midnight'] .hover\:text-slate-300:hover {
+  color: #dbdee1;
+}
+
+/* Every primary button and badge on the accent gets white text. */
+body[data-cove-theme] .bg-tide-400,
+body[data-cove-theme] .bg-tide-500,
+body[data-cove-theme] .bg-tide-600 {
+  color: #ffffff;
+}
+
+body[data-cove-theme='midnight'] .settings-pane {
+  background-color: #313338;
+  backdrop-filter: none;
+}
+
+/* The server rail keeps its icons but no visible scrollbar. */
+.rail-scroll {
+  scrollbar-width: none;
+}
+.rail-scroll::-webkit-scrollbar {
+  display: none;
 }

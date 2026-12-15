@@ -47,30 +47,6 @@ import { VoiceDock } from './voiceDock';
 
 /* -------------------------------------------------------------- sidebar */
 
-function GuildBadge({ guild }: { guild: Guild }) {
-  const [failed, setFailed] = useState(false);
-  const picture = guild.iconUrl && !failed ? guild.iconUrl : null;
-  return (
-    <span
-      className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-lg text-[10px] font-bold text-ink-900"
-      style={{ background: `linear-gradient(145deg, ${guild.iconColor}, ${guild.iconColor}c0)` }}
-    >
-      {picture ? (
-        <img
-          src={picture}
-          alt=""
-          loading="lazy"
-          decoding="async"
-          className="h-full w-full object-cover"
-          onError={() => setFailed(true)}
-        />
-      ) : (
-        guild.name.slice(0, 1).toUpperCase()
-      )}
-    </span>
-  );
-}
-
 function UsersIcon() {
   return <PanelRight size={15} />;
 }
@@ -90,13 +66,13 @@ function MenuItem({
     <button
       type="button"
       onClick={onClick}
-      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition ${
+      className={`flex w-full items-center gap-2 rounded-[4px] px-2 py-1.5 text-left text-[13px] font-medium transition ${
         tone === 'danger'
-          ? 'text-rose-300 hover:bg-rose-500/10'
-          : 'text-slate-300 hover:bg-ink-650 hover:text-white'
+          ? 'text-[#f23f43] hover:bg-[#da373c] hover:text-white'
+          : 'text-[#b5bac1] hover:bg-ink-650 hover:text-white'
       }`}
     >
-      <span className="text-slate-500">{icon}</span>
+      <span className="text-ink-400">{icon}</span>
       {label}
     </button>
   );
@@ -116,23 +92,23 @@ function ChannelGroup({
   const items = Array.isArray(children) ? children : [children];
   const hasItems = items.filter(Boolean).length > 0;
   return (
-    <div className="mb-5">
-      <div className="mb-1 flex items-center justify-between px-2">
-        <span className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-500">
+    <div className="mb-4">
+      <div className="mb-0.5 flex h-7 items-center justify-between px-2">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.02em] text-ink-400">
           {label}
         </span>
         {onAdd ? (
           <button
             type="button"
             onClick={onAdd}
-            className="rounded p-0.5 text-slate-500 transition hover:bg-ink-700 hover:text-white"
+            className="rounded p-0.5 text-ink-400 transition hover:text-white"
             title={`Add a ${label.toLowerCase().slice(0, -1)}`}
           >
-            <Plus size={15} />
+            <Plus size={14} />
           </button>
         ) : null}
       </div>
-      {hasItems ? items : <p className="px-2 py-1 text-xs text-slate-600">{empty}</p>}
+      {hasItems ? items : <p className="px-2 py-1 text-xs text-ink-500">{empty}</p>}
     </div>
   );
 }
@@ -301,7 +277,7 @@ function CategoryBlock({
   const items = Array.isArray(children) ? children.filter(Boolean) : [children].filter(Boolean);
   return (
     <div
-      className={`mb-4 rounded-lg transition ${over ? 'bg-tide-500/[0.06]' : ''}`}
+      className={`mb-3 rounded-[4px] transition ${over ? 'bg-tide-500/10' : ''}`}
       onDragOver={(event) => {
         if (!Array.from(event.dataTransfer.types).includes('text/cove-channel')) return;
         event.preventDefault();
@@ -330,16 +306,16 @@ function CategoryBlock({
         }}
         onContextMenu={(event) => menu.openEvent(event, entries)}
         {...longPress((x, y) => menu.openAt(x, y, entries))}
-        className={`group flex min-h-[44px] w-full cursor-pointer select-none items-center gap-1 rounded-lg px-2 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] transition md:min-h-0 ${
+        className={`group flex min-h-[32px] w-full cursor-pointer select-none items-center gap-0.5 rounded-[4px] px-1 py-0.5 text-[11px] font-semibold uppercase tracking-[0.02em] transition md:min-h-0 ${
           over
-            ? 'bg-tide-500/15 text-tide-200 ring-1 ring-tide-500/40'
-            : 'text-slate-500 hover:text-slate-300'
+            ? 'bg-tide-500/20 text-white ring-1 ring-tide-400/50'
+            : 'text-ink-400 hover:text-[#dbdee1]'
         }`}
       >
         {closed ? (
-          <ChevronRight size={13} className="shrink-0" />
+          <ChevronRight size={12} className="shrink-0" />
         ) : (
-          <ChevronDown size={13} className="shrink-0" />
+          <ChevronDown size={12} className="shrink-0" />
         )}
         <span className="min-w-0 flex-1 truncate">{name}</span>
         {canManage ? (
@@ -351,16 +327,16 @@ function CategoryBlock({
             }}
             title="Add a channel here"
             aria-label={`Add a channel to ${name}`}
-            className="rounded p-0.5 text-slate-500 opacity-0 transition hover:bg-ink-700 hover:text-white focus:opacity-100 group-hover:opacity-100"
+            className="rounded p-0.5 text-ink-400 opacity-0 transition hover:bg-ink-650 hover:text-white focus:opacity-100 group-hover:opacity-100"
           >
             <Plus size={14} />
           </button>
         ) : null}
       </div>
       {closed ? null : empty ? (
-        <p className="px-2 py-1 text-xs text-slate-600">No channels here yet.</p>
+        <p className="px-2 py-1 text-xs text-ink-500">No channels here yet.</p>
       ) : (
-        <div className="mt-0.5">{items}</div>
+        <div className="mt-0.5 space-y-[2px]">{items}</div>
       )}
       {menu.element}
     </div>
@@ -378,10 +354,10 @@ function ChannelList({ guild, canManage }: { guild: Guild; canManage: boolean })
   const [overLoose, setOverLoose] = useState(false);
 
   return (
-    <div className="flex-1 overflow-y-auto px-2 py-3">
+    <div className="flex-1 overflow-y-auto px-2 pb-4 pt-2">
       {showGroups ? (
         <div
-          className={`rounded-lg transition ${overLoose ? 'bg-tide-500/[0.06] ring-1 ring-tide-500/30' : ''}`}
+          className={`rounded-[4px] transition ${overLoose ? 'bg-tide-500/10 ring-1 ring-tide-400/40' : ''}`}
           onDragOver={(event) => {
             if (!Array.from(event.dataTransfer.types).includes('text/cove-channel')) return;
             event.preventDefault();
@@ -475,7 +451,7 @@ function ChannelList({ guild, canManage }: { guild: Guild; canManage: boolean })
         <button
           type="button"
           onClick={() => openModal({ kind: 'category-name', guildId: guild.id })}
-          className="mb-4 flex min-h-[44px] w-full items-center gap-1.5 rounded-lg px-2 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-600 transition hover:bg-ink-800/60 hover:text-slate-300 md:min-h-0"
+          className="mb-2 flex min-h-[32px] w-full items-center gap-1.5 rounded-[4px] px-2 py-1 text-[11px] font-semibold uppercase tracking-[0.02em] text-ink-400 transition hover:bg-ink-750/60 hover:text-white md:min-h-0"
         >
           <Plus size={13} /> Category
         </button>
@@ -491,14 +467,14 @@ export function ChannelSidebar() {
 
   if (!guild || !guildId) {
     return (
-      <aside className="flex h-full min-w-0 flex-1 flex-col bg-ink-850 md:w-[248px] md:flex-none md:border-r md:border-white/[0.04]">
+      <aside className="flex h-full min-w-0 flex-1 flex-col bg-ink-850 md:w-[240px] md:flex-none">
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <Logo size={38} />
           <p className="text-sm text-slate-400">Pick a server to start, or make your own.</p>
           <button
             type="button"
             onClick={() => openModal({ kind: 'create-guild' })}
-            className="rounded-xl bg-tide-400 px-4 py-2 text-sm font-semibold text-ink-900 hover:bg-tide-300"
+            className="rounded-[3px] bg-tide-400 px-4 py-2 text-sm font-semibold text-white hover:bg-tide-500"
           >
             Create a server
           </button>
@@ -516,11 +492,11 @@ export function ChannelSidebar() {
         <button
           type="button"
           onClick={() => setMenuOpen((open) => !open)}
-          className="flex w-full items-center justify-between gap-2 border-b border-white/[0.04] px-4 py-4 text-left transition hover:bg-white/[0.025]"
+                    className="flex h-12 w-full items-center justify-between gap-2 px-4 text-left shadow-[0_1px_0_rgba(0,0,0,0.2)] transition hover:bg-ink-750/60"
         >
+
           <span className="flex min-w-0 items-center gap-2">
-            <GuildBadge guild={guild} />
-            <span className="truncate font-display text-[0.95rem] font-semibold text-white">
+            <span className="truncate text-[15px] font-semibold leading-5 text-white">
               {guild.name}
             </span>
             {guild.directoryOfficial ? (
@@ -534,14 +510,14 @@ export function ChannelSidebar() {
           </span>
           <ChevronDown
             size={16}
-            className={`shrink-0 text-slate-400 transition ${menuOpen ? 'rotate-180' : ''}`}
+            className={`shrink-0 text-[#b5bac1] transition ${menuOpen ? 'rotate-180' : ''}`}
           />
         </button>
 
         {menuOpen ? (
           <>
             <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
-            <div className="absolute left-3 right-3 top-[52px] z-30 animate-pop-in overflow-hidden rounded-xl border border-ink-600 bg-ink-750 p-1.5 shadow-panel">
+            <div className="absolute left-2 right-2 top-[48px] z-30 animate-pop-in overflow-hidden rounded-md border border-ink-900 bg-[#111214] p-1.5 shadow-panel">
               <MenuItem
                 icon={<Settings size={15} />}
                 label="Server settings"
@@ -665,7 +641,7 @@ function RenameChannel({
       <form
         onSubmit={save}
         onClick={(event) => event.stopPropagation()}
-        className="w-full max-w-sm rounded-2xl border border-ink-700 bg-ink-850 p-4 shadow-panel"
+        className="w-full max-w-sm rounded-md border border-ink-900 bg-ink-800 p-4 shadow-panel"
       >
         <p className="text-sm font-semibold text-slate-100">Rename channel</p>
         <p className="mt-0.5 text-xs text-slate-500">Between 1 and 24 characters.</p>
@@ -674,20 +650,20 @@ function RenameChannel({
           value={name}
           onChange={(event) => setName(event.target.value)}
           maxLength={24}
-          className="mt-3 w-full rounded-lg border border-ink-700 bg-ink-900 px-3 py-2 text-sm text-slate-100 outline-none transition focus:border-tide-500/60"
+          className="mt-3 w-full rounded-[3px] border border-ink-900 bg-ink-900 px-3 py-2 text-sm text-[#dbdee1] outline-none transition focus:ring-1 focus:ring-tide-400"
         />
         <div className="mt-3 flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-ink-700 px-3 py-1.5 text-xs text-slate-400 transition hover:text-slate-200"
+            className="rounded-[3px] px-3 py-1.5 text-xs font-medium text-[#b5bac1] transition hover:underline"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={busy || !name.trim()}
-            className="rounded-lg bg-tide-400 px-3 py-1.5 text-xs font-semibold text-ink-900 transition hover:bg-tide-300 disabled:opacity-50"
+            className="rounded-[3px] bg-tide-400 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-tide-500 disabled:opacity-50"
           >
             {busy ? 'Saving…' : 'Rename'}
           </button>
@@ -834,20 +810,26 @@ function TextChannelItem({ guildId, channelId }: { guildId: string; channelId: s
         onBlur={stopPrefetch}
         onContextMenu={(event) => menu.openEvent(event, entries)}
         {...longPress((x, y) => menu.openAt(x, y, entries))}
-        className={`group flex min-h-[44px] w-full items-center gap-2 rounded-xl px-2.5 py-[7px] text-left text-sm transition md:min-h-0 ${
+        className={`group relative flex min-h-[34px] w-full items-center gap-1.5 rounded-[4px] px-2 py-[6px] text-left text-[15px] transition md:min-h-0 ${
           active
-            ? 'bg-white/[0.07] text-white'
+            ? 'bg-ink-700 text-white'
             : unread
-              ? 'text-slate-100 hover:bg-white/[0.04]'
-              : 'text-slate-400 hover:bg-white/[0.035] hover:text-slate-100'
+              ? 'font-medium text-white hover:bg-ink-750/60'
+              : 'font-medium text-[#949ba4] hover:bg-ink-750/60 hover:text-[#dbdee1]'
         }`}
       >
-        <Hash size={16} className={`shrink-0 ${active ? 'text-slate-300' : 'text-slate-500'}`} />
+        {unread && !active ? (
+          <span aria-hidden="true" className="absolute -left-1 h-2 w-1 rounded-r-full bg-white" />
+        ) : null}
+        <Hash
+          size={20}
+          className={`shrink-0 ${active || unread ? 'text-[#dbdee1]' : 'text-[#80848e]'}`}
+        />
         <span className={`min-w-0 flex-1 truncate ${unread ? 'font-semibold' : ''}`}>
           {channel.name}
         </span>
         {unread ? (
-          <span className="rounded-full bg-tide-400 px-1.5 py-0.5 text-[10px] font-bold text-ink-900">
+          <span className="min-w-[16px] rounded-full bg-[#f23f43] px-1 py-0.5 text-center text-[11px] font-bold leading-4 text-white">
             {unread > 99 ? '99+' : unread}
           </span>
         ) : null}
@@ -947,40 +929,50 @@ function VoiceChannelItem({ guildId, channelId }: { guildId: string; channelId: 
         onClick={handleJoin}
         onContextMenu={(event) => menu.openEvent(event, entries)}
         {...longPress((x, y) => menu.openAt(x, y, entries))}
-        className={`group flex min-h-[44px] w-full items-center gap-2 rounded-xl px-2.5 py-[7px] text-left text-sm transition md:min-h-0 ${
+        className={`group flex min-h-[34px] w-full items-center gap-1.5 rounded-[4px] px-2 py-[6px] text-left text-[15px] transition md:min-h-0 ${
           connected
-            ? 'bg-tide-500/10 text-tide-200'
-            : 'text-slate-400 hover:bg-white/[0.035] hover:text-slate-100'
+            ? 'bg-ink-750/40 text-white'
+            : 'font-medium text-[#949ba4] hover:bg-ink-750/60 hover:text-[#dbdee1]'
         }`}
       >
         <Volume2
-          size={16}
-          className={`shrink-0 ${connected ? 'text-tide-300' : 'text-slate-500'}`}
+          size={20}
+          className={`shrink-0 ${connected ? 'text-[#dbdee1]' : 'text-[#80848e]'}`}
         />
         <span className="min-w-0 flex-1 truncate">{channel.name}</span>
         {occupants.length > 0 ? (
-          <span className="text-[10px] font-semibold text-slate-500">{occupants.length}</span>
+          <span className="pr-1 text-[11px] font-medium text-ink-500">{occupants.length}</span>
         ) : null}
       </button>
 
       {occupants.length > 0 ? (
-        <div className="mb-1 ml-3 mt-0.5 space-y-0.5 border-l border-ink-700 pl-2.5">
+        <div className="mb-1 ml-1 mt-0.5 space-y-[2px] pl-5 pr-1">
           {occupants.map((occupant) => {
             const member = guild?.members.find((m) => m.id === occupant.userId);
+            const talking = Boolean(speaking[occupant.userId]);
             return (
-              <div key={occupant.userId} className="flex items-center gap-2 py-0.5">
+              <div
+                key={occupant.userId}
+                className="flex h-8 items-center gap-2 rounded-[4px] px-2 transition hover:bg-ink-750/50"
+              >
                 <Avatar
                   name={member?.displayName ?? 'Member'}
-                  color={member?.avatarColor ?? '#3ee0bb'}
-                  size={20}
-                  speaking={Boolean(speaking[occupant.userId])}
+                  color={member?.avatarColor ?? '#5865f2'}
+                  size={24}
+                  speaking={talking}
                   src={member?.avatarUrl}
                 />
-                <span className="min-w-0 flex-1 truncate text-xs text-slate-400">
+                <span
+                  className={`min-w-0 flex-1 truncate text-[14px] font-medium ${
+                    talking ? 'text-white' : 'text-[#949ba4]'
+                  }`}
+                >
                   {member?.displayName ?? 'Someone'}
                 </span>
-                {occupant.muted || occupant.deafened ? (
-                  <MicOff size={11} className="shrink-0 text-slate-500" />
+                {occupant.deafened ? (
+                  <MicOff size={13} className="shrink-0 text-[#f23f43]" />
+                ) : occupant.muted ? (
+                  <MicOff size={13} className="shrink-0 text-ink-400" />
                 ) : null}
               </div>
             );

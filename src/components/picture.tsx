@@ -14,7 +14,7 @@ export function PicturePicker({
   hint,
   kind,
   url,
-  color = '#3ee0bb',
+  color = '#5865f2',
   name = 'Cove',
   disabled = false,
   onUploaded,
@@ -48,7 +48,7 @@ export function PicturePicker({
   }
 
   return (
-    <div className="rounded-2xl border border-ink-700 bg-ink-900/50 p-3">
+    <div className="rounded-lg border border-ink-900 bg-ink-900/50 p-3">
       <div className="flex items-start gap-3">
         <div className="shrink-0">
           {kind === 'banner' ? (

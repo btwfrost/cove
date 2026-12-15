@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, Paperclip, Send, X } from 'lucide-react';
+import { FileText, Plus, Send, Smile, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { sendDmGif, sendDmMessage } from '../../lib/chat';
 import { toast, useApp } from '../../lib/store';
 import { prepareImage } from '../../lib/image';
 import type { User } from '../../lib/types';
+import { EmojiPicker } from '../chat/emojiPicker';
 import { GifPicker } from '../chat/gifPicker';
 import {
   MentionMenu,
@@ -16,7 +17,7 @@ import {
 } from '../chat/mentionMenu';
 import { NO_TYPERS } from './shared';
 
-/** The message box in a direct message: words, one picture, send. */
+/** The message box in a direct message: words, files, emoji, GIFs. */
 export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
   const me = useApp((state) => state.user);
   const [value, setValue] = useState('');
@@ -28,6 +29,7 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
   const [dragging, setDragging] = useState(false);
   const attaching = useRef(false);
   const [gifOpen, setGifOpen] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
   const [mention, setMention] = useState<MentionState>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -48,6 +50,8 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
     setValue('');
     setMedia([]);
     setMention(null);
+    setGifOpen(false);
+    setEmojiOpen(false);
     // A phone must not open the keyboard just because a conversation was picked.
     if (!window.matchMedia('(pointer: coarse)').matches) textareaRef.current?.focus();
   }, [dmId]);
@@ -125,6 +129,21 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
     node.style.height = `${Math.min(node.scrollHeight, 200)}px`;
   }
 
+  /** Puts text where the caret is, keeping the draft and the focus. */
+  function insert(text: string) {
+    const node = textareaRef.current;
+    const start = node?.selectionStart ?? value.length;
+    const end = node?.selectionEnd ?? start;
+    setValue(`${value.slice(0, start)}${text}${value.slice(end)}`);
+    requestAnimationFrame(() => {
+      if (!node) return;
+      node.focus();
+      const caret = start + text.length;
+      node.setSelectionRange(caret, caret);
+      autoGrow();
+    });
+  }
+
   function pickMention(person: MentionPerson) {
     if (!mention) return;
     insertMention(textareaRef.current, value, mention, person.username, setValue);
@@ -155,7 +174,7 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
 
   return (
     <div
-      className="relative shrink-0 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1 sm:px-5 sm:pb-4"
+      className="relative shrink-0 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1 sm:px-4 sm:pb-6"
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();
@@ -169,14 +188,14 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
       }}
     >
       {dragging ? (
-        <div className="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-2xl border-2 border-dashed border-tide-400/60 bg-ink-900/90 text-sm font-medium text-tide-200">
+        <div className="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-tide-300/70 bg-ink-800/95 text-[15px] font-medium text-tide-100">
           Drop files to attach them
         </div>
       ) : null}
       {suggestions.length > 0 ? (
         <MentionMenu people={suggestions} active={mentionIndex} onPick={pickMention} />
       ) : null}
-      <div className="flex h-5 items-center gap-1.5 px-1 text-[11px] text-slate-400">
+      <div className="flex h-5 items-center gap-1.5 px-1 text-[13px] text-[#dbdee1]">
         {typing.length > 0 ? <span>{peer.displayName} is typing…</span> : null}
       </div>
       {media.length > 0 || uploading ? (
@@ -184,10 +203,10 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
           {media.map((file, index) => (
             <div
               key={file.id}
-              className="flex max-w-[220px] items-center gap-2 rounded-xl border border-ink-650 bg-ink-750/80 px-2 py-1.5 text-[11px] text-slate-300"
+              className="flex max-w-[220px] items-center gap-2 rounded-lg border border-ink-600 bg-ink-750 px-2 py-1.5 text-[12px] text-[#dbdee1]"
             >
               {file.type === 'file' ? (
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-ink-900 text-slate-400">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-ink-900 text-ink-400">
                   <FileText size={15} />
                 </span>
               ) : file.type === 'video' ? (
@@ -201,16 +220,16 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
                 onClick={() => setMedia((current) => current.filter((_, i) => i !== index))}
                 title={`Remove ${file.name || 'the file'}`}
                 aria-label={`Remove ${file.name || 'the file'}`}
-                className="shrink-0 rounded p-0.5 text-slate-500 transition hover:bg-ink-650 hover:text-white"
+                className="shrink-0 rounded p-0.5 text-ink-400 transition hover:text-white"
               >
                 <X size={13} />
               </button>
             </div>
           ))}
-          {uploading ? <span className="px-1 text-[11px] text-slate-400">Uploading…</span> : null}
+          {uploading ? <span className="px-1 text-[11px] text-ink-400">Uploading…</span> : null}
         </div>
       ) : null}
-      <div className="flex items-end gap-2 rounded-2xl border border-white/[0.045] bg-ink-800/50 px-3 py-2">
+      <div className="flex items-end gap-2 rounded-lg bg-ink-750 px-4 py-1.5">
         <input
           ref={fileRef}
           type="file"
@@ -224,32 +243,10 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
           disabled={uploading}
           title="Send a picture, a video or a file"
           aria-label="Send a picture, a video or a file"
-          className="mb-0.5 rounded-lg p-1.5 text-slate-500 transition hover:bg-ink-650 hover:text-white disabled:opacity-50"
+          className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-400 transition hover:bg-ink-650 hover:text-white disabled:opacity-50"
         >
-          <Paperclip size={17} />
+          <Plus size={22} />
         </button>
-        <div className="relative mb-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setGifOpen((open) => !open)}
-            title="Search for a GIF"
-            aria-label="Search for a GIF"
-            aria-expanded={gifOpen}
-            className="rounded-lg px-1 py-1.5 text-[10px] font-bold tracking-wide text-slate-500 transition hover:bg-ink-650 hover:text-white"
-          >
-            GIF
-          </button>
-          {gifOpen ? (
-            <GifPicker
-              onPick={(url) => {
-                // The GIF goes out as a picture at once, not as a link in the box.
-                setGifOpen(false);
-                void sendDmGif(dmId, url);
-              }}
-              onClose={() => setGifOpen(false)}
-            />
-          ) : null}
-        </div>
         <textarea
           ref={textareaRef}
           value={value}
@@ -293,25 +290,79 @@ export function DmComposer({ dmId, peer }: { dmId: string; peer: User }) {
               void submit();
             }
           }}
-          placeholder={`Message ${peer.displayName}`}
+          placeholder={`Message @${peer.username}`}
           maxLength={4000}
-          className="max-h-[200px] min-h-[26px] flex-1 resize-none bg-transparent py-1 text-sm leading-relaxed text-slate-100 placeholder:text-slate-500 focus:outline-none"
+          className="max-h-[200px] min-h-[24px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-[1.375rem] text-[#dbdee1] placeholder:text-ink-500 focus:outline-none"
         />
+        <div className="relative mb-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setGifOpen((open) => !open);
+              setEmojiOpen(false);
+            }}
+            title="Search for a GIF"
+            aria-label="Search for a GIF"
+            aria-expanded={gifOpen}
+            className="flex h-8 items-center rounded px-1.5 text-[11px] font-bold tracking-wide text-ink-400 transition hover:bg-ink-650 hover:text-white"
+          >
+            GIF
+          </button>
+          {gifOpen ? (
+            <GifPicker
+              onPick={(url) => {
+                // The GIF goes out as a picture at once, not as a link in the box.
+                setGifOpen(false);
+                void sendDmGif(dmId, url);
+              }}
+              onClose={() => setGifOpen(false)}
+            />
+          ) : null}
+        </div>
+        <div className="relative mb-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setEmojiOpen((open) => !open);
+              setGifOpen(false);
+            }}
+            title="Emoji"
+            aria-label="Emoji"
+            aria-expanded={emojiOpen}
+            className="flex h-8 w-8 items-center justify-center rounded p-1.5 text-ink-400 transition hover:bg-ink-650 hover:text-white"
+          >
+            <Smile size={20} />
+          </button>
+          {emojiOpen ? (
+            <EmojiPicker
+              onPick={(emoji) => {
+                insert(emoji);
+                setEmojiOpen(false);
+              }}
+              onClose={() => setEmojiOpen(false)}
+            />
+          ) : null}
+        </div>
         <button
           type="button"
           onClick={() => void submit()}
           disabled={(!value.trim() && media.length === 0) || sending || uploading}
-          className="mb-0.5 min-h-[40px] min-w-[40px] rounded-xl p-2.5 text-ink-900 transition disabled:cursor-not-allowed disabled:bg-ink-600 disabled:text-slate-500 sm:p-2"
-          style={{ background: 'var(--accent)' }}
+          className={`mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition disabled:opacity-60 ${
+            value.trim() || media.length > 0
+              ? 'bg-tide-400 text-white hover:bg-tide-500'
+              : 'cursor-not-allowed text-ink-500'
+          }`}
           title="Send"
+          aria-label="Send"
         >
-          <Send size={16} />
+          <Send size={18} />
         </button>
       </div>
-      <div className="mt-1 flex justify-between px-1 text-[10px] text-slate-600">
-        <span>Enter sends · Shift + Enter adds a line</span>
-        {value.length > 3600 ? <span>{value.length} / 4000</span> : null}
-      </div>
+      {value.length > 3600 ? (
+        <div className="mt-1 flex justify-end px-1 text-[10px] text-ink-500">
+          {value.length} / 4000
+        </div>
+      ) : null}
     </div>
   );
 }

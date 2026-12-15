@@ -497,7 +497,7 @@ async function guildPayload(guildId, userId) {
   });
   const roles = [
     baseRole(ROLE_OWNER, 'Owner', '#ffc978', 300),
-    baseRole(ROLE_ADMIN, 'Admin', '#7ff0d4', 200),
+    baseRole(ROLE_ADMIN, 'Admin', '#5865f2', 200),
     baseRole(ROLE_MEMBER, 'Member', '#9aa4b2', 100),
     ...roleRows.map((role) => ({
       id: role.id,

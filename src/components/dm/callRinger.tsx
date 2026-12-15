@@ -91,7 +91,7 @@ export function CallRinger() {
             setActiveDm(currentId);
             void joinVoice(`dm:${currentId}`);
           }}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-tide-400 px-3 py-2 text-xs font-semibold text-ink-900 transition hover:bg-tide-300"
+          className="flex flex-1 items-center justify-center gap-1.5 rounded-[4px] bg-tide-400 px-3 py-2 text-xs font-semibold text-white transition hover:bg-tide-500"
         >
           <Phone size={13} /> Join
         </button>

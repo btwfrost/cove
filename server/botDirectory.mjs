@@ -21,12 +21,12 @@ const CSS = `
       .bot-card {
         display: flex; align-items: flex-start; gap: 0.85rem;
         padding: 1rem; margin: 0;
-        border: 1px solid #1b2433; border-radius: 14px; background: #0e131d;
+        border: 1px solid #3f4147; border-radius: 14px; background: #2b2d31;
       }
       .bot-avatar {
         width: 44px; height: 44px; border-radius: 50%; flex: none;
         display: grid; place-items: center; overflow: hidden;
-        font-weight: 700; color: #06121a;
+        font-weight: 700; color: #ffffff;
       }
       .bot-avatar img { width: 100%; height: 100%; object-fit: cover; }
       .bot-main { min-width: 0; }
@@ -34,7 +34,7 @@ const CSS = `
       .bot-handle { margin: 0.1rem 0 0; font-size: 0.78rem; color: #64748b; }
       .bot-text { margin: 0.4rem 0 0; font-size: 0.9rem; color: #94a3b8; }
       .bot-empty {
-        border: 1px dashed #263248; border-radius: 14px;
+        border: 1px dashed #404249; border-radius: 14px;
         padding: 1.25rem; margin: 1.5rem 0; color: #94a3b8;
       }
       .bot-empty p { margin: 0; }
@@ -45,7 +45,7 @@ function card(row) {
   const avatar = row.avatar_media_id
     ? `<img src="/api/media/${encodeURIComponent(row.avatar_media_id)}" alt="" loading="lazy" />`
     : escapeHtml(String(row.display_name ?? '?').slice(0, 1).toUpperCase());
-  const color = /^#[0-9a-fA-F]{6}$/.test(row.avatar_color) ? row.avatar_color : '#3ee0bb';
+  const color = /^#[0-9a-fA-F]{6}$/.test(row.avatar_color) ? row.avatar_color : '#5865f2';
   return `        <li class="bot-card">
           <span class="bot-avatar" style="background:${color}">${avatar}</span>
           <div class="bot-main">

@@ -396,7 +396,7 @@ function NoConnection({ onRetry }: { onRetry: () => void }) {
       <button
         type="button"
         onClick={onRetry}
-        className="rounded-xl bg-tide-400 px-4 py-2 text-sm font-semibold text-ink-900 transition hover:bg-tide-300"
+        className="rounded-[3px] bg-tide-400 px-4 py-2 text-sm font-semibold text-white transition hover:bg-tide-500"
       >
         Try again
       </button>

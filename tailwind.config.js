@@ -4,35 +4,38 @@ export default {
   theme: {
     extend: {
       colors: {
+        // Discord's dark surfaces: rail, sidebars, chat, inputs and borders.
         ink: {
-          900: '#080b11',
-          850: '#0b0f16',
-          800: '#0e131c',
-          750: '#131925',
-          700: '#1a2230',
-          650: '#212b3a',
-          600: '#2a3546',
-          500: '#334055',
-          400: '#41506a',
+          950: '#111214',
+          900: '#1e1f22',
+          850: '#2b2d31',
+          800: '#313338',
+          750: '#383a40',
+          700: '#404249',
+          650: '#4e5058',
+          600: '#6d6f78',
+          500: '#80848e',
+          400: '#949ba4',
         },
-        // The accent shades come from CSS variables, so every text, border,
-        // ring and button follows the theme or the account accent.
+        // Blurple replaces the old mint accent. Theme and Account settings can
+        // still change these variables.
         tide: {
-          100: 'rgb(var(--tide-100, 201 246 236) / <alpha-value>)',
-          200: 'rgb(var(--tide-200, 159 240 221) / <alpha-value>)',
-          300: 'rgb(var(--tide-300, 110 232 204) / <alpha-value>)',
-          400: 'rgb(var(--tide-400, 62 224 187) / <alpha-value>)',
-          500: 'rgb(var(--tide-500, 53 193 161) / <alpha-value>)',
-          600: 'rgb(var(--tide-600, 43 157 131) / <alpha-value>)',
+          100: 'rgb(var(--tide-100, 224 227 255) / <alpha-value>)',
+          200: 'rgb(var(--tide-200, 201 205 251) / <alpha-value>)',
+          300: 'rgb(var(--tide-300, 165 176 255) / <alpha-value>)',
+          400: 'rgb(var(--tide-400, 88 101 242) / <alpha-value>)',
+          500: 'rgb(var(--tide-500, 71 82 196) / <alpha-value>)',
+          600: 'rgb(var(--tide-600, 60 69 165) / <alpha-value>)',
         },
       },
       fontFamily: {
-        sans: ['Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-        display: ['"Space Grotesk"', 'Inter', 'system-ui', 'sans-serif'],
+        // Discord uses one family for both body text and headings.
+        sans: ['"gg sans"', '"Noto Sans"', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        display: ['"gg sans"', '"Noto Sans"', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
       },
       boxShadow: {
-        panel: '0 24px 70px -24px rgb(0 0 0 / 0.85)',
-        glow: '0 0 0 1px rgb(62 224 187 / 0.35), 0 12px 40px -12px rgb(18 201 160 / 0.45)',
+        panel: '0 8px 16px rgb(0 0 0 / 0.24)',
+        glow: '0 0 0 1px rgb(88 101 242 / 0.35), 0 12px 40px -12px rgb(88 101 242 / 0.45)',
       },
       keyframes: {
         'fade-up': {
@@ -44,9 +47,9 @@ export default {
           to: { opacity: '1', transform: 'scale(1) translateY(0)' },
         },
         'pulse-ring': {
-          '0%': { boxShadow: '0 0 0 0 rgb(62 224 187 / 0.55)' },
-          '70%': { boxShadow: '0 0 0 7px rgb(62 224 187 / 0)' },
-          '100%': { boxShadow: '0 0 0 0 rgb(62 224 187 / 0)' },
+          '0%': { boxShadow: '0 0 0 0 rgb(88 101 242 / 0.55)' },
+          '70%': { boxShadow: '0 0 0 7px rgb(88 101 242 / 0)' },
+          '100%': { boxShadow: '0 0 0 0 rgb(88 101 242 / 0)' },
         },
       },
       animation: {

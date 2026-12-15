@@ -44,7 +44,7 @@ export function IncomingCall({
       <button
         type="button"
         onClick={onJoin}
-        className="rounded-lg bg-tide-400 px-3 py-1.5 text-xs font-semibold text-ink-900 transition hover:bg-tide-300"
+        className="rounded-[4px] bg-tide-400 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-tide-500"
       >
         Join
       </button>
