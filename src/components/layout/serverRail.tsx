@@ -11,7 +11,7 @@ import {
   updateServerLayout,
   useApp,
 } from '../../lib/store';
-import type { Guild, ServerFolder } from '../../lib/types';
+import type { ServerFolder } from '../../lib/types';
 import {
   deleteFolder,
   moveFolderToSlot,
@@ -25,8 +25,9 @@ import {
 import { Logo } from '../ui';
 import { beginDrag, readDragPayload, type DragPayload } from './serverRail/drag';
 import { FolderPopup } from './serverRail/FolderPopup';
-import { RailMenu, type RailMenuState } from './serverRail/RailMenu';
+import { RailMenu } from './serverRail/RailMenu';
 import { FolderButton, GuildIcon, RailSlot } from './serverRail/RailItems';
+import type { RailItemHandlers, RailMenuState } from './serverRail/types';
 
 /* ------------------------------------------------------------------ rail */
 
@@ -199,6 +200,48 @@ export function GuildRail() {
     updateServerLayout(moveGuildToFolder(layout, payload.id, folderId, guilds));
   }
 
+  function itemHandlers(kind: 'guild' | 'folder', id: string): RailItemHandlers {
+    const key = `${kind}:${id}`;
+    return {
+      onDragStart: (event) => startDrag(event, { kind, id }),
+      onDragEnd: stopDrag,
+      onDragOver: (event) => {
+        if (dragging?.kind !== 'guild') return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        setDropKey(key);
+      },
+      onDragLeave: () => setDropKey((current) => (current === key ? null : current)),
+      onDrop: (event) => (kind === 'guild' ? dropOnGuild(event, id) : dropOnFolder(event, id)),
+      onClick: (event) => {
+        if (suppressClick.current) {
+          suppressClick.current = false;
+          return;
+        }
+        if (kind === 'guild') {
+          openGuild(id);
+          setOpenFolderId(null);
+        } else {
+          toggleFolder(id, event.currentTarget);
+        }
+      },
+      onContextMenu: (event) => {
+        event.preventDefault();
+        if (suppressClick.current) return;
+        setMenu({ kind, id, x: event.clientX, y: event.clientY });
+        setOpenFolderId(null);
+      },
+      onPointerDown: (event) =>
+        beginPress(event, (x, y) => {
+          setMenu({ kind, id, x, y });
+          setOpenFolderId(null);
+        }),
+      onPointerUp: cancelPress,
+      onPointerCancel: cancelPress,
+      onPointerMove: cancelPress,
+    };
+  }
+
   return (
     <nav
       ref={railRef}
@@ -250,40 +293,7 @@ export function GuildRail() {
                 active={view === 'guild' && item.id === activeGuildId}
                 voiceChannelId={voiceChannelId}
                 dropActive={dropKey === `guild:${item.id}`}
-                onOver={(event) => {
-                  if (dragging?.kind !== 'guild') return;
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = 'move';
-                  setDropKey(`guild:${item.id}`);
-                }}
-                onLeave={() => setDropKey((key) => (key === `guild:${item.id}` ? null : key))}
-                onDrop={(event) => dropOnGuild(event, item.id)}
-                onDragStart={(event) => startDrag(event, { kind: 'guild', id: item.id })}
-                onDragEnd={stopDrag}
-                onClick={() => {
-                  if (suppressClick.current) {
-                    suppressClick.current = false;
-                    return;
-                  }
-                  openGuild(item.id);
-                  setOpenFolderId(null);
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  if (suppressClick.current) return;
-                  setMenu({ kind: 'guild', id: item.id, x: event.clientX, y: event.clientY });
-                  setOpenFolderId(null);
-                }}
-                onPointerDown={(event) => {
-                  const guild = guildMap.get(item.id);
-                  beginPress(event, (x, y) => {
-                    setMenu({ kind: 'guild', id: guild?.id ?? item.id, x, y });
-                    setOpenFolderId(null);
-                  });
-                }}
-                onPointerUp={cancelPress}
-                onPointerCancel={cancelPress}
-                onPointerMove={cancelPress}
+                handlers={itemHandlers('guild', item.id)}
               />
             ) : (
               <FolderButton
@@ -292,38 +302,7 @@ export function GuildRail() {
                 guilds={guildMap}
                 open={openFolderId === item.id}
                 dropActive={dropKey === `folder:${item.id}`}
-                onOver={(event) => {
-                  if (dragging?.kind !== 'guild') return;
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = 'move';
-                  setDropKey(`folder:${item.id}`);
-                }}
-                onLeave={() => setDropKey((key) => (key === `folder:${item.id}` ? null : key))}
-                onDrop={(event) => dropOnFolder(event, item.id)}
-                onDragStart={(event) => startDrag(event, { kind: 'folder', id: item.id })}
-                onDragEnd={stopDrag}
-                onClick={(event) => {
-                  if (suppressClick.current) {
-                    suppressClick.current = false;
-                    return;
-                  }
-                  toggleFolder(item.id, event.currentTarget);
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  if (suppressClick.current) return;
-                  setMenu({ kind: 'folder', id: item.id, x: event.clientX, y: event.clientY });
-                  setOpenFolderId(null);
-                }}
-                onPointerDown={(event) =>
-                  beginPress(event, (x, y) => {
-                    setMenu({ kind: 'folder', id: item.id, x, y });
-                    setOpenFolderId(null);
-                  })
-                }
-                onPointerUp={cancelPress}
-                onPointerCancel={cancelPress}
-                onPointerMove={cancelPress}
+                handlers={itemHandlers('folder', item.id)}
               />
             )}
           </Fragment>
@@ -369,7 +348,7 @@ export function GuildRail() {
             <FolderPopup
               key={openFolder.id}
               folder={openFolder}
-              guildMap={guildMap as Map<string, Guild>}
+              guildMap={guildMap}
               left={popupAt.left}
               top={popupAt.top}
               popupRef={popupRef}
@@ -394,7 +373,7 @@ export function GuildRail() {
           menu={menu}
           layout={layout}
           guilds={guilds}
-          guildMap={guildMap as Map<string, Guild>}
+          guildMap={guildMap}
           onClose={() => setMenu(null)}
           onEditFolder={(folderId, focusName) => openFolderById(folderId, focusName)}
         />

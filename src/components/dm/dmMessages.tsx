@@ -14,6 +14,7 @@ import {
   saveScroll,
   savedAtBottom,
   type SavedScroll,
+  type ScrollHold,
 } from '../../lib/scrollMemory';
 
 /** The messages of one conversation, with pictures, edit and delete. */
@@ -29,6 +30,7 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
   const lastDistance = useRef(0);
   const restored = useRef(false);
   const restoring = useRef(false);
+  const holdRef = useRef<ScrollHold | null>(null);
   const savedRef = useRef<SavedScroll | null>(null);
   const hasMore = useRef(true);
   const loadingOlder = useRef(false);
@@ -47,6 +49,22 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [dm, own],
   );
+
+  function stopHold() {
+    const hold = holdRef.current;
+    holdRef.current = null;
+    hold?.stop();
+  }
+
+  function makeHold(
+    create: (onEnd: () => void) => ScrollHold | null,
+  ): ScrollHold | null {
+    let hold: ScrollHold | null = null;
+    hold = create(() => {
+      if (holdRef.current === hold) holdRef.current = null;
+    });
+    return hold;
+  }
 
   /** One page of older direct messages. */
   async function fetchOlderDm() {
@@ -87,6 +105,7 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
       if (!node) return;
       const target = node.querySelector<HTMLElement>(`[data-message-id="${messageId}"]`);
       if (target) {
+        stopHold();
         stick.current = false;
         target.scrollIntoView({ block: 'center' });
         target.classList.add('rounded-lg', 'ring-2', 'ring-tide-400/70');
@@ -150,6 +169,7 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
   }
 
   useLayoutEffect(() => {
+    stopHold();
     setEditingId(null);
     restored.current = false;
     hasMore.current = true;
@@ -161,40 +181,53 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
     lastDistance.current = saved && !savedAtBottom(saved) ? Math.max(saved.bottom, 500) : 0;
     restoring.current = Boolean(saved);
     if (!saved) {
-      restored.current = true;
       const node = scrollRef.current;
       if (node) node.scrollTop = node.scrollHeight;
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dmId]);
 
   useLayoutEffect(() => {
     if (restored.current || !hasMessages) return;
     const saved = savedRef.current;
     const node = scrollRef.current;
-    if (!saved || !node) {
+    if (!node) {
       restored.current = true;
       restoring.current = false;
-      return;
+      return () => stopHold();
+    }
+    if (!saved) {
+      restored.current = true;
+      restoring.current = false;
+      node.scrollTop = node.scrollHeight;
+      stopHold();
+      holdRef.current = makeHold((onEnd) => holdBottom(node, onEnd));
+      return () => stopHold();
     }
 
     let cancelled = false;
-    const finish = () => {
-      if (cancelled) return;
+    const finish = (hold: ScrollHold | null) => {
+      if (cancelled) {
+        hold?.stop();
+        return;
+      }
       const bottom = node.scrollHeight - node.scrollTop - node.clientHeight;
       stick.current = bottom < 120;
       lastDistance.current = bottom;
       restored.current = true;
       restoring.current = false;
+      stopHold();
+      holdRef.current = hold;
     };
     const applySaved = () => {
       if (savedAtBottom(saved)) {
         stick.current = true;
-        holdBottom(node);
-        finish();
+        finish(makeHold((onEnd) => holdBottom(node, onEnd)));
         return true;
       }
-      if (holdAnchor(node, saved)) {
-        finish();
+      const hold = makeHold((onEnd) => holdAnchor(node, saved, onEnd));
+      if (hold) {
+        finish(hold);
         return true;
       }
       return false;
@@ -219,16 +252,18 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
       if (cancelled) return;
       if (savedAtBottom(saved)) {
         stick.current = true;
-        holdBottom(node);
+        finish(makeHold((onEnd) => holdBottom(node, onEnd)));
       } else {
         node.scrollTop = Math.min(saved.top, Math.max(0, node.scrollHeight - node.clientHeight));
+        finish(null);
       }
-      finish();
     })();
 
     return () => {
       cancelled = true;
+      stopHold();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dmId, hasMessages]);
 
   // The same safety net as a channel: if the saved message is present after a
@@ -255,12 +290,15 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
       }
       const node = scrollRef.current;
       if (!node) return;
-      if (holdAnchor(node, saved)) {
+      const hold = makeHold((onEnd) => holdAnchor(node, saved, onEnd));
+      if (hold) {
         const bottom = node.scrollHeight - node.scrollTop - node.clientHeight;
         stick.current = bottom < 120;
         lastDistance.current = bottom;
         restored.current = true;
         restoring.current = false;
+        stopHold();
+        holdRef.current = hold;
         stop();
       } else if (++tries > 14) {
         stop();
@@ -288,7 +326,7 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
   }, [dmId]);
 
   useLayoutEffect(() => {
-    if (restoring.current || loadingOlder.current) return;
+    if (restoring.current || holdRef.current || loadingOlder.current) return;
     const node = scrollRef.current;
     if (!node) return;
     const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
@@ -302,7 +340,7 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
     const node = scrollRef.current;
     if (!node) return;
     const keepBottom = () => {
-      if (stick.current) node.scrollTop = node.scrollHeight;
+      if (stick.current && !holdRef.current) node.scrollTop = node.scrollHeight;
     };
     node.addEventListener('load', keepBottom, true);
     node.addEventListener('loadedmetadata', keepBottom, true);
@@ -316,7 +354,7 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
   }, [dmId, messages.length]);
 
   const beforeRender = scrollRef.current;
-  if (beforeRender && !restoring.current) {
+  if (beforeRender && !restoring.current && !holdRef.current) {
     lastDistance.current =
       beforeRender.scrollHeight - beforeRender.scrollTop - beforeRender.clientHeight;
   }
@@ -327,6 +365,10 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
         ref={scrollRef}
         onScroll={() => {
           if (restoring.current) return;
+          if (holdRef.current) {
+            if (holdRef.current.isCurrent()) return;
+            stopHold();
+          }
           const node = scrollRef.current;
           if (!node) return;
           const distance = node.scrollHeight - node.scrollTop - node.clientHeight;

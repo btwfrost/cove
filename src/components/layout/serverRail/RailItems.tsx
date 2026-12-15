@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import type * as React from 'react';
 import { unreadCount, useApp } from '../../../lib/store';
-import type { Guild, ServerFolder } from '../../../lib/types';
+import type { Guild } from '../../../lib/types';
+import type { FolderButtonProps, GuildIconProps, RailSlotProps } from './types';
 
 /* -------------------------------------------------------------- rail slot */
 
@@ -12,14 +12,7 @@ export function RailSlot({
   onOver,
   onLeave,
   onDrop,
-}: {
-  slotIndex: number;
-  visible: boolean;
-  active: boolean;
-  onOver: () => void;
-  onLeave: () => void;
-  onDrop: (event: React.DragEvent) => void;
-}) {
+}: RailSlotProps) {
   if (!visible) return null;
   return (
     <div
@@ -49,35 +42,8 @@ export function GuildIcon({
   active,
   voiceChannelId,
   dropActive,
-  onOver,
-  onLeave,
-  onDrop,
-  onDragStart,
-  onDragEnd,
-  onClick,
-  onContextMenu,
-  onPointerDown,
-  onPointerUp,
-  onPointerCancel,
-  onPointerMove,
-}: {
-  guildId: string;
-  guilds: Map<string, Guild>;
-  active: boolean;
-  voiceChannelId: string | null;
-  dropActive: boolean;
-  onOver: (event: React.DragEvent) => void;
-  onLeave: () => void;
-  onDrop: (event: React.DragEvent) => void;
-  onDragStart: (event: React.DragEvent) => void;
-  onDragEnd: () => void;
-  onClick: () => void;
-  onContextMenu: (event: React.MouseEvent) => void;
-  onPointerDown: (event: React.PointerEvent) => void;
-  onPointerUp: () => void;
-  onPointerCancel: () => void;
-  onPointerMove: () => void;
-}) {
+  handlers,
+}: GuildIconProps) {
   const guild = guilds.get(guildId);
   const hasVoice = Boolean(
     guild && voiceChannelId && guild.channels.some((channel) => channel.id === voiceChannelId),
@@ -95,23 +61,13 @@ export function GuildIcon({
     <button
       type="button"
       draggable
-      onClick={onClick}
       title={guild.name}
       aria-label={guild.name}
       data-guild-id={guild.id}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      onDragOver={onOver}
-      onDragLeave={onLeave}
-      onDrop={onDrop}
-      onContextMenu={onContextMenu}
-      onPointerDown={onPointerDown}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
-      onPointerMove={onPointerMove}
       className={`group relative flex h-12 w-full shrink-0 items-center justify-center rounded-[16px] transition-transform ${
         dropActive ? 'scale-105 bg-white/10' : ''
       }`}
+      {...handlers}
     >
       <span
         className={`absolute left-0 top-1/2 w-1 -translate-y-1/2 rounded-r-full bg-white transition-all duration-200 ${
@@ -132,6 +88,7 @@ export function GuildIcon({
     </button>
   );
 }
+
 
 export function GuildGlyph({ guild, size }: { guild: Guild; size: number }) {
   const [failed, setFailed] = useState(false);
@@ -164,34 +121,8 @@ export function FolderButton({
   guilds,
   open,
   dropActive,
-  onOver,
-  onLeave,
-  onDrop,
-  onDragStart,
-  onDragEnd,
-  onClick,
-  onContextMenu,
-  onPointerDown,
-  onPointerUp,
-  onPointerCancel,
-  onPointerMove,
-}: {
-  folder: ServerFolder;
-  guilds: Map<string, Guild>;
-  open: boolean;
-  dropActive: boolean;
-  onOver: (event: React.DragEvent) => void;
-  onLeave: () => void;
-  onDrop: (event: React.DragEvent) => void;
-  onDragStart: (event: React.DragEvent) => void;
-  onDragEnd: () => void;
-  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
-  onContextMenu: (event: React.MouseEvent) => void;
-  onPointerDown: (event: React.PointerEvent) => void;
-  onPointerUp: () => void;
-  onPointerCancel: () => void;
-  onPointerMove: () => void;
-}) {
+  handlers,
+}: FolderButtonProps) {
   const members = folder.guildIds
     .map((id) => guilds.get(id))
     .filter((guild): guild is Guild => Boolean(guild));
@@ -218,20 +149,10 @@ export function FolderButton({
       aria-label={`${folder.name} folder`}
       aria-expanded={open}
       title={`${folder.name} · ${members.length} ${members.length === 1 ? 'server' : 'servers'}`}
-      onClick={onClick}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-      onDragOver={onOver}
-      onDragLeave={onLeave}
-      onDrop={onDrop}
-      onContextMenu={onContextMenu}
-      onPointerDown={onPointerDown}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
-      onPointerMove={onPointerMove}
       className={`group relative flex h-12 w-full shrink-0 items-center justify-center rounded-[16px] transition-transform ${
         dropActive ? 'scale-105 bg-white/10' : ''
       }`}
+      {...handlers}
     >
       <span
         className={`absolute left-0 top-1/2 w-1 -translate-y-1/2 rounded-r-full bg-white transition-all duration-200 ${

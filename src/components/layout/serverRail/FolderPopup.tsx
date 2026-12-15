@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import type * as React from 'react';
 import { Check, Trash2, X } from 'lucide-react';
 import { openGuild } from '../../../lib/store';
 import { FOLDER_COLORS, MAX_FOLDER_NAME, cleanFolderName } from '../../../lib/serverLayout';
-import type { Guild, ServerFolder } from '../../../lib/types';
+import type { Guild } from '../../../lib/types';
 import { GuildGlyph } from './RailItems';
+import type { FolderPopupProps } from './types';
 
 export function FolderPopup({
   folder,
@@ -20,21 +20,7 @@ export function FolderPopup({
   onDragStart,
   onDragEnd,
   onDropOnGuild,
-}: {
-  folder: ServerFolder;
-  guildMap: Map<string, Guild>;
-  left: number;
-  top: number;
-  popupRef: { current: HTMLDivElement | null };
-  nameInputRef: { current: HTMLInputElement | null };
-  onClose: () => void;
-  onRename: (name: string) => void;
-  onColor: (color: string) => void;
-  onDelete: () => void;
-  onDragStart: (event: React.DragEvent, guildId: string) => void;
-  onDragEnd: () => void;
-  onDropOnGuild: (event: React.DragEvent, targetId: string) => void;
-}) {
+}: FolderPopupProps) {
   const [name, setName] = useState(folder.name);
   const [overId, setOverId] = useState<string | null>(null);
   const cancelRef = useRef(false);

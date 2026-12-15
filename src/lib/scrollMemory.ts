@@ -172,65 +172,142 @@ export function savedAtBottom(saved: SavedScroll): boolean {
   return saved.atBottom === true || saved.bottom <= 24;
 }
 
+const RELEASE_EVENTS = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+
+export type ScrollHold = {
+  /** True until the reader scrolls, presses a key or the component stops it. */
+  isActive: () => boolean;
+  /** True while the scroll box is still at the position this hold last set. */
+  isCurrent: () => boolean;
+  stop: () => void;
+};
+
+/**
+ * Keeps a scroll position while pictures, fonts and rows finish laying out,
+ * even when a slow picture arrives long after the first paint. Any real input
+ * or a scroll from code that moves away releases the hold at once. The browser
+ * scroll anchor is off during the hold, so only this code moves the list.
+ */
+function holdPosition(
+  node: HTMLElement | null,
+  apply: () => void,
+  onEnd?: () => void,
+): ScrollHold | null {
+  if (!node) return null;
+  const box: HTMLElement = node;
+  let stopped = false;
+  let expectedTop: number | null = null;
+  const previousAnchor = box.style.overflowAnchor;
+  box.style.overflowAnchor = 'none';
+
+  const observer = new ResizeObserver(() => run());
+  const watched = new Set<Element>();
+
+  function watch(element: Element) {
+    if (watched.has(element)) return;
+    watched.add(element);
+    observer.observe(element);
+  }
+
+  for (const child of Array.from(box.children)) watch(child);
+  observer.observe(box);
+
+  const mutations = new MutationObserver((records) => {
+    let changed = false;
+    for (const record of records) {
+      for (const added of Array.from(record.addedNodes)) {
+        if (!(added instanceof Element)) continue;
+        watch(added);
+        changed = true;
+      }
+      for (const removed of Array.from(record.removedNodes)) {
+        if (!(removed instanceof Element)) continue;
+        if (watched.delete(removed)) observer.unobserve(removed);
+        changed = true;
+      }
+    }
+    if (changed) run();
+  });
+  mutations.observe(box, { childList: true });
+
+  const mediaLoad = () => run();
+  box.addEventListener('load', mediaLoad, true);
+  box.addEventListener('loadedmetadata', mediaLoad, true);
+  box.addEventListener('transitionend', mediaLoad, true);
+
+  // A scroll that does not land on the position this hold set came from the
+  // reader or from other code, so the hold must stop fighting it.
+  const onScroll = () => {
+    if (stopped) return;
+    if (expectedTop !== null && Math.abs(box.scrollTop - expectedTop) <= 1.5) return;
+    stop();
+  };
+  box.addEventListener('scroll', onScroll, { passive: true });
+
+  const onInput = () => stop();
+  for (const type of RELEASE_EVENTS) {
+    window.addEventListener(type, onInput, { passive: true, once: true });
+  }
+
+  function run() {
+    if (stopped) return;
+    apply();
+    expectedTop = box.scrollTop;
+  }
+
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    observer.disconnect();
+    mutations.disconnect();
+    watched.clear();
+    box.removeEventListener('load', mediaLoad, true);
+    box.removeEventListener('loadedmetadata', mediaLoad, true);
+    box.removeEventListener('transitionend', mediaLoad, true);
+    box.removeEventListener('scroll', onScroll);
+    for (const type of RELEASE_EVENTS) window.removeEventListener(type, onInput);
+    box.style.overflowAnchor = previousAnchor;
+    onEnd?.();
+  }
+
+  run();
+  return {
+    isActive: () => !stopped,
+    isCurrent: () =>
+      !stopped && expectedTop !== null && Math.abs(box.scrollTop - expectedTop) <= 1.5,
+    stop,
+  };
+}
+
 /**
  * Pins the newest message to the bottom while pictures, fonts and the message
  * rows finish laying out. Real input that moves away stops the corrections.
  */
-export function holdBottom(node: HTMLElement | null): boolean {
-  if (!node) return false;
-  let stopped = false;
-  const pin = () => {
-    if (!stopped) node.scrollTop = node.scrollHeight;
-  };
-  const timers: number[] = [];
-  const stop = () => {
-    stopped = true;
-    node.removeEventListener('scroll', onFar);
-    window.removeEventListener('wheel', stop);
-    window.removeEventListener('touchstart', stop);
-    window.removeEventListener('pointerdown', stop);
-    window.removeEventListener('keydown', stop);
-    for (const timer of timers) clearTimeout(timer);
-  };
-  const onFar = () => {
-    if (node.scrollHeight - node.scrollTop - node.clientHeight > 4) stop();
-  };
-  pin();
-  node.addEventListener('scroll', onFar, { passive: true });
-  window.addEventListener('wheel', stop, { passive: true, once: true });
-  window.addEventListener('touchstart', stop, { passive: true, once: true });
-  window.addEventListener('pointerdown', stop, { passive: true, once: true });
-  window.addEventListener('keydown', stop, { once: true });
-  for (const delay of [40, 120, 300, 650, 1000, 1500]) {
-    timers.push(window.setTimeout(pin, delay));
-  }
-  timers.push(window.setTimeout(stop, 1800));
-  return true;
+export function holdBottom(
+  node: HTMLElement | null,
+  onEnd?: () => void,
+): ScrollHold | null {
+  if (!node) return null;
+  return holdPosition(
+    node,
+    () => {
+      node.scrollTop = node.scrollHeight;
+    },
+    onEnd,
+  );
 }
 
-export function holdAnchor(node: HTMLElement | null, saved: SavedScroll): boolean {
-  if (!applyAnchor(node, saved)) return false;
-  let stopped = false;
-  const timers: number[] = [];
-  const stop = () => {
-    stopped = true;
-    for (const timer of timers) clearTimeout(timer);
-    window.removeEventListener('wheel', stop);
-    window.removeEventListener('touchstart', stop);
-    window.removeEventListener('pointerdown', stop);
-    window.removeEventListener('keydown', stop);
-  };
-  window.addEventListener('wheel', stop, { passive: true, once: true });
-  window.addEventListener('touchstart', stop, { passive: true, once: true });
-  window.addEventListener('pointerdown', stop, { passive: true, once: true });
-  window.addEventListener('keydown', stop, { once: true });
-  for (const delay of [40, 120, 300, 650, 1000, 1500]) {
-    timers.push(
-      window.setTimeout(() => {
-        if (!stopped) applyAnchor(node, saved);
-      }, delay),
-    );
-  }
-  timers.push(window.setTimeout(stop, 1800));
-  return true;
+export function holdAnchor(
+  node: HTMLElement | null,
+  saved: SavedScroll,
+  onEnd?: () => void,
+): ScrollHold | null {
+  if (!node || !applyAnchor(node, saved)) return null;
+  return holdPosition(
+    node,
+    () => {
+      applyAnchor(node, saved);
+    },
+    onEnd,
+  );
 }

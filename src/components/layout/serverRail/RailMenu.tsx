@@ -11,11 +11,7 @@ import {
   shiftGuild,
 } from '../../../lib/serverLayout';
 import type { Guild, ServerFolder, ServerLayout } from '../../../lib/types';
-
-export type RailMenuState = { x: number; y: number } & (
-  | { kind: 'guild'; id: string }
-  | { kind: 'folder'; id: string }
-);
+import type { RailMenuHandlers, RailMenuProps } from './types';
 
 const MENU_ITEM =
   'flex w-full items-center gap-2 rounded px-2.5 py-2 text-left text-[13px] text-slate-200 transition hover:bg-tide-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:text-slate-200';
@@ -27,14 +23,7 @@ export function RailMenu({
   guildMap,
   onClose,
   onEditFolder,
-}: {
-  menu: RailMenuState;
-  layout: ServerLayout;
-  guilds: Guild[];
-  guildMap: Map<string, Guild>;
-  onClose: () => void;
-  onEditFolder: (folderId: string, focusName?: boolean) => void;
-}) {
+}: RailMenuProps) {
   const left = Math.max(8, Math.min(menu.x, window.innerWidth - 216));
   const top = Math.max(8, Math.min(menu.y, window.innerHeight - 300));
   const maxHeight = Math.max(140, window.innerHeight - top - 8);
@@ -78,13 +67,7 @@ function GuildMenu({
   guilds,
   onClose,
   onEditFolder,
-}: {
-  guild: Guild;
-  layout: ServerLayout;
-  guilds: Guild[];
-  onClose: () => void;
-  onEditFolder: (folderId: string, focusName?: boolean) => void;
-}) {
+}: { guild: Guild; layout: ServerLayout; guilds: Guild[] } & RailMenuHandlers) {
   const place = findGuildPlace(layout, guild.id);
   if (!place) return null;
   const otherFolders = layout.items.filter(
@@ -186,13 +169,7 @@ function FolderMenu({
   guilds,
   onClose,
   onEditFolder,
-}: {
-  folder: ServerFolder;
-  layout: ServerLayout;
-  guilds: Guild[];
-  onClose: () => void;
-  onEditFolder: (folderId: string, focusName?: boolean) => void;
-}) {
+}: { folder: ServerFolder; layout: ServerLayout; guilds: Guild[] } & RailMenuHandlers) {
   const index = layout.items.findIndex((item) => item.id === folder.id);
   return (
     <>

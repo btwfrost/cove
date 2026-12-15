@@ -104,6 +104,38 @@ async function scrollSnapshot(page, marker) {
   return { list, state, anchor };
 }
 
+const SLOW_PICTURE = '**/__late-layout.svg*';
+
+/** A real picture that finishes loading well after the first paint. */
+async function serveSlowPicture(page) {
+  await page.route(SLOW_PICTURE, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 650));
+    await route.fulfill({
+      status: 200,
+      contentType: 'image/svg+xml',
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="420"><rect width="400" height="420" fill="#5865f2"/></svg>',
+    });
+  });
+}
+
+/** Adds that picture above the reader, inside the first row or as a new row. */
+async function addLatePicture(list, placement) {
+  await list.evaluate((node, where) => {
+    const picture = document.createElement('img');
+    picture.dataset.lateLayout = 'true';
+    picture.alt = '';
+    picture.style.display = 'block';
+    picture.style.width = '400px';
+    picture.style.height = 'auto';
+    picture.src = `${location.origin}/__late-layout.svg?${Date.now()}`;
+    if (where === 'row') {
+      node.querySelector('[data-message-id]')?.appendChild(picture);
+    } else {
+      node.prepend(picture);
+    }
+  }, placement);
+}
+
 async function railDrag(page, source, target, payload) {
   await source.evaluate((element, data) => {
     const transfer = new DataTransfer();
@@ -154,6 +186,7 @@ const browser = await chromium.launch({ headless: true });
 let owner = null;
 let member = null;
 let third = null;
+let switcher = null;
 try {
   const config = await fetch(`${BASE}/api/config`);
   note(config.ok, 'the server answers', BASE);
@@ -1408,6 +1441,7 @@ try {
 
   /* ------------------------------------ refresh scroll, theme, server folders */
 
+  await serveSlowPicture(owner.page);
   const channelUrl = `${BASE}/g/${guild.id}/${channel.id}`;
   const channelMarker = `Channel scroll marker ${STAMP}`;
   await seedLongMessages(member, `/api/channels/${channel.id}/messages`, channelMarker);
@@ -1431,6 +1465,54 @@ try {
     'a channel refresh stays at the newest message',
     JSON.stringify(channelReloaded),
   );
+  // A slow picture can arrive well after the first paint. The list must still
+  // hold the newest message in view, and keep it after the next refresh.
+  await owner.page.waitForTimeout(1900);
+  const channelBeforeLate = await channelScroll.state();
+  await addLatePicture(channelScroll.list, 'row');
+  await owner.page.waitForTimeout(1100);
+  const channelLate = await channelScroll.state();
+  note(
+    channelLate.bottom <= 4 && channelLate.max >= channelBeforeLate.max + 300,
+    'a late picture above the newest message keeps the channel at the bottom',
+    JSON.stringify({ before: channelBeforeLate.max, after: channelLate }),
+  );
+  await owner.page.reload({ waitUntil: 'domcontentloaded' });
+  await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
+  await owner.page.waitForTimeout(600);
+  const channelAgain = await channelScroll.state();
+  note(
+    channelAgain.bottom <= 4 && channelAgain.top > 0,
+    'the channel stays at the newest message after the next refresh',
+    JSON.stringify(channelAgain),
+  );
+
+  // A wheel scroll belongs to the reader: release the hold and remember it.
+  const channelBox = await channelScroll.list.boundingBox();
+  if (channelBox) {
+    await owner.page.mouse.move(channelBox.x + channelBox.width / 2, channelBox.y + channelBox.height / 2);
+    await owner.page.mouse.wheel(0, -360);
+  }
+  await owner.page.waitForTimeout(500);
+  const wheeled = await channelScroll.state();
+  const wheeledAnchor = await channelScroll.anchor();
+  note(
+    wheeled.bottom > 100 && wheeled.bottom < wheeled.max,
+    'a wheel scroll is not pulled back to the bottom',
+    JSON.stringify(wheeled),
+  );
+  await owner.page.reload({ waitUntil: 'domcontentloaded' });
+  await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
+  await owner.page.waitForTimeout(700);
+  const wheeledAfter = await channelScroll.anchor();
+  note(
+    Boolean(wheeledAnchor.id) &&
+      wheeledAfter.id === wheeledAnchor.id &&
+      Math.abs((wheeledAfter.offset ?? 0) - (wheeledAnchor.offset ?? 0)) <= 2,
+    'the wheel scroll place survives a refresh',
+    `${JSON.stringify(wheeledAnchor)} -> ${JSON.stringify(wheeledAfter)}`,
+  );
+
   await channelScroll.list.evaluate((node) => {
     node.scrollTop = Math.min(240, Math.max(0, node.scrollHeight - node.clientHeight - 40));
   });
@@ -1447,6 +1529,79 @@ try {
     'a channel refresh restores an older scroll place',
     `${JSON.stringify(channelAnchorBefore)} -> ${JSON.stringify(channelAnchorAfter)}`,
   );
+  await owner.page.waitForTimeout(1900);
+  const channelBeforeAnchorLate = await channelScroll.state();
+  await addLatePicture(channelScroll.list, 'top');
+  await owner.page.waitForTimeout(1100);
+  const channelAnchorLate = await channelScroll.anchor();
+  const channelAnchorLateState = await channelScroll.state();
+  note(
+    channelAnchorLate.id === channelAnchorBefore.id &&
+      Math.abs((channelAnchorLate.offset ?? 0) - (channelAnchorBefore.offset ?? 0)) <= 2 &&
+      channelAnchorLateState.max >= channelBeforeAnchorLate.max + 300,
+    'a late picture keeps the restored channel place',
+    `${JSON.stringify(channelAnchorBefore)} -> ${JSON.stringify(channelAnchorLate)}`,
+  );
+
+  // A restored position near the top must not fetch an older page while the
+  // hold is active. A prepend and the hold correction would move the view twice.
+  await channelScroll.list.evaluate((node) => {
+    node.querySelector('[data-late-layout]')?.remove();
+  });
+  await owner.page.waitForTimeout(150);
+  await channelScroll.list.evaluate((node) => {
+    node.scrollTop = 20;
+  });
+  await owner.page.waitForTimeout(600);
+  const nearTopExpected = await channelScroll.anchor();
+  let initialMessages = null;
+  let olderRequests = 0;
+  const messagesPattern = `**/api/channels/${channel.id}/messages**`;
+  await owner.page.route(messagesPattern, async (route) => {
+    const requestUrl = new URL(route.request().url());
+    if (requestUrl.searchParams.has('before')) {
+      olderRequests += 1;
+      const first = initialMessages?.[0];
+      const older = first
+        ? [0, 1, 2].map((index) => ({
+            ...first,
+            id: `older-${STAMP}-${index}`,
+            content: `Older ${index} ${STAMP}\n${'older line\n'.repeat(35)}`,
+            createdAt: Number(first.createdAt) - (index + 1) * 60_000,
+          }))
+        : [];
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ messages: older, hasMore: false }),
+      });
+    } else {
+      const response = await route.fetch();
+      const data = await response.json();
+      initialMessages = data.messages;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ ...data, hasMore: true }),
+      });
+    }
+  });
+  await owner.page.reload({ waitUntil: 'domcontentloaded' });
+  await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
+  await owner.page.waitForTimeout(900);
+  const nearTop = await channelScroll.state();
+  const nearTopAnchor = await channelScroll.anchor();
+  note(
+    olderRequests === 0 &&
+      nearTop.top >= 10 &&
+      nearTop.top <= 40 &&
+      nearTopAnchor.id === nearTopExpected.id &&
+      nearTopAnchor.offset === nearTopExpected.offset,
+    'a restored near-top place does not load an older page or shift the list',
+    JSON.stringify({ olderRequests, nearTopAnchor, expected: nearTopExpected, state: nearTop }),
+  );
+  await owner.page.unroute(messagesPattern);
+
   await owner.page.setViewportSize({ width: 390, height: 844 });
   await owner.page.reload({ waitUntil: 'domcontentloaded' });
   await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
@@ -1481,6 +1636,25 @@ try {
       'a direct message refresh stays at the newest message',
       JSON.stringify(dmReloaded),
     );
+    await owner.page.waitForTimeout(1900);
+    const dmBeforeLate = await dmScroll.state();
+    await addLatePicture(dmScroll.list, 'row');
+    await owner.page.waitForTimeout(1100);
+    const dmLate = await dmScroll.state();
+    note(
+      dmLate.bottom <= 4 && dmLate.max >= dmBeforeLate.max + 300,
+      'a late picture above the newest direct message keeps the bottom',
+      JSON.stringify({ before: dmBeforeLate.max, after: dmLate }),
+    );
+    await owner.page.reload({ waitUntil: 'domcontentloaded' });
+    await owner.page.getByText(dmMarker).first().waitFor({ timeout: 20000 });
+    await owner.page.waitForTimeout(600);
+    const dmAgain = await dmScroll.state();
+    note(
+      dmAgain.bottom <= 4 && dmAgain.top > 0,
+      'the direct message stays at the newest message after the next refresh',
+      JSON.stringify(dmAgain),
+    );
     await dmScroll.list.evaluate((node) => {
       node.scrollTop = Math.min(220, Math.max(0, node.scrollHeight - node.clientHeight - 40));
     });
@@ -1497,6 +1671,19 @@ try {
       'a direct message refresh restores an older scroll place',
       `${JSON.stringify(dmAnchorBefore)} -> ${JSON.stringify(dmAnchorAfter)}`,
     );
+    await owner.page.waitForTimeout(1900);
+    const dmBeforeAnchorLate = await dmScroll.state();
+    await addLatePicture(dmScroll.list, 'top');
+    await owner.page.waitForTimeout(1100);
+    const dmAnchorLate = await dmScroll.anchor();
+    const dmAnchorLateState = await dmScroll.state();
+    note(
+      dmAnchorLate.id === dmAnchorBefore.id &&
+        Math.abs((dmAnchorLate.offset ?? 0) - (dmAnchorBefore.offset ?? 0)) <= 2 &&
+        dmAnchorLateState.max >= dmBeforeAnchorLate.max + 300,
+      'a late picture keeps the restored direct message place',
+      `${JSON.stringify(dmAnchorBefore)} -> ${JSON.stringify(dmAnchorLate)}`,
+    );
     await owner.page.setViewportSize({ width: 390, height: 844 });
     await owner.page.reload({ waitUntil: 'domcontentloaded' });
     await owner.page.getByText(dmMarker).first().waitFor({ timeout: 20000 });
@@ -1509,6 +1696,7 @@ try {
     );
     await owner.page.setViewportSize({ width: 1440, height: 900 });
   }
+  await owner.page.unroute(SLOW_PICTURE);
 
   // The theme is saved to the account, so a second signed-in device paints it.
   const savedTheme = await api(owner.context, 'PUT', '/api/account/appearance', {
@@ -1534,6 +1722,93 @@ try {
     note(themeApplied && dimApplied === '0.42', 'the second device shows the saved theme and dim level', `${themeApplied} ${dimApplied}`);
   } finally {
     await deviceContext.close().catch(() => undefined);
+  }
+
+  // A shared browser must not keep one account's theme or background when the
+  // next account signs in.
+  const ownerWithBackground = await api(owner.context, 'PUT', '/api/account/appearance', {
+    appearance: { theme: 'aurora', customUrl: 'https://example.com/shared-bg.jpg', dim: 42 },
+  });
+  note(ownerWithBackground.status === 200, 'the first account saves a background for the switch check');
+  const switchAccount = await makeAccount(browser, 'ui_switch');
+  switcher = switchAccount;
+  const switchBoot = await api(switchAccount.context, 'GET', '/api/bootstrap');
+  note(switchBoot.body?.appearance === null, 'the second account has no saved appearance yet');
+  const sharedContext = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    const firstLogin = await api(sharedContext, 'POST', '/api/auth/login', {
+      username: owner.username,
+      password: PASSWORD,
+    });
+    note(firstLogin.status === 200, 'a shared browser signs in as the first account');
+    const sharedPage = await sharedContext.newPage();
+    await sharedPage.goto(channelUrl, { waitUntil: 'domcontentloaded' });
+    const firstLook = await sharedPage
+      .waitForFunction(
+        () => document.body.dataset.coveTheme === 'aurora' && document.body.dataset.coveBg === 'custom',
+        { timeout: 20000 },
+      )
+      .then(() => true)
+      .catch(() => false);
+    note(firstLook, 'the first account paints its theme and background on the shared browser');
+    const firstLogout = await api(sharedContext, 'POST', '/api/auth/logout');
+    note(firstLogout.status === 200, 'the shared browser signs the first account out');
+    const secondLogin = await api(sharedContext, 'POST', '/api/auth/login', {
+      username: switchAccount.username,
+      password: PASSWORD,
+    });
+    note(secondLogin.status === 200, 'the same browser signs in as the second account');
+    await sharedPage.goto(`${BASE}/app`, { waitUntil: 'domcontentloaded' });
+    const resetLook = await sharedPage
+      .waitForFunction(
+        () => document.body.dataset.coveTheme === 'midnight' && !document.body.dataset.coveBg,
+        { timeout: 20000 },
+      )
+      .then(() => true)
+      .catch(() => false);
+    const reset = await sharedPage
+      .evaluate(() => {
+        const raw = localStorage.getItem('cove-appearance-v1');
+        const stored = raw ? JSON.parse(raw) : {};
+        return {
+          theme: stored.theme,
+          customUrl: stored.customUrl,
+          dim: stored.dim,
+          bgDim: getComputedStyle(document.documentElement).getPropertyValue('--cove-bg-dim').trim(),
+        };
+      })
+      .catch(() => null);
+    note(
+      resetLook &&
+        reset?.theme === 'midnight' &&
+        reset?.customUrl === '' &&
+        reset?.dim === 38 &&
+        reset?.bgDim === '0.38',
+      'the second account starts with the default look, not the first account look',
+      JSON.stringify(reset),
+    );
+    const backLogout = await api(sharedContext, 'POST', '/api/auth/logout');
+    note(backLogout.status === 200, 'the shared browser signs the second account out');
+    const backLogin = await api(sharedContext, 'POST', '/api/auth/login', {
+      username: owner.username,
+      password: PASSWORD,
+    });
+    note(backLogin.status === 200, 'the shared browser signs the first account back in');
+    await sharedPage.goto(channelUrl, { waitUntil: 'domcontentloaded' });
+    const backLook = await sharedPage
+      .waitForFunction(
+        () => document.body.dataset.coveTheme === 'aurora' && document.body.dataset.coveBg === 'custom',
+        { timeout: 20000 },
+      )
+      .then(() => true)
+      .catch(() => false);
+    note(backLook, 'switching back brings the first account look back');
+  } finally {
+    await sharedContext.close().catch(() => undefined);
+    const restored = await api(owner.context, 'PUT', '/api/account/appearance', {
+      appearance: { theme: 'aurora', customUrl: '', dim: 42 },
+    });
+    note(restored.status === 200, 'the first account appearance is restored after the switch check');
   }
 
   // A Discord-style folder from a drag, renamed in the folder panel, then the
@@ -1829,6 +2104,7 @@ try {
     }
   }
 } finally {
+  await cleanup(switcher);
   await cleanup(third);
   await cleanup(member);
   await cleanup(owner);
