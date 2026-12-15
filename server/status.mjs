@@ -3,7 +3,7 @@ import path from 'node:path';
 import { one } from './db.mjs';
 import { voiceRooms } from './rooms.mjs';
 import { connectionCount, slowDownCloseCount } from './realtime.mjs';
-import { ownRegion, regionList, regionName } from './regions.mjs';
+import { ownRegion, regionBlurb, regionList, regionName } from './regions.mjs';
 import { peerHealth } from './bus.mjs';
 import { mailHealth, mailHealthFallback } from './mail.mjs';
 
@@ -103,12 +103,14 @@ export async function statusHandler(req, res) {
   ]);
   const database = lastCounts ? 'up' : 'down';
   const servers = regionList().map((region) => {
+    const blurb = regionBlurb(region.code);
     if (region.here) {
-      return { ...region, state: database === 'down' ? 'down' : 'up', rttMs: 0 };
+      return { ...region, blurb, state: database === 'down' ? 'down' : 'up', rttMs: 0 };
     }
     const peer = peers.find((one) => one.ok && one.region === region.code);
     return {
       ...region,
+      blurb,
       state: peer ? 'up' : 'unknown',
       rttMs: peer ? peer.ms : null,
     };

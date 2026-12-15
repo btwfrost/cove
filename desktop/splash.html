@@ -6,9 +6,10 @@
     <title>Cove</title>
     <style>
       :root {
-        --tide-a: #3ee0bb;
-        --tide-b: #7c9cff;
-        --tide-c: #8cd9ff;
+        --blurple: #5865f2;
+        --blurple-hi: #7983f5;
+        --text: #f2f3f5;
+        --muted: #949ba4;
       }
 
       * {
@@ -30,12 +31,12 @@
       .card {
         position: relative;
         height: 100%;
-        border-radius: 18px;
+        border-radius: 16px;
         background:
-          radial-gradient(120% 140% at 20% 0%, rgba(62, 224, 187, 0.22), transparent 55%),
-          radial-gradient(120% 140% at 90% 100%, rgba(124, 156, 255, 0.26), transparent 60%),
-          linear-gradient(160deg, #0b1220 0%, #0d1628 55%, #0a101c 100%);
-        border: 1px solid rgba(255, 255, 255, 0.08);
+          radial-gradient(120% 140% at 20% 0%, rgba(88, 101, 242, 0.22), transparent 55%),
+          radial-gradient(120% 140% at 90% 100%, rgba(121, 131, 245, 0.14), transparent 60%),
+          linear-gradient(160deg, #2b2d31 0%, #1e1f22 55%, #111214 100%);
+        border: 1px solid rgba(255, 255, 255, 0.07);
         box-shadow:
           0 26px 70px rgba(0, 0, 0, 0.55),
           inset 0 1px 0 rgba(255, 255, 255, 0.06);
@@ -43,7 +44,7 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 22px;
+        gap: 20px;
         overflow: hidden;
       }
 
@@ -52,7 +53,7 @@
         position: absolute;
         inset: -40% -10% auto -10%;
         height: 60%;
-        background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.06), transparent);
+        background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.05), transparent);
         transform: translateY(-60%);
         animation: sheen 2.8s ease-in-out infinite;
       }
@@ -67,36 +68,41 @@
         }
       }
 
+      /* The blurple app mark: a rounded tile with four white bars. */
       .mark {
         display: flex;
         align-items: flex-end;
-        gap: 7px;
-        height: 62px;
+        gap: 4px;
+        width: 78px;
+        height: 78px;
+        padding: 18px 17px;
+        border-radius: 20px;
+        background: linear-gradient(180deg, #6570f4, #4752c4);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
       }
 
       .bar {
-        width: 11px;
-        border-radius: 6px;
-        background: linear-gradient(180deg, var(--tide-c), var(--tide-a) 55%, var(--tide-b));
-        box-shadow: 0 0 18px rgba(62, 224, 187, 0.35);
+        width: 8px;
+        border-radius: 4px;
+        background: #ffffff;
         transform-origin: bottom center;
         animation: tide 1.15s ease-in-out infinite;
       }
 
       .bar:nth-child(1) {
-        height: 26px;
+        height: 18px;
         animation-delay: 0s;
       }
       .bar:nth-child(2) {
-        height: 44px;
+        height: 30px;
         animation-delay: 0.12s;
       }
       .bar:nth-child(3) {
-        height: 62px;
+        height: 42px;
         animation-delay: 0.24s;
       }
       .bar:nth-child(4) {
-        height: 34px;
+        height: 24px;
         animation-delay: 0.36s;
       }
 
@@ -114,26 +120,25 @@
 
       h1 {
         margin: 0;
-        font-size: 30px;
-        letter-spacing: 0.14em;
+        font-size: 28px;
+        letter-spacing: 0.12em;
         text-transform: uppercase;
-        font-weight: 600;
-        color: #eaf2ff;
-        text-shadow: 0 2px 18px rgba(120, 200, 255, 0.25);
+        font-weight: 700;
+        color: var(--text);
       }
 
       p {
         margin: 0;
         font-size: 12.5px;
-        letter-spacing: 0.06em;
-        color: rgba(214, 228, 248, 0.6);
+        letter-spacing: 0.04em;
+        color: var(--muted);
         animation: breathe 2s ease-in-out infinite;
       }
 
       @keyframes breathe {
         0%,
         100% {
-          opacity: 0.5;
+          opacity: 0.55;
         }
         50% {
           opacity: 1;
@@ -144,7 +149,7 @@
         width: 132px;
         height: 3px;
         border-radius: 3px;
-        background: rgba(255, 255, 255, 0.1);
+        background: rgba(255, 255, 255, 0.08);
         overflow: hidden;
       }
 
@@ -153,7 +158,7 @@
         width: 40%;
         height: 100%;
         border-radius: 3px;
-        background: linear-gradient(90deg, var(--tide-a), var(--tide-b));
+        background: linear-gradient(90deg, var(--blurple), var(--blurple-hi));
         animation: slide 1.5s ease-in-out infinite;
       }
 

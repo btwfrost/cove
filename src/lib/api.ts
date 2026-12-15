@@ -352,6 +352,7 @@ export const api = {
       servers: {
         code: string;
         name: string;
+        blurb: string;
         here: boolean;
         state: 'up' | 'down' | 'unknown';
         rttMs: number | null;

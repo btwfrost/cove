@@ -1,20 +1,21 @@
-/* Cove desktop sign-in. No external fonts or images, so it works offline. */
+/* Cove desktop sign-in. No external fonts or images, so it works offline.
+   Discord Dark palette: grey surfaces, blurple actions, 4px controls. */
 
 :root {
-  --ink-900: #080f1b;
-  --ink-850: #0b1220;
-  --ink-800: #0e1727;
-  --ink-700: #1a263b;
-  --ink-650: #22304a;
-  --text: #eaf2ff;
-  --muted: #93a4bf;
-  --muted-2: #6f8099;
-  --tide-300: #6ff0d2;
-  --tide-400: #3ee0bb;
-  --tide-500: #18c9a4;
-  --indigo: #7c9cff;
-  --danger: #ff8f9c;
-  --radius: 16px;
+  --bg: #1e1f22;
+  --card: #313338;
+  --field: #1e1f22;
+  --field-border: #1e1f22;
+  --line: #3f4147;
+  --text: #f2f3f5;
+  --text-soft: #dbdee1;
+  --muted: #b5bac1;
+  --muted-2: #80848e;
+  --blurple: #5865f2;
+  --blurple-hover: #4752c4;
+  --blurple-active: #3c45a5;
+  --link: #00a8fc;
+  --danger: #fa777c;
 }
 
 * {
@@ -40,19 +41,18 @@ body {
   padding: 28px 20px;
   overflow: hidden auto;
   background:
-    radial-gradient(120% 90% at 12% -10%, rgba(62, 224, 187, 0.16), transparent 55%),
-    radial-gradient(120% 100% at 100% 110%, rgba(124, 156, 255, 0.2), transparent 60%),
-    linear-gradient(165deg, #0a1120 0%, #0b1220 45%, #080e19 100%);
+    radial-gradient(80% 55% at 50% -8%, rgba(88, 101, 242, 0.2), transparent 62%),
+    var(--bg);
   color: var(--text);
-  font-family: 'Segoe UI Variable Display', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
 .orb {
   position: fixed;
   border-radius: 50%;
-  filter: blur(90px);
-  opacity: 0.5;
+  filter: blur(100px);
+  opacity: 0.55;
   pointer-events: none;
   z-index: 0;
 }
@@ -60,65 +60,71 @@ body {
 .orb-a {
   width: 380px;
   height: 380px;
-  left: -140px;
-  top: -120px;
-  background: rgba(62, 224, 187, 0.22);
+  left: -150px;
+  top: -130px;
+  background: rgba(88, 101, 242, 0.24);
 }
 
 .orb-b {
   width: 420px;
   height: 420px;
-  right: -160px;
-  bottom: -180px;
-  background: rgba(124, 156, 255, 0.24);
+  right: -170px;
+  bottom: -190px;
+  background: rgba(121, 131, 245, 0.16);
 }
 
 .shell {
   position: relative;
   z-index: 1;
   width: 100%;
-  max-width: 430px;
+  max-width: 420px;
   display: flex;
   flex-direction: column;
-  gap: 22px;
+  gap: 20px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding-left: 4px;
+  justify-content: center;
+  gap: 11px;
 }
 
+/* The blurple app mark: a rounded tile with four white bars. */
 .mark {
   display: flex;
   align-items: flex-end;
-  gap: 4px;
-  height: 30px;
+  gap: 3px;
+  width: 42px;
+  height: 42px;
+  padding: 9px 7px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #6570f4, #4752c4);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
 }
 
 .bar {
-  width: 6px;
-  border-radius: 4px;
-  background: linear-gradient(180deg, #9fe9ff, var(--tide-400) 55%, var(--indigo));
-  box-shadow: 0 0 14px rgba(62, 224, 187, 0.35);
+  width: 4px;
+  border-radius: 2px;
+  background: #ffffff;
+  transform-origin: bottom center;
   animation: tide 2.4s ease-in-out infinite;
 }
 
 .bar:nth-child(1) {
-  height: 12px;
+  height: 9px;
   animation-delay: 0s;
 }
 .bar:nth-child(2) {
-  height: 21px;
+  height: 15px;
   animation-delay: 0.15s;
 }
 .bar:nth-child(3) {
-  height: 30px;
+  height: 21px;
   animation-delay: 0.3s;
 }
 .bar:nth-child(4) {
-  height: 16px;
+  height: 12px;
   animation-delay: 0.45s;
 }
 
@@ -135,34 +141,35 @@ body {
 }
 
 .wordmark {
-  font-size: 21px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
 }
 
+/* The sign-in card, like the Discord login box. */
 .card {
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 22px;
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  border-radius: 8px;
   padding: 30px 28px 24px;
-  background:
-    linear-gradient(180deg, rgba(20, 31, 50, 0.92), rgba(12, 20, 34, 0.94));
-  box-shadow:
-    0 30px 80px rgba(0, 0, 0, 0.45),
-    inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  backdrop-filter: blur(14px);
+  background: var(--card);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
 
 h1 {
   margin: 0;
-  font-size: 25px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
+  text-align: center;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
 }
 
 .sub {
-  margin: 8px 0 22px;
-  font-size: 13.5px;
-  line-height: 1.55;
+  margin: 7px 0 20px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.5;
   color: var(--muted);
 }
 
@@ -175,27 +182,28 @@ form {
 .field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
 }
 
 .label {
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0.02em;
+  text-transform: uppercase;
   color: var(--muted);
 }
 
 input {
-  height: 44px;
-  padding: 0 14px;
-  border-radius: 11px;
-  border: 1px solid var(--ink-650);
-  background: rgba(8, 14, 25, 0.75);
-  color: var(--text);
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 4px;
+  border: 1px solid var(--field-border);
+  background: var(--field);
+  color: var(--text-soft);
   font: inherit;
-  font-size: 14.5px;
+  font-size: 15px;
   outline: none;
-  transition: border-color 120ms ease, box-shadow 120ms ease, background 120ms ease;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
 input::placeholder {
@@ -203,13 +211,12 @@ input::placeholder {
 }
 
 input:hover {
-  border-color: #2c3d5a;
+  border-color: #111214;
 }
 
 input:focus-visible {
-  border-color: rgba(62, 224, 187, 0.7);
-  box-shadow: 0 0 0 3px rgba(62, 224, 187, 0.16);
-  background: rgba(8, 14, 25, 0.95);
+  border-color: var(--blurple);
+  box-shadow: 0 0 0 1px var(--blurple);
 }
 
 .bot-check {
@@ -223,7 +230,7 @@ input:focus-visible {
   width: 100%;
   height: 72px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 4px;
   background: transparent;
   color-scheme: dark;
 }
@@ -257,46 +264,44 @@ input:focus-visible {
   align-items: center;
   justify-content: center;
   gap: 9px;
-  height: 45px;
-  margin-top: 4px;
+  height: 44px;
+  margin-top: 2px;
   border: 0;
-  border-radius: 11px;
-  background: linear-gradient(180deg, var(--tide-300), var(--tide-500));
-  color: #032a22;
+  border-radius: 4px;
+  background: var(--blurple);
+  color: #ffffff;
   font: inherit;
-  font-size: 14.5px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  font-size: 15px;
+  font-weight: 600;
   cursor: pointer;
-  transition: filter 120ms ease, transform 120ms ease, opacity 120ms ease;
-  box-shadow: 0 10px 26px rgba(24, 201, 164, 0.22);
+  transition: background 120ms ease, transform 120ms ease, opacity 120ms ease;
 }
 
 .primary:hover {
-  filter: brightness(1.06);
+  background: var(--blurple-hover);
 }
 
 .primary:active {
+  background: var(--blurple-active);
   transform: translateY(1px);
 }
 
 .primary:focus-visible {
-  outline: 2px solid var(--tide-300);
+  outline: 2px solid #a5b0ff;
   outline-offset: 2px;
 }
 
 .primary[disabled] {
-  opacity: 0.65;
+  opacity: 0.55;
   cursor: default;
-  filter: none;
 }
 
 .spinner {
   width: 15px;
   height: 15px;
   border-radius: 50%;
-  border: 2px solid rgba(3, 42, 34, 0.35);
-  border-top-color: #032a22;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
   animation: spin 0.7s linear infinite;
 }
 
@@ -309,9 +314,9 @@ input:focus-visible {
 .error {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(255, 143, 156, 0.3);
-  background: rgba(255, 143, 156, 0.1);
+  border-radius: 4px;
+  border: 1px solid rgba(250, 119, 124, 0.35);
+  background: rgba(218, 55, 60, 0.12);
   color: var(--danger);
   font-size: 13px;
   line-height: 1.45;
@@ -320,10 +325,10 @@ input:focus-visible {
 .notice {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid rgba(62, 224, 187, 0.3);
-  background: rgba(62, 224, 187, 0.1);
-  color: var(--tide-200, #b6f7e8);
+  border-radius: 4px;
+  border: 1px solid rgba(88, 101, 242, 0.35);
+  background: rgba(88, 101, 242, 0.12);
+  color: #c9cdfb;
   font-size: 13px;
   line-height: 1.45;
 }
@@ -331,18 +336,18 @@ input:focus-visible {
 .hint {
   margin: 0 0 2px;
   padding: 11px 12px;
-  border-radius: 11px;
-  border: 1px solid var(--ink-650);
-  background: rgba(8, 14, 25, 0.6);
+  border-radius: 4px;
+  border: 1px solid #232428;
+  background: #2b2d31;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.55;
 }
 
 .divider {
   height: 1px;
   margin: 20px 0 14px;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.1), transparent);
+  background: var(--line);
 }
 
 .alt {
@@ -357,21 +362,22 @@ input:focus-visible {
   padding: 2px;
   border: 0;
   background: none;
-  color: var(--muted);
+  color: var(--link);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: 4px;
   text-underline-offset: 3px;
 }
 
 .link:hover {
-  color: var(--text);
+  color: #33bdfd;
   text-decoration: underline;
 }
 
 .link:focus-visible {
-  outline: 2px solid var(--tide-400);
+  outline: 2px solid #a5b0ff;
   outline-offset: 2px;
 }
 
@@ -388,8 +394,7 @@ input:focus-visible {
 .footer {
   margin: 0;
   text-align: center;
-  font-size: 11.5px;
-  letter-spacing: 0.04em;
+  font-size: 12px;
   color: var(--muted-2);
 }
 
@@ -411,7 +416,7 @@ input:focus-visible {
   }
   .card {
     padding: 24px 20px 20px;
-    border-radius: 18px;
+    border-radius: 8px;
   }
   h1 {
     font-size: 22px;

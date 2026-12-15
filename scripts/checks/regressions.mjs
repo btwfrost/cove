@@ -16,6 +16,96 @@ import { quotaPercent, quotaState } from './quota-rules.mjs';
 import { directNeonUrl } from '../../server/dbUrl.mjs';
 import { renewalEmail, renewalReminderDue } from '../../server/renewalEmail.mjs';
 import { roleEventTouchesMe } from '../../src/lib/roleEvent.ts';
+import { gifCandidates, isGifUrl, MAX_GIF_BYTES, pickGifUrl } from '../../server/gifRules.mjs';
+import { fetchGif } from '../../server/gifFetch.mjs';
+
+test('a picked Giphy GIF chooses the best rendition under the 10 MB cap', () => {
+  const make = (file, size) => ({
+    url: `https://media.giphy.com/media/abc123/${file}`,
+    size: String(size),
+  });
+  const original = make('giphy.gif', MAX_GIF_BYTES + 1);
+  const large = make('giphy-downsized-large.gif', MAX_GIF_BYTES + 2);
+  const medium = make('giphy-downsized-medium.gif', 4_000_000);
+  const downsized = make('giphy-downsized.gif', 1_500_000);
+  assert.equal(pickGifUrl({ original, downsized_large: large, downsized_medium: medium }), medium.url);
+  assert.equal(
+    pickGifUrl({ original, downsized_large: make('giphy-downsized-large.gif', MAX_GIF_BYTES - 1) }),
+    large.url,
+  );
+  assert.equal(pickGifUrl({ original, downsized: downsized }), downsized.url);
+  assert.equal(pickGifUrl({ original: make('giphy.gif', MAX_GIF_BYTES) }), original.url);
+  assert.equal(
+    pickGifUrl({ original: { url: 'https://example.com/a.gif', size: '10' }, fixed_height: make('200.gif', 900) }),
+    'https://media.giphy.com/media/abc123/200.gif',
+  );
+  assert.equal(pickGifUrl({ original: { url: 'https://example.com/a.gif', size: '10' } }), '');
+});
+
+test('an oversized Giphy link lists smaller Giphy renditions as fallbacks', () => {
+  const picked = 'https://media.giphy.com/media/abc123/giphy.gif?cid=test';
+  assert.equal(isGifUrl(picked), true);
+  assert.deepEqual(gifCandidates(picked), [
+    picked,
+    'https://media.giphy.com/media/abc123/giphy-downsized-large.gif',
+    'https://media.giphy.com/media/abc123/giphy-downsized-medium.gif',
+    'https://media.giphy.com/media/abc123/giphy-downsized.gif',
+  ]);
+  assert.deepEqual(gifCandidates('https://example.com/media/abc123/giphy.gif'), []);
+  assert.deepEqual(gifCandidates('http://media.giphy.com/media/abc123/giphy.gif'), []);
+});
+
+test('an oversized Giphy fetch falls back to a smaller Giphy file', async () => {
+  const big = Buffer.alloc(1024 * 1024 + 1, 1);
+  const small = Buffer.alloc(64, 2);
+  const seen = [];
+  const answer = (status, mime, bytes) =>
+    new Response(bytes, {
+      status,
+      headers: { 'content-type': mime, 'content-length': String(bytes.length) },
+    });
+  const fetchImpl = async (url) => {
+    seen.push(url);
+    if (url.endsWith('/giphy.gif')) return answer(200, 'image/gif', big);
+    if (url.endsWith('/giphy-downsized-large.gif') || url.endsWith('/giphy-downsized-medium.gif')) {
+      return answer(404, 'image/gif', Buffer.from('not found'));
+    }
+    if (url.endsWith('/giphy-downsized.gif')) return answer(200, 'image/gif', small);
+    return answer(404, 'text/plain', Buffer.from('no'));
+  };
+  const result = await fetchGif('https://media.giphy.com/media/abc123/giphy.gif', {
+    maxBytes: 1024 * 1024,
+    fetchImpl,
+    timeoutMs: 5000,
+    perTryMs: 1000,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.mime, 'image/gif');
+  assert.equal(result.bytes.length, 64);
+  assert.deepEqual(
+    seen.map((url) => url.split('/').pop()),
+    [
+      'giphy.gif',
+      'giphy-downsized-large.gif',
+      'giphy-downsized-medium.gif',
+      'giphy-downsized.gif',
+    ],
+  );
+});
+
+test('a Giphy fetch with no Content-Length stops at the cap', async () => {
+  const fetchImpl = async () =>
+    new Response(Buffer.alloc(2048, 1), { status: 200, headers: { 'content-type': 'image/gif' } });
+  const result = await fetchGif('https://media.giphy.com/media/abc123/giphy.gif', {
+    maxBytes: 1024,
+    fetchImpl,
+    timeoutMs: 5000,
+    perTryMs: 1000,
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.status, 400);
+  assert.equal(result.error, 'That GIF is too large.');
+});
 
 test('a renewal reminder is due once, in the three days before the date', () => {
   const now = Date.UTC(2027, 0, 10, 12);

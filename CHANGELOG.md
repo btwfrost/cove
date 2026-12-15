@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Cove now runs in Tokyo as well as London, Virginia, Frankfurt, Singapore and San Jose: one small machine in each of the six regions Fly lists, for about $15.50 a month before tax (inside the $20 budget). The home page and status page show all six places, and the status page shows each one's state and round-trip time.
+
+- GIFs picked from Giphy no longer fail as "too large": the picker chooses a smaller Giphy rendition that fits within 10 MB, and the server falls back to a smaller rendition when a pasted Giphy link is over the cap. Previews use the same 10 MB limit.
+
+- The desktop sign-in and splash now use the Discord Dark grey and blurple look, with the blurple tile mark. The call ring card no longer draws twice in the open conversation; it stays a floating card on every other view. The call check now covers the ring cards, the call dock with camera and screen, and opening the thread again from the dock.
+
 - The remaining panels now match Discord Dark too: Inbox tabs and rows, thread and call panels, Hangouts, quick switch, profile cards, settings tabs, billing pages and the sign-in reset flow. Theme surfaces come from one set of CSS variables instead of per-theme override lists, so every theme still works and custom backgrounds show through. Docs now name Neon Postgres as the hosted database and the README screenshots show the new look. The app icons use the blurple mark, and stale old-look screenshots were removed from `docs/`.
 
 - The app now uses a Discord-style look throughout: the flat grey and blurple **Discord Dark** theme, a server icon rail, channel and member sidebars, chat rows, message box, friends and direct messages, sign-in card, server settings and public pages. All existing features and routes stay the same.

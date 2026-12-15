@@ -118,7 +118,7 @@ A picture or clip sent in a chat needs a signed-in member of that channel or tha
 
 **For people who use Cove: free.** Cove is free to use, with optional Plus and Pro plans that add more servers and a profile badge. There is no Nitro.
 
-The hosted instance runs on five small Fly machines (`shared-cpu-1x`, 256 MB) in `iad`, `lhr`, `fra`, `sin` and `sjc`. At current Fly list prices that is about **$14 a month before tax**, including the current extra-RAM charge, plus a yearly domain and any traffic above the small current amount. The database is Neon Postgres on the free plan, Cloudflare is on the free plan, and Cloudflare TURN is optional at this size. Pictures live in the database, so there is no bucket or CDN bill. Voice is peer to peer and the API only passes small setup messages, so a long call adds no per-minute cost.
+The hosted instance runs on six small Fly machines (`shared-cpu-1x`, 256 MB), one in each region Fly lists today: `iad`, `lhr`, `fra`, `sin`, `sjc` and `nrt` (Tokyo). At current Fly list prices that is about **$15.50 a month before tax**, inside the $20 monthly compute budget, plus a yearly domain and any traffic above the small current amount. The database is Neon Postgres on the free plan, Cloudflare is on the free plan, and Cloudflare TURN is optional at this size. Pictures live in the database, so there is no bucket or CDN bill. Voice is peer to peer and the API only passes small setup messages, so a long call adds no per-minute cost.
 
 ## How voice stays cheap
 
@@ -185,7 +185,7 @@ There is no support mailbox. Questions about the rules, the terms or your data g
 - 8 people per voice room (mesh design).
 - Custom emoji: 50 per server, each picture under 512 KB.
 - Saved messages: 200 per account.
-- Pictures: up to 10 MB to pick. The browser shrinks a still picture to about 2 MB; an animated GIF keeps its bytes up to 10 MB. Any other file up to 10 MB, five files per message. Drop files on the message box or pick them together.
+- Pictures: up to 10 MB to pick. The browser shrinks a still picture to about 2 MB; an animated GIF keeps its bytes up to 10 MB, and a larger Giphy pick is swapped for a smaller Giphy rendition of the same GIF. Any other file up to 10 MB, five files per message. Drop files on the message box or pick them together.
 - Messages are 4,000 characters at most.
 - Invites do not expire. Delete the server to revoke every code for it.
 - The fixed roles are owner, admin and member. A server can also make up to 20 custom roles.

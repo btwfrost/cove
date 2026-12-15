@@ -17,7 +17,7 @@ function escapeHtml(text) {
 
 const CSS = `
   /* ---------------------------------------------------------------- palette */
-  main {
+  :root {
     --ink: #111214;
     --panel: #1e1f22;
     --panel-2: #2b2d31;
@@ -28,6 +28,8 @@ const CSS = `
     --mint: #5865f2;
     --mint-hi: #7983f5;
     --mint-ink: #ffffff;
+  }
+  main {
     padding: 0 0 1rem;
     width: min(72rem, 100% - 2.5rem);
     margin: 0 auto;
@@ -70,13 +72,13 @@ const CSS = `
      drops the section links, which are reachable by scrolling anyway. */
   @media (max-width: 960px) { .l-nav { display: none; } }
   .l-nav a {
-    color: #a9b8cc; padding: 0.55rem 0.7rem; border-radius: 8px;
+    color: #b5bac1; padding: 0.55rem 0.7rem; border-radius: 8px;
     font-size: 0.92rem; min-height: 40px; display: inline-flex; align-items: center;
   }
-  .l-nav a:hover { color: #f2f7fd; background: rgba(255,255,255,0.05); }
+  .l-nav a:hover { color: #f2f3f5; background: rgba(255,255,255,0.05); }
   .l-bar-cta { margin-left: auto; display: flex; align-items: center; gap: 0.4rem; }
   .l-signin {
-    color: #cfdaea; font-size: 0.92rem; padding: 0.6rem 0.6rem;
+    color: #dbdee1; font-size: 0.92rem; padding: 0.6rem 0.6rem;
     min-height: 44px; display: inline-flex; align-items: center; border-radius: 8px;
   }
   .l-signin:hover { color: #fff; background: rgba(255,255,255,0.05); }
@@ -92,7 +94,7 @@ const CSS = `
   /* --------------------------------------------------------------- buttons */
   .l-btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
-    min-height: 50px; padding: 0 1.4rem; border-radius: 12px;
+    min-height: 50px; padding: 0 1.4rem; border-radius: 999px;
     font-size: 0.98rem; font-weight: 650; letter-spacing: -0.005em;
     white-space: nowrap; max-width: 100%;
     border: 1px solid transparent; color: var(--text);
@@ -103,7 +105,7 @@ const CSS = `
   .l-btn-primary:hover { background: var(--mint-hi); }
   .l-btn-ghost { border-color: var(--line-strong); background: rgba(255,255,255,0.02); }
   .l-btn-ghost:hover { border-color: rgba(255,255,255,0.3); background: rgba(255,255,255,0.05); }
-  .l-btn-sm { min-height: 44px; padding: 0 1.05rem; font-size: 0.9rem; border-radius: 10px; }
+  .l-btn-sm { min-height: 44px; padding: 0 1.05rem; font-size: 0.9rem; border-radius: 999px; }
   @media (max-width: 420px) {
     .l-btn-sm { padding: 0 0.85rem; font-size: 0.85rem; }
     .l-bar-in { width: min(72rem, 100% - 1.5rem); }
@@ -129,7 +131,7 @@ const CSS = `
     box-shadow: 0 0 0 4px rgba(88, 101, 242, 0.14);
   }
   .l-h1, .hero h1 {
-    margin: 0; color: #f8fbff;
+    margin: 0; color: #f2f3f5;
     font-size: clamp(2.15rem, 5.6vw, 3.85rem); line-height: 1.04;
     letter-spacing: -0.035em; font-weight: 720; max-width: 15ch;
     text-wrap: balance;
@@ -145,7 +147,7 @@ const CSS = `
   .l-trust {
     list-style: none; padding: 0; margin: 1.35rem 0 0;
     display: flex; flex-wrap: wrap; gap: 0.4rem 1.1rem;
-    font-size: 0.87rem; color: #8b9cb2;
+    font-size: 0.87rem; color: #949ba4;
   }
   .l-trust li { display: inline-flex; align-items: center; gap: 0.4rem; }
   .l-trust li::before {
@@ -171,19 +173,19 @@ const CSS = `
     display: flex; align-items: center; gap: 0.55rem;
     padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--line);
     background: linear-gradient(180deg, #313338, #2b2d31);
-    font-size: 0.78rem; color: #93a3b8;
+    font-size: 0.78rem; color: #949ba4;
   }
-  .l-shot-guild { color: #e6eef8; font-weight: 650; }
-  .l-shot-chan { color: #94a6bc; }
+  .l-shot-guild { color: #f2f3f5; font-weight: 650; }
+  .l-shot-chan { color: #949ba4; }
   .l-shot-voice {
     margin-left: auto; display: inline-flex; align-items: center; gap: 0.4rem;
-    color: #b7c6d8; background: rgba(88,101,242,0.09);
+    color: #dbdee1; background: rgba(88,101,242,0.09);
     border: 1px solid rgba(88,101,242,0.22); border-radius: 999px;
     padding: 0.2rem 0.6rem; font-size: 0.72rem; white-space: nowrap;
   }
   .l-live { width: 6px; height: 6px; border-radius: 50%; background: var(--mint); }
   .l-frame img { display: block; width: 100%; height: auto; }
-  .l-shot figcaption { font-size: 0.8rem; color: #7f90a6; padding-left: 0.15rem; }
+  .l-shot figcaption { font-size: 0.8rem; color: #949ba4; padding-left: 0.15rem; }
   /* On a phone the picture is the phone itself: no fake window bar, a rounded
      edge, and a width that keeps it shorter than two screens. */
   @media (max-width: 700px) {
@@ -209,10 +211,10 @@ const CSS = `
   }
   .l-strip li:first-child { border-left: 0; padding-left: 0; }
   .l-strip b {
-    display: block; color: #f1f7ff; font-size: 1.12rem; letter-spacing: -0.015em;
+    display: block; color: #f2f3f5; font-size: 1.12rem; letter-spacing: -0.015em;
     margin-bottom: 0.15rem;
   }
-  .l-strip span { font-size: 0.82rem; color: #8b9cb2; }
+  .l-strip span { font-size: 0.82rem; color: #949ba4; }
 
   /* ---------------------------------------------------------------- places */
   .l-places { margin-top: 1.6rem; display: grid; gap: 0.6rem; }
@@ -221,7 +223,7 @@ const CSS = `
     border: 1px solid var(--line); border-radius: 14px; padding: 1.1rem 1.15rem;
     background: linear-gradient(180deg, rgba(255,255,255,0.035), rgba(255,255,255,0.012));
   }
-  .l-place b { display: block; color: #f2f8ff; font-size: 1.02rem; letter-spacing: -0.01em; }
+  .l-place b { display: block; color: #f2f3f5; font-size: 1.02rem; letter-spacing: -0.01em; }
   .l-place span { display: block; margin-top: 0.3rem; color: var(--muted); font-size: 0.88rem; }
   .l-place em {
     display: inline-block; margin-top: 0.7rem; font-style: normal; font-size: 0.7rem;
@@ -229,7 +231,7 @@ const CSS = `
     border: 1px solid rgba(88,101,242,0.28); background: rgba(88,101,242,0.1);
     border-radius: 999px; padding: 0.18rem 0.5rem;
   }
-  .l-place-foot { margin: 0.9rem 0 0; color: #8b9cb2; font-size: 0.86rem; }
+  .l-place-foot { margin: 0.9rem 0 0; color: #949ba4; font-size: 0.86rem; }
   .l-place-foot a { color: #c9cdfb; border-bottom: 1px solid rgba(201,205,251,0.35); }
 
   /* ------------------------------------------------------------- community */
@@ -250,7 +252,7 @@ const CSS = `
     border-color: rgba(88,101,242,0.4); background: rgba(88,101,242,0.06);
   }
   .l-community-card b {
-    display: block; color: #f2f8ff; font-size: 1.05rem; letter-spacing: -0.01em;
+    display: block; color: #f2f3f5; font-size: 1.05rem; letter-spacing: -0.01em;
   }
   .l-community-card span {
     display: block; margin-top: 0.35rem; color: var(--muted); font-size: 0.9rem;
@@ -272,10 +274,10 @@ const CSS = `
   .l-sec { padding: clamp(2.75rem, 5vw, 4rem) 0; }
   .l-label {
     margin: 0 0 0.85rem; font-size: 0.74rem; letter-spacing: 0.11em;
-    text-transform: uppercase; color: #7d90a8; font-weight: 650;
+    text-transform: uppercase; color: #949ba4; font-weight: 650;
   }
   .l-h2 {
-    margin: 0; color: #f6faff; font-size: clamp(1.55rem, 3.2vw, 2.35rem);
+    margin: 0; color: #f2f3f5; font-size: clamp(1.55rem, 3.2vw, 2.35rem);
     line-height: 1.14; letter-spacing: -0.028em; font-weight: 700; max-width: 28ch;
     text-wrap: balance;
   }
@@ -289,12 +291,12 @@ const CSS = `
   @media (min-width: 860px) {
     .l-row { grid-template-columns: 8.5rem minmax(0, 1fr) minmax(0, 1.15fr); gap: 2.25rem; align-items: start; }
   }
-  .l-row h3 { margin: 0; font-size: 1.18rem; letter-spacing: -0.015em; color: #f3f8ff; font-weight: 650; }
+  .l-row h3 { margin: 0; font-size: 1.18rem; letter-spacing: -0.015em; color: #f2f3f5; font-weight: 650; }
   .l-row p { margin: 0; color: var(--muted); line-height: 1.66; font-size: 0.96rem; }
   .l-row .l-label { margin: 0.2rem 0 0; }
   .l-row ul { margin: 0.85rem 0 0; padding: 0; list-style: none; display: grid; gap: 0.4rem; }
   .l-row ul li {
-    color: #c0cee0; font-size: 0.9rem; display: flex; gap: 0.55rem; align-items: flex-start;
+    color: #dbdee1; font-size: 0.9rem; display: flex; gap: 0.55rem; align-items: flex-start;
   }
   .l-row ul li::before {
     content: "✓"; flex: 0 0 auto; width: 16px; height: 16px; margin-top: 0.14rem;
@@ -312,8 +314,8 @@ const CSS = `
     border: 1px solid var(--line); border-radius: 12px; background: var(--panel);
     padding: 0.95rem 1rem; display: flex; gap: 0.7rem; align-items: flex-start;
   }
-  .l-card b { display: block; font-size: 0.94rem; color: #eaf2fc; font-weight: 620; }
-  .l-card span { font-size: 0.84rem; color: #8fa1b8; display: block; margin-top: 0.15rem; }
+  .l-card b { display: block; font-size: 0.94rem; color: #f2f3f5; font-weight: 620; }
+  .l-card span { font-size: 0.84rem; color: #949ba4; display: block; margin-top: 0.15rem; }
   .l-tick {
     flex: 0 0 auto; width: 18px; height: 18px; margin-top: 0.12rem; border-radius: 50%;
     background: rgba(88,101,242,0.16); box-shadow: inset 0 0 0 1px rgba(88,101,242,0.4);
@@ -328,14 +330,14 @@ const CSS = `
   .l-table tr:last-child td { border-bottom: 0; }
   .l-table thead th {
     font-size: 0.72rem; letter-spacing: 0.09em; text-transform: uppercase;
-    color: #8698b0; font-weight: 650; background: #1e1f22; position: sticky; top: 0;
+    color: #949ba4; font-weight: 650; background: #1e1f22; position: sticky; top: 0;
   }
-  .l-table tbody th { font-weight: 500; color: #c7d5e6; }
-  .l-table td { color: #a9b8cc; }
+  .l-table tbody th { font-weight: 500; color: #dbdee1; }
+  .l-table td { color: #b5bac1; }
   .l-table .is-cove { background: rgba(88,101,242,0.055); color: #e0e3ff; font-weight: 600; }
   .l-table thead .is-cove { color: #a5b0ff; }
-  .l-fine { margin: 0.75rem 0 0; font-size: 0.79rem; color: #7d8fa6; }
-  .l-swipe { display: none; margin: 1rem 0 0; font-size: 0.78rem; color: #7d8fa6; }
+  .l-fine { margin: 0.75rem 0 0; font-size: 0.79rem; color: #949ba4; }
+  .l-swipe { display: none; margin: 1rem 0 0; font-size: 0.78rem; color: #949ba4; }
   @media (max-width: 640px) { .l-swipe { display: block; } }
 
   /* ------------------------------------------------------------------- free */
@@ -349,9 +351,9 @@ const CSS = `
   }
   @media (min-width: 900px) { .l-free { grid-template-columns: 1.15fr 1fr; gap: 2.5rem; align-items: center; } }
   .l-free h2 { margin: 0; font-size: clamp(1.4rem, 2.8vw, 1.95rem); letter-spacing: -0.02em; color: #f8fcff; }
-  .l-free p { margin: 0.7rem 0 0; color: #b6c5d8; line-height: 1.65; max-width: 46ch; }
+  .l-free p { margin: 0.7rem 0 0; color: #b5bac1; line-height: 1.65; max-width: 46ch; }
   .l-free ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.6rem; }
-  .l-free li { display: flex; gap: 0.55rem; color: #d3e0ef; font-size: 0.92rem; }
+  .l-free li { display: flex; gap: 0.55rem; color: #dbdee1; font-size: 0.92rem; }
   .l-free li::before {
     content: "✓"; flex: 0 0 auto; width: 17px; height: 17px; margin-top: 0.16rem;
     border-radius: 50%; background: rgba(88,101,242,0.18); color: #c9cdfb;
@@ -370,7 +372,7 @@ const CSS = `
   .l-dl p { margin: 0.7rem 0 0; color: var(--muted); line-height: 1.65; max-width: 46ch; }
   .l-dl-actions { display: grid; gap: 0.55rem; }
   .l-dl-actions .l-btn { width: 100%; }
-  .l-note { font-size: 0.79rem; color: #7d8fa6; margin: 0; }
+  .l-note { font-size: 0.79rem; color: #949ba4; margin: 0; }
 
   /* -------------------------------------------------------------------- faq */
   .l-faq { margin-top: 1.5rem; border-top: 1px solid var(--line); }
@@ -378,7 +380,7 @@ const CSS = `
   .l-faq summary {
     cursor: pointer; list-style: none; min-height: 56px;
     display: flex; align-items: center; justify-content: space-between; gap: 1rem;
-    padding: 1rem 0; font-weight: 620; color: #edf4fd; font-size: 1rem;
+    padding: 1rem 0; font-weight: 620; color: #f2f3f5; font-size: 1rem;
   }
   .l-faq summary::-webkit-details-marker { display: none; }
   .l-faq summary::after {
@@ -399,14 +401,14 @@ const CSS = `
   }
   @media (min-width: 820px) { .l-end-in { grid-template-columns: 1fr auto; align-items: center; } }
   .l-end h2 { margin: 0; font-size: clamp(1.5rem, 3.2vw, 2.15rem); letter-spacing: -0.025em; color: #f8fcff; }
-  .l-end p { margin: 0.6rem 0 0; color: #a9b9cd; max-width: 44ch; }
+  .l-end p { margin: 0.6rem 0 0; color: #b5bac1; max-width: 44ch; }
   .l-end .l-cta { margin: 0; }
 
   /* ----------------------------------------------------------------- footer */
   footer.l-foot {
     width: 100%; margin: 0 auto; padding: 2.5rem 0 2rem;
     border-top: 1px solid var(--line, rgba(255,255,255,0.075));
-    background: #060910;
+    background: #1e1f22;
   }
   .l-foot-top, .l-foot-bottom {
     width: min(72rem, 100% - 2.5rem); margin: 0 auto;
@@ -414,27 +416,27 @@ const CSS = `
   .l-foot-top { display: grid; gap: 2rem; }
   @media (min-width: 860px) { .l-foot-top { grid-template-columns: 1.1fr 2fr; gap: 3rem; } }
   .l-foot-brand p {
-    margin: 0.85rem 0 0; color: #8698b0; font-size: 0.87rem; line-height: 1.6; max-width: 34ch;
+    margin: 0.85rem 0 0; color: #949ba4; font-size: 0.87rem; line-height: 1.6; max-width: 34ch;
   }
   .l-foot-cols { display: grid; gap: 1.75rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   @media (min-width: 620px) { .l-foot-cols { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
   .l-foot h2 {
     margin: 0 0 0.75rem; font-size: 0.74rem; letter-spacing: 0.11em;
-    text-transform: uppercase; color: #7d90a8; font-weight: 650;
+    text-transform: uppercase; color: #949ba4; font-weight: 650;
   }
   .l-foot ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.1rem; }
   .l-foot a {
-    color: #a9b8cc; font-size: 0.89rem; min-height: 36px;
+    color: #b5bac1; font-size: 0.89rem; min-height: 36px;
     display: inline-flex; align-items: center; text-decoration: none;
   }
   .l-foot a:hover { color: var(--mint-hi, #7983f5); }
-  .l-foot-note { margin: 0.4rem 0 0; font-size: 0.78rem; color: #74869c; line-height: 1.5; }
+  .l-foot-note { margin: 0.4rem 0 0; font-size: 0.78rem; color: #80848e; line-height: 1.5; }
   .l-foot-bottom {
     margin-top: 2.25rem; padding-top: 1.15rem; border-top: 1px solid var(--line, rgba(255,255,255,0.075));
     display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; align-items: center; justify-content: space-between;
   }
-  .l-foot-bottom p { margin: 0; font-size: 0.81rem; color: #74869c; }
-  .l-foot-made { color: #93a4b8 !important; }
+  .l-foot-bottom p { margin: 0; font-size: 0.81rem; color: #80848e; }
+  .l-foot-made { color: #949ba4 !important; }
 
   @media (prefers-reduced-motion: reduce) {
     * { scroll-behavior: auto !important; transition: none !important; }
@@ -491,7 +493,7 @@ const BODY = `
       <section class="l-strip" aria-label="Cove at a glance">
         <ul>
           <li><b>8 seats</b><span>per voice room, peer to peer</span></li>
-          <li><b>1 small app</b><span>serves the site, chat and voice signalling</span></li>
+          <li><b>__REGION_COUNT__ places</b><span>one shared Cove, close to you</span></li>
           <li><b>10 MB · 8 MB</b><span>pictures, files and short clips</span></li>
           <li><b>MIT</b><span>all of the code, free to run</span></li>
         </ul>
@@ -916,6 +918,7 @@ export function landingPage(servers = []) {
     body: BODY.replace(/__COMMUNITY__/g, communitySection(servers))
       .replace(/__EXE__/g, build.file)
       .replace(/__MB__/g, String(build.mb))
+      .replace(/__REGION_COUNT__/g, String(regionList().length))
       .replace(/__WHERE__/g, escapeHtml(regionSentence()))
       .replace(
         /__PLACES__/g,

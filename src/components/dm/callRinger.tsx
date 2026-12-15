@@ -16,6 +16,8 @@ export function CallRinger() {
   const calls = useApp((state) => state.dmCalls);
   const dms = useApp((state) => state.dms);
   const voice = useApp((state) => state.voice);
+  const view = useApp((state) => state.view);
+  const activeDmId = useApp((state) => state.activeDmId);
   const timers = useRef(new Map<string, number>());
   const live = Object.entries(calls).filter(([dmId]) => voice.channelId !== `dm:${dmId}`);
   const [currentId, current] = live[0] ?? [];
@@ -62,6 +64,10 @@ export function CallRinger() {
   }, []);
 
   if (!currentId || !current) return null;
+  // The open conversation shows its own ring banner at the top of the thread.
+  // Keep this floating card for every other view, so the Join button is not
+  // drawn twice on one screen.
+  if (view === 'dms' && activeDmId === currentId) return null;
   const peer = dms.find((entry) => entry.dm.id === currentId)?.dm.peer;
 
   return (

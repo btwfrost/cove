@@ -74,7 +74,7 @@ async function makeAccount(browser, name) {
         let tick = 0;
         const timer = setInterval(() => {
           tick += 1;
-          draw.fillStyle = tick % 2 === 0 ? '#14532d' : '#3ee0bb';
+          draw.fillStyle = tick % 2 === 0 ? '#4752c4' : '#7983f5';
           draw.fillRect(0, 0, canvas.width, canvas.height);
         }, 250);
         const stream = canvas.captureStream(4);
@@ -175,6 +175,21 @@ try {
   );
   note(ringing, 'the other side rings');
   if (!ringing) throw new Error('no ring');
+  const ringCardsInThread = await b.page.locator('text=Call A is calling').count();
+  note(ringCardsInThread === 1, 'the open conversation shows one ring card', String(ringCardsInThread));
+  await b.page.screenshot({ path: path.join(results, 'incoming-thread.png') }).catch(() => {});
+
+  // Step away from the conversation while it rings: the floating ringer must
+  // still show the caller and take the call.
+  await b.page.getByRole('complementary').getByRole('button', { name: 'Friends', exact: true }).click();
+  const floatingRing = await until(
+    async () =>
+      (await b.page.locator('text=Call A is calling').count()) === 1 &&
+      (await b.page.locator('text=One to one voice call').count()) === 0,
+    10000,
+  );
+  note(floatingRing, 'the ringer shows on another view');
+  await b.page.screenshot({ path: path.join(results, 'incoming-ringer.png') }).catch(() => {});
   await b.page.getByRole('button', { name: 'Join', exact: true }).first().click();
 
   const joined = await until(
@@ -207,6 +222,56 @@ try {
   const twoPictures = await until(async () => (await videoCount(b.page)) >= 2, 25000);
   note(twoPictures, 'the other side sees the camera and the screen', String(await videoCount(b.page)));
   await b.page.screenshot({ path: path.join(results, 'before-camera-off.png') }).catch(() => {});
+  await a.page.screenshot({ path: path.join(results, 'call-thread.png') }).catch(() => {});
+
+  // Step away from the thread: the dock must keep the call and both pictures
+  // in view, and its title must open the conversation again.
+  await a.page.getByRole('complementary').getByRole('button', { name: 'Friends', exact: true }).click();
+  const dockShown = await until(
+    async () =>
+      (await a.page.locator('text=In a call with Call B').count()) > 0 &&
+      (await a.page.locator('[title="Open this conversation"]').count()) > 0,
+    15000,
+  );
+  note(dockShown, 'the call dock shows on another view');
+  if (!dockShown) throw new Error('no call dock');
+  const dockControls =
+    (await a.page.locator('[title="Mute"], [title="Unmute"]').count()) > 0 &&
+    (await a.page.locator('[title="Stop sharing"]').count()) > 0 &&
+    (await a.page.locator('[title="Turn the camera off"]').count()) > 0 &&
+    (await a.page.locator('[title="Leave call"]').count()) > 0;
+  note(dockControls, 'the dock has mute, screen, camera and leave controls');
+  const dockPictures = await until(
+    async () =>
+      (await a.page.locator('text=Your camera').count()) > 0 &&
+      (await a.page.locator('text=Your screen').count()) > 0,
+    15000,
+  );
+  note(dockPictures, 'the dock shows the camera and the screen');
+  const dockPlaying = await until(
+    async () =>
+      await a.page.evaluate(() => {
+        const dock = document.querySelector('[title="Open this conversation"]')?.closest('.fixed');
+        const videos = [...(dock?.querySelectorAll('video') ?? [])];
+        return (
+          videos.length >= 2 &&
+          videos.every((video) => video.videoWidth > 0 && video.readyState >= 2 && !video.paused)
+        );
+      }),
+    15000,
+  );
+  note(dockPlaying, 'the dock pictures are playing');
+  await wait(400);
+  await a.page.screenshot({ path: path.join(results, 'call-dock.png') }).catch(() => {});
+  await a.page.locator('[title="Open this conversation"]').click();
+  const backInThread = await until(
+    async () =>
+      (await a.page.locator('[title="Open this conversation"]').count()) === 0 &&
+      (await a.page.locator('text=In a call with Call B').count()) > 0,
+    10000,
+  );
+  note(backInThread, 'the dock opens the call thread again');
+  if (!backInThread) throw new Error('did not return to the call thread');
 
   // The test that failed in the old build: the camera stops, the screen stays.
   await a.page.locator('[title="Turn the camera off"]').first().click();

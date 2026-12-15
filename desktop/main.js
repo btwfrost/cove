@@ -392,7 +392,7 @@ function createLoginWindow() {
     minHeight: 560,
     show: false,
     title: 'Cove',
-    backgroundColor: '#0b1220',
+    backgroundColor: '#1e1f22',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'login-preload.js'),
@@ -507,7 +507,7 @@ function createMainWindow() {
     minHeight: 640,
     show: false,
     title: 'Cove',
-    backgroundColor: '#0b1220',
+    backgroundColor: '#1e1f22',
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

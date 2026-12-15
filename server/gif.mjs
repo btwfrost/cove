@@ -4,10 +4,10 @@
 import { take } from './rate.mjs';
 import { plainText } from './text.mjs';
 import { requireAuth } from './auth.mjs';
-import { isGifUrl } from './gifMedia.mjs';
+import { isGifUrl, MAX_GIF_BYTES, pickGifUrl } from './gifRules.mjs';
 
 const TTL_MS = 10 * 60 * 1000;
-const PREVIEW_BYTES = 8 * 1024 * 1024;
+const PREVIEW_BYTES = MAX_GIF_BYTES;
 
 /** Giphy's picture address behind our own origin, so a browser that cannot
  * reach Giphy still sees the grid. */
@@ -29,7 +29,7 @@ function shape(data) {
     .map((item) => ({
       id: String(item.id ?? ''),
       title: String(item.title ?? 'GIF'),
-      url: String(item.images?.original?.url ?? ''),
+      url: pickGifUrl(item.images),
       preview: previewUrl(
         String(item.images?.fixed_width_small?.url ?? item.images?.preview_gif?.url ?? ''),
       ),
