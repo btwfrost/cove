@@ -7,6 +7,9 @@ import { all, one, run } from '../db.mjs';
 import { DUMMY_HASH, clearSessionCookie, verifyPassword } from '../auth.mjs';
 import { forgetMediaObject } from '../mediaStore.mjs';
 import { cancelSubscriptionNow } from '../billing.mjs';
+import { closeUserSockets } from '../hub.mjs';
+import { postEveryPeer } from '../bus.mjs';
+import { invalidateGuildCache } from '../rooms.mjs';
 
 const HOUR = 60 * 60 * 1000;
 const MAX_EXPORT_MESSAGES = 10_000;
@@ -77,7 +80,12 @@ export function addPrivacyRoutes(_express, router, deps) {
     // from the users row.
     const removed = await run('DELETE FROM users WHERE id = $1', [req.user.id]);
     if (!removed) return fail(res, 401, 'Sign in again.');
-    clearSessionCookie(res);
+    // A deleted account must lose its live sockets and cached membership at
+    // once, on this machine and on every other region.
+    invalidateGuildCache(req.user.id);
+    closeUserSockets(req.user.id, 'account deleted');
+    void postEveryPeer('/internal/revoke-user', { userId: req.user.id }).catch(() => undefined);
+    clearSessionCookie(res, req);
     console.log(`[account] deleted ${req.user.id}`);
     res.json({ ok: true });
   });

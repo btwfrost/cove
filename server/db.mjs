@@ -340,6 +340,9 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 -- Profile fields and two-factor state for accounts that already exist.
 ALTER TABLE users ADD COLUMN IF NOT EXISTS accent TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS bio TEXT;
+-- Discord-style custom status shown under a name. Both empty means not set.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_status_text TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_status_emoji TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS recovery_codes TEXT;

@@ -34,7 +34,10 @@ function emojiUrl(id, animated) {
 function validEmojiUrl(value) {
   try {
     const url = new URL(value);
-    return EMOJI_PATH.test(url.pathname) && url.search === '?size=64';
+    const expected = new URL(DISCORD_MEDIA).origin;
+    return (
+      url.origin === expected && EMOJI_PATH.test(url.pathname) && url.search === '?size=64'
+    );
   } catch {
     return false;
   }

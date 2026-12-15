@@ -4,6 +4,7 @@ import { guildById, useApp } from '../../lib/store';
 import { lastSeenLabel } from '../../lib/presence';
 import { memberRoleColor, memberRoles } from '../../lib/roles';
 import { BASE_ROLE_IDS } from '../guildSettings/shared';
+import { customStatusLabel } from '../../lib/customStatus';
 import { useNow } from '../../lib/useNow';
 import { useContextMenu, longPress } from '../contextMenu';
 import type { GuildMember } from '../../lib/types';
@@ -75,7 +76,8 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
       if (wanted) {
         const matches =
           member.displayName.toLowerCase().includes(wanted) ||
-          member.username.toLowerCase().includes(wanted);
+          member.username.toLowerCase().includes(wanted) ||
+          customStatusLabel(member.customStatus).toLowerCase().includes(wanted);
         if (!matches) continue;
       }
       // Discord puts each person under their highest made role. People who are
@@ -187,6 +189,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                   ? lastSeenLabel(lastSeen[member.id], now + serverOffset)
                   : null;
               const roleColor = memberRoleColor(guild, member);
+              const customStatus = customStatusLabel(member.customStatus);
               return (
                 <button
                   key={member.id}
@@ -224,6 +227,11 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
                         </span>
                       ) : null}
                     </p>
+                    {customStatus ? (
+                      <p className="truncate text-[11px] leading-4 text-[#b5bac1]" title={customStatus}>
+                        {customStatus}
+                      </p>
+                    ) : null}
                     {(member.timeoutUntil ?? 0) > Date.now() ? (
                       <p className="flex items-center gap-1 text-[11px] text-amber-300/80">
                         <Clock size={10} /> Timed out

@@ -266,12 +266,34 @@ function dispatch(payload: Record<string, unknown>) {
     case 'user:update': {
       const user = payload.user as User;
       store.set((state) => ({
+        user:
+          state.user?.id === user.id
+            ? { ...state.user, ...user, email: state.user.email, emailVerified: state.user.emailVerified, pendingEmail: state.user.pendingEmail }
+            : state.user,
         guilds: state.guilds.map((guild) => ({
           ...guild,
           members: guild.members.map((member) =>
             member.id === user.id ? { ...member, ...user, role: member.role } : member,
           ),
         })),
+        friends: state.friends
+          ? {
+              friends: state.friends.friends.map((one) =>
+                one.id === user.id ? { ...one, ...user } : one,
+              ),
+              incoming: state.friends.incoming.map((one) =>
+                one.user.id === user.id ? { ...one, user: { ...one.user, ...user } } : one,
+              ),
+              outgoing: state.friends.outgoing.map((one) =>
+                one.user.id === user.id ? { ...one, user: { ...one.user, ...user } } : one,
+              ),
+            }
+          : null,
+        dms: state.dms.map((entry) =>
+          entry.dm.peer.id === user.id
+            ? { ...entry, dm: { ...entry.dm, peer: { ...entry.dm.peer, ...user } } }
+            : entry,
+        ),
       }));
       return;
     }

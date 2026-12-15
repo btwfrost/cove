@@ -304,10 +304,22 @@ async function channelFor(channelId, userId) {
 /** A TOTP code, or a single-use recovery code (which is then removed). */
 async function acceptSecondFactor(row, code) {
   if (verifyTotp(row.totp_secret, code)) return true;
-  const used = takeRecovery(row.recovery_codes, code);
-  if (!used.ok) return false;
-  await run('UPDATE users SET recovery_codes = $1 WHERE id = $2', [used.rest, row.id]);
-  return true;
+  if (!row?.id || !row.recovery_codes) return false;
+  // Lock the row while a recovery code is consumed, so two requests racing
+  // with the same code cannot both pass it as single-use.
+  return tx(async (client) => {
+    const current = await client.query(
+      'SELECT recovery_codes FROM users WHERE id = $1 FOR UPDATE',
+      [row.id],
+    );
+    const used = takeRecovery(current.rows[0]?.recovery_codes, code);
+    if (!used.ok) return false;
+    await client.query('UPDATE users SET recovery_codes = $1 WHERE id = $2', [
+      used.rest,
+      row.id,
+    ]);
+    return true;
+  });
 }
 
 async function reactionsFor(messageIds) {
@@ -545,7 +557,7 @@ async function guildPayload(guildId, userId) {
 }
 
 async function newInvite(guildId, userId, options = {}) {
-  const code = crypto.randomBytes(4).toString('hex');
+  const code = crypto.randomBytes(8).toString('hex');
   const maxUses = Number.isInteger(options.maxUses) && options.maxUses > 0 ? options.maxUses : null;
   const expiresAt = Number.isFinite(options.expiresAt) ? Number(options.expiresAt) : null;
   await run(
@@ -656,7 +668,7 @@ async function createGuildFor(userId, name, iconColor) {
     );
     await client.query(
       'INSERT INTO invites (code, guild_id, created_by, created_at) VALUES ($1, $2, $3, $4)',
-      [crypto.randomBytes(4).toString('hex'), id, userId, time],
+      [crypto.randomBytes(8).toString('hex'), id, userId, time],
     );
   });
   invalidateGuildCache(userId);

@@ -38,6 +38,7 @@ import {
   togglePersonRole,
 } from './userActions';
 import { BASE_ROLE_IDS, TIMEOUT_CHOICES } from './guildSettings/shared';
+import { customStatusLabel } from '../lib/customStatus';
 
 /** One profile card for chat, the member list and direct messages. */
 export function UserProfileModal({
@@ -90,6 +91,7 @@ export function UserProfileModal({
   const relation = friendRelation(person.id);
   const status = shownPresence(presence, person, me?.id);
   const kept = Boolean(stale[person.id]);
+  const customStatus = customStatusLabel(person.customStatus);
   const seen = guild && (status === 'offline' || kept)
     ? lastSeenLabel(lastSeen[person.id], now + serverOffset)
     : null;
@@ -225,6 +227,12 @@ export function UserProfileModal({
             {relation === 'outgoing' ? <span className="text-amber-300">Friend request sent</span> : null}
           </div>
 
+          {customStatus ? (
+            <p className="mt-2 truncate text-sm text-[#dbdee1]" title={customStatus}>
+              {customStatus}
+            </p>
+          ) : null}
+
           {person.bio ? (
             <p className="mt-3 rounded-lg border border-ink-700 bg-ink-900/50 p-3 text-xs leading-relaxed text-slate-300">
               {person.bio}
@@ -257,7 +265,7 @@ export function UserProfileModal({
           ) : null}
 
           <div className="mt-4 flex gap-2">
-            {!self && !person.isBot ? (
+            {!self && !person.isBot && (relation === 'friend' || Boolean(dmPeer)) ? (
               <Button
                 className="flex-1"
                 onClick={() => {

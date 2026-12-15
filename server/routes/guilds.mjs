@@ -393,6 +393,9 @@ export function addGuildRoutes(router, deps) {
 
   // Preview for the join dialog: the name and size, never the member list.
   router.get('/invites/:code', requireAuth, async (req, res) => {
+    if (!rateLimit(`invite-lookup:${req.clientIp ?? 'unknown'}`, 60, 60_000)) {
+      return fail(res, 429, 'Slow down a moment.');
+    }
     const invite = await one('SELECT * FROM invites WHERE code = $1', [
       req.params.code.toLowerCase(),
     ]);

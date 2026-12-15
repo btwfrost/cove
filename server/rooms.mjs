@@ -99,13 +99,17 @@ export function leaveRoom(channelId, userId) {
 
 const userGuildCache = new Map();
 const guildMemberCache = new Map();
+// Other regions clear these through /internal/forget. The short lifetime is a
+// second guard so a missed peer message cannot keep an old member list for
+// ever.
+const MEMBERSHIP_CACHE_MS = 30_000;
 
 export async function guildIdsForUser(userId) {
   const cached = userGuildCache.get(userId);
-  if (cached) return cached;
+  if (cached && Date.now() - cached.at < MEMBERSHIP_CACHE_MS) return cached.ids;
   const rows = await all('SELECT guild_id FROM guild_members WHERE user_id = $1', [userId]);
   const ids = rows.map((r) => r.guild_id);
-  userGuildCache.set(userId, ids);
+  userGuildCache.set(userId, { at: Date.now(), ids });
   return ids;
 }
 
@@ -121,10 +125,10 @@ export function invalidateGuildCache(userId) {
 
 export async function guildMemberIds(guildId) {
   const cached = guildMemberCache.get(guildId);
-  if (cached) return cached;
+  if (cached && Date.now() - cached.at < MEMBERSHIP_CACHE_MS) return cached.ids;
   const rows = await all('SELECT user_id FROM guild_members WHERE guild_id = $1', [guildId]);
   const ids = rows.map((r) => r.user_id);
-  guildMemberCache.set(guildId, ids);
+  guildMemberCache.set(guildId, { at: Date.now(), ids });
   return ids;
 }
 

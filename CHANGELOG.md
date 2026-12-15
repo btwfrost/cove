@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Custom status: the status menu now has **Set custom status**, with an optional emoji and up to 128 characters of text. It is saved on the account, updates live for other members, and shows in the member list, profile card and bottom-left user panel.
+
+- Chat formatting now covers Discord-style spoilers (`||hidden||`, click to reveal), underline (`__text__`), and the existing bold, italic, strike-through, code and links.
+
+- The Message button and menu item now appear only when a conversation can open (a friend or an existing direct message), instead of showing on a shared-server stranger and failing.
+
+- Security and bug fixes from the audit: 2FA recovery codes are consumed in one locked transaction; typing and voice signalling now require real channel access and room membership; deleting an account closes its live sockets on every region and clears stale caches; sign-up code resend gives one generic answer and has an IP limit; new invite codes carry 64 bits; bot-check requests time out after six seconds; Discord import emoji URLs must match the configured Discord media host; and cross-region member caches are cleared on changes with a short lifetime as a fallback.
+
 - The voice dock at the bottom left of a server channel no longer overlaps: the channel name and ping sit on their own line, the disconnect button is at the right, and the mute, deafen, camera and screen buttons have their own row.
 
 - A region alert runs every ten minutes: if any place in the deployment stops answering, the workflow opens or updates one GitHub issue and confirms again when every region is back. `npm run check:regions` runs the same check by hand.

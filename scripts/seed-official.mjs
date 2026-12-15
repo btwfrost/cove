@@ -415,7 +415,7 @@ async function ensureInvite(guildId, ownerId) {
   );
   if (existing) return existing.code;
   const taken = await one('SELECT 1 AS taken FROM invites WHERE code = $1', [INVITE_CODE]);
-  const code = taken ? crypto.randomBytes(4).toString('hex') : INVITE_CODE;
+  const code = taken ? crypto.randomBytes(8).toString('hex') : INVITE_CODE;
   await run('INSERT INTO invites (code, guild_id, created_by, created_at) VALUES ($1, $2, $3, $4)', [
     code,
     guildId,

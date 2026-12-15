@@ -1,11 +1,40 @@
 import type { ReactNode } from 'react';
-import { Fragment, useMemo } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { emojiIndex } from './emoji';
 import { useApp } from './store';
 import type { GuildEmoji } from './types';
 
 const TOKEN =
-  /(\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|`[^`\n]+`|https?:\/\/[^\s<>"']+|@[a-zA-Z0-9_.]{2,20}|#[a-z0-9_-]{1,24}|:[a-z0-9_]{2,24}:)/g;
+  /(\*\*[^*\n]+\*\*|\*[^*\n]+\*|~~[^~\n]+~~|\|\|[^|\n]+\|\||__[^_\n]+__|`[^`\n]+`|https?:\/\/[^\s<>"']+|@[a-zA-Z0-9_.]{2,20}|#[a-z0-9_-]{1,24}|:[a-z0-9_]{2,24}:)/g;
+
+/** Discord-style spoiler: hidden until clicked, then click again to hide. */
+function Spoiler({ text }: { text: string }) {
+  const [shown, setShown] = useState(false);
+  const toggle = () => setShown((value) => !value);
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      aria-expanded={shown}
+      aria-label={shown ? 'Hide spoiler' : 'Show spoiler'}
+      title={shown ? 'Hide spoiler' : 'Show spoiler'}
+      onClick={toggle}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          toggle();
+        }
+      }}
+      className={
+        shown
+          ? 'rounded bg-ink-900 px-1 text-[#dbdee1]'
+          : 'cursor-pointer select-none rounded bg-[#111214] px-1 text-transparent hover:bg-ink-700'
+      }
+    >
+      {text}
+    </span>
+  );
+}
 
 function safeLink(raw: string) {
   return /^https?:\/\//i.test(raw) ? raw : undefined;
@@ -45,6 +74,16 @@ function renderToken(
   if (token.startsWith('~~') && token.endsWith('~~')) {
     return (
       <span key={key} className="text-ink-400 line-through">
+        {token.slice(2, -2)}
+      </span>
+    );
+  }
+  if (token.startsWith('||') && token.endsWith('||')) {
+    return <Spoiler key={key} text={token.slice(2, -2)} />;
+  }
+  if (token.startsWith('__') && token.endsWith('__')) {
+    return (
+      <span key={key} className="underline">
         {token.slice(2, -2)}
       </span>
     );

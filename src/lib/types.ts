@@ -9,6 +9,8 @@ export type User = {
   tag: string;
   accent?: string;
   bio?: string;
+  /** Discord-style custom status shown under the name. */
+  customStatus?: { text: string; emoji?: string | null } | null;
   twoFactorEnabled?: boolean;
   /** Profile picture URL, served from /api/media. Null or missing means initials. */
   avatarUrl?: string | null;
@@ -396,6 +398,7 @@ export type ModalState =
   | { kind: 'channel-permissions'; channelId: string }
   | { kind: 'reaction-role'; messageId: string; channelId: string }
   | { kind: 'user-settings'; tab?: string }
+  | { kind: 'custom-status' }
   | { kind: 'user-profile'; userId: string; guildId?: string }
   | { kind: 'join-invite'; code?: string }
   | { kind: 'new-dm' }

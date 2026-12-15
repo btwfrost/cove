@@ -41,6 +41,7 @@ export async function verifyTurnstile(token, remoteIp, env = process.env, fetchI
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body,
+      signal: AbortSignal.timeout(6000),
     });
     if (!response.ok) return { ok: false, reason: `http-${response.status}` };
     const data = await response.json();

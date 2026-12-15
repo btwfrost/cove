@@ -272,6 +272,36 @@ async function runTest(t) {
   const dismissedBoot = await apiFetch(base, '/api/bootstrap', { cookie: owner });
   assert.equal(dismissedBoot.data.user.onboardingDismissed, true);
 
+  // A Discord-style custom status follows the account and can be changed one
+  // half at a time, then cleared.
+  const statusSet = await apiFetch(base, '/api/me', {
+    method: 'PATCH',
+    cookie: owner,
+    body: { customStatusText: '  Building Cove  ', customStatusEmoji: '🛠️' },
+  });
+  assert.equal(statusSet.status, 200, `set custom status: ${JSON.stringify(statusSet.data)}`);
+  assert.deepEqual(statusSet.data.user.customStatus, { text: 'Building Cove', emoji: '🛠️' });
+  const statusTextOnly = await apiFetch(base, '/api/me', {
+    method: 'PATCH',
+    cookie: owner,
+    body: { customStatusText: 'Still building' },
+  });
+  assert.deepEqual(statusTextOnly.data.user.customStatus, {
+    text: 'Still building',
+    emoji: '🛠️',
+  });
+  const statusBoot = await apiFetch(base, '/api/bootstrap', { cookie: owner });
+  assert.deepEqual(statusBoot.data.user.customStatus, {
+    text: 'Still building',
+    emoji: '🛠️',
+  });
+  const statusCleared = await apiFetch(base, '/api/me', {
+    method: 'PATCH',
+    cookie: owner,
+    body: { customStatusText: '', customStatusEmoji: '' },
+  });
+  assert.equal(statusCleared.data.user.customStatus, null, 'an empty status clears it');
+
   // Account deletion must stop a paid plan before the row goes away.
   const stripeSeen = [];
   const fakeStripe = http.createServer((req, res) => {
@@ -330,6 +360,7 @@ async function runTest(t) {
     invite = settings.data.invites?.[0]?.code;
   }
   assert.ok(invite, 'the new server has an invite code');
+  assert.match(invite, /^[a-f0-9]{16}$/, 'new invite codes carry 64 bits of entropy');
 
   // Making a server creates an invite. That alone must not tick the checklist.
   const ownerBoot = await apiFetch(base, '/api/bootstrap', { cookie: owner });

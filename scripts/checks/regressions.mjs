@@ -18,6 +18,8 @@ import { renewalEmail, renewalReminderDue } from '../../server/renewalEmail.mjs'
 import { roleEventTouchesMe } from '../../src/lib/roleEvent.ts';
 import { gifCandidates, isGifUrl, MAX_GIF_BYTES, pickGifUrl } from '../../server/gifRules.mjs';
 import { fetchGif } from '../../server/gifFetch.mjs';
+import { cleanCustomStatus, customStatusOf } from '../../server/customStatus.mjs';
+import { customStatusLabel } from '../../src/lib/customStatus.ts';
 import { checkRegions, regionProblems } from './region-watch.mjs';
 
 test('a picked Giphy GIF chooses the best rendition under the 10 MB cap', () => {
@@ -461,6 +463,20 @@ test('the region check fails after every try still shows a lost region', async (
   assert.equal(result.ok, false);
   assert.equal(calls, 3);
   assert.deepEqual(result.problems, ['Tokyo (nrt) is not answering']);
+});
+
+test('a custom status trims, caps and clears cleanly', () => {
+  assert.deepEqual(cleanCustomStatus('  playing\n  games  ', '🎮'), {
+    text: 'playing games',
+    emoji: '🎮',
+  });
+  assert.equal(cleanCustomStatus('x'.repeat(300), '').text.length, 128);
+  assert.deepEqual(cleanCustomStatus('', ''), { text: '', emoji: '' });
+  assert.equal(customStatusOf('', ''), null);
+  assert.deepEqual(customStatusOf('hello', ''), { text: 'hello', emoji: null });
+  assert.equal(customStatusLabel({ text: 'hello', emoji: '👋' }), '👋 hello');
+  assert.equal(customStatusLabel({ text: '', emoji: '🎧' }), '🎧');
+  assert.equal(customStatusLabel(null), '');
 });
 
 test('the last seen label stays short and honest', () => {

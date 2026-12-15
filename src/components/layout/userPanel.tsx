@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Gem, Headphones, LogOut, Mic, MicOff, Settings, VolumeX } from 'lucide-react';
+import { Gem, Headphones, LogOut, Mic, MicOff, Settings, Smile, VolumeX } from 'lucide-react';
 import { openModal, presenceOf, store, toast, useApp } from '../../lib/store';
 import { api } from '../../lib/api';
 import { setDeafened, setMuted } from '../../lib/voice';
@@ -7,6 +7,7 @@ import type { PresenceStatus } from '../../lib/types';
 import { Avatar, STATUS_LABEL, StatusDot } from '../ui';
 import { IconButton } from './iconButton';
 import { PlanBadge } from '../support';
+import { customStatusLabel } from '../../lib/customStatus';
 
 /* ----------------------------------------------------------- user panel */
 
@@ -17,6 +18,7 @@ export function UserPanel() {
   const [menuOpen, setMenuOpen] = useState(false);
 
   if (!user) return null;
+  const customStatus = customStatusLabel(user.customStatus);
 
   async function changeStatus(status: PresenceStatus) {
     setMenuOpen(false);
@@ -56,6 +58,17 @@ export function UserPanel() {
                 {status === 'idle' ? 'Idle' : status === 'dnd' ? 'Do Not Disturb' : STATUS_LABEL[status]}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                openModal({ kind: 'custom-status' });
+              }}
+              className={`${menuItem} text-[#b5bac1] hover:bg-ink-650 hover:text-white`}
+            >
+              <Smile size={15} className="text-ink-400" />
+              Set custom status
+            </button>
             <div className="my-1 h-px bg-ink-650" />
             <button
               type="button"
@@ -113,9 +126,18 @@ export function UserPanel() {
             <span className="truncate">{user.displayName}</span>
             <PlanBadge plan={user.plan} />
           </span>
-          <span className="block truncate text-[11px] leading-4 text-[#b5bac1]">
-            @{user.username}
-          </span>
+          {customStatus ? (
+            <span
+              className="block truncate text-[11px] leading-4 text-[#b5bac1]"
+              title={customStatus}
+            >
+              {customStatus}
+            </span>
+          ) : (
+            <span className="block truncate text-[11px] leading-4 text-[#b5bac1]">
+              @{user.username}
+            </span>
+          )}
         </span>
       </button>
 

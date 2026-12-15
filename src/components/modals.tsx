@@ -55,6 +55,8 @@ export function Modals() {
       return <ReactionRoleModal messageId={modal.messageId} channelId={modal.channelId} />;
     case 'user-settings':
       return <UserSettings initialTab={modal.tab} />;
+    case 'custom-status':
+      return <CustomStatusModal />;
     case 'user-profile':
       return <UserProfileModal userId={modal.userId} guildId={modal.guildId} />;
     case 'join-invite':
@@ -385,7 +387,7 @@ function JoinInvite({ initialCode }: { initialCode: string }) {
             className={inputClass}
             value={code}
             onChange={(event) => setCode(event.target.value)}
-            placeholder="a1b2c3d4"
+            placeholder="a1b2c3d4e5f6a7b8"
             autoCapitalize="none"
             spellCheck={false}
             required
@@ -1262,6 +1264,141 @@ function ChannelPermissions({ channelId }: { channelId: string }) {
           </Button>
         </div>
       </div>
+    </Modal>
+  );
+}
+
+/* --------------------------------------------------------- custom status */
+
+const STATUS_EMOJI = ['😀', '🎮', '🎧', '💻', '📚', '☕', '🏃', '✨'];
+
+function CustomStatusModal() {
+  const user = useApp((state) => state.user);
+  const [emoji, setEmoji] = useState(user?.customStatus?.emoji ?? '');
+  const [text, setText] = useState(user?.customStatus?.text ?? '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const hasStatus = Boolean(user?.customStatus?.text || user?.customStatus?.emoji);
+
+  async function save(wanted = { emoji, text }) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const { user: updated } = await api.updateMe({
+        customStatusText: wanted.text.trim(),
+        customStatusEmoji: wanted.emoji.trim(),
+      });
+      store.set((state) => ({
+        user: state.user?.id === updated.id ? { ...state.user, ...updated } : state.user,
+        guilds: state.guilds.map((guild) => ({
+          ...guild,
+          members: guild.members.map((member) =>
+            member.id === updated.id ? { ...member, ...updated, role: member.role } : member,
+          ),
+        })),
+      }));
+      toast(
+        updated.customStatus ? 'Custom status saved.' : 'Custom status cleared.',
+        'success',
+      );
+      closeModal();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save your status.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal
+      title="Set custom status"
+      subtitle="Show a short message or emoji under your name."
+      width="max-w-sm"
+      onClose={closeModal}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+        className="space-y-4"
+      >
+        <div>
+          <span className="mb-2 block text-xs font-bold uppercase tracking-[0.02em] text-[#b5bac1]">
+            Status
+          </span>
+          <div className="flex gap-2">
+            <input
+              aria-label="Status emoji"
+              value={emoji}
+              onChange={(event) => setEmoji(event.target.value)}
+              placeholder="😀"
+              maxLength={32}
+              className="w-16 shrink-0 rounded-[3px] border border-ink-900 bg-ink-900 px-1 py-2.5 text-center text-lg text-[#dbdee1] placeholder:text-ink-500 transition focus:border-tide-400 focus:outline-none focus:ring-1 focus:ring-tide-400"
+            />
+            <input
+              aria-label="Status text"
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              placeholder="What's happening?"
+              maxLength={128}
+              className={`${inputClass} min-w-0`}
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5" aria-label="Pick an emoji">
+          {STATUS_EMOJI.map((choice) => (
+            <button
+              key={choice}
+              type="button"
+              aria-label={`Use ${choice}`}
+              aria-pressed={emoji === choice}
+              onClick={() => setEmoji(choice)}
+              className={`h-8 w-8 rounded-lg border text-lg transition ${
+                emoji === choice
+                  ? 'border-tide-400 bg-tide-500/20'
+                  : 'border-ink-700 bg-ink-900/60 hover:border-ink-500'
+              }`}
+            >
+              {choice}
+            </button>
+          ))}
+        </div>
+
+        <p className="text-[11px] leading-relaxed text-ink-400">
+          Up to 128 characters. Leave both boxes empty and save to clear it.
+        </p>
+
+        {error ? (
+          <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+            {error}
+          </p>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {hasStatus ? (
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={busy}
+              onClick={() => void save({ emoji: '', text: '' })}
+            >
+              Clear status
+            </Button>
+          ) : (
+            <span />
+          )}
+          <div className="ml-auto flex gap-2">
+            <Button type="button" variant="subtle" onClick={closeModal}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={busy}>
+              {busy ? 'Saving…' : 'Save'}
+            </Button>
+          </div>
+        </div>
+      </form>
     </Modal>
   );
 }

@@ -7,7 +7,7 @@
 // not exist.
 import { BUS_ON, MACHINE_ID, busSecretMatches } from './bus.mjs';
 import { closeUserSockets, deliverLocal, localOnlineIds } from './hub.mjs';
-import { roomSnapshot } from './rooms.mjs';
+import { invalidateGuildCache, roomSnapshot } from './rooms.mjs';
 import { ownRegion } from './regions.mjs';
 import { forgetLocalPermissions } from './perms.mjs';
 
@@ -73,6 +73,7 @@ export function createBusRouter(express) {
 
   router.post('/internal/forget', (_req, res) => {
     forgetLocalPermissions();
+    invalidateGuildCache();
     return res.status(204).end();
   });
 

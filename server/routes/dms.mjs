@@ -458,7 +458,7 @@ export function addDmRoutes(router, deps) {
   router.post('/dms/:dmId/read', requireAuth, async (req, res) => {
     const dm = await dmForUser(req.params.dmId, req.user.id);
     if (!dm) return fail(res, 404, 'Conversation not found.');
-    const at = Number(req.body?.at) || now();
+    const at = Math.min(Number(req.body?.at) || now(), now());
     await run(
       `INSERT INTO dm_reads (dm_id, user_id, last_read_at) VALUES ($1, $2, $3)
        ON CONFLICT (dm_id, user_id) DO UPDATE SET last_read_at = excluded.last_read_at`,

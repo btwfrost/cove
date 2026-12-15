@@ -22,6 +22,7 @@ import { notifyUser } from '../push.mjs';
 import { invalidateGuildCache } from '../rooms.mjs';
 import { cachedIceServers } from '../rtc.mjs';
 import { turnstileEnabled, turnstileSiteKey, verifyTurnstile } from '../turnstile.mjs';
+import { cleanCustomStatus } from '../customStatus.mjs';
 import { OPERATOR_NAME, SUPPORT_EMAIL } from '../instance.mjs';
 import {
   areFriends,
@@ -306,20 +307,24 @@ export function addAccountRoutes(express, router, deps) {
   });
 
   router.post('/auth/resend-code', async (req, res) => {
+    const ip = req.clientIp ?? 'unknown';
+    if (!rateLimit(`resend-ip:${ip}`, 15, 10 * 60_000)) {
+      return fail(res, 429, 'Too many tries. Wait a few minutes.');
+    }
     const username = String(req.body?.username ?? '').trim().toLowerCase();
     const row = await one('SELECT * FROM users WHERE username = $1', [username]);
-    if (!row || !row.email || row.email_verified) {
-      return fail(res, 400, 'There is no code to send for that account.');
+    // The answer is the same whether the account exists, is already verified
+    // or is waiting for a code, so this route cannot enumerate accounts. A
+    // mail failure is logged and does not change the public answer.
+    let debugCode = null;
+    if (row?.email && !row.email_verified && rateLimit(`resend:${row.id}`, 3, 10 * 60_000)) {
+      const sent = await sendEmailCode(row, row.email);
+      if (!sent.ok) console.error('[mail] sign-up code was not resent:', sent.error);
+      if (sent.ok && process.env.COVE_EMAIL_DEBUG === '1' && !mailConfigured()) {
+        debugCode = sent.code;
+      }
     }
-    if (!rateLimit(`resend:${row.id}`, 3, 10 * 60_000)) {
-      return fail(res, 429, 'Wait a few minutes before asking for another code.');
-    }
-    const sent = await sendEmailCode(row, row.email);
-    if (!sent.ok) return fail(res, 502, 'We could not send the email. Try again in a minute.');
-    res.json({
-      ok: true,
-      ...(process.env.COVE_EMAIL_DEBUG === '1' && !mailConfigured() ? { debugCode: sent.code } : {}),
-    });
+    res.json({ ok: true, ...(debugCode ? { debugCode } : {}) });
   });
 
   router.post('/auth/login', async (req, res) => {
@@ -554,7 +559,7 @@ export function addAccountRoutes(express, router, deps) {
 
   router.post('/auth/logout', async (req, res) => {
     await destroySession(readToken(req));
-    clearSessionCookie(res);
+    clearSessionCookie(res, req);
     res.json({ ok: true });
   });
 
@@ -1237,6 +1242,20 @@ export function addAccountRoutes(express, router, deps) {
     }
     if (typeof req.body?.bio === 'string') {
       await run('UPDATE users SET bio = $1 WHERE id = $2', [clean(req.body.bio, 190) || null, req.user.id]);
+    }
+    if ('customStatusText' in (req.body ?? {}) || 'customStatusEmoji' in (req.body ?? {})) {
+      const beforeStatus = await one(
+        'SELECT custom_status_text, custom_status_emoji FROM users WHERE id = $1',
+        [req.user.id],
+      );
+      const cleanStatus = cleanCustomStatus(
+        'customStatusText' in req.body ? req.body.customStatusText : beforeStatus?.custom_status_text,
+        'customStatusEmoji' in req.body ? req.body.customStatusEmoji : beforeStatus?.custom_status_emoji,
+      );
+      await run(
+        'UPDATE users SET custom_status_text = $1, custom_status_emoji = $2 WHERE id = $3',
+        [cleanStatus.text || null, cleanStatus.emoji || null, req.user.id],
+      );
     }
     for (const [field, column] of [
       ['avatarMediaId', 'avatar_media_id'],

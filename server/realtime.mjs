@@ -443,8 +443,9 @@ export function attachRealtime(server) {
             if (!guildId) return;
             if (!(await guildIdsForUser(userId)).includes(guildId)) return;
             // The HTTP typing route blocks this too; the socket must not be a
-            // second, quieter way around a timeout.
+            // second, quieter way around a timeout or a hidden channel.
             if (await memberTimedOut(guildId, userId)) return;
+            if (!(await channelAccess(channelId, guildId, userId, 'viewChannel')).ok) return;
             await broadcastChannel(
               channelId,
               guildId,
@@ -585,16 +586,21 @@ export function attachRealtime(server) {
 
           case 'rtc': {
             const to = String(msg.to ?? '');
-            if (!to || !msg.data) return;
-            const mine = await roomContext(String(msg.channelId ?? ''), userId);
-            if (!mine || mine.timeout) return;
-            // The receiver must be in the same room, or any user could push
-            // call setup into someone else's conversation.
-            if (!(await roomContext(String(msg.channelId ?? ''), to))) return;
+            const roomId = String(msg.channelId ?? '');
+            if (!to || !msg.data || !roomId) return;
+            const [mine, theirs] = await Promise.all([
+              roomContext(roomId, userId),
+              roomContext(roomId, to),
+            ]);
+            if (!mine || mine.timeout || !theirs || theirs.timeout) return;
+            // Both people must actually be in this room. Access alone is not
+            // enough: call setup must not reach a member who never joined.
+            const members = await roomMembersAll(roomId);
+            if (!members.includes(userId) || !members.includes(to)) return;
             sendToUser(to, {
               type: 'rtc',
               from: userId,
-              channelId: msg.channelId,
+              channelId: roomId,
               data: msg.data,
             });
             return;

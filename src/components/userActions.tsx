@@ -244,7 +244,11 @@ export function userMenuEntries({
   });
 
   if (!self) {
-    if (!person.isBot) {
+    const canMessage =
+      !person.isBot &&
+      (relation === 'friend' ||
+        store.get().dms.some((entry) => entry.dm.peer.id === person.id));
+    if (canMessage) {
       entries.push({
         kind: 'item',
         label: 'Message',

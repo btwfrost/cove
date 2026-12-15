@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { one, pickColor, run, tx } from './db.mjs';
+import { customStatusOf } from './customStatus.mjs';
 
 export const COOKIE_NAME = 'cove_session';
 const SESSION_DAYS = 30;
@@ -162,7 +163,8 @@ export async function userByToken(token) {
   if (!token) return null;
   const row = await one(
     `SELECT u.id, u.username, u.display_name, u.avatar_color, u.status, u.tag,
-            u.accent, u.bio, u.totp_enabled, u.avatar_media_id, u.banner_media_id,
+            u.accent, u.bio, u.custom_status_text, u.custom_status_emoji,
+            u.totp_enabled, u.avatar_media_id, u.banner_media_id,
             u.background_media_id,
             u.email, u.plan, u.plan_renews_at, u.stripe_customer_id, u.stripe_subscription_id,
             u.onboarding_dismissed_at
@@ -180,6 +182,7 @@ export async function userByToken(token) {
     tag: row.tag,
     accent: row.accent ?? null,
     bio: row.bio ?? null,
+    customStatus: customStatusOf(row.custom_status_text, row.custom_status_emoji),
     avatarUrl: row.avatar_media_id ? `/api/media/${row.avatar_media_id}` : null,
     bannerUrl: row.banner_media_id ? `/api/media/${row.banner_media_id}` : null,
     backgroundUrl: row.background_media_id ? `/api/media/${row.background_media_id}` : null,
@@ -207,8 +210,12 @@ export function setSessionCookie(req, res, token) {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
-export function clearSessionCookie(res) {
-  res.setHeader('Set-Cookie', `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+export function clearSessionCookie(res, req = null) {
+  const secure = req?.secure ? '; Secure' : '';
+  res.setHeader(
+    'Set-Cookie',
+    `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${secure}`,
+  );
 }
 
 export async function createUser({ username, displayName, password, email = null }) {

@@ -202,6 +202,8 @@ export const api = {
     status?: string;
     accent?: string;
     bio?: string;
+    customStatusText?: string | null;
+    customStatusEmoji?: string | null;
     avatarMediaId?: string | null;
     bannerMediaId?: string | null;
     backgroundMediaId?: string | null;
