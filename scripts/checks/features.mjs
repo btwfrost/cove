@@ -2664,6 +2664,9 @@ async function runTest(t) {
     !/no tracking/i.test(landingHtml),
     'the landing page no longer claims there is no analytics at all',
   );
+  const appShellResponse = await fetch(`${base}/app`);
+  const appShellHtml = await appShellResponse.text();
+  assert.ok(appShellHtml.includes(analyticsTag), 'the app shell loads the Umami script');
   const faqResponse = await fetch(`${base}/faq`);
   const faqHtml = await faqResponse.text();
   assert.ok(faqHtml.includes(analyticsTag), 'the FAQ page loads the Umami script');

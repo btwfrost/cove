@@ -21,6 +21,7 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY server ./server
+COPY shared ./shared
 COPY scripts/operator-recover.mjs ./scripts/operator-recover.mjs
 COPY scripts/create-operator.mjs ./scripts/create-operator.mjs
 COPY scripts/backup.mjs ./scripts/backup.mjs

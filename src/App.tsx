@@ -40,7 +40,7 @@ import { Toasts } from './components/Toasts';
 import { InstallHint } from './components/installHint';
 import { Logo } from './components/ui';
 import { useDesktopOutdated } from './lib/desktopVersion';
-import { readAppearance, saveAppearance } from './lib/theme';
+import { syncBackgroundFromUser } from './lib/appearanceSync';
 
 const INVITE_PATH = /^\/invite\/([a-zA-Z0-9]+)\/?$/;
 const DM_INVITE_PATH = /^\/dm-invite\/([A-Za-z0-9_-]{4,64})\/?$/;
@@ -241,13 +241,7 @@ export default function App() {
   // An uploaded background follows the account. It never replaces a picture
   // link the person chose on this device.
   useEffect(() => {
-    if (!backgroundUrl) return;
-    const current = readAppearance();
-    if (!current.customUrl || current.customUrl.startsWith('/api/media/')) {
-      if (current.customUrl !== backgroundUrl) {
-        saveAppearance({ ...current, customUrl: backgroundUrl });
-      }
-    }
+    syncBackgroundFromUser(backgroundUrl);
   }, [backgroundUrl]);
 
   const activeChannelUnread = useApp((state) =>

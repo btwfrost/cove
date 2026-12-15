@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { initSounds } from './lib/sounds';
-import { applyAppearance } from './lib/theme';
+import { applyAppearance } from './lib/appearanceSync';
 import './styles.css';
 
 // Paint the chosen theme before the first React frame.

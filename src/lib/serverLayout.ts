@@ -1,3 +1,4 @@
+import COVE_CONFIG from '../../shared/coveConfig.json';
 import type { Guild, ServerFolder, ServerLayout, ServerLayoutItem } from './types';
 
 /**
@@ -6,17 +7,10 @@ import type { Guild, ServerFolder, ServerLayout, ServerLayoutItem } from './type
  * shape before it is stored or sent to the server.
  */
 
-export const FOLDER_COLORS = [
-  '#5865f2',
-  '#3ba55d',
-  '#faa61a',
-  '#ed4245',
-  '#eb459e',
-  '#9b59b6',
-  '#4e505c',
-];
+export const FOLDER_COLORS: string[] = [...COVE_CONFIG.folderColors];
 
-export const DEFAULT_FOLDER_COLOR = '#5865f2';
+export const DEFAULT_FOLDER_COLOR = COVE_CONFIG.defaultFolderColor;
+export const MAX_FOLDER_NAME = COVE_CONFIG.maxFolderName;
 
 const ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 const HEX_RE = /^#[0-9a-f]{6}$/i;
@@ -25,13 +19,13 @@ function newId(): string {
   return crypto.randomUUID();
 }
 
-function cleanName(value: unknown): string {
+export function cleanFolderName(value: unknown): string {
   return (
     String(value ?? '')
       .replace(/[\u0000-\u001f\u007f]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 36) || 'Folder'
+      .slice(0, COVE_CONFIG.maxFolderName) || 'Folder'
   );
 }
 
@@ -50,7 +44,7 @@ export function normalizeServerLayout(
   let folderCount = 0;
 
   if (layout && Array.isArray(layout.items)) {
-    for (const entry of layout.items) {
+    for (const entry of layout.items.slice(0, COVE_CONFIG.maxLayoutEntries)) {
       if (!entry || typeof entry !== 'object') continue;
       if (entry.type === 'guild') {
         if (!known.has(entry.id) || seen.has(entry.id)) continue;
@@ -59,12 +53,14 @@ export function normalizeServerLayout(
         continue;
       }
       if (entry.type === 'folder') {
-        if (folderCount >= 60) continue;
+        if (folderCount >= COVE_CONFIG.maxFolders) continue;
         let id = String((entry as ServerFolder).id ?? '');
         if (!ID_RE.test(id) || seenFolders.has(id)) id = newId();
         seenFolders.add(id);
         const guildIds: string[] = [];
-        for (const guildId of Array.isArray(entry.guildIds) ? entry.guildIds : []) {
+        for (const guildId of Array.isArray(entry.guildIds)
+          ? entry.guildIds.slice(0, COVE_CONFIG.maxFolderMembers)
+          : []) {
           if (typeof guildId !== 'string') continue;
           if (!known.has(guildId) || seen.has(guildId)) continue;
           seen.add(guildId);
@@ -75,7 +71,7 @@ export function normalizeServerLayout(
         items.push({
           type: 'folder',
           id,
-          name: cleanName(entry.name),
+          name: cleanFolderName(entry.name),
           color: cleanColor(entry.color),
           guildIds,
         });
@@ -90,14 +86,20 @@ export function normalizeServerLayout(
 }
 
 /** Where a server sits in the rail: a top-level item, or a folder in that item. */
-function findGuild(layout: ServerLayout, guildId: string) {
+export type GuildPlace = {
+  itemIndex: number;
+  folderIndex: number | null;
+  folder: ServerFolder | null;
+};
+
+export function findGuildPlace(layout: ServerLayout, guildId: string): GuildPlace | null {
   for (let itemIndex = 0; itemIndex < layout.items.length; itemIndex += 1) {
     const item = layout.items[itemIndex];
     if (item.type === 'guild') {
-      if (item.id === guildId) return { itemIndex, folderIndex: undefined as number | undefined };
+      if (item.id === guildId) return { itemIndex, folderIndex: null, folder: null };
     } else {
       const folderIndex = item.guildIds.indexOf(guildId);
-      if (folderIndex >= 0) return { itemIndex, folderIndex };
+      if (folderIndex >= 0) return { itemIndex, folderIndex, folder: item };
     }
   }
   return null;
@@ -161,7 +163,7 @@ export function moveGuildToSlot(
   guilds: Guild[],
 ): ServerLayout {
   const base = normalizeServerLayout(layout, guilds);
-  const place = findGuild(base, guildId);
+  const place = findGuildPlace(base, guildId);
   if (!place) return base;
   const source = base.items[place.itemIndex];
   const sourceIsFolder = source.type === 'folder';
@@ -238,7 +240,7 @@ export function moveGuildToFolder(
   guilds: Guild[],
 ): ServerLayout {
   const base = normalizeServerLayout(layout, guilds);
-  if (!findGuild(base, guildId)) return base;
+  if (!findGuildPlace(base, guildId)) return base;
   const filtered = removeGuild(base, guildId);
   let placed = false;
   const items = filtered.items.map((item) => {
@@ -257,8 +259,8 @@ export function removeGuildFromFolder(
   guilds: Guild[],
 ): ServerLayout {
   const base = normalizeServerLayout(layout, guilds);
-  const place = findGuild(base, guildId);
-  if (!place || place.folderIndex === undefined) return base;
+  const place = findGuildPlace(base, guildId);
+  if (!place || place.folderIndex === null) return base;
   const folder = base.items[place.itemIndex];
   if (folder.type !== 'folder') return base;
   const filtered = removeGuild(base, guildId);
@@ -281,7 +283,7 @@ export function createFolderForGuild(
   guilds: Guild[],
 ): { layout: ServerLayout; folderId: string | null } {
   const base = normalizeServerLayout(layout, guilds);
-  const place = findGuild(base, guildId);
+  const place = findGuildPlace(base, guildId);
   if (!place) return { layout: base, folderId: null };
   const source = base.items[place.itemIndex];
   const filtered = removeGuild(base, guildId);
@@ -316,7 +318,7 @@ export function renameFolder(
   return {
     items: layout.items.map((item) =>
       item.type === 'folder' && item.id === folderId
-        ? { ...item, name: cleanName(name) }
+        ? { ...item, name: cleanFolderName(name) }
         : item,
     ),
   };
@@ -357,9 +359,9 @@ export function shiftGuild(
   guilds: Guild[],
 ): ServerLayout {
   const base = normalizeServerLayout(layout, guilds);
-  const place = findGuild(base, guildId);
+  const place = findGuildPlace(base, guildId);
   if (!place) return base;
-  if (place.folderIndex !== undefined) {
+  if (place.folderIndex !== null) {
     const folder = base.items[place.itemIndex];
     if (folder.type !== 'folder') return base;
     const next = place.folderIndex + delta;

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import COVE_CONFIG from '../shared/coveConfig.json' with { type: 'json' };
 
 /**
  * Account preferences that travel with a person between the web app, the
@@ -6,26 +7,15 @@ import crypto from 'node:crypto';
  * shapes, so old or hand-made rows can never reach the screen as raw HTML.
  */
 
-const THEMES = new Set([
-  'midnight',
-  'space',
-  'aurora',
-  'sunset',
-  'ocean',
-  'ember',
-  'forest',
-  'candy',
-  'mono',
-  'glass',
-]);
+const THEMES = new Set(Object.keys(COVE_CONFIG.themeDetails));
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MEDIA_URL = /^\/api\/media\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HEX_COLOR = /^#[0-9a-f]{6}$/i;
-const DEFAULT_FOLDER_COLOR = '#5865f2';
+const DEFAULT_FOLDER_COLOR = COVE_CONFIG.defaultFolderColor;
 
 export function cleanBackgroundUrl(value) {
   const clean = String(value ?? '').trim();
-  if (!clean || clean.length > 2048) return '';
+  if (!clean || clean.length > COVE_CONFIG.maxBackgroundUrl) return '';
   if (MEDIA_URL.test(clean)) return clean;
   try {
     const url = new URL(clean);
@@ -54,9 +44,11 @@ export function cleanAppearance(value) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const dim = Number(raw.dim);
   return {
-    theme: THEMES.has(raw.theme) ? raw.theme : 'midnight',
+    theme: THEMES.has(raw.theme) ? raw.theme : COVE_CONFIG.defaultTheme,
     customUrl: cleanBackgroundUrl(raw.customUrl),
-    dim: Number.isFinite(dim) ? Math.max(0, Math.min(80, Math.round(dim))) : 38,
+    dim: Number.isFinite(dim)
+      ? Math.max(0, Math.min(COVE_CONFIG.maxDim, Math.round(dim)))
+      : COVE_CONFIG.defaultDim,
   };
 }
 
@@ -70,7 +62,7 @@ function cleanFolderName(value) {
       .replace(/[\u0000-\u001f\u007f]/g, ' ')
       .replace(/\s+/g, ' ')
       .trim()
-      .slice(0, 36) || 'Folder'
+      .slice(0, COVE_CONFIG.maxFolderName) || 'Folder'
   );
 }
 
@@ -88,7 +80,7 @@ export function cleanServerLayout(value, { guildIds = null } = {}) {
   const items = [];
   let folders = 0;
 
-  for (const entry of raw.items.slice(0, 300)) {
+  for (const entry of raw.items.slice(0, COVE_CONFIG.maxLayoutEntries)) {
     if (!entry || typeof entry !== 'object') continue;
     if (entry.type === 'guild') {
       const id = String(entry.id ?? '');
@@ -99,12 +91,12 @@ export function cleanServerLayout(value, { guildIds = null } = {}) {
       continue;
     }
     if (entry.type === 'folder') {
-      if (folders >= 60) continue;
+      if (folders >= COVE_CONFIG.maxFolders) continue;
       let id = String(entry.id ?? '');
       if (!UUID.test(id) || seenFolders.has(id)) id = crypto.randomUUID();
       seenFolders.add(id);
       const guildIdsInFolder = [];
-      for (const value of Array.isArray(entry.guildIds) ? entry.guildIds.slice(0, 100) : []) {
+      for (const value of Array.isArray(entry.guildIds) ? entry.guildIds.slice(0, COVE_CONFIG.maxFolderMembers) : []) {
         const guildId = String(value ?? '');
         if (!UUID.test(guildId) || seenGuilds.has(guildId)) continue;
         if (allowed && !allowed.has(guildId)) continue;

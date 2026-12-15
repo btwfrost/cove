@@ -12,6 +12,8 @@
 
 - Account export now includes the saved appearance and server folder layout.
 
+- Rail and settings cleanup: the server rail is split into item, menu, folder panel and drag helper files; one shared config holds theme, folder and analytics values; appearance saving uses one serialized account sync path. Browser checks now also cover drag to a folder, drag to a rail slot, folder server reorder, touch long-press and the phone folder panel.
+
 - Group notice controls: each group member can choose **All messages**, **Mentions only** or **Muted**, and a sound/phone-notice switch. Mentions still alert someone on Mentions only; a muted group sends no sound and no phone push, and turning the sound switch off stops both too. The choice lives in Group settings and is saved on the server.
 
 - Group calls now show a **Join call** card in the thread while a call is open, with how many people are in it, including after a reload, reconnect or late open. A group ring stops after 30 seconds and the server records the missed-call entry at the top of the thread, even for a closed tab, offline phone or Do Not Disturb member; the entry can be dismissed. People on Do Not Disturb see the open call card but their tabs and phones do not ring.

@@ -14,11 +14,10 @@ import { PushToggle } from './pushToggle';
 import { SoundSettings } from './soundSettings';
 import { BlockedPeople } from './blockedPeople';
 import { PlanCard } from './support';
+import { readAppearance, saveAccountAppearance } from '../lib/appearanceSync';
 import {
   THEMES,
-  readAppearance,
   safeBackgroundUrl,
-  saveAppearance,
   type Appearance as AppearanceChoice,
 } from '../lib/theme';
 import { prepareImage } from '../lib/image';
@@ -314,8 +313,7 @@ function Appearance() {
   function save(next: AppearanceChoice, message?: string) {
     setChoice(next);
     setLink(next.customUrl);
-    saveAppearance(next);
-    void api.saveAppearance(next).catch((error) => {
+    void saveAccountAppearance(next).catch((error) => {
       toast(error instanceof Error ? error.message : 'Could not save your appearance.', 'error');
     });
     if (message) toast(message, 'success');

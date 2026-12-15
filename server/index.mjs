@@ -37,6 +37,7 @@ import { startScheduledMessages } from './scheduled.mjs';
 import { stripeWebhook } from './billing.mjs';
 import { turnstileEnabled, turnstileSiteKey } from './turnstile.mjs';
 import {
+  ANALYTICS_ORIGIN as ANALYTICS_HOST,
   ANALYTICS_TAG,
   PUBLIC_HOST,
   PUBLIC_ORIGIN,
@@ -86,16 +87,16 @@ app.use((req, res, next) => {
 // Self-hosted copies do not load the official analytics account. The script tag
 // in index.html is removed below when analytics is off for this instance.
 const ANALYTICS_ON = analyticsEnabled();
-const ANALYTICS_ORIGIN = ANALYTICS_ON ? ' https://stats.pastesite.com' : '';
+const ANALYTICS_CSP = ANALYTICS_ON ? ` ${ANALYTICS_HOST}` : '';
 
 const CSP = [
   "default-src 'self'",
-  `script-src 'self' https://challenges.cloudflare.com https://static.cloudflareinsights.com${ANALYTICS_ORIGIN}`,
+  `script-src 'self' https://challenges.cloudflare.com https://static.cloudflareinsights.com${ANALYTICS_CSP}`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob:",
-  `connect-src 'self' ws: wss: https://challenges.cloudflare.com https://cloudflareinsights.com${ANALYTICS_ORIGIN}`,
+  `connect-src 'self' ws: wss: https://challenges.cloudflare.com https://cloudflareinsights.com${ANALYTICS_CSP}`,
   "frame-src https://challenges.cloudflare.com",
   "object-src 'none'",
   "base-uri 'self'",

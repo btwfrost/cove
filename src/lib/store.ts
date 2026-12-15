@@ -2,7 +2,7 @@ import { useRef, useSyncExternalStore } from 'react';
 import { mergeDmList, recentDmIds } from './dmList';
 import { api } from './api';
 import { normalizeServerLayout } from './serverLayout';
-import { saveAppearance } from './theme';
+import { applyAccountAppearance } from './appearanceSync';
 import type {
   Bootstrap,
   DirectMessage,
@@ -302,7 +302,7 @@ export function applyBootstrap(data: Bootstrap) {
   }
   // The server is the source of truth for appearance and server folders, so a
   // choice made on the web app reaches the Windows app and a phone.
-  if (data.appearance) saveAppearance(data.appearance);
+  applyAccountAppearance(data.appearance);
   store.set({
     phase: 'ready',
     user: data.user,

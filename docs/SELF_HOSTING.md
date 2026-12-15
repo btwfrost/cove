@@ -65,6 +65,9 @@ SUPPORT_EMAIL=support@example.org
 - `SUPPORT_EMAIL` is the address on the contact and legal pages. Use an address
   you really read. If you leave it empty, the default is
   `support@<the host in SITE_ORIGIN>`.
+- `COVE_ANALYTICS` is off on a self-hosted copy: the app shell, server pages and
+  content security policy do not load the official Umami counter. Set
+  `COVE_ANALYTICS=on` only if you want that counter on your copy.
 
 Leave `APP_BIND=0.0.0.0` when the container is the public listener. Set it to
 `127.0.0.1` when nginx or Caddy is in front.
