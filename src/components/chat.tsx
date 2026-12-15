@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Bell,
@@ -25,17 +25,9 @@ import {
 } from '../lib/chat';
 import type { GuildMember, Message, ReactionRole } from '../lib/types';
 import { buildMentionSet } from '../lib/mentions';
-import {
-  holdAnchor,
-  holdBottom,
-  readScroll,
-  saveScroll,
-  savedAtBottom,
-  type SavedScroll,
-  type ScrollHold,
-} from '../lib/scrollMemory';
 import { fullStamp } from '../lib/time';
 import { useNow } from '../lib/useNow';
+import { useScrollRestore } from '../lib/useScrollRestore';
 import { EmptyState, Logo } from './ui';
 import { MessageRow } from './chat/messageRow';
 import { DayDivider, sameDay } from './chat/dayDivider';
@@ -340,7 +332,6 @@ function MessageList({
   onOpenThread: (message: Message) => void;
 }) {
   const messages = useApp((state) => state.messages[channelId] ?? NO_MESSAGES);
-  const hasMore = useApp((state) => state.hasMore[channelId] ?? false);
   const guild = useApp((state) => guildById(state, state.activeGuildId));
   const members = guild?.members ?? NO_MEMBERS;
   const role = guild?.role ?? 'member';
@@ -356,240 +347,18 @@ function MessageList({
   );
 
   const [editingId, setEditingId] = useState<string | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
-  // Distance from the bottom before this render. This survives a missed
-  // scroll event, so a new picture does not pull a reader away from old text.
-  const lastDistance = useRef(0);
-  const restored = useRef(false);
-  const restoring = useRef(false);
-  const holdRef = useRef<ScrollHold | null>(null);
-  const savedRef = useRef<SavedScroll | null>(null);
-  const olderRun = useRef<Promise<boolean> | null>(null);
-  const loadingOlder = useRef(false);
   const [showJump, setShowJump] = useState(false);
   const hasMessages = messages.length > 0;
+  const { scrollRef, stick, stopHold, loadOlderOnce, handleScroll } = useScrollRestore({
+    id: `channel:${channelId}`,
+    hasMessages,
+    messages,
+    loadOlder: () => loadOlder(channelId),
+    canLoadOlder: () => store.get().hasMore[channelId] !== false,
+    onReset: () => setEditingId(null),
+    onDistance: (distance) => setShowJump(distance > 420),
+  });
 
-  function stopHold() {
-    const hold = holdRef.current;
-    holdRef.current = null;
-    hold?.stop();
-  }
-
-  function makeHold(
-    create: (onEnd: () => void) => ScrollHold | null,
-  ): ScrollHold | null {
-    let hold: ScrollHold | null = null;
-    hold = create(() => {
-      if (holdRef.current === hold) holdRef.current = null;
-    });
-    return hold;
-  }
-
-  // One older-page request at a time. A restore and a scroll to the top can
-  // ask together; two answers would prepend the same page twice.
-  function loadOlderOnce() {
-    if (olderRun.current) return olderRun.current;
-    loadingOlder.current = true;
-    const run = loadOlder(channelId)
-      .then(() => true)
-      .finally(() => {
-        loadingOlder.current = false;
-        if (olderRun.current === run) olderRun.current = null;
-      });
-    olderRun.current = run;
-    return run;
-  }
-
-  useLayoutEffect(() => {
-    stopHold();
-    setEditingId(null);
-    restored.current = false;
-    const saved = readScroll(`channel:${channelId}`);
-    savedRef.current = saved;
-    olderRun.current = null;
-    loadingOlder.current = false;
-    stick.current = !saved || savedAtBottom(saved);
-    // Keep the next message effect from pulling a restored reader to the end.
-    lastDistance.current = saved && !savedAtBottom(saved) ? Math.max(saved.bottom, 500) : 0;
-    restoring.current = Boolean(saved);
-    if (!saved) {
-      const node = scrollRef.current;
-      if (node) node.scrollTop = node.scrollHeight;
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channelId]);
-
-  useLayoutEffect(() => {
-    if (restored.current || !hasMessages) return;
-    const saved = savedRef.current;
-    const node = scrollRef.current;
-    if (!node) {
-      restored.current = true;
-      restoring.current = false;
-      return () => stopHold();
-    }
-    if (!saved) {
-      restored.current = true;
-      restoring.current = false;
-      node.scrollTop = node.scrollHeight;
-      stopHold();
-      holdRef.current = makeHold((onEnd) => holdBottom(node, onEnd));
-      return () => stopHold();
-    }
-
-    let cancelled = false;
-    const finish = (hold: ScrollHold | null) => {
-      if (cancelled) {
-        hold?.stop();
-        return;
-      }
-      const bottom = node.scrollHeight - node.scrollTop - node.clientHeight;
-      stick.current = bottom < 120;
-      lastDistance.current = bottom;
-      restored.current = true;
-      restoring.current = false;
-      stopHold();
-      holdRef.current = hold;
-    };
-    const applySaved = () => {
-      if (savedAtBottom(saved)) {
-        stick.current = true;
-        finish(makeHold((onEnd) => holdBottom(node, onEnd)));
-        return true;
-      }
-      const hold = makeHold((onEnd) => holdAnchor(node, saved, onEnd));
-      if (hold) {
-        finish(hold);
-        return true;
-      }
-      return false;
-    };
-
-    void (async () => {
-      if (applySaved()) return;
-      // The saved message can be older than the newest page. Keep the list at
-      // the saved distance while that page arrives, so the first paint is not
-      // the top of the chat; then walk back until the message is in the DOM.
-      node.scrollTop = Math.min(saved.top, Math.max(0, node.scrollHeight - node.clientHeight));
-      let pages = 0;
-      while (!cancelled && pages < 12) {
-        if (store.get().hasMore[channelId] === false) break;
-        const height = node.scrollHeight;
-        await loadOlderOnce();
-        pages += 1;
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        if (cancelled) return;
-        if (applySaved()) return;
-        if (node.scrollHeight === height) break;
-      }
-      if (cancelled) return;
-      // The message was deleted or is too far back. Keep the old pixel position
-      // clamped to what is loaded, rather than silently jumping to the bottom.
-      if (savedAtBottom(saved)) {
-        stick.current = true;
-        finish(makeHold((onEnd) => holdBottom(node, onEnd)));
-      } else {
-        node.scrollTop = Math.min(saved.top, Math.max(0, node.scrollHeight - node.clientHeight));
-        finish(null);
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-      stopHold();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channelId, hasMessages]);
-
-  // A safety net for a cancelled or slow restore: if the saved message is in
-  // the list but the view is still elsewhere, put it back once the layout has
-  // settled. Any real input cancels this, so it never fights the reader.
-  useEffect(() => {
-    const saved = savedRef.current;
-    if (!saved?.anchorId || savedAtBottom(saved)) return;
-    let stopped = false;
-    let tries = 0;
-    const stop = () => {
-      stopped = true;
-      window.clearTimeout(first);
-      window.clearInterval(timer);
-      window.removeEventListener('wheel', stop);
-      window.removeEventListener('touchstart', stop);
-      window.removeEventListener('pointerdown', stop);
-      window.removeEventListener('keydown', stop);
-    };
-    const tick = () => {
-      if (stopped) return;
-      if (restored.current) {
-        stop();
-        return;
-      }
-      const node = scrollRef.current;
-      if (!node) return;
-      const hold = makeHold((onEnd) => holdAnchor(node, saved, onEnd));
-      if (hold) {
-        const bottom = node.scrollHeight - node.scrollTop - node.clientHeight;
-        stick.current = bottom < 120;
-        lastDistance.current = bottom;
-        restored.current = true;
-        restoring.current = false;
-        stopHold();
-        holdRef.current = hold;
-        stop();
-      } else if (++tries > 14) {
-        stop();
-      }
-    };
-    window.addEventListener('wheel', stop, { passive: true, once: true });
-    window.addEventListener('touchstart', stop, { passive: true, once: true });
-    window.addEventListener('pointerdown', stop, { passive: true, once: true });
-    window.addEventListener('keydown', stop, { once: true });
-    const first = window.setTimeout(tick, 300);
-    const timer = window.setInterval(tick, 350);
-    return stop;
-  }, [channelId]);
-
-  useEffect(() => {
-    const onLeave = () => saveScroll(`channel:${channelId}`, scrollRef.current);
-    window.addEventListener('beforeunload', onLeave);
-    window.addEventListener('pagehide', onLeave);
-    document.addEventListener('visibilitychange', onLeave);
-    return () => {
-      window.removeEventListener('beforeunload', onLeave);
-      window.removeEventListener('pagehide', onLeave);
-      document.removeEventListener('visibilitychange', onLeave);
-    };
-  }, [channelId]);
-
-  useLayoutEffect(() => {
-    if (restoring.current || holdRef.current || loadingOlder.current) return;
-    const node = scrollRef.current;
-    if (!node) return;
-    const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
-    const wasAtBottom = stick.current && (distance < 120 || lastDistance.current < 120);
-    stick.current = wasAtBottom;
-    if (wasAtBottom) node.scrollTop = node.scrollHeight;
-  }, [messages]);
-
-  // A picture or GIF grows after the first scroll. If the reader was at the
-  // bottom, keep them there instead of hiding the new picture below the fold.
-  useEffect(() => {
-    const node = scrollRef.current;
-    if (!node) return;
-    const keepBottom = () => {
-      if (stick.current && !holdRef.current) node.scrollTop = node.scrollHeight;
-    };
-    node.addEventListener('load', keepBottom, true);
-    node.addEventListener('loadedmetadata', keepBottom, true);
-    const observer = new ResizeObserver(keepBottom);
-    for (const child of Array.from(node.children)) observer.observe(child);
-    return () => {
-      node.removeEventListener('load', keepBottom, true);
-      node.removeEventListener('loadedmetadata', keepBottom, true);
-      observer.disconnect();
-    };
-  }, [channelId, messages.length]);
 
   // A saved message asks for one row. Walk back through older pages until it
   // is in the list, then put it in the middle of the view.
@@ -644,45 +413,14 @@ function MessageList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channelId]);
 
-  function onScroll() {
-    if (restoring.current) return;
-    if (holdRef.current) {
-      if (holdRef.current.isCurrent()) return;
-      stopHold();
-    }
-    const node = scrollRef.current;
-    if (!node) return;
-    const distance = node.scrollHeight - node.scrollTop - node.clientHeight;
-    stick.current = distance < 120;
-    lastDistance.current = distance;
-    setShowJump(distance > 420);
-    saveScroll(`channel:${channelId}`, node);
-    if (node.scrollTop < 60 && hasMore && !loadingOlder.current) {
-      const previous = node.scrollHeight;
-      void loadOlderOnce().then(() => {
-        requestAnimationFrame(() => {
-          const target = scrollRef.current;
-          if (!target) return;
-          target.scrollTop += target.scrollHeight - previous;
-        });
-      });
-    }
-  }
-
   const canModerate = role === 'owner' || role === 'admin';
   const channelName = guild?.channels.find((entry) => entry.id === channelId)?.name ?? 'channel';
-
-  const beforeRender = scrollRef.current;
-  if (beforeRender && !restoring.current && !holdRef.current) {
-    lastDistance.current =
-      beforeRender.scrollHeight - beforeRender.scrollTop - beforeRender.clientHeight;
-  }
 
   return (
     <div className="relative min-h-0 flex-1">
       <div
         ref={scrollRef}
-        onScroll={onScroll}
+        onScroll={handleScroll}
         className="h-full overflow-y-auto overflow-x-hidden px-2 pb-4 pt-2"
       >
         {messages.length === 0 ? (
