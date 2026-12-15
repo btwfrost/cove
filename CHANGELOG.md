@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The voice dock at the bottom left of a server channel no longer overlaps: the channel name and ping sit on their own line, the disconnect button is at the right, and the mute, deafen, camera and screen buttons have their own row.
+
+- A region alert runs every ten minutes: if any place in the deployment stops answering, the workflow opens or updates one GitHub issue and confirms again when every region is back. `npm run check:regions` runs the same check by hand.
+
+- The Windows app is rebuilt as 1.0.17 with the Discord Dark sign-in and splash screens. The installer and update files sit in `desktop/builds/`.
+
 - The home page now points at fresh logo, icon and screenshot URLs, and unhashed pictures revalidate at the edge, so a CDN cache cannot keep showing the old teal homepage after a deploy.
 
 - Cove now runs in Tokyo as well as London, Virginia, Frankfurt, Singapore and San Jose: one small machine in each of the six regions Fly lists, for about $15.50 a month before tax (inside the $20 budget). The home page and status page show all six places, and the status page shows each one's state and round-trip time.

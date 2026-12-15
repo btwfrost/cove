@@ -2,7 +2,7 @@
   "name": "cove",
   "private": false,
   "license": "MIT",
-  "version": "1.0.16",
+  "version": "1.0.17",
   "type": "module",
   "description": "Cove — low-latency voice, text channels and servers.",
   "scripts": {
@@ -29,6 +29,7 @@
     "check:ui": "node scripts/checks/ui-followups.mjs",
     "check:restore": "node scripts/checks/restore-drill.mjs",
     "check:canary": "node scripts/checks/canary.mjs",
+    "check:regions": "node scripts/checks/region-watch.mjs",
     "check:storage": "node scripts/checks/storage.mjs",
     "media:r2": "node scripts/migrate-media-r2.mjs",
     "check:seed": "node --env-file-if-exists=.env --test scripts/checks/seed-official.mjs",

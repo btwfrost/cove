@@ -85,9 +85,9 @@ export function VoiceDock() {
   if (voice.channelId?.startsWith('hangout:')) return null;
 
   return (
-    <div className="mx-2 mb-2 rounded-lg border border-tide-500/25 bg-tide-500/[0.07] p-3">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
+    <div className="mx-2 mb-2 rounded-lg border border-tide-500/25 bg-tide-500/[0.07] p-2.5">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
           <p className="truncate text-xs font-semibold text-tide-200">
             {voice.connecting
               ? 'Connecting…'
@@ -97,9 +97,9 @@ export function VoiceDock() {
                   ? 'Voice call'
                   : 'Voice'}
           </p>
-          <p className="flex items-center gap-1.5 text-[10px] text-slate-400">
+          <p className="mt-0.5 flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[10px] text-slate-400">
             <span
-              className={`h-1.5 w-1.5 rounded-full ${
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                 voice.connecting ? 'bg-amber-400' : 'bg-tide-400'
               }`}
             />
@@ -108,69 +108,71 @@ export function VoiceDock() {
             ) : (
               <>
                 <CallQualityDot />
-                <span title="Round trip to the Cove server">{ping ?? '—'} ms</span>
+                <span className="truncate" title="Round trip to the Cove server">
+                  {ping ?? '—'} ms
+                </span>
               </>
             )}
           </p>
         </div>
-        <div className="flex items-center gap-1">
-          <span
-            className={
-              speakingNow ? 'rounded-lg ring-2 ring-tide-400/70 ring-offset-2 ring-offset-ink-850' : ''
-            }
-          >
-            <IconButton
-              active={voice.muted || voice.deafened || speakingNow}
-              onClick={() => setMuted(!voice.muted)}
-              title={voice.muted ? 'Unmute' : speakingNow ? 'Talking' : 'Mute'}
-            >
-              {voice.muted || voice.deafened ? (
-                <MicOff size={15} />
-              ) : speakingNow ? (
-                <span className="inline-flex animate-pulse">
-                  <SpeakingMic size={15} />
-                </span>
-              ) : (
-                <Mic size={15} />
-              )}
-            </IconButton>
-          </span>
+        <IconButton onClick={() => leaveVoice()} title="Disconnect" danger>
+          <PhoneOff size={15} />
+        </IconButton>
+      </div>
+      <div className="mt-1.5 flex items-center gap-0.5" role="group" aria-label="Voice controls">
+        <span
+          className={
+            speakingNow ? 'rounded-lg ring-2 ring-tide-400/70 ring-offset-2 ring-offset-ink-850' : ''
+          }
+        >
           <IconButton
-            active={voice.deafened}
-            onClick={() => setDeafened(!voice.deafened)}
-            title={voice.deafened ? 'Undeafen' : 'Deafen'}
+            active={voice.muted || voice.deafened || speakingNow}
+            onClick={() => setMuted(!voice.muted)}
+            title={voice.muted ? 'Unmute' : speakingNow ? 'Talking' : 'Mute'}
           >
-            {voice.deafened ? <VolumeX size={15} /> : <Headphones size={15} />}
+            {voice.muted || voice.deafened ? (
+              <MicOff size={15} />
+            ) : speakingNow ? (
+              <span className="inline-flex animate-pulse">
+                <SpeakingMic size={15} />
+              </span>
+            ) : (
+              <Mic size={15} />
+            )}
           </IconButton>
-          {voice.channelId ? (
-            <IconButton
-              active={isCameraOn()}
-              onClick={() => {
-                if (isCameraOn()) void stopCamera();
-                else void startCamera();
-              }}
-              title={isCameraOn() ? 'Turn the camera off' : 'Turn the camera on'}
-            >
-              {isCameraOn() ? <VideoOff size={15} /> : <Video size={15} />}
-            </IconButton>
-          ) : null}
-          {voice.channelId ? <CameraMenu /> : null}
-          {voice.channelId ? (
-            <IconButton
-              active={isScreenSharing()}
-              onClick={() => {
-                if (isScreenSharing()) void stopScreenShare();
-                else void startScreenShare();
-              }}
-              title={isScreenSharing() ? 'Stop sharing' : 'Share screen'}
-            >
-              <MonitorUp size={15} />
-            </IconButton>
-          ) : null}
-          <IconButton onClick={() => leaveVoice()} title="Disconnect" danger>
-            <PhoneOff size={15} />
+        </span>
+        <IconButton
+          active={voice.deafened}
+          onClick={() => setDeafened(!voice.deafened)}
+          title={voice.deafened ? 'Undeafen' : 'Deafen'}
+        >
+          {voice.deafened ? <VolumeX size={15} /> : <Headphones size={15} />}
+        </IconButton>
+        {voice.channelId ? (
+          <IconButton
+            active={isCameraOn()}
+            onClick={() => {
+              if (isCameraOn()) void stopCamera();
+              else void startCamera();
+            }}
+            title={isCameraOn() ? 'Turn the camera off' : 'Turn the camera on'}
+          >
+            {isCameraOn() ? <VideoOff size={15} /> : <Video size={15} />}
           </IconButton>
-        </div>
+        ) : null}
+        {voice.channelId ? <CameraMenu /> : null}
+        {voice.channelId ? (
+          <IconButton
+            active={isScreenSharing()}
+            onClick={() => {
+              if (isScreenSharing()) void stopScreenShare();
+              else void startScreenShare();
+            }}
+            title={isScreenSharing() ? 'Stop sharing' : 'Share screen'}
+          >
+            <MonitorUp size={15} />
+          </IconButton>
+        ) : null}
       </div>
       <div
         className="mt-2 h-1 overflow-hidden rounded-full bg-ink-700/70"

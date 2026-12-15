@@ -38,6 +38,17 @@ flyctl secrets set TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
 flyctl secrets set TURNSTILE_SECRET_KEY=<real key>
 ```
 
+## `region-watch.mjs` — alert when a region is lost
+
+```bash
+npm run check:regions
+```
+
+Asks `https://covevoice.com/api/status` three times, five seconds apart, and
+exits non-zero if any region is not up. The **Region alert** workflow runs it
+every ten minutes and opens one GitHub issue when a region stops answering.
+Set `REGION_CHECK_BASE` to check another address.
+
 ## `visual-seed.mjs` — fill an empty install with sample data
 
 ```bash

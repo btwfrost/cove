@@ -18,6 +18,7 @@ import { renewalEmail, renewalReminderDue } from '../../server/renewalEmail.mjs'
 import { roleEventTouchesMe } from '../../src/lib/roleEvent.ts';
 import { gifCandidates, isGifUrl, MAX_GIF_BYTES, pickGifUrl } from '../../server/gifRules.mjs';
 import { fetchGif } from '../../server/gifFetch.mjs';
+import { checkRegions, regionProblems } from './region-watch.mjs';
 
 test('a picked Giphy GIF chooses the best rendition under the 10 MB cap', () => {
   const make = (file, size) => ({
@@ -364,6 +365,102 @@ test('call quality has clear edges', () => {
   assert.equal(qualityLevel(40, 3), 'fair');
   assert.equal(qualityLevel(600, 0), 'poor');
   assert.equal(qualityLevel(40, 6), 'poor');
+});
+
+test('a lost region is named in the alert check', () => {
+  const allUp = {
+    checkedServers: 6,
+    totalServers: 6,
+    servers: [
+      { code: 'lhr', name: 'London', state: 'up' },
+      { code: 'iad', name: 'Virginia', state: 'up' },
+      { code: 'sin', name: 'Singapore', state: 'up' },
+      { code: 'fra', name: 'Frankfurt', state: 'up' },
+      { code: 'sjc', name: 'San Jose', state: 'up' },
+      { code: 'nrt', name: 'Tokyo', state: 'up' },
+    ],
+  };
+  assert.deepEqual(regionProblems(allUp), []);
+  const lost = {
+    ...allUp,
+    checkedServers: 5,
+    servers: allUp.servers.map((server) =>
+      server.code === 'nrt' ? { ...server, state: 'unknown' } : server,
+    ),
+  };
+  assert.deepEqual(regionProblems(lost), ['Tokyo (nrt) is not answering']);
+  const down = {
+    ...allUp,
+    servers: allUp.servers.map((server) =>
+      server.code === 'fra' ? { ...server, state: 'down' } : server,
+    ),
+  };
+  assert.deepEqual(regionProblems(down), ['Frankfurt (fra) is down']);
+  assert.equal(regionProblems({ servers: [] }).length, 1);
+  assert.deepEqual(
+    regionProblems({
+      checkedServers: 5,
+      totalServers: 6,
+      servers: [{ code: 'lhr', name: 'London', state: 'up' }],
+    }),
+    ['Only 5 of 6 regions answered.'],
+  );
+});
+
+test('the region check retries a transient loss and succeeds on a later try', async () => {
+  const names = { lhr: 'London', iad: 'Virginia', sin: 'Singapore', fra: 'Frankfurt', sjc: 'San Jose', nrt: 'Tokyo' };
+  const answer = (nrtState) => ({
+    checkedServers: nrtState === 'up' ? 6 : 5,
+    totalServers: 6,
+    servers: Object.entries(names).map(([code, name]) => ({
+      code,
+      name,
+      state: code === 'nrt' ? nrtState : 'up',
+    })),
+  });
+  let calls = 0;
+  const logs = [];
+  const result = await checkRegions({
+    base: 'https://example.test',
+    attempts: 3,
+    delayMs: 0,
+    fetchImpl: async () => {
+      calls += 1;
+      const body = calls < 3 ? answer('unknown') : answer('up');
+      return { ok: true, status: 200, json: async () => body };
+    },
+    log: (line) => logs.push(line),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(calls, 3);
+  assert.match(logs[0], /lost Tokyo \(nrt\) is not answering/);
+  assert.match(logs.at(-1), /ok  every region answered \(6\/6\)/);
+});
+
+test('the region check fails after every try still shows a lost region', async () => {
+  let calls = 0;
+  const logs = [];
+  const lost = {
+    checkedServers: 5,
+    totalServers: 6,
+    servers: [
+      { code: 'lhr', name: 'London', state: 'up' },
+      { code: 'nrt', name: 'Tokyo', state: 'unknown' },
+    ],
+  };
+  const result = await checkRegions({
+    base: 'https://example.test',
+    attempts: 3,
+    delayMs: 0,
+    fetchImpl: async () => {
+      calls += 1;
+      return { ok: true, status: 200, json: async () => lost };
+    },
+    log: (line) => logs.push(line),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(calls, 3);
+  assert.deepEqual(result.problems, ['Tokyo (nrt) is not answering']);
 });
 
 test('the last seen label stays short and honest', () => {
