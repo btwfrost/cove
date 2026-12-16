@@ -40,6 +40,7 @@ import { mediaUrl, publicUser, publicUserFromSession } from '../public.mjs';
 import { planSearchDays } from '../billing.mjs';
 import { bumpOnce } from '../metrics.mjs';
 import { deliverChannelMentions } from '../channelDelivery.mjs';
+import { pollsFor, recentChannelPage, shapeChannelPage, withMessageMedia } from '../messagePage.mjs';
 import {
   NAME_POLICY,
   cleanChannelName,
@@ -143,98 +144,7 @@ export function addMessageRoutes(router, deps) {
 
   /* --------------------------------------------------------------- messages */
 
-  /** Adds every file on each row, in order, so a row can draw them. */
-  async function withMedia(rows) {
-    const ids = [];
-    for (const row of rows) {
-      row.media_list =
-        Array.isArray(row.media_ids) && row.media_ids.length
-          ? row.media_ids
-          : row.media_id
-            ? [row.media_id]
-            : [];
-      ids.push(...row.media_list);
-    }
-    const metas = await mediaTypes(ids);
-    for (const row of rows) {
-      row.media_items = (row.media_list ?? []).flatMap((id) => {
-        const meta = metas.get(id);
-        if (!meta) return [];
-        const mime = String(meta.mime ?? '');
-        return [
-          {
-            url: mediaUrl(id),
-            type: mime.startsWith('video/')
-              ? 'video'
-              : mime.startsWith('image/')
-                ? 'image'
-                : 'file',
-            name: meta.name ?? null,
-            size: meta.size ?? null,
-          },
-        ];
-      });
-      const first = row.media_items[0] ?? null;
-      row.media_mime = first
-        ? first.type === 'video'
-          ? 'video/'
-          : first.type === 'image'
-            ? 'image/'
-            : 'file/'
-        : null;
-      row.media_name = first?.name ?? null;
-      row.media_size = first?.size ?? null;
-    }
-    return rows;
-  }
-
-  /** Poll results and this viewer's own vote for a list of messages. */
-  async function pollsFor(messageIds, viewerId) {
-    const map = new Map();
-    if (!messageIds.length) return map;
-    const rows = await all('SELECT * FROM polls WHERE message_id = ANY($1::text[])', [messageIds]);
-    if (!rows.length) return map;
-    const ids = rows.map((row) => row.message_id);
-    // The totals and this viewer's own vote are independent reads.
-    const [counts, mine] = await Promise.all([
-      all(
-        `SELECT message_id, option_index, count(*)::int AS n
-           FROM poll_votes WHERE message_id = ANY($1::text[])
-          GROUP BY message_id, option_index`,
-        [ids],
-      ),
-      viewerId
-        ? all(
-            'SELECT message_id, option_index FROM poll_votes WHERE message_id = ANY($1::text[]) AND user_id = $2',
-            [ids, viewerId],
-          )
-        : Promise.resolve([]),
-    ]);
-    const countMap = new Map();
-    for (const entry of counts) {
-      const byOption = countMap.get(entry.message_id) ?? new Map();
-      byOption.set(entry.option_index, entry.n);
-      countMap.set(entry.message_id, byOption);
-    }
-    const mineMap = new Map(mine.map((entry) => [entry.message_id, entry.option_index]));
-    for (const row of rows) {
-      const byOption = countMap.get(row.message_id) ?? new Map();
-      const options = (Array.isArray(row.options) ? row.options : []).map((text, index) => ({
-        text: String(text),
-        votes: byOption.get(index) ?? 0,
-      }));
-      const totalVotes = options.reduce((sum, option) => sum + option.votes, 0);
-      map.set(row.message_id, {
-        question: row.question,
-        options,
-        totalVotes,
-        myVote: mineMap.has(row.message_id) ? mineMap.get(row.message_id) : null,
-        expiresAt: row.expires_at == null ? null : Number(row.expires_at),
-        closed: Boolean(row.expires_at != null && Number(row.expires_at) <= now()),
-      });
-    }
-    return map;
-  }
+  const withMedia = (rows) => withMessageMedia(rows, mediaTypes);
 
   /** Adds poll results to already-shaped messages that have a poll. */
   async function withPolls(messages, viewerId) {
@@ -252,46 +162,12 @@ export function addMessageRoutes(router, deps) {
   router.get('/channels/:channelId/messages', requireAuth, async (req, res) => {
     const before = Number(req.query.before);
     const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
-    // The page read and the permission check do not need each other. The page
-    // is thrown away when the channel is not visible, so a hidden channel
-    // still answers as missing.
-    const [channel, rows] = await Promise.all([
-      channelVisible(req.params.channelId, req.user.id),
-      Number.isFinite(before) && before > 0
-        ? all(
-            'SELECT * FROM messages WHERE channel_id = $1 AND created_at < $2 ORDER BY created_at DESC LIMIT $3',
-            [req.params.channelId, before, limit],
-          )
-        : all(
-            'SELECT * FROM messages WHERE channel_id = $1 ORDER BY created_at DESC LIMIT $2',
-            [req.params.channelId, limit],
-          ),
-    ]);
+    // Check that this person may see the channel before reading its messages.
+    // A hidden channel answers as missing and costs no page read.
+    const channel = await channelVisible(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
-
-    rows.reverse();
-    const ids = rows.map((row) => row.id);
-    // These answers do not need each other. One wait is shorter than five on a
-    // database across the network, which is what a channel switch feels like.
-    const [, reactions, info, sendAccess, polls] = await Promise.all([
-      withMedia(rows),
-      reactionsFor(ids),
-      replyInfoFor(rows),
-      // The open channel needs this before it draws the box, so a read-only
-      // channel shows a lock instead of a box that refuses the send.
-      channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages'),
-      pollsFor(ids, req.user.id),
-    ]);
-    const shaped = rows.map((row) => shapeMessage(row, reactions.get(row.id), info(row)));
-    for (const message of shaped) {
-      const poll = polls.get(message.id);
-      if (poll) message.poll = poll;
-    }
-    res.json({
-      messages: shaped,
-      hasMore: rows.length === limit,
-      canSend: sendAccess.ok,
-    });
+    const rows = await recentChannelPage(channel.id, limit, before);
+    res.json(await shapeChannelPage(rows, channel, req.user.id, limit, deps));
   });
 
   // The composer asks this after another admin changes a channel override.

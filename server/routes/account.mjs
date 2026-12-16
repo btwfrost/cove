@@ -50,6 +50,7 @@ import {
   shapeDmMessage,
 } from '../dm.mjs';
 import { mediaUrl, publicUser } from '../public.mjs';
+import { recentChannelPage, shapeChannelPage } from '../messagePage.mjs';
 import {
   emailChangedEmail,
   mailConfigured,
@@ -1339,6 +1340,25 @@ export function addAccountRoutes(express, router, deps) {
 
   /* -------------------------------------------------------------- bootstrap */
 
+  /** The newest page of one channel, shaped like GET /channels/:id/messages. */
+  async function initialChannelPage(target, userId) {
+    try {
+      const rows = await recentChannelPage(target.channel.id, 50);
+      const page = await shapeChannelPage(
+        rows,
+        { id: target.channel.id, guild_id: target.guild.id },
+        userId,
+        50,
+        deps,
+      );
+      return { channelId: target.channel.id, ...page };
+    } catch (error) {
+      // A broken first page must not stop the rest of the app from loading.
+      console.error('[bootstrap] initial channel page:', error?.message ?? error);
+      return null;
+    }
+  }
+
   router.get('/bootstrap', requireAuth, async (req, res) => {
     const userId = req.user.id;
     const guildRows = await all(
@@ -1375,15 +1395,50 @@ export function addAccountRoutes(express, router, deps) {
     for (const row of readRows) {
       if (visibleChannels.has(row.channel_id)) readState[row.channel_id] = row.last_read_at;
     }
-    const channelMeta = {};
-    if (channelIds.length) {
-      const rows = await all(
-        `SELECT channel_id, MAX(created_at) AS last FROM messages
-          WHERE channel_id = ANY($1::text[]) GROUP BY channel_id`,
-        [channelIds],
-      );
-      for (const row of rows) channelMeta[row.channel_id] = row.last;
+
+    // Pick the channel whose first page travels with this response. A deep link
+    // names its channel; otherwise use the channel the app opens by default.
+    // DM and Friends pages send `messages=0` and skip this read.
+    const requestedChannel = UUID.test(String(req.query.channel ?? ''))
+      ? String(req.query.channel)
+      : null;
+    const wantsPage = String(req.query.messages ?? '') !== '0';
+    let pageTarget = null;
+    if (wantsPage) {
+      let requestedKnown = false;
+      if (requestedChannel) {
+        for (const guild of guilds) {
+          const channel = guild.channels.find((one) => one.id === requestedChannel);
+          if (!channel) continue;
+          requestedKnown = true;
+          if (channel.type === 'text') pageTarget = { guild, channel };
+          break;
+        }
+      }
+      // A hidden or missing link falls back to the default first text channel,
+      // because that is the channel the app will open instead.
+      if (!pageTarget && !requestedKnown) {
+        for (const guild of guilds) {
+          const channel = guild.channels.find((one) => one.type === 'text');
+          if (!channel) continue;
+          pageTarget = { guild, channel };
+          break;
+        }
+      }
     }
+
+    const [metaRows, initialMessages] = await Promise.all([
+      channelIds.length
+        ? all(
+            `SELECT channel_id, MAX(created_at) AS last FROM messages
+              WHERE channel_id = ANY($1::text[]) GROUP BY channel_id`,
+            [channelIds],
+          )
+        : Promise.resolve([]),
+      pageTarget ? initialChannelPage(pageTarget, userId) : Promise.resolve(null),
+    ]);
+    const channelMeta = {};
+    for (const row of metaRows) channelMeta[row.channel_id] = row.last;
 
     // The browser needs the same notice choices the server uses for a push, so
     // a muted channel is quiet in the tab too. Only current servers and channels
@@ -1429,6 +1484,7 @@ export function addAccountRoutes(express, router, deps) {
       guilds,
       readState,
       channelMeta,
+      initialMessages,
       notificationPrefs,
       savedIds: [
         ...savedRows.map((row) => row.message_id),

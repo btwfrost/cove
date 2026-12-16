@@ -737,6 +737,7 @@ export function createApi(express) {
     memberTimeout,
     auditLog,
     channelFor,
+    channelAccess,
     acceptSecondFactor,
     announceJoin,
     sendToUser,

@@ -1049,13 +1049,11 @@ export function addDmRoutes(router, deps) {
   router.get('/dms/:dmId/messages', requireAuth, async (req, res) => {
     const before = Number(req.query.before);
     const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
-    // The membership check and the page read do not need each other. A page
-    // for a conversation this person cannot see is thrown away.
-    const [dm, messages] = await Promise.all([
-      dmForUser(req.params.dmId, req.user.id),
-      recentDmMessages(req.params.dmId, before, limit),
-    ]);
+    // Check membership before reading the page. A conversation this person
+    // cannot see answers as missing and costs no message read.
+    const dm = await dmForUser(req.params.dmId, req.user.id);
     if (!dm) return fail(res, 404, 'Conversation not found.');
+    const messages = await recentDmMessages(dm.id, before, limit);
     res.json({ messages, hasMore: messages.length === limit });
   });
 

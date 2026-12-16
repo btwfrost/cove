@@ -302,6 +302,13 @@ export type Bootstrap = {
   guilds: Guild[];
   readState: Record<string, number>;
   channelMeta: Record<string, number>;
+  /** First page of the channel the app opens, so the first screen has its words. */
+  initialMessages?: {
+    channelId: string;
+    messages: Message[];
+    hasMore: boolean;
+    canSend: boolean;
+  } | null;
   /** Server and channel notice choices, as saved by this account. */
   notificationPrefs?: {
     guilds: Record<string, string>;

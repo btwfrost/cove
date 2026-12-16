@@ -240,7 +240,7 @@ function ScreenShareLayerContent() {
   }
 
   return (
-    <div className="fixed bottom-4 right-4 z-30 flex max-h-[70vh] w-[min(420px,80vw)] flex-col gap-2 overflow-y-auto">
+    <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-30 flex max-h-[70vh] w-[min(420px,80vw)] flex-col gap-2 overflow-y-auto md:bottom-4">
       {feeds.map((feed) => (
         <div
           key={`camera-${feed.userId}`}

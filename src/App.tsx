@@ -24,7 +24,7 @@ import {
   VoicePictures,
 } from './components/panels';
 import { ChatView } from './components/chat';
-import { preloadChannelMessages, warmDmList } from './lib/chat';
+import { warmDmList } from './lib/chat';
 import { DmSidebar, DmView } from './components/direct';
 import { LegalPage } from './components/legal';
 import { ContactPage } from './components/contact';
@@ -35,6 +35,7 @@ import { BotsPage } from './components/bots';
 import { CallRinger } from './components/dm/callRinger';
 import { PushToTalk } from './components/layout/pushToTalk';
 import { DmCallDock } from './components/dm/dmCallDock';
+import { MobileTabs } from './components/layout/mobileTabs';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
 import { Toasts } from './components/Toasts';
@@ -57,7 +58,12 @@ const DM_PATH = /^\/dm\/([0-9a-fA-F-]{36})\/?$/;
 // The first ready render may open a conversation link; later clicks keep working.
 let dmLinkHandled = false;
 
-/** The page a refresh should keep, from a lower-case path with one trailing slash. */
+/** Lower-case path with no trailing slash, except the root. */
+function normalizePath(rawPath: string) {
+  return rawPath.toLowerCase().replace(/\/+$/, '') || '/';
+}
+
+/** The page a refresh should keep, from a normalized path. */
 function viewForPath(path: string): { view: 'guild' | 'dms' | 'friends'; dmId: string | null } {
   const dm = DM_PATH.exec(path);
   if (dm) return { view: 'dms', dmId: dm[1] };
@@ -67,7 +73,7 @@ function viewForPath(path: string): { view: 'guild' | 'dms' | 'friends'; dmId: s
 }
 
 async function boot() {
-  const bootPath = window.location.pathname.replace(/\/+$/, '/').toLowerCase();
+  const bootPath = normalizePath(window.location.pathname);
   const route = viewForPath(bootPath);
   void api
     .config()
@@ -86,10 +92,12 @@ async function boot() {
     })
     .catch(() => undefined);
 
-  // A deep link names its channel in the address. Start that page while the
-  // server payload is still on its way, so a refresh does not wait twice.
-  const linkedChannel = GUILD_PATH.exec(window.location.pathname);
-  if (linkedChannel) preloadChannelMessages(linkedChannel[2]);
+  // A deep link names its channel in the address. The server reads that page
+  // with the sign-in payload, so the first screen does not wait twice.
+  const linkedChannel = GUILD_PATH.exec(bootPath);
+  // Only chat pages need the first channel page. Settings and public pages
+  // keep the payload small.
+  const withChannelPage = bootPath === '/' || bootPath === '/app' || Boolean(linkedChannel);
 
   // A DM page needs its list at once, so start it with the server payload.
   // Other pages start the lists after the payload, so a signed-out visitor
@@ -98,8 +106,8 @@ async function boot() {
   const dmsWarm = needsDmList ? refreshDms() : null;
   if (needsDmList) void refreshFriends();
 
-  try {
-    const data = await api.bootstrap();
+  /** Finishes the load after a sign-in payload arrives, on the first try or a retry. */
+  async function finishBoot(data: Awaited<ReturnType<typeof api.bootstrap>>, retry: boolean) {
     applyBootstrap(data);
 
     // A link from the public directory joins its server once, then opens it.
@@ -147,7 +155,7 @@ async function boot() {
     }
 
     const opened = (joinId ? guilds.find((guild) => guild.id === joinId) : null) ?? emailGuild;
-    const guildHit = GUILD_PATH.exec(window.location.pathname);
+    const guildHit = GUILD_PATH.exec(bootPath);
     const wanted = guildHit ? guilds.find((guild) => guild.id === guildHit[1]) : null;
     const wantedChannel = wanted?.channels.find((channel) => channel.id === guildHit?.[2]);
     const firstGuild = opened ?? guilds[0] ?? null;
@@ -168,9 +176,9 @@ async function boot() {
     });
 
     startSocket();
-    if (dmsWarm) void dmsWarm.then(() => warmDmList());
+    if (!retry && dmsWarm) void dmsWarm.then(() => warmDmList());
     else {
-      void refreshDms().then(() => warmDmList());
+      void (retry ? refreshDms(false) : refreshDms()).then(() => warmDmList());
       void refreshFriends();
     }
 
@@ -182,6 +190,11 @@ async function boot() {
 
     if (bootPath.startsWith('/settings/server')) store.set({ modal: { kind: 'guild-settings' } });
     else if (bootPath.startsWith('/settings')) store.set({ modal: { kind: 'user-settings' } });
+  }
+
+  try {
+    const data = await api.bootstrap(linkedChannel?.[2], withChannelPage);
+    await finishBoot(data, false);
   } catch (error) {
     // A slow cold start, a dropped connection or a 429 is not a logout. Only
     // the server saying the session is gone sends someone back to the login
@@ -193,22 +206,8 @@ async function boot() {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       await new Promise((resolve) => window.setTimeout(resolve, 1200 + attempt * 1800));
       try {
-        const data = await api.bootstrap();
-        applyBootstrap(data);
-        const firstGuild = data.guilds[0] ?? null;
-        const firstText = firstGuild?.channels.find((channel) => channel.type === 'text') ?? null;
-        store.set({
-          view: route.view,
-          activeGuildId: firstGuild ? firstGuild.id : null,
-          activeChannelId: firstText ? firstText.id : null,
-          activeDmId: route.dmId,
-          mobile: route.dmId ? 'chat' : 'channels',
-          phase: 'ready',
-        });
-        startSocket();
-        void refreshDms(false).then(() => warmDmList());
-        void refreshFriends();
-        if (route.dmId) showDmFromLink(route.dmId);
+        const data = await api.bootstrap(linkedChannel?.[2], withChannelPage);
+        await finishBoot(data, true);
         return;
       } catch (again) {
         if (again instanceof ApiError && (again.status === 401 || again.status === 403)) {
@@ -560,23 +559,42 @@ function Workspace() {
 
       {view === 'guild' ? <MemberSidebar /> : null}
 
-      {mobile === 'members' ? (
-        <div className="fixed inset-0 z-40 flex flex-col bg-ink-850 pt-[env(safe-area-inset-top)] md:hidden">
-          <div className="flex h-14 items-center gap-2 border-b border-white/[0.04] px-3">
-            <button
-              type="button"
-              onClick={() => store.set({ mobile: 'chat' })}
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-ink-700 hover:text-white"
-              aria-label="Back"
-            >
-              <ArrowLeft size={18} />
-            </button>
-            <span className="text-sm font-semibold text-white">Members</span>
+      {view === 'guild' && mobile === 'members' ? (
+        <>
+          <div
+            onClick={() => store.set({ mobile: 'chat' })}
+            aria-hidden="true"
+            className="fixed inset-0 z-30 bg-black/45 backdrop-blur-[1px] xl:hidden"
+          />
+          <div
+            role="dialog"
+            aria-label="Members"
+            className="fixed inset-0 z-40 flex flex-col bg-ink-850 pt-[env(safe-area-inset-top)] md:inset-y-0 md:left-auto md:right-0 md:w-[240px] md:border-l md:border-white/[0.04] md:pt-0 xl:hidden"
+          >
+            <div className="flex h-14 shrink-0 items-center gap-2 border-b border-white/[0.04] px-3 md:h-12">
+              <button
+                type="button"
+                onClick={() => store.set({ mobile: 'chat' })}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-ink-700 hover:text-white md:hidden"
+                aria-label="Back"
+              >
+                <ArrowLeft size={18} />
+              </button>
+              <span className="flex-1 text-sm font-semibold text-white">Members</span>
+              <button
+                type="button"
+                onClick={() => store.set({ mobile: 'chat' })}
+                className="hidden rounded-lg p-1.5 text-slate-400 hover:bg-ink-700 hover:text-white md:block"
+                aria-label="Close members"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <MemberSidebar mobile />
+            </div>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
-            <MemberSidebar mobile />
-          </div>
-        </div>
+        </>
       ) : null}
 
       {paused ? (
@@ -592,13 +610,14 @@ function Workspace() {
       ) : null}
 
       {voiceChannel ? (
-        <div className="pointer-events-none fixed bottom-0 left-0 right-0 z-30 flex justify-center pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:hidden">
+        <div className="pointer-events-none fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] left-0 right-0 z-30 flex justify-center pb-2 md:hidden">
           <div className="pointer-events-auto w-full max-w-sm px-3">
             <VoiceDock />
           </div>
         </div>
       ) : null}
       </div>
+      <MobileTabs />
       <DesktopNotice />
     </div>
   );

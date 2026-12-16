@@ -227,7 +227,7 @@ export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
 
   return (
     <div
-      className="relative shrink-0 px-3 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-1 sm:px-4 sm:pb-6"
+      className="relative shrink-0 px-3 pb-3 pt-1 sm:px-4 sm:pb-6"
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();

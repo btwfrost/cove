@@ -45,7 +45,7 @@ export function InstallHint() {
     <div
       role="status"
       aria-label="Add Cove to your Home Screen"
-      className="install-hint safe-bottom fixed inset-x-3 bottom-0 z-40 flex items-start gap-2 rounded-lg border border-ink-650 bg-ink-800/95 px-3 py-2.5 text-xs leading-relaxed text-slate-300 shadow-lg backdrop-blur sm:hidden"
+      className="install-hint safe-bottom fixed inset-x-3 bottom-[calc(3.5rem+env(safe-area-inset-bottom))] z-40 flex items-start gap-2 rounded-lg border border-ink-650 bg-ink-800/95 px-3 py-2.5 text-xs leading-relaxed text-slate-300 shadow-lg backdrop-blur sm:hidden"
     >
       <Share size={15} className="mt-0.5 shrink-0 text-tide-300" />
       <p className="min-w-0 flex-1">

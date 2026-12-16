@@ -1,5 +1,10 @@
 import { api } from './api';
-import { ChannelLoadGate } from './loadGate';
+import {
+  CACHE_REFRESH_MS,
+  channelCacheAge,
+  channelLoads as loads,
+  markChannelLoaded,
+} from './messageCache';
 import { touchDmList } from './dmList';
 import { collectBackfill, mergeInTimeOrder, withOrderedMessage } from './messageOrder';
 import { nextLastSeen, nextPresence } from './presence';
@@ -11,23 +16,6 @@ import type { Guild, Message, PresenceStatus, User } from './types';
  * what is already on screen and adds the messages that arrived while the tab
  * was cut off, in time order, so a long outage leaves no hole.
  */
-const loads = new ChannelLoadGate();
-// The time the first page landed. An open with a page on screen shows it at
-// once and refreshes in the background only when that page is old.
-const loadedAt = new Map<string, number>();
-const CACHE_REFRESH_MS = 30_000;
-// A deep link can ask for its channel while the server payload is still on
-// its way. The first open then reuses that read instead of starting a second.
-const preloaded = new Map<string, Promise<Awaited<ReturnType<typeof api.messages>>>>();
-
-export function preloadChannelMessages(channelId: string) {
-  if (!channelId || store.get().messages[channelId] || preloaded.has(channelId)) return;
-  const promise = api.messages(channelId);
-  preloaded.set(channelId, promise);
-  void promise.catch(() => preloaded.delete(channelId));
-  window.setTimeout(() => preloaded.delete(channelId), 30_000);
-}
-
 function clearMessagesError(channelId: string) {
   store.set((state) => {
     if (!state.messagesError[channelId]) return {};
@@ -61,7 +49,7 @@ export function loadMessages(
       clearMessagesError(channelId);
       markRead(channelId);
     }
-    if (Date.now() - (loadedAt.get(channelId) ?? 0) > CACHE_REFRESH_MS) {
+    if (channelCacheAge(channelId) > CACHE_REFRESH_MS) {
       void loadMessages(channelId, true, false).then((loaded) => {
         if (loaded && markReadAfter && store.get().activeChannelId === channelId && !document.hidden) {
           markRead(channelId);
@@ -81,11 +69,7 @@ export function loadMessages(
   }
   const task = (async () => {
     try {
-      const early = !refresh ? preloaded.get(channelId) : undefined;
-      preloaded.delete(channelId);
-      const data = early
-        ? await early
-        : await api.messages(channelId, undefined, claim.controller.signal);
+      const data = await api.messages(channelId, undefined, claim.controller.signal);
       if (!loads.isCurrent(channelId, claim)) return false;
       let fetched = data.messages;
       // A reconnect after a long outage can miss more than one page. Walk back
@@ -118,7 +102,7 @@ export function loadMessages(
           canSendStale: accessChanged ? current.canSendStale : canSendStale,
         };
       });
-      loadedAt.set(channelId, Date.now());
+      markChannelLoaded(channelId);
       clearMessagesError(channelId);
       // A tab in the background must not mark messages it never showed as read.
       if (markReadAfter && (!refresh || !document.hidden)) markRead(channelId);
@@ -197,68 +181,109 @@ export function prefetchChannel(channelId: string) {
   void loadReactionRoles(channelId);
 }
 
-let warmRun = 0;
-let warmTimer: number | null = null;
-
-/** Reads the first page of the other visible text channels after the open one.
- * Small servers have a handful of channels, so this makes most clicks show
- * their words at once instead of waiting on one request. It is silent, marks
- * nothing read, pauses in a hidden tab, and stops on a metered network. */
-export function cancelWarmReads() {
-  warmRun += 1;
-  if (warmTimer) {
-    window.clearTimeout(warmTimer);
-    warmTimer = null;
-  }
-}
-
-export function warmGuildChannels(guildId: string) {
-  const run = ++warmRun;
-  if (warmTimer) window.clearTimeout(warmTimer);
-  const guild = store.get().guilds.find((g) => g.id === guildId);
-  if (!guild) return;
+function meteredConnection() {
   const connection = (
     navigator as Navigator & {
       connection?: { saveData?: boolean; effectiveType?: string };
     }
   ).connection;
-  if (connection?.saveData || /(^|-)2g$/.test(connection?.effectiveType ?? '')) return;
+  return Boolean(connection?.saveData || /(^|-)2g$/.test(connection?.effectiveType ?? ''));
+}
 
-  const queue = guild.channels
+type WarmQueueOptions = {
+  ids: string[];
+  delay: number;
+  gap: number;
+  /** False stops the queue: the page it was warming is no longer in front. */
+  ready: () => boolean;
+  /** True waits briefly for the open view to finish its own read first. */
+  busy?: () => boolean;
+  busyDelay?: number;
+  has: (id: string) => boolean;
+  load: (id: string) => Promise<unknown>;
+};
+
+/** One quiet queue for background first pages. It pauses in a hidden tab, stops
+ * on a metered network, and never overlaps the read of the open view. */
+function createWarmQueue() {
+  let ticket = 0;
+  let timer: number | null = null;
+
+  function cancel() {
+    ticket += 1;
+    if (timer) {
+      window.clearTimeout(timer);
+      timer = null;
+    }
+  }
+
+  function start(options: WarmQueueOptions) {
+    cancel();
+    if (meteredConnection() || options.ids.length === 0) return;
+    const mine = ticket;
+    let index = 0;
+    const next = () => {
+      if (mine !== ticket) return;
+      if (!options.ready()) return;
+      if (document.hidden) {
+        timer = window.setTimeout(next, 1000);
+        return;
+      }
+      if (options.busy?.()) {
+        timer = window.setTimeout(next, options.busyDelay ?? 400);
+        return;
+      }
+      const id = options.ids[index++];
+      if (!id) return;
+      if (options.has(id)) {
+        timer = window.setTimeout(next, options.gap);
+        return;
+      }
+      void options.load(id).finally(() => {
+        if (mine === ticket) timer = window.setTimeout(next, options.gap);
+      });
+    };
+    timer = window.setTimeout(next, options.delay);
+  }
+
+  return { start, cancel };
+}
+
+const guildWarm = createWarmQueue();
+
+/** Stops the channel warm queue when the reader opens a channel. */
+export function cancelWarmReads() {
+  guildWarm.cancel();
+}
+
+/** Reads the first page of the other visible text channels after the open one.
+ * Small servers have a handful of channels, so this makes most clicks show
+ * their words at once instead of waiting on one request. */
+export function warmGuildChannels(guildId: string) {
+  const guild = store.get().guilds.find((g) => g.id === guildId);
+  if (!guild) {
+    guildWarm.cancel();
+    return;
+  }
+  const ids = guild.channels
     .filter((channel) => channel.type === 'text' && !store.get().messages[channel.id])
-    .slice(0, 12);
-  if (!queue.length) return;
-  let index = 0;
-
-  const next = () => {
-    if (run !== warmRun) return;
-    const state = store.get();
-    if (state.phase !== 'ready' || state.activeGuildId !== guildId || state.view !== 'guild') {
-      return;
-    }
-    if (document.hidden) {
-      warmTimer = window.setTimeout(next, 1000);
-      return;
-    }
-    // Let the open channel finish first; a slow link must not feel the warm reads.
-    if (state.activeChannelId && loads.has(state.activeChannelId)) {
-      warmTimer = window.setTimeout(next, 400);
-      return;
-    }
-    const channel = queue[index++];
-    if (!channel) return;
-    if (state.messages[channel.id] || loads.has(channel.id)) {
-      warmTimer = window.setTimeout(next, 120);
-      return;
-    }
-    void loadMessages(channel.id, false, false).finally(() => {
-      if (run === warmRun) warmTimer = window.setTimeout(next, 120);
-    });
-  };
-
-  // Give the open channel the connection first, then fill the other channels
-  // quickly. A click on a warmed channel shows its words at once.
-  warmTimer = window.setTimeout(next, 250);
+    .slice(0, 12)
+    .map((channel) => channel.id);
+  guildWarm.start({
+    ids,
+    delay: 250,
+    gap: 120,
+    ready: () => {
+      const state = store.get();
+      return state.phase === 'ready' && state.activeGuildId === guildId && state.view === 'guild';
+    },
+    busy: () => {
+      const state = store.get();
+      return Boolean(state.activeChannelId && loads.has(state.activeChannelId));
+    },
+    has: (id) => Boolean(store.get().messages[id] || loads.has(id)),
+    load: (id) => loadMessages(id, false, false),
+  });
 }
 
 export async function loadOlder(channelId: string) {
@@ -702,46 +727,24 @@ export function loadDmMessages(dmId: string, markReadAfter = true): Promise<void
   return task;
 }
 
-let dmWarmRun = 0;
+const dmWarm = createWarmQueue();
 
 /** Reads the first page of the first few conversations after the list lands.
  * A DM click then shows its words at once, like a channel that was warmed. */
 export function warmDmList() {
-  const run = ++dmWarmRun;
-  const connection = (
-    navigator as Navigator & {
-      connection?: { saveData?: boolean; effectiveType?: string };
-    }
-  ).connection;
-  if (connection?.saveData || /(^|-)2g$/.test(connection?.effectiveType ?? '')) return;
-  const queue = store
+  const ids = store
     .get()
     .dms.slice(0, 4)
     .map((entry) => entry.dm.id)
     .filter((id) => !store.get().dmMessages[id]);
-  if (!queue.length) return;
-  let index = 0;
-
-  const next = () => {
-    if (run !== dmWarmRun) return;
-    const state = store.get();
-    if (state.phase !== 'ready') return;
-    if (document.hidden) {
-      window.setTimeout(next, 1000);
-      return;
-    }
-    const dmId = queue[index++];
-    if (!dmId) return;
-    if (state.dmMessages[dmId] || dmLoads.has(dmId)) {
-      window.setTimeout(next, 120);
-      return;
-    }
-    void loadDmMessages(dmId, false).finally(() => {
-      if (run === dmWarmRun) window.setTimeout(next, 150);
-    });
-  };
-
-  window.setTimeout(next, 500);
+  dmWarm.start({
+    ids,
+    delay: 500,
+    gap: 150,
+    ready: () => store.get().phase === 'ready',
+    has: (id) => Boolean(store.get().dmMessages[id] || dmLoads.has(id)),
+    load: (id) => loadDmMessages(id, false),
+  });
 }
 
 /** Loads a conversation on a short hover, without clearing its unread badge. */

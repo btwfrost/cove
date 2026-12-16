@@ -84,7 +84,7 @@ export function CallRinger() {
   const title = dm ? dmTitle(dm, selfId) : '';
 
   return (
-    <div className="fixed bottom-4 right-4 z-[70] w-[min(330px,calc(100vw-2rem))] rounded-lg border border-ink-650 bg-ink-850/95 p-3 shadow-panel backdrop-blur">
+    <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-[70] w-[min(330px,calc(100vw-2rem))] rounded-lg border border-ink-650 bg-ink-850/95 p-3 shadow-panel backdrop-blur md:bottom-4">
       <div className="flex items-center gap-3">
         <span className="relative">
           <Avatar

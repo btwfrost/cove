@@ -110,10 +110,11 @@ export function ChatView() {
     if (channel?.type === 'text') void loadReactionRoles(channel.id);
   }, [channel?.id, channel?.type]);
 
-  // Warm the other channels once the open one has had the connection.
+  // Warm the other channels once the open one has had the connection. A
+  // channel switch restarts the queue after the new open read.
   useEffect(() => {
     if (guildId) warmGuildChannels(guildId);
-  }, [guildId]);
+  }, [guildId, channel?.id]);
 
   if (!channel || !guildId) {
     return (

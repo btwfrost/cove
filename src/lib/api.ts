@@ -72,7 +72,13 @@ const json = (body: unknown) => JSON.stringify(body);
 
 export const api = {
   me: () => request<{ user: User }>('/me'),
-  bootstrap: () => request<Bootstrap>('/bootstrap'),
+  bootstrap: (channelId?: string, withMessages = true) => {
+    const params = new URLSearchParams();
+    if (channelId) params.set('channel', channelId);
+    if (!withMessages) params.set('messages', '0');
+    const query = params.toString();
+    return request<Bootstrap>(`/bootstrap${query ? `?${query}` : ''}`);
+  },
   config: () =>
     request<{
       turnstileSiteKey: string;

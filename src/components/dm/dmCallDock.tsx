@@ -77,7 +77,7 @@ export function DmCallDock() {
     (!isGroup ? dm.peer?.displayName : null);
 
   return (
-    <div className="fixed bottom-4 right-4 z-[60] w-[min(330px,calc(100vw-2rem))] overflow-hidden rounded-lg border border-ink-650 bg-ink-850/95 shadow-panel backdrop-blur">
+    <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-[60] w-[min(330px,calc(100vw-2rem))] overflow-hidden rounded-lg border border-ink-650 bg-ink-850/95 shadow-panel backdrop-blur md:bottom-4">
       <button
         type="button"
         onClick={() => {

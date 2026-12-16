@@ -39,7 +39,7 @@ export function UserPanel() {
     'flex w-full items-center gap-2.5 rounded-[4px] px-2 py-1.5 text-left text-[13px] font-medium transition';
 
   return (
-    <div className="relative flex h-[52px] shrink-0 items-center gap-1 bg-[#232428] px-2 pb-[env(safe-area-inset-bottom)]">
+    <div className="relative flex h-[52px] shrink-0 items-center gap-1 bg-[#232428] px-2">
       {menuOpen ? (
         <>
           <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />

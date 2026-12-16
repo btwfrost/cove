@@ -3,6 +3,7 @@ import { mergeDmList, recentDmIds } from './dmList';
 import { api } from './api';
 import { normalizeServerLayout } from './serverLayout';
 import { applyAccountAppearance } from './appearanceSync';
+import { markChannelLoaded } from './messageCache';
 import type {
   Bootstrap,
   DirectMessage,
@@ -303,6 +304,13 @@ export function applyBootstrap(data: Bootstrap) {
       if (typeof member.lastSeenAt === 'number') lastSeenAt[member.id] = member.lastSeenAt;
     }
   }
+  // The first page of the channel the app opens travels with the sign-in
+  // payload. Keep it ready before the first render, so the chat does not wait
+  // for a second request. It marks nothing read; opening the channel does that.
+  const initial = data.initialMessages ?? null;
+  if (initial) markChannelLoaded(initial.channelId);
+  const canSendStale = { ...known.canSendStale };
+  if (initial) delete canSendStale[initial.channelId];
   // The server is the source of truth for appearance and server folders, so a
   // choice made on the web app reaches the Windows app and a phone.
   applyAccountAppearance(data.appearance);
@@ -313,6 +321,16 @@ export function applyBootstrap(data: Bootstrap) {
     serverLayout: data.serverLayout ?? null,
     readState: data.readState,
     channelMeta: data.channelMeta ?? {},
+    messages: initial
+      ? { ...known.messages, [initial.channelId]: initial.messages }
+      : known.messages,
+    hasMore: initial
+      ? { ...known.hasMore, [initial.channelId]: initial.hasMore }
+      : known.hasMore,
+    canSend: initial
+      ? { ...known.canSend, [initial.channelId]: initial.canSend !== false }
+      : known.canSend,
+    canSendStale,
     notificationPrefs: data.notificationPrefs ?? { guilds: {}, channels: {} },
     savedIds: Object.fromEntries((data.savedIds ?? []).map((id) => [id, true] as const)),
     siteOrigin: data.siteOrigin ?? null,
