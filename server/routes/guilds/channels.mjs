@@ -1,0 +1,294 @@
+import crypto from 'node:crypto';
+import { all, one, run } from '../../db.mjs';
+import { broadcastGuild } from '../../hub.mjs';
+import { cleanChannelName, cleanVoiceName } from '../../names.mjs';
+import {
+  ROLE_ADMIN,
+  ROLE_MEMBER,
+  bitsFromNames,
+  channelAccess,
+  guildAccess,
+  namesFromBits,
+} from '../../perms.mjs';
+import { adminNeedsTwoFactor } from './shared.mjs';
+
+export function addGuildChannelRoutes(router, deps) {
+  const {
+    requireAuth,
+    fail,
+    now,
+    clean,
+    channelFor,
+    auditLog,
+    UUID,
+  } = deps;
+
+  /* ------------------------------------------------------------- categories */
+
+  router.post('/guilds/:guildId/categories', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(guildId, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
+
+    const name = clean(req.body?.name, 40);
+    if (name.length < 1) return fail(res, 400, 'Give the category a name.');
+
+    const next = await one(
+      'SELECT COALESCE(MAX(position), 0) + 1 AS p FROM channel_categories WHERE guild_id = $1',
+      [guildId],
+    );
+    const category = {
+      id: crypto.randomUUID(),
+      name,
+      position: Number(next?.p ?? 1),
+    };
+    await run(
+      'INSERT INTO channel_categories (id, guild_id, name, position, created_at) VALUES ($1, $2, $3, $4, $5)',
+      [category.id, guildId, category.name, category.position, now()],
+    );
+    await broadcastGuild(guildId, { type: 'guild:layout', guildId });
+    res.status(201).json({ category });
+  });
+
+  router.patch('/categories/:categoryId', requireAuth, async (req, res) => {
+    const category = await one('SELECT * FROM channel_categories WHERE id = $1', [
+      req.params.categoryId,
+    ]);
+    if (!category) return fail(res, 404, 'Category not found.');
+    const access = await guildAccess(category.guild_id, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(category.guild_id, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
+
+    if (typeof req.body?.name === 'string') {
+      const name = clean(req.body.name, 40);
+      if (name.length < 1) return fail(res, 400, 'Give the category a name.');
+      await run('UPDATE channel_categories SET name = $1 WHERE id = $2', [name, category.id]);
+    }
+    const position = Number(req.body?.position);
+    if (Number.isFinite(position) && position >= 0) {
+      await run('UPDATE channel_categories SET position = $1 WHERE id = $2', [
+        Math.floor(position),
+        category.id,
+      ]);
+    }
+
+    const updated = await one('SELECT * FROM channel_categories WHERE id = $1', [category.id]);
+    const payload = { id: updated.id, name: updated.name, position: updated.position };
+    await broadcastGuild(category.guild_id, { type: 'guild:layout', guildId: category.guild_id });
+    res.json({ category: payload });
+  });
+
+  router.delete('/categories/:categoryId', requireAuth, async (req, res) => {
+    const category = await one('SELECT * FROM channel_categories WHERE id = $1', [
+      req.params.categoryId,
+    ]);
+    if (!category) return fail(res, 404, 'Category not found.');
+    const access = await guildAccess(category.guild_id, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(category.guild_id, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
+
+    // The channels stay; they only lose their heading.
+    await run('UPDATE channels SET category_id = NULL WHERE category_id = $1', [category.id]);
+    await run('DELETE FROM channel_categories WHERE id = $1', [category.id]);
+    await broadcastGuild(category.guild_id, { type: 'guild:layout', guildId: category.guild_id });
+    res.json({ ok: true });
+  });
+
+  /* --------------------------------------------------------------- channels */
+
+  router.post('/guilds/:guildId/channels', requireAuth, async (req, res) => {
+    const { guildId } = req.params;
+    const access = await guildAccess(guildId, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(guildId, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
+
+    const type = req.body?.type === 'voice' ? 'voice' : 'text';
+    const checkedName = type === 'voice' ? cleanVoiceName(req.body?.name) : cleanChannelName(req.body?.name);
+    if (!checkedName.ok) return fail(res, 400, checkedName.error);
+    const name = checkedName.value;
+
+    const position = (
+      await one(
+        'SELECT COALESCE(MAX(position), 0) + 1 AS p FROM channels WHERE guild_id = $1',
+        [guildId],
+      )
+    ).p;
+    // A new channel may land straight inside a category.
+    let categoryId = null;
+    if (typeof req.body?.categoryId === 'string' && UUID.test(req.body.categoryId)) {
+      const category = await one(
+        'SELECT id FROM channel_categories WHERE id = $1 AND guild_id = $2',
+        [req.body.categoryId, guildId],
+      );
+      if (!category) return fail(res, 400, 'That category is not here.');
+      categoryId = category.id;
+    }
+
+    const channel = { id: crypto.randomUUID(), name, type, topic: '', categoryId };
+    await run(
+      'INSERT INTO channels (id, guild_id, name, type, topic, position, category_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
+      [channel.id, guildId, name, type, '', position, categoryId, now()],
+    );
+
+    await auditLog(guildId, req.user.id, 'channel_create', channel.id, name);
+    await broadcastGuild(guildId, { type: 'channel:create', guildId, channel });
+    res.status(201).json({ channel });
+  });
+
+  router.patch('/channels/:channelId', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const access = await guildAccess(channel.guild_id, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(channel.guild_id, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
+
+    const topic = clean(req.body?.topic, 200);
+    if (String(req.body?.name ?? '').trim() !== '') {
+      const checkedName =
+        channel.type === 'voice' ? cleanVoiceName(req.body.name) : cleanChannelName(req.body.name);
+      if (!checkedName.ok) return fail(res, 400, checkedName.error);
+      await run('UPDATE channels SET name = $1 WHERE id = $2', [checkedName.value, channel.id]);
+    }
+    if (typeof req.body?.topic === 'string') {
+      await run('UPDATE channels SET topic = $1 WHERE id = $2', [topic, channel.id]);
+    }
+    // `categoryId: null` takes the channel out of its category.
+    if (typeof req.body?.categoryId !== 'undefined') {
+      const wanted = req.body.categoryId;
+      if (wanted === null || wanted === '') {
+        await run('UPDATE channels SET category_id = NULL WHERE id = $1', [channel.id]);
+      } else if (typeof wanted === 'string' && UUID.test(wanted)) {
+        const category = await one(
+          'SELECT id FROM channel_categories WHERE id = $1 AND guild_id = $2',
+          [wanted, channel.guild_id],
+        );
+        if (!category) return fail(res, 400, 'That category is not here.');
+        await run('UPDATE channels SET category_id = $1 WHERE id = $2', [category.id, channel.id]);
+      } else {
+        return fail(res, 400, 'That category is not valid.');
+      }
+    }
+
+    const updated = await one('SELECT * FROM channels WHERE id = $1', [channel.id]);
+    const payload = {
+      id: updated.id,
+      name: updated.name,
+      type: updated.type,
+      topic: updated.topic ?? '',
+      categoryId: updated.category_id ?? null,
+    };
+    await broadcastGuild(channel.guild_id, {
+      type: 'channel:update',
+      guildId: channel.guild_id,
+      channelId: channel.id,
+    });
+    res.json({ channel: payload });
+  });
+
+  // What one channel lets each role do. Any member who can see the channel may
+  // read the list; only an admin may change it.
+  const CHANNEL_PERMISSIONS = ['viewChannel', 'sendMessages', 'addReactions'];
+
+  function channelMasks(allow, deny) {
+    return { allow: bitsFromNames(allow), deny: bitsFromNames(deny) };
+  }
+
+  router.get('/channels/:channelId/permissions', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'viewChannel');
+    if (!access.ok) return fail(res, access.status, access.error);
+
+    const rows = await all(
+      'SELECT role_id, allow, deny FROM channel_overrides WHERE channel_id = $1 ORDER BY role_id',
+      [channel.id],
+    );
+    const overrides = rows.map((row) => ({
+      roleId: row.role_id,
+      allow: namesFromBits(row.allow),
+      deny: namesFromBits(row.deny),
+    }));
+    res.json({
+      overrides,
+      me: { bits: access.bits, permissions: namesFromBits(access.bits) },
+    });
+  });
+
+  router.put('/channels/:channelId/permissions', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const access = await guildAccess(channel.guild_id, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const needsTwoFactor = await adminNeedsTwoFactor(channel.guild_id, access, req.user);
+    if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
+
+    const roleId = String(req.body?.roleId ?? '').trim();
+    if (roleId !== ROLE_MEMBER && roleId !== ROLE_ADMIN) {
+      const role = await one('SELECT id FROM guild_roles WHERE id = $1 AND guild_id = $2', [
+        roleId,
+        channel.guild_id,
+      ]);
+      if (!role) return fail(res, 400, 'That role is not in this server.');
+    }
+
+    const allowNames = Array.isArray(req.body?.allow)
+      ? req.body.allow.filter((name) => CHANNEL_PERMISSIONS.includes(name))
+      : [];
+    const denyNames = Array.isArray(req.body?.deny)
+      ? req.body.deny.filter((name) => CHANNEL_PERMISSIONS.includes(name))
+      : [];
+    const { allow, deny } = channelMasks(allowNames, denyNames);
+
+    if (!allow && !deny) {
+      await run('DELETE FROM channel_overrides WHERE channel_id = $1 AND role_id = $2', [
+        channel.id,
+        roleId,
+      ]);
+    } else {
+      await run(
+        `INSERT INTO channel_overrides (channel_id, role_id, allow, deny)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (channel_id, role_id) DO UPDATE SET allow = $3, deny = $4`,
+        [channel.id, roleId, allow, deny],
+      );
+    }
+
+    await broadcastGuild(channel.guild_id, {
+      type: 'channel:permissions',
+      guildId: channel.guild_id,
+      channelId: channel.id,
+    });
+    res.json({ override: { roleId, allow: allowNames, deny: denyNames } });
+  });
+
+  router.delete('/channels/:channelId', requireAuth, async (req, res) => {
+    const channel = await channelFor(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const access = await guildAccess(channel.guild_id, req.user.id, 'manageChannels');
+    if (!access.ok) return fail(res, access.status, access.error);
+    const blocked = await adminNeedsTwoFactor(channel.guild_id, access, req.user);
+    if (blocked) return fail(res, 403, blocked);
+    if (channel.type === 'text') {
+      const texts = await one(
+        "SELECT COUNT(*) AS n FROM channels WHERE guild_id = $1 AND type = 'text'",
+        [channel.guild_id],
+      );
+      if (texts.n <= 1) return fail(res, 400, 'Keep at least one text channel.');
+    }
+
+    await run('DELETE FROM channels WHERE id = $1', [channel.id]);
+    await auditLog(channel.guild_id, req.user.id, 'channel_delete', channel.id, channel.name);
+    await broadcastGuild(channel.guild_id, {
+      type: 'channel:delete',
+      guildId: channel.guild_id,
+      channelId: channel.id,
+    });
+    res.json({ ok: true });
+  });
+}

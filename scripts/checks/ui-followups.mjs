@@ -3,6 +3,7 @@
 // It starts nothing itself. Point UI_BASE at a running server with sign-up on
 // and mail off (the CI call job does this).
 import { chromium } from 'playwright';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -12,11 +13,127 @@ const BASE = String(process.env.UI_BASE || process.env.CALL_BASE || 'http://127.
 );
 const STAMP = Date.now().toString(36);
 const PASSWORD = 'Cove-ui-test-2026';
+const GIF_URL = 'https://media.giphy.com/media/uiTestGif/giphy.gif';
+const GIF_PREVIEW =
+  'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22120%22 height=%2264%22%3E%3Crect width=%22120%22 height=%2264%22 fill=%22%235865f2%22/%3E%3C/svg%3E';
 let failures = 0;
 
 function note(ok, label, detail = '') {
   if (!ok) failures += 1;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${detail ? ` — ${detail}` : ''}`);
+}
+
+async function visible(locator, timeout = 10000) {
+  return locator
+    .first()
+    .waitFor({ state: 'visible', timeout })
+    .then(() => true)
+    .catch(() => false);
+}
+
+async function hidden(locator, timeout = 5000) {
+  return locator
+    .first()
+    .waitFor({ state: 'hidden', timeout })
+    .then(() => true)
+    .catch(() => false);
+}
+
+async function untilValue(locator, test, timeout = 5000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    const value = await locator.inputValue().catch(() => null);
+    if (value !== null && test(value)) return value;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return null;
+}
+
+async function mockGifPicker(page, messagePattern, recipient) {
+  await page.route('**/api/gifs/trending', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        results: [{ id: 'ui-gif', title: 'Party Parrot', url: GIF_URL, preview: GIF_PREVIEW }],
+      }),
+    }),
+  );
+  await page.route(messagePattern, async (route) => {
+    const request = route.request();
+    if (request.method() !== 'POST') return route.continue();
+    let body = {};
+    try {
+      body = request.postDataJSON() ?? {};
+    } catch {
+      body = {};
+    }
+    if (!body?.gif) return route.continue();
+    await route.fulfill({
+      status: 201,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        message: {
+          id: body.id,
+          ...recipient,
+          content: '',
+          createdAt: Date.now(),
+          editedAt: null,
+          reactions: {},
+          mediaUrl: body.gif,
+          mediaType: 'image',
+          mediaName: null,
+          mediaSize: null,
+          pending: false,
+        },
+      }),
+    });
+  });
+}
+
+async function pickGif(page) {
+  await page.getByRole('button', { name: 'Search for a GIF' }).first().click();
+  const input = page.getByPlaceholder('Search GIFs');
+  const opened = await visible(input, 5000);
+  if (!opened) return { opened: false, shown: false, body: null, closed: false };
+  const result = page.getByRole('button', { name: 'Party Parrot' });
+  const shown = await visible(result, 5000);
+  if (!shown) return { opened, shown: false, body: null, closed: false };
+  const responsePromise = page
+    .waitForResponse(
+      (response) =>
+        response.request().method() === 'POST' &&
+        (response.request().postData() ?? '').includes('"gif"') &&
+        response.ok(),
+      { timeout: 8000 },
+    )
+    .catch(() => null);
+  await result.click();
+  const response = await responsePromise;
+  let body = null;
+  try {
+    body = response?.request().postDataJSON() ?? null;
+  } catch {
+    body = null;
+  }
+  const closed = await hidden(input, 5000);
+  return { opened, shown, body, closed };
+}
+
+async function uploadAttachment(page, filePath, name) {
+  const responsePromise = page
+    .waitForResponse(
+      (response) =>
+        response.url().includes('/api/media?kind=file') &&
+        response.request().method() === 'POST',
+      { timeout: 10000 },
+    )
+    .catch(() => null);
+  await page.locator('input[type="file"]').first().setInputFiles(filePath);
+  const response = await responsePromise;
+  const uploaded = Boolean(response?.ok());
+  const chip = uploaded && (await visible(page.getByText(name, { exact: true }), 10000));
+  return { uploaded, chip };
 }
 
 async function api(context, method, pathname, data) {
@@ -187,6 +304,7 @@ let owner = null;
 let member = null;
 let third = null;
 let switcher = null;
+let attachmentFile = null;
 try {
   const config = await fetch(`${BASE}/api/config`);
   note(config.ok, 'the server answers', BASE);
@@ -599,6 +717,190 @@ try {
     );
   }
 
+  // Mentions, files, emoji and GIFs all use the real message box.
+  const composer = owner.page.locator('textarea').first();
+  await composer.waitFor({ timeout: 15000 });
+  await composer.fill('@');
+  const mentionMenu = owner.page.getByRole('listbox', { name: 'Mention someone' });
+  const mentionOpen = await visible(mentionMenu, 5000);
+  note(mentionOpen, 'typing @ opens the mention menu');
+  if (mentionOpen) {
+    const mentionOption = owner.page
+      .getByRole('option')
+      .filter({ hasText: `@${member.username}` })
+      .first();
+    const optionShown = await visible(mentionOption, 5000);
+    note(optionShown, 'the mention menu lists the member');
+    if (optionShown) {
+      await mentionOption.click();
+      const value = await untilValue(composer, (text) => text.includes(`@${member.username} `));
+      note(value !== null, 'picking a mention adds the username to the message box', value ?? '');
+      note(await hidden(mentionMenu, 3000), 'picking a mention closes the mention menu');
+    }
+  }
+  await composer.fill('');
+
+  await owner.page.getByRole('button', { name: 'Emoji' }).first().click();
+  const emojiDialog = owner.page.getByRole('dialog', { name: 'Choose an emoji' });
+  const emojiOpen = await visible(emojiDialog, 5000);
+  note(emojiOpen, 'the emoji picker opens');
+  if (emojiOpen) {
+    await owner.page.getByLabel('Search emoji').fill('wave');
+    await emojiDialog.getByRole('button', { name: 'wave', exact: true }).click();
+    const value = await untilValue(composer, (text) => text.includes('👋'));
+    note(value !== null, 'picking an emoji adds it to the message box', value ?? '');
+    note(await hidden(emojiDialog, 3000), 'picking an emoji closes the picker');
+  }
+  await composer.fill('');
+
+  const channelGifPattern = `**/api/channels/${channel.id}/messages`;
+  await mockGifPicker(owner.page, channelGifPattern, {
+    channelId: channel.id,
+    authorId: owner.user.id,
+  });
+  const channelGif = await pickGif(owner.page);
+  note(channelGif.opened, 'the GIF picker opens');
+  note(channelGif.shown, 'the GIF picker shows a result');
+  note(
+    channelGif.body?.gif === GIF_URL,
+    'picking a GIF sends its address to the channel',
+    JSON.stringify(channelGif.body),
+  );
+  note(channelGif.closed, 'picking a GIF closes the picker');
+  await owner.page.unroute('**/api/gifs/trending').catch(() => undefined);
+  await owner.page.unroute(channelGifPattern).catch(() => undefined);
+
+  const attachName = `ui-attachment-${STAMP}.txt`;
+  attachmentFile = path.join(os.tmpdir(), attachName);
+  fs.writeFileSync(attachmentFile, `attachment test ${STAMP}\n`);
+  const firstUpload = await uploadAttachment(owner.page, attachmentFile, attachName);
+  note(firstUpload.uploaded, 'a picked file uploads from the message box');
+  note(firstUpload.chip, 'the uploaded file shows as an attachment chip');
+  if (firstUpload.chip) {
+    const removeChip = owner.page.getByRole('button', { name: `Remove ${attachName}` }).first();
+    if ((await removeChip.count()) > 0) await removeChip.click();
+    note(
+      await hidden(owner.page.getByText(attachName, { exact: true }), 4000),
+      'an attachment chip can be removed',
+    );
+  }
+  const secondUpload = await uploadAttachment(owner.page, attachmentFile, attachName);
+  note(secondUpload.uploaded && secondUpload.chip, 'a file can be attached again for a message');
+  if (secondUpload.uploaded && secondUpload.chip) {
+    const attachmentText = `attachment message ${STAMP}`;
+    await composer.fill(attachmentText);
+    const messagePosted = owner.page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/channels/${channel.id}/messages`) &&
+        response.request().method() === 'POST' &&
+        response.ok(),
+      { timeout: 10000 },
+    );
+    await owner.page.getByRole('button', { name: 'Send', exact: true }).click();
+    const sent = await messagePosted.catch(() => null);
+    let mediaIds = [];
+    try {
+      mediaIds = sent?.request().postDataJSON()?.mediaIds ?? [];
+    } catch {
+      mediaIds = [];
+    }
+    note(
+      Array.isArray(mediaIds) && mediaIds.length === 1,
+      'a message sends with its attachment',
+      JSON.stringify(mediaIds),
+    );
+    note(
+      await visible(owner.page.getByText(attachmentText).last(), 10000),
+      'the sent attachment message appears',
+    );
+  }
+
+  // The DM composer uses the same shared parts.
+  const dmForComposer = await api(owner.context, 'POST', '/api/dms', { userId: member.user.id });
+  const dmIdForComposer = dmForComposer.body?.dm?.id ?? dmForComposer.body?.id;
+  note(Boolean(dmIdForComposer), 'a direct message opens for composer checks');
+  if (dmIdForComposer) {
+    await owner.page.goto(`${BASE}/dm/${dmIdForComposer}`, { waitUntil: 'domcontentloaded' });
+    const dmComposer = owner.page.locator('textarea').first();
+    await dmComposer.waitFor({ timeout: 15000 });
+    await dmComposer.fill('@');
+    const dmMentionOpen = await visible(
+      owner.page.getByRole('listbox', { name: 'Mention someone' }),
+      5000,
+    );
+    note(dmMentionOpen, 'the DM composer opens its mention menu');
+    if (dmMentionOpen) {
+      const option = owner.page
+        .getByRole('option')
+        .filter({ hasText: `@${member.username}` })
+        .first();
+      if (await visible(option, 5000)) {
+        await option.click();
+        const value = await untilValue(dmComposer, (text) => text.includes(`@${member.username} `));
+        note(value !== null, 'picking a DM mention adds the username', value ?? '');
+      } else {
+        note(false, 'the DM mention menu lists the member');
+      }
+    }
+    await dmComposer.fill('');
+
+    await owner.page.getByRole('button', { name: 'Emoji' }).first().click();
+    const dmEmoji = owner.page.getByRole('dialog', { name: 'Choose an emoji' });
+    const dmEmojiOpen = await visible(dmEmoji, 5000);
+    if (dmEmojiOpen) {
+      await owner.page.getByLabel('Search emoji').fill('wave');
+      await dmEmoji.getByRole('button', { name: 'wave', exact: true }).click();
+      const value = await untilValue(dmComposer, (text) => text.includes('👋'));
+      note(value !== null, 'picking a DM emoji adds it to the box', value ?? '');
+    } else {
+      note(false, 'the DM emoji picker opens');
+    }
+    await dmComposer.fill('');
+
+    const dmGifPattern = `**/api/dms/${dmIdForComposer}/messages`;
+    await mockGifPicker(owner.page, dmGifPattern, {
+      dmId: dmIdForComposer,
+      authorId: owner.user.id,
+    });
+    const dmGif = await pickGif(owner.page);
+    note(dmGif.opened && dmGif.shown, 'the DM GIF picker shows a result');
+    note(
+      dmGif.body?.gif === GIF_URL,
+      'picking a DM GIF sends its address',
+      JSON.stringify(dmGif.body),
+    );
+    await owner.page.unroute('**/api/gifs/trending').catch(() => undefined);
+    await owner.page.unroute(dmGifPattern).catch(() => undefined);
+
+    const dmUpload = await uploadAttachment(owner.page, attachmentFile, attachName);
+    note(dmUpload.uploaded && dmUpload.chip, 'a file attaches in the DM composer');
+    if (dmUpload.uploaded && dmUpload.chip) {
+      const dmText = `dm attachment ${STAMP}`;
+      await dmComposer.fill(dmText);
+      const dmPosted = owner.page.waitForResponse(
+        (response) =>
+          response.url().endsWith(`/api/dms/${dmIdForComposer}/messages`) &&
+          response.request().method() === 'POST' &&
+          response.ok(),
+        { timeout: 10000 },
+      );
+      await owner.page.getByRole('button', { name: 'Send', exact: true }).click();
+      const sent = await dmPosted.catch(() => null);
+      let mediaIds = [];
+      try {
+        mediaIds = sent?.request().postDataJSON()?.mediaIds ?? [];
+      } catch {
+        mediaIds = [];
+      }
+      note(
+        Array.isArray(mediaIds) && mediaIds.length === 1,
+        'a DM sends with its attachment',
+        JSON.stringify(mediaIds),
+      );
+      note(await visible(owner.page.getByText(dmText).last(), 10000), 'the sent DM attachment message appears');
+    }
+  }
+
   await owner.page.goto(`${BASE}/settings/account`, { waitUntil: 'domcontentloaded' });
   const plusButton = owner.page.getByRole('button', { name: /Choose Cove Plus/ }).first();
   const planShown = await plusButton
@@ -700,6 +1002,50 @@ try {
     .then(() => true)
     .catch(() => false);
   note(cardLine, 'the privacy page names Stripe and the card handling');
+
+  // The reset page keeps its own address and title even while signed in.
+  await owner.page.goto(`${BASE}/reset`, { waitUntil: 'domcontentloaded' });
+  const resetHeading = owner.page.getByRole('heading', { name: 'Forgot your password?' });
+  const resetShown = await resetHeading
+    .waitFor({ timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  await owner.page.waitForTimeout(500);
+  note(resetShown, 'the reset page opens while signed in');
+  note(
+    new URL(owner.page.url()).pathname === '/reset',
+    'the reset page keeps its address',
+    new URL(owner.page.url()).pathname,
+  );
+  note(
+    (await owner.page.title()) === 'Reset password — Cove',
+    'the reset page keeps its title',
+    await owner.page.title(),
+  );
+  await owner.page.reload({ waitUntil: 'domcontentloaded' });
+  const resetAfterReload = await resetHeading
+    .waitFor({ timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  note(
+    resetAfterReload && new URL(owner.page.url()).pathname === '/reset',
+    'a reload stays on the reset page',
+    new URL(owner.page.url()).pathname,
+  );
+  const guestReset = await browser.newContext();
+  const guestResetPage = await guestReset.newPage();
+  await guestResetPage.goto(`${BASE}/reset`, { waitUntil: 'domcontentloaded' });
+  const guestResetShown = await visible(
+    guestResetPage.getByRole('heading', { name: 'Forgot your password?' }),
+    10000,
+  );
+  note(guestResetShown, 'the reset page opens while signed out');
+  note(
+    new URL(guestResetPage.url()).pathname === '/reset',
+    'the signed-out reset page keeps its address',
+    new URL(guestResetPage.url()).pathname,
+  );
+  await guestReset.close().catch(() => undefined);
 
   /* ------------------------------------------------------------ group dms */
 
@@ -2104,6 +2450,7 @@ try {
     }
   }
 } finally {
+  if (attachmentFile) fs.rmSync(attachmentFile, { force: true });
   await cleanup(switcher);
   await cleanup(third);
   await cleanup(member);
