@@ -47,17 +47,23 @@ export async function checkPoll(ctx) {
         response.ok(),
       { timeout: 10000 },
     );
-    await owner.page.getByRole('button', { name: /Cake/ }).first().click();
+    const chosen = owner.page.getByRole('button', { name: /Cake/ }).first();
+    await chosen.click();
     const voteSaved = await voted.then(() => true).catch(() => false);
     note(voteSaved, 'a poll vote is saved');
-    await owner.page.waitForTimeout(300);
-    note(
-      (await owner.page
-        .getByRole('button', { name: /Cake/ })
-        .first()
-        .getAttribute('aria-pressed')) === 'true',
-      'the chosen answer is marked',
-    );
+    await owner.page
+      .waitForFunction(
+        () => {
+          const button = [...document.querySelectorAll('button[aria-pressed]')].find((node) =>
+            /Cake/.test(node.textContent ?? ''),
+          );
+          return button?.getAttribute('aria-pressed') === 'true';
+        },
+        null,
+        { timeout: 5000 },
+      )
+      .catch(() => undefined);
+    note((await chosen.getAttribute('aria-pressed')) === 'true', 'the chosen answer is marked');
   } else {
     skip('poll creation and vote checks', 'the poll button was not shown');
   }

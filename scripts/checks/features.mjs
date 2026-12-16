@@ -29,22 +29,49 @@ import { runReportAndSessionChecks } from './features/specs/reportsDevices.mjs';
 import { runDraftAndScheduledChecks } from './features/specs/draftsScheduled.mjs';
 import { runAppearanceLayoutAndPageChecks } from './features/specs/appearancePages.mjs';
 
+const STEPS = [
+  ['account.mjs — account and billing', runAccountAndBillingChecks],
+  ['guild.mjs — guilds and templates', runGuildAndTemplateChecks],
+  ['roles.mjs — roles and reactions', runRoleAndReactionChecks],
+  ['repliesDm.mjs — replies, hangouts and DMs', runReplyHangoutDmChecks],
+  ['limits.mjs — search, upload and access', runSearchUploadAndAccessChecks],
+  ['notices.mjs — mentions and notices', runMentionAndNoticeChecks],
+  ['hangoutVoice.mjs — hangout voice', runHangoutVoiceChecks],
+  ['emojiSaved.mjs — emoji and saved', runEmojiAndSavedChecks],
+  ['polls.mjs — polls', runPollChecks],
+  ['discordImport.mjs — Discord import', runDiscordImportChecks],
+  ['metrics.mjs — first-week metrics', runFirstWeekMetricChecks],
+  ['groupDms.mjs — group DMs', runGroupDmChecks],
+  ['noticesCalls.mjs — group notices, invites and calls', runGroupNoticeInviteCallChecks],
+  ['reportsDevices.mjs — reports and sessions', runReportAndSessionChecks],
+  ['draftsScheduled.mjs — drafts and scheduled', runDraftAndScheduledChecks],
+  ['appearancePages.mjs — appearance, layout and pages', runAppearanceLayoutAndPageChecks],
+];
+
+function stopAt(step, error) {
+  if (error instanceof Error) {
+    error.message = `feature check stopped at ${step}: ${error.message}`;
+    return error;
+  }
+  return new Error(`feature check stopped at ${step}: ${String(error)}`);
+}
+
 test('server features', ALLOWED ? {} : { skip: SKIP }, async (t) => {
-  const ctx = await createFeatureContext(t);
-  await runAccountAndBillingChecks(ctx);
-  await runGuildAndTemplateChecks(ctx);
-  await runRoleAndReactionChecks(ctx);
-  await runReplyHangoutDmChecks(ctx);
-  await runSearchUploadAndAccessChecks(ctx);
-  await runMentionAndNoticeChecks(ctx);
-  await runHangoutVoiceChecks(ctx);
-  await runEmojiAndSavedChecks(ctx);
-  await runPollChecks(ctx);
-  await runDiscordImportChecks(ctx);
-  await runFirstWeekMetricChecks(ctx);
-  await runGroupDmChecks(ctx);
-  await runGroupNoticeInviteCallChecks(ctx);
-  await runReportAndSessionChecks(ctx);
-  await runDraftAndScheduledChecks(ctx);
-  await runAppearanceLayoutAndPageChecks(ctx);
+  const setupStep = 'setup.mjs — throwaway server and accounts';
+  t.diagnostic(`feature step ${setupStep}`);
+  let ctx;
+  try {
+    ctx = await createFeatureContext(t);
+  } catch (error) {
+    throw stopAt(setupStep, error);
+  }
+  for (const [index, [name, run]] of STEPS.entries()) {
+    const step = `${index + 1}/${STEPS.length} ${name}`;
+    t.diagnostic(`feature step ${step}`);
+    try {
+      await run(ctx);
+    } catch (error) {
+      throw stopAt(step, error);
+    }
+  }
 });

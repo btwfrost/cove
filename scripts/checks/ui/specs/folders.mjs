@@ -251,7 +251,6 @@ export async function checkRailFolders(ctx) {
                 clientY: box.y + box.height / 2,
               };
               await phoneFolder.dispatchEvent('pointerdown', touch);
-              await phonePage.waitForTimeout(700);
               const phoneMenu = phonePage.getByRole('menu', { name: `${folderName} options` });
               const phoneMenuShown = await phoneMenu
                 .waitFor({ timeout: 3000 })
@@ -260,7 +259,8 @@ export async function checkRailFolders(ctx) {
               note(phoneMenuShown, 'touch long-press opens the folder menu');
               await phoneFolder.dispatchEvent('pointerup', touch).catch(() => undefined);
               await phonePage.keyboard.press('Escape');
-              await phonePage.waitForTimeout(850);
+              // The app ignores folder clicks for 800ms after a long press.
+              await phonePage.waitForTimeout(1000);
             } else {
               skip('touch long-press folder menu', 'the folder button had no box');
             }

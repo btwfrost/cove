@@ -12,6 +12,25 @@ function inside(box, width = PHONE.width, height = PHONE.height) {
   );
 }
 
+/** Waits for finite dialog animations to finish before measuring the box. */
+async function settledBox(locator) {
+  const target = locator.first();
+  await target
+    .evaluate((node) =>
+      Promise.all(
+        node
+          .getAnimations({ subtree: true })
+          .filter((animation) => {
+            const endTime = animation.effect?.getComputedTiming?.().endTime;
+            return typeof endTime === 'number' && Number.isFinite(endTime);
+          })
+          .map((animation) => animation.finished.catch(() => undefined)),
+      ),
+    )
+    .catch(() => undefined);
+  return target.boundingBox();
+}
+
 /**
  * One reusable phone viewport pass over the main signed-in screens: the
  * channel view and composer, the member list, the Inbox, the group safety and
@@ -126,9 +145,7 @@ export async function checkPhoneLayout(ctx) {
         const inboxShown = await visible(inbox, 8000);
         note(inboxShown, 'the Inbox opens on a phone');
         if (inboxShown) {
-          // Let the sheet finish its short open animation before measuring it.
-          await page.waitForTimeout(350);
-          const inboxBox = await inbox.boundingBox();
+          const inboxBox = await settledBox(inbox);
           note(inboxBox?.x >= -1 && inboxBox?.x + inboxBox?.width <= PHONE.width + 1,
             'the Inbox fits the phone width',
             JSON.stringify(inboxBox));
@@ -175,8 +192,7 @@ export async function checkPhoneLayout(ctx) {
           const safetyShown = await visible(safety, 8000);
           note(safetyShown, 'group safety opens on a phone');
           if (safetyShown) {
-            await page.waitForTimeout(350);
-            const box = await safety.boundingBox();
+            const box = await settledBox(safety);
             note(inside(box), 'the group safety dialog fits the phone screen', JSON.stringify(box));
             note(
               await visible(safety.getByRole('button', { name: 'Report this group' }), 4000),
@@ -197,8 +213,7 @@ export async function checkPhoneLayout(ctx) {
           const settingsShown = await visible(settings, 8000);
           note(settingsShown, 'group settings open on a phone');
           if (settingsShown) {
-            await page.waitForTimeout(350);
-            const box = await settings.boundingBox();
+            const box = await settledBox(settings);
             note(inside(box), 'the group settings dialog fits the phone screen', JSON.stringify(box));
             note(
               await visible(settings.getByLabel('Group name'), 4000),

@@ -1,5 +1,32 @@
 import { BASE, STAMP, note, api, makeAccount } from '../harness.mjs';
 
+function waitForSocketReady(page, timeout = 15000) {
+  return new Promise((resolve) => {
+    const handlers = new Map();
+    let settled = false;
+    let timer = null;
+    const finish = (ready) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      page.off('websocket', onSocket);
+      for (const [ws, handler] of handlers) ws.off('framereceived', handler);
+      resolve(ready);
+    };
+    const onSocket = (ws) => {
+      const onFrame = (frame) => {
+        const text =
+          typeof frame.payload === 'string' ? frame.payload : frame.payload?.toString?.('utf8');
+        if (text?.includes('"type":"ready"')) finish(true);
+      };
+      handlers.set(ws, onFrame);
+      ws.on('framereceived', onFrame);
+    };
+    page.on('websocket', onSocket);
+    timer = setTimeout(() => finish(false), timeout);
+  });
+}
+
 export async function setupWorkspace(ctx) {
   const { browser } = ctx;
   const config = await fetch(`${BASE}/api/config`);
@@ -77,12 +104,14 @@ export async function setupWorkspace(ctx) {
   note(joined.status === 200, 'the member joined', String(joined.status));
 
   // The member list puts people in a role group only while they are online.
+  // Wait for the member's socket ready frame instead of sleeping.
+  const socketReady = waitForSocketReady(member.page);
   await member.page.goto(`${BASE}/g/${guild.id}/${channel.id}`, { waitUntil: 'domcontentloaded' });
   await member.page
     .getByRole('heading', { name: channel.name })
     .waitFor({ timeout: 20000 })
     .catch(() => null);
-  await member.page.waitForTimeout(1200);
+  if (!(await socketReady)) throw new Error('the member socket did not open for presence');
 
   const assigned = await api(
     owner.context,

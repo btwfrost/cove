@@ -71,32 +71,32 @@ export async function checkMessageActions(ctx) {
       );
       if (editButton) {
         await editButton.click();
-          const editor = row.locator('textarea');
-          const editorShown = await visible(editor, 5000);
-          note(editorShown, 'the edit box opens on the message');
-          if (editorShown) {
-            await editor.fill(editAfter);
-            const saved = page.waitForResponse(
-              (response) =>
-                response.url().endsWith(`/api/messages/${editMade.message.id}`) &&
-                response.request().method() === 'PATCH' &&
-                response.ok(),
-              { timeout: 10000 },
-            );
-            await row.getByRole('button', { name: 'Save', exact: true }).click();
-            note(await saved.then((r) => r.ok()).catch(() => false), 'the edit is saved');
-            note(
-              await visible(row.getByText(editAfter, { exact: true }), 6000),
-              'the edited text shows in the channel',
-            );
-            note(
-              (await row.getByText('(edited)', { exact: true }).count()) > 0,
-              'the edited message shows the edited mark',
-            );
-            note(
-              (await row.getByText(editBefore, { exact: true }).count()) === 0,
-              'the old text is replaced',
-            );
+        const editor = row.locator('textarea');
+        const editorShown = await visible(editor, 5000);
+        note(editorShown, 'the edit box opens on the message');
+        if (editorShown) {
+          await editor.fill(editAfter);
+          const saved = page.waitForResponse(
+            (response) =>
+              response.url().endsWith(`/api/messages/${editMade.message.id}`) &&
+              response.request().method() === 'PATCH' &&
+              response.ok(),
+            { timeout: 10000 },
+          );
+          await row.getByRole('button', { name: 'Save', exact: true }).click();
+          note(await saved.then((r) => r.ok()).catch(() => false), 'the edit is saved');
+          note(
+            await visible(row.getByText(editAfter, { exact: true }), 6000),
+            'the edited text shows in the channel',
+          );
+          note(
+            (await row.getByText('(edited)', { exact: true }).count()) > 0,
+            'the edited message shows the edited mark',
+          );
+          note(
+            (await row.getByText(editBefore, { exact: true }).count()) === 0,
+            'the old text is replaced',
+          );
         } else {
           skip('edit save checks', 'the edit box did not open');
         }
@@ -116,42 +116,42 @@ export async function checkMessageActions(ctx) {
       );
       if (addReaction) {
         await addReaction.click();
-          const emojiButton = row.getByRole('button', { name: '👍', exact: true });
-          const pickerShown = await visible(emojiButton, 4000);
-          note(pickerShown, 'the reaction picker opens');
-          if (pickerShown) {
-            const added = page.waitForResponse(
+        const emojiButton = row.getByRole('button', { name: '👍', exact: true });
+        const pickerShown = await visible(emojiButton, 4000);
+        note(pickerShown, 'the reaction picker opens');
+        if (pickerShown) {
+          const added = page.waitForResponse(
+            (response) =>
+              response.url().endsWith(`/api/messages/${reactMade.message.id}/reactions`) &&
+              response.request().method() === 'POST' &&
+              response.ok(),
+            { timeout: 10000 },
+          );
+          await emojiButton.click();
+          note(await added.then((r) => r.ok()).catch(() => false), 'the reaction is saved');
+          const reaction = row.getByTitle('1 reaction', { exact: true });
+          note(
+            await visible(reaction, 6000),
+            'the reaction shows with its count on the message',
+          );
+          if (await visible(reaction, 1000)) {
+            const removed = page.waitForResponse(
               (response) =>
                 response.url().endsWith(`/api/messages/${reactMade.message.id}/reactions`) &&
                 response.request().method() === 'POST' &&
                 response.ok(),
               { timeout: 10000 },
             );
-            await emojiButton.click();
-            note(await added.then((r) => r.ok()).catch(() => false), 'the reaction is saved');
-            const reaction = row.getByTitle('1 reaction', { exact: true });
+            await reaction.click();
             note(
-              await visible(reaction, 6000),
-              'the reaction shows with its count on the message',
+              await removed.then((r) => r.ok()).catch(() => false),
+              'clicking the reaction again removes it',
             );
-            if (await visible(reaction, 1000)) {
-              const removed = page.waitForResponse(
-                (response) =>
-                  response.url().endsWith(`/api/messages/${reactMade.message.id}/reactions`) &&
-                  response.request().method() === 'POST' &&
-                  response.ok(),
-                { timeout: 10000 },
-              );
-              await reaction.click();
-              note(
-                await removed.then((r) => r.ok()).catch(() => false),
-                'clicking the reaction again removes it',
-              );
-              note(
-                await hidden(row.getByTitle('1 reaction', { exact: true }), 5000),
-                'the reaction count goes away',
-              );
-            }
+            note(
+              await hidden(row.getByTitle('1 reaction', { exact: true }), 5000),
+              'the reaction count goes away',
+            );
+          }
         } else {
           skip('reaction toggle checks', 'the reaction picker did not open');
         }
@@ -173,104 +173,104 @@ export async function checkMessageActions(ctx) {
       );
       if (replyButton) {
         await replyButton.click();
-          const replyBanner = page.getByText(`Replying to ${owner.displayName}`, { exact: true });
-          const bannerShown = await visible(replyBanner, 5000);
-          note(bannerShown, 'Reply puts the reply target above the message box');
-          note(
-            await visible(page.getByRole('button', { name: 'Cancel reply' }).first(), 3000),
-            'the reply target can be cancelled',
+        const replyBanner = page.getByText(`Replying to ${owner.displayName}`, { exact: true });
+        const bannerShown = await visible(replyBanner, 5000);
+        note(bannerShown, 'Reply puts the reply target above the message box');
+        note(
+          await visible(page.getByRole('button', { name: 'Cancel reply' }).first(), 3000),
+          'the reply target can be cancelled',
+        );
+        if (bannerShown) {
+          const channelPosted = page.waitForResponse(
+            (response) =>
+              response.url().endsWith(`/api/channels/${channel.id}/messages`) &&
+              response.request().method() === 'POST' &&
+              response.ok(),
+            { timeout: 10000 },
           );
-          if (bannerShown) {
-            const channelPosted = page.waitForResponse(
-              (response) =>
-                response.url().endsWith(`/api/channels/${channel.id}/messages`) &&
-                response.request().method() === 'POST' &&
-                response.ok(),
-              { timeout: 10000 },
-            );
-            await composer.fill(channelReplyText);
-            await composer.press('Enter');
-            const channelResponse = await channelPosted.catch(() => null);
-            let channelReply = null;
-            try {
-              channelReply = (await channelResponse?.json())?.message ?? null;
-            } catch {
-              channelReply = null;
-            }
-            if (channelReply?.id) created.push(channelReply.id);
-            note(Boolean(channelReply?.id), 'a reply is sent from the channel message box');
-            note(
-              await visible(page.getByText(channelReplyText, { exact: true }).last(), 8000),
-              'the reply shows in the channel',
-            );
-            const replyCount = parentRow.getByRole('button', { name: /^1 reply$/ });
-            const countShown = await visible(replyCount, 8000);
-            note(countShown, 'the parent message shows its reply count');
-            if (countShown) {
-              await replyCount.click();
-              const threadPanel = page.locator('[data-thread-panel]');
-              const threadShown = await visible(threadPanel, 8000);
-              note(threadShown, 'the thread panel opens from the reply count');
-              if (threadShown) {
-                note(
-                  await visible(threadPanel.getByText(parentText, { exact: true }).first(), 5000),
-                  'the thread panel shows the parent message',
+          await composer.fill(channelReplyText);
+          await composer.press('Enter');
+          const channelResponse = await channelPosted.catch(() => null);
+          let channelReply = null;
+          try {
+            channelReply = (await channelResponse?.json())?.message ?? null;
+          } catch {
+            channelReply = null;
+          }
+          if (channelReply?.id) created.push(channelReply.id);
+          note(Boolean(channelReply?.id), 'a reply is sent from the channel message box');
+          note(
+            await visible(page.getByText(channelReplyText, { exact: true }).last(), 8000),
+            'the reply shows in the channel',
+          );
+          const replyCount = parentRow.getByRole('button', { name: /^1 reply$/ });
+          const countShown = await visible(replyCount, 8000);
+          note(countShown, 'the parent message shows its reply count');
+          if (countShown) {
+            await replyCount.click();
+            const threadPanel = page.locator('[data-thread-panel]');
+            const threadShown = await visible(threadPanel, 8000);
+            note(threadShown, 'the thread panel opens from the reply count');
+            if (threadShown) {
+              note(
+                await visible(threadPanel.getByText(parentText, { exact: true }).first(), 5000),
+                'the thread panel shows the parent message',
+              );
+              note(
+                await visible(
+                  threadPanel.getByText(channelReplyText, { exact: true }).first(),
+                  5000,
+                ),
+                'the thread panel shows the channel reply',
+              );
+              const threadBox = threadPanel.getByPlaceholder('Reply in thread');
+              const threadBoxShown = await visible(threadBox, 5000);
+              note(threadBoxShown, 'the thread panel has its own reply box');
+              if (threadBoxShown) {
+                const threadPosted = page.waitForResponse(
+                  (response) =>
+                    response.url().endsWith(`/api/channels/${channel.id}/messages`) &&
+                    response.request().method() === 'POST' &&
+                    response.ok(),
+                  { timeout: 10000 },
                 );
+                await threadBox.fill(threadReplyText);
+                const sendReply = threadPanel.getByTitle('Send reply', { exact: true });
+                await visible(sendReply, 3000);
+                await sendReply.click();
+                const threadResponse = await threadPosted.catch(() => null);
+                let threadReply = null;
+                try {
+                  threadReply = (await threadResponse?.json())?.message ?? null;
+                } catch {
+                  threadReply = null;
+                }
+                if (threadReply?.id) created.push(threadReply.id);
+                note(Boolean(threadReply?.id), 'a message is sent inside the thread');
                 note(
                   await visible(
-                    threadPanel.getByText(channelReplyText, { exact: true }).first(),
-                    5000,
+                    threadPanel.getByText(threadReplyText, { exact: true }).first(),
+                    8000,
                   ),
-                  'the thread panel shows the channel reply',
+                  'the new thread message shows in the thread',
                 );
-                const threadBox = threadPanel.getByPlaceholder('Reply in thread');
-                const threadBoxShown = await visible(threadBox, 5000);
-                note(threadBoxShown, 'the thread panel has its own reply box');
-                if (threadBoxShown) {
-                  const threadPosted = page.waitForResponse(
-                    (response) =>
-                      response.url().endsWith(`/api/channels/${channel.id}/messages`) &&
-                      response.request().method() === 'POST' &&
-                      response.ok(),
-                    { timeout: 10000 },
-                  );
-                  await threadBox.fill(threadReplyText);
-                  const sendReply = threadPanel.getByTitle('Send reply', { exact: true });
-                  await visible(sendReply, 3000);
-                  await sendReply.click();
-                  const threadResponse = await threadPosted.catch(() => null);
-                  let threadReply = null;
-                  try {
-                    threadReply = (await threadResponse?.json())?.message ?? null;
-                  } catch {
-                    threadReply = null;
-                  }
-                  if (threadReply?.id) created.push(threadReply.id);
-                  note(Boolean(threadReply?.id), 'a message is sent inside the thread');
-                  note(
-                    await visible(
-                      threadPanel.getByText(threadReplyText, { exact: true }).first(),
-                      8000,
-                    ),
-                    'the new thread message shows in the thread',
-                  );
-                  note(
-                    await visible(threadPanel.getByText('2 replies', { exact: true }).first(), 5000),
-                    'the thread count includes the new reply',
-                  );
-                } else {
-                  skip('thread send checks', 'the thread reply box did not open');
-                }
-                const closeThread = threadPanel.getByLabel('Close thread');
-                if (await visible(closeThread, 2000)) await closeThread.click();
-                note(await hidden(threadPanel, 5000), 'the thread panel closes');
+                note(
+                  await visible(threadPanel.getByText('2 replies', { exact: true }).first(), 5000),
+                  'the thread count includes the new reply',
+                );
               } else {
-                skip('thread panel checks', 'the thread panel did not open');
+                skip('thread send checks', 'the thread reply box did not open');
               }
+              const closeThread = threadPanel.getByLabel('Close thread');
+              if (await visible(closeThread, 2000)) await closeThread.click();
+              note(await hidden(threadPanel, 5000), 'the thread panel closes');
+            } else {
+              skip('thread panel checks', 'the thread panel did not open');
             }
-          } else {
-            skip('reply send checks', 'the reply target banner did not open');
           }
+        } else {
+          skip('reply send checks', 'the reply target banner did not open');
+        }
       }
     }
 
@@ -288,53 +288,53 @@ export async function checkMessageActions(ctx) {
         'the message to pin is shown',
       );
       if (pinButton) {
-          const pinned = page.waitForResponse(
-            (response) =>
-              response.url().endsWith(`/api/messages/${pinMade.message.id}/pin`) &&
-              response.request().method() === 'PUT' &&
-              response.ok(),
-            { timeout: 10000 },
-          );
-          await pinButton.click();
-          note(await pinned.then((r) => r.ok()).catch(() => false), 'the pin is saved');
+        const pinned = page.waitForResponse(
+          (response) =>
+            response.url().endsWith(`/api/messages/${pinMade.message.id}/pin`) &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await pinButton.click();
+        note(await pinned.then((r) => r.ok()).catch(() => false), 'the pin is saved');
+        note(
+          await visible(row.getByTitle('Pinned message', { exact: true }), 6000),
+          'the message shows a pinned mark',
+        );
+        await page.getByRole('button', { name: 'Pinned messages' }).first().click();
+        const panel = page.getByRole('dialog', { name: 'Pinned messages' });
+        const panelShown = await visible(panel, 8000);
+        note(panelShown, 'the pinned messages panel opens');
+        if (panelShown) {
+          const item = panel.locator('li', { hasText: pinText }).first();
           note(
-            await visible(row.getByTitle('Pinned message', { exact: true }), 6000),
-            'the message shows a pinned mark',
+            await visible(item, 6000),
+            'the pinned message appears in the pinned panel',
           );
-          await page.getByRole('button', { name: 'Pinned messages' }).first().click();
-          const panel = page.getByRole('dialog', { name: 'Pinned messages' });
-          const panelShown = await visible(panel, 8000);
-          note(panelShown, 'the pinned messages panel opens');
-          if (panelShown) {
-            const item = panel.locator('li', { hasText: pinText }).first();
-            note(
-              await visible(item, 6000),
-              'the pinned message appears in the pinned panel',
+          const unpin = panel.getByRole('button', { name: 'Unpin message' }).first();
+          if (await visible(unpin, 3000)) {
+            const unpinned = page.waitForResponse(
+              (response) =>
+                response.url().endsWith(`/api/messages/${pinMade.message.id}/pin`) &&
+                response.request().method() === 'DELETE' &&
+                response.ok(),
+              { timeout: 10000 },
             );
-            const unpin = panel.getByRole('button', { name: 'Unpin message' }).first();
-            if (await visible(unpin, 3000)) {
-              const unpinned = page.waitForResponse(
-                (response) =>
-                  response.url().endsWith(`/api/messages/${pinMade.message.id}/pin`) &&
-                  response.request().method() === 'DELETE' &&
-                  response.ok(),
-                { timeout: 10000 },
-              );
-              await unpin.click();
-              note(
-                await unpinned.then((r) => r.ok()).catch(() => false),
-                'the message can be unpinned from the panel',
-              );
-              note(await hidden(item, 5000), 'the unpinned message leaves the panel');
-            } else {
-              skip('unpin check', 'the unpin control was not shown');
-            }
-            const closePanel = panel.getByLabel('Close pinned messages');
-            if (await visible(closePanel, 2000)) await closePanel.click();
-            note(await hidden(panel, 5000), 'the pinned messages panel closes');
+            await unpin.click();
+            note(
+              await unpinned.then((r) => r.ok()).catch(() => false),
+              'the message can be unpinned from the panel',
+            );
+            note(await hidden(item, 5000), 'the unpinned message leaves the panel');
           } else {
-            skip('pinned panel checks', 'the pinned messages panel did not open');
+            skip('unpin check', 'the unpin control was not shown');
           }
+          const closePanel = panel.getByLabel('Close pinned messages');
+          if (await visible(closePanel, 2000)) await closePanel.click();
+          note(await hidden(panel, 5000), 'the pinned messages panel closes');
+        } else {
+          skip('pinned panel checks', 'the pinned messages panel did not open');
+        }
       }
     }
 
@@ -407,62 +407,62 @@ export async function checkMessageActions(ctx) {
         'the message to save is shown',
       );
       if (saveButton) {
-          const saved = page.waitForResponse(
-            (response) =>
-              response.url().endsWith(`/api/messages/${savedMade.message.id}/save`) &&
-              response.request().method() === 'PUT' &&
-              response.ok(),
-            { timeout: 10000 },
-          );
-          await saveButton.click();
-          note(await saved.then((r) => r.ok()).catch(() => false), 'the message is saved');
+        const saved = page.waitForResponse(
+          (response) =>
+            response.url().endsWith(`/api/messages/${savedMade.message.id}/save`) &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await saveButton.click();
+        note(await saved.then((r) => r.ok()).catch(() => false), 'the message is saved');
+        note(
+          await visible(row.getByTitle('Saved message', { exact: true }), 6000),
+          'the saved message shows a bookmark mark',
+        );
+        await page.getByRole('button', { name: 'Saved messages' }).first().click();
+        const panel = page.getByRole('dialog', { name: 'Saved messages' });
+        const panelShown = await visible(panel, 8000);
+        note(panelShown, 'the saved messages panel opens');
+        if (panelShown) {
+          const item = panel.locator('li', { hasText: savedText }).first();
           note(
-            await visible(row.getByTitle('Saved message', { exact: true }), 6000),
-            'the saved message shows a bookmark mark',
+            await visible(item, 6000),
+            'the saved message appears in the saved panel',
           );
-          await page.getByRole('button', { name: 'Saved messages' }).first().click();
-          const panel = page.getByRole('dialog', { name: 'Saved messages' });
-          const panelShown = await visible(panel, 8000);
-          note(panelShown, 'the saved messages panel opens');
-          if (panelShown) {
-            const item = panel.locator('li', { hasText: savedText }).first();
+          const savedSearch = panel.getByLabel('Search saved messages');
+          if (await visible(savedSearch, 3000)) {
+            await savedSearch.fill(tag);
             note(
-              await visible(item, 6000),
-              'the saved message appears in the saved panel',
+              await visible(item, 4000),
+              'the saved message can be found in the saved search',
             );
-            const savedSearch = panel.getByLabel('Search saved messages');
-            if (await visible(savedSearch, 3000)) {
-              await savedSearch.fill(tag);
-              note(
-                await visible(item, 4000),
-                'the saved message can be found in the saved search',
-              );
-              await savedSearch.fill('');
-            }
-            const remove = panel.getByRole('button', { name: 'Remove from saved' }).first();
-            if (await visible(remove, 3000)) {
-              const unsaved = page.waitForResponse(
-                (response) =>
-                  response.url().endsWith(`/api/messages/${savedMade.message.id}/save`) &&
-                  response.request().method() === 'DELETE' &&
-                  response.ok(),
-                { timeout: 10000 },
-              );
-              await remove.click();
-              note(
-                await unsaved.then((r) => r.ok()).catch(() => false),
-                'the message can be removed from saved',
-              );
-              note(await hidden(item, 5000), 'the removed message leaves the saved panel');
-            } else {
-              skip('remove saved check', 'the remove from saved control was not shown');
-            }
-            const closePanel = panel.getByLabel('Close saved messages');
-            if (await visible(closePanel, 2000)) await closePanel.click();
-            note(await hidden(panel, 5000), 'the saved messages panel closes');
-          } else {
-            skip('saved panel checks', 'the saved messages panel did not open');
+            await savedSearch.fill('');
           }
+          const remove = panel.getByRole('button', { name: 'Remove from saved' }).first();
+          if (await visible(remove, 3000)) {
+            const unsaved = page.waitForResponse(
+              (response) =>
+                response.url().endsWith(`/api/messages/${savedMade.message.id}/save`) &&
+                response.request().method() === 'DELETE' &&
+                response.ok(),
+              { timeout: 10000 },
+            );
+            await remove.click();
+            note(
+              await unsaved.then((r) => r.ok()).catch(() => false),
+              'the message can be removed from saved',
+            );
+            note(await hidden(item, 5000), 'the removed message leaves the saved panel');
+          } else {
+            skip('remove saved check', 'the remove from saved control was not shown');
+          }
+          const closePanel = panel.getByLabel('Close saved messages');
+          if (await visible(closePanel, 2000)) await closePanel.click();
+          note(await hidden(panel, 5000), 'the saved messages panel closes');
+        } else {
+          skip('saved panel checks', 'the saved messages panel did not open');
+        }
       }
     }
 
@@ -479,25 +479,25 @@ export async function checkMessageActions(ctx) {
       );
       if (deleteButton) {
         await deleteButton.click();
-          const confirmButton = row.getByTitle('Click again to delete this message', {
-            exact: true,
-          });
-          const confirmShown = await visible(confirmButton, 3000);
-          note(confirmShown, 'delete asks for a second click');
-          if (confirmShown) {
-            const deleted = page.waitForResponse(
-              (response) =>
-                response.url().endsWith(`/api/messages/${deleteMade.message.id}`) &&
-                response.request().method() === 'DELETE' &&
-                response.ok(),
-              { timeout: 10000 },
-            );
-            await confirmButton.click();
-            note(await deleted.then((r) => r.ok()).catch(() => false), 'the delete request succeeds');
-            note(await hidden(row, 6000), 'the deleted message leaves the channel');
-          } else {
-            skip('delete confirm check', 'the delete confirmation was not shown');
-          }
+        const confirmButton = row.getByTitle('Click again to delete this message', {
+          exact: true,
+        });
+        const confirmShown = await visible(confirmButton, 3000);
+        note(confirmShown, 'delete asks for a second click');
+        if (confirmShown) {
+          const deleted = page.waitForResponse(
+            (response) =>
+              response.url().endsWith(`/api/messages/${deleteMade.message.id}`) &&
+              response.request().method() === 'DELETE' &&
+              response.ok(),
+            { timeout: 10000 },
+          );
+          await confirmButton.click();
+          note(await deleted.then((r) => r.ok()).catch(() => false), 'the delete request succeeds');
+          note(await hidden(row, 6000), 'the deleted message leaves the channel');
+        } else {
+          skip('delete confirm check', 'the delete confirmation was not shown');
+        }
       }
     }
   } finally {

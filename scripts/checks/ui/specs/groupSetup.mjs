@@ -1,5 +1,22 @@
 import { BASE, STAMP, note, skip, api, makeAccount } from '../harness.mjs';
 
+function waitForDraftSave(page, scope, content) {
+  return page.waitForResponse(
+    (response) => {
+      if (response.url().endsWith('/api/drafts') && response.request().method() === 'PUT') {
+        try {
+          const body = JSON.parse(response.request().postData() ?? '{}');
+          return body.scope === scope && body.content === content;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    },
+    { timeout: 10000 },
+  );
+}
+
 export async function setupGroupDm(ctx) {
   const { browser, owner, member } = ctx;
   const third = await makeAccount(browser, 'ui_third');
@@ -89,13 +106,16 @@ export async function setupGroupDm(ctx) {
             note(boxShown, 'the group has its own message box');
             if (boxShown) {
               const draftText = 'Saved draft from the browser.';
+              const draftScope = `dm:${group.id}`;
+              const draftSave = waitForDraftSave(owner.page, draftScope, draftText);
               await box.fill(draftText);
-              await owner.page.waitForTimeout(750);
+              const draftResponse = await draftSave.catch(() => null);
               const draftSaved = await api(owner.context, 'GET', '/api/drafts');
               note(
-                draftSaved.body?.drafts?.some(
-                  (row) => row.scope === `dm:${group.id}` && row.content === draftText,
-                ),
+                Boolean(draftResponse?.ok()) &&
+                  draftSaved.body?.drafts?.some(
+                    (row) => row.scope === draftScope && row.content === draftText,
+                  ),
                 'a typed group message is saved as a draft',
               );
               const clockButton = owner.page
@@ -186,8 +206,12 @@ export async function setupGroupDm(ctx) {
                   } else {
                     skip('canceling a scheduled message', 'no scheduled message id was returned');
                   }
+                  const hadDraft = (await box.inputValue().catch(() => '')) !== '';
+                  const clearSave = hadDraft
+                    ? waitForDraftSave(owner.page, `dm:${group.id}`, '')
+                    : null;
                   await box.fill('');
-                  await owner.page.waitForTimeout(650);
+                  if (clearSave) await clearSave.catch(() => null);
                 } else {
                   skip('scheduling a group message', 'the schedule dialog did not open');
                 }

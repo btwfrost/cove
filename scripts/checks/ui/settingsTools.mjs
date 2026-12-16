@@ -22,7 +22,7 @@ export async function openSettings(page, labGuild, tab) {
     await visible(pane, 10000);
   }
   await pane.getByRole('button', { name: tab, exact: true }).click();
-  await page.waitForTimeout(200);
+  // Callers wait for the controls or text they need in the selected tab.
   return pane;
 }
 

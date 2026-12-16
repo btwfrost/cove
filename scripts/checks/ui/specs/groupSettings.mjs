@@ -71,8 +71,15 @@ export async function checkGroupSettings(ctx) {
         notifyState.body?.level === 'mentions',
         'the notice choice reaches the server',
       );
+      const notifyRestored = owner.page.waitForResponse(
+        (response) =>
+          response.url().endsWith(`/api/dms/${group.id}/notify`) &&
+          response.request().method() === 'PUT' &&
+          response.ok(),
+        { timeout: 10000 },
+      );
       await settingsDialog.getByRole('button', { name: 'All messages' }).click();
-      await owner.page.waitForTimeout(250);
+      await notifyRestored.catch(() => undefined);
     } else {
       skip('group notice choice checks', 'the notice choices were not shown');
     }
