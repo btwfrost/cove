@@ -1,0 +1,193 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { BASE, STAMP, note, visible, hidden, untilValue, api } from '../harness.mjs';
+import { GIF_URL, mockGifPicker, pickGif, uploadAttachment } from '../composerTools.mjs';
+
+export async function checkComposers(ctx) {
+  const { owner, member, channel } = ctx;
+  // Mentions, files, emoji and GIFs all use the real message box.
+  const composer = owner.page.locator('textarea').first();
+  await composer.waitFor({ timeout: 15000 });
+  await composer.fill('@');
+  const mentionMenu = owner.page.getByRole('listbox', { name: 'Mention someone' });
+  const mentionOpen = await visible(mentionMenu, 5000);
+  note(mentionOpen, 'typing @ opens the mention menu');
+  if (mentionOpen) {
+    const mentionOption = owner.page
+      .getByRole('option')
+      .filter({ hasText: `@${member.username}` })
+      .first();
+    const optionShown = await visible(mentionOption, 5000);
+    note(optionShown, 'the mention menu lists the member');
+    if (optionShown) {
+      await mentionOption.click();
+      const value = await untilValue(composer, (text) => text.includes(`@${member.username} `));
+      note(value !== null, 'picking a mention adds the username to the message box', value ?? '');
+      note(await hidden(mentionMenu, 3000), 'picking a mention closes the mention menu');
+    }
+  }
+  await composer.fill('');
+
+  await owner.page.getByRole('button', { name: 'Emoji' }).first().click();
+  const emojiDialog = owner.page.getByRole('dialog', { name: 'Choose an emoji' });
+  const emojiOpen = await visible(emojiDialog, 5000);
+  note(emojiOpen, 'the emoji picker opens');
+  if (emojiOpen) {
+    await owner.page.getByLabel('Search emoji').fill('wave');
+    await emojiDialog.getByRole('button', { name: 'wave', exact: true }).click();
+    const value = await untilValue(composer, (text) => text.includes('👋'));
+    note(value !== null, 'picking an emoji adds it to the message box', value ?? '');
+    note(await hidden(emojiDialog, 3000), 'picking an emoji closes the picker');
+  }
+  await composer.fill('');
+
+  const channelGifPattern = `**/api/channels/${channel.id}/messages`;
+  await mockGifPicker(owner.page, channelGifPattern, {
+    channelId: channel.id,
+    authorId: owner.user.id,
+  });
+  const channelGif = await pickGif(owner.page);
+  note(channelGif.opened, 'the GIF picker opens');
+  note(channelGif.shown, 'the GIF picker shows a result');
+  note(
+    channelGif.body?.gif === GIF_URL,
+    'picking a GIF sends its address to the channel',
+    JSON.stringify(channelGif.body),
+  );
+  note(channelGif.closed, 'picking a GIF closes the picker');
+  await owner.page.unroute('**/api/gifs/trending').catch(() => undefined);
+  await owner.page.unroute(channelGifPattern).catch(() => undefined);
+
+  const attachName = `ui-attachment-${STAMP}.txt`;
+  const attachmentFile = path.join(os.tmpdir(), attachName);
+  ctx.attachmentFile = attachmentFile;
+  fs.writeFileSync(attachmentFile, `attachment test ${STAMP}\n`);
+  const firstUpload = await uploadAttachment(owner.page, attachmentFile, attachName);
+  note(firstUpload.uploaded, 'a picked file uploads from the message box');
+  note(firstUpload.chip, 'the uploaded file shows as an attachment chip');
+  if (firstUpload.chip) {
+    const removeChip = owner.page.getByRole('button', { name: `Remove ${attachName}` }).first();
+    if ((await removeChip.count()) > 0) await removeChip.click();
+    note(
+      await hidden(owner.page.getByText(attachName, { exact: true }), 4000),
+      'an attachment chip can be removed',
+    );
+  }
+  const secondUpload = await uploadAttachment(owner.page, attachmentFile, attachName);
+  note(secondUpload.uploaded && secondUpload.chip, 'a file can be attached again for a message');
+  if (secondUpload.uploaded && secondUpload.chip) {
+    const attachmentText = `attachment message ${STAMP}`;
+    await composer.fill(attachmentText);
+    const messagePosted = owner.page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/channels/${channel.id}/messages`) &&
+        response.request().method() === 'POST' &&
+        response.ok(),
+      { timeout: 10000 },
+    );
+    await owner.page.getByRole('button', { name: 'Send', exact: true }).click();
+    const sent = await messagePosted.catch(() => null);
+    let mediaIds = [];
+    try {
+      mediaIds = sent?.request().postDataJSON()?.mediaIds ?? [];
+    } catch {
+      mediaIds = [];
+    }
+    note(
+      Array.isArray(mediaIds) && mediaIds.length === 1,
+      'a message sends with its attachment',
+      JSON.stringify(mediaIds),
+    );
+    note(
+      await visible(owner.page.getByText(attachmentText).last(), 10000),
+      'the sent attachment message appears',
+    );
+  }
+
+  // The DM composer uses the same shared parts.
+  const dmForComposer = await api(owner.context, 'POST', '/api/dms', { userId: member.user.id });
+  const dmIdForComposer = dmForComposer.body?.dm?.id ?? dmForComposer.body?.id;
+  note(Boolean(dmIdForComposer), 'a direct message opens for composer checks');
+  if (dmIdForComposer) {
+    await owner.page.goto(`${BASE}/dm/${dmIdForComposer}`, { waitUntil: 'domcontentloaded' });
+    const dmComposer = owner.page.locator('textarea').first();
+    await dmComposer.waitFor({ timeout: 15000 });
+    await dmComposer.fill('@');
+    const dmMentionOpen = await visible(
+      owner.page.getByRole('listbox', { name: 'Mention someone' }),
+      5000,
+    );
+    note(dmMentionOpen, 'the DM composer opens its mention menu');
+    if (dmMentionOpen) {
+      const option = owner.page
+        .getByRole('option')
+        .filter({ hasText: `@${member.username}` })
+        .first();
+      if (await visible(option, 5000)) {
+        await option.click();
+        const value = await untilValue(dmComposer, (text) => text.includes(`@${member.username} `));
+        note(value !== null, 'picking a DM mention adds the username', value ?? '');
+      } else {
+        note(false, 'the DM mention menu lists the member');
+      }
+    }
+    await dmComposer.fill('');
+
+    await owner.page.getByRole('button', { name: 'Emoji' }).first().click();
+    const dmEmoji = owner.page.getByRole('dialog', { name: 'Choose an emoji' });
+    const dmEmojiOpen = await visible(dmEmoji, 5000);
+    if (dmEmojiOpen) {
+      await owner.page.getByLabel('Search emoji').fill('wave');
+      await dmEmoji.getByRole('button', { name: 'wave', exact: true }).click();
+      const value = await untilValue(dmComposer, (text) => text.includes('👋'));
+      note(value !== null, 'picking a DM emoji adds it to the box', value ?? '');
+    } else {
+      note(false, 'the DM emoji picker opens');
+    }
+    await dmComposer.fill('');
+
+    const dmGifPattern = `**/api/dms/${dmIdForComposer}/messages`;
+    await mockGifPicker(owner.page, dmGifPattern, {
+      dmId: dmIdForComposer,
+      authorId: owner.user.id,
+    });
+    const dmGif = await pickGif(owner.page);
+    note(dmGif.opened && dmGif.shown, 'the DM GIF picker shows a result');
+    note(
+      dmGif.body?.gif === GIF_URL,
+      'picking a DM GIF sends its address',
+      JSON.stringify(dmGif.body),
+    );
+    await owner.page.unroute('**/api/gifs/trending').catch(() => undefined);
+    await owner.page.unroute(dmGifPattern).catch(() => undefined);
+
+    const dmUpload = await uploadAttachment(owner.page, attachmentFile, attachName);
+    note(dmUpload.uploaded && dmUpload.chip, 'a file attaches in the DM composer');
+    if (dmUpload.uploaded && dmUpload.chip) {
+      const dmText = `dm attachment ${STAMP}`;
+      await dmComposer.fill(dmText);
+      const dmPosted = owner.page.waitForResponse(
+        (response) =>
+          response.url().endsWith(`/api/dms/${dmIdForComposer}/messages`) &&
+          response.request().method() === 'POST' &&
+          response.ok(),
+        { timeout: 10000 },
+      );
+      await owner.page.getByRole('button', { name: 'Send', exact: true }).click();
+      const sent = await dmPosted.catch(() => null);
+      let mediaIds = [];
+      try {
+        mediaIds = sent?.request().postDataJSON()?.mediaIds ?? [];
+      } catch {
+        mediaIds = [];
+      }
+      note(
+        Array.isArray(mediaIds) && mediaIds.length === 1,
+        'a DM sends with its attachment',
+        JSON.stringify(mediaIds),
+      );
+      note(await visible(owner.page.getByText(dmText).last(), 10000), 'the sent DM attachment message appears');
+    }
+  }
+}

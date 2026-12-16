@@ -1,0 +1,326 @@
+import { BASE, STAMP, PASSWORD, note, api } from '../harness.mjs';
+
+async function railDrag(page, source, target, payload) {
+  await source.evaluate((element, data) => {
+    const transfer = new DataTransfer();
+    transfer.setData('application/x-cove-rail', JSON.stringify(data));
+    transfer.setData('text/plain', data.id);
+    element.dispatchEvent(
+      new DragEvent('dragstart', { bubbles: true, cancelable: true, dataTransfer: transfer }),
+    );
+  }, payload);
+  const targetLocator = typeof target === 'string' ? page.locator(target) : target;
+  await targetLocator.waitFor({ state: 'visible', timeout: 5000 });
+  await targetLocator.evaluate((element, data) => {
+    const transfer = new DataTransfer();
+    transfer.setData('application/x-cove-rail', JSON.stringify(data));
+    transfer.setData('text/plain', data.id);
+    element.dispatchEvent(
+      new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }),
+    );
+    element.dispatchEvent(
+      new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }),
+    );
+  }, payload);
+  await source
+    .evaluate((element) => {
+      element.dispatchEvent(new DragEvent('dragend', { bubbles: true, cancelable: true }));
+    })
+    .catch(() => undefined);
+}
+
+export async function checkRailFolders(ctx) {
+  const { browser, owner, guild, channelUrl, channelMarker } = ctx;
+  // A Discord-style folder from a drag, renamed in the folder panel, then the
+  // folder is removed and the servers reordered from the menu.
+  const secondGuildResult = await api(owner.context, 'POST', '/api/guilds', {
+    name: `Rail Two ${STAMP}`,
+  });
+  const secondGuild = secondGuildResult.body?.guild;
+  note(secondGuildResult.status === 201 && Boolean(secondGuild), 'a second server exists for the rail');
+  const railThirdResult = await api(owner.context, 'POST', '/api/guilds', {
+    name: `Rail Three ${STAMP}`,
+  });
+  const railThird = railThirdResult.body?.guild;
+  note(railThirdResult.status === 201 && Boolean(railThird), 'a third server exists for the rail');
+  if (secondGuild && railThird) {
+    await owner.page.goto(channelUrl, { waitUntil: 'domcontentloaded' });
+    await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
+    const firstButton = owner.page.locator(`[data-guild-id="${guild.id}"]`);
+    const secondButton = owner.page.locator(`[data-guild-id="${secondGuild.id}"]`);
+    const thirdButton = owner.page.locator(`[data-guild-id="${railThird.id}"]`);
+    await secondButton.waitFor({ timeout: 15000 });
+    await thirdButton.waitFor({ timeout: 15000 });
+    const folderPut = owner.page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/account/server-layout') &&
+        response.request().method() === 'PUT' &&
+        response.ok(),
+      { timeout: 15000 },
+    );
+    await secondButton.dragTo(firstButton);
+    const folderSaved = await folderPut.catch(() => null);
+    note(Boolean(folderSaved?.ok()), 'dragging one server onto another makes a folder');
+    const newFolderButton = owner.page.getByRole('button', { name: 'New folder folder' });
+    const folderShown = await newFolderButton
+      .waitFor({ timeout: 10000 })
+      .then(() => true)
+      .catch(() => false);
+    note(folderShown, 'the new folder shows in the rail');
+    if (folderShown) {
+      await newFolderButton.click();
+      const folderDialog = owner.page.getByRole('dialog');
+      await folderDialog.waitFor({ timeout: 10000 });
+      const folderName = `Friends ${STAMP}`;
+      const renamePut = owner.page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/account/server-layout') &&
+          response.request().method() === 'PUT' &&
+          response.ok(),
+        { timeout: 10000 },
+      );
+      await folderDialog.getByLabel('Folder name').fill(folderName);
+      await folderDialog.getByLabel('Folder name').press('Enter');
+      note(Boolean((await renamePut.catch(() => null))?.ok()), 'the folder name is saved', folderName);
+      await owner.page.reload({ waitUntil: 'domcontentloaded' });
+      await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
+      const renamedFolder = owner.page.getByRole('button', { name: `${folderName} folder` });
+      const renamedShown = await renamedFolder
+        .waitFor({ timeout: 10000 })
+        .then(() => true)
+        .catch(() => false);
+      note(renamedShown, 'the folder and its name survive a refresh');
+      if (renamedShown) {
+        const folderId = await renamedFolder.getAttribute('data-folder-trigger');
+        // A folder can be dragged to a rail slot too.
+        const folderSlotPut = owner.page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/account/server-layout') &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await railDrag(owner.page, renamedFolder, '[data-rail-slot="2"]', {
+          kind: 'folder',
+          id: folderId,
+        });
+        note(
+          Boolean((await folderSlotPut.catch(() => null))?.ok()),
+          'dragging a folder to a rail slot moves it',
+        );
+        const afterFolderSlot = await api(owner.context, 'GET', '/api/bootstrap');
+        const folderSlotItems = afterFolderSlot.body?.serverLayout?.items ?? [];
+        note(
+          folderSlotItems[0]?.type === 'guild' &&
+            folderSlotItems[0]?.id === railThird.id &&
+            folderSlotItems[1]?.id === folderId,
+          'the folder slot order is saved on the account',
+          JSON.stringify(folderSlotItems),
+        );
+
+        // A server can be dragged to a rail slot.
+        const guildSlotPut = owner.page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/account/server-layout') &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await railDrag(owner.page, thirdButton, '[data-rail-slot="2"]', {
+          kind: 'guild',
+          id: railThird.id,
+        });
+        note(
+          Boolean((await guildSlotPut.catch(() => null))?.ok()),
+          'dragging a server to a rail slot moves it',
+        );
+        const afterSlot = await api(owner.context, 'GET', '/api/bootstrap');
+        const slotItems = afterSlot.body?.serverLayout?.items ?? [];
+        note(
+          slotItems[0]?.type === 'folder' &&
+            slotItems[0]?.id === folderId &&
+            slotItems[1]?.id === railThird.id,
+          'the rail slot order is saved on the account',
+          JSON.stringify(slotItems),
+        );
+
+        // Drag a loose server onto the existing folder.
+        const folderDropPut = owner.page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/account/server-layout') &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await thirdButton.dragTo(renamedFolder);
+        note(
+          Boolean((await folderDropPut.catch(() => null))?.ok()),
+          'dragging a server onto a folder adds it',
+        );
+        const afterFolderDrop = await api(owner.context, 'GET', '/api/bootstrap');
+        const droppedFolder = (afterFolderDrop.body?.serverLayout?.items ?? []).find(
+          (item) => item.type === 'folder' && item.id === folderId,
+        );
+        note(
+          droppedFolder?.guildIds?.length === 3 && droppedFolder.guildIds.includes(railThird.id),
+          'the folder holds all three servers',
+          JSON.stringify(droppedFolder?.guildIds),
+        );
+
+        await renamedFolder.click();
+        const reopened = owner.page.getByRole('dialog');
+        await reopened.waitFor({ timeout: 10000 });
+        note(
+          (await reopened.locator('[data-popup-guild-id]').count()) === 3,
+          'all three servers are inside the folder',
+        );
+
+        // Reorder two servers inside the folder popup.
+        const reorderPut = owner.page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/account/server-layout') &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await reopened
+          .locator(`[data-popup-guild-id="${railThird.id}"]`)
+          .dragTo(reopened.locator(`[data-popup-guild-id="${guild.id}"]`));
+        note(
+          Boolean((await reorderPut.catch(() => null))?.ok()),
+          'dragging one folder server onto another changes its order',
+        );
+        const afterReorder = await api(owner.context, 'GET', '/api/bootstrap');
+        const reorderedFolder = (afterReorder.body?.serverLayout?.items ?? []).find(
+          (item) => item.type === 'folder' && item.id === folderId,
+        );
+        note(
+          JSON.stringify(reorderedFolder?.guildIds) ===
+            JSON.stringify([guild.id, railThird.id, secondGuild.id]),
+          'the folder server order is saved on the account',
+          JSON.stringify(reorderedFolder?.guildIds),
+        );
+
+        const colourPut = owner.page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/account/server-layout') &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await reopened.getByRole('button', { name: 'Folder colour 2' }).click();
+        note(Boolean((await colourPut.catch(() => null))?.ok()), 'a folder colour is saved');
+        await reopened.getByLabel('Folder name').fill('Wrong folder name');
+        await reopened.getByLabel('Folder name').press('Escape');
+        await reopened.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+        note(
+          (await owner.page.getByRole('button', { name: `${folderName} folder` }).count()) === 1,
+          'Escape cancels a folder rename',
+        );
+
+        // The same account and folder on a phone: touch long-press and panel fit.
+        const phoneContext = await browser.newContext({
+          viewport: { width: 390, height: 844 },
+          hasTouch: true,
+          isMobile: true,
+        });
+        try {
+          const phoneLogin = await api(phoneContext, 'POST', '/api/auth/login', {
+            username: owner.username,
+            password: PASSWORD,
+          });
+          note(phoneLogin.status === 200, 'a phone signs in to the same account');
+          const phonePage = await phoneContext.newPage();
+          await phonePage.goto(`${BASE}/app`, { waitUntil: 'domcontentloaded' });
+          const phoneFolder = phonePage.getByRole('button', { name: `${folderName} folder` });
+          const phoneFolderShown = await phoneFolder
+            .waitFor({ timeout: 20000 })
+            .then(() => true)
+            .catch(() => false);
+          note(phoneFolderShown, 'the saved folder follows the account to a phone');
+          if (phoneFolderShown) {
+            await phoneFolder.scrollIntoViewIfNeeded();
+            const box = await phoneFolder.boundingBox();
+            if (box) {
+              const touch = {
+                pointerType: 'touch',
+                pointerId: 1,
+                isPrimary: true,
+                bubbles: true,
+                clientX: box.x + box.width / 2,
+                clientY: box.y + box.height / 2,
+              };
+              await phoneFolder.dispatchEvent('pointerdown', touch);
+              await phonePage.waitForTimeout(700);
+              const phoneMenu = phonePage.getByRole('menu', { name: `${folderName} options` });
+              const phoneMenuShown = await phoneMenu
+                .waitFor({ timeout: 3000 })
+                .then(() => true)
+                .catch(() => false);
+              note(phoneMenuShown, 'touch long-press opens the folder menu');
+              await phoneFolder.dispatchEvent('pointerup', touch).catch(() => undefined);
+              await phonePage.keyboard.press('Escape');
+              await phonePage.waitForTimeout(850);
+            }
+            await phoneFolder.click();
+            const phonePopup = phonePage.getByRole('dialog');
+            const phonePopupShown = await phonePopup
+              .waitFor({ timeout: 10000 })
+              .then(() => true)
+              .catch(() => false);
+            const phoneBox = phonePopupShown ? await phonePopup.boundingBox() : null;
+            note(
+              Boolean(phoneBox) &&
+                phoneBox.x >= 0 &&
+                phoneBox.y >= 0 &&
+                phoneBox.x + phoneBox.width <= 390 &&
+                phoneBox.y + phoneBox.height <= 844,
+              'the folder panel fits inside a phone screen',
+              JSON.stringify(phoneBox),
+            );
+          }
+        } finally {
+          await phoneContext.close().catch(() => undefined);
+        }
+
+        await owner.page.getByRole('button', { name: `${folderName} folder` }).click();
+        const reopenedForDelete = owner.page.getByRole('dialog');
+        await reopenedForDelete.waitFor({ timeout: 10000 });
+        const deletePut = owner.page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/account/server-layout') &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await reopenedForDelete.getByRole('button', { name: 'Delete folder' }).click();
+        note(Boolean((await deletePut.catch(() => null))?.ok()), 'a folder can be removed');
+        await firstButton.waitFor({ timeout: 10000 });
+        await secondButton.waitFor({ timeout: 10000 });
+        await thirdButton.waitFor({ timeout: 10000 });
+        const orderPut = owner.page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/account/server-layout') &&
+            response.request().method() === 'PUT' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await secondButton.click({ button: 'right' });
+        const moveUp = owner.page.getByRole('menuitem', { name: 'Move up' });
+        if (await moveUp.isEnabled()) {
+          await moveUp.click();
+        } else {
+          await owner.page.getByRole('menuitem', { name: 'Move down' }).click();
+        }
+        note(Boolean((await orderPut.catch(() => null))?.ok()), 'a server can be moved in the rail order');
+        const layoutAfterOrder = await api(owner.context, 'GET', '/api/bootstrap');
+        const order = layoutAfterOrder.body?.serverLayout?.items ?? [];
+        note(
+          order.length === 3 && order.every((item) => item.type === 'guild'),
+          'the rail order is saved on the account',
+          JSON.stringify(order),
+        );
+      }
+    }
+  }
+}
