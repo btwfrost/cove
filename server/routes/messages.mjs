@@ -195,18 +195,21 @@ export function addMessageRoutes(router, deps) {
     const rows = await all('SELECT * FROM polls WHERE message_id = ANY($1::text[])', [messageIds]);
     if (!rows.length) return map;
     const ids = rows.map((row) => row.message_id);
-    const counts = await all(
-      `SELECT message_id, option_index, count(*)::int AS n
-         FROM poll_votes WHERE message_id = ANY($1::text[])
-        GROUP BY message_id, option_index`,
-      [ids],
-    );
-    const mine = viewerId
-      ? await all(
-          'SELECT message_id, option_index FROM poll_votes WHERE message_id = ANY($1::text[]) AND user_id = $2',
-          [ids, viewerId],
-        )
-      : [];
+    // The totals and this viewer's own vote are independent reads.
+    const [counts, mine] = await Promise.all([
+      all(
+        `SELECT message_id, option_index, count(*)::int AS n
+           FROM poll_votes WHERE message_id = ANY($1::text[])
+          GROUP BY message_id, option_index`,
+        [ids],
+      ),
+      viewerId
+        ? all(
+            'SELECT message_id, option_index FROM poll_votes WHERE message_id = ANY($1::text[]) AND user_id = $2',
+            [ids, viewerId],
+          )
+        : Promise.resolve([]),
+    ]);
     const countMap = new Map();
     for (const entry of counts) {
       const byOption = countMap.get(entry.message_id) ?? new Map();
@@ -247,36 +250,43 @@ export function addMessageRoutes(router, deps) {
   }
 
   router.get('/channels/:channelId/messages', requireAuth, async (req, res) => {
-    const channel = await channelVisible(req.params.channelId, req.user.id);
-    if (!channel) return fail(res, 404, 'Channel not found.');
     const before = Number(req.query.before);
     const limit = Math.min(Math.max(Number(req.query.limit) || 50, 1), 100);
-
-    const rows =
+    // The page read and the permission check do not need each other. The page
+    // is thrown away when the channel is not visible, so a hidden channel
+    // still answers as missing.
+    const [channel, rows] = await Promise.all([
+      channelVisible(req.params.channelId, req.user.id),
       Number.isFinite(before) && before > 0
-        ? await all(
+        ? all(
             'SELECT * FROM messages WHERE channel_id = $1 AND created_at < $2 ORDER BY created_at DESC LIMIT $3',
-            [channel.id, before, limit],
+            [req.params.channelId, before, limit],
           )
-        : await all(
+        : all(
             'SELECT * FROM messages WHERE channel_id = $1 ORDER BY created_at DESC LIMIT $2',
-            [channel.id, limit],
-          );
+            [req.params.channelId, limit],
+          ),
+    ]);
+    if (!channel) return fail(res, 404, 'Channel not found.');
 
     rows.reverse();
     const ids = rows.map((row) => row.id);
-    // These answers do not need each other. One wait is shorter than four on a
+    // These answers do not need each other. One wait is shorter than five on a
     // database across the network, which is what a channel switch feels like.
-    const [, reactions, info, sendAccess] = await Promise.all([
+    const [, reactions, info, sendAccess, polls] = await Promise.all([
       withMedia(rows),
       reactionsFor(ids),
       replyInfoFor(rows),
       // The open channel needs this before it draws the box, so a read-only
       // channel shows a lock instead of a box that refuses the send.
       channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages'),
+      pollsFor(ids, req.user.id),
     ]);
     const shaped = rows.map((row) => shapeMessage(row, reactions.get(row.id), info(row)));
-    await withPolls(shaped, req.user.id);
+    for (const message of shaped) {
+      const poll = polls.get(message.id);
+      if (poll) message.poll = poll;
+    }
     res.json({
       messages: shaped,
       hasMore: rows.length === limit,

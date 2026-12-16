@@ -24,6 +24,7 @@ import {
   VoicePictures,
 } from './components/panels';
 import { ChatView } from './components/chat';
+import { preloadChannelMessages, warmDmList } from './lib/chat';
 import { DmSidebar, DmView } from './components/direct';
 import { LegalPage } from './components/legal';
 import { ContactPage } from './components/contact';
@@ -56,7 +57,18 @@ const DM_PATH = /^\/dm\/([0-9a-fA-F-]{36})\/?$/;
 // The first ready render may open a conversation link; later clicks keep working.
 let dmLinkHandled = false;
 
+/** The page a refresh should keep, from a lower-case path with one trailing slash. */
+function viewForPath(path: string): { view: 'guild' | 'dms' | 'friends'; dmId: string | null } {
+  const dm = DM_PATH.exec(path);
+  if (dm) return { view: 'dms', dmId: dm[1] };
+  if (path === '/friends') return { view: 'friends', dmId: null };
+  if (path === '/dms') return { view: 'dms', dmId: null };
+  return { view: 'guild', dmId: null };
+}
+
 async function boot() {
+  const bootPath = window.location.pathname.replace(/\/+$/, '/').toLowerCase();
+  const route = viewForPath(bootPath);
   void api
     .config()
     .then((config) => {
@@ -73,6 +85,16 @@ async function boot() {
       });
     })
     .catch(() => undefined);
+
+  // A deep link names its channel in the address. Start that page while the
+  // server payload is still on its way, so a refresh does not wait twice.
+  const linkedChannel = GUILD_PATH.exec(window.location.pathname);
+  if (linkedChannel) preloadChannelMessages(linkedChannel[2]);
+
+  // The conversation list and the friend list do not wait for the server
+  // payload. Starting them together removes two waits from the first screen.
+  const dmsWarm = refreshDms();
+  void refreshFriends();
 
   try {
     const data = await api.bootstrap();
@@ -124,7 +146,6 @@ async function boot() {
 
     const opened = (joinId ? guilds.find((guild) => guild.id === joinId) : null) ?? emailGuild;
     const guildHit = GUILD_PATH.exec(window.location.pathname);
-    const dmHit = DM_PATH.exec(window.location.pathname);
     const wanted = guildHit ? guilds.find((guild) => guild.id === guildHit[1]) : null;
     const wantedChannel = wanted?.channels.find((channel) => channel.id === guildHit?.[2]);
     const firstGuild = opened ?? guilds[0] ?? null;
@@ -133,29 +154,28 @@ async function boot() {
     // only to replace it made two reads and a visible swap.
     const openGuild = wanted && wantedChannel ? wanted : firstGuild;
     const openChannel = wanted && wantedChannel ? wantedChannel : firstText;
-    // A refresh inside a chat stays in that chat on a phone too. Leaving the
-    // mobile drawer open covered the conversation the reader was in.
+    // A refresh on /dms or /friends stays on that page. A refresh inside a
+    // chat stays in that chat on a phone too; leaving the mobile drawer open
+    // covered the conversation the reader was in.
     store.set({
-      view: dmHit ? 'dms' : 'guild',
+      view: route.view,
       activeGuildId: openGuild ? openGuild.id : null,
       activeChannelId: openChannel ? openChannel.id : null,
-      activeDmId: dmHit ? dmHit[1] : null,
-      mobile: dmHit || (wanted && wantedChannel) ? 'chat' : 'channels',
+      activeDmId: route.dmId,
+      mobile: route.dmId || (wanted && wantedChannel) ? 'chat' : 'channels',
     });
 
     startSocket();
-    void refreshDms();
-    void refreshFriends();
+    void dmsWarm.then(() => warmDmList());
 
     const invite = INVITE_PATH.exec(window.location.pathname);
     if (invite) store.set({ modal: { kind: 'join-invite', code: invite[1] } });
 
     // A conversation link opens after the list is ready.
-    if (dmHit) showDmFromLink(dmHit[1]);
+    if (route.dmId) showDmFromLink(route.dmId);
 
-    const path = window.location.pathname.replace(/\/+$/, '/').toLowerCase();
-    if (path.startsWith('/settings/server')) store.set({ modal: { kind: 'guild-settings' } });
-    else if (path.startsWith('/settings')) store.set({ modal: { kind: 'user-settings' } });
+    if (bootPath.startsWith('/settings/server')) store.set({ modal: { kind: 'guild-settings' } });
+    else if (bootPath.startsWith('/settings')) store.set({ modal: { kind: 'user-settings' } });
   } catch (error) {
     // A slow cold start, a dropped connection or a 429 is not a logout. Only
     // the server saying the session is gone sends someone back to the login
@@ -172,13 +192,17 @@ async function boot() {
         const firstGuild = data.guilds[0] ?? null;
         const firstText = firstGuild?.channels.find((channel) => channel.type === 'text') ?? null;
         store.set({
+          view: route.view,
           activeGuildId: firstGuild ? firstGuild.id : null,
           activeChannelId: firstText ? firstText.id : null,
+          activeDmId: route.dmId,
+          mobile: route.dmId ? 'chat' : 'channels',
           phase: 'ready',
         });
         startSocket();
-        void refreshDms();
+        void refreshDms(false).then(() => warmDmList());
         void refreshFriends();
+        if (route.dmId) showDmFromLink(route.dmId);
         return;
       } catch (again) {
         if (again instanceof ApiError && (again.status === 401 || again.status === 403)) {

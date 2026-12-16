@@ -32,7 +32,7 @@ function startDmPrefetch(dmId: string) {
     dmPrefetchTimer = null;
     dmPrefetchId = null;
     if (target) prefetchDm(target);
-  }, 120);
+  }, 60);
 }
 function stopDmPrefetch() {
   if (dmPrefetchTimer) window.clearTimeout(dmPrefetchTimer);

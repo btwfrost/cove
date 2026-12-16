@@ -19,7 +19,7 @@ import { loadDmMessages, markDmRead } from '../../lib/chat';
 import { shownPresence } from '../../lib/presence';
 import { api } from '../../lib/api';
 import type { DirectMessage, MissedCall } from '../../lib/types';
-import { Button, EmptyState } from '../ui';
+import { Button } from '../ui';
 import { VoiceMixer } from '../voiceMixer';
 import { CallBar, DmScreens, IncomingCall } from './callStrip';
 import { DmComposer } from './dmComposer';
@@ -58,17 +58,21 @@ export function DmView() {
       );
     }
     return (
-      <div className="flex h-full items-center justify-center bg-ink-800">
-        <EmptyState
-          icon={<MessageSquarePlus size={30} />}
-          title="Pick a conversation"
-          body="Open a friend on the left, or start a new message with someone by username."
-          action={
-            <Button onClick={() => store.set({ modal: { kind: 'new-dm' } })}>
-              New message
-            </Button>
-          }
-        />
+      <div className="flex h-full items-center justify-center bg-ink-800 px-6">
+        <div className="flex max-w-md flex-col items-center text-center">
+          <div className="flex h-20 w-20 items-center justify-center rounded-full bg-[#41434a] text-white">
+            <MessageSquarePlus size={40} />
+          </div>
+          <h2 className="mt-4 text-[20px] font-bold leading-6 text-white">
+            Welcome to your direct messages
+          </h2>
+          <p className="mt-2 text-[15px] leading-6 text-ink-400">
+            Pick a conversation from the left, or start a new one with a friend.
+          </p>
+          <Button className="mt-4" onClick={() => store.set({ modal: { kind: 'new-dm' } })}>
+            New message
+          </Button>
+        </div>
       </div>
     );
   }

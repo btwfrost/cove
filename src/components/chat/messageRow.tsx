@@ -20,7 +20,7 @@ import {
   reactTo,
   replaceMessage,
 } from '../../lib/chat';
-import { fullStamp, timeOfDay } from '../../lib/time';
+import { fullStamp, messageStamp, timeOfDay } from '../../lib/time';
 import { memberRoleColor } from '../../lib/roles';
 import { useContextMenu, longPress } from '../contextMenu';
 import { openProfile, userMenuEntries } from '../userActions';
@@ -234,7 +234,7 @@ export function MessageRow({
                 className="text-[12px] font-medium leading-[1.375rem] text-ink-500"
                 title={fullStamp(message.createdAt)}
               >
-                {fullStamp(message.createdAt)}
+                {messageStamp(message.createdAt)}
               </span>
               {message.pinned ? (
                 <span className="text-tide-300" title="Pinned message">

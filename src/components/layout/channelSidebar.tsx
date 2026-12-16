@@ -487,7 +487,7 @@ export function ChannelSidebar() {
   const canManage = guild.role === 'owner' || guild.role === 'admin';
 
   return (
-    <aside className="flex h-full min-w-0 flex-1 flex-col bg-ink-850 md:w-[248px] md:flex-none md:border-r md:border-white/[0.04]">
+    <aside className="flex h-full min-w-0 flex-1 flex-col bg-ink-850 md:w-[240px] md:flex-none md:border-r md:border-white/[0.04]">
       <div className="relative">
         <button
           type="button"
@@ -696,7 +696,7 @@ function TextChannelItem({ guildId, channelId }: { guildId: string; channelId: s
     prefetchTimer.current = window.setTimeout(() => {
       prefetchTimer.current = null;
       prefetchChannel(channelId);
-    }, 120);
+    }, 60);
   }
   function stopPrefetch() {
     if (!prefetchTimer.current) return;

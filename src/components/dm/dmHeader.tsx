@@ -9,6 +9,19 @@ import { useContextMenu } from '../contextMenu';
 import { openProfile, userMenuEntries } from '../userActions';
 import { dmAvatarMember, dmMembersOf, dmTitle } from './shared';
 
+/** The line under the name. A stale answer must not claim someone is online. */
+function presenceLabel(
+  status: User['status'] | undefined,
+  seen: string | null,
+  stale?: boolean,
+): string {
+  if (stale) return seen ?? 'Offline';
+  if (status === 'online') return 'Online';
+  if (status === 'idle') return 'Idle';
+  if (status === 'dnd') return 'Do Not Disturb';
+  return seen ?? 'Offline';
+}
+
 type Props = {
   dm: DirectMessage;
   status?: User['status'];
@@ -34,6 +47,8 @@ export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall }: 
   const face = isGroup ? dmAvatarMember(dm, currentUserId) : peer;
   const away = status === 'offline' || status === 'invisible';
   const seen = !isGroup && (away || stale) ? lastSeenLabel(lastSeen, now + serverOffset) : null;
+  // Discord puts the presence line under the name, not the handle.
+  const presenceLine = isGroup ? null : presenceLabel(status, seen, stale);
   const onlineCount = isGroup
     ? members.filter(
         (member) =>
@@ -105,10 +120,7 @@ export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall }: 
             <h1 className="truncate text-[15px] font-semibold leading-5 text-white">
               {peer.displayName}
             </h1>
-            <p className="truncate text-[11px] leading-4 text-ink-400">
-              @{peer.username}
-              {seen ? ` · ${seen}` : ''}
-            </p>
+            <p className="truncate text-[11px] leading-4 text-ink-400">{presenceLine}</p>
           </div>
         </button>
       )}

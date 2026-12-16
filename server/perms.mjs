@@ -167,6 +167,9 @@ import { forwardForget } from './bus.mjs';
 const CACHE_MS = Number(process.env.COVE_PERM_CACHE_MS ?? 15_000);
 const CACHE_MAX = 20_000;
 const cache = new Map();
+// Two requests for the same member often arrive together (a channel open asks
+// for view and send access). Share the read that is already in the air.
+const inflight = new Map();
 // Bumped on every change. A load that started before a change must not store
 // its old answer after it, or a deny would wait for the whole TTL.
 let epoch = 0;
@@ -181,19 +184,30 @@ export function forgetPermissions() {
 export function forgetLocalPermissions() {
   epoch += 1;
   cache.clear();
+  inflight.clear();
 }
 
 async function cached(key, load) {
   if (!(CACHE_MS > 0)) return load();
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+  const running = inflight.get(key);
+  if (running) return running;
   const startedAt = epoch;
-  const value = await load();
-  if (value === null || value === undefined) return value;
-  if (startedAt !== epoch) return value;
-  if (cache.size >= CACHE_MAX) cache.clear();
-  cache.set(key, { at: Date.now(), value });
-  return value;
+  let promise;
+  promise = load()
+    .then((value) => {
+      if (value === null || value === undefined) return value;
+      if (startedAt !== epoch) return value;
+      if (cache.size >= CACHE_MAX) cache.clear();
+      cache.set(key, { at: Date.now(), value });
+      return value;
+    })
+    .finally(() => {
+      if (inflight.get(key) === promise) inflight.delete(key);
+    });
+  inflight.set(key, promise);
+  return promise;
 }
 
 /**
@@ -205,21 +219,23 @@ export async function permissionsFor(guildId, userId) {
 }
 
 async function loadPermissions(guildId, userId) {
+  // One read for the base role and every made role. Two reads in a row cost
+  // a full network wait each when the database is in another region.
   const member = await one(
-    'SELECT role FROM guild_members WHERE guild_id = $1 AND user_id = $2',
+    `SELECT gm.role,
+            COALESCE((
+              SELECT SUM(r.permissions)::int
+                FROM guild_member_roles mr
+                JOIN guild_roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+               WHERE mr.guild_id = gm.guild_id AND mr.user_id = gm.user_id
+            ), 0) AS extra
+       FROM guild_members gm
+      WHERE gm.guild_id = $1 AND gm.user_id = $2`,
     [guildId, userId],
   );
   if (!member) return null;
 
-  const rows = await one(
-    `SELECT COALESCE(SUM(r.permissions), 0)::int AS extra
-       FROM guild_member_roles mr
-       JOIN guild_roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
-      WHERE mr.guild_id = $1 AND mr.user_id = $2`,
-    [guildId, userId],
-  );
-
-  const bits = baseBits(member.role) | (rows?.extra ?? 0);
+  const bits = baseBits(member.role) | (member.extra ?? 0);
   return { role: member.role, bits, permissions: namesFromBits(bits) };
 }
 
@@ -287,21 +303,23 @@ async function loadChannelBits(channelId, guildId, userId) {
 
   // The base role first, then each made role from low to high. A role may
   // allow what @everyone denies, and a deny on a role beats an allow on it.
-  const baseRow = await one(
-    'SELECT allow, deny FROM channel_overrides WHERE channel_id = $1 AND role_id = $2',
-    [channelId, mine.role],
-  );
+  // The two reads do not need each other, so they share one wait.
+  const [baseRow, roleRows] = await Promise.all([
+    one('SELECT allow, deny FROM channel_overrides WHERE channel_id = $1 AND role_id = $2', [
+      channelId,
+      mine.role,
+    ]),
+    all(
+      `SELECT o.allow, o.deny
+         FROM guild_member_roles mr
+         JOIN guild_roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+         JOIN channel_overrides o ON o.channel_id = $3 AND o.role_id = mr.role_id
+        WHERE mr.guild_id = $1 AND mr.user_id = $2
+        ORDER BY r.position ASC, r.created_at ASC`,
+      [guildId, userId, channelId],
+    ),
+  ]);
   if (baseRow) bits = (bits | baseRow.allow) & ~baseRow.deny;
-
-  const roleRows = await all(
-    `SELECT o.allow, o.deny
-       FROM guild_member_roles mr
-       JOIN guild_roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
-       JOIN channel_overrides o ON o.channel_id = $3 AND o.role_id = mr.role_id
-      WHERE mr.guild_id = $1 AND mr.user_id = $2
-      ORDER BY r.position ASC, r.created_at ASC`,
-    [guildId, userId, channelId],
-  );
   for (const row of roleRows) bits = (bits | row.allow) & ~row.deny;
 
   return { role: mine.role, bits, permissions: namesFromBits(bits) };
@@ -312,10 +330,10 @@ async function loadChannelBits(channelId, guildId, userId) {
  * database for every channel; a guild with 20 channels made 40 queries before
  * the first screen. This loads the same rules as one override query.
  */
-export async function viewableChannelIds(channelIds, guildId, userId) {
+export async function viewableChannelIds(channelIds, guildId, userId, known = null) {
   const ids = [...new Set(channelIds.filter(Boolean))];
   if (ids.length === 0) return new Set();
-  const mine = await permissionsFor(guildId, userId);
+  const mine = known ?? (await permissionsFor(guildId, userId));
   if (!mine) return new Set();
   if (mine.role === ROLE_OWNER || mine.role === ROLE_ADMIN) return new Set(ids);
 

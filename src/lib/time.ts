@@ -1,7 +1,19 @@
 const day = 24 * 60 * 60 * 1000;
 
 export function timeOfDay(ms: number) {
-  return new Date(ms).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  // Discord writes "8:00 PM", not "08:00 PM".
+  return new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+}
+
+/** The short stamp beside a name: Today, Yesterday, or a numeric date. */
+export function messageStamp(ms: number) {
+  const date = new Date(ms);
+  const today = new Date();
+  const sameDay = date.toDateString() === today.toDateString();
+  const yesterday = new Date(today.getTime() - day).toDateString() === date.toDateString();
+  if (sameDay) return `Today at ${timeOfDay(ms)}`;
+  if (yesterday) return `Yesterday at ${timeOfDay(ms)}`;
+  return date.toLocaleDateString(undefined, { month: 'numeric', day: 'numeric', year: 'numeric' });
 }
 
 export function fullStamp(ms: number) {

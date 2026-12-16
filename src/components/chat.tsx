@@ -30,6 +30,7 @@ import { useNow } from '../lib/useNow';
 import { useScrollRestore } from '../lib/useScrollRestore';
 import { EmptyState, Logo } from './ui';
 import { MessageRow } from './chat/messageRow';
+import { MessageSkeleton } from './chat/messageSkeleton';
 import { DayDivider, sameDay } from './chat/dayDivider';
 import { Composer } from './chat/composer';
 import { ThreadPanel } from './chat/threadPanel';
@@ -203,7 +204,7 @@ export function ChatView() {
             onClick={() =>
               window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true }))
             }
-            className="chat-search-hint hidden h-6 min-w-[130px] items-center gap-1.5 rounded-[4px] bg-ink-900 px-1.5 text-[13px] text-ink-500 transition hover:bg-ink-750 hover:text-[#dbdee1] sm:flex"
+            className="chat-search-hint hidden h-6 min-w-[200px] items-center gap-1.5 rounded-[4px] bg-ink-900 px-1.5 text-[13px] text-ink-500 transition hover:bg-ink-750 hover:text-[#dbdee1] lg:flex"
           >
             <Search size={13} className="shrink-0" />
             <span className="flex-1 text-left">Search</span>
@@ -506,7 +507,7 @@ function MessageList({
           }}
           className="absolute bottom-4 right-4 rounded-full border border-ink-600 bg-ink-750/95 px-3 py-1.5 text-xs font-medium text-slate-200 shadow-panel backdrop-blur hover:bg-ink-700"
         >
-          Jump to now
+          Jump to Present
         </button>
       ) : null}
     </div>
@@ -532,25 +533,6 @@ function MessageError({ message, onRetry }: { message: string; onRetry: () => vo
       >
         Try again
       </button>
-    </div>
-  );
-}
-
-/** A calm placeholder for a channel whose first page is still in the air. */
-function MessageSkeleton() {
-  return (
-    <div role="status" aria-label="Loading messages" className="animate-pulse space-y-5 px-1 py-3">
-      {[0, 1, 2, 3, 4, 5].map((row) => (
-        <div key={row} className="flex items-start gap-3">
-          <div className="h-9 w-9 shrink-0 rounded-full bg-ink-700" />
-          <div className="min-w-0 flex-1 space-y-2 pt-1">
-            <div className="h-2.5 w-24 rounded bg-ink-700" />
-            <div className={`h-3 rounded bg-ink-750 ${row % 2 ? 'w-2/3' : 'w-5/6'}`} />
-            {row % 3 === 0 ? <div className="h-3 w-1/2 rounded bg-ink-750" /> : null}
-          </div>
-        </div>
-      ))}
-      <span className="sr-only">Loading messages…</span>
     </div>
   );
 }

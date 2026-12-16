@@ -438,18 +438,59 @@ async function replyInfoFor(rows) {
 }
 
 async function guildPayload(guildId, userId) {
-  const guild = await one('SELECT * FROM guilds WHERE id = $1', [guildId]);
-  if (!guild) return null;
-  const mine = await membership(guildId, userId);
-  if (!mine) return null;
-  const channelRows = await all(
-    'SELECT * FROM channels WHERE guild_id = $1 ORDER BY position, created_at',
-    [guildId],
-  );
+  // The server row and the membership row are the only two reads that must
+  // happen before the rest. Everything else can travel together, so a first
+  // load waits for three network trips instead of one per table.
+  const [guild, mine] = await Promise.all([
+    one('SELECT * FROM guilds WHERE id = $1', [guildId]),
+    membership(guildId, userId),
+  ]);
+  if (!guild || !mine) return null;
+
+  const [
+    channelRows,
+    categoryRows,
+    roleRows,
+    assignments,
+    memberRows,
+    invite,
+    emojiRows,
+    permissions,
+  ] = await Promise.all([
+      all('SELECT * FROM channels WHERE guild_id = $1 ORDER BY position, created_at', [guildId]),
+      all(
+        'SELECT * FROM channel_categories WHERE guild_id = $1 ORDER BY position, created_at',
+        [guildId],
+      ),
+      all(
+        'SELECT * FROM guild_roles WHERE guild_id = $1 ORDER BY position DESC, created_at',
+        [guildId],
+      ),
+      all('SELECT user_id, role_id FROM guild_member_roles WHERE guild_id = $1', [guildId]),
+      all(
+        `SELECT u.*, m.role, t.until AS timeout_until
+           FROM guild_members m
+           JOIN users u ON u.id = m.user_id
+           LEFT JOIN guild_timeouts t
+             ON t.guild_id = m.guild_id AND t.user_id = m.user_id AND t.until > $2
+          WHERE m.guild_id = $1 ORDER BY m.joined_at`,
+        [guildId, now()],
+      ),
+      one('SELECT code FROM invites WHERE guild_id = $1 ORDER BY created_at LIMIT 1', [guildId]),
+      all(
+        'SELECT id, name, media_id FROM guild_emojis WHERE guild_id = $1 ORDER BY position, name LIMIT 100',
+        [guildId],
+      ),
+      // Load permissions with the other reads. The channel visibility check
+      // below reuses this answer instead of asking again.
+      permissionsFor(guildId, userId),
+    ]);
+
   const visible = await viewableChannelIds(
     channelRows.map((c) => c.id),
     guildId,
     userId,
+    permissions,
   );
   const channels = channelRows
     .filter((c) => visible.has(c.id))
@@ -460,20 +501,11 @@ async function guildPayload(guildId, userId) {
       topic: c.topic ?? '',
       categoryId: c.category_id ?? null,
     }));
-  const categories = (
-    await all(
-      'SELECT * FROM channel_categories WHERE guild_id = $1 ORDER BY position, created_at',
-      [guildId],
-    )
-  ).map((row) => ({ id: row.id, name: row.name, position: row.position }));
-  const roleRows = await all(
-    'SELECT * FROM guild_roles WHERE guild_id = $1 ORDER BY position DESC, created_at',
-    [guildId],
-  );
-  const assignments = await all(
-    'SELECT user_id, role_id FROM guild_member_roles WHERE guild_id = $1',
-    [guildId],
-  );
+  const categories = categoryRows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    position: row.position,
+  }));
   const extraBits = new Map(roleRows.map((role) => [role.id, role.permissions]));
   const rolesByUser = new Map();
   for (const entry of assignments) {
@@ -482,17 +514,7 @@ async function guildPayload(guildId, userId) {
     rolesByUser.set(entry.user_id, list);
   }
 
-  const members = (
-    await all(
-      `SELECT u.*, m.role, t.until AS timeout_until
-         FROM guild_members m
-         JOIN users u ON u.id = m.user_id
-         LEFT JOIN guild_timeouts t
-           ON t.guild_id = m.guild_id AND t.user_id = m.user_id AND t.until > $2
-        WHERE m.guild_id = $1 ORDER BY m.joined_at`,
-      [guildId, now()],
-    )
-  ).map((row) => {
+  const members = memberRows.map((row) => {
     const roleIds = rolesByUser.get(row.id) ?? [];
     const extra = roleIds.reduce((total, id) => total | (extraBits.get(id) ?? 0), 0);
     return memberPayload(row, roleIds, baseBits(row.role) | extra);
@@ -521,14 +543,6 @@ async function guildPayload(guildId, userId) {
       memberCount: assignments.filter((entry) => entry.role_id === role.id).length,
     })),
   ];
-  const invite = await one(
-    'SELECT code FROM invites WHERE guild_id = $1 ORDER BY created_at LIMIT 1',
-    [guildId],
-  );
-  const emojiRows = await all(
-    'SELECT id, name, media_id FROM guild_emojis WHERE guild_id = $1 ORDER BY position, name LIMIT 100',
-    [guildId],
-  );
   return {
     id: guild.id,
     name: guild.name,

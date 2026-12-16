@@ -16,6 +16,17 @@ const loads = new ChannelLoadGate();
 // once and refreshes in the background only when that page is old.
 const loadedAt = new Map<string, number>();
 const CACHE_REFRESH_MS = 30_000;
+// A deep link can ask for its channel while the server payload is still on
+// its way. The first open then reuses that read instead of starting a second.
+const preloaded = new Map<string, Promise<Awaited<ReturnType<typeof api.messages>>>>();
+
+export function preloadChannelMessages(channelId: string) {
+  if (!channelId || store.get().messages[channelId] || preloaded.has(channelId)) return;
+  const promise = api.messages(channelId);
+  preloaded.set(channelId, promise);
+  void promise.catch(() => preloaded.delete(channelId));
+  window.setTimeout(() => preloaded.delete(channelId), 30_000);
+}
 
 function clearMessagesError(channelId: string) {
   store.set((state) => {
@@ -70,7 +81,11 @@ export function loadMessages(
   }
   const task = (async () => {
     try {
-      const data = await api.messages(channelId, undefined, claim.controller.signal);
+      const early = !refresh ? preloaded.get(channelId) : undefined;
+      preloaded.delete(channelId);
+      const data = early
+        ? await early
+        : await api.messages(channelId, undefined, claim.controller.signal);
       if (!loads.isCurrent(channelId, claim)) return false;
       let fetched = data.messages;
       // A reconnect after a long outage can miss more than one page. Walk back
@@ -233,16 +248,17 @@ export function warmGuildChannels(guildId: string) {
     const channel = queue[index++];
     if (!channel) return;
     if (state.messages[channel.id] || loads.has(channel.id)) {
-      warmTimer = window.setTimeout(next, 250);
+      warmTimer = window.setTimeout(next, 120);
       return;
     }
     void loadMessages(channel.id, false, false).finally(() => {
-      if (run === warmRun) warmTimer = window.setTimeout(next, 250);
+      if (run === warmRun) warmTimer = window.setTimeout(next, 120);
     });
   };
 
-  // Give the open channel the connection first.
-  warmTimer = window.setTimeout(next, 900);
+  // Give the open channel the connection first, then fill the other channels
+  // quickly. A click on a warmed channel shows its words at once.
+  warmTimer = window.setTimeout(next, 250);
 }
 
 export async function loadOlder(channelId: string) {
@@ -639,6 +655,16 @@ export function addMemberToGuild(guildId: string, user: User & { role: Guild['ro
 
 const dmLoads = new Map<string, Promise<void>>();
 
+function setDmLoading(dmId: string, loading: boolean) {
+  store.set((state) => {
+    if (Boolean(state.dmMessagesLoading[dmId]) === loading) return {};
+    const dmMessagesLoading = { ...state.dmMessagesLoading };
+    if (loading) dmMessagesLoading[dmId] = true;
+    else delete dmMessagesLoading[dmId];
+    return { dmMessagesLoading };
+  });
+}
+
 export function loadDmMessages(dmId: string, markReadAfter = true): Promise<void> {
   if (store.get().dmMessages[dmId]) {
     if (markReadAfter) markDmRead(dmId);
@@ -653,6 +679,7 @@ export function loadDmMessages(dmId: string, markReadAfter = true): Promise<void
     }
     return running;
   }
+  setDmLoading(dmId, true);
   const task = (async () => {
     try {
       const { messages } = await api.dmMessages(dmId);
@@ -662,12 +689,59 @@ export function loadDmMessages(dmId: string, markReadAfter = true): Promise<void
       // A hover must not clear a badge; a click during the hover still should.
       if (markReadAfter) markDmRead(dmId);
     } catch (error) {
-      toast(error instanceof Error ? error.message : 'Could not load this conversation.', 'error');
+      // A background warm read fails quietly; an open conversation says why.
+      if (markReadAfter) {
+        toast(error instanceof Error ? error.message : 'Could not load this conversation.', 'error');
+      }
+    } finally {
+      setDmLoading(dmId, false);
     }
   })();
   dmLoads.set(dmId, task);
   void task.finally(() => dmLoads.delete(dmId));
   return task;
+}
+
+let dmWarmRun = 0;
+
+/** Reads the first page of the first few conversations after the list lands.
+ * A DM click then shows its words at once, like a channel that was warmed. */
+export function warmDmList() {
+  const run = ++dmWarmRun;
+  const connection = (
+    navigator as Navigator & {
+      connection?: { saveData?: boolean; effectiveType?: string };
+    }
+  ).connection;
+  if (connection?.saveData || /(^|-)2g$/.test(connection?.effectiveType ?? '')) return;
+  const queue = store
+    .get()
+    .dms.slice(0, 4)
+    .map((entry) => entry.dm.id)
+    .filter((id) => !store.get().dmMessages[id]);
+  if (!queue.length) return;
+  let index = 0;
+
+  const next = () => {
+    if (run !== dmWarmRun) return;
+    const state = store.get();
+    if (state.phase !== 'ready') return;
+    if (document.hidden) {
+      window.setTimeout(next, 1000);
+      return;
+    }
+    const dmId = queue[index++];
+    if (!dmId) return;
+    if (state.dmMessages[dmId] || dmLoads.has(dmId)) {
+      window.setTimeout(next, 120);
+      return;
+    }
+    void loadDmMessages(dmId, false).finally(() => {
+      if (run === dmWarmRun) window.setTimeout(next, 150);
+    });
+  };
+
+  window.setTimeout(next, 500);
 }
 
 /** Loads a conversation on a short hover, without clearing its unread badge. */

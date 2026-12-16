@@ -6,12 +6,14 @@ import { takeJump } from '../../lib/jump';
 import { Avatar } from '../ui';
 import { MessageRow, sameDay } from '../chat';
 import { DayDivider } from '../chat/dayDivider';
+import { MessageSkeleton } from '../chat/messageSkeleton';
 import { NO_MESSAGES, asMember, dmAvatarMember, dmMembersOf, dmTitle } from './shared';
 import { useScrollRestore } from '../../lib/useScrollRestore';
 
 /** The messages of one conversation, with pictures, edit and delete. */
 export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
   const messages = useApp((state) => state.dmMessages[dmId] ?? NO_MESSAGES);
+  const loading = useApp((state) => state.dmMessagesLoading[dmId] === true);
   const currentUserId = useApp((state) => state.user?.id ?? null);
   const own = useApp((state) => state.user);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -126,6 +128,9 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
         className="h-full overflow-y-auto overflow-x-hidden px-2 pb-4 pt-2"
       >
         {messages.length === 0 ? (
+          loading ? (
+            <MessageSkeleton />
+          ) : (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
             {isGroup || !peer ? (
               <>
@@ -163,6 +168,7 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
               </>
             )}
           </div>
+          )
         ) : (
           messages.map((message, index) => {
             const previous = messages[index - 1];

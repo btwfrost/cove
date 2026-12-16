@@ -1345,15 +1345,28 @@ export function addAccountRoutes(express, router, deps) {
       'SELECT guild_id FROM guild_members WHERE user_id = $1 ORDER BY joined_at',
       [userId],
     );
-    const guilds = [];
-    for (const row of guildRows) {
-      const guild = await guildPayload(row.guild_id, userId);
-      if (guild) guilds.push(guild);
-    }
-
-    const readRows = await all('SELECT channel_id, last_read_at FROM reads WHERE user_id = $1', [
-      userId,
+    // The server payloads and the small account reads do not need each other.
+    // Start them together, so a first load waits for one round instead of one
+    // round per server plus one per table.
+    const [guilds, readRows, prefRows, account, savedRows, savedDmRows] = await Promise.all([
+      Promise.all(guildRows.map((row) => guildPayload(row.guild_id, userId))).then((list) =>
+        list.filter(Boolean),
+      ),
+      all('SELECT channel_id, last_read_at FROM reads WHERE user_id = $1', [userId]),
+      all('SELECT guild_id, channel_id, level FROM notification_prefs WHERE user_id = $1', [
+        userId,
+      ]),
+      one(
+        `SELECT created_at, invite_shared_at, appearance, server_layout,
+                (EXISTS (SELECT 1 FROM messages WHERE author_id = $1)
+                 OR EXISTS (SELECT 1 FROM dm_messages WHERE author_id = $1)) AS sent
+           FROM users WHERE id = $1`,
+        [userId],
+      ),
+      all('SELECT message_id FROM saved_messages WHERE user_id = $1', [userId]),
+      all('SELECT dm_message_id FROM saved_dm_messages WHERE user_id = $1', [userId]),
     ]);
+
     const channelIds = guilds.flatMap((guild) => guild.channels.map((channel) => channel.id));
     // Only channels this member may still see. A read marker for a channel
     // that became private must not travel to the browser.
@@ -1375,10 +1388,6 @@ export function addAccountRoutes(express, router, deps) {
     // The browser needs the same notice choices the server uses for a push, so
     // a muted channel is quiet in the tab too. Only current servers and channels
     // travel; a stale row cannot leak a name.
-    const prefRows = await all(
-      'SELECT guild_id, channel_id, level FROM notification_prefs WHERE user_id = $1',
-      [userId],
-    );
     const notificationPrefs = { guilds: {}, channels: {} };
     for (const row of prefRows) {
       if (!guilds.some((guild) => guild.id === row.guild_id)) continue;
@@ -1390,16 +1399,6 @@ export function addAccountRoutes(express, router, deps) {
     }
 
     const operatorName = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
-    // The checklist above a conversation must know about a sent message before
-    // the channel history loads. Without this, a refresh shows "Get started"
-    // for a moment, then hides it when the first page of messages arrives.
-    const account = await one(
-      `SELECT created_at, invite_shared_at, appearance, server_layout,
-              (EXISTS (SELECT 1 FROM messages WHERE author_id = $1)
-               OR EXISTS (SELECT 1 FROM dm_messages WHERE author_id = $1)) AS sent
-         FROM users WHERE id = $1`,
-      [userId],
-    );
 
     // One active row per person per day. The unique row is the lock, so a
     // page reload cannot count twice. A person who made the account on an
@@ -1409,14 +1408,6 @@ export function addAccountRoutes(express, router, deps) {
         void bump('return');
       }
     });
-
-    // The saved list is small and the bookmark on a message reads it at once.
-    // Channel messages and direct messages share one set of saved ids. The
-    // two id spaces are separate, so one list of ids is enough on the client.
-    const [savedRows, savedDmRows] = await Promise.all([
-      all('SELECT message_id FROM saved_messages WHERE user_id = $1', [userId]),
-      all('SELECT dm_message_id FROM saved_dm_messages WHERE user_id = $1', [userId]),
-    ]);
 
     // The signed-in person may see their own email, but the Stripe ids stay
     // on the server. No client code reads them.
