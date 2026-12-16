@@ -180,7 +180,7 @@ export function FriendsView() {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-4 pb-8 pt-5 sm:px-8">
-        <div className="max-w-3xl">
+        <div className="max-w-5xl">
           {tab === 'add' ? (
             <div className="max-w-2xl">
               <h2 className="text-[11px] font-bold uppercase tracking-[0.02em] text-[#b5bac1]">

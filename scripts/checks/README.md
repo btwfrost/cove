@@ -16,11 +16,33 @@ removes the database afterwards.
 
 ## `live-check.mjs` — the whole app over HTTP
 
+On the live site, make two fresh throwaway accounts in a browser, copy the
+`cove_session` cookie value for each one (DevTools > Application > Cookies),
+then run:
+
 ```bash
-npm run check:live
+COVE_LIVE_COOKIE_A=<cookie A> COVE_LIVE_COOKIE_B=<cookie B> \
+  COVE_LIVE_PASSWORD=<account A password> npm run check:live
 ```
 
-Creates two accounts and a third one for the "stranger" case, then checks sign-up, the bot gate, friends, direct messages, two-factor, bio and accent, and the security headers. It needs the Cloudflare Turnstile **test** secret on the server while it runs. It leaves its accounts behind, so delete them afterwards.
+Use new accounts for each run: the check makes A and B friends, joins B to A's
+server, posts messages, and changes A's bio and accent (then restores them).
+`COVE_LIVE_PASSWORD` is optional. With it, the script checks two-factor setup,
+turn-on and turn-off, then puts the account back. On the live site a browser
+is still needed for the Turnstile widget, so the password-login checks are
+reported as skipped there.
+
+It checks the bot gate, session sign-in, first paint (the channel page in
+`/api/bootstrap`, the deep link and `messages=0`), reads refused before a
+member joins, invites, channel chat, friends, direct messages and read markers,
+CSRF refusal, two-factor, bio and accent (restored afterwards), and the
+security headers.
+
+`COVE_LIVE_BASE` changes the target. Without the cookies the script makes fresh
+accounts and checks sign-up and email verification too; use that only on a test
+deployment with `COVE_EMAIL_DEBUG=1` and the Turnstile test keys, where the
+sign-up code comes back as `debugCode`. Add `COVE_LIVE_TURNSTILE_TOKEN` to check
+password login on a test deployment.
 
 ## `live-roles.mjs` — servers, roles, invites, kicks
 
@@ -73,7 +95,8 @@ Change the `CHROME` path near the top of the file if Chrome is somewhere else.
 
 ## Clean up
 
-The live scripts make real accounts. Remove them when you are done:
+The live scripts make real accounts. Remove them in Settings > Account and
+plans, or with SQL when you have database access:
 
 ```sql
 DELETE FROM users WHERE username LIKE 'shot_%' OR username LIKE 'livetest_%' OR username LIKE 'role_%';

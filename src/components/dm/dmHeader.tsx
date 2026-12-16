@@ -127,7 +127,7 @@ export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall }: 
       <div className="ml-auto flex shrink-0 items-center gap-1">
         <a
           href="/support"
-          className={iconButton}
+          className={`${iconButton} hidden sm:block`}
           aria-label="Help and support"
           title="Help and support"
         >
@@ -136,7 +136,7 @@ export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall }: 
         <button
           type="button"
           onClick={openFriends}
-          className="rounded px-2 py-1.5 text-[13px] font-medium text-ink-400 transition hover:bg-ink-700 hover:text-white"
+          className="hidden rounded px-2 py-1.5 text-[13px] font-medium text-ink-400 transition hover:bg-ink-700 hover:text-white sm:block"
         >
           Friends
         </button>
@@ -175,7 +175,7 @@ export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall }: 
             <button
               type="button"
               onClick={() => void blockPerson(peer.id, peer.displayName)}
-              className="rounded p-1.5 text-ink-400 transition hover:bg-rose-500/15 hover:text-rose-300"
+              className="hidden rounded p-1.5 text-ink-400 transition hover:bg-rose-500/15 hover:text-rose-300 sm:block"
               aria-label="Block this person"
               title="Block this person"
             >
@@ -189,7 +189,7 @@ export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall }: 
                   target: { userId: peer.id, label: `@${peer.username}` },
                 })
               }
-              className={iconButton}
+              className={`${iconButton} hidden sm:block`}
               aria-label="Report this person"
               title="Report this person"
             >

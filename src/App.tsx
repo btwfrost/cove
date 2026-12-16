@@ -1,19 +1,15 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Download, X } from 'lucide-react';
-import { api, ApiError } from './lib/api';
+import { Download, X } from 'lucide-react';
 import {
-  applyBootstrap,
   closeModal,
   setActiveDm,
   incomingRequests,
-  refreshDms,
-  refreshFriends,
   store,
-  toast,
   unreadCount,
   useApp,
 } from './lib/store';
-import { startSocket, stopSocket } from './lib/socket';
+import { boot, consumeDmLink } from './lib/boot';
+import { stopSocket } from './lib/socket';
 import { AuthScreen } from './components/AuthScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import {
@@ -24,7 +20,6 @@ import {
   VoicePictures,
 } from './components/panels';
 import { ChatView } from './components/chat';
-import { warmDmList } from './lib/chat';
 import { DmSidebar, DmView } from './components/direct';
 import { LegalPage } from './components/legal';
 import { ContactPage } from './components/contact';
@@ -36,6 +31,7 @@ import { CallRinger } from './components/dm/callRinger';
 import { PushToTalk } from './components/layout/pushToTalk';
 import { DmCallDock } from './components/dm/dmCallDock';
 import { MobileTabs } from './components/layout/mobileTabs';
+import { MemberPanel } from './components/layout/memberPanel';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
 import { Toasts } from './components/Toasts';
@@ -44,7 +40,6 @@ import { Logo } from './components/ui';
 import { useDesktopOutdated } from './lib/desktopVersion';
 import { syncBackgroundFromUser } from './lib/appearanceSync';
 
-const INVITE_PATH = /^\/invite\/([a-zA-Z0-9]+)\/?$/;
 const DM_INVITE_PATH = /^\/dm-invite\/([A-Za-z0-9_-]{4,64})\/?$/;
 const DmInviteJoin = lazy(() =>
   import('./components/dm/dmInviteJoin').then((module) => ({ default: module.DmInviteJoin })),
@@ -52,190 +47,6 @@ const DmInviteJoin = lazy(() =>
 const AdminPage = lazy(() =>
   import('./components/admin').then((module) => ({ default: module.AdminPage })),
 );
-const GUILD_PATH = /^\/g\/([0-9a-fA-F-]{36})\/([0-9a-fA-F-]{36})\/?$/;
-const DM_PATH = /^\/dm\/([0-9a-fA-F-]{36})\/?$/;
-
-// The first ready render may open a conversation link; later clicks keep working.
-let dmLinkHandled = false;
-
-/** Lower-case path with no trailing slash, except the root. */
-function normalizePath(rawPath: string) {
-  return rawPath.toLowerCase().replace(/\/+$/, '') || '/';
-}
-
-/** The page a refresh should keep, from a normalized path. */
-function viewForPath(path: string): { view: 'guild' | 'dms' | 'friends'; dmId: string | null } {
-  const dm = DM_PATH.exec(path);
-  if (dm) return { view: 'dms', dmId: dm[1] };
-  if (path === '/friends') return { view: 'friends', dmId: null };
-  if (path === '/dms') return { view: 'dms', dmId: null };
-  return { view: 'guild', dmId: null };
-}
-
-async function boot() {
-  const bootPath = normalizePath(window.location.pathname);
-  const route = viewForPath(bootPath);
-  void api
-    .config()
-    .then((config) => {
-      store.set({
-        turnstileSiteKey: config.turnstileSiteKey ?? '',
-        siteOrigin: config.siteOrigin ?? null,
-        supportEmail: config.supportEmail || 'support@covevoice.com',
-        operatorName: config.operatorName || 'the operator',
-        emailSignup: Boolean(config.emailSignup),
-        desktopVersion: config.desktopVersion ?? '',
-        desktopMinimum: config.desktopMinimum ?? '1.0.11',
-        downloadUrl: config.downloadUrl ?? '/download/windows',
-        desktopOutdated: Boolean(config.desktopOutdated),
-      });
-    })
-    .catch(() => undefined);
-
-  // A deep link names its channel in the address. The server reads that page
-  // with the sign-in payload, so the first screen does not wait twice.
-  const linkedChannel = GUILD_PATH.exec(bootPath);
-  // Only chat pages need the first channel page. Settings and public pages
-  // keep the payload small.
-  const withChannelPage = bootPath === '/' || bootPath === '/app' || Boolean(linkedChannel);
-
-  // A DM page needs its list at once, so start it with the server payload.
-  // Other pages start the lists after the payload, so a signed-out visitor
-  // does not send requests that can only answer 401.
-  const needsDmList = route.view !== 'guild' || Boolean(route.dmId);
-  const dmsWarm = needsDmList ? refreshDms() : null;
-  if (needsDmList) void refreshFriends();
-
-  /** Finishes the load after a sign-in payload arrives, on the first try or a retry. */
-  async function finishBoot(data: Awaited<ReturnType<typeof api.bootstrap>>, retry: boolean) {
-    applyBootstrap(data);
-
-    // A link from the public directory joins its server once, then opens it.
-    // The address is cleaned so a reload does not join again.
-    let guilds = data.guilds;
-    const joinId = new URLSearchParams(window.location.search).get('join');
-    if (joinId && /^[0-9a-fA-F-]{36}$/.test(joinId)) {
-      if (!guilds.some((guild) => guild.id === joinId)) {
-        try {
-          const { guild } = await api.joinDirectory(joinId);
-          guilds = [...guilds, guild];
-          store.set({ guilds });
-        } catch (error) {
-          toast(
-            error instanceof Error ? error.message : 'Could not join that server.',
-            'error',
-          );
-        }
-      }
-      const url = new URL(window.location.href);
-      url.searchParams.delete('join');
-      window.history.replaceState({}, '', `${url.pathname}${url.search}`);
-    }
-
-    // An invitation sent by email joins once, then the address is cleaned so a
-    // reload does not try the dead link again.
-    let emailGuild: (typeof guilds)[number] | null = null;
-    const emailCode = new URLSearchParams(window.location.search).get('emailInvite');
-    if (emailCode && /^[a-f0-9]{16,64}$/i.test(emailCode)) {
-      try {
-        const { guild, alreadyMember } = await api.acceptEmailInvite(emailCode);
-        emailGuild = guild;
-        if (!guilds.some((entry) => entry.id === guild.id)) guilds = [...guilds, guild];
-        store.set({ guilds });
-        toast(alreadyMember ? `You are already in ${guild.name}.` : `You joined ${guild.name}.`, 'success');
-      } catch (error) {
-        toast(
-          error instanceof Error ? error.message : 'That invitation did not work.',
-          'error',
-        );
-      }
-      const url = new URL(window.location.href);
-      url.searchParams.delete('emailInvite');
-      window.history.replaceState({}, '', `${url.pathname}${url.search}`);
-    }
-
-    const opened = (joinId ? guilds.find((guild) => guild.id === joinId) : null) ?? emailGuild;
-    const guildHit = GUILD_PATH.exec(bootPath);
-    const wanted = guildHit ? guilds.find((guild) => guild.id === guildHit[1]) : null;
-    const wantedChannel = wanted?.channels.find((channel) => channel.id === guildHit?.[2]);
-    const firstGuild = opened ?? guilds[0] ?? null;
-    const firstText = firstGuild?.channels.find((channel) => channel.type === 'text') ?? null;
-    // A deep link opens its channel straight away. Loading the default first
-    // only to replace it made two reads and a visible swap.
-    const openGuild = wanted && wantedChannel ? wanted : firstGuild;
-    const openChannel = wanted && wantedChannel ? wantedChannel : firstText;
-    // A refresh on /dms or /friends stays on that page. A refresh inside a
-    // chat stays in that chat on a phone too; leaving the mobile drawer open
-    // covered the conversation the reader was in.
-    store.set({
-      view: route.view,
-      activeGuildId: openGuild ? openGuild.id : null,
-      activeChannelId: openChannel ? openChannel.id : null,
-      activeDmId: route.dmId,
-      mobile: route.dmId || (wanted && wantedChannel) ? 'chat' : 'channels',
-    });
-
-    startSocket();
-    if (!retry && dmsWarm) void dmsWarm.then(() => warmDmList());
-    else {
-      void (retry ? refreshDms(false) : refreshDms()).then(() => warmDmList());
-      void refreshFriends();
-    }
-
-    const invite = INVITE_PATH.exec(window.location.pathname);
-    if (invite) store.set({ modal: { kind: 'join-invite', code: invite[1] } });
-
-    // A conversation link opens after the list is ready.
-    if (route.dmId) showDmFromLink(route.dmId);
-
-    if (bootPath.startsWith('/settings/server')) store.set({ modal: { kind: 'guild-settings' } });
-    else if (bootPath.startsWith('/settings')) store.set({ modal: { kind: 'user-settings' } });
-  }
-
-  try {
-    const data = await api.bootstrap(linkedChannel?.[2], withChannelPage);
-    await finishBoot(data, false);
-  } catch (error) {
-    // A slow cold start, a dropped connection or a 429 is not a logout. Only
-    // the server saying the session is gone sends someone back to the login
-    // screen; anything else is worth another try, then a plain retry card.
-    if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
-      store.set({ phase: 'anon' });
-      return;
-    }
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      await new Promise((resolve) => window.setTimeout(resolve, 1200 + attempt * 1800));
-      try {
-        const data = await api.bootstrap(linkedChannel?.[2], withChannelPage);
-        await finishBoot(data, true);
-        return;
-      } catch (again) {
-        if (again instanceof ApiError && (again.status === 401 || again.status === 403)) {
-          store.set({ phase: 'anon' });
-          return;
-        }
-      }
-    }
-    store.set({ phase: 'offline' });
-  }
-}
-
-/** Opens a conversation from `/dm/<id>`, with its own fetch so no timing can skip it. */
-async function showDmFromLink(dmId: string) {
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      const { dms } = await api.dms();
-      store.set({ dms });
-      if (dms.some((entry) => entry.dm.id === dmId)) {
-        setActiveDm(dmId);
-        return;
-      }
-    } catch {
-      /* retry below */
-    }
-    await new Promise((resolve) => window.setTimeout(resolve, 400));
-  }
-}
 
 export default function App() {
   const phase = useApp((state) => state.phase);
@@ -310,13 +121,10 @@ export default function App() {
     if (phase !== 'ready') return;
     const here = window.location.pathname;
     // A /dm/<id> link wins over the default channel, once, at start-up.
-    if (!dmLinkHandled) {
-      dmLinkHandled = true;
-      const linked = DM_PATH.exec(here);
-      if (linked && linked[1] !== activeDmId) {
-        setActiveDm(linked[1]);
-        return;
-      }
+    const linked = consumeDmLink(here);
+    if (linked && linked !== activeDmId) {
+      setActiveDm(linked);
+      return;
     }
     if (
       /^\/(settings|terms|privacy|rules|contact|status|admin|bots|invite|dm-invite|support|plans|pricing|donate)/.test(here)
@@ -365,7 +173,8 @@ export default function App() {
   }, [paletteOpen]);
 
   if (phase === 'loading') return <Splash />;
-  if (phase === 'offline') return <NoConnection onRetry={() => store.set({ phase: 'loading' })} />;
+  if (phase === 'offline')
+    return <NoConnection onRetry={() => store.set({ phase: 'loading' })} />;
 
   const legalPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
   if (legalPath === '/terms' || legalPath === '/privacy' || legalPath === '/rules') {
@@ -377,7 +186,11 @@ export default function App() {
   if (legalPath === '/plans' || legalPath === '/pricing') return <PlansPage />;
   if (legalPath === '/support') {
     // A donation that started before this split returns to /support.
-    return new URLSearchParams(window.location.search).has('donation') ? <DonatePage /> : <SupportPage />;
+    return new URLSearchParams(window.location.search).has('donation') ? (
+      <DonatePage />
+    ) : (
+      <SupportPage />
+    );
   }
   if (legalPath === '/reset') return <ResetPage />;
   if (legalPath === '/admin') {
@@ -532,90 +345,53 @@ function Workspace() {
   return (
     <div className={`fixed inset-0 flex w-full flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-slate-200 ${desktopOutdated ? 'pb-9' : ''}`}>
       <div className="relative flex min-h-0 flex-1">
-      <div
-        onClick={() => store.set({ mobile: 'chat' })}
-        aria-hidden="true"
-        className={`fixed inset-0 z-30 bg-black/55 backdrop-blur-[2px] transition-opacity duration-200 md:hidden ${
-          mobile === 'channels' ? 'opacity-100' : 'pointer-events-none opacity-0'
-        }`}
-      />
-
-      {/* One menu, two places. On a phone it slides over the chat; on a wide
-          screen the same element sits in the flow. */}
-      <div
-        className={`absolute inset-y-0 left-0 z-40 flex h-full w-[86%] max-w-[330px] shrink-0 overflow-hidden rounded-r-2xl bg-ink-850 shadow-panel transition-transform duration-200 ease-out md:static md:z-auto md:w-auto md:max-w-none md:translate-x-0 md:rounded-none md:bg-transparent md:shadow-none ${
-          mobile === 'channels' ? 'translate-x-0' : '-translate-x-full'
-        }`}
-      >
-        <GuildRail />
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-none">
-          {view === 'guild' ? <ChannelSidebar /> : <DmSidebar />}
-        </div>
-      </div>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <ErrorBoundary compact>{view === 'guild' ? <ChatView /> : <DmView />}</ErrorBoundary>
-      </div>
-
-      {view === 'guild' ? <MemberSidebar /> : null}
-
-      {view === 'guild' && mobile === 'members' ? (
-        <>
-          <div
-            onClick={() => store.set({ mobile: 'chat' })}
-            aria-hidden="true"
-            className="fixed inset-0 z-30 bg-black/45 backdrop-blur-[1px] xl:hidden"
-          />
-          <div
-            role="dialog"
-            aria-label="Members"
-            className="fixed inset-0 z-40 flex flex-col bg-ink-850 pt-[env(safe-area-inset-top)] md:inset-y-0 md:left-auto md:right-0 md:w-[240px] md:border-l md:border-white/[0.04] md:pt-0 xl:hidden"
-          >
-            <div className="flex h-14 shrink-0 items-center gap-2 border-b border-white/[0.04] px-3 md:h-12">
-              <button
-                type="button"
-                onClick={() => store.set({ mobile: 'chat' })}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-ink-700 hover:text-white md:hidden"
-                aria-label="Back"
-              >
-                <ArrowLeft size={18} />
-              </button>
-              <span className="flex-1 text-sm font-semibold text-white">Members</span>
-              <button
-                type="button"
-                onClick={() => store.set({ mobile: 'chat' })}
-                className="hidden rounded-lg p-1.5 text-slate-400 hover:bg-ink-700 hover:text-white md:block"
-                aria-label="Close members"
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <MemberSidebar mobile />
-            </div>
-          </div>
-        </>
-      ) : null}
-
-      {paused ? (
         <div
-          role="status"
-          className="pointer-events-none fixed left-1/2 top-3 z-[55] flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full border border-amber-400/30 bg-ink-800/95 px-3 py-1.5 text-xs font-medium text-amber-200 shadow-panel"
-        >
-          <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-300" />
-          <span className="truncate">
-            {offline ? 'You are offline. Live updates are paused.' : 'Live updates paused — reconnecting'}
-          </span>
-        </div>
-      ) : null}
+          onClick={() => store.set({ mobile: 'chat' })}
+          aria-hidden="true"
+          className={`fixed inset-0 z-30 bg-black/55 backdrop-blur-[2px] transition-opacity duration-200 md:hidden ${
+            mobile === 'channels' ? 'opacity-100' : 'pointer-events-none opacity-0'
+          }`}
+        />
 
-      {voiceChannel ? (
-        <div className="pointer-events-none fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] left-0 right-0 z-30 flex justify-center pb-2 md:hidden">
-          <div className="pointer-events-auto w-full max-w-sm px-3">
-            <VoiceDock />
+        {/* One menu, two places. On a phone it slides over the chat; on a wide
+            screen the same element sits in the flow. */}
+        <div
+          className={`absolute inset-y-0 left-0 z-40 flex h-full w-[86%] max-w-[330px] shrink-0 overflow-hidden rounded-r-2xl bg-ink-850 shadow-panel transition-transform duration-200 ease-out md:static md:z-auto md:w-auto md:max-w-none md:translate-x-0 md:rounded-none md:bg-transparent md:shadow-none ${
+            mobile === 'channels' ? 'translate-x-0' : '-translate-x-full'
+          }`}
+        >
+          <GuildRail />
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-none">
+            {view === 'guild' ? <ChannelSidebar /> : <DmSidebar />}
           </div>
         </div>
-      ) : null}
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <ErrorBoundary compact>{view === 'guild' ? <ChatView /> : <DmView />}</ErrorBoundary>
+        </div>
+
+        {view === 'guild' ? <MemberSidebar /> : null}
+        {view === 'guild' ? <MemberPanel /> : null}
+
+        {paused ? (
+          <div
+            role="status"
+            className="pointer-events-none fixed left-1/2 top-3 z-[55] flex max-w-[92vw] -translate-x-1/2 items-center gap-2 rounded-full border border-amber-400/30 bg-ink-800/95 px-3 py-1.5 text-xs font-medium text-amber-200 shadow-panel"
+          >
+            <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-amber-300" />
+            <span className="truncate">
+              {offline ? 'You are offline. Live updates are paused.' : 'Live updates paused — reconnecting'}
+            </span>
+          </div>
+        ) : null}
+
+        {voiceChannel ? (
+          <div className="pointer-events-none fixed bottom-[calc(3.5rem+env(safe-area-inset-bottom))] left-0 right-0 z-30 flex justify-center pb-2 md:hidden">
+            <div className="pointer-events-auto w-full max-w-sm px-3">
+              <VoiceDock />
+            </div>
+          </div>
+        ) : null}
       </div>
       <MobileTabs />
       <DesktopNotice />

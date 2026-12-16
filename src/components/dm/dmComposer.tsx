@@ -171,7 +171,7 @@ export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
   const placeholder = dm.isGroup
     ? `Message ${title}`
     : peer
-      ? `Message @${peer.username}`
+      ? `Message @${peer.displayName}`
       : 'Message';
 
   function autoGrow() {
@@ -227,7 +227,7 @@ export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
 
   return (
     <div
-      className="relative shrink-0 px-3 pb-3 pt-1 sm:px-4 sm:pb-6"
+      className="relative shrink-0 px-1 pb-3 pt-1 sm:px-4 sm:pb-6"
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();
@@ -282,7 +282,7 @@ export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
           {uploading ? <span className="px-1 text-[11px] text-ink-400">Uploading…</span> : null}
         </div>
       ) : null}
-      <div className="flex items-end gap-2 rounded-lg bg-ink-750 px-4 py-1.5">
+      <div className="flex items-end gap-0.5 rounded-lg bg-ink-750 px-2 py-1.5 sm:gap-2 sm:px-4">
         <input
           ref={fileRef}
           type="file"

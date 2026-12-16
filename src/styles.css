@@ -73,6 +73,12 @@
       align-items: center;
       justify-content: center;
     }
+
+    /* The account menu and the phone tab bar already open settings, and the
+       extra 44 px gear leaves no room for the name in the drawer. */
+    .user-panel-settings {
+      display: none !important;
+    }
   }
 
   ::selection {

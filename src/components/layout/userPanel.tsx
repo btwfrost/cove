@@ -160,15 +160,17 @@ export function UserPanel() {
             {voice.deafened ? <VolumeX size={18} /> : <Headphones size={18} />}
           </IconButton>
         </span>
-        <IconButton
-          onClick={() => {
-            setMenuOpen(false);
-            openModal({ kind: 'user-settings' });
-          }}
-          title="Account settings"
-        >
-          <Settings size={18} />
-        </IconButton>
+        <span className="user-panel-settings hidden md:inline-flex">
+          <IconButton
+            onClick={() => {
+              setMenuOpen(false);
+              openModal({ kind: 'user-settings' });
+            }}
+            title="Account settings"
+          >
+            <Settings size={18} />
+          </IconButton>
+        </span>
       </div>
     </div>
   );

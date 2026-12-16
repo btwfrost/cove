@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BarChart3, Clock, FileText, Plus, Reply, Send, Smile, X } from 'lucide-react';
+import { BarChart3, Clock, FileText, MoreHorizontal, Plus, Reply, Send, Smile, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useDraft } from '../../lib/drafts';
 import { guildById, openModal, toast, useApp } from '../../lib/store';
@@ -51,6 +51,7 @@ export function Composer({
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [gifOpen, setGifOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [pollQuestion, setPollQuestion] = useState('');
   const [pollOptions, setPollOptions] = useState(['', '']);
   const [pollDuration, setPollDuration] = useState(24);
@@ -281,7 +282,7 @@ export function Composer({
 
   return (
     <div
-      className="relative shrink-0 px-3 pb-3 pt-1 sm:px-4 sm:pb-6"
+      className="relative shrink-0 px-1.5 pb-3 pt-1 sm:px-4 sm:pb-6"
       onDragOver={(event) => {
         if (!event.dataTransfer.types.includes('Files')) return;
         event.preventDefault();
@@ -449,7 +450,7 @@ export function Composer({
           ))}
         </div>
       ) : null}
-      <div className="flex items-end gap-2 rounded-lg bg-ink-750 px-4 py-1.5">
+      <div className="flex items-end gap-1 rounded-lg bg-ink-750 px-2.5 py-1.5 sm:gap-2 sm:px-4">
         <input
           ref={fileRef}
           type="file"
@@ -514,6 +515,61 @@ export function Composer({
           maxLength={4000}
           className="max-h-[200px] min-h-[24px] flex-1 resize-none bg-transparent py-1.5 text-[15px] leading-[1.375rem] text-[#dbdee1] placeholder:text-ink-500 focus:outline-none"
         />
+        <div className="relative mb-0.5 shrink-0 sm:hidden">
+          <button
+            type="button"
+            onClick={() => {
+              setToolsOpen((open) => !open);
+              setGifOpen(false);
+              setEmojiOpen(false);
+            }}
+            title="More message tools"
+            aria-label="More message tools"
+            aria-expanded={toolsOpen}
+            className={`flex h-8 w-8 items-center justify-center rounded p-1.5 transition hover:bg-ink-650 hover:text-white ${
+              toolsOpen ? 'bg-ink-650 text-white' : 'text-ink-400'
+            }`}
+          >
+            <MoreHorizontal size={20} />
+          </button>
+          {toolsOpen ? (
+            <>
+              <div className="fixed inset-0 z-20" onClick={() => setToolsOpen(false)} />
+              <div className="absolute bottom-full right-0 z-30 mb-1 w-48 rounded-md border border-ink-900 bg-[#111214] p-1.5 shadow-panel">
+                <button
+                  type="button"
+                  disabled={!value.trim() || media.length > 0}
+                  onClick={() => {
+                    setToolsOpen(false);
+                    openModal({
+                      kind: 'schedule',
+                      scope: 'channel',
+                      targetId: channelId,
+                      initial: value,
+                    });
+                  }}
+                  className="flex w-full items-center gap-2 rounded-[4px] px-2 py-2 text-left text-[13px] font-medium text-[#b5bac1] transition hover:bg-ink-650 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Clock size={16} />
+                  Schedule message
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsOpen(false);
+                    setPollOpen((open) => !open);
+                    setGifOpen(false);
+                    setEmojiOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-[4px] px-2 py-2 text-left text-[13px] font-medium text-[#b5bac1] transition hover:bg-ink-650 hover:text-white"
+                >
+                  <BarChart3 size={16} />
+                  Create a poll
+                </button>
+              </div>
+            </>
+          ) : null}
+        </div>
         <button
           type="button"
           onClick={() =>
@@ -522,7 +578,7 @@ export function Composer({
           disabled={!value.trim() || media.length > 0}
           title="Schedule message"
           aria-label="Schedule message"
-          className="mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded p-1.5 text-ink-400 transition hover:bg-ink-650 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+          className="mb-0.5 hidden h-8 w-8 shrink-0 items-center justify-center rounded p-1.5 text-ink-400 transition hover:bg-ink-650 hover:text-white disabled:cursor-not-allowed disabled:opacity-40 sm:flex"
         >
           <Clock size={20} />
         </button>
@@ -536,7 +592,7 @@ export function Composer({
           title="Create a poll"
           aria-label="Create a poll"
           aria-expanded={pollOpen}
-          className={`mb-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded p-1.5 transition hover:bg-ink-650 hover:text-white ${
+          className={`mb-0.5 hidden h-8 w-8 shrink-0 items-center justify-center rounded p-1.5 transition hover:bg-ink-650 hover:text-white sm:flex ${
             pollOpen ? 'bg-ink-650 text-white' : 'text-ink-400'
           }`}
         >
@@ -548,6 +604,7 @@ export function Composer({
             onClick={() => {
               setGifOpen((open) => !open);
               setEmojiOpen(false);
+              setToolsOpen(false);
             }}
             title="Search for a GIF"
             aria-label="Search for a GIF"
@@ -570,7 +627,10 @@ export function Composer({
         <div className="relative mb-0.5 shrink-0">
           <button
             type="button"
-            onClick={() => setEmojiOpen((open) => !open)}
+            onClick={() => {
+              setEmojiOpen((open) => !open);
+              setToolsOpen(false);
+            }}
             title="Emoji"
             aria-label="Emoji"
             aria-expanded={emojiOpen}
