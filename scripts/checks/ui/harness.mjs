@@ -1,22 +1,50 @@
 // Shared helpers for the UI specs.
 //
 // One UI run shares this state on ctx:
-// browser, owner, member, third, switcher, attachmentFile,
+// browser, owner, member, third, switcher, attachmentFile, extraAccounts,
 // guild, channel, newsChannel, roleId, channelUrl, channelMarker,
 // group, groupName, groupRenamedName, groupGreeting.
+//
+// The runner can point BASE at its own test server before specs run. Imported
+// BASE bindings are live, so every spec uses the current address.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 
-const BASE = String(process.env.UI_BASE || process.env.CALL_BASE || 'http://127.0.0.1:8787').replace(
-  /\/$/,
-  '',
-);
+export let BASE = String(
+  process.env.UI_BASE || process.env.CALL_BASE || 'http://127.0.0.1:8787',
+).replace(/\/$/, '');
 const STAMP = Date.now().toString(36);
 const PASSWORD = 'Cove-ui-test-2026';
 
 let failures = 0;
+let skipped = 0;
+let passed = 0;
 
 function note(ok, label, detail = '') {
   if (!ok) failures += 1;
+  else passed += 1;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}${detail ? ` — ${detail}` : ''}`);
+}
+
+function skip(label, reason = '') {
+  skipped += 1;
+  console.log(`skip ${label}${reason ? ` — ${reason}` : ''}`);
+}
+
+function recordFailure(label, error) {
+  failures += 1;
+  const message =
+    error instanceof Error ? error.message || String(error) : error ? String(error) : '';
+  console.log(`FAIL ${label}${message ? ` — ${message}` : ''}`);
+}
+
+function setBase(value) {
+  BASE = String(value ?? '').replace(/\/$/, '');
+}
+
+function getStats() {
+  return { failures, skipped, passed };
 }
 
 async function visible(locator, timeout = 10000) {
@@ -60,25 +88,29 @@ async function api(context, method, pathname, data) {
   return { status: response.status(), body };
 }
 
-async function makeAccount(browser, name) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+async function makeAccount(browser, name, options = {}) {
+  const viewport = options.viewport ?? { width: 1440, height: 900 };
+  const context = await browser.newContext({ viewport });
   const page = await context.newPage();
-  const username = `${name}_${STAMP}`;
-  const displayName =
-    name === 'ui_owner'
-      ? 'UI Owner'
-      : name === 'ui_member'
-        ? 'UI Member'
-        : name === 'ui_third'
-          ? 'UI Third'
-          : 'UI User';
+  const username = options.username ?? `${name}_${STAMP}`;
+  const displayNames = {
+    ui_owner: 'UI Owner',
+    ui_member: 'UI Member',
+    ui_third: 'UI Third',
+    ui_reset: 'UI Reset',
+    ui_auth: 'UI Auth',
+  };
+  const displayName = options.displayName ?? displayNames[name] ?? 'UI User';
+  const password = options.password ?? PASSWORD;
+  const email = options.email ?? `${username}@example.test`;
   const registered = await api(context, 'POST', '/api/auth/register', {
     username,
     displayName,
-    password: PASSWORD,
-    email: `${username}@example.test`,
+    password,
+    email,
   });
   if (registered.status !== 201) {
+    await context.close().catch(() => undefined);
     throw new Error(`register ${username}: ${registered.status} ${JSON.stringify(registered.body)}`);
   }
   if (registered.body?.verify) {
@@ -91,18 +123,56 @@ async function makeAccount(browser, name) {
   }
   const me = await api(context, 'GET', '/api/me');
   if (me.status !== 200 || !me.body?.user?.id) throw new Error(`me ${username}: ${me.status}`);
-  return { context, page, username, user: me.body.user, displayName: me.body.user.displayName };
+  return {
+    context,
+    page,
+    username,
+    password,
+    email,
+    user: me.body.user,
+    displayName: me.body.user.displayName,
+  };
 }
 
 async function cleanup(account) {
   if (!account) return;
+  const passwords = [
+    ...new Set([account.password ?? PASSWORD, ...(account.extraPasswords ?? [])].filter(Boolean)),
+  ];
+  let password = passwords[0] ?? PASSWORD;
   try {
-    const boot = await api(account.context, 'GET', '/api/bootstrap');
+    let boot = await api(account.context, 'GET', '/api/bootstrap');
+    if (boot.status !== 200 && account.username) {
+      // A reset or a sign-out can remove this context's cookie. Sign in again
+      // with the current password, and answer a two-factor challenge if the
+      // account still has one. A reset check also lists its new password, so
+      // cleanup still finds the account if the browser response was lost.
+      for (const candidate of passwords) {
+        const login = await api(account.context, 'POST', '/api/auth/login', {
+          username: account.username,
+          password: candidate,
+        });
+        let loginOk = login.status === 200;
+        if (login.body?.challenge && account.totpSecret) {
+          const { codeFor } = await import('../../../server/totp.mjs');
+          const two = await api(account.context, 'POST', '/api/auth/2fa', {
+            challenge: login.body.challenge,
+            code: codeFor(account.totpSecret),
+          });
+          loginOk = two.status === 200;
+        }
+        if (loginOk) {
+          password = candidate;
+          boot = await api(account.context, 'GET', '/api/bootstrap');
+          break;
+        }
+      }
+    }
     for (const guild of boot.body?.guilds ?? []) {
       await api(account.context, 'DELETE', `/api/guilds/${guild.id}`);
     }
     await api(account.context, 'DELETE', '/api/account', {
-      password: PASSWORD,
+      password,
       confirm: 'DELETE',
     });
   } catch {
@@ -111,8 +181,71 @@ async function cleanup(account) {
   await account.context.close().catch(() => undefined);
 }
 
-export { BASE, STAMP, PASSWORD, note, visible, hidden, untilValue, api, makeAccount, cleanup };
-
-export function getFailures() {
-  return failures;
+function trackAccount(ctx, account) {
+  if (!ctx.extraAccounts) ctx.extraAccounts = [];
+  ctx.extraAccounts.push(account);
+  return account;
 }
+
+async function captureFailure(ctx, specId, error) {
+  const dir = path.join(os.tmpdir(), 'cove-ui-failures');
+  try {
+    fs.mkdirSync(dir, { recursive: true });
+  } catch {
+    return [];
+  }
+  const stamp = `${STAMP}-${specId}-${Date.now().toString(36)}`;
+  const files = [];
+  const seen = new Set();
+  for (const context of ctx.browser?.contexts() ?? []) {
+    for (const page of context.pages()) {
+      if (seen.has(page) || page.isClosed()) continue;
+      seen.add(page);
+      const file = path.join(dir, `${stamp}-${seen.size}.png`);
+      try {
+        await page.screenshot({ path: file, fullPage: false, timeout: 5000 });
+        files.push(file);
+      } catch {
+        /* the page may be closing or blocked */
+      }
+    }
+  }
+  const logFile = path.join(dir, `${stamp}.txt`);
+  try {
+    const urls = [...seen]
+      .map((page) => {
+        try {
+          return page.url();
+        } catch {
+          return '(closed)';
+        }
+      })
+      .join('\n');
+    fs.writeFileSync(
+      logFile,
+      `${specId}\n${error instanceof Error ? error.stack ?? error.message : String(error)}\n\nPages:\n${urls}\n`,
+    );
+    files.push(logFile);
+  } catch {
+    /* the temp folder may not be writable */
+  }
+  return files;
+}
+
+export {
+  STAMP,
+  PASSWORD,
+  note,
+  skip,
+  recordFailure,
+  setBase,
+  getStats,
+  visible,
+  hidden,
+  untilValue,
+  api,
+  makeAccount,
+  cleanup,
+  trackAccount,
+  captureFailure,
+};

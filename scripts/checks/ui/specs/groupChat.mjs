@@ -1,8 +1,11 @@
-import { BASE, note, api } from '../harness.mjs';
+import { BASE, note, skip, api } from '../harness.mjs';
 
 export async function checkGroupChatAndSafety(ctx) {
   const { owner, member, third, group } = ctx;
-  if (!group) return;
+  if (!group) {
+    skip('group chat and safety checks', 'the group was not created');
+    return;
+  }
   await third.page.goto(`${BASE}/dm/${group.id}`, { waitUntil: 'domcontentloaded' });
   const thirdHeading = third.page
     .locator('header h1', { hasText: ctx.groupRenamedName })
@@ -96,7 +99,11 @@ export async function checkGroupChatAndSafety(ctx) {
           async () => (await owner.page.getByText('UI Third is typing…').count()) === 0,
         );
       note(typingExpired, 'the typing label clears after a timeout');
+    } else {
+      skip('typing timeout check', 'the typing label did not show again');
     }
+  } else {
+    skip('group typing checks', 'the group message box was not shown');
   }
 
   const thirdSafetyButton = third.page.getByRole('button', { name: 'Group safety' }).first();
@@ -137,8 +144,14 @@ export async function checkGroupChatAndSafety(ctx) {
           .catch(() => false);
         note(profileOpen, 'a group member profile opens from the safety list');
         if (profileOpen) await third.page.keyboard.press('Escape');
+      } else {
+        skip('member profile from safety list', 'the profile button was not shown');
       }
+    } else {
+      skip('third member safety dialog checks', 'the safety controls did not open');
     }
+  } else {
+    skip('third member safety checks', 'the safety button was not shown');
   }
 
   const safetyButton = owner.page.getByRole('button', { name: 'Group safety' }).first();
@@ -198,6 +211,8 @@ export async function checkGroupChatAndSafety(ctx) {
         await reportDialog
           .waitFor({ state: 'detached', timeout: 5000 })
           .catch(() => undefined);
+      } else {
+        skip('group report checks', 'the report form did not open');
       }
       await safetyButton.click();
       const safetyAgain = await owner.page
@@ -239,7 +254,11 @@ export async function checkGroupChatAndSafety(ctx) {
           await memberReportDialog
             .waitFor({ state: 'detached', timeout: 5000 })
             .catch(() => undefined);
+        } else {
+          skip('member report submission', 'the member report form did not open');
         }
+      } else {
+        skip('member report checks', 'group safety did not reopen');
       }
       await safetyButton.click();
       const safetyForBlock = await owner.page
@@ -320,9 +339,19 @@ export async function checkGroupChatAndSafety(ctx) {
               !memberAfterSafetyRemove.body?.dms?.some((entry) => entry.dm.id === group.id),
               'the removed member loses the group',
             );
+          } else {
+            skip('removing a member from safety', 'the remove control was not shown');
           }
+        } else {
+          skip('blocking a member', 'the block control was not shown');
         }
+      } else {
+        skip('group block checks', 'group safety did not reopen for blocking');
       }
+    } else {
+      skip('group safety dialog checks', 'the safety dialog did not open');
     }
+  } else {
+    skip('group safety checks', 'the safety button was not shown');
   }
 }

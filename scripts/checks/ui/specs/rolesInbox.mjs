@@ -1,6 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
-import { BASE, note, api, visible } from '../harness.mjs';
+import { BASE, note, skip, api, visible } from '../harness.mjs';
 
 export async function checkRoleGroupsAndInbox(ctx) {
   const { owner, member, guild, channel, newsChannel, roleId } = ctx;
@@ -196,6 +196,8 @@ export async function checkRoleGroupsAndInbox(ctx) {
   note(menuRoles, 'the server menu has a Roles item');
   if (menuRoles) {
     await owner.page.getByRole('button', { name: 'Roles', exact: true }).click();
+  } else {
+    skip('opening the Roles page from the server menu', 'the Roles item was not shown');
   }
   const rolesReady = await owner.page
     .getByText('Made roles')
@@ -248,5 +250,7 @@ export async function checkRoleGroupsAndInbox(ctx) {
       (await owner.page.getByText(/Members — 1/).count()) === 1,
       'the member falls back to the base group',
     );
+  } else {
+    skip('changing the role show-separately switch', 'the switch was not shown');
   }
 }

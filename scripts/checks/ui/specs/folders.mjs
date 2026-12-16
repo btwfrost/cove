@@ -1,4 +1,4 @@
-import { BASE, STAMP, PASSWORD, note, api } from '../harness.mjs';
+import { BASE, STAMP, PASSWORD, note, skip, api } from '../harness.mjs';
 
 async function railDrag(page, source, target, payload) {
   await source.evaluate((element, data) => {
@@ -261,6 +261,8 @@ export async function checkRailFolders(ctx) {
               await phoneFolder.dispatchEvent('pointerup', touch).catch(() => undefined);
               await phonePage.keyboard.press('Escape');
               await phonePage.waitForTimeout(850);
+            } else {
+              skip('touch long-press folder menu', 'the folder button had no box');
             }
             await phoneFolder.click();
             const phonePopup = phonePage.getByRole('dialog');
@@ -278,6 +280,8 @@ export async function checkRailFolders(ctx) {
               'the folder panel fits inside a phone screen',
               JSON.stringify(phoneBox),
             );
+          } else {
+            skip('phone folder checks', 'the folder was not shown on the phone');
           }
         } finally {
           await phoneContext.close().catch(() => undefined);
@@ -320,7 +324,13 @@ export async function checkRailFolders(ctx) {
           'the rail order is saved on the account',
           JSON.stringify(order),
         );
+      } else {
+        skip('folder persistence checks', 'the renamed folder was not shown after refresh');
       }
+    } else {
+      skip('folder rename and folder checks', 'the new folder did not show');
     }
+  } else {
+    skip('rail folder checks', 'the extra servers were not made');
   }
 }

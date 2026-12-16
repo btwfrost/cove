@@ -14,6 +14,43 @@ confirmation, a short password, a new-password sign-in, session deletion,
 `--clear-2fa`, and closure of a live socket. It needs `DATABASE_URL` and
 removes the database afterwards.
 
+## `ui-followups.mjs` — browser checks for the main signed-in flows
+
+```bash
+npm run check:ui
+```
+
+Runs the ordered browser checks for roles and the Inbox, polls, composers,
+message actions, account settings, sign-up/sign-in/two-factor, password reset,
+server settings and moderation, group DMs, scroll refresh, appearance, phone
+layout and server folders. It needs Playwright Chromium (`npx playwright
+install chromium`).
+
+Without `UI_BASE` (or `CALL_BASE`), the run starts its own throwaway database on
+`DATABASE_URL` and a real server on a free port, like `check:features`. A local
+Postgres URL is used as-is; a remote one needs `COVE_UI_TEST=1`. Set `UI_BASE`
+to test a server that is already running instead.
+
+Every check can run alone with its own command, and the needed setup steps run
+first:
+
+```bash
+npm run check:ui:composer
+npm run check:ui:reset
+npm run check:ui:messages
+npm run check:ui:auth
+npm run check:ui:server-settings
+npm run check:ui:phone
+npm run check:ui -- --list   # list every step id
+npm run check:ui -- <id>     # run one step by id
+```
+
+Other shortcuts are in `package.json` (`check:ui:roles`, `poll`, `account`,
+`group-settings`, `group-chat`, `scroll`, `appearance`, `folders`). A missing
+control logs `skip` with the reason. A thrown error marks that step failed, saves
+a screenshot and page log under the system temp folder `cove-ui-failures`, and
+the run prints a final summary and exits non-zero.
+
 ## `live-check.mjs` — the whole app over HTTP
 
 On the live site, make two fresh throwaway accounts in a browser, copy the

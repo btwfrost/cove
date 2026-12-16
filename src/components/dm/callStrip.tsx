@@ -100,7 +100,10 @@ export function CallBar({
   const isGroup = !peer;
   const label = peer ? peer.displayName : groupTitle?.trim() || 'Group';
   return (
-    <div className="mx-3 mb-1 flex items-center gap-2 rounded-lg border border-ink-700 bg-ink-850/80 px-3 py-2 sm:mx-5">
+    <div
+      data-call-bar
+      className="mx-3 mb-1 flex items-center gap-2 rounded-lg border border-ink-700 bg-ink-850/80 px-3 py-2 sm:mx-5"
+    >
       <Avatar
         name={label}
         color={peer?.avatarColor ?? groupColor ?? '#5865f2'}

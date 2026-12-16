@@ -1,4 +1,4 @@
-import { BASE, PASSWORD, note, api, visible } from '../harness.mjs';
+import { BASE, PASSWORD, note, skip, api, visible } from '../harness.mjs';
 
 export async function checkAccountSettings(ctx) {
   const { owner, browser } = ctx;
@@ -10,6 +10,8 @@ export async function checkAccountSettings(ctx) {
     note(await plusButton.isDisabled(), 'a paid plan stays locked before the terms tick');
     await owner.page.getByRole('checkbox', { name: /renews every month/ }).check();
     note(await plusButton.isEnabled(), 'the terms tick unlocks the paid plan');
+  } else {
+    skip('plan terms checks', 'the plan list did not open');
   }
 
   const noiseButton = owner.page.getByRole('button', { name: /Browser noise suppression/ }).first();
@@ -25,6 +27,8 @@ export async function checkAccountSettings(ctx) {
       'noise suppression toggles and saves on this device',
     );
     await noiseButton.click();
+  } else {
+    skip('noise suppression toggle', 'the noise suppression control was not shown');
   }
   const pttButton = owner.page.getByRole('button', { name: /Hold-to-talk/ }).first();
   const pttShown = await visible(pttButton, 10000);
@@ -39,6 +43,8 @@ export async function checkAccountSettings(ctx) {
       'hold-to-talk toggles and saves on this device',
     );
     await pttButton.click();
+  } else {
+    skip('hold-to-talk toggle', 'the hold-to-talk control was not shown');
   }
   const privacyTab = owner.page.getByRole('button', { name: 'Privacy and safety' }).first();
   if ((await privacyTab.count()) > 0) {
@@ -62,7 +68,11 @@ export async function checkAccountSettings(ctx) {
         (await owner.page.getByRole('button', { name: 'Sign out all other devices' }).count()) > 0,
         'the signed-in devices panel offers signing out other devices',
       );
+    } else {
+      skip('signed-in devices checks', 'the devices panel was not shown');
     }
+  } else {
+    skip('privacy and safety settings', 'the privacy tab was not shown');
   }
 
   await owner.page.goto(`${BASE}/terms`, { waitUntil: 'domcontentloaded' });

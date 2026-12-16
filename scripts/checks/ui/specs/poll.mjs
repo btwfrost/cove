@@ -1,4 +1,4 @@
-import { BASE, note, visible } from '../harness.mjs';
+import { BASE, note, skip, visible } from '../harness.mjs';
 
 export async function checkPoll(ctx) {
   const { owner, guild, channel } = ctx;
@@ -58,5 +58,7 @@ export async function checkPoll(ctx) {
         .getAttribute('aria-pressed')) === 'true',
       'the chosen answer is marked',
     );
+  } else {
+    skip('poll creation and vote checks', 'the poll button was not shown');
   }
 }

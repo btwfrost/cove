@@ -1,4 +1,4 @@
-import { BASE, STAMP, note, api } from '../harness.mjs';
+import { BASE, STAMP, note, skip, api } from '../harness.mjs';
 import { seedLongMessages, scrollSnapshot, SLOW_PICTURE, serveSlowPicture, addLatePicture } from '../scrollTools.mjs';
 
 export async function checkScrollRefresh(ctx) {
@@ -52,6 +52,8 @@ export async function checkScrollRefresh(ctx) {
   if (channelBox) {
     await owner.page.mouse.move(channelBox.x + channelBox.width / 2, channelBox.y + channelBox.height / 2);
     await owner.page.mouse.wheel(0, -360);
+  } else {
+    skip('wheel scroll gesture', 'the message list had no box');
   }
   await owner.page.waitForTimeout(500);
   const wheeled = await channelScroll.state();
@@ -174,10 +176,16 @@ export async function checkScrollRefresh(ctx) {
   );
   await owner.page.setViewportSize({ width: 1440, height: 900 });
 
-  const openDmResult = await api(owner.context, 'POST', '/api/dms', {
+  let openDmResult = await api(owner.context, 'POST', '/api/dms', {
     userId: member.user.id,
   });
-  const dmId = openDmResult.body?.dm?.id;
+  let dmId = openDmResult.body?.dm?.id;
+  if (!dmId) {
+    // A standalone run has not accepted the friend request yet.
+    await api(owner.context, 'POST', '/api/friends/accept', { userId: member.user.id });
+    openDmResult = await api(owner.context, 'POST', '/api/dms', { userId: member.user.id });
+    dmId = openDmResult.body?.dm?.id;
+  }
   note(Boolean(dmId), 'a direct message is open for the refresh check', String(openDmResult.status));
   if (dmId) {
     const dmMarker = `DM scroll marker ${STAMP}`;
@@ -255,6 +263,8 @@ export async function checkScrollRefresh(ctx) {
       JSON.stringify(dmDrawer),
     );
     await owner.page.setViewportSize({ width: 1440, height: 900 });
+  } else {
+    skip('direct message scroll checks', 'no direct message was opened');
   }
   await owner.page.unroute(SLOW_PICTURE);
 }

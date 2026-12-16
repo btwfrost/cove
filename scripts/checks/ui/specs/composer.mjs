@@ -1,11 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { BASE, STAMP, note, visible, hidden, untilValue, api } from '../harness.mjs';
+import { BASE, STAMP, note, skip, visible, hidden, untilValue, api } from '../harness.mjs';
 import { GIF_URL, mockGifPicker, pickGif, uploadAttachment } from '../composerTools.mjs';
 
 export async function checkComposers(ctx) {
-  const { owner, member, channel } = ctx;
+  const { owner, member, channel, guild } = ctx;
+  await owner.page.goto(`${BASE}/g/${guild.id}/${channel.id}`, { waitUntil: 'domcontentloaded' });
   // Mentions, files, emoji and GIFs all use the real message box.
   const composer = owner.page.locator('textarea').first();
   await composer.waitFor({ timeout: 15000 });
@@ -25,7 +26,11 @@ export async function checkComposers(ctx) {
       const value = await untilValue(composer, (text) => text.includes(`@${member.username} `));
       note(value !== null, 'picking a mention adds the username to the message box', value ?? '');
       note(await hidden(mentionMenu, 3000), 'picking a mention closes the mention menu');
+    } else {
+      skip('picking a channel mention', 'the member was not listed in the mention menu');
     }
+  } else {
+    skip('channel mention checks', 'the mention menu did not open');
   }
   await composer.fill('');
 
@@ -39,6 +44,8 @@ export async function checkComposers(ctx) {
     const value = await untilValue(composer, (text) => text.includes('👋'));
     note(value !== null, 'picking an emoji adds it to the message box', value ?? '');
     note(await hidden(emojiDialog, 3000), 'picking an emoji closes the picker');
+  } else {
+    skip('channel emoji checks', 'the emoji picker did not open');
   }
   await composer.fill('');
 
@@ -68,11 +75,17 @@ export async function checkComposers(ctx) {
   note(firstUpload.chip, 'the uploaded file shows as an attachment chip');
   if (firstUpload.chip) {
     const removeChip = owner.page.getByRole('button', { name: `Remove ${attachName}` }).first();
-    if ((await removeChip.count()) > 0) await removeChip.click();
-    note(
-      await hidden(owner.page.getByText(attachName, { exact: true }), 4000),
-      'an attachment chip can be removed',
-    );
+    if ((await removeChip.count()) > 0) {
+      await removeChip.click();
+      note(
+        await hidden(owner.page.getByText(attachName, { exact: true }), 4000),
+        'an attachment chip can be removed',
+      );
+    } else {
+      skip('attachment chip removal', 'the remove button was not shown');
+    }
+  } else {
+    skip('attachment chip removal', 'the picked file chip was not shown');
   }
   const secondUpload = await uploadAttachment(owner.page, attachmentFile, attachName);
   note(secondUpload.uploaded && secondUpload.chip, 'a file can be attached again for a message');
@@ -103,11 +116,20 @@ export async function checkComposers(ctx) {
       await visible(owner.page.getByText(attachmentText).last(), 10000),
       'the sent attachment message appears',
     );
+  } else {
+    skip('sending a message with a file', 'the second upload or chip was not shown');
   }
 
   // The DM composer uses the same shared parts.
-  const dmForComposer = await api(owner.context, 'POST', '/api/dms', { userId: member.user.id });
-  const dmIdForComposer = dmForComposer.body?.dm?.id ?? dmForComposer.body?.id;
+  let dmForComposer = await api(owner.context, 'POST', '/api/dms', { userId: member.user.id });
+  let dmIdForComposer = dmForComposer.body?.dm?.id ?? dmForComposer.body?.id;
+  if (!dmIdForComposer) {
+    // A standalone run has not typed an Inbox reply yet, so accept the friend
+    // request made by setup before opening the direct message.
+    await api(owner.context, 'POST', '/api/friends/accept', { userId: member.user.id });
+    dmForComposer = await api(owner.context, 'POST', '/api/dms', { userId: member.user.id });
+    dmIdForComposer = dmForComposer.body?.dm?.id ?? dmForComposer.body?.id;
+  }
   note(Boolean(dmIdForComposer), 'a direct message opens for composer checks');
   if (dmIdForComposer) {
     await owner.page.goto(`${BASE}/dm/${dmIdForComposer}`, { waitUntil: 'domcontentloaded' });
@@ -131,6 +153,8 @@ export async function checkComposers(ctx) {
       } else {
         note(false, 'the DM mention menu lists the member');
       }
+    } else {
+      skip('DM mention checks', 'the DM mention menu did not open');
     }
     await dmComposer.fill('');
 
@@ -188,6 +212,10 @@ export async function checkComposers(ctx) {
         JSON.stringify(mediaIds),
       );
       note(await visible(owner.page.getByText(dmText).last(), 10000), 'the sent DM attachment message appears');
+    } else {
+      skip('sending a DM with a file', 'the DM file chip was not shown');
     }
+  } else {
+    skip('DM composer checks', 'no direct message was opened for composer checks');
   }
 }

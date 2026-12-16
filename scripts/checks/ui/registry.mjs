@@ -1,0 +1,162 @@
+// Ordered UI check steps and their prerequisites.
+//
+// Add a new spec module by importing it, adding one step here with the step
+// ids it needs, and adding it to the order. Any step can then run alone with
+// `npm run check:ui -- <id>`; its prerequisites run first.
+import { setupWorkspace } from './specs/setup.mjs';
+import { checkRoleGroupsAndInbox } from './specs/rolesInbox.mjs';
+import { checkPoll } from './specs/poll.mjs';
+import { checkComposers } from './specs/composer.mjs';
+import { checkMessageActions } from './specs/messages.mjs';
+import { checkAccountSettings } from './specs/account.mjs';
+import { checkAuthFlows } from './specs/auth.mjs';
+import { checkResetPage } from './specs/reset.mjs';
+import { checkServerSettings } from './specs/serverSettings.mjs';
+import { setupGroupDm } from './specs/groupSetup.mjs';
+import { checkPhoneLayout } from './specs/phone.mjs';
+import { checkGroupSettings } from './specs/groupSettings.mjs';
+import { checkGroupChatAndSafety } from './specs/groupChat.mjs';
+import { checkScrollRefresh } from './specs/scroll.mjs';
+import { checkAppearance } from './specs/appearance.mjs';
+import { checkRailFolders } from './specs/folders.mjs';
+
+const STEPS = [
+  {
+    id: 'setup',
+    label: 'workspace setup',
+    run: setupWorkspace,
+    needs: [],
+    setup: true,
+  },
+  {
+    id: 'roles-inbox',
+    label: 'roles and Inbox',
+    run: checkRoleGroupsAndInbox,
+    needs: ['setup'],
+  },
+  {
+    id: 'poll',
+    label: 'poll',
+    run: checkPoll,
+    needs: ['setup'],
+  },
+  {
+    id: 'composer',
+    label: 'composer',
+    run: checkComposers,
+    needs: ['setup'],
+  },
+  {
+    id: 'messages',
+    label: 'message actions',
+    run: checkMessageActions,
+    needs: ['setup'],
+  },
+  {
+    id: 'account',
+    label: 'account settings',
+    run: checkAccountSettings,
+    needs: ['setup'],
+  },
+  {
+    id: 'auth',
+    label: 'sign-up, sign-in and two-factor',
+    run: checkAuthFlows,
+    needs: [],
+  },
+  {
+    id: 'reset',
+    label: 'reset and password recovery',
+    run: checkResetPage,
+    needs: ['setup'],
+  },
+  {
+    id: 'server-settings',
+    label: 'server settings and moderation',
+    run: checkServerSettings,
+    needs: ['setup'],
+  },
+  {
+    id: 'group-setup',
+    label: 'group setup',
+    run: setupGroupDm,
+    needs: ['setup'],
+    setup: true,
+  },
+  {
+    id: 'phone',
+    label: 'phone layout',
+    run: checkPhoneLayout,
+    needs: ['setup', 'group-setup'],
+  },
+  {
+    id: 'group-settings',
+    label: 'group settings',
+    run: checkGroupSettings,
+    needs: ['setup', 'group-setup'],
+  },
+  {
+    id: 'group-chat',
+    label: 'group chat and safety',
+    run: checkGroupChatAndSafety,
+    needs: ['setup', 'group-setup'],
+  },
+  {
+    id: 'scroll',
+    label: 'scroll refresh',
+    run: checkScrollRefresh,
+    needs: ['setup'],
+  },
+  {
+    id: 'appearance',
+    label: 'appearance sync',
+    run: checkAppearance,
+    needs: ['setup'],
+  },
+  {
+    id: 'folders',
+    label: 'server folders',
+    run: checkRailFolders,
+    needs: ['setup'],
+  },
+];
+
+const ALIASES = {
+  roles: 'roles-inbox',
+  inbox: 'roles-inbox',
+  rolesinbox: 'roles-inbox',
+  groupsettings: 'group-settings',
+  groupchat: 'group-chat',
+  groupsetup: 'group-setup',
+};
+
+function resolveSteps(requested = []) {
+  const byId = new Map(STEPS.map((step) => [step.id, step]));
+  if (!requested.length) return STEPS;
+  const wanted = new Set();
+  for (const raw of requested) {
+    for (const part of String(raw).split(',')) {
+      const name = part.trim().toLowerCase();
+      if (!name) continue;
+      const id = ALIASES[name] ?? name;
+      if (!byId.has(id)) {
+        throw new Error(
+          `Unknown UI check "${name}". Available checks: ${STEPS.map((step) => step.id).join(', ')}`,
+        );
+      }
+      wanted.add(id);
+    }
+  }
+  if (!wanted.size) return STEPS;
+  const addNeeds = (id) => {
+    for (const need of byId.get(id)?.needs ?? []) {
+      if (wanted.has(need)) continue;
+      wanted.add(need);
+      addNeeds(need);
+    }
+  };
+  for (const id of [...wanted]) addNeeds(id);
+  return STEPS.filter((step) => wanted.has(step.id));
+}
+
+export { STEPS, resolveSteps };

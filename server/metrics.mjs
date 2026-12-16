@@ -96,23 +96,6 @@ export function dayRange(days = 14) {
   return out;
 }
 
-// The schema lives here so db.mjs can append it at boot. initDb is not called
-// from this module: a unit test imports the helpers with no database at all.
-export const METRICS_SQL = `
-CREATE TABLE IF NOT EXISTS metrics_daily (
-  day   TEXT NOT NULL,
-  name  TEXT NOT NULL,
-  count BIGINT NOT NULL DEFAULT 0,
-  PRIMARY KEY (day, name)
-);
-CREATE TABLE IF NOT EXISTS metric_once (
-  day  TEXT NOT NULL,
-  name TEXT NOT NULL,
-  key  TEXT NOT NULL,
-  PRIMARY KEY (day, name, key)
-);
-`;
-
 /** The database is loaded only when a counter is written or read. */
 let database = null;
 async function db() {

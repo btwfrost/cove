@@ -1,0 +1,141 @@
+import type { MentionItem, ReplyItem, ReportContext } from '../types';
+import { json, request } from './core';
+
+export const operatorApi = {
+  report: (body: {
+    userId?: string;
+    messageId?: string;
+    dmMessageId?: string;
+    dmId?: string;
+    reason: 'spam' | 'harassment' | 'hate' | 'sexual' | 'violence' | 'scam' | 'other';
+    note?: string;
+  }) => request<{ ok: true }>('/reports', { method: 'POST', body: json(body) }),
+  operatorReports: () =>
+    request<{
+      reports: {
+        id: string;
+        reason: string;
+        note: string | null;
+        createdAt: number;
+        handled: boolean;
+        reporter: { id: string; username: string; displayName: string };
+        target: { id: string; username: string; displayName: string } | null;
+        guildName: string | null;
+        dmName: string | null;
+        context: ReportContext | null;
+        operatorNote: string | null;
+      }[];
+    }>('/reports'),
+  markReport: (id: string, body: { handled?: boolean; operatorNote?: string | null }) =>
+    request<{ ok: true; handled: boolean; operatorNote: string | null }>(`/reports/${id}`, {
+      method: 'PATCH',
+      body: json(body),
+    }),
+  operatorContact: () =>
+    request<{
+      messages: {
+        id: string;
+        topic: string;
+        message: string;
+        createdAt: number;
+        handled: boolean;
+        user: { id: string; username: string; displayName: string };
+      }[];
+    }>('/contact'),
+  markContact: (id: string, handled: boolean) =>
+    request<{ ok: true; handled: boolean }>(`/contact/${id}`, {
+      method: 'PATCH',
+      body: json({ handled }),
+    }),
+  operatorDirectory: () =>
+    request<{
+      servers: {
+        id: string;
+        name: string;
+        blurb: string;
+        memberCount: number;
+        blocked: boolean;
+        owner: { id: string; username: string; displayName: string };
+      }[];
+    }>('/admin/directory'),
+  removeFromDirectory: (guildId: string) =>
+    request<{ ok: true; guildId: string }>(`/admin/directory/${guildId}/remove`, {
+      method: 'POST',
+    }),
+  restoreDirectory: (guildId: string) =>
+    request<{ ok: true; guildId: string }>(`/admin/directory/${guildId}/restore`, {
+      method: 'POST',
+    }),
+
+  myReports: () =>
+    request<{ reports: { id: string; reason: string; createdAt: number; status: string }[] }>(
+      '/reports/mine',
+    ),
+
+  status: () =>
+    request<{
+      ok: boolean;
+      version: string;
+      region: string;
+      regionName: string;
+      servers: {
+        code: string;
+        name: string;
+        blurb: string;
+        here: boolean;
+        state: 'up' | 'down' | 'unknown';
+        rttMs: number | null;
+      }[];
+      checkedServers: number;
+      totalServers: number;
+      uptimeSeconds: number;
+      database: 'up' | 'down' | 'not checked';
+      data: { users: number; guilds: number; messages: number } | null;
+      /** When the boot snapshot was taken, or null if it failed. */
+      countsAt: number | null;
+      socket: { connections: number };
+      voiceRooms: number;
+      email: {
+        state: 'ok' | 'inactive' | 'failed' | 'off' | 'error';
+        lastSend: { ok: boolean; at: number; error?: string } | null;
+        checkedAt: number;
+      };
+      checkedAt: number;
+    }>('/status'),
+
+  /** Private message to the operator. Never shown to other users. */
+  contact: (body: { topic: string; message: string }) =>
+    request<{ ok: true }>('/contact', { method: 'POST', body: json(body) }),
+
+  notificationPrefs: () =>
+    request<{
+      levels: { guildId: string; channelId: string | null; level: string }[];
+    }>('/notification-prefs'),
+  setNotificationPref: (body: { guildId: string; channelId?: string; level: string }) =>
+    request<{ ok: true; guildId: string; channelId: string | null; level: string }>(
+      '/notification-prefs',
+      { method: 'PUT', body: json(body) },
+    ),
+  mentions: () => request<{ unread: number; mentions: MentionItem[] }>('/mentions'),
+  markMentionsRead: (ids?: string[]) =>
+    request<{ ok: true }>('/mentions/read', {
+      method: 'POST',
+      body: json(ids && ids.length ? { ids } : {}),
+    }),
+  replies: () => request<{ unread: number; replies: ReplyItem[] }>('/replies'),
+  markRepliesRead: () =>
+    request<{ ok: true }>('/replies/read', { method: 'POST', body: json({}) }),
+  adminMetrics: (days = 14) =>
+    request<{
+      days: string[];
+      rows: { day: string; name: string; count: number }[];
+      totals: Record<string, number>;
+      rates: {
+        id: string;
+        label: string;
+        numerator: number;
+        denominator: number;
+        rate: number | null;
+      }[];
+    }>(`/admin/metrics?days=${days}`),
+};

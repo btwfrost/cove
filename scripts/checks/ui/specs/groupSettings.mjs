@@ -1,8 +1,11 @@
-import { note, api } from '../harness.mjs';
+import { note, skip, api } from '../harness.mjs';
 
 export async function checkGroupSettings(ctx) {
   const { owner, third, group } = ctx;
-  if (!group) return;
+  if (!group) {
+    skip('group settings checks', 'the group was not created');
+    return;
+  }
   const settingsButton = owner.page.getByRole('button', { name: 'Group settings' }).first();
   note((await settingsButton.count()) > 0, 'the group header has a settings button');
   await settingsButton.click();
@@ -70,6 +73,8 @@ export async function checkGroupSettings(ctx) {
       );
       await settingsDialog.getByRole('button', { name: 'All messages' }).click();
       await owner.page.waitForTimeout(250);
+    } else {
+      skip('group notice choice checks', 'the notice choices were not shown');
     }
 
     const createLink = settingsDialog.getByRole('button', {
@@ -118,7 +123,11 @@ export async function checkGroupSettings(ctx) {
             .then(() => true)
             .catch(() => false);
           note(landedHeading, 'the invite landing page opens the group thread');
+        } else {
+          skip('invite landing page heading', 'the invite link did not open the group');
         }
+      } else {
+        skip('opening the group invite link', 'the invite link was not shown');
       }
       const linkRevoked = owner.page.waitForResponse(
         (response) =>
@@ -132,6 +141,8 @@ export async function checkGroupSettings(ctx) {
         await linkRevoked.then((r) => r.ok()).catch(() => false),
         'the invite link is revoked',
       );
+    } else {
+      skip('group invite link checks', 'the invite link control was not shown');
     }
 
     const removeButton = settingsDialog.getByRole('button', {
@@ -195,6 +206,8 @@ export async function checkGroupSettings(ctx) {
             `/api/dm-invites/${inviteBody.inviteId}/accept`,
           );
           note(accepted.status === 200, 'the invited friend accepts the invitation');
+        } else {
+          skip('accepting the group invitation', 'no invite id was returned');
         }
         const afterAdd = await api(owner.context, 'GET', '/api/dms');
         note(
@@ -202,7 +215,11 @@ export async function checkGroupSettings(ctx) {
             ?.length === 3,
           'the group holds three people again',
         );
+      } else {
+        skip('inviting the removed friend', 'the invite control was not shown');
       }
+    } else {
+      skip('removing and inviting a group member', 'the remove control was not shown');
     }
     await owner.page.keyboard.press('Escape');
     const renamedHeading = owner.page.locator('header h1', { hasText: renamedName }).first();
@@ -210,5 +227,7 @@ export async function checkGroupSettings(ctx) {
       await renamedHeading.waitFor({ timeout: 10000 }).then(() => true).catch(() => false),
       'the renamed group shows in the open thread',
     );
+  } else {
+    skip('group settings checks', 'the settings dialog did not open');
   }
 }

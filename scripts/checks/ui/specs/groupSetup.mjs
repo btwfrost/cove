@@ -1,7 +1,7 @@
-import { BASE, STAMP, note, api, makeAccount } from '../harness.mjs';
+import { BASE, STAMP, note, skip, api, makeAccount } from '../harness.mjs';
 
 export async function setupGroupDm(ctx) {
-  const { browser, owner } = ctx;
+  const { browser, owner, member } = ctx;
   const third = await makeAccount(browser, 'ui_third');
   ctx.third = third;
   note(true, 'a third account was made');
@@ -16,11 +16,14 @@ export async function setupGroupDm(ctx) {
     'the owner and third account are friends',
     `${thirdFriend.status}/${thirdAccept.status}`,
   );
+  // A standalone group run has not accepted the member's friend request yet.
+  await api(owner.context, 'POST', '/api/friends/accept', { userId: member.user.id });
 
   await owner.page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded' });
   const homeButton = owner.page.getByRole('button', { name: 'Direct messages' }).first();
   const homeShown = await homeButton.waitFor({ timeout: 20000 }).then(() => true).catch(() => false);
   if (homeShown) await homeButton.click();
+  else skip('opening direct messages', 'the direct messages button was not shown');
   const newMessage = owner.page.getByRole('button', { name: 'New message' }).first();
   const newMessageShown = await newMessage
     .waitFor({ timeout: 15000 })
@@ -173,15 +176,23 @@ export async function setupGroupDm(ctx) {
                         await canceled.then((r) => r.ok()).catch(() => false),
                         'a scheduled group message is canceled from the browser',
                       );
+                    } else {
+                      skip('canceling the scheduled message request', 'the queued message was not listed');
                     }
                     await reopen
                       .getByRole('button', { name: 'Cancel', exact: true })
                       .first()
                       .click();
+                  } else {
+                    skip('canceling a scheduled message', 'no scheduled message id was returned');
                   }
                   await box.fill('');
                   await owner.page.waitForTimeout(650);
+                } else {
+                  skip('scheduling a group message', 'the schedule dialog did not open');
                 }
+              } else {
+                skip('group schedule checks', 'the schedule button was not enabled');
               }
               const groupMessage = ctx.groupGreeting;
               const posted = owner.page.waitForResponse(
@@ -204,10 +215,22 @@ export async function setupGroupDm(ctx) {
                 .then(() => true)
                 .catch(() => false);
               note(messageShown, 'the group message shows in the thread');
+            } else {
+              skip('group composer checks', 'the group message box was not shown');
             }
+          } else {
+            skip('group creation checks', 'the created group was not in the DM list');
           }
+        } else {
+          skip('group chat checks', 'the group conversation did not open');
         }
+      } else {
+        skip('creating a group', 'the new group dialog did not open');
       }
+    } else {
+      skip('group dialog checks', 'the new message dialog did not open');
     }
+  } else {
+    skip('new message dialog checks', 'the new message button was not shown');
   }
 }

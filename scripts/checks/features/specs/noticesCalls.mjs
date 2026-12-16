@@ -1,0 +1,306 @@
+// Feature checks for group notice choices, invitations, missed calls and group call rings.
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import { apiFetch, login } from '../helpers.mjs';
+
+export async function runGroupNoticeInviteCallChecks(ctx) {
+  const { base, db, owner, member, ownerId, memberId, now, password, hashPassword, outsider, outsiderId, late, socketFor } = ctx;
+
+  /* --------------------------------------- notices, invites, sessions, plans */
+
+  const comfortGuestId = crypto.randomUUID();
+  const declineGuestId = crypto.randomUUID();
+  const sessionUserId = crypto.randomUUID();
+  for (const [id, username, name] of [
+    [comfortGuestId, 'feature_comfort', 'Feature Comfort'],
+    [declineGuestId, 'feature_decline', 'Feature Decline'],
+    [sessionUserId, 'feature_session', 'Feature Session'],
+  ]) {
+    await db.run(
+      `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
+       VALUES ($1, $2, $3, $4, '#8cd6ff', '1000', 'online', $5)`,
+      [id, username, name, hashPassword(password), now],
+    );
+  }
+  const comfortGuest = await login(base, 'feature_comfort', password);
+  const declineGuest = await login(base, 'feature_decline', password);
+  for (const friendId of [comfortGuestId, declineGuestId, outsiderId]) {
+    await db.run(
+      "INSERT INTO friendships (id, requester_id, addressee_id, status, created_at) VALUES ($1, $2, $3, 'accepted', $4)",
+      [crypto.randomUUID(), ownerId, friendId, now],
+    );
+  }
+
+  const comfortGroupCreate = await apiFetch(base, '/api/dms/group', {
+    method: 'POST',
+    cookie: owner,
+    body: { userIds: [memberId, comfortGuestId], name: 'Comfort Crew' },
+  });
+  assert.equal(comfortGroupCreate.status, 201, `comfort group: ${JSON.stringify(comfortGroupCreate.data)}`);
+  const comfortGroup = comfortGroupCreate.data.dm;
+
+  // Group notice choices: mentions only still rings for a mention, and a muted
+  // group drops both the sound flag and the phone push.
+  const defaultNotify = await apiFetch(base, `/api/dms/${comfortGroup.id}/notify`, {
+    cookie: comfortGuest,
+  });
+  assert.deepEqual(defaultNotify.data, { level: 'all', sound: true });
+  const guestNotify = await apiFetch(base, `/api/dms/${comfortGroup.id}/notify`, {
+    method: 'PUT',
+    cookie: comfortGuest,
+    body: { level: 'mentions', sound: true },
+  });
+  assert.equal(guestNotify.status, 200);
+  const memberNotify = await apiFetch(base, `/api/dms/${comfortGroup.id}/notify`, {
+    method: 'PUT',
+    cookie: member,
+    body: { level: 'none', sound: true },
+  });
+  assert.equal(memberNotify.status, 200);
+
+  const notifyOwnerSocket = await socketFor(owner);
+  const notifyMemberSocket = await socketFor(member);
+  const notifyGuestSocket = await socketFor(comfortGuest);
+  try {
+    const quietPost = await apiFetch(base, `/api/dms/${comfortGroup.id}/messages`, {
+      method: 'POST',
+      cookie: owner,
+      body: { content: 'Quiet group line.', id: crypto.randomUUID() },
+    });
+    assert.equal(quietPost.status, 201);
+    const quietId = quietPost.data.message.id;
+    const quietGuest = await notifyGuestSocket.next(
+      (data) => data.type === 'dm:create' && data.message?.id === quietId,
+    );
+    assert.equal(quietGuest.silent, true, 'mentions-only without a mention is silent');
+    const quietMember = await notifyMemberSocket.next(
+      (data) => data.type === 'dm:create' && data.message?.id === quietId,
+    );
+    assert.equal(quietMember.silent, true, 'a muted group message is silent');
+
+    const mentionPost = await apiFetch(base, `/api/dms/${comfortGroup.id}/messages`, {
+      method: 'POST',
+      cookie: owner,
+      body: { content: 'Hello @feature_comfort please look.', id: crypto.randomUUID() },
+    });
+    assert.equal(mentionPost.status, 201);
+    const mentionId = mentionPost.data.message.id;
+    const mentionGuest = await notifyGuestSocket.next(
+      (data) => data.type === 'dm:create' && data.message?.id === mentionId,
+    );
+    assert.equal(mentionGuest.silent, false, 'a mention breaks through mentions-only');
+    const mentionMember = await notifyMemberSocket.next(
+      (data) => data.type === 'dm:create' && data.message?.id === mentionId,
+    );
+    assert.equal(mentionMember.silent, true, 'a muted group stays silent even for a mention');
+
+    const soundOffSave = await apiFetch(base, `/api/dms/${comfortGroup.id}/notify`, {
+      method: 'PUT',
+      cookie: comfortGuest,
+      body: { level: 'all', sound: false },
+    });
+    assert.equal(soundOffSave.status, 200);
+    const soundOffPost = await apiFetch(base, `/api/dms/${comfortGroup.id}/messages`, {
+      method: 'POST',
+      cookie: owner,
+      body: { content: 'Quiet line with sound off.', id: crypto.randomUUID() },
+    });
+    assert.equal(soundOffPost.status, 201);
+    const soundOffGuest = await notifyGuestSocket.next(
+      (data) => data.type === 'dm:create' && data.message?.id === soundOffPost.data.message.id,
+    );
+    assert.equal(
+      soundOffGuest.silent,
+      true,
+      'turning sound off makes a group message silent even with all notices',
+    );
+    await apiFetch(base, `/api/dms/${comfortGroup.id}/notify`, {
+      method: 'PUT',
+      cookie: comfortGuest,
+      body: { level: 'mentions', sound: true },
+    });
+  } finally {
+    notifyOwnerSocket.ws.close();
+    notifyMemberSocket.ws.close();
+    notifyGuestSocket.ws.close();
+  }
+
+  // Invitations can be declined, accepted, or replaced by a revocable link.
+  const declinedInvite = await apiFetch(base, `/api/dms/${comfortGroup.id}/invites`, {
+    method: 'POST',
+    cookie: owner,
+    body: { userId: declineGuestId },
+  });
+  assert.equal(declinedInvite.status, 201, `send invite: ${JSON.stringify(declinedInvite.data)}`);
+  const pendingDecline = await apiFetch(base, '/api/dm-invites', { cookie: declineGuest });
+  assert.ok(
+    pendingDecline.data.invites.some((invite) => invite.id === declinedInvite.data.inviteId),
+    'the invitee sees the pending invitation',
+  );
+  const declined = await apiFetch(base, `/api/dm-invites/${declinedInvite.data.inviteId}/decline`, {
+    method: 'POST',
+    cookie: declineGuest,
+  });
+  assert.equal(declined.status, 200, 'an invitation can be declined');
+  const afterDecline = await apiFetch(base, `/api/dm-invites`, { cookie: declineGuest });
+  assert.ok(
+    !afterDecline.data.invites.some((invite) => invite.id === declinedInvite.data.inviteId),
+    'a declined invitation disappears',
+  );
+
+  const acceptedInvite = await apiFetch(base, `/api/dms/${comfortGroup.id}/invites`, {
+    method: 'POST',
+    cookie: owner,
+    body: { userId: outsiderId },
+  });
+  assert.equal(acceptedInvite.status, 201, `send second invite: ${JSON.stringify(acceptedInvite.data)}`);
+  const accepted = await apiFetch(base, `/api/dm-invites/${acceptedInvite.data.inviteId}/accept`, {
+    method: 'POST',
+    cookie: outsider,
+  });
+  assert.equal(accepted.status, 200, 'an invitation can be accepted');
+  assert.ok(
+    accepted.data.dm.members.some((member) => member.id === outsiderId),
+    'accepting an invitation adds the person to the group',
+  );
+
+  const noLink = await apiFetch(base, `/api/dms/${comfortGroup.id}/invite-link`, { cookie: owner });
+  assert.equal(noLink.data.link, null, 'a group has no link until one is made');
+  const madeLink = await apiFetch(base, `/api/dms/${comfortGroup.id}/invite-link`, {
+    method: 'POST',
+    cookie: owner,
+  });
+  assert.equal(madeLink.status, 201, `make invite link: ${JSON.stringify(madeLink.data)}`);
+  const linkCode = madeLink.data.link.code;
+  const joinedByLink = await apiFetch(base, `/api/dm-invite-links/${linkCode}/join`, {
+    method: 'POST',
+    cookie: declineGuest,
+  });
+  assert.equal(joinedByLink.status, 200, `join by link: ${JSON.stringify(joinedByLink.data)}`);
+  assert.ok(
+    joinedByLink.data.dm.members.some((member) => member.id === declineGuestId),
+    'an invite link adds the signed-in person',
+  );
+  const revoked = await apiFetch(base, `/api/dms/${comfortGroup.id}/invite-link`, {
+    method: 'DELETE',
+    cookie: owner,
+  });
+  assert.equal(revoked.status, 200, 'the invite link can be revoked');
+  const afterRevoke = await apiFetch(base, `/api/dms/${comfortGroup.id}/invite-link`, {
+    cookie: owner,
+  });
+  assert.equal(afterRevoke.data.link, null, 'a revoked link is gone');
+  const lateJoin = await apiFetch(base, `/api/dm-invite-links/${linkCode}/join`, {
+    method: 'POST',
+    cookie: late,
+  });
+  assert.equal(lateJoin.status, 404, 'a revoked link cannot be used');
+
+  // Missed group calls leave a short private list.
+  const missedPost = await apiFetch(base, `/api/dms/${comfortGroup.id}/missed`, {
+    method: 'POST',
+    cookie: comfortGuest,
+    body: { callerId: ownerId },
+  });
+  assert.equal(missedPost.status, 201, `log missed call: ${JSON.stringify(missedPost.data)}`);
+  const missedList = await apiFetch(base, `/api/dms/${comfortGroup.id}/missed`, {
+    cookie: comfortGuest,
+  });
+  assert.equal(missedList.data.missed[0]?.caller?.id, ownerId, 'the missed call names the caller');
+  const missedByOutsider = await apiFetch(base, `/api/dms/${comfortGroup.id}/missed`, {
+    method: 'POST',
+    cookie: late,
+    body: { callerId: ownerId },
+  });
+  assert.equal(missedByOutsider.status, 404, 'outsiders cannot write missed calls');
+  const missedDismiss = await apiFetch(
+    base,
+    `/api/dms/${comfortGroup.id}/missed/${missedPost.data.missed.id}`,
+    { method: 'DELETE', cookie: comfortGuest },
+  );
+  assert.equal(missedDismiss.status, 200, 'a missed call can be dismissed');
+
+  // Group calls announce an open room, respect Do Not Disturb, and clear it.
+  const callGuestSocket = await socketFor(comfortGuest);
+  const callMemberSocket = await socketFor(member);
+  const callOwnerSocket = await socketFor(owner);
+  try {
+    await db.run("UPDATE users SET status = 'dnd' WHERE id = $1", [comfortGuestId]);
+    const room = `dm:${comfortGroup.id}`;
+    callOwnerSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: room }));
+    await callOwnerSocket.next((data) => data.type === 'voice:joined' && data.channelId === room);
+    const guestActive = await callGuestSocket.next(
+      (data) => data.type === 'dm:call-active' && data.dmId === comfortGroup.id && data.active === true,
+    );
+    assert.equal(guestActive.count, 1, 'the active call shows how many people are in it');
+    const memberActive = await callMemberSocket.next(
+      (data) => data.type === 'dm:call-active' && data.dmId === comfortGroup.id && data.active === true,
+    );
+    assert.equal(memberActive.count, 1);
+    const memberRing = await callMemberSocket.next(
+      (data) => data.type === 'dm:call' && data.dmId === comfortGroup.id,
+    );
+    assert.equal(memberRing.from.id, ownerId, 'online members ring');
+    const callSnapshot = await apiFetch(base, '/api/dms', { cookie: member });
+    const snapshotEntry = callSnapshot.data.dms.find((entry) => entry.dm.id === comfortGroup.id);
+    assert.equal(
+      snapshotEntry?.activeCall?.count,
+      1,
+      'the DM list carries the open group-call snapshot for reloads and late opens',
+    );
+    const guestNoRing = await callGuestSocket
+      .next((data) => data.type === 'dm:call' && data.dmId === comfortGroup.id, 700)
+      .then(() => false)
+      .catch(() => true);
+    assert.equal(guestNoRing, true, 'a person on Do Not Disturb is not rung');
+    callOwnerSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: room }));
+    const guestEnded = await callGuestSocket.next(
+      (data) => data.type === 'dm:call-active' && data.dmId === comfortGroup.id && data.active === false,
+    );
+    assert.equal(guestEnded.count, 0, 'the active call clears when the room empties');
+  } finally {
+    callGuestSocket.ws.close();
+    callMemberSocket.ws.close();
+    callOwnerSocket.ws.close();
+  }
+
+  // The server records the missed call when the ring timeout runs out, even
+  // for a Do Not Disturb or offline member, and tells open tabs.
+  const missedOwnerSocket = await socketFor(owner);
+  const missedMemberSocket = await socketFor(member);
+  try {
+    const room = `dm:${comfortGroup.id}`;
+    missedOwnerSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: room }));
+    await missedOwnerSocket.next((data) => data.type === 'voice:joined' && data.channelId === room);
+    const missedEvent = await missedMemberSocket.next(
+      (data) => data.type === 'dm:missed' && data.dmId === comfortGroup.id,
+      4000,
+    );
+    assert.equal(missedEvent.missed?.caller?.id, ownerId, 'the server names the caller in a missed call');
+    const memberMissed = await apiFetch(base, `/api/dms/${comfortGroup.id}/missed`, {
+      cookie: member,
+    });
+    assert.equal(
+      memberMissed.data.missed[0]?.id,
+      missedEvent.missed.id,
+      'the server missed-call entry is stored for an unanswered ring',
+    );
+    const dndMissed = await apiFetch(base, `/api/dms/${comfortGroup.id}/missed`, {
+      cookie: comfortGuest,
+    });
+    assert.equal(
+      dndMissed.data.missed[0]?.caller?.id,
+      ownerId,
+      'a Do Not Disturb or offline member still gets the missed-call entry',
+    );
+    missedOwnerSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: room }));
+    await missedMemberSocket.next(
+      (data) =>
+        data.type === 'dm:call-active' && data.dmId === comfortGroup.id && data.active === false,
+      2000,
+    );
+  } finally {
+    missedOwnerSocket.ws.close();
+    missedMemberSocket.ws.close();
+  }
+}

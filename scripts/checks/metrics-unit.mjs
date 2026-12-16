@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  METRICS_SQL,
   bump,
   dayKey,
   dayRange,
@@ -78,6 +78,12 @@ test('funnel rates use the step before, and null when it is empty', () => {
   // A later action can pass 100% of the earlier counter; the page explains it.
   assert.equal(funnelRates({ active: 2, invite: 5 })[2].rate, 250);
 });
+
+const SCHEMA = readFileSync(new URL('../../server/schema.sql', import.meta.url), 'utf8');
+const METRICS_SQL = SCHEMA.slice(
+  SCHEMA.indexOf('CREATE TABLE IF NOT EXISTS metrics_daily'),
+  SCHEMA.indexOf('-- One notification level per server'),
+);
 
 test('the schema has both tables and their composite keys', () => {
   assert.match(METRICS_SQL, /CREATE TABLE IF NOT EXISTS metrics_daily/);

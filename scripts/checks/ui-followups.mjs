@@ -1,49 +1,108 @@
-// The UI follow-up flow for roles, the Inbox, composers, reset, group DMs,
+// The UI follow-up flow for roles, the Inbox, composers, auth, reset, group DMs,
 // scroll refresh, appearance and server folders.
 //
-// It starts nothing itself. Point UI_BASE at a running server with sign-up on
-// and mail off (the CI call job does this). Shared helpers live in ./ui;
-// each flow step lives in ./ui/specs and shares one browser session through ctx.
+// Shared helpers live in ./ui; each step lives in ./ui/specs and shares one
+// browser session through ctx. Run every step with `npm run check:ui`, or run
+// one step and its prerequisites with `npm run check:ui -- <id>` (for example
+// `npm run check:ui -- composer` or `npm run check:ui -- reset`).
+//
+// When UI_BASE (or CALL_BASE) is set, the run uses that running server. When it
+// is not set, the run starts its own throwaway database and server on a free
+// port, so local runs do not need a server restart for the sign-up limit.
 import fs from 'node:fs';
 import { chromium } from 'playwright';
-import { cleanup, getFailures } from './ui/harness.mjs';
-import { setupWorkspace } from './ui/specs/setup.mjs';
-import { checkRoleGroupsAndInbox } from './ui/specs/rolesInbox.mjs';
-import { checkPoll } from './ui/specs/poll.mjs';
-import { checkComposers } from './ui/specs/composer.mjs';
-import { checkAccountSettings } from './ui/specs/account.mjs';
-import { checkResetPage } from './ui/specs/reset.mjs';
-import { setupGroupDm } from './ui/specs/groupSetup.mjs';
-import { checkGroupSettings } from './ui/specs/groupSettings.mjs';
-import { checkGroupChatAndSafety } from './ui/specs/groupChat.mjs';
-import { checkScrollRefresh } from './ui/specs/scroll.mjs';
-import { checkAppearance } from './ui/specs/appearance.mjs';
-import { checkRailFolders } from './ui/specs/folders.mjs';
+import {
+  BASE,
+  cleanup,
+  getStats,
+  setBase,
+  recordFailure,
+  captureFailure,
+} from './ui/harness.mjs';
+import { resolveSteps } from './ui/registry.mjs';
+import { startSelfContainedServer } from './ui/selfContained.mjs';
 
-const browser = await chromium.launch({ headless: true });
-const ctx = { browser, attachmentFile: null };
+const args = process.argv.slice(2);
+if (args.includes('--list') || args.includes('-l')) {
+  console.log(resolveSteps().map((step) => step.id).join('\n'));
+  process.exit(0);
+}
+const requested = args.filter((arg) => !arg.startsWith('-'));
+let steps;
 try {
-  await setupWorkspace(ctx);
-  await checkRoleGroupsAndInbox(ctx);
-  await checkPoll(ctx);
-  await checkComposers(ctx);
-  await checkAccountSettings(ctx);
-  await checkResetPage(ctx);
-  await setupGroupDm(ctx);
-  await checkGroupSettings(ctx);
-  await checkGroupChatAndSafety(ctx);
-  await checkScrollRefresh(ctx);
-  await checkAppearance(ctx);
-  await checkRailFolders(ctx);
-} finally {
-  if (ctx.attachmentFile) fs.rmSync(ctx.attachmentFile, { force: true });
-  await cleanup(ctx.switcher);
-  await cleanup(ctx.third);
-  await cleanup(ctx.member);
-  await cleanup(ctx.owner);
-  await browser.close().catch(() => undefined);
+  steps = resolveSteps(requested);
+} catch (error) {
+  console.error(error instanceof Error ? error.message : String(error));
+  process.exit(1);
 }
 
-const failures = getFailures();
-console.log(failures === 0 ? 'ui follow-ups passed' : `ui follow-ups failed: ${failures}`);
-process.exit(failures === 0 ? 0 : 1);
+const ctx = { browser: null, attachmentFile: null, extraAccounts: [] };
+let serverHandle = null;
+let browser = null;
+let fatal = false;
+
+try {
+  const externalBase = process.env.UI_BASE || process.env.CALL_BASE;
+  if (externalBase) {
+    setBase(externalBase);
+    console.log(`UI target ${BASE}`);
+  } else {
+    serverHandle = await startSelfContainedServer();
+    setBase(serverHandle.base);
+    console.log(`UI test server ${BASE} (${serverHandle.dbName})`);
+  }
+
+  browser = await chromium.launch({ headless: true });
+  ctx.browser = browser;
+
+  for (const step of steps) {
+    try {
+      await step.run(ctx);
+    } catch (error) {
+      recordFailure(`${step.label} check threw`, error);
+      const files = await captureFailure(ctx, step.id, error);
+      if (files.length) console.log(`failure artifacts: ${files.join(', ')}`);
+      if (step.setup) {
+        fatal = true;
+        console.log(`stopped after setup failure in ${step.id}`);
+        break;
+      }
+    }
+  }
+} catch (error) {
+  recordFailure('the UI run could not finish', error);
+  const files = await captureFailure(ctx, 'run', error);
+  if (files.length) console.log(`failure artifacts: ${files.join(', ')}`);
+} finally {
+  if (ctx.attachmentFile) {
+    try {
+      fs.rmSync(ctx.attachmentFile, { force: true });
+    } catch {
+      /* already gone */
+    }
+  }
+  for (const account of [ctx.switcher, ctx.third, ctx.member, ctx.owner]) {
+    await cleanup(account).catch((error) => {
+      console.error(`cleanup failed: ${error instanceof Error ? error.message : error}`);
+    });
+  }
+  for (const account of ctx.extraAccounts ?? []) {
+    await cleanup(account).catch((error) => {
+      console.error(`cleanup failed: ${error instanceof Error ? error.message : error}`);
+    });
+  }
+  if (browser) await browser.close().catch(() => undefined);
+  if (serverHandle) {
+    await serverHandle.stop().catch((error) => {
+      console.error(`UI test server cleanup failed: ${error instanceof Error ? error.message : error}`);
+    });
+  }
+}
+
+const stats = getStats();
+console.log(
+  stats.failures === 0
+    ? `ui follow-ups passed${stats.skipped ? ` (${stats.skipped} skipped)` : ''}`
+    : `ui follow-ups failed: ${stats.failures}${stats.skipped ? ` (${stats.skipped} skipped)` : ''}`,
+);
+process.exit(stats.failures === 0 ? 0 : 1);

@@ -8,7 +8,7 @@ import {
 } from '../../auth.mjs';
 import { postEveryPeer } from '../../bus.mjs';
 import { closeUserSockets } from '../../hub.mjs';
-import { passwordChangedEmail, passwordResetEmail, sendMail } from '../../mail.mjs';
+import { mailConfigured, passwordChangedEmail, passwordResetEmail, sendMail } from '../../mail.mjs';
 import { hashRecovery } from '../../totp.mjs';
 import { FIND_ACCOUNT, emailCodeHash } from './emailCodes.mjs';
 
@@ -24,12 +24,14 @@ export function registerAuthRecoveryRoutes(router, deps) {
       return fail(res, 429, 'Too many tries. Wait a few minutes.');
     }
     const identifier = String(req.body?.identifier ?? '').trim().slice(0, 254);
+    let debugCode = null;
     if (identifier) {
       const row = await one(FIND_ACCOUNT, [identifier]);
       // Only a verified email can receive a reset code. An unverified address
       // may belong to someone else.
       if (row?.email && row.email_verified && rateLimit(`forgot-user:${row.id}`, 3, 10 * 60_000)) {
         const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+        if (process.env.COVE_EMAIL_DEBUG === '1' && !mailConfigured()) debugCode = code;
         const sentAt = now();
         const codeHash = emailCodeHash(row.id, row.email, code);
         await run('DELETE FROM password_resets WHERE expires_at < $1', [sentAt]);
@@ -55,6 +57,7 @@ export function registerAuthRecoveryRoutes(router, deps) {
     res.json({
       ok: true,
       message: 'If that account has a verified email, a reset code is on its way.',
+      ...(debugCode ? { debugCode } : {}),
     });
   });
 
