@@ -1,4 +1,4 @@
-import { BASE, PASSWORD, note, skip, visible, hidden, api } from '../harness.mjs';
+import { BASE, PASSWORD, note, skip, visible, hidden, api, settledBox } from '../harness.mjs';
 
 const PHONE = { width: 390, height: 844 };
 
@@ -10,25 +10,6 @@ function inside(box, width = PHONE.width, height = PHONE.height) {
     box.x + box.width <= width + 1 &&
     box.y + box.height <= height + 1
   );
-}
-
-/** Waits for finite dialog animations to finish before measuring the box. */
-async function settledBox(locator) {
-  const target = locator.first();
-  await target
-    .evaluate((node) =>
-      Promise.all(
-        node
-          .getAnimations({ subtree: true })
-          .filter((animation) => {
-            const endTime = animation.effect?.getComputedTiming?.().endTime;
-            return typeof endTime === 'number' && Number.isFinite(endTime);
-          })
-          .map((animation) => animation.finished.catch(() => undefined)),
-      ),
-    )
-    .catch(() => undefined);
-  return target.boundingBox();
 }
 
 /**

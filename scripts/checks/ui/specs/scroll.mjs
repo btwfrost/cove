@@ -1,5 +1,25 @@
-import { BASE, STAMP, note, skip, api } from '../harness.mjs';
-import { seedLongMessages, scrollSnapshot, SLOW_PICTURE, serveSlowPicture, addLatePicture } from '../scrollTools.mjs';
+import { BASE, STAMP, note, skip, api, until } from '../harness.mjs';
+import {
+  seedLongMessages,
+  scrollSnapshot,
+  SLOW_PICTURE,
+  serveSlowPicture,
+  addLatePicture,
+  waitForScroll,
+  waitForStableScroll,
+  waitForStoredScroll,
+  waitForImageLoad,
+} from '../scrollTools.mjs';
+
+async function waitForClosedDrawer(page) {
+  const nav = page.getByRole('navigation', { name: 'Servers' });
+  await nav.first().waitFor({ state: 'attached', timeout: 5000 }).catch(() => undefined);
+  await until(async () => {
+    const box = await nav.boundingBox().catch(() => null);
+    return !box || box.x + box.width <= 1;
+  }, 5000);
+  return nav.boundingBox().catch(() => null);
+}
 
 export async function checkScrollRefresh(ctx) {
   const { owner, member, channel, channelUrl, channelMarker } = ctx;
@@ -8,9 +28,8 @@ export async function checkScrollRefresh(ctx) {
   await owner.page.setViewportSize({ width: 1440, height: 900 });
   await owner.page.goto(channelUrl, { waitUntil: 'domcontentloaded' });
   await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
-  await owner.page.waitForTimeout(500);
   const channelScroll = await scrollSnapshot(owner.page, channelMarker);
-  const channelStart = await channelScroll.state();
+  const channelStart = (await waitForScroll(channelScroll, (state) => state.max > 100 && state.bottom <= 4)).state;
   note(
     channelStart.max > 100 && channelStart.bottom <= 4,
     'the channel opens at the newest message',
@@ -18,8 +37,9 @@ export async function checkScrollRefresh(ctx) {
   );
   await owner.page.reload({ waitUntil: 'domcontentloaded' });
   await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
-  await owner.page.waitForTimeout(600);
-  const channelReloaded = await channelScroll.state();
+  const channelReloaded = (
+    await waitForScroll(channelScroll, (state) => state.bottom <= 4 && state.top > 0)
+  ).state;
   note(
     channelReloaded.bottom <= 4 && channelReloaded.top > 0,
     'a channel refresh stays at the newest message',
@@ -27,11 +47,15 @@ export async function checkScrollRefresh(ctx) {
   );
   // A slow picture can arrive well after the first paint. The list must still
   // hold the newest message in view, and keep it after the next refresh.
-  await owner.page.waitForTimeout(1900);
-  const channelBeforeLate = await channelScroll.state();
+  const channelBeforeLate = (await waitForStableScroll(channelScroll)).state;
   await addLatePicture(channelScroll.list, 'row');
-  await owner.page.waitForTimeout(1100);
-  const channelLate = await channelScroll.state();
+  await waitForImageLoad(channelScroll.list);
+  const channelLate = (
+    await waitForScroll(
+      channelScroll,
+      (state) => state.bottom <= 4 && state.max >= channelBeforeLate.max + 300,
+    )
+  ).state;
   note(
     channelLate.bottom <= 4 && channelLate.max >= channelBeforeLate.max + 300,
     'a late picture above the newest message keeps the channel at the bottom',
@@ -39,8 +63,9 @@ export async function checkScrollRefresh(ctx) {
   );
   await owner.page.reload({ waitUntil: 'domcontentloaded' });
   await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
-  await owner.page.waitForTimeout(600);
-  const channelAgain = await channelScroll.state();
+  const channelAgain = (
+    await waitForScroll(channelScroll, (state) => state.bottom <= 4 && state.top > 0)
+  ).state;
   note(
     channelAgain.bottom <= 4 && channelAgain.top > 0,
     'the channel stays at the newest message after the next refresh',
@@ -55,18 +80,37 @@ export async function checkScrollRefresh(ctx) {
   } else {
     skip('wheel scroll gesture', 'the message list had no box');
   }
-  await owner.page.waitForTimeout(500);
-  const wheeled = await channelScroll.state();
-  const wheeledAnchor = await channelScroll.anchor();
+  await waitForScroll(channelScroll, (state) => state.bottom > 100 && state.bottom < state.max);
+  const wheeledSettled = await waitForStableScroll(channelScroll);
+  const wheeled = wheeledSettled.state;
+  const wheeledAnchor = wheeledSettled.anchor;
   note(
     wheeled.bottom > 100 && wheeled.bottom < wheeled.max,
     'a wheel scroll is not pulled back to the bottom',
     JSON.stringify(wheeled),
   );
+  const wheeledStored = await waitForStoredScroll(
+    owner.page,
+    `channel:${channel.id}`,
+    (saved) =>
+      Boolean(wheeledAnchor.id) &&
+      saved.anchorId === wheeledAnchor.id &&
+      Math.abs((saved.anchorOffset ?? 0) - (wheeledAnchor.offset ?? 0)) <= 2,
+  );
+  if (!wheeledStored) {
+    note(false, 'the wheel scroll place is stored before refresh', JSON.stringify(wheeledAnchor));
+  }
   await owner.page.reload({ waitUntil: 'domcontentloaded' });
   await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
-  await owner.page.waitForTimeout(700);
-  const wheeledAfter = await channelScroll.anchor();
+  const wheeledAfter = (
+    await waitForScroll(
+      channelScroll,
+      (_state, anchor) =>
+        Boolean(wheeledAnchor.id) &&
+        anchor.id === wheeledAnchor.id &&
+        Math.abs((anchor.offset ?? 0) - (wheeledAnchor.offset ?? 0)) <= 2,
+    )
+  ).anchor;
   note(
     Boolean(wheeledAnchor.id) &&
       wheeledAfter.id === wheeledAnchor.id &&
@@ -78,12 +122,28 @@ export async function checkScrollRefresh(ctx) {
   await channelScroll.list.evaluate((node) => {
     node.scrollTop = Math.min(240, Math.max(0, node.scrollHeight - node.clientHeight - 40));
   });
-  await owner.page.waitForTimeout(500);
-  const channelAnchorBefore = await channelScroll.anchor();
+  const channelAnchorSettled = await waitForStableScroll(channelScroll);
+  const channelAnchorBefore = channelAnchorSettled.anchor;
+  await waitForStoredScroll(
+    owner.page,
+    `channel:${channel.id}`,
+    (saved) =>
+      Boolean(channelAnchorBefore.id) &&
+      saved.anchorId === channelAnchorBefore.id &&
+      Math.abs((saved.anchorOffset ?? 0) - (channelAnchorBefore.offset ?? 0)) <= 2,
+  );
   await owner.page.reload({ waitUntil: 'domcontentloaded' });
   await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
-  await owner.page.waitForTimeout(700);
-  const channelAnchorAfter = await channelScroll.anchor();
+  const channelAnchorAfter = (
+    await waitForScroll(
+      channelScroll,
+      (state, anchor) =>
+        Boolean(channelAnchorBefore.id) &&
+        state.max > 100 &&
+        anchor.id === channelAnchorBefore.id &&
+        Math.abs((anchor.offset ?? 0) - (channelAnchorBefore.offset ?? 0)) <= 2,
+    )
+  ).anchor;
   note(
     Boolean(channelAnchorBefore.id) &&
       channelAnchorAfter.id === channelAnchorBefore.id &&
@@ -91,12 +151,19 @@ export async function checkScrollRefresh(ctx) {
     'a channel refresh restores an older scroll place',
     `${JSON.stringify(channelAnchorBefore)} -> ${JSON.stringify(channelAnchorAfter)}`,
   );
-  await owner.page.waitForTimeout(1900);
-  const channelBeforeAnchorLate = await channelScroll.state();
+  const channelBeforeAnchorLate = (await waitForStableScroll(channelScroll)).state;
   await addLatePicture(channelScroll.list, 'top');
-  await owner.page.waitForTimeout(1100);
-  const channelAnchorLate = await channelScroll.anchor();
-  const channelAnchorLateState = await channelScroll.state();
+  await waitForImageLoad(channelScroll.list);
+  const channelAnchorLateResult = await waitForScroll(
+    channelScroll,
+    (state, anchor) =>
+      Boolean(channelAnchorBefore.id) &&
+      anchor.id === channelAnchorBefore.id &&
+      Math.abs((anchor.offset ?? 0) - (channelAnchorBefore.offset ?? 0)) <= 2 &&
+      state.max >= channelBeforeAnchorLate.max + 300,
+  );
+  const channelAnchorLate = channelAnchorLateResult.anchor;
+  const channelAnchorLateState = channelAnchorLateResult.state;
   note(
     channelAnchorLate.id === channelAnchorBefore.id &&
       Math.abs((channelAnchorLate.offset ?? 0) - (channelAnchorBefore.offset ?? 0)) <= 2 &&
@@ -110,12 +177,19 @@ export async function checkScrollRefresh(ctx) {
   await channelScroll.list.evaluate((node) => {
     node.querySelector('[data-late-layout]')?.remove();
   });
-  await owner.page.waitForTimeout(150);
+  await waitForStableScroll(channelScroll);
   await channelScroll.list.evaluate((node) => {
     node.scrollTop = 20;
   });
-  await owner.page.waitForTimeout(600);
-  const nearTopExpected = await channelScroll.anchor();
+  const nearTopSettled = await waitForStableScroll(channelScroll);
+  const nearTopExpected = nearTopSettled.anchor;
+  await waitForStoredScroll(
+    owner.page,
+    `channel:${channel.id}`,
+    (saved) =>
+      saved.anchorId === nearTopExpected.id &&
+      Math.abs((saved.anchorOffset ?? 0) - (nearTopExpected.offset ?? 0)) <= 2,
+  );
   let initialMessages = null;
   let olderRequests = 0;
   const messagesPattern = `**/api/channels/${channel.id}/messages**`;
@@ -150,7 +224,18 @@ export async function checkScrollRefresh(ctx) {
   });
   await owner.page.reload({ waitUntil: 'domcontentloaded' });
   await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
-  await owner.page.waitForTimeout(900);
+  await waitForScroll(
+    channelScroll,
+    (state, anchor) =>
+      state.top >= 10 &&
+      state.top <= 40 &&
+      nearTopExpected.id !== null &&
+      anchor.id === nearTopExpected.id &&
+      anchor.offset === nearTopExpected.offset,
+    3000,
+  );
+  // Observation window: the active hold must not prepend an older page or shift the view.
+  await owner.page.waitForTimeout(600);
   const nearTop = await channelScroll.state();
   const nearTopAnchor = await channelScroll.anchor();
   note(
@@ -167,8 +252,7 @@ export async function checkScrollRefresh(ctx) {
   await owner.page.setViewportSize({ width: 390, height: 844 });
   await owner.page.reload({ waitUntil: 'domcontentloaded' });
   await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
-  await owner.page.waitForTimeout(500);
-  const channelDrawer = await owner.page.getByRole('navigation', { name: 'Servers' }).boundingBox();
+  const channelDrawer = await waitForClosedDrawer(owner.page);
   note(
     !channelDrawer || channelDrawer.x + channelDrawer.width <= 1,
     'a phone refresh stays in the channel chat',
@@ -192,23 +276,29 @@ export async function checkScrollRefresh(ctx) {
     await seedLongMessages(member, `/api/dms/${dmId}/messages`, dmMarker);
     await owner.page.goto(`${BASE}/dm/${dmId}`, { waitUntil: 'domcontentloaded' });
     await owner.page.getByText(dmMarker).first().waitFor({ timeout: 20000 });
-    await owner.page.waitForTimeout(500);
     const dmScroll = await scrollSnapshot(owner.page, dmMarker);
-    const dmStart = await dmScroll.state();
+    const dmStart = (
+      await waitForScroll(dmScroll, (state) => state.max > 100 && state.bottom <= 4)
+    ).state;
     await owner.page.reload({ waitUntil: 'domcontentloaded' });
     await owner.page.getByText(dmMarker).first().waitFor({ timeout: 20000 });
-    await owner.page.waitForTimeout(600);
-    const dmReloaded = await dmScroll.state();
+    const dmReloaded = (
+      await waitForScroll(dmScroll, (state) => state.bottom <= 4 && state.top > 0)
+    ).state;
     note(
       dmStart.max > 100 && dmReloaded.bottom <= 4 && dmReloaded.top > 0,
       'a direct message refresh stays at the newest message',
       JSON.stringify(dmReloaded),
     );
-    await owner.page.waitForTimeout(1900);
-    const dmBeforeLate = await dmScroll.state();
+    const dmBeforeLate = (await waitForStableScroll(dmScroll)).state;
     await addLatePicture(dmScroll.list, 'row');
-    await owner.page.waitForTimeout(1100);
-    const dmLate = await dmScroll.state();
+    await waitForImageLoad(dmScroll.list);
+    const dmLate = (
+      await waitForScroll(
+        dmScroll,
+        (state) => state.bottom <= 4 && state.max >= dmBeforeLate.max + 300,
+      )
+    ).state;
     note(
       dmLate.bottom <= 4 && dmLate.max >= dmBeforeLate.max + 300,
       'a late picture above the newest direct message keeps the bottom',
@@ -216,8 +306,9 @@ export async function checkScrollRefresh(ctx) {
     );
     await owner.page.reload({ waitUntil: 'domcontentloaded' });
     await owner.page.getByText(dmMarker).first().waitFor({ timeout: 20000 });
-    await owner.page.waitForTimeout(600);
-    const dmAgain = await dmScroll.state();
+    const dmAgain = (
+      await waitForScroll(dmScroll, (state) => state.bottom <= 4 && state.top > 0)
+    ).state;
     note(
       dmAgain.bottom <= 4 && dmAgain.top > 0,
       'the direct message stays at the newest message after the next refresh',
@@ -226,12 +317,28 @@ export async function checkScrollRefresh(ctx) {
     await dmScroll.list.evaluate((node) => {
       node.scrollTop = Math.min(220, Math.max(0, node.scrollHeight - node.clientHeight - 40));
     });
-    await owner.page.waitForTimeout(500);
-    const dmAnchorBefore = await dmScroll.anchor();
+    const dmAnchorSettled = await waitForStableScroll(dmScroll);
+    const dmAnchorBefore = dmAnchorSettled.anchor;
+    await waitForStoredScroll(
+      owner.page,
+      `dm:${dmId}`,
+      (saved) =>
+        Boolean(dmAnchorBefore.id) &&
+        saved.anchorId === dmAnchorBefore.id &&
+        Math.abs((saved.anchorOffset ?? 0) - (dmAnchorBefore.offset ?? 0)) <= 2,
+    );
     await owner.page.reload({ waitUntil: 'domcontentloaded' });
     await owner.page.getByText(dmMarker).first().waitFor({ timeout: 20000 });
-    await owner.page.waitForTimeout(700);
-    const dmAnchorAfter = await dmScroll.anchor();
+    const dmAnchorAfter = (
+      await waitForScroll(
+        dmScroll,
+        (state, anchor) =>
+          Boolean(dmAnchorBefore.id) &&
+          state.max > 100 &&
+          anchor.id === dmAnchorBefore.id &&
+          Math.abs((anchor.offset ?? 0) - (dmAnchorBefore.offset ?? 0)) <= 2,
+      )
+    ).anchor;
     note(
       Boolean(dmAnchorBefore.id) &&
         dmAnchorAfter.id === dmAnchorBefore.id &&
@@ -239,12 +346,19 @@ export async function checkScrollRefresh(ctx) {
       'a direct message refresh restores an older scroll place',
       `${JSON.stringify(dmAnchorBefore)} -> ${JSON.stringify(dmAnchorAfter)}`,
     );
-    await owner.page.waitForTimeout(1900);
-    const dmBeforeAnchorLate = await dmScroll.state();
+    const dmBeforeAnchorLate = (await waitForStableScroll(dmScroll)).state;
     await addLatePicture(dmScroll.list, 'top');
-    await owner.page.waitForTimeout(1100);
-    const dmAnchorLate = await dmScroll.anchor();
-    const dmAnchorLateState = await dmScroll.state();
+    await waitForImageLoad(dmScroll.list);
+    const dmAnchorLateResult = await waitForScroll(
+      dmScroll,
+      (state, anchor) =>
+        Boolean(dmAnchorBefore.id) &&
+        anchor.id === dmAnchorBefore.id &&
+        Math.abs((anchor.offset ?? 0) - (dmAnchorBefore.offset ?? 0)) <= 2 &&
+        state.max >= dmBeforeAnchorLate.max + 300,
+    );
+    const dmAnchorLate = dmAnchorLateResult.anchor;
+    const dmAnchorLateState = dmAnchorLateResult.state;
     note(
       dmAnchorLate.id === dmAnchorBefore.id &&
         Math.abs((dmAnchorLate.offset ?? 0) - (dmAnchorBefore.offset ?? 0)) <= 2 &&
@@ -255,8 +369,7 @@ export async function checkScrollRefresh(ctx) {
     await owner.page.setViewportSize({ width: 390, height: 844 });
     await owner.page.reload({ waitUntil: 'domcontentloaded' });
     await owner.page.getByText(dmMarker).first().waitFor({ timeout: 20000 });
-    await owner.page.waitForTimeout(500);
-    const dmDrawer = await owner.page.getByRole('navigation', { name: 'Servers' }).boundingBox();
+    const dmDrawer = await waitForClosedDrawer(owner.page);
     note(
       !dmDrawer || dmDrawer.x + dmDrawer.width <= 1,
       'a phone refresh stays in the direct message chat',

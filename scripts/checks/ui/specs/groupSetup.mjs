@@ -1,21 +1,4 @@
-import { BASE, STAMP, note, skip, api, makeAccount } from '../harness.mjs';
-
-function waitForDraftSave(page, scope, content) {
-  return page.waitForResponse(
-    (response) => {
-      if (response.url().endsWith('/api/drafts') && response.request().method() === 'PUT') {
-        try {
-          const body = JSON.parse(response.request().postData() ?? '{}');
-          return body.scope === scope && body.content === content;
-        } catch {
-          return false;
-        }
-      }
-      return false;
-    },
-    { timeout: 10000 },
-  );
-}
+import { BASE, STAMP, note, skip, api, makeAccount, waitForDraftSave } from '../harness.mjs';
 
 export async function setupGroupDm(ctx) {
   const { browser, owner, member } = ctx;

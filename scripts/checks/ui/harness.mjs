@@ -73,6 +73,68 @@ async function untilValue(locator, test, timeout = 5000) {
   return null;
 }
 
+/** Polls a real condition until it is true or the timeout ends. */
+async function until(check, timeout = 5000, interval = 50) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    try {
+      if (await check()) return true;
+    } catch {
+      /* the page may be between renders; try again */
+    }
+    await new Promise((resolve) => setTimeout(resolve, interval));
+  }
+  try {
+    return Boolean(await check());
+  } catch {
+    return false;
+  }
+}
+
+async function waitForAttribute(locator, name, value, timeout = 5000) {
+  return until(
+    async () => (await locator.first().getAttribute(name).catch(() => null)) === value,
+    timeout,
+  );
+}
+
+/** Waits for finite animations inside a locator to finish, then returns its box. */
+async function settledBox(locator) {
+  const target = locator.first();
+  await target
+    .evaluate((node) =>
+      Promise.all(
+        node
+          .getAnimations({ subtree: true })
+          .filter((animation) => {
+            const endTime = animation.effect?.getComputedTiming?.().endTime;
+            return typeof endTime === 'number' && Number.isFinite(endTime);
+          })
+          .map((animation) => animation.finished.catch(() => undefined)),
+      ),
+    )
+    .catch(() => undefined);
+  return target.boundingBox();
+}
+
+/** Waits for the draft save request with this scope and content to finish. */
+function waitForDraftSave(page, scope, content, timeout = 10000) {
+  return page.waitForResponse(
+    (response) => {
+      if (response.url().endsWith('/api/drafts') && response.request().method() === 'PUT') {
+        try {
+          const body = JSON.parse(response.request().postData() ?? '{}');
+          return body.scope === scope && body.content === content;
+        } catch {
+          return false;
+        }
+      }
+      return false;
+    },
+    { timeout },
+  );
+}
+
 async function api(context, method, pathname, data) {
   const response = await context.request.fetch(`${BASE}${pathname}`, {
     method,
@@ -243,6 +305,10 @@ export {
   visible,
   hidden,
   untilValue,
+  until,
+  waitForAttribute,
+  settledBox,
+  waitForDraftSave,
   api,
   makeAccount,
   cleanup,

@@ -23,8 +23,9 @@ npm run check:ui
 Runs the ordered browser checks for roles and the Inbox, polls, composers,
 message actions, account settings, sign-up/sign-in/two-factor, password reset,
 server settings and moderation, group DMs, scroll refresh, appearance, phone
-layout and server folders. It needs Playwright Chromium (`npx playwright
-install chromium`).
+layout, server folders, public pages, the operator inbox (`/admin`) and
+connection/keyboard/menu behavior. It needs Playwright Chromium (`npx
+playwright install chromium`).
 
 Without `UI_BASE` (or `CALL_BASE`), the run starts its own throwaway database on
 `DATABASE_URL` and a real server on a free port, like `check:features`. A local
@@ -41,6 +42,9 @@ npm run check:ui:messages
 npm run check:ui:auth
 npm run check:ui:server-settings
 npm run check:ui:phone
+npm run check:ui:public-pages
+npm run check:ui:operator-inbox
+npm run check:ui:interactions
 npm run check:ui -- --list   # list every step id
 npm run check:ui -- <id>     # run one step by id
 ```
@@ -50,6 +54,11 @@ Other shortcuts are in `package.json` (`check:ui:roles`, `poll`, `account`,
 control logs `skip` with the reason. A thrown error marks that step failed, saves
 a screenshot and page log under the system temp folder `cove-ui-failures`, and
 the run prints a final summary and exits non-zero.
+
+The self-contained run creates a throwaway operator account for the `/admin`
+checks. When `UI_BASE` points at an existing server, set
+`UI_OPERATOR_USERNAME` and `UI_OPERATOR_PASSWORD` to test its operator inbox;
+otherwise that step skips with a clear reason.
 
 ## `live-check.mjs` — the whole app over HTTP
 

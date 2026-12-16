@@ -1,0 +1,67 @@
+// Guild membership helpers, member payloads and membership-change broadcasts.
+import { one, run } from '../db.mjs';
+import { broadcastChannel, broadcastGuild, sendToUser } from '../hub.mjs';
+import { invalidateGuildCache, leaveGuildRooms } from '../rooms.mjs';
+import { baseBits, namesFromBits } from '../perms.mjs';
+import { publicUser } from '../public.mjs';
+import { now } from './constants.mjs';
+
+export function membership(guildId, userId) {
+  return one('SELECT role FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
+    guildId,
+    userId,
+  ]);
+}
+
+/** Clears the room caches and tells the guild (and the person who left) about it.
+ * `roleChangeFor` is true for a role edit that affects everyone, or a user id
+ * when only that person's roles changed. Omit it for a join, kick or ban. */
+export async function afterMembershipChange(guildId, removedUserId, roleChangeFor) {
+  if (removedUserId) {
+    // A removed person must not get their old made roles back on a later join.
+    await run('DELETE FROM guild_member_roles WHERE guild_id = $1 AND user_id = $2', [
+      guildId,
+      removedUserId,
+    ]);
+  }
+  invalidateGuildCache(removedUserId ?? undefined);
+  await broadcastGuild(guildId, {
+    type: 'guild:members',
+    guildId,
+    ...(roleChangeFor ? { roleChange: true } : {}),
+    ...(typeof roleChangeFor === 'string' ? { userId: roleChangeFor } : {}),
+  });
+  if (removedUserId) {
+    // A kicked member must leave this server's voice, but a call in another
+    // server stays open.
+    for (const roomId of await leaveGuildRooms(removedUserId, guildId)) {
+      await broadcastChannel(roomId, guildId, {
+        type: 'voice:leave',
+        channelId: roomId,
+        userId: removedUserId,
+      });
+    }
+    sendToUser(removedUserId, { type: 'guild:removed', guildId });
+  }
+}
+
+export function memberPayload(row, roleIds = [], bits = null) {
+  const total = bits ?? baseBits(row.role);
+  return {
+    ...publicUser(row),
+    role: row.role,
+    roleIds,
+    permissions: namesFromBits(total),
+    lastSeenAt: row.last_seen ?? null,
+    timeoutUntil: Number(row.timeout_until) || null,
+  };
+}
+
+/** The end of a member's timeout, or 0 when they have none. */
+export async function memberTimeout(guildId, userId) {
+  const row = await one(
+    'SELECT until FROM guild_timeouts WHERE guild_id = $1 AND user_id = $2 AND until > $3',
+    [guildId, userId, now()],
+  );
+  return Number(row?.until) || 0;
+}

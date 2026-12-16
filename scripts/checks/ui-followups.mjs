@@ -45,10 +45,16 @@ try {
   const externalBase = process.env.UI_BASE || process.env.CALL_BASE;
   if (externalBase) {
     setBase(externalBase);
+    const operatorUsername = String(process.env.UI_OPERATOR_USERNAME ?? '').trim();
+    const operatorPassword = String(process.env.UI_OPERATOR_PASSWORD ?? '');
+    if (operatorUsername && operatorPassword) {
+      ctx.operator = { username: operatorUsername, password: operatorPassword };
+    }
     console.log(`UI target ${BASE}`);
   } else {
     serverHandle = await startSelfContainedServer();
     setBase(serverHandle.base);
+    ctx.operator = serverHandle.operator ?? null;
     console.log(`UI test server ${BASE} (${serverHandle.dbName})`);
   }
 
@@ -56,18 +62,27 @@ try {
   ctx.browser = browser;
 
   for (const step of steps) {
+    const id = step.id;
+    const label = `step ${id} — ${step.label}`;
+    const startedAt = Date.now();
+    let failed = false;
+    console.log(label);
     try {
       await step.run(ctx);
     } catch (error) {
+      failed = true;
       recordFailure(`${step.label} check threw`, error);
       const files = await captureFailure(ctx, step.id, error);
       if (files.length) console.log(`failure artifacts: ${files.join(', ')}`);
       if (step.setup) {
         fatal = true;
         console.log(`stopped after setup failure in ${step.id}`);
-        break;
       }
     }
+    console.log(
+      `${label} (${((Date.now() - startedAt) / 1000).toFixed(2)}s${failed ? ', failed' : ''})`,
+    );
+    if (fatal) break;
   }
 } catch (error) {
   recordFailure('the UI run could not finish', error);

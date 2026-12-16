@@ -1,5 +1,7 @@
 // Helpers for the scroll refresh spec.
-import { api } from './harness.mjs';
+import { api, until } from './harness.mjs';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function seedLongMessages(account, pathname, marker) {
   for (let index = 1; index <= 6; index += 1) {
@@ -37,6 +39,102 @@ async function scrollSnapshot(page, marker) {
   return { list, state, anchor };
 }
 
+/** Polls the live scroll box until the measured state matches the test. */
+async function waitForScroll(scroll, test, timeout = 6000) {
+  const end = Date.now() + timeout;
+  let state = null;
+  let anchor = null;
+  while (Date.now() < end) {
+    try {
+      state = await scroll.state();
+      anchor = await scroll.anchor();
+      if (test(state, anchor)) return { ok: true, state, anchor };
+    } catch {
+      /* the list may be between renders */
+    }
+    await sleep(50);
+  }
+  try {
+    state = await scroll.state();
+    anchor = await scroll.anchor();
+    return { ok: Boolean(test(state, anchor)), state, anchor };
+  } catch {
+    return { ok: false, state, anchor };
+  }
+}
+
+/** Waits until the scroll position and its visible anchor stop changing. */
+async function waitForStableScroll(scroll, timeout = 5000, quietMs = 150) {
+  const end = Date.now() + timeout;
+  let last = '';
+  let since = 0;
+  let state = null;
+  let anchor = null;
+  while (Date.now() < end) {
+    try {
+      state = await scroll.state();
+      anchor = await scroll.anchor();
+      const key = JSON.stringify({ state, anchor });
+      if (key !== last) {
+        last = key;
+        since = Date.now();
+      } else if (Date.now() - since >= quietMs) {
+        return { state, anchor };
+      }
+    } catch {
+      /* the list may be between renders */
+    }
+    await sleep(50);
+  }
+  try {
+    state = await scroll.state();
+    anchor = await scroll.anchor();
+  } catch {
+    /* keep the last measurement */
+  }
+  return { state, anchor };
+}
+
+/** Waits for the scroll memory stored for this conversation to match. */
+async function waitForStoredScroll(page, conversation, test, timeout = 5000) {
+  const key = `cove:scroll:${conversation}`;
+  return until(async () => {
+    const saved = await page.evaluate((storageKey) => {
+      for (const name of ['localStorage', 'sessionStorage']) {
+        try {
+          const raw = window[name].getItem(storageKey);
+          if (raw) return JSON.parse(raw);
+        } catch {
+          /* storage can be blocked or hold junk */
+        }
+      }
+      return null;
+    }, key);
+    return Boolean(saved && test(saved));
+  }, timeout);
+}
+
+/** Waits for the late picture to finish loading before checking the scroll. */
+async function waitForImageLoad(list, timeout = 5000) {
+  const image = list.locator('img[data-late-layout]').last();
+  await image.waitFor({ state: 'attached', timeout }).catch(() => undefined);
+  await image
+    .evaluate((node) => {
+      if (node.complete && node.naturalWidth > 0) return;
+      return new Promise((resolve) => {
+        const done = () => {
+          node.removeEventListener('load', done);
+          node.removeEventListener('error', done);
+          resolve();
+        };
+        node.addEventListener('load', done);
+        node.addEventListener('error', done);
+        setTimeout(done, 4000);
+      });
+    })
+    .catch(() => undefined);
+}
+
 const SLOW_PICTURE = '**/__late-layout.svg*';
 
 /** A real picture that finishes loading well after the first paint. */
@@ -69,4 +167,14 @@ async function addLatePicture(list, placement) {
   }, placement);
 }
 
-export { seedLongMessages, scrollSnapshot, SLOW_PICTURE, serveSlowPicture, addLatePicture };
+export {
+  seedLongMessages,
+  scrollSnapshot,
+  SLOW_PICTURE,
+  serveSlowPicture,
+  addLatePicture,
+  waitForScroll,
+  waitForStableScroll,
+  waitForStoredScroll,
+  waitForImageLoad,
+};

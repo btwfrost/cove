@@ -12,6 +12,37 @@ import pg from 'pg';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const LOCAL = /@(localhost|127\.0\.0\.1|\[::1\])(:|\/)/;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const OPERATOR_USERNAME = 'ui_operator';
+const OPERATOR_PASSWORD = 'Cove-ui-operator-2026';
+
+function createOperator(testUrl, base) {
+  return new Promise((resolve, reject) => {
+    const seed = spawn(process.execPath, ['scripts/create-operator.mjs'], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        DATABASE_URL: testUrl.toString(),
+        OPERATOR_USERNAME,
+        SITE_ORIGIN: base,
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    let output = '';
+    const onError = (error) => reject(new Error(`could not make the UI operator: ${error.message}`));
+    seed.on('error', onError);
+    seed.stdout.on('data', (chunk) => {
+      output += String(chunk);
+    });
+    seed.stderr.on('data', (chunk) => {
+      output += String(chunk);
+    });
+    seed.on('close', (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`could not make the UI operator (exit ${code}):\n${output.slice(-2000)}`));
+    });
+    seed.stdin.end(`${OPERATOR_PASSWORD}\n`);
+  });
+}
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -91,6 +122,7 @@ async function startSelfContainedServer() {
         TURNSTILE_SECRET_KEY: '',
         TURNSTILE_SITE_KEY: '',
         SITE_ORIGIN: base,
+        OPERATOR_USERNAME,
         COVE_RING_TIMEOUT_MS: '1500',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
@@ -123,12 +155,18 @@ async function startSelfContainedServer() {
       const tail = logs.slice(-3000);
       throw new Error(`the UI test server did not start:\n${tail}`);
     }
+    await createOperator(testUrl, base);
   } catch (error) {
     await stop();
     throw error;
   }
 
-  return { base, dbName, stop };
+  return {
+    base,
+    dbName,
+    stop,
+    operator: { username: OPERATOR_USERNAME, password: OPERATOR_PASSWORD },
+  };
 }
 
 export { startSelfContainedServer };

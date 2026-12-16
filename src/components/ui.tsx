@@ -263,6 +263,18 @@ export function Modal({
   width?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const previousFocus = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const active = document.activeElement;
+    previousFocus.current =
+      active instanceof HTMLElement && active !== document.body ? active : null;
+    return () => {
+      const target = previousFocus.current;
+      previousFocus.current = null;
+      if (target?.isConnected) target.focus();
+    };
+  }, []);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

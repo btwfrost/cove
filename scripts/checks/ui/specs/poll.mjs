@@ -1,4 +1,4 @@
-import { BASE, note, skip, visible } from '../harness.mjs';
+import { BASE, note, skip, visible, waitForAttribute } from '../harness.mjs';
 
 export async function checkPoll(ctx) {
   const { owner, guild, channel } = ctx;
@@ -51,19 +51,7 @@ export async function checkPoll(ctx) {
     await chosen.click();
     const voteSaved = await voted.then(() => true).catch(() => false);
     note(voteSaved, 'a poll vote is saved');
-    await owner.page
-      .waitForFunction(
-        () => {
-          const button = [...document.querySelectorAll('button[aria-pressed]')].find((node) =>
-            /Cake/.test(node.textContent ?? ''),
-          );
-          return button?.getAttribute('aria-pressed') === 'true';
-        },
-        null,
-        { timeout: 5000 },
-      )
-      .catch(() => undefined);
-    note((await chosen.getAttribute('aria-pressed')) === 'true', 'the chosen answer is marked');
+    note(await waitForAttribute(chosen, 'aria-pressed', 'true'), 'the chosen answer is marked');
   } else {
     skip('poll creation and vote checks', 'the poll button was not shown');
   }

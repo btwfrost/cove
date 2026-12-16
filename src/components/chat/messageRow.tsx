@@ -1,23 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import {
-  BadgeCheck,
-  Bookmark,
-  Flag,
-  Pencil,
-  Pin,
-  Reply,
-  ShieldEllipsis,
-  SmilePlus,
-  Trash2,
-} from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { BadgeCheck, Bookmark, Pin, Reply } from 'lucide-react';
 import { api } from '../../lib/api';
-import { openModal, setSavedLocal, toast, useApp } from '../../lib/store';
+import { setSavedLocal, toast, useApp } from '../../lib/store';
 import {
   deleteDmMessage,
   deleteMessage,
   editDmMessage,
   editMessage,
-  reactTo,
   replaceMessage,
 } from '../../lib/chat';
 import { fullStamp, messageStamp, timeOfDay } from '../../lib/time';
@@ -28,10 +17,10 @@ import { MessageText } from '../../lib/text';
 import { gifLink } from '../../lib/gifLink';
 import type { GuildMember, Message, ReactionRole } from '../../lib/types';
 import { Avatar } from '../ui';
-import { AttachmentCard } from './attachmentCard';
 import { PollCard } from './pollCard';
-
-const EMOJI = ['👍', '🔥', '😂', '❤️', '🎉', '👀', '🙌', '✅'];
+import { GifInMessage, MessageAttachments } from './messageAttachments';
+import { MessageReactions, ReactionRoleBadges } from './messageReactions';
+import { MessageToolbar } from './messageToolbar';
 
 export function MessageRow({
   message,
@@ -65,9 +54,7 @@ export function MessageRow({
   onStartEdit: () => void;
   onStopEdit: () => void;
 }) {
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [draft, setDraft] = useState(message.content);
-  const [confirming, setConfirming] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -89,8 +76,6 @@ export function MessageRow({
   // behind it. Its menu must not offer server moderation.
   const guild = message.dmId ? null : activeGuild;
   const roleColor = memberRoleColor(guild, member);
-
-  const reactions = Object.entries(message.reactions ?? {});
 
   const saved = useApp((state) => Boolean(state.savedIds[message.id]));
 
@@ -297,56 +282,7 @@ export function MessageRow({
                   guildId={guild?.id}
                 />
               ) : null}
-              {(() => {
-                const files =
-                  message.attachments && message.attachments.length
-                    ? message.attachments
-                    : message.mediaUrl
-                      ? [
-                          {
-                            url: message.mediaUrl,
-                            type: message.mediaType ?? ('image' as const),
-                            name: message.mediaName,
-                            size: message.mediaSize,
-                          },
-                        ]
-                      : [];
-                if (files.length === 0) return null;
-                return (
-                  <div className="mt-1.5 flex flex-col items-start gap-2">
-                    {files.map((file, index) =>
-                      file.type === 'video' ? (
-                        <video
-                          key={`${file.url}-${index}`}
-                          src={file.url}
-                          controls
-                          playsInline
-                          preload="metadata"
-                          title={file.name || 'Video in the message'}
-                          className="block max-h-[300px] w-full max-w-[400px] rounded-lg border border-ink-900 bg-black"
-                        />
-                      ) : file.type === 'image' ? (
-                        <button
-                          key={`${file.url}-${index}`}
-                          type="button"
-                          onClick={() => window.open(file.url, '_blank', 'noopener')}
-                          title="Open the picture"
-                          className="block max-w-[400px] overflow-hidden rounded-lg border border-ink-900 bg-ink-900"
-                        >
-                          <img
-                            src={file.url}
-                            alt={file.name || 'Picture in the message'}
-                            loading="lazy"
-                            className="max-h-[260px] w-auto max-w-full object-contain"
-                          />
-                        </button>
-                      ) : (
-                        <AttachmentCard key={`${file.url}-${index}`} attachment={file} />
-                      ),
-                    )}
-                  </div>
-                );
-              })()}
+              <MessageAttachments message={message} />
               {!(message.attachments?.length ?? 0) && !message.mediaUrl && message.content && !message.poll ? (
                 <GifInMessage content={message.content} />
               ) : null}
@@ -354,23 +290,7 @@ export function MessageRow({
               {message.editedAt ? (
                 <span className="ml-1.5 align-baseline text-[10px] text-ink-500">(edited)</span>
               ) : null}
-              {reactionRoles.length > 0 ? (
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {reactionRoles.map((entry) => (
-                    <span
-                      key={entry.emoji}
-                      title={`React with ${entry.emoji} to get the ${entry.roleName} role`}
-                      className="inline-flex items-center gap-1 rounded-md border border-tide-500/30 bg-tide-500/[0.07] px-1.5 py-0.5 text-[10px] text-tide-200"
-                    >
-                      <span>{entry.emoji}</span>
-                      <span className="text-slate-500">gives</span>
-                      <span className="font-semibold" style={{ color: entry.roleColor }}>
-                        @{entry.roleName}
-                      </span>
-                    </span>
-                  ))}
-                </div>
-              ) : null}
+              <ReactionRoleBadges roles={reactionRoles} />
             </div>
           )}
 
@@ -385,207 +305,26 @@ export function MessageRow({
             </button>
           ) : null}
 
-          {reactions.length > 0 ? (
-            <div className="mt-1.5 flex flex-wrap gap-1.5">
-              {reactions.map(([emoji, users]) => {
-                const mine = Boolean(currentUserId && users.includes(currentUserId));
-                return (
-                  <button
-                    key={emoji}
-                    type="button"
-                    onClick={() => void reactTo(message.id, emoji)}
-                    title={`${users.length} ${users.length === 1 ? 'reaction' : 'reactions'}`}
-                    className={`flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[13px] font-medium transition ${
-                      mine
-                        ? 'border-tide-400 bg-tide-500/20 text-tide-100'
-                        : 'border-transparent bg-ink-750 text-[#b5bac1] hover:border-ink-600 hover:text-[#dbdee1]'
-                    }`}
-                  >
-                    <span className="text-base leading-5">{emoji}</span>
-                    <span className="text-xs font-semibold">{users.length}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : null}
+          <MessageReactions message={message} currentUserId={currentUserId} />
         </div>
       </div>
 
-      <div
-        className={`absolute -top-4 right-4 ${
-          pickerOpen ? 'flex' : 'hidden group-hover:flex group-focus-within:flex'
-        } items-center gap-0.5 rounded-lg border border-ink-900 bg-ink-800 p-0.5 shadow-panel`}
-      >
-        {message.dmId ? null : (
-        <div className="relative">
-          <ToolButton title="Add a reaction" onClick={() => setPickerOpen((open) => !open)}>
-            <SmilePlus size={14} />
-          </ToolButton>
-          {pickerOpen ? (
-            <>
-              <div className="fixed inset-0 z-20" onClick={() => setPickerOpen(false)} />
-              <div className="absolute right-0 top-8 z-30 flex animate-pop-in gap-1 rounded-md border border-ink-900 bg-ink-800 p-1.5 shadow-panel">
-                {EMOJI.map((emoji) => (
-                  <button
-                    key={emoji}
-                    type="button"
-                    onClick={() => {
-                      setPickerOpen(false);
-                      void reactTo(message.id, emoji);
-                    }}
-                    className="rounded-lg px-1.5 py-1 text-base transition hover:bg-ink-650"
-                  >
-                    {emoji}
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : null}
-        </div>
-        )}
-        {member && !editing && !message.pending ? (
-          <ToolButton
-            title="User actions"
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect();
-              menu.openAt(rect.left, rect.bottom + 4, personEntries());
-            }}
-          >
-            <ShieldEllipsis size={14} />
-          </ToolButton>
-        ) : null}
-        {!message.dmId && canPin && !editing && !message.pending ? (
-          <ToolButton
-            title="Reaction role"
-            onClick={() =>
-              openModal({
-                kind: 'reaction-role',
-                messageId: message.id,
-                channelId: message.channelId,
-              })
-            }
-          >
-            <BadgeCheck size={14} />
-          </ToolButton>
-        ) : null}
-        {!editing && !message.pending ? (
-          <ToolButton
-            title={saved ? 'Remove from saved' : 'Save message'}
-            onClick={() => void toggleSaved()}
-          >
-            <Bookmark size={14} fill={saved ? 'currentColor' : 'none'} />
-          </ToolButton>
-        ) : null}
-        {!message.dmId && canPin && !editing && !message.pending ? (
-          <ToolButton
-            title={message.pinned ? 'Unpin message' : 'Pin message'}
-            onClick={() => void togglePin()}
-          >
-            <Pin size={14} />
-          </ToolButton>
-        ) : null}
-        {!message.dmId && !editing && !message.pending && onReply ? (
-          <ToolButton title="Reply" onClick={onReply}>
-            <Reply size={14} />
-          </ToolButton>
-        ) : null}
-        {isOwn && !editing && !message.poll ? (
-          <ToolButton title="Edit" onClick={onStartEdit}>
-            <Pencil size={14} />
-          </ToolButton>
-        ) : null}
-        {!isOwn && !editing && !message.pending ? (
-          <ToolButton
-            title="Report"
-            onClick={() =>
-              openModal({
-                kind: 'report',
-                target: message.dmId
-                  ? { dmMessageId: message.id, label: 'this message' }
-                  : { messageId: message.id, label: 'this message' },
-              })
-            }
-          >
-            <Flag size={14} />
-          </ToolButton>
-        ) : null}
-        {canDelete && !editing ? (
-          <ToolButton
-            title={confirming ? 'Click again to delete this message' : 'Delete message'}
-            onClick={() => {
-              if (confirming) {
-                removeThis();
-                setConfirming(false);
-              } else {
-                setConfirming(true);
-                window.setTimeout(() => setConfirming(false), 2600);
-              }
-            }}
-            danger={confirming}
-          >
-            {confirming ? (
-              <span className="px-0.5 text-[10px] font-semibold leading-none">Delete?</span>
-            ) : (
-              <Trash2 size={14} />
-            )}
-          </ToolButton>
-        ) : null}
-      </div>
+      <MessageToolbar
+        message={message}
+        member={member}
+        editing={editing}
+        isOwn={isOwn}
+        canPin={canPin}
+        canDelete={canDelete}
+        saved={saved}
+        onToggleSaved={() => void toggleSaved()}
+        onTogglePin={() => void togglePin()}
+        onOpenUserActions={(x, y) => menu.openAt(x, y, personEntries())}
+        onReply={onReply}
+        onStartEdit={onStartEdit}
+        onDelete={removeThis}
+      />
       {menu.element}
     </div>
-  );
-}
-
-/** Shows a Giphy GIF when the whole message is such a link. */
-function GifInMessage({ content }: { content: string }) {
-  const gif = gifLink(content);
-  const [failed, setFailed] = useState(false);
-  if (!gif) return null;
-  if (failed) return <MessageText content={content} />;
-  return (
-    <a
-      href={gif}
-      target="_blank"
-      rel="noreferrer noopener"
-      title="Open the GIF"
-      className="mt-1.5 block w-fit max-w-[400px] overflow-hidden rounded-lg border border-ink-900 bg-ink-900"
-    >
-      <img
-        src={gif}
-        alt="GIF in the message"
-        loading="lazy"
-        // Giphy accepts a request with no referrer.
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className="max-h-[260px] w-auto max-w-full object-contain"
-      />
-    </a>
-  );
-}
-
-function ToolButton({
-  children,
-  onClick,
-  title,
-  danger,
-}: {
-  children: ReactNode;
-  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
-  title: string;
-  danger?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      title={title}
-      onClick={onClick}
-      className={`rounded p-1.5 transition ${
-        danger
-          ? 'bg-rose-500/20 text-rose-300'
-          : 'text-ink-400 hover:bg-ink-650 hover:text-white'
-      }`}
-    >
-      {children}
-    </button>
   );
 }
