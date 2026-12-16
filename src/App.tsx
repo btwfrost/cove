@@ -91,10 +91,12 @@ async function boot() {
   const linkedChannel = GUILD_PATH.exec(window.location.pathname);
   if (linkedChannel) preloadChannelMessages(linkedChannel[2]);
 
-  // The conversation list and the friend list do not wait for the server
-  // payload. Starting them together removes two waits from the first screen.
-  const dmsWarm = refreshDms();
-  void refreshFriends();
+  // A DM page needs its list at once, so start it with the server payload.
+  // Other pages start the lists after the payload, so a signed-out visitor
+  // does not send requests that can only answer 401.
+  const needsDmList = route.view !== 'guild' || Boolean(route.dmId);
+  const dmsWarm = needsDmList ? refreshDms() : null;
+  if (needsDmList) void refreshFriends();
 
   try {
     const data = await api.bootstrap();
@@ -166,7 +168,11 @@ async function boot() {
     });
 
     startSocket();
-    void dmsWarm.then(() => warmDmList());
+    if (dmsWarm) void dmsWarm.then(() => warmDmList());
+    else {
+      void refreshDms().then(() => warmDmList());
+      void refreshFriends();
+    }
 
     const invite = INVITE_PATH.exec(window.location.pathname);
     if (invite) store.set({ modal: { kind: 'join-invite', code: invite[1] } });
