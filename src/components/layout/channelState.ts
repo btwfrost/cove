@@ -70,7 +70,7 @@ export function categoryChoices(
 }
 
 /** Moves one channel into a category, or out of every category. */
-export async function moveToCategory(
+async function moveToCategory(
   guildId: string,
   channelId: string,
   categoryId: string | null,

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { guildById, openModal, store, toast, useApp } from '../../lib/store';
 import { api } from '../../lib/api';
+import { removeGuild } from '../../lib/chat';
 import { Logo } from '../ui';
 import { ChannelList } from './channelCategories';
 import { canManageChannels } from './channelState';
@@ -146,30 +147,27 @@ export function ChannelSidebar() {
                   store.set({ mobile: 'members' });
                 }}
               />
-              <div className="my-1 h-px bg-ink-650" />
-              {canManage ? (
-                <MenuItem
-                  icon={<LogOut size={15} />}
-                  label="Leave server"
-                  tone="danger"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    if (window.confirm(`Leave ${guild.name}?`)) {
-                      void api
-                        .leaveGuild(guild.id)
-                        .then(() => {
-                          const state = store.get();
-                          const remaining = state.guilds.filter((g) => g.id !== guild.id);
-                          store.set({
-                            guilds: remaining,
-                            activeGuildId: remaining[0]?.id ?? null,
-                          });
-                          toast('You left the server.', 'info');
-                        })
-                        .catch((error: Error) => toast(error.message, 'error'));
-                    }
-                  }}
-                />
+              {guild.role !== 'owner' ? (
+                <>
+                  <div className="my-1 h-px bg-ink-650" />
+                  <MenuItem
+                    icon={<LogOut size={15} />}
+                    label="Leave server"
+                    tone="danger"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      if (window.confirm(`Leave ${guild.name}?`)) {
+                        void api
+                          .leaveGuild(guild.id)
+                          .then(() => {
+                            removeGuild(guild.id);
+                            toast('You left the server.', 'info');
+                          })
+                          .catch((error: Error) => toast(error.message, 'error'));
+                      }
+                    }}
+                  />
+                </>
               ) : null}
             </div>
           </>

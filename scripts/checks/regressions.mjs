@@ -24,6 +24,14 @@ import { checkRegions, regionProblems } from './region-watch.mjs';
 import { splitLink } from '../../src/lib/textRules.ts';
 import { gifLink } from '../../src/lib/gifLink.ts';
 import { paymentUrl } from '../../src/lib/paymentUrl.ts';
+import {
+  dmInviteCodeForPath,
+  isStandalonePath,
+  modalForPath,
+  normalizePath,
+  publicPageForPath,
+  viewForPath,
+} from '../../src/lib/routes.ts';
 
 test('links trim trailing punctuation and unmatched closing brackets', () => {
   assert.deepEqual(splitLink('https://example.com/a.'), { href: 'https://example.com/a', trail: '.' });
@@ -523,6 +531,39 @@ test('a custom status trims, caps and clears cleanly', () => {
   assert.equal(customStatusLabel({ text: 'hello', emoji: '👋' }), '👋 hello');
   assert.equal(customStatusLabel({ text: '', emoji: '🎧' }), '🎧');
   assert.equal(customStatusLabel(null), '');
+});
+
+test('route helpers own standalone paths, reset and modal entry points', () => {
+  assert.equal(publicPageForPath('/reset'), 'reset');
+  assert.equal(publicPageForPath('/RESET/'), 'reset');
+  assert.equal(isStandalonePath('/reset'), true);
+  assert.equal(isStandalonePath('/reset/'), true);
+  assert.equal(isStandalonePath('/settings'), true);
+  assert.equal(isStandalonePath('/settings/server'), true);
+  assert.equal(isStandalonePath('/invite/abc123'), true);
+  assert.equal(isStandalonePath('/dm-invite/code-123'), true);
+  assert.equal(isStandalonePath('/pricing'), true);
+  assert.equal(isStandalonePath('/bots'), true);
+  assert.equal(isStandalonePath('/admin'), true);
+  assert.equal(isStandalonePath('/'), false);
+  assert.equal(isStandalonePath('/friends'), false);
+  assert.equal(isStandalonePath('/dms'), false);
+  assert.equal(
+    isStandalonePath('/g/130213af-a579-42c7-a627-0d135899f6c4/f98ca599-8300-4d87-8ee5-f503088605c5'),
+    false,
+  );
+  assert.equal(isStandalonePath('/dm/0474eb56-c03a-4c9c-bb6a-2d9c263edd22'), false);
+  assert.deepEqual(modalForPath('/invite/AbC123'), { kind: 'join-invite', code: 'AbC123' });
+  assert.deepEqual(modalForPath('/settings/server/'), { kind: 'guild-settings' });
+  assert.deepEqual(modalForPath('/settings'), { kind: 'user-settings' });
+  assert.equal(dmInviteCodeForPath('/dm-invite/Code_12'), 'Code_12');
+  assert.equal(normalizePath('/DMS/'), '/dms');
+  assert.deepEqual(viewForPath('/dm/0474eb56-c03a-4c9c-bb6a-2d9c263edd22'), {
+    view: 'dms',
+    dmId: '0474eb56-c03a-4c9c-bb6a-2d9c263edd22',
+  });
+  assert.deepEqual(viewForPath('/friends'), { view: 'friends', dmId: null });
+  assert.deepEqual(viewForPath('/'), { view: 'guild', dmId: null });
 });
 
 test('the last seen label stays short and honest', () => {

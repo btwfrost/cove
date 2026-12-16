@@ -4,7 +4,7 @@ import { chromium } from 'playwright-core';
 
 const TOKEN = process.argv[2];
 const OUT = process.argv[3] ?? 'docs';
-const BASE = 'https://covevoice.com';
+const BASE = (process.env.COVE_LIVE_BASE || 'https://covevoice.com').replace(/\/+$/, '');
 const CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 
 const browser = await chromium.launch({ executablePath: CHROME, headless: true });
@@ -14,7 +14,7 @@ async function open(withSession) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   if (withSession) {
     await context.addCookies([
-      { name: 'cove_session', value: TOKEN, domain: 'covevoice.com', path: '/', httpOnly: true, secure: true, sameSite: 'Lax' },
+      { name: 'cove_session', value: TOKEN, url: BASE, httpOnly: true, sameSite: 'Lax' },
     ]);
   }
   const page = await context.newPage();

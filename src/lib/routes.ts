@@ -1,9 +1,10 @@
 import type { ModalState } from './types';
 
-export const INVITE_PATH = /^\/invite\/([a-zA-Z0-9]+)\/?$/;
+const INVITE_PATH = /^\/invite\/([a-zA-Z0-9]+)\/?$/;
 export const GUILD_PATH = /^\/g\/([0-9a-fA-F-]{36})\/([0-9a-fA-F-]{36})\/?$/;
 export const DM_PATH = /^\/dm\/([0-9a-fA-F-]{36})\/?$/;
-export const DM_INVITE_PATH = /^\/dm-invite\/([A-Za-z0-9_-]{4,64})\/?$/;
+const DM_INVITE_PATH = /^\/dm-invite\/([A-Za-z0-9_-]{4,64})\/?$/;
+const MODAL_PATH = /^\/(?:settings|invite|dm-invite)(?:\/|$)/;
 
 /** Lower-case path with no trailing slash, except the root. */
 export function normalizePath(rawPath: string) {
@@ -20,6 +21,11 @@ export function viewForPath(path: string): {
   if (path === '/friends') return { view: 'friends', dmId: null };
   if (path === '/dms') return { view: 'dms', dmId: null };
   return { view: 'guild', dmId: null };
+}
+
+/** True when the signed-in shell must not rewrite the address bar for this path. */
+export function isStandalonePath(pathname: string) {
+  return publicPageForPath(pathname) !== null || MODAL_PATH.test(normalizePath(pathname));
 }
 
 /** A modal that a direct link should open after the app is ready. */

@@ -9,7 +9,7 @@ import {
   useApp,
 } from './lib/store';
 import { boot, consumeDmLink } from './lib/boot';
-import { dmInviteCodeForPath, publicPageForPath } from './lib/routes';
+import { dmInviteCodeForPath, isStandalonePath, normalizePath, publicPageForPath } from './lib/routes';
 import { stopSocket } from './lib/socket';
 import { AuthScreen } from './components/AuthScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -104,6 +104,7 @@ export default function App() {
     (focused && view === 'dms' ? Math.max(0, activeDmUnread) : 0);
 
   useEffect(() => {
+    if (isStandalonePath(window.location.pathname)) return;
     document.title = unread > 0 ? `(${unread}) Cove` : 'Cove — voice that keeps up';
   }, [unread]);
 
@@ -126,11 +127,7 @@ export default function App() {
       setActiveDm(linked);
       return;
     }
-    if (
-      /^\/(settings|terms|privacy|rules|contact|status|admin|bots|invite|dm-invite|support|plans|pricing|donate)/.test(here)
-    ) {
-      return;
-    }
+    if (isStandalonePath(here)) return;
     let next = '/';
     if (activeDmId) next = `/dm/${activeDmId}`;
     else if (view === 'friends') next = '/friends';
@@ -143,7 +140,7 @@ export default function App() {
   // Browser Back from /settings returns to the app, not to a blank shell.
   useEffect(() => {
     function onPop() {
-      const path = window.location.pathname.replace(/\/+$/, '/').toLowerCase();
+      const path = normalizePath(window.location.pathname);
       const modal = store.get().modal.kind;
       const open = modal === 'user-settings' || modal === 'guild-settings';
       if (path === '/' && open) closeModal();

@@ -124,8 +124,8 @@ function CategoryBlock({
             onToggle();
           }
         }}
-        onContextMenu={(event) => menu.openEvent(event, entries)}
-        {...longPress((x, y) => menu.openAt(x, y, entries))}
+        onContextMenu={entries.length ? (event) => menu.openEvent(event, entries) : undefined}
+        {...(entries.length ? longPress((x, y) => menu.openAt(x, y, entries)) : {})}
         className={`group flex min-h-[32px] w-full cursor-pointer select-none items-center gap-0.5 rounded-[4px] px-1 py-0.5 text-[11px] font-semibold uppercase tracking-[0.02em] transition md:min-h-0 ${
           drop.over
             ? 'bg-tide-500/20 text-white ring-1 ring-tide-400/50'

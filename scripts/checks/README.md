@@ -74,7 +74,7 @@ Set `REGION_CHECK_BASE` to check another address.
 ## `visual-seed.mjs` — fill an empty install with sample data
 
 ```bash
-node scripts/checks/visual-seed.mjs
+COVE_LIVE_BASE=http://127.0.0.1:8787 node scripts/checks/visual-seed.mjs
 ```
 
 Makes two accounts (`shot_a`, `shot_b`) with a server, an invited admin, a few messages, a friendship and a direct message. Prints the session cookies. Like `live-roles.mjs`, it needs a test deployment with `COVE_EMAIL_DEBUG=1`, mail off and the Turnstile test keys (set `COVE_LIVE_BASE` for another address). It leaves accounts behind.
@@ -82,7 +82,7 @@ Makes two accounts (`shot_a`, `shot_b`) with a server, an invited admin, a few m
 ## `visual-shots.mjs` — screenshots of the signed-in app
 
 ```bash
-node scripts/checks/visual-shots.mjs <sessionToken> ../docs
+COVE_LIVE_BASE=http://127.0.0.1:8787 node scripts/checks/visual-shots.mjs <sessionToken> ../docs
 ```
 
 Needs `playwright-core` and a local Chrome:

@@ -1,38 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FileText, Plus, Reply, Send, Smile, X } from 'lucide-react';
+import { Plus, Reply, Send, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useDraft } from '../../lib/drafts';
-import { guildById, toast, useApp } from '../../lib/store';
-import { prepareImage } from '../../lib/image';
+import { guildById, useApp } from '../../lib/store';
 import { sendGif, sendMessage, type ReplyTarget } from '../../lib/chat';
 import { useMediaQuery } from '../../lib/useMediaQuery';
-import { EmojiPicker } from './emojiPicker';
-import { GifPicker } from './gifPicker';
 import { PollComposer } from './pollComposer';
 import { MobileToolsMenu, PollTool, ScheduleTool } from './composerTools';
-import {
-  MentionMenu,
-  filterMentions,
-  insertMention,
-  mentionAt,
-  type MentionPerson,
-  type MentionState,
-} from './mentionMenu';
+import { AttachmentChips, DropOverlay, EmojiButton, GifButton } from './composerBits';
+import { MentionMenu, type MentionPerson } from './mentionMenu';
+import { useAttachments } from './useAttachments';
+import { useMentionBox } from './useMentionBox';
 
 const NO_TYPERS: { userId: string; displayName: string; until: number }[] = [];
-const MAX_VIDEO = 8 * 1024 * 1024;
-
-/** The chat upload cap follows the plan. The server checks the same rule. */
-function uploadCap(plan: string | undefined) {
-  if (plan === 'pro') return 30 * 1024 * 1024;
-  if (plan === 'plus') return 20 * 1024 * 1024;
-  return 10 * 1024 * 1024;
-}
 
 /** The event another part of the app sends to put "@name " in the message box. */
 export type MentionDetail = { name: string };
-
-type Attached = { id: string; url: string; type: 'image' | 'video' | 'file'; name?: string; size?: number };
 
 export function Composer({
   channelId,
@@ -47,23 +30,14 @@ export function Composer({
 }) {
   const [value, setValue] = useState('');
   const [sending, setSending] = useState(false);
-  const [media, setMedia] = useState<Attached[]>([]);
-  const [uploading, setUploading] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const attaching = useRef(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [gifOpen, setGifOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
-  const [mention, setMention] = useState<MentionState>(null);
-  const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
   const typingAt = useRef(0);
   const narrow = useMediaQuery('(max-width: 359px)');
   const members = useApp((state) => guildById(state, state.activeGuildId)?.members ?? []);
   const me = useApp((state) => state.user);
-  const maxBytes = uploadCap(me?.plan);
-  const maxMb = Math.round(maxBytes / (1024 * 1024));
   const people = useMemo<MentionPerson[]>(
     () =>
       members.map((member) => ({
@@ -74,10 +48,22 @@ export function Composer({
       })),
     [members],
   );
-  const suggestions = useMemo(
-    () => (mention ? filterMentions(people, mention.query) : []),
-    [mention, people],
-  );
+  const { media, setMedia, uploading, dragging, fileRef, attachMany, dragHandlers } =
+    useAttachments(me?.plan, () => textareaRef.current?.focus());
+  const {
+    suggestions,
+    mentionIndex,
+    pickMention,
+    updateMention,
+    clearMention,
+    mentionKeyDown,
+  } = useMentionBox({
+    people,
+    textareaRef,
+    value,
+    setValue,
+    onPicked: autoGrow,
+  });
 
   useEffect(() => {
     setValue('');
@@ -85,7 +71,7 @@ export function Composer({
     setEmojiOpen(false);
     setGifOpen(false);
     setPollOpen(false);
-    setMention(null);
+    clearMention();
     // A phone must not open the keyboard just because a channel was picked.
     // A mouse or trackpad still gets the caret, as before.
     if (!window.matchMedia('(pointer: coarse)').matches) textareaRef.current?.focus();
@@ -145,7 +131,7 @@ export function Composer({
       const inserted = `${needsSpace ? ' ' : ''}@${name} `;
       const next = `${node.value.slice(0, start)}${inserted}${node.value.slice(end)}`;
       setValue(next);
-      setMention(null);
+      clearMention();
       requestAnimationFrame(() => {
         node.focus();
         const caret = start + inserted.length;
@@ -156,82 +142,6 @@ export function Composer({
     window.addEventListener('cove:mention', onMention);
     return () => window.removeEventListener('cove:mention', onMention);
   }, []);
-
-  function pickMention(person: MentionPerson) {
-    if (!mention) return;
-    insertMention(textareaRef.current, value, mention, person.username, setValue);
-    setMention(null);
-    setMentionIndex(0);
-    requestAnimationFrame(autoGrow);
-  }
-
-  function updateMention(node: HTMLTextAreaElement) {
-    const next = mentionAt(node.value, node.selectionStart ?? node.value.length);
-    setMention(next);
-    setMentionIndex(0);
-  }
-
-  /** Uploads one or more picked files, in order. Five files per message. */
-  async function attachMany(picked: FileList | File[]) {
-    const files = Array.from(picked);
-    if (files.length === 0) return;
-    if (attaching.current) {
-      toast('Wait for the current files to finish.', 'error');
-      return;
-    }
-    if (media.length + files.length > 5) {
-      toast('Send no more than five files in one message.', 'error');
-      return;
-    }
-    attaching.current = true;
-    setUploading(true);
-    const added: Attached[] = [];
-    for (const file of files) {
-      const image = file.type.startsWith('image/');
-      const video = file.type === 'video/mp4' || file.type === 'video/webm';
-      if (image && file.size > maxBytes) {
-        toast(`${file.name} is too large. Pictures stay under ${maxMb} MB.`, 'error');
-        continue;
-      }
-      if (video && file.size > MAX_VIDEO) {
-        toast(`${file.name} is too large. Videos stay under 8 MB.`, 'error');
-        continue;
-      }
-      if (!image && !video && file.size > maxBytes) {
-        toast(`${file.name} is too large. Files stay under ${maxMb} MB.`, 'error');
-        continue;
-      }
-      try {
-        if (image) {
-          // Large still pictures shrink in the browser. A GIF keeps its animation.
-          const upload = await prepareImage(file, 'message');
-          const { media: uploaded } = await api.uploadImage(upload, 'message');
-          added.push({ ...uploaded, type: 'image', name: file.name, size: upload.size });
-        } else if (video) {
-          const { media: uploaded } = await api.uploadImage(file, 'video');
-          added.push({ ...uploaded, type: 'video', name: file.name, size: file.size });
-        } else {
-          const { media: uploaded } = await api.uploadFile(file);
-          added.push({
-            ...uploaded,
-            type: 'file',
-            name: uploaded.name ?? file.name,
-            size: uploaded.size ?? file.size,
-          });
-        }
-      } catch (error) {
-        toast(
-          error instanceof Error ? error.message : `Could not upload ${file.name}.`,
-          'error',
-        );
-      }
-    }
-    if (added.length) setMedia((current) => [...current, ...added]);
-    attaching.current = false;
-    setUploading(false);
-    if (fileRef.current) fileRef.current.value = '';
-    textareaRef.current?.focus();
-  }
 
   async function submit() {
     const content = value.trim();
@@ -259,23 +169,9 @@ export function Composer({
   return (
     <div
       className="relative shrink-0 px-1.5 pb-3 pt-1 sm:px-4 sm:pb-6"
-      onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes('Files')) return;
-        event.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={(event) => {
-        event.preventDefault();
-        setDragging(false);
-        if (event.dataTransfer.files.length) void attachMany(event.dataTransfer.files);
-      }}
+      {...dragHandlers}
     >
-      {dragging ? (
-        <div className="pointer-events-none absolute inset-2 z-10 flex items-center justify-center rounded-lg border-2 border-dashed border-tide-300/70 bg-ink-800/95 text-[15px] font-medium text-tide-100">
-          Drop files to attach them
-        </div>
-      ) : null}
+      <DropOverlay active={dragging} />
       {suggestions.length > 0 ? (
         <MentionMenu people={suggestions} active={mentionIndex} onPick={pickMention} />
       ) : null}
@@ -301,36 +197,11 @@ export function Composer({
           </button>
         </div>
       ) : null}
-      {media.length > 0 ? (
-        <div className="mb-1.5 flex flex-wrap gap-1.5">
-          {media.map((file, index) => (
-            <div
-              key={file.id}
-              className="flex max-w-[220px] items-center gap-2 rounded-lg border border-ink-600 bg-ink-750 px-2 py-1.5 text-[12px] text-[#dbdee1]"
-            >
-              {file.type === 'video' ? (
-                <video src={file.url} muted className="h-8 w-12 shrink-0 rounded object-cover" />
-              ) : file.type === 'file' ? (
-                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-ink-900 text-ink-400">
-                  <FileText size={15} />
-                </span>
-              ) : (
-                <img src={file.url} alt="" className="h-8 w-8 shrink-0 rounded object-cover" />
-              )}
-              <span className="min-w-0 truncate">{file.name || 'File'}</span>
-              <button
-                type="button"
-                onClick={() => setMedia((current) => current.filter((_, i) => i !== index))}
-                title={`Remove ${file.name || 'the file'}`}
-                aria-label={`Remove ${file.name || 'the file'}`}
-                className="shrink-0 rounded p-0.5 text-ink-400 transition hover:text-white"
-              >
-                <X size={13} />
-              </button>
-            </div>
-          ))}
-        </div>
-      ) : null}
+      <AttachmentChips
+        media={media}
+        uploading={uploading}
+        onRemove={(index) => setMedia((current) => current.filter((_, i) => i !== index))}
+      />
       <div className="flex items-end gap-1 rounded-lg bg-ink-750 px-2.5 py-1.5 sm:gap-2 sm:px-4">
         <input
           ref={fileRef}
@@ -363,30 +234,9 @@ export function Composer({
               void api.typing(channelId).catch(() => undefined);
             }
           }}
-          onBlur={() => window.setTimeout(() => setMention(null), 120)}
+          onBlur={() => window.setTimeout(() => clearMention(), 120)}
           onKeyDown={(event) => {
-            if (suggestions.length > 0) {
-              if (event.key === 'ArrowDown') {
-                event.preventDefault();
-                setMentionIndex((index) => (index + 1) % suggestions.length);
-                return;
-              }
-              if (event.key === 'ArrowUp') {
-                event.preventDefault();
-                setMentionIndex((index) => (index - 1 + suggestions.length) % suggestions.length);
-                return;
-              }
-              if (event.key === 'Enter' || event.key === 'Tab') {
-                event.preventDefault();
-                pickMention(suggestions[mentionIndex] ?? suggestions[0]);
-                return;
-              }
-              if (event.key === 'Escape') {
-                event.preventDefault();
-                setMention(null);
-                return;
-              }
-            }
+            if (mentionKeyDown(event)) return;
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault();
               void submit();
@@ -414,52 +264,22 @@ export function Composer({
           variant="toolbar"
         />
         <PollTool pollOpen={pollOpen} onToggle={togglePoll} variant="toolbar" />
-        <div className="relative mb-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setGifOpen((open) => !open);
-              setEmojiOpen(false);
-            }}
-            title="Search for a GIF"
-            aria-label="Search for a GIF"
-            aria-expanded={gifOpen}
-            className="flex h-8 items-center rounded px-1.5 text-[11px] font-bold tracking-wide text-ink-400 transition hover:bg-ink-650 hover:text-white"
-          >
-            GIF
-          </button>
-          {gifOpen ? (
-            <GifPicker
-              onPick={(url) => {
-                // The GIF goes out as a picture at once, not as a link in the box.
-                setGifOpen(false);
-                void sendGif(channelId, url);
-              }}
-              onClose={() => setGifOpen(false)}
-            />
-          ) : null}
-        </div>
-        <div className="relative mb-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => setEmojiOpen((open) => !open)}
-            title="Emoji"
-            aria-label="Emoji"
-            aria-expanded={emojiOpen}
-            className="flex h-8 w-8 items-center justify-center rounded p-1.5 text-ink-400 transition hover:bg-ink-650 hover:text-white"
-          >
-            <Smile size={20} />
-          </button>
-          {emojiOpen ? (
-            <EmojiPicker
-              onPick={(emoji) => {
-                insert(emoji);
-                setEmojiOpen(false);
-              }}
-              onClose={() => setEmojiOpen(false)}
-            />
-          ) : null}
-        </div>
+        <GifButton
+          open={gifOpen}
+          setOpen={(open) => {
+            setGifOpen(open);
+            if (open) setEmojiOpen(false);
+          }}
+          onPick={(url) => void sendGif(channelId, url)}
+        />
+        <EmojiButton
+          open={emojiOpen}
+          setOpen={(open) => {
+            setEmojiOpen(open);
+            if (open) setGifOpen(false);
+          }}
+          onPick={insert}
+        />
         <button
           type="button"
           onClick={() => void submit()}
