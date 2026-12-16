@@ -1,10 +1,7 @@
-// Live check for servers, roles, invites, kicks and ownership transfer.
-// Needs the Cloudflare Turnstile test secret on the server while it runs.
-import dns from 'node:dns';
-
-dns.setServers(['1.1.1.1', '8.8.8.8']);
-
-const BASE = 'https://covevoice.com';
+// Check for servers, roles, invites, kicks and ownership transfer.
+// Needs a test deployment with COVE_EMAIL_DEBUG=1, mail off and the
+// Cloudflare Turnstile test secret. Set COVE_LIVE_BASE to its address.
+const BASE = (process.env.COVE_LIVE_BASE || 'https://covevoice.com').replace(/\/+$/, '');
 const PASS = 'live-roles-123';
 
 let pass = 0;
@@ -41,11 +38,35 @@ async function call(method, path, { body, who } = {}) {
 
 async function make(name) {
   const who = { cookie: '' };
+  const config = await call('GET', '/api/config');
   const out = await call('POST', '/api/auth/register', {
-    body: { username: name, displayName: name, password: PASS, turnstileToken: 'test' },
+    body: {
+      username: name,
+      displayName: name,
+      password: PASS,
+      turnstileToken: process.env.COVE_LIVE_TURNSTILE_TOKEN || 'test',
+      ...(config.data?.emailSignup ? { email: `${name}@example.test` } : {}),
+    },
     who,
   });
-  if (!out.data?.user) throw new Error(`register ${name}: ${out.status} ${JSON.stringify(out.data)}`);
+  if (out.status !== 200 && out.status !== 201) {
+    throw new Error(`register ${name}: ${out.status} ${JSON.stringify(out.data)}`);
+  }
+  if (out.data?.verify) {
+    if (!out.data.debugCode) {
+      throw new Error(
+        'Email sign-up is on without a debug code. Point COVE_LIVE_BASE at a test deployment with COVE_EMAIL_DEBUG=1, mail off and the Turnstile test keys.',
+      );
+    }
+    const verified = await call('POST', '/api/auth/verify-email', {
+      body: { username: name, code: out.data.debugCode },
+      who,
+    });
+    if (verified.status !== 200 || !verified.data?.user) {
+      throw new Error(`verify ${name}: ${verified.status} ${JSON.stringify(verified.data)}`);
+    }
+    return { ...who, id: verified.data.user.id, name };
+  }
   return { ...who, id: out.data.user.id, name };
 }
 

@@ -9,27 +9,10 @@ import {
 } from './store';
 import { startSocket } from './socket';
 import { warmDmList } from './chat';
-
-const INVITE_PATH = /^\/invite\/([a-zA-Z0-9]+)\/?$/;
-const GUILD_PATH = /^\/g\/([0-9a-fA-F-]{36})\/([0-9a-fA-F-]{36})\/?$/;
-export const DM_PATH = /^\/dm\/([0-9a-fA-F-]{36})\/?$/;
+import { DM_PATH, GUILD_PATH, modalForPath, normalizePath, viewForPath } from './routes';
 
 // The first ready render may open a conversation link; later clicks keep working.
 let dmLinkHandled = false;
-
-/** Lower-case path with no trailing slash, except the root. */
-function normalizePath(rawPath: string) {
-  return rawPath.toLowerCase().replace(/\/+$/, '') || '/';
-}
-
-/** The page a refresh should keep, from a normalized path. */
-function viewForPath(path: string): { view: 'guild' | 'dms' | 'friends'; dmId: string | null } {
-  const dm = DM_PATH.exec(path);
-  if (dm) return { view: 'dms', dmId: dm[1] };
-  if (path === '/friends') return { view: 'friends', dmId: null };
-  if (path === '/dms') return { view: 'dms', dmId: null };
-  return { view: 'guild', dmId: null };
-}
 
 /** Opens a conversation from a `/dm/<id>` link once after the first ready render. */
 export function consumeDmLink(path: string): string | null {
@@ -148,14 +131,11 @@ export async function boot() {
       void refreshFriends();
     }
 
-    const invite = INVITE_PATH.exec(window.location.pathname);
-    if (invite) store.set({ modal: { kind: 'join-invite', code: invite[1] } });
+    const modal = modalForPath(window.location.pathname);
+    if (modal) store.set({ modal });
 
     // A conversation link opens after the list is ready.
     if (route.dmId) showDmFromLink(route.dmId);
-
-    if (bootPath.startsWith('/settings/server')) store.set({ modal: { kind: 'guild-settings' } });
-    else if (bootPath.startsWith('/settings')) store.set({ modal: { kind: 'user-settings' } });
   }
 
   try {

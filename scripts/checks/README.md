@@ -50,15 +50,15 @@ password login on a test deployment.
 npm run check:live:roles
 ```
 
-Creates three accounts, makes a server, invites the other two, and checks the permission matrix: promote, demote, admin limits, kick, ownership transfer, and a bad invite code. It needs the same test secret, and it also leaves accounts behind.
+Creates three accounts, makes a server, invites the other two, and checks the permission matrix: promote, demote, admin limits, kick, ownership transfer, and a bad invite code. It leaves accounts behind.
 
-To turn the test secret on and off:
+This script does not work on live while email sign-up is on. Point `COVE_LIVE_BASE` at a test deployment (or local server) that has `COVE_EMAIL_DEBUG=1`, no Mailjet keys, and the Turnstile test keys (`TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA`; site key `1x00000000000000000000AA`):
 
 ```bash
-flyctl secrets set TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA
-# run the check, then put the real key back
-flyctl secrets set TURNSTILE_SECRET_KEY=<real key>
+COVE_LIVE_BASE=http://127.0.0.1:8787 npm run check:live:roles
 ```
+
+Do not change the live Turnstile keys for this script; live sign-up needs the real widget.
 
 ## `region-watch.mjs` — alert when a region is lost
 
@@ -77,7 +77,7 @@ Set `REGION_CHECK_BASE` to check another address.
 node scripts/checks/visual-seed.mjs
 ```
 
-Makes two accounts (`shot_a`, `shot_b`) with a server, an invited admin, a few messages, a friendship and a direct message. Prints the session cookies. It needs the test secret too.
+Makes two accounts (`shot_a`, `shot_b`) with a server, an invited admin, a few messages, a friendship and a direct message. Prints the session cookies. Like `live-roles.mjs`, it needs a test deployment with `COVE_EMAIL_DEBUG=1`, mail off and the Turnstile test keys (set `COVE_LIVE_BASE` for another address). It leaves accounts behind.
 
 ## `visual-shots.mjs` — screenshots of the signed-in app
 

@@ -10,9 +10,6 @@
 // a test deployment. Without the cookies, the script makes fresh accounts on
 // a test deployment that has COVE_EMAIL_DEBUG=1 and the Turnstile test secret.
 import { createHmac } from 'node:crypto';
-import dns from 'node:dns';
-
-dns.setServers(['1.1.1.1', '8.8.8.8']);
 
 const BASE = (process.env.COVE_LIVE_BASE || 'https://covevoice.com').replace(/\/+$/, '');
 const stamp = Date.now().toString(36).slice(-5);

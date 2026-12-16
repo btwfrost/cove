@@ -5,6 +5,7 @@ import { sendDmGif, sendDmMessage } from '../../lib/chat';
 import { useDraft } from '../../lib/drafts';
 import { openModal, toast, useApp } from '../../lib/store';
 import { prepareImage } from '../../lib/image';
+import { useMediaQuery } from '../../lib/useMediaQuery';
 import type { DirectMessage } from '../../lib/types';
 import { EmojiPicker } from '../chat/emojiPicker';
 import { GifPicker } from '../chat/gifPicker';
@@ -38,6 +39,7 @@ export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const typingAt = useRef(0);
+  const narrow = useMediaQuery('(max-width: 359px)');
   const people = useMemo<MentionPerson[]>(() => {
     if (dm.isGroup) {
       return (dm.members ?? [])
@@ -168,11 +170,13 @@ export function DmComposer({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
             .join(', ')}${typing.length > 3 ? ` and ${typing.length - 3} more` : ''} are typing…`
         : null;
   const title = dmTitle(dm, me?.id);
-  const placeholder = dm.isGroup
-    ? `Message ${title}`
-    : peer
-      ? `Message @${peer.displayName}`
-      : 'Message';
+  const placeholder = narrow
+    ? 'Message'
+    : dm.isGroup
+      ? `Message ${title}`
+      : peer
+        ? `Message @${peer.displayName}`
+        : 'Message';
 
   function autoGrow() {
     const node = textareaRef.current;

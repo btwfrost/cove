@@ -9,6 +9,7 @@ import {
   useApp,
 } from './lib/store';
 import { boot, consumeDmLink } from './lib/boot';
+import { dmInviteCodeForPath, publicPageForPath } from './lib/routes';
 import { stopSocket } from './lib/socket';
 import { AuthScreen } from './components/AuthScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -40,7 +41,6 @@ import { Logo } from './components/ui';
 import { useDesktopOutdated } from './lib/desktopVersion';
 import { syncBackgroundFromUser } from './lib/appearanceSync';
 
-const DM_INVITE_PATH = /^\/dm-invite\/([A-Za-z0-9_-]{4,64})\/?$/;
 const DmInviteJoin = lazy(() =>
   import('./components/dm/dmInviteJoin').then((module) => ({ default: module.DmInviteJoin })),
 );
@@ -176,15 +176,15 @@ export default function App() {
   if (phase === 'offline')
     return <NoConnection onRetry={() => store.set({ phase: 'loading' })} />;
 
-  const legalPath = window.location.pathname.replace(/\/+$/, '').toLowerCase();
-  if (legalPath === '/terms' || legalPath === '/privacy' || legalPath === '/rules') {
-    return <LegalPage path={legalPath} />;
+  const publicPage = publicPageForPath(window.location.pathname);
+  if (publicPage === 'terms' || publicPage === 'privacy' || publicPage === 'rules') {
+    return <LegalPage path={`/${publicPage}`} />;
   }
-  if (legalPath === '/contact') return <ContactPage />;
-  if (legalPath === '/status') return <StatusPage />;
-  if (legalPath === '/donate') return <DonatePage />;
-  if (legalPath === '/plans' || legalPath === '/pricing') return <PlansPage />;
-  if (legalPath === '/support') {
+  if (publicPage === 'contact') return <ContactPage />;
+  if (publicPage === 'status') return <StatusPage />;
+  if (publicPage === 'donate') return <DonatePage />;
+  if (publicPage === 'plans') return <PlansPage />;
+  if (publicPage === 'support') {
     // A donation that started before this split returns to /support.
     return new URLSearchParams(window.location.search).has('donation') ? (
       <DonatePage />
@@ -192,8 +192,8 @@ export default function App() {
       <SupportPage />
     );
   }
-  if (legalPath === '/reset') return <ResetPage />;
-  if (legalPath === '/admin') {
+  if (publicPage === 'reset') return <ResetPage />;
+  if (publicPage === 'admin') {
     return (
       <Suspense fallback={<Splash />}>
         <AdminPage />
@@ -208,13 +208,13 @@ export default function App() {
         <DesktopNotice />
       </>
     );
-  if (legalPath === '/bots') return <BotsPage />;
+  if (publicPage === 'bots') return <BotsPage />;
 
-  const dmInvite = DM_INVITE_PATH.exec(window.location.pathname);
-  if (dmInvite) {
+  const dmInviteCode = dmInviteCodeForPath(window.location.pathname);
+  if (dmInviteCode) {
     return (
       <Suspense fallback={<Splash />}>
-        <DmInviteJoin code={dmInvite[1]} />
+        <DmInviteJoin code={dmInviteCode} />
       </Suspense>
     );
   }

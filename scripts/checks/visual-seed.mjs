@@ -1,10 +1,7 @@
 // Creates two accounts, makes them friends and opens a DM thread.
-// Needs the Cloudflare Turnstile test secret on the server for two minutes.
-import dns from 'node:dns';
-
-dns.setServers(['1.1.1.1', '8.8.8.8']);
-
-const BASE = 'https://covevoice.com';
+// Needs a test deployment with COVE_EMAIL_DEBUG=1, mail off and the
+// Cloudflare Turnstile test secret. Set COVE_LIVE_BASE to its address.
+const BASE = (process.env.COVE_LIVE_BASE || 'https://covevoice.com').replace(/\/+$/, '');
 const PASS = 'visual-check-123';
 
 async function call(method, path, { body, cookie } = {}) {
@@ -29,11 +26,32 @@ async function call(method, path, { body, cookie } = {}) {
 }
 
 async function make(username, displayName) {
+  const config = await call('GET', '/api/config');
   const out = await call('POST', '/api/auth/register', {
-    body: { username, displayName, password: PASS, turnstileToken: 'test' },
+    body: {
+      username,
+      displayName,
+      password: PASS,
+      turnstileToken: process.env.COVE_LIVE_TURNSTILE_TOKEN || 'test',
+      ...(config.data?.emailSignup ? { email: `${username}@example.test` } : {}),
+    },
   });
   if (out.status !== 201 && out.status !== 200) {
     throw new Error(`register ${username}: ${out.status} ${JSON.stringify(out.data)}`);
+  }
+  if (out.data?.verify) {
+    if (!out.data.debugCode) {
+      throw new Error(
+        'Email sign-up is on without a debug code. Point COVE_LIVE_BASE at a test deployment with COVE_EMAIL_DEBUG=1, mail off and the Turnstile test keys.',
+      );
+    }
+    const verified = await call('POST', '/api/auth/verify-email', {
+      body: { username, code: out.data.debugCode },
+    });
+    if (verified.status !== 200 || !verified.data?.user) {
+      throw new Error(`verify ${username}: ${verified.status} ${JSON.stringify(verified.data)}`);
+    }
+    return { id: verified.data.user.id, session: verified.session };
   }
   return { id: out.data.user.id, session: out.session };
 }
@@ -48,7 +66,7 @@ const dm = await call('POST', '/api/dms', { body: { userId: b.id }, cookie: a.se
 const dmId = dm.data.dm.id;
 await call('POST', `/api/dms/${dmId}/messages`, { body: { content: 'hey, can you hear me on voice tonight?' }, cookie: b.session });
 await call('POST', `/api/dms/${dmId}/messages`, { body: { content: 'yes — 8pm in the lounge?' }, cookie: a.session });
-await call('POST', '/api/me', { body: { bio: 'Sailing, synths and slow mornings.', accent: '#7c9cff' }, cookie: a.session, method: 'PATCH' });
+await call('PATCH', '/api/me', { body: { bio: 'Sailing, synths and slow mornings.', accent: '#7c9cff' }, cookie: a.session });
 
 // A guild with an invited friend and a few messages, so the screens are not empty.
 let guildId = null;
