@@ -106,7 +106,7 @@ function scheme() {
 }
 
 /** Stores one object. Returns the key it is stored under. */
-export async function putObject(key, body, { contentType } = {}) {
+export async function putObject(key, body, { contentType, timeoutMs = 15000 } = {}) {
   const config = r2Config();
   if (!config) throw new Error('R2 is not configured.');
 
@@ -135,7 +135,7 @@ export async function putObject(key, body, { contentType } = {}) {
     method: 'PUT',
     headers: outgoing,
     body,
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(timeoutMs),
   });
   if (!answer.ok) {
     const detail = await answer.text().catch(() => '');
@@ -149,7 +149,7 @@ export async function putObject(key, body, { contentType } = {}) {
  * Returns { ok: true, status, body, contentLength, contentRange, contentType }
  * where body is a web stream, or { ok: false, status }.
  */
-export async function getObject(key, { range } = {}) {
+export async function getObject(key, { range, timeoutMs = 20000 } = {}) {
   const config = r2Config();
   if (!config) return { ok: false, status: 503 };
 
@@ -177,7 +177,7 @@ export async function getObject(key, { range } = {}) {
     const answer = await fetch(`${scheme()}://${host}${path}`, {
       method: 'GET',
       headers: outgoing,
-      signal: AbortSignal.timeout(20000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!answer.ok) {
       // Drain the body so the socket can be reused, never throw on it.
@@ -195,6 +195,19 @@ export async function getObject(key, { range } = {}) {
   } catch {
     return { ok: false, status: 502 };
   }
+}
+
+/** Reads one whole object for backup. Throws when the bucket refuses. */
+export async function getObjectBytes(key, { timeoutMs = 120000 } = {}) {
+  const answer = await getObject(key, { timeoutMs });
+  if (!answer.ok) {
+    const error = new Error(`R2 GET ${key} failed with ${answer.status}`);
+    error.status = answer.status;
+    throw error;
+  }
+  const chunks = [];
+  for await (const chunk of answer.body) chunks.push(Buffer.from(chunk));
+  return Buffer.concat(chunks);
 }
 
 /** Removes one object. A missing object counts as success. */

@@ -8,6 +8,7 @@
 // the message forward instead of skipping it.
 import crypto from 'node:crypto';
 import { one, run } from './db.mjs';
+import { suspensionActive } from './suspension.mjs';
 import { isBlockedEither } from './friends.mjs';
 import { channelAccess } from './perms.mjs';
 import { broadcastChannel } from './hub.mjs';
@@ -209,6 +210,9 @@ async function deliverDue() {
     try {
       const user = await one('SELECT * FROM users WHERE id = $1', [item.user_id]);
       if (!user) continue;
+      // A suspended account cannot post. Drop a due scheduled message instead
+      // of delivering it later or queueing it again.
+      if (suspensionActive(user)) continue;
       if (item.scope === 'channel') await deliverChannel(item, user);
       else if (item.scope === 'dm') await deliverDm(item, user);
     } catch (error) {

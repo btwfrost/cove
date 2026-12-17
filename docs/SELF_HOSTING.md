@@ -22,8 +22,10 @@ open and a Postgres database.
   sign-up and password reset, Cloudflare Turnstile for the sign-up bot check,
   and a Giphy key for GIF search.
 
-The app creates its tables on first boot. There is no separate migration
-command. Take a backup before you upgrade.
+The app applies its numbered SQL migrations from `server/migrations/` on
+boot, inside a Postgres advisory lock, and records them in
+`schema_migrations`. There is no separate migration command. Take a backup
+before you upgrade.
 
 ## Quick start with Docker Compose
 
@@ -460,6 +462,11 @@ R2_BUCKET=cove-media
 For MinIO or another S3 host, also set `R2_ENDPOINT`. The bucket stays private;
 Cove reads each picture after the same permission check.
 
+Backups include the R2 objects that pictures and files point at. Without the
+four `R2_*` values a backup with R2 media rows exits 1 and does not finish the
+archive. Restore uploads those objects back to R2 when the same values are set,
+or puts the bytes back into Postgres when they are not.
+
 GIF search needs a free Giphy key:
 
 ```dotenv
@@ -471,7 +478,9 @@ Without it, the GIF panel says it is off. A direct GIF link still works.
 ## Backups
 
 The backup script writes every table to one gzipped line-per-row file. It
-includes pictures stored in Postgres, so the file can be large.
+includes pictures stored in Postgres and copies R2 media objects into the same
+file, so the file can be large. A backup with R2 media rows needs the `R2_*`
+variables; without them it exits 1 and leaves no finished archive.
 
 With Docker:
 
@@ -497,8 +506,14 @@ more. Test a restore on a separate database before you need it.
 
 ## Upgrade
 
-Take a backup first. The app creates missing tables and columns on boot, so a
-normal upgrade needs no separate migration step.
+Take a backup first. Database changes are numbered SQL files in
+`server/migrations/`. On boot the app applies every missing file in order,
+inside a Postgres advisory lock, and records the version in
+`schema_migrations`. Several machines can start at once and each migration
+runs once. A normal upgrade needs no separate migration command; if a
+migration fails, its transaction rolls back and the app stops with the file
+name in the log. To add a schema change, add a new numbered file such as
+`0003_example.sql`; do not edit a file that has already run in production.
 
 Docker:
 

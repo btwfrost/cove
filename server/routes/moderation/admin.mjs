@@ -1,7 +1,8 @@
-import { all, one, run } from '../../db.mjs';
+import { all, one, tx } from '../../db.mjs';
 import { broadcastGuild } from '../../hub.mjs';
 import { forgetDirectory } from '../../directory.mjs';
 import { operatorName } from './shared.mjs';
+import { writeOperatorAudit } from '../../operatorAudit.mjs';
 
 /** Operator tools for the public server directory and people export. */
 export function registerAdminRoutes(router, deps) {
@@ -53,9 +54,22 @@ export function registerAdminRoutes(router, deps) {
     }
     if (!guild.listed) return fail(res, 404, 'That server is not in the public list.');
 
-    await run('UPDATE guilds SET listed = FALSE, directory_blocked = TRUE WHERE id = $1', [
-      guild.id,
-    ]);
+    await tx(async (client) => {
+      await client.query('UPDATE guilds SET listed = FALSE, directory_blocked = TRUE WHERE id = $1', [
+        guild.id,
+      ]);
+      await writeOperatorAudit(
+        {
+          actor: req.user,
+          action: 'directory_remove',
+          targetType: 'server',
+          targetId: guild.id,
+          targetName: guild.name,
+          detail: 'Removed from the public directory',
+        },
+        client,
+      );
+    });
     await auditLog(guild.id, req.user.id, 'directory_remove');
     forgetDirectory();
     await broadcastGuild(guild.id, { type: 'guild:update', guildId: guild.id });
@@ -67,13 +81,26 @@ export function registerAdminRoutes(router, deps) {
   router.post('/admin/directory/:guildId/restore', requireAuth, async (req, res) => {
     if (req.user.username !== operatorName()) return fail(res, 403, 'Not yours to change.');
 
-    const guild = await one('SELECT id, directory_blocked FROM guilds WHERE id = $1', [
+    const guild = await one('SELECT id, name, directory_blocked FROM guilds WHERE id = $1', [
       req.params.guildId,
     ]);
     if (!guild) return fail(res, 404, 'That server is gone.');
     if (!guild.directory_blocked) return fail(res, 404, 'That server is not blocked.');
 
-    await run('UPDATE guilds SET directory_blocked = FALSE WHERE id = $1', [guild.id]);
+    await tx(async (client) => {
+      await client.query('UPDATE guilds SET directory_blocked = FALSE WHERE id = $1', [guild.id]);
+      await writeOperatorAudit(
+        {
+          actor: req.user,
+          action: 'directory_restore',
+          targetType: 'server',
+          targetId: guild.id,
+          targetName: guild.name,
+          detail: 'Allowed to list in the public directory again',
+        },
+        client,
+      );
+    });
     await auditLog(guild.id, req.user.id, 'directory_restore');
     forgetDirectory();
     await broadcastGuild(guild.id, { type: 'guild:update', guildId: guild.id });

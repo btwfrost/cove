@@ -87,6 +87,7 @@ async function countsInFile(file) {
   for await (const line of lines) {
     if (!line.trim()) continue;
     const entry = JSON.parse(line);
+    if (!entry.table || !counts.has(entry.table)) continue;
     counts.set(entry.table, (counts.get(entry.table) ?? 0) + 1);
   }
   return counts;
@@ -126,6 +127,12 @@ try {
   const restore = await run(process.execPath, ['scripts/restore.mjs', filePath], {
     RESTORE_DATABASE_URL: withDatabase(TARGET, scratch),
     RESTORE_FORCE: '',
+    // Keep the drill away from the production bucket. Media in the archive is
+    // restored into the scratch database instead.
+    R2_ACCOUNT_ID: '',
+    R2_ACCESS_KEY_ID: '',
+    R2_SECRET_ACCESS_KEY: '',
+    R2_BUCKET: '',
   });
   note(restore.code === 0, 'the file restores into the empty database');
   if (restore.code !== 0) throw new Error(restore.output);
@@ -158,6 +165,13 @@ try {
     TURNSTILE_SECRET_KEY: '',
     COVE_EMAIL_DEBUG: '1',
     SITE_ORIGIN: `http://127.0.0.1:${port}`,
+    // The drilled app must never touch the production media bucket, including
+    // the media prune tick that runs after boot.
+    R2_ACCOUNT_ID: '',
+    R2_ACCESS_KEY_ID: '',
+    R2_SECRET_ACCESS_KEY: '',
+    R2_BUCKET: '',
+    R2_ENDPOINT: '',
   };
   app = spawn(process.execPath, ['server/index.mjs'], {
     cwd: process.cwd(),

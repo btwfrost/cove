@@ -3,6 +3,7 @@ import bcrypt from 'bcryptjs';
 import { one, pickColor, run, tx } from './db.mjs';
 import { sendToUser } from './hub.mjs';
 import { customStatusOf } from './customStatus.mjs';
+import { suspensionActive } from './suspension.mjs';
 
 export const COOKIE_NAME = 'cove_session';
 const SESSION_DAYS = 30;
@@ -208,12 +209,13 @@ export async function userByToken(token) {
             u.totp_enabled, u.avatar_media_id, u.banner_media_id,
             u.background_media_id,
             u.email, u.plan, u.plan_renews_at, u.stripe_customer_id, u.stripe_subscription_id,
-            u.onboarding_dismissed_at
+            u.onboarding_dismissed_at,
+            u.suspended_at, u.suspended_until, u.suspension_reason
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = $1 AND s.created_at > $2`,
     [token, Date.now() - SESSION_MS],
   );
-  if (!row) return null;
+  if (!row || suspensionActive(row)) return null;
   // Touch the session at most once a minute, so the device list has a useful
   // last-active time without a write on every request.
   const at = Date.now();

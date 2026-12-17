@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, BarChart3, Flag, Mail, Server } from 'lucide-react';
+import { ArrowLeft, BarChart3, Flag, History, Mail, Server, Users } from 'lucide-react';
 import { api } from '../lib/api';
 import { Logo } from './ui';
+import { AuditTab } from './admin/auditTab';
 import { ContactTab } from './admin/contactTab';
 import { NumbersPanel } from './admin/numbersPanel';
+import { PeopleTab } from './admin/peopleTab';
 import { ReportsTab } from './admin/reportsTab';
 import { ServersTab } from './admin/serversTab';
 import type { AdminTab, ListedServer, Note, Numbers, Report } from './admin/shared';
@@ -22,6 +24,7 @@ export function AdminPage() {
   const [numbersError, setNumbersError] = useState<string | null>(null);
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
   const [savingNote, setSavingNote] = useState<string | null>(null);
+  const [deletingMessage, setDeletingMessage] = useState<string | null>(null);
 
   useEffect(() => {
     document.title = 'Operator inbox — Cove';
@@ -95,6 +98,34 @@ export function AdminPage() {
       setNotice(error instanceof Error ? error.message : 'Could not save the note.');
     }
     setSavingNote(null);
+  }
+
+  async function deleteReportedMessage(report: Report) {
+    if (deletingMessage || (!report.messageId && !report.dmMessageId)) return;
+    if (!window.confirm('Delete the reported message for everyone?')) return;
+    setDeletingMessage(report.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const kind = report.dmMessageId ? 'dm' : 'channel';
+      const messageId = report.dmMessageId ?? report.messageId ?? '';
+      await api.deleteOperatorMessage(kind, messageId, 'Removed from operator report');
+      setReports((list) =>
+        (list ?? []).map((one) =>
+          one.id === report.id
+            ? {
+                ...one,
+                messageExists: one.messageId ? false : one.messageExists,
+                dmMessageExists: one.dmMessageId ? false : one.dmMessageExists,
+              }
+            : one,
+        ),
+      );
+      setNotice('The reported message was deleted for everyone.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not delete that message.');
+    }
+    setDeletingMessage(null);
   }
 
   async function toggleNote(note: Note) {
@@ -216,6 +247,24 @@ export function AdminPage() {
           </button>
           <button
             type="button"
+            onClick={() => setTab('people')}
+            className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition ${
+              tab === 'people' ? 'bg-ink-650 text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <Users size={15} /> People
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab('audit')}
+            className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition ${
+              tab === 'audit' ? 'bg-ink-650 text-white' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            <History size={15} /> Audit log
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('numbers')}
             className={`flex items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition ${
               tab === 'numbers' ? 'bg-ink-650 text-white' : 'text-slate-400 hover:text-slate-200'
@@ -241,6 +290,8 @@ export function AdminPage() {
             onNoteChange={(id, value) =>
               setNoteDrafts((current) => ({ ...current, [id]: value }))
             }
+            onDeleteMessage={(report) => void deleteReportedMessage(report)}
+            deletingMessage={deletingMessage}
           />
         ) : tab === 'contact' ? (
           <ContactTab notes={notes} onToggleNote={(note) => void toggleNote(note)} />
@@ -251,7 +302,13 @@ export function AdminPage() {
             restoring={restoring}
             onRemoveServer={(server) => void removeServer(server)}
             onRestoreServer={(server) => void restoreServer(server)}
+            onNotice={setNotice}
+            onError={setError}
           />
+        ) : tab === 'people' ? (
+          <PeopleTab onNotice={setNotice} onError={setError} />
+        ) : tab === 'audit' ? (
+          <AuditTab />
         ) : (
           <NumbersPanel numbers={numbers} error={numbersError} />
         )}

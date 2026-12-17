@@ -5,6 +5,14 @@ import test from 'node:test';
 
 // Run against a disposable Postgres with DATABASE_URL. This checks the database
 // side of the Stripe webhook: plan changes, donations, and duplicate events.
+const dbUrl = String(process.env.DATABASE_URL ?? '').trim();
+const localDb = /@(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(dbUrl);
+if (!localDb && process.env.COVE_BILLING_TEST !== '1') {
+  console.error(
+    'Use a disposable local Postgres with DATABASE_URL, or set COVE_BILLING_TEST=1 for another disposable database.',
+  );
+  process.exit(1);
+}
 process.env.STRIPE_API ||= 'sk_test_fake';
 process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test';
 
@@ -84,6 +92,15 @@ async function send(event) {
 }
 
 test.after(async () => {
+  try {
+    await db.run('DELETE FROM stripe_events WHERE id = ANY($1::text[])', [
+      [`evt_sub_${runId}`, `evt_donation_${runId}`, `evt_sub_deleted_${runId}`],
+    ]);
+    await db.run('DELETE FROM donations WHERE session_id = $1', [`cs_donation_${runId}`]);
+    await db.run('DELETE FROM users WHERE id = $1', [userId]);
+  } catch {
+    /* cleanup is best effort */
+  }
   await db.closeDb();
   stripeServer.close();
 });

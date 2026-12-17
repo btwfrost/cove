@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   bump,
@@ -79,7 +79,12 @@ test('funnel rates use the step before, and null when it is empty', () => {
   assert.equal(funnelRates({ active: 2, invite: 5 })[2].rate, 250);
 });
 
-const SCHEMA = readFileSync(new URL('../../server/schema.sql', import.meta.url), 'utf8');
+const migrations = new URL('../../server/migrations/', import.meta.url);
+const SCHEMA = readdirSync(migrations)
+  .filter((name) => name.endsWith('.sql'))
+  .sort()
+  .map((name) => readFileSync(new URL(name, migrations), 'utf8'))
+  .join('\n');
 const METRICS_SQL = SCHEMA.slice(
   SCHEMA.indexOf('CREATE TABLE IF NOT EXISTS metrics_daily'),
   SCHEMA.indexOf('-- One notification level per server'),

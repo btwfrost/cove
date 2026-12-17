@@ -1,6 +1,20 @@
 # Check scripts
 
-Most of these scripts talk to the live site at <https://covevoice.com>. They are not part of the build or the normal test run. The operator recovery test uses a local throwaway database instead.
+Many of these scripts talk to the live site at <https://covevoice.com>. They are not part of the build or the normal test run. The operator recovery, billing, migration, R2 backup and restore checks use a local throwaway database or scratch databases instead.
+
+## `check:billing`, `check:migrations`, `check:r2-backup` - local CI checks
+
+```bash
+DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres npm run check:billing
+DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres npm run check:migrations
+DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres npm run check:r2-backup
+```
+
+These run in the CI app job against its local Postgres service.
+
+- `check:billing` runs the Stripe billing unit tests and database webhook tests. The database test needs a disposable local Postgres (or `COVE_BILLING_TEST=1` for another disposable test database) and cleans up its test rows.
+- `check:migrations` makes two scratch databases. It checks a fresh database applies every file in `server/migrations/`, a second run applies none, and an old baseline database keeps its rows when upgraded. It needs a local Postgres (or `COVE_MIGRATION_TEST=1`).
+- `check:r2-backup` starts a local S3 stub and checks that a backup carries R2 media bytes, refuses to finish when R2 settings are missing, restore uploads back to R2, and restore without R2 writes bytes into Postgres. It needs a local Postgres (or `COVE_R2_BACKUP_TEST=1`).
 
 ## `operator-recovery.mjs` - local recovery test
 
@@ -56,9 +70,12 @@ a screenshot and page log under the system temp folder `cove-ui-failures`, and
 the run prints a final summary and exits non-zero.
 
 The self-contained run creates a throwaway operator account for the `/admin`
-checks. When `UI_BASE` points at an existing server, set
-`UI_OPERATOR_USERNAME` and `UI_OPERATOR_PASSWORD` to test its operator inbox;
-otherwise that step skips with a clear reason.
+checks. Those checks cover reports and private notes, deleting a reported
+message, contact messages, the public directory, searching and taking down a
+server, suspending and restoring an account, the private audit log, the first
+week numbers, and refusal for a normal account. When `UI_BASE` points at an
+existing server, set `UI_OPERATOR_USERNAME` and `UI_OPERATOR_PASSWORD` to test
+its operator inbox; otherwise that step skips with a clear reason.
 
 ## `live-check.mjs` — the whole app over HTTP
 

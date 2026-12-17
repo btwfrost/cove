@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useDialogFocus } from '../../lib/dialogFocus';
 import { Download, FileText, Loader2, X } from 'lucide-react';
 import type { Attachment } from '../../lib/types';
 
@@ -123,13 +124,8 @@ function AttachmentPreview({
     };
   }, [attachment.url, kind]);
 
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') onClose();
-    }
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialogRef, { onEscape: onClose });
 
   const name = attachment.name || 'File';
   return createPortal(
@@ -138,6 +134,8 @@ function AttachmentPreview({
       onClick={onClose}
     >
       <div
+        ref={dialogRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={name}

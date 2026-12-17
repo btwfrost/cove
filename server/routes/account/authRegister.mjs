@@ -6,6 +6,7 @@ import { cleanDisplayName, cleanUsername } from '../../names.mjs';
 import { mailConfigured } from '../../mail.mjs';
 import { bump } from '../../metrics.mjs';
 import { publicUser } from '../../public.mjs';
+import { suspensionMessage, suspensionActive } from '../../suspension.mjs';
 import { EMAIL_RE, emailCodeHash, emailSignupOn, sendEmailCode } from './emailCodes.mjs';
 
 /** Sign-up, email verification and code resend. */
@@ -88,6 +89,7 @@ export function registerAuthRegisterRoutes(router, deps) {
 
     const row = await one('SELECT * FROM users WHERE username = $1', [username]);
     if (!row || !row.email) return fail(res, 400, 'That code did not work.');
+    if (suspensionActive(row, now())) return fail(res, 403, suspensionMessage(row, now()));
     if (row.email_verified) return fail(res, 400, 'This email is already verified. Sign in.');
 
     const saved = await one('SELECT * FROM email_codes WHERE user_id = $1', [row.id]);

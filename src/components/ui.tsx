@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import type { PresenceStatus } from '../lib/types';
+import { useDialogFocus } from '../lib/dialogFocus';
 
 export function Logo({ size = 40, className = '' }: { size?: number; className?: string }) {
   const id = useId().replace(/:/g, '');
@@ -263,30 +264,11 @@ export function Modal({
   width?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const previousFocus = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    const active = document.activeElement;
-    previousFocus.current =
-      active instanceof HTMLElement && active !== document.body ? active : null;
-    return () => {
-      const target = previousFocus.current;
-      previousFocus.current = null;
-      if (target?.isConnected) target.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKey, true);
-    ref.current?.querySelector<HTMLElement>('input, textarea, button')?.focus();
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [onClose]);
+  useDialogFocus(ref, {
+    onEscape: onClose,
+    initialFocus: () =>
+      ref.current?.querySelector<HTMLElement>('input, textarea, select, button') ?? ref.current,
+  });
 
   return (
     <div
@@ -297,6 +279,7 @@ export function Modal({
     >
       <div
         ref={ref}
+        tabIndex={-1}
         className={`max-h-[calc(100dvh-1rem)] w-full overflow-y-auto ${width} animate-pop-in rounded-t-lg border border-ink-900 bg-ink-800 p-6 shadow-panel sm:max-h-[calc(100dvh-3rem)] sm:rounded-md`}
         role="dialog"
         aria-modal="true"

@@ -181,6 +181,59 @@ export async function checkInteractions(ctx) {
       const notificationsOpen = await visible(notificationsDialog, 5000);
       note(notificationsOpen, 'the Notifications preference dialog opens');
       if (notificationsOpen) {
+        const focusState = () =>
+          notificationsDialog.evaluate((dialog) => {
+            const items = [
+              ...dialog.querySelectorAll(
+                'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
+              ),
+            ].filter(
+              (node) =>
+                node.getAttribute('aria-hidden') !== 'true' &&
+                !node.hasAttribute('hidden') &&
+                (node.offsetWidth > 0 || node.offsetHeight > 0 || node.getClientRects().length > 0),
+            );
+            const active = document.activeElement;
+            const label = active
+              ? `${active.tagName.toLowerCase()}:${active.getAttribute('aria-label') || active.textContent.trim().slice(0, 24)}`
+              : 'none';
+            return {
+              inside: Boolean(active && dialog.contains(active)),
+              index: items.indexOf(active),
+              total: items.length,
+              label,
+            };
+          });
+        await until(
+          async () =>
+            await notificationsDialog
+              .getByRole('button', { name: 'On', exact: true })
+              .first()
+              .isEnabled()
+              .catch(() => false),
+          8000,
+        );
+        const initialFocus = await focusState();
+        note(
+          initialFocus.inside,
+          'the Notifications dialog takes focus',
+          `${initialFocus.index}/${initialFocus.total} ${initialFocus.label}`,
+        );
+        await notificationsDialog.locator('button:not([disabled])').last().focus();
+        await page.keyboard.press('Tab');
+        const wrappedForward = await focusState();
+        note(
+          wrappedForward.inside && wrappedForward.index === 0,
+          'Tab wraps from the last control to the first inside the dialog',
+          `${wrappedForward.index}/${wrappedForward.total} ${wrappedForward.label}`,
+        );
+        await page.keyboard.press('Shift+Tab');
+        const wrappedBack = await focusState();
+        note(
+          wrappedBack.inside && wrappedBack.index === wrappedBack.total - 1,
+          'Shift+Tab wraps from the first control to the last inside the dialog',
+          `${wrappedBack.index}/${wrappedBack.total} ${wrappedBack.label}`,
+        );
         note(
           (await notificationsDialog.getByText('This server', { exact: true }).count()) > 0 &&
             (await notificationsDialog.getByText(`#${channel.name}`, { exact: true }).count()) > 0,

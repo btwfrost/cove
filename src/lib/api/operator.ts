@@ -22,6 +22,10 @@ export const operatorApi = {
         target: { id: string; username: string; displayName: string } | null;
         guildName: string | null;
         dmName: string | null;
+        messageId: string | null;
+        dmMessageId: string | null;
+        messageExists: boolean;
+        dmMessageExists: boolean;
         context: ReportContext | null;
         operatorNote: string | null;
       }[];
@@ -66,6 +70,72 @@ export const operatorApi = {
     request<{ ok: true; guildId: string }>(`/admin/directory/${guildId}/restore`, {
       method: 'POST',
     }),
+  operatorUsers: (query = '') =>
+    request<{
+      users: {
+        id: string;
+        username: string;
+        displayName: string;
+        plan: string;
+        createdAt: number;
+        guilds: number;
+        owned: number;
+        messages: number;
+        suspended: boolean;
+        suspensionExpired: boolean;
+        suspendedAt: number | null;
+        suspendedUntil: number | null;
+        suspensionReason: string | null;
+      }[];
+    }>(`/admin/users?q=${encodeURIComponent(query)}`),
+  suspendUser: (userId: string, body: { reason: string; durationHours: number | null }) =>
+    request<{
+      ok: true;
+      suspended: true;
+      suspendedUntil: number | null;
+      suspensionReason: string;
+    }>(`/admin/users/${userId}/suspend`, { method: 'POST', body: json(body) }),
+  unsuspendUser: (userId: string) =>
+    request<{ ok: true; suspended: false }>(`/admin/users/${userId}/unsuspend`, {
+      method: 'POST',
+    }),
+  deleteOperatorMessage: (kind: 'channel' | 'dm', messageId: string, reason?: string) =>
+    request<{ ok: true; messageId: string }>(
+      `/admin/${kind === 'dm' ? 'dm-messages' : 'messages'}/${messageId}/delete`,
+      { method: 'POST', body: json(reason ? { reason } : {}) },
+    ),
+  operatorServers: (query = '') =>
+    request<{
+      servers: {
+        id: string;
+        name: string;
+        createdAt: number;
+        memberCount: number;
+        listed: boolean;
+        blocked: boolean;
+        removable: boolean;
+        owner: { id: string; username: string; displayName: string };
+      }[];
+    }>(`/admin/servers?q=${encodeURIComponent(query)}`),
+  deleteOperatorServer: (guildId: string, reason: string) =>
+    request<{ ok: true; guildId: string }>(`/admin/servers/${guildId}/delete`, {
+      method: 'POST',
+      body: json({ reason }),
+    }),
+  operatorAudit: () =>
+    request<{
+      entries: {
+        id: string;
+        actorName: string;
+        action: string;
+        targetType: string;
+        targetId: string | null;
+        targetName: string | null;
+        reason: string | null;
+        detail: string | null;
+        createdAt: number;
+      }[];
+    }>('/admin/audit'),
 
   myReports: () =>
     request<{ reports: { id: string; reason: string; createdAt: number; status: string }[] }>(

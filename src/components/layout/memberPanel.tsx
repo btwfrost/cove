@@ -1,4 +1,6 @@
+import { useRef } from 'react';
 import { ArrowLeft, X } from 'lucide-react';
+import { useDialogFocus } from '../../lib/dialogFocus';
 import { store, useApp } from '../../lib/store';
 import { MemberSidebar } from '../panels';
 
@@ -6,6 +8,12 @@ import { MemberSidebar } from '../panels';
 export function MemberPanel() {
   const mobile = useApp((state) => state.mobile);
   if (mobile !== 'members') return null;
+  return <MemberPanelDialog />;
+}
+
+function MemberPanelDialog() {
+  const panelRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(panelRef, { onEscape: () => store.set({ mobile: 'chat' }) });
 
   return (
     <>
@@ -15,8 +23,11 @@ export function MemberPanel() {
         className="fixed inset-0 z-30 bg-black/45 backdrop-blur-[1px] xl:hidden"
       />
       <div
+        ref={panelRef}
         role="dialog"
+        aria-modal="true"
         aria-label="Members"
+        tabIndex={-1}
         className="fixed inset-0 z-40 flex flex-col bg-ink-850 pt-[env(safe-area-inset-top)] md:inset-y-0 md:left-auto md:right-0 md:w-[240px] md:border-l md:border-white/[0.04] md:pt-0 xl:hidden"
       >
         <div className="flex h-14 shrink-0 items-center gap-2 border-b border-white/[0.04] px-3 md:h-12">

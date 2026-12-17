@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
 import pg from 'pg';
 import { directNeonUrl } from './dbUrl.mjs';
+import { applyMigrations } from './migrations.mjs';
 
 // int8/bigint as a number: timestamps are milliseconds and stay well under 2^53.
 pg.types.setTypeParser(20, (value) => (value === null ? null : Number(value)));
@@ -38,11 +38,15 @@ pool.on('error', (error) => {
   console.error('[db] idle client error', error.message);
 });
 
-export const SCHEMA_SQL = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
-
-/** Creates the tables. Safe to run on every boot. */
+/** Applies every pending database migration. Safe to run on every boot. */
 export async function initDb() {
-  await pool.query(SCHEMA_SQL);
+  const client = await pool.connect();
+  try {
+    const applied = await applyMigrations(client);
+    if (applied > 0) console.log(`[db] applied ${applied} migration(s)`);
+  } finally {
+    client.release();
+  }
 }
 
 /** Every row of a query. */

@@ -65,6 +65,15 @@ jobs:
       - name: Seed checks
         run: npm run check:seed
 
+      - name: Billing checks
+        run: npm run check:billing
+
+      - name: Migration checks
+        run: npm run check:migrations
+
+      - name: R2 backup checks
+        run: npm run check:r2-backup
+
   call:
     runs-on: ubuntu-latest
     services:

@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import { one } from './db.mjs';
 import { mediaUrl } from './public.mjs';
+import { suspensionActive } from './suspension.mjs';
 
 export const BOT_TOKEN_PREFIX = 'cove_';
 const TOKEN_SHAPE = /^cove_[A-Za-z0-9_-]{30,}$/;
@@ -23,12 +24,26 @@ export async function botFromRequest(req) {
   const match = /^Bearer\s+(\S+)$/.exec(header);
   if (!match || !TOKEN_SHAPE.test(match[1])) return null;
   const row = await one(
-    `SELECT u.*, b.owner_id, b.last_used_at, b.scopes
-       FROM bots b JOIN users u ON u.id = b.user_id
+    `SELECT u.*, b.owner_id, b.last_used_at, b.scopes,
+            owner.suspended_at AS owner_suspended_at,
+            owner.suspended_until AS owner_suspended_until
+       FROM bots b
+       JOIN users u ON u.id = b.user_id
+       JOIN users owner ON owner.id = b.owner_id
       WHERE b.token_hash = $1 AND u.is_bot = TRUE`,
     [hashBotToken(match[1])],
   );
-  return row ?? null;
+  if (!row) return null;
+  if (suspensionActive(row)) return null;
+  if (
+    suspensionActive({
+      suspended_at: row.owner_suspended_at,
+      suspended_until: row.owner_suspended_until,
+    })
+  ) {
+    return null;
+  }
+  return row;
 }
 
 /** The scopes a bot has. Old rows without the column value get both. */

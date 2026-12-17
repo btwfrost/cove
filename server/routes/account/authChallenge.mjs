@@ -10,6 +10,7 @@ import {
 import { postEveryPeer } from '../../bus.mjs';
 import { closeSessionSockets } from '../../hub.mjs';
 import { publicUser } from '../../public.mjs';
+import { suspensionMessage, suspensionActive } from '../../suspension.mjs';
 
 /** Login second-factor challenge and logout. */
 export function registerAuthChallengeRoutes(router, deps) {
@@ -31,6 +32,10 @@ export function registerAuthChallengeRoutes(router, deps) {
     if (!pending) return fail(res, 401, 'That sign-in expired. Try again.');
 
     const row = await one('SELECT * FROM users WHERE id = $1', [pending.user_id]);
+    if (row && suspensionActive(row, now())) {
+      await run('DELETE FROM login_challenges WHERE token = $1', [challenge]).catch(() => undefined);
+      return fail(res, 403, suspensionMessage(row, now()));
+    }
     if (!row || !(await acceptSecondFactor(row, code))) {
       return fail(res, 401, 'Wrong code.');
     }

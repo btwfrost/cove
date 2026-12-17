@@ -68,6 +68,23 @@ export async function leaveGuildRoomsAll(guildId) {
   return left;
 }
 
+/** Reads the local voice rooms of a server before its channel rows go away. */
+export async function guildRoomsForDelete(guildId) {
+  const channels = [];
+  const entries = [];
+  for (const [channelId, users] of voiceRooms) {
+    if ((await guildIdForChannel(channelId)) !== guildId) continue;
+    channels.push(channelId);
+    for (const userId of [...users.keys()]) entries.push({ channelId, userId });
+  }
+  return { channels, entries };
+}
+
+/** Clears local voice rooms captured by guildRoomsForDelete. */
+export function clearVoiceChannels(channelIds) {
+  for (const channelId of channelIds) voiceRooms.delete(channelId);
+}
+
 export function leaveAllRooms(userId) {
   const left = [];
   for (const [channelId, users] of voiceRooms) {

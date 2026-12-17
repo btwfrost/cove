@@ -9,6 +9,7 @@ import {
 } from '../../auth.mjs';
 import { verifyTurnstile } from '../../turnstile.mjs';
 import { publicUser } from '../../public.mjs';
+import { suspensionMessage, suspensionActive } from '../../suspension.mjs';
 import { FIND_ACCOUNT } from './emailCodes.mjs';
 import { DESKTOP_MINIMUM, desktopVersionOf, versionOlder } from './shared.mjs';
 
@@ -44,6 +45,12 @@ export function registerAuthLoginRoutes(router, deps) {
     const valid = verifyPassword(password.slice(0, 200), row ? row.password_hash : DUMMY_HASH);
     if (!row || !valid) {
       return fail(res, 401, 'Wrong username, email, or password.');
+    }
+
+    // Check the suspension only after the password, so a stranger cannot use
+    // the reply to learn that a username exists or that it is suspended.
+    if (suspensionActive(row, now())) {
+      return fail(res, 403, suspensionMessage(row, now()));
     }
 
     // An account made with an email must prove it owns that email first.

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AtSign,
   Ban,
@@ -39,6 +39,7 @@ import {
 } from './userActions';
 import { BASE_ROLE_IDS, TIMEOUT_CHOICES } from './guildSettings/shared';
 import { customStatusLabel } from '../lib/customStatus';
+import { useDialogFocus } from '../lib/dialogFocus';
 
 /** One profile card for chat, the member list and direct messages. */
 export function UserProfileModal({
@@ -61,6 +62,8 @@ export function UserProfileModal({
   const now = useNow();
   const [busy, setBusy] = useState(false);
   const [timeoutMinutes, setTimeoutMinutes] = useState(60);
+  const profileRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(profileRef, { onEscape: closeModal });
 
   // Only the server the card was opened from can moderate. A profile opened
   // from a direct message belongs to no server, even when you share one.
@@ -80,14 +83,6 @@ export function UserProfileModal({
   useEffect(() => {
     if (!friends) void refreshFriends();
   }, [friends]);
-
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') closeModal();
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, []);
 
   if (!person) return null;
 
@@ -160,6 +155,8 @@ export function UserProfileModal({
       onClick={closeModal}
     >
       <div
+        ref={profileRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={`${person.displayName}'s profile`}

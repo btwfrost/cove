@@ -8,6 +8,8 @@ type ReportsTabProps = {
   onToggleReport: (report: Report) => void;
   onSaveReportNote: (report: Report) => void;
   onNoteChange: (id: string, value: string) => void;
+  onDeleteMessage: (report: Report) => void;
+  deletingMessage: string | null;
 };
 
 export function ReportsTab({
@@ -17,6 +19,8 @@ export function ReportsTab({
   onToggleReport,
   onSaveReportNote,
   onNoteChange,
+  onDeleteMessage,
+  deletingMessage,
 }: ReportsTabProps) {
   return (
     <ul className="mt-4 space-y-2">
@@ -100,6 +104,18 @@ export function ReportsTab({
             >
               <Check size={12} /> {report.handled ? 'Mark as new' : 'Mark handled'}
             </button>
+            {report.messageExists || report.dmMessageExists ? (
+              <button
+                type="button"
+                disabled={deletingMessage === report.id}
+                onClick={() => onDeleteMessage(report)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 px-2 py-1 text-[11px] text-rose-200 transition hover:border-rose-400 hover:text-rose-100 disabled:opacity-50"
+              >
+                {deletingMessage === report.id ? 'Deleting…' : 'Delete message'}
+              </button>
+            ) : report.messageId || report.dmMessageId ? (
+              <span className="text-[11px] text-slate-500">Message removed</span>
+            ) : null}
           </div>
           <div className="mt-2">
             <label

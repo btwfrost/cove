@@ -1,5 +1,6 @@
-import { useEffect, type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { X } from 'lucide-react';
+import { useDialogFocus } from '../../lib/dialogFocus';
 
 /**
  * The panel that slides in from the right. Pins and saved messages share it,
@@ -23,13 +24,8 @@ export function SidePanel({
   toolbar?: ReactNode;
   children: ReactNode;
 }) {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  const panelRef = useRef<HTMLElement>(null);
+  useDialogFocus(panelRef, { onEscape: onClose });
 
   return (
     <div
@@ -38,6 +34,8 @@ export function SidePanel({
       role="presentation"
     >
       <aside
+        ref={panelRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={label}

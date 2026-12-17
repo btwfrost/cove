@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
-import { all, one, run } from '../../db.mjs';
+import { all, one, run, tx } from '../../db.mjs';
 import { parseContext, operatorName } from './shared.mjs';
+import { writeOperatorAudit } from '../../operatorAudit.mjs';
 
 /** Private contact notes and the operator inboxes. */
 export function registerInboxRoutes(router, deps) {
@@ -63,7 +64,9 @@ export function registerInboxRoutes(router, deps) {
               target.username AS target_username,
               target.display_name AS target_name,
               g.name AS guild_name,
-              COALESCE(grp.name, r.dm_name) AS resolved_dm_name
+              COALESCE(grp.name, r.dm_name) AS resolved_dm_name,
+              EXISTS (SELECT 1 FROM messages m WHERE m.id = r.message_id) AS message_exists,
+              EXISTS (SELECT 1 FROM dm_messages dm WHERE dm.id = r.dm_message_id) AS dm_message_exists
          FROM reports r
          JOIN users reporter ON reporter.id = r.reporter_id
          LEFT JOIN users target ON target.id = r.target_user_id
@@ -88,6 +91,8 @@ export function registerInboxRoutes(router, deps) {
         dmName: row.dm_id ? (row.resolved_dm_name ?? 'Group message') : null,
         messageId: row.message_id ?? null,
         dmMessageId: row.dm_message_id ?? null,
+        messageExists: Boolean(row.message_id && row.message_exists),
+        dmMessageExists: Boolean(row.dm_message_id && row.dm_message_exists),
         context: parseContext(row.context),
         operatorNote: row.operator_note ?? null,
       })),
@@ -111,18 +116,47 @@ export function registerInboxRoutes(router, deps) {
           .trim()
           .slice(0, 1000) || null
       : existing.operator_note;
-    await run('UPDATE reports SET handled = $1, operator_note = $2 WHERE id = $3', [
-      handled,
-      operatorNote,
-      req.params.id,
-    ]);
+    await tx(async (client) => {
+      await client.query('UPDATE reports SET handled = $1, operator_note = $2 WHERE id = $3', [
+        handled,
+        operatorNote,
+        req.params.id,
+      ]);
+      await writeOperatorAudit(
+        {
+          actor: req.user,
+          action: 'report_update',
+          targetType: 'report',
+          targetId: req.params.id,
+          targetName: 'Report',
+          detail: `${handled ? 'Handled' : 'Open'}${hasNote ? ', private note saved' : ''}`,
+        },
+        client,
+      );
+    });
     res.json({ ok: true, handled, operatorNote });
   });
 
   router.patch('/contact/:id', requireAuth, async (req, res) => {
     if (req.user.username !== operatorName()) return fail(res, 403, 'Not yours to change.');
     const handled = Boolean(req.body?.handled);
-    await run('UPDATE contact_messages SET handled = $1 WHERE id = $2', [handled, req.params.id]);
+    await tx(async (client) => {
+      await client.query('UPDATE contact_messages SET handled = $1 WHERE id = $2', [
+        handled,
+        req.params.id,
+      ]);
+      await writeOperatorAudit(
+        {
+          actor: req.user,
+          action: 'contact_update',
+          targetType: 'contact',
+          targetId: req.params.id,
+          targetName: 'Private message',
+          detail: handled ? 'Marked handled' : 'Marked new',
+        },
+        client,
+      );
+    });
     res.json({ ok: true, handled });
   });
 }
