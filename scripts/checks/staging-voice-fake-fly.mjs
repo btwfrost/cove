@@ -49,6 +49,7 @@ async function runFakeFly() {
       const productionHash = fixture.prodDbHash ?? 'b'.repeat(64);
       if (app === PRODUCTION_APP) {
         if (fixture.failProdDbId) process.exit(1);
+        if (fixture.requireProdToken && process.env.FLY_API_TOKEN !== fixture.requireProdToken) process.exit(1);
         process.stdout.write(`${fixture.sameDb ? stagingHash : productionHash}\n`);
         process.exit(0);
       }

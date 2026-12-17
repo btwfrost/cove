@@ -1,4 +1,18 @@
-// Shared HTTP, redaction and staging config helpers for the staging checks.
+// Shared HTTP, redaction, CLI and staging config helpers for the staging checks.
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export function isMain(metaUrl) {
+  return Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(metaUrl);
+}
+
+export function requireConfirm(name, value, message) {
+  if (process.env[name] !== value) {
+    console.error(message);
+    process.exit(1);
+  }
+}
+
 export async function request(base, pathname, options = {}) {
   return fetch(`${base}${pathname}`, {
     redirect: 'manual',

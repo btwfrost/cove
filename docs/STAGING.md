@@ -62,10 +62,13 @@ prove that staging and production use different databases. Set `FLYCTL_PATH` to
 use another `flyctl` binary and `STAGING_APP_PORT` if the app listens on another
 port.
 
-The database check reads a hash of the database host, port and name from the
-staging app and the production app `covevoice` over Fly SSH. It never prints the
-secret or the database URL. The operator or token needs Fly SSH access to both
-apps.
+The database check reads a hash of the database cluster identity and database
+ID from the staging app and the production app `covevoice` over Fly SSH. It
+falls back to a hash of the database host, port and name if the cluster query is
+not allowed. It never prints the secret or the database URL. The operator or
+token needs Fly SSH access to both apps. Set `FLY_PRODUCTION_API_TOKEN` to use a
+separate Fly token for the production identity check; otherwise the normal
+`FLY_API_TOKEN` is used.
 
 To remove stale staging test data without running the voice check:
 
@@ -74,8 +77,9 @@ STAGING_CLEAN_CONFIRM=cove-staging-voice npm run check:staging:clean
 ```
 
 The manual GitHub Actions workflow `Staging setup check` runs the setup command.
-Type `cove-staging-voice` in the confirmation input. It uses the `FLY_API_TOKEN`
-secret, which needs Fly SSH access to both `cove-staging-voice` and `covevoice`.
+Type `cove-staging-voice` in the confirmation input. It uses
+`FLY_STAGING_API_TOKEN` for staging and `FLY_API_TOKEN` for the production
+database identity check. Both tokens need Fly SSH access to their app.
 
 The script fixes the Fly app and public host to `cove-staging-voice`. The remote
 app port defaults to `8787`; set `STAGING_APP_PORT` if the staging app listens on
@@ -100,8 +104,12 @@ the core (`scripts/checks/staging-voice-core.mjs`) end to end against local HTTP
 and WebSocket fixtures with a fake fly proxy. `staging-voice-fixture.mjs` owns
 the HTTP and WebSocket fixture servers. `staging-voice-fake-fly.mjs` owns the
 fake Fly CLI. Shared HTTP, redaction and config helpers live in
-`staging-voice-shared.mjs`; Fly helpers live in `staging-voice-fly.mjs`; database
-helpers live in `staging-voice-db.mjs`. The test passes its local origin, fly
+`staging-voice-shared.mjs`; credential parsing lives in
+`staging-voice-credentials.mjs`; Fly helpers live in `staging-voice-fly.mjs`;
+database helpers live in `staging-voice-db.mjs` with remote scripts in
+`staging-voice-remote-*.mjs`; provisioning lives in
+`staging-voice-provision.mjs`; the mock API lives in
+`staging-voice-mock-api.mjs`. The test passes its local origin, fly
 command and credentials directly to the core, so no test-only environment hooks
 exist in the production CLI. The tests also cover failure paths: too few
 machines, a wrong bus secret, a tunnel timeout, a public internal route leak, an

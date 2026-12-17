@@ -1,10 +1,8 @@
 // Remove stale staging test data without creating new accounts or servers.
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { STAGING_PUBLIC } from './staging-voice-constants.mjs';
 import { ensureMachines } from './staging-voice-fly.mjs';
 import { assertSeparateDatabase, cleanStaleData, countStaleData } from './staging-voice-db.mjs';
-import { assertStagingConfig, redact } from './staging-voice-shared.mjs';
+import { assertStagingConfig, isMain, redact, requireConfirm } from './staging-voice-shared.mjs';
 
 const CONFIRM = 'cove-staging-voice';
 
@@ -35,10 +33,11 @@ export async function runStagingClean({
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.env.STAGING_CLEAN_CONFIRM !== CONFIRM) {
-    console.error('Set STAGING_CLEAN_CONFIRM=cove-staging-voice to remove stale staging test data.');
-    process.exit(1);
-  }
+if (isMain(import.meta.url)) {
+  requireConfirm(
+    'STAGING_CLEAN_CONFIRM',
+    CONFIRM,
+    'Set STAGING_CLEAN_CONFIRM=cove-staging-voice to remove stale staging test data.',
+  );
   process.exit(await runStagingClean());
 }

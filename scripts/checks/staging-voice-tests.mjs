@@ -6,12 +6,9 @@ import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import {
-  parseRemotePort,
-  readStagingCredentials,
-  runStagingVoice,
-  STAGING_APP,
-} from './staging-voice-core.mjs';
+import { parseRemotePort, readStagingCredentials } from './staging-voice-credentials.mjs';
+import { runStagingVoice } from './staging-voice-core.mjs';
+import { STAGING_APP } from './staging-voice-constants.mjs';
 import { proxyArguments, selectMachineIds } from './staging-voice-fly.mjs';
 import {
   FIXTURE_CHANNEL,
@@ -117,6 +114,12 @@ async function runFixture(remotePort = 8787) {
   });
 }
 
+async function expectFailure(fixtureOptions, voiceOverrides, pattern) {
+  await withFixture(fixtureOptions, async (fixture) => {
+    await assert.rejects(() => runStagingVoice(voiceOptions(fixture, voiceOverrides)), pattern);
+  });
+}
+
 test('staging voice flow runs end to end through local tunnels and sockets', async () => {
   await runFixture();
 });
@@ -126,24 +129,16 @@ test('staging voice flow uses a configured remote tunnel port', async () => {
 });
 
 test('staging voice fails cleanly with too few machines or a wrong bus secret', async () => {
-  await withFixture({}, async (fixture) => {
-    await assert.rejects(
-      () => runStagingVoice(voiceOptions(fixture, {
-        flyExtra: { machines: [{ id: 'aaaaaaaaaa', state: 'started', image_ref: { repository: STAGING_APP } }] },
-      })),
-      /Start at least two cove-staging-voice machines/,
-    );
-    await assert.rejects(
-      () => runStagingVoice(voiceOptions(fixture, {
-        credentials: {
-          secret: 'wrong-staging-bus-secret',
-          channel: FIXTURE_CHANNEL,
-          cookies: ['cove_session=cookie-a', 'cove_session=cookie-b'],
-        },
-      })),
-      /bus secret or peer setup is invalid/,
-    );
-  });
+  await expectFailure({}, {
+    flyExtra: { machines: [{ id: 'aaaaaaaaaa', state: 'started', image_ref: { repository: STAGING_APP } }] },
+  }, /Start at least two cove-staging-voice machines/);
+  await expectFailure({}, {
+    credentials: {
+      secret: 'wrong-staging-bus-secret',
+      channel: FIXTURE_CHANNEL,
+      cookies: ['cove_session=cookie-a', 'cove_session=cookie-b'],
+    },
+  }, /bus secret or peer setup is invalid/);
 });
 
 test('staging voice fails cleanly when a tunnel is not ready or public internal routes leak', async () => {
@@ -155,16 +150,11 @@ test('staging voice fails cleanly when a tunnel is not ready or public internal 
   const closedPort = closed.address().port;
   await new Promise((resolve) => closed.close(() => resolve()));
 
-  await withFixture({}, async (fixture) => {
-    await assert.rejects(
-      () => runStagingVoice(voiceOptions(fixture, {
-        flyExtra: { ports: { aaaaaaaaaa: closedPort, bbbbbbbbbb: closedPort } },
-        tunnelReadyAttempts: 1,
-        tunnelReadyDelayMs: 10,
-      })),
-      /private tunnel did not become ready/,
-    );
-  });
+  await expectFailure({}, {
+    flyExtra: { ports: { aaaaaaaaaa: closedPort, bbbbbbbbbb: closedPort } },
+    tunnelReadyAttempts: 1,
+    tunnelReadyDelayMs: 10,
+  }, /private tunnel did not become ready/);
 
   const leaky = http.createServer((_req, res) => {
     res.writeHead(200);
@@ -175,26 +165,14 @@ test('staging voice fails cleanly when a tunnel is not ready or public internal 
     leaky.listen(0, '127.0.0.1', resolve);
   });
   try {
-    await withFixture({}, async (fixture) => {
-      await assert.rejects(
-        () => runStagingVoice(voiceOptions(fixture, {
-          publicBase: `http://127.0.0.1:${leaky.address().port}`,
-        })),
-        /public internal routes must be hidden/,
-      );
-    });
+    await expectFailure({}, { publicBase: `http://127.0.0.1:${leaky.address().port}` }, /public internal routes must be hidden/);
   } finally {
     await new Promise((resolve) => leaky.close(() => resolve()));
   }
 });
 
 test('staging voice fails cleanly when a voice socket closes early', async () => {
-  await withFixture({ closeOnJoin: true }, async (fixture) => {
-    await assert.rejects(
-      () => runStagingVoice(voiceOptions(fixture)),
-      /first join: socket closed/,
-    );
-  });
+  await expectFailure({ closeOnJoin: true }, {}, /first join: socket closed/);
 });
 
 test('staging voice fails cleanly on handshake close and event timeouts', async () => {
@@ -207,9 +185,7 @@ test('staging voice fails cleanly on handshake close and event timeouts', async 
     [{ ignoreLeave: true }, { eventTimeoutMs: 50 }, /cross-machine leave: timed out/],
   ];
   for (const [fixtureOptions, voiceOverrides, pattern] of cases) {
-    await withFixture(fixtureOptions, async (fixture) => {
-      await assert.rejects(() => runStagingVoice(voiceOptions(fixture, voiceOverrides)), pattern);
-    });
+    await expectFailure(fixtureOptions, voiceOverrides, pattern);
   }
 });
 
