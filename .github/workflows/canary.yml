@@ -26,6 +26,10 @@ jobs:
 
       - name: Check the live site
         id: check
+        env:
+          CANARY_REQUIRE_SIGNED_IN: '1'
+          CANARY_COOKIE: ${{ secrets.CANARY_COOKIE }}
+          CANARY_VOICE_CHANNEL: ${{ secrets.CANARY_VOICE_CHANNEL }}
         run: |
           set +e
           node scripts/checks/canary.mjs 2>&1 | tee /tmp/canary.log

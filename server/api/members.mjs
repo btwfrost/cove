@@ -1,9 +1,11 @@
 // Guild membership helpers, member payloads and membership-change broadcasts.
 import { one, run } from '../db.mjs';
-import { postEveryPeer } from '../bus.mjs';
-import { broadcastChannel, broadcastGuild, sendToUser } from '../hub.mjs';
+import { noteVoiceEvictions, postEveryPeer } from '../bus.mjs';
+import { broadcastGuild, sendToUser } from '../hub.mjs';
 import { guildVoiceEntries, invalidateGuildCache, leaveGuildRooms } from '../rooms.mjs';
 import { baseBits, namesFromBits } from '../perms.mjs';
+import { evictDeniedVoice } from '../realtime/voicePermissions.mjs';
+import { announce } from '../realtime/roomAccess.mjs';
 import { publicUser } from '../public.mjs';
 import { now } from './constants.mjs';
 
@@ -26,6 +28,11 @@ export async function afterMembershipChange(guildId, removedUserId, roleChangeFo
     ]);
   }
   invalidateGuildCache(removedUserId ?? undefined);
+  if (roleChangeFor) {
+    await evictDeniedVoice(guildId, {
+      userId: typeof roleChangeFor === 'string' ? roleChangeFor : undefined,
+    });
+  }
   await broadcastGuild(guildId, {
     type: 'guild:members',
     guildId,
@@ -38,14 +45,15 @@ export async function afterMembershipChange(guildId, removedUserId, roleChangeFo
     // so send their own leave event directly; otherwise their client stays in
     // the call until the socket closes.
     const captured = await guildVoiceEntries(guildId, removedUserId);
-    await leaveGuildRooms(removedUserId, guildId);
+    const leftRooms = await leaveGuildRooms(removedUserId, guildId);
+    noteVoiceEvictions(leftRooms.length);
     for (const entry of captured.entries) {
       const payload = {
         type: 'voice:leave',
         channelId: entry.channelId,
         userId: removedUserId,
       };
-      await broadcastChannel(entry.channelId, guildId, payload);
+      await announce(entry.channelId, payload, removedUserId);
       sendToUser(removedUserId, payload);
     }
     // Another machine may hold this person's voice seat.

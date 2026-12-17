@@ -177,6 +177,12 @@ export function addGuildRoleRoutes(router, deps) {
     }
 
     await tx(async (client) => {
+      // The same membership row lock as voice admission closes the gap where a
+      // join reads old roles while this change is in flight.
+      await client.query(
+        'SELECT 1 FROM guild_members WHERE guild_id = $1 AND user_id = $2 FOR UPDATE',
+        [guildId, userId],
+      );
       await client.query('DELETE FROM guild_member_roles WHERE guild_id = $1 AND user_id = $2', [
         guildId,
         userId,

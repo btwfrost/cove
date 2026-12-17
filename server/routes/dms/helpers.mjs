@@ -1,6 +1,7 @@
 import { one, tx } from '../../db.mjs';
 import { sendToUser } from '../../hub.mjs';
-import { leaveRoom, roomMembers, roomMembersAll } from '../../rooms.mjs';
+import { forgetRemoteVoice, postEveryPeer } from '../../bus.mjs';
+import { leaveRoom, roomMembersAll } from '../../rooms.mjs';
 import { plainText } from '../../text.mjs';
 import { dmById, dmMemberIds, dmPayload } from '../../dm.mjs';
 import { mediaUrl } from '../../public.mjs';
@@ -19,21 +20,36 @@ export function createDmHelpers(deps) {
     }
   }
 
-  /** Takes a removed person out of any call the conversation still holds. */
-  async function removeFromDmCall(dmId, targetId, remainingIds) {
+  /** Clears named seats on all machines, even when the DM row is gone. */
+  async function clearDmVoice(dmId, userIds) {
     const roomId = `dm:${dmId}`;
-    if (!roomMembers(roomId).includes(targetId)) return;
-    leaveRoom(roomId, targetId);
-    // The removed person already gets dm:removed, which leaves the call on
-    // their own devices. Everyone left in the room hears the seat open.
-    for (const id of remainingIds) {
-      sendToUser(id, { type: 'voice:leave', channelId: roomId, userId: targetId });
-    }
-    const count = (await roomMembersAll(roomId)).length;
-    if (count === 0) {
-      for (const id of [targetId, ...remainingIds]) {
-        sendToUser(id, { type: 'dm:call-end', dmId });
+    const ids = [...new Set(userIds)];
+    for (const id of ids) leaveRoom(roomId, id);
+    await postEveryPeer('/internal/evict-dm-voice', { roomId, userIds: ids });
+    forgetRemoteVoice();
+  }
+
+  /** Takes a removed person out of any call the conversation still holds. */
+  async function removeFromDmCall(dmId, targetId, remainingIds, gone = false) {
+    const roomId = `dm:${dmId}`;
+    forgetRemoteVoice();
+    const before = await roomMembersAll(roomId);
+    const removed = gone ? [targetId, ...remainingIds] : [targetId];
+    await clearDmVoice(dmId, removed);
+    // A membership change with no active seat is not a call ending.
+    if (!before.some((id) => removed.includes(id))) return;
+    const audience = [...new Set([targetId, ...remainingIds])];
+    for (const userId of removed) {
+      if (!before.includes(userId)) continue;
+      for (const id of audience) {
+        sendToUser(id, { type: 'voice:leave', channelId: roomId, userId });
       }
+    }
+    // A peer can be briefly unreachable. Do not count a seat we just evicted
+    // from its retained last-good snapshot.
+    const count = gone ? 0 : (await roomMembersAll(roomId)).filter((id) => !removed.includes(id)).length;
+    if (count === 0) {
+      for (const id of audience) sendToUser(id, { type: 'dm:call-end', dmId });
     } else {
       for (const id of remainingIds) {
         sendToUser(id, { type: 'dm:call-active', dmId, channelId: roomId, active: true, count });
@@ -98,7 +114,7 @@ export function createDmHelpers(deps) {
   /** Sends the socket events for a membership change after it is committed. */
   async function publishGroupRemoval(dmId, targetId, outcome) {
     sendToUser(targetId, { type: 'dm:removed', dmId });
-    await removeFromDmCall(dmId, targetId, outcome.remaining);
+    await removeFromDmCall(dmId, targetId, outcome.remaining, outcome.gone);
     if (outcome.gone) {
       for (const id of outcome.remaining) sendToUser(id, { type: 'dm:removed', dmId });
       return { ...outcome, updated: null };
@@ -209,6 +225,7 @@ export function createDmHelpers(deps) {
     groupName,
     broadcastDmChange,
     removeFromDmCall,
+    clearDmVoice,
     lockUsers,
     removeGroupMemberInTx,
     publishGroupRemoval,

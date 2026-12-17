@@ -29,6 +29,9 @@ jobs:
       DATABASE_URL: ${{ secrets.COVE_DATABASE_URL }}
       RESTORE_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
       COVE_RESTORE_DRILL: '1'
+      # An empty live safety table is valid. The separate CI fixture guarantees
+      # that the populated restore path is also tested.
+      COVE_RESTORE_ALLOW_EMPTY_SAFETY: '1'
       # Needed to read R2 objects into the backup when the source uses R2.
       R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
       R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}

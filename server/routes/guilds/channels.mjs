@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
-import { all, one, run } from '../../db.mjs';
-import { postEveryPeer } from '../../bus.mjs';
-import { broadcastGuild } from '../../hub.mjs';
+import { all, one, run, tx } from '../../db.mjs';
+import { noteVoiceEvictions, postEveryPeer } from '../../bus.mjs';
+import { broadcastGuild, sendToUsers } from '../../hub.mjs';
 import { guildVoiceEntries, leaveChannelRooms } from '../../rooms.mjs';
+import { evictDeniedVoice, freshVoiceAudiences } from '../../realtime/voicePermissions.mjs';
 import { cleanChannelName, cleanVoiceName } from '../../names.mjs';
 import {
   ROLE_ADMIN,
@@ -247,20 +248,28 @@ export function addGuildChannelRoutes(router, deps) {
       : [];
     const { allow, deny } = channelMasks(allowNames, denyNames);
 
-    if (!allow && !deny) {
-      await run('DELETE FROM channel_overrides WHERE channel_id = $1 AND role_id = $2', [
-        channel.id,
-        roleId,
-      ]);
-    } else {
-      await run(
-        `INSERT INTO channel_overrides (channel_id, role_id, allow, deny)
-         VALUES ($1, $2, $3, $4)
-         ON CONFLICT (channel_id, role_id) DO UPDATE SET allow = $3, deny = $4`,
-        [channel.id, roleId, allow, deny],
-      );
-    }
+    // The channel row lock matches voice admission, so an override change and
+    // a join cannot both read the old access and then miss each other's seats.
+    await tx(async (client) => {
+      await client.query('SELECT id FROM channels WHERE id = $1 FOR UPDATE', [channel.id]);
+      if (!allow && !deny) {
+        await client.query('DELETE FROM channel_overrides WHERE channel_id = $1 AND role_id = $2', [
+          channel.id,
+          roleId,
+        ]);
+      } else {
+        await client.query(
+          `INSERT INTO channel_overrides (channel_id, role_id, allow, deny)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (channel_id, role_id) DO UPDATE SET allow = $3, deny = $4`,
+          [channel.id, roleId, allow, deny],
+        );
+      }
+    });
 
+    if (channel.type === 'voice') {
+      await evictDeniedVoice(channel.guild_id, { channelId: channel.id });
+    }
     await broadcastGuild(channel.guild_id, {
       type: 'channel:permissions',
       guildId: channel.guild_id,
@@ -290,13 +299,17 @@ export function addGuildChannelRoutes(router, deps) {
             (entry) => entry.channelId === channel.id,
           )
         : [];
+    // Capture the voice audience before the channel is gone. A hidden room's
+    // seats must not be sent to guild members who cannot view that room.
+    const audience = channel.type === 'voice'
+      ? (await freshVoiceAudiences(channel.guild_id, [channel.id])).get(channel.id) ?? []
+      : [];
     await run('DELETE FROM channels WHERE id = $1', [channel.id]);
     // A deleted voice channel must not leave seats behind, even for a client
-    // that ignores channel:delete. Tell everyone in the guild that each seat
-    // left, then clear the same room on the other machines.
-    leaveChannelRooms(channel.id);
+    // that ignores channel:delete. Tell the allowed audience, then clear peers.
+    noteVoiceEvictions(leaveChannelRooms(channel.id).length);
     for (const entry of roomEntries) {
-      await broadcastGuild(channel.guild_id, {
+      sendToUsers([...new Set([...audience, entry.userId])], {
         type: 'voice:leave',
         channelId: entry.channelId,
         userId: entry.userId,

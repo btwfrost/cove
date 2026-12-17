@@ -4,6 +4,11 @@ name: Deploy staging
 # its own database, so a call or a migration can be tried before the real one.
 on:
   workflow_dispatch:
+    inputs:
+      deploy:
+        description: Deploy the staging app first
+        type: boolean
+        default: false
 
 concurrency:
   group: staging
@@ -13,17 +18,48 @@ permissions:
   contents: read
 
 jobs:
-  deploy:
+  voice:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: npm ci --omit=dev
+
       - uses: superfly/flyctl-actions/setup-flyctl@master
 
-      - name: Deploy to cove-staging
+      - name: Check staging secrets before a deploy or test
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
+          STAGING_BUS_SECRET: ${{ secrets.STAGING_BUS_SECRET }}
+          STAGING_COOKIE_A: ${{ secrets.STAGING_COOKIE_A }}
+          STAGING_COOKIE_B: ${{ secrets.STAGING_COOKIE_B }}
+          STAGING_VOICE_CHANNEL: ${{ secrets.STAGING_VOICE_CHANNEL }}
+        run: |
+          for key in FLY_API_TOKEN STAGING_BUS_SECRET STAGING_COOKIE_A STAGING_COOKIE_B STAGING_VOICE_CHANNEL; do
+            if [ -z "${!key}" ]; then
+              echo "Missing required staging secret: $key"
+              exit 1
+            fi
+          done
+
+      - name: Deploy to cove-staging-voice if requested
+        if: inputs.deploy
         run: flyctl deploy --config fly.staging.toml --remote-only
         env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
 
-      - name: Say where it lives
-        run: echo "Staging is at https://cove-staging.fly.dev"
+      - name: Check two staging machines
+        run: node scripts/checks/staging-voice.mjs
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
+          STAGING_CONFIRM: cove-staging-voice
+          STAGING_BUS_SECRET: ${{ secrets.STAGING_BUS_SECRET }}
+          STAGING_COOKIE_A: ${{ secrets.STAGING_COOKIE_A }}
+          STAGING_COOKIE_B: ${{ secrets.STAGING_COOKIE_B }}
+          STAGING_VOICE_CHANNEL: ${{ secrets.STAGING_VOICE_CHANNEL }}

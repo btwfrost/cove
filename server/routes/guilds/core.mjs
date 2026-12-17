@@ -1,5 +1,5 @@
 import { all, one, pickColor, run } from '../../db.mjs';
-import { broadcastChannel, broadcastGuild, sendToUser } from '../../hub.mjs';
+import { broadcastGuild, sendToUser, sendToUsers } from '../../hub.mjs';
 import {
   guildVoiceEntries,
   invalidateGuildCache,
@@ -7,7 +7,9 @@ import {
   leaveGuildRoomsAll,
 } from '../../rooms.mjs';
 import { planMaxGuilds } from '../../billing.mjs';
-import { postEveryPeer } from '../../bus.mjs';
+import { noteVoiceEvictions, postEveryPeer } from '../../bus.mjs';
+import { freshVoiceAudiences } from '../../realtime/voicePermissions.mjs';
+import { announce } from '../../realtime/roomAccess.mjs';
 import { cleanGuildName } from '../../names.mjs';
 import { ROLE_OWNER, guildAccess } from '../../perms.mjs';
 import { adminNeedsTwoFactor } from './shared.mjs';
@@ -150,9 +152,14 @@ export function addGuildCoreRoutes(router, deps) {
       return fail(res, 403, 'Only the owner can delete this server.');
 
     const captured = await guildVoiceEntries(guildId);
-    await leaveGuildRoomsAll(guildId);
+    const audiences = await freshVoiceAudiences(
+      guildId,
+      captured.entries.map((entry) => entry.channelId),
+    );
+    const left = await leaveGuildRoomsAll(guildId);
+    noteVoiceEvictions(left.length);
     for (const entry of captured.entries) {
-      await broadcastGuild(guildId, {
+      sendToUsers([...new Set([...(audiences.get(entry.channelId) ?? []), entry.userId])], {
         type: 'voice:leave',
         channelId: entry.channelId,
         userId: entry.userId,
@@ -184,9 +191,14 @@ export function addGuildCoreRoutes(router, deps) {
 
     if (people.length <= 1) {
       const captured = await guildVoiceEntries(guildId);
-      await leaveGuildRoomsAll(guildId);
+      const audiences = await freshVoiceAudiences(
+        guildId,
+        captured.entries.map((entry) => entry.channelId),
+      );
+      const left = await leaveGuildRoomsAll(guildId);
+      noteVoiceEvictions(left.length);
       for (const entry of captured.entries) {
-        await broadcastGuild(guildId, {
+        sendToUsers([...new Set([...(audiences.get(entry.channelId) ?? []), entry.userId])], {
           type: 'voice:leave',
           channelId: entry.channelId,
           userId: entry.userId,
@@ -209,10 +221,11 @@ export function addGuildCoreRoutes(router, deps) {
         req.user.id,
       ]);
       invalidateGuildCache(req.user.id);
-      await leaveGuildRooms(req.user.id, guildId);
+      const leftRooms = await leaveGuildRooms(req.user.id, guildId);
+      noteVoiceEvictions(leftRooms.length);
       for (const entry of captured.entries) {
         const payload = { type: 'voice:leave', channelId: entry.channelId, userId: req.user.id };
-        await broadcastChannel(entry.channelId, guildId, payload);
+        await announce(entry.channelId, payload, req.user.id);
         sendToUser(req.user.id, payload);
       }
       if (mine.role === 'owner') {

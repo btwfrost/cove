@@ -30,6 +30,10 @@ import { runDraftAndScheduledChecks } from './features/specs/draftsScheduled.mjs
 import { runAppearanceLayoutAndPageChecks } from './features/specs/appearancePages.mjs';
 import { runModerationVoiceChecks } from './features/specs/moderationVoice.mjs';
 import { runSafetyApiChecks } from './features/specs/safetyApi.mjs';
+import { runSafetyConcurrencyChecks } from './features/specs/safetyConcurrency.mjs';
+import { runVoiceAdmissionChecks } from './features/specs/voiceAdmission.mjs';
+import { runVoicePrivacyChecks } from './features/specs/voicePrivacy.mjs';
+import { runVoiceResilienceChecks } from './features/specs/voiceResilience.mjs';
 import { runVoicePeerChecks } from './features/specs/voicePeers.mjs';
 import { runOperatorVoiceChecks } from './features/specs/operatorVoice.mjs';
 
@@ -52,6 +56,10 @@ const STEPS = [
   ['appearancePages.mjs — appearance, layout and pages', runAppearanceLayoutAndPageChecks],
   ['moderationVoice.mjs — live voice events on moderation actions', runModerationVoiceChecks],
   ['safetyApi.mjs — operator safety API matrix', runSafetyApiChecks],
+  ['safetyConcurrency.mjs — concurrent safety writes and audit rollback', runSafetyConcurrencyChecks],
+  ['voiceAdmission.mjs — cross-machine capacities and action races', runVoiceAdmissionChecks],
+  ['voicePrivacy.mjs — hidden rooms, DMs and groups', runVoicePrivacyChecks],
+  ['voiceResilience.mjs — restarts, network faults and health counters', runVoiceResilienceChecks],
   ['voicePeers.mjs — two-machine voice and safety events', runVoicePeerChecks],
   ['operatorVoice.mjs — live voice events on operator actions', runOperatorVoiceChecks],
 ];

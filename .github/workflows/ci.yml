@@ -6,6 +6,8 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * *'
 
 jobs:
   app:
@@ -73,6 +75,12 @@ jobs:
 
       - name: R2 backup checks
         run: npm run check:r2-backup
+
+      - name: Seeded restore and operator checks
+        run: node scripts/checks/restore-fixture.mjs
+
+      - name: Signed-in canary on a disposable server
+        run: node scripts/checks/canary-local.mjs
 
   call:
     runs-on: ubuntu-latest

@@ -1,5 +1,5 @@
 import { all, one, run, tx } from '../../db.mjs';
-import { postEveryPeer } from '../../bus.mjs';
+import { noteVoiceEvictions, postEveryPeer } from '../../bus.mjs';
 import { broadcastChannel, broadcastGuild } from '../../hub.mjs';
 import { guildVoiceEntries, leaveGuildRooms } from '../../rooms.mjs';
 import { mediaUrl } from '../../public.mjs';
@@ -46,11 +46,19 @@ export function addGuildMemberRoutes(router, deps) {
       return fail(res, 400, 'A bot cannot be an admin. Keep bots as members.');
     }
 
-    await run('UPDATE guild_members SET role = $1 WHERE guild_id = $2 AND user_id = $3', [
-      role,
-      guildId,
-      userId,
-    ]);
+    // Lock the membership row like voice admission, so a join cannot read the
+    // old base role and commit after the eviction check has passed.
+    await tx(async (client) => {
+      await client.query(
+        'SELECT 1 FROM guild_members WHERE guild_id = $1 AND user_id = $2 FOR UPDATE',
+        [guildId, userId],
+      );
+      await client.query('UPDATE guild_members SET role = $1 WHERE guild_id = $2 AND user_id = $3', [
+        role,
+        guildId,
+        userId,
+      ]);
+    });
     const named = await one('SELECT display_name FROM users WHERE id = $1', [userId]);
     await auditLog(
       guildId,
@@ -120,25 +128,34 @@ export function addGuildMemberRoutes(router, deps) {
       return fail(res, 400, 'Pick 1 hour, 5 hours, 1 day, 1 week or 4 weeks.');
     }
     const until = minutes === 0 ? null : now() + minutes * 60_000;
-    if (until) {
-      await run(
-        `INSERT INTO guild_timeouts (guild_id, user_id, until, moderator_id, created_at)
-         VALUES ($1, $2, $3, $4, $5)
-         ON CONFLICT (guild_id, user_id) DO UPDATE SET
-           until = $3, moderator_id = $4, created_at = $5`,
-        [guildId, userId, until, req.user.id, now()],
+    // Lock the membership row like voice admission. A timeout commit and a
+    // join are then ordered, so the join either sees the timeout or is evicted.
+    await tx(async (client) => {
+      await client.query(
+        'SELECT 1 FROM guild_members WHERE guild_id = $1 AND user_id = $2 FOR UPDATE',
+        [guildId, userId],
       );
-    } else {
-      await run('DELETE FROM guild_timeouts WHERE guild_id = $1 AND user_id = $2', [
-        guildId,
-        userId,
-      ]);
-    }
+      if (until) {
+        await client.query(
+          `INSERT INTO guild_timeouts (guild_id, user_id, until, moderator_id, created_at)
+           VALUES ($1, $2, $3, $4, $5)
+           ON CONFLICT (guild_id, user_id) DO UPDATE SET
+             until = $3, moderator_id = $4, created_at = $5`,
+          [guildId, userId, until, req.user.id, now()],
+        );
+      } else {
+        await client.query('DELETE FROM guild_timeouts WHERE guild_id = $1 AND user_id = $2', [
+          guildId,
+          userId,
+        ]);
+      }
+    });
 
     // A timed-out person must also leave voice. They can rejoin when it ends.
     if (until) {
       const captured = await guildVoiceEntries(guildId, userId);
-      await leaveGuildRooms(userId, guildId);
+      const leftRooms = await leaveGuildRooms(userId, guildId);
+      noteVoiceEvictions(leftRooms.length);
       for (const entry of captured.entries) {
         await broadcastChannel(entry.channelId, guildId, {
           type: 'voice:leave',

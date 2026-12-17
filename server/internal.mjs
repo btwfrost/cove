@@ -5,14 +5,24 @@
 // in from the internet, so a request through the proxy is refused even if the
 // secret leaks. Without the secret the routes answer 404, like a path that does
 // not exist.
-import { BUS_ON, MACHINE_ID, busSecretMatches } from './bus.mjs';
+import {
+  BUS_ON,
+  MACHINE_ID,
+  busSecretMatches,
+  forgetRemoteVoice,
+  noteDuplicateEvent,
+  noteVoiceEvictions,
+} from './bus.mjs';
 import { closeSessionSockets, closeUserSockets, deliverLocal, localOnlineIds } from './hub.mjs';
 import {
   invalidateGuildCache,
   leaveChannelRooms,
   leaveGuildRooms,
   leaveGuildRoomsAll,
+  leaveRoom,
+  roomMembers,
   roomSnapshot,
+  voiceRooms,
 } from './rooms.mjs';
 import { ownRegion } from './regions.mjs';
 import { forgetLocalPermissions } from './perms.mjs';
@@ -56,8 +66,14 @@ export function createBusRouter(express) {
     // A peer name can also resolve to this machine, or a retry can carry the
     // same event again. The sender already delivered to its own sockets, so a
     // post from this machine is dropped rather than shown twice.
-    if (req.body?.from === MACHINE_ID) return res.status(204).end();
-    if (!firstTime(req.body?.eventId)) return res.status(204).end();
+    if (req.body?.from === MACHINE_ID) {
+      noteDuplicateEvent();
+      return res.status(204).end();
+    }
+    if (!firstTime(req.body?.eventId)) {
+      noteDuplicateEvent();
+      return res.status(204).end();
+    }
     // Deliver only. A forwarded event must never be forwarded again.
     deliverLocal(clean, payload);
     return res.status(204).end();
@@ -69,7 +85,13 @@ export function createBusRouter(express) {
 
   // Voice members of this machine, so a call is one room across regions.
   router.get('/internal/voice', (_req, res) => {
-    res.json({ members: roomSnapshot() });
+    res.json({ members: roomSnapshot(true) });
+  });
+
+  // Totals per machine for the drift check. The route is private and the
+  // response contains no addresses or identities beyond the local snapshot.
+  router.get('/internal/voice-health', (_req, res) => {
+    res.json({ machineId: MACHINE_ID, members: roomSnapshot(), onlineIds: localOnlineIds() });
   });
 
   // A real answer from this machine, with the place it runs in.
@@ -130,6 +152,11 @@ export function createBusRouter(express) {
     let left = 0;
     if (hasChannelIds) {
       for (const id of channelIds) left += leaveChannelRooms(id).length;
+    } else if (channelId && userId) {
+      if (roomMembers(channelId).includes(userId)) {
+        leaveRoom(channelId, userId);
+        left = 1;
+      }
     } else if (channelId) {
       left = leaveChannelRooms(channelId).length;
     } else if (userId) {
@@ -137,8 +164,70 @@ export function createBusRouter(express) {
     } else {
       left = (await leaveGuildRoomsAll(guildId)).length;
     }
+    noteVoiceEvictions(left);
+    if (left > 0) forgetRemoteVoice();
     invalidateGuildCache(userId || undefined);
     return res.json({ left });
+  });
+
+  // A DM or group can disappear before a peer sees the eviction. Use the
+  // room id captured by the caller and clear only the named local seats.
+  router.post('/internal/evict-dm-voice', (req, res) => {
+    const roomId = String(req.body?.roomId ?? '');
+    const userIds = req.body?.userIds;
+    if (
+      !/^dm:[a-zA-Z0-9-]{1,64}$/.test(roomId) ||
+      !Array.isArray(userIds) ||
+      userIds.length > 10 ||
+      userIds.some((id) => typeof id !== 'string' || !id || id.length > 64)
+    ) return res.status(400).json({ error: 'bad voice eviction' });
+    let left = 0;
+    for (const userId of new Set(userIds)) {
+      if (!roomMembers(roomId).includes(userId)) continue;
+      leaveRoom(roomId, userId);
+      left += 1;
+    }
+    noteVoiceEvictions(left);
+    if (left > 0) forgetRemoteVoice();
+    return res.json({ left });
+  });
+
+  // Clear named local seats after a role or permission change, or after an
+  // account joins a new room on another machine. maxJoinedAt stops a delayed
+  // cleanup from removing a newer seat in the same room.
+  router.post('/internal/evict-voice-seats', (req, res) => {
+    const seats = req.body?.seats;
+    if (
+      !Array.isArray(seats) ||
+      seats.length === 0 ||
+      seats.length > 500 ||
+      seats.some((item) =>
+        !item ||
+        typeof item.roomId !== 'string' ||
+        !item.roomId ||
+        item.roomId.length > 200 ||
+        typeof item.userId !== 'string' ||
+        !item.userId ||
+        item.userId.length > 64 ||
+        (item.maxJoinedAt !== undefined &&
+          (typeof item.maxJoinedAt !== 'number' || !Number.isFinite(item.maxJoinedAt))))
+    ) {
+      return res.status(400).json({ error: 'bad voice eviction' });
+    }
+    let left = 0;
+    const removed = new Set();
+    for (const item of seats) {
+      const seat = voiceRooms.get(item.roomId)?.get(item.userId);
+      if (!seat) continue;
+      const max = Number(item.maxJoinedAt ?? 0);
+      if (max > 0 && Number(seat.joinedAt) > max) continue;
+      leaveRoom(item.roomId, item.userId);
+      removed.add(item.roomId);
+      left += 1;
+    }
+    noteVoiceEvictions(left);
+    if (left > 0) forgetRemoteVoice();
+    return res.json({ left, removed: [...removed] });
   });
 
   return router;

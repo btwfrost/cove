@@ -22,6 +22,7 @@ export function registerSocial(router, ctx) {
     lockUsers,
     removeGroupMemberInTx,
     publishGroupRemoval,
+    clearDmVoice,
   } = ctx;
 
   /* ----------------------------------------------------------------- friends */
@@ -82,6 +83,7 @@ export function registerSocial(router, ctx) {
       [req.user.id, targetId],
     );
     if (call) {
+      await clearDmVoice(call.id, [req.user.id, targetId]);
       for (const id of [req.user.id, targetId])
         sendToUser(id, { type: 'dm:call-end', dmId: call.id });
     }

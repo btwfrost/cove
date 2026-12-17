@@ -108,7 +108,7 @@
 
 - Pictures and files can move from Postgres to a private Cloudflare R2 bucket with `npm run media:r2`; `docs/R2.md` has the one-time steps. A weekly **Storage** workflow warns when too many bytes still sit in Postgres.
 
-- A second Fly app, `cove-staging`, has its own config, manual deploy workflow and `docs/STAGING.md`. It uses a separate database, address and secrets, so a risky release can be tried before it reaches the live site.
+- A second Fly app, `cove-staging-voice`, has its own config, manual deploy workflow and `docs/STAGING.md`. It uses a separate database, address and secrets, so a risky release can be tried before it reaches the live site.
 
 - Custom emoji: an owner or admin adds pictures in Server settings → Emoji, and anyone in the server can type `:party_parrot:` to show one. Up to 50 per server, each under 512 KB. The picture reads only for members of that server, and deleting the emoji deletes its picture.
 

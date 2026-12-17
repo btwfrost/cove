@@ -1,20 +1,21 @@
 // Voice and WebRTC socket events: join, leave, mute/deafen state, and relay.
 
-import { sendToUser } from '../hub.mjs';
-import { dmMemberIds, otherMember } from '../dm.mjs';
-import { isBlockedEither } from '../friends.mjs';
-import { forgetRemoteVoice } from '../bus.mjs';
+import { hasSockets, sendToUser } from '../hub.mjs';
+import { otherMember } from '../dm.mjs';
+import { forgetRemoteVoice, postEveryPeer } from '../bus.mjs';
 import {
-  MAX_PARTICIPANTS,
   joinRoom,
-  leaveAllRooms,
   leaveRoom,
+  roomMembers,
   roomMembersAll,
+  roomSnapshot,
   updateRoomState,
+  voiceRooms,
 } from '../rooms.mjs';
 import { MESSAGE_WINDOW_MS } from './state.mjs';
 import { announce, endCallIfEmpty, isDmRoom, roomContext, syncCallActive } from './roomAccess.mjs';
 import { ringCallTargets } from './callRing.mjs';
+import { admitVoice } from './voiceAdmission.mjs';
 
 export function createVoiceHandlers({ user, userId }) {
   let joinWindowAt = Date.now();
@@ -33,84 +34,90 @@ export function createVoiceHandlers({ user, userId }) {
       return;
     }
 
-    const access = await roomContext(roomId, userId);
-    if (access?.timeout) {
-      sendToUser(userId, {
-        type: 'voice:error',
-        message: 'You are timed out in this server.',
+    let previousSeat;
+    let installedSeat;
+    let admission;
+    // Capture old local seats before the admission wait. A later concurrent
+    // join on this machine must not be mistaken for an old seat.
+    const priorLocalSeats = roomSnapshot(true)
+      .filter((entry) => entry.userId === userId && entry.channelId !== roomId)
+      .map((entry) => ({ roomId: entry.channelId, maxJoinedAt: Number(entry.joinedAt) || 0 }));
+    try {
+      admission = await admitVoice(roomId, userId, {
+        localMembers: () => roomMembers(roomId),
+        isConnected: () => hasSockets(userId),
+        install: () => {
+          previousSeat = voiceRooms.get(roomId)?.get(userId);
+          joinRoom(roomId, userId, {
+            muted: Boolean(msg.muted),
+            deafened: Boolean(msg.deafened),
+          });
+          installedSeat = voiceRooms.get(roomId)?.get(userId);
+          forgetRemoteVoice();
+        },
+        rollback: () => {
+          const room = voiceRooms.get(roomId);
+          // Do not resurrect a seat evicted while COMMIT was in flight.
+          if (room?.get(userId) === installedSeat) {
+            if (previousSeat) room.set(userId, previousSeat);
+            else leaveRoom(roomId, userId);
+          }
+          forgetRemoteVoice();
+        },
       });
+    } catch (error) {
+      console.error('[voice] admission failed', error?.message ?? 'database error');
+      sendToUser(userId, { type: 'voice:error', message: 'Voice is temporarily unavailable. Try again.' });
       return;
     }
-    if (!access) {
-      if (isDmRoom(roomId)) {
-        sendToUser(userId, { type: 'voice:error', message: 'That call is not yours to join.' });
+    if (admission.error) {
+      const message = admission.error === 'timeout'
+        ? 'You are timed out in this server.'
+        : admission.error === 'peer'
+          ? 'Voice is temporarily unavailable. Try again.'
+          : admission.error === 'full'
+            ? admission.access?.dm
+              ? admission.access.dm.is_group ? 'That call is full.' : 'That call already has two people.'
+              : 'That voice room is full (8 people).'
+            : isDmRoom(roomId) ? 'That call is not yours to join.' : '';
+      if (message) sendToUser(userId, { type: 'voice:error', message });
+      return;
+    }
+    const { members, existing, access } = admission;
+    const remoteOldSeats = admission.remoteOldSeats ?? [];
+    const dmMembersList = access.memberIds ?? [];
+    // A concurrent eviction may have removed the seat while COMMIT waited.
+    if (!roomMembers(roomId).includes(userId) || !hasSockets(userId)) {
+      if (!hasSockets(userId)) leaveRoom(roomId, userId);
+      return;
+    }
+    // Clear only seats that existed before this join. The timestamp guard
+    // keeps a concurrent newer join in the same room alive.
+    const removedOldRooms = [];
+    for (const old of priorLocalSeats) {
+      const seat = voiceRooms.get(old.roomId)?.get(userId);
+      if (!seat) continue;
+      if (old.maxJoinedAt > 0 && Number(seat.joinedAt) > old.maxJoinedAt) continue;
+      leaveRoom(old.roomId, userId);
+      removedOldRooms.push(old.roomId);
+    }
+    if (remoteOldSeats.length > 0) {
+      const response = await postEveryPeer(
+        '/internal/evict-voice-seats',
+        { seats: remoteOldSeats.map((seat) => ({ ...seat, userId })) },
+        { tries: 1, timeout: 1_500 },
+      ).catch(() => null);
+      for (const result of response?.results ?? []) {
+        if (result.ok && Array.isArray(result.removed)) removedOldRooms.push(...result.removed);
       }
-      return;
-    }
-
-    if (access.dm && !access.dm.is_group) {
-      const peerId = otherMember(access.dm, userId);
-      if (peerId && (await isBlockedEither(userId, peerId))) {
-        sendToUser(userId, { type: 'voice:error', message: 'You cannot call this person.' });
-        return;
-      }
-    }
-
-    // A one to one call is two people, a group call holds every member
-    // up to ten, and a channel room holds eight. People in other
-    // regions sit in the same room, so they count too.
-    const dmMembersList = access.dm ? await dmMemberIds(access.dm.id) : [];
-    const dmCap = access.dm
-      ? access.dm.is_group
-        ? Math.min(10, Math.max(2, dmMembersList.length))
-        : 2
-      : MAX_PARTICIPANTS;
-    const existing = (await roomMembersAll(roomId)).filter((id) => id !== userId).length;
-    if (access.dm ? existing >= dmCap : existing >= MAX_PARTICIPANTS) {
-      sendToUser(userId, {
-        type: 'voice:error',
-        message: access.dm
-          ? access.dm.is_group
-            ? 'That call is full.'
-            : 'That call already has two people.'
-          : 'That voice room is full (8 people).',
-      });
-      return;
-    }
-
-    // Announce every room this user leaves before the new join. Listeners
-    // then drop the old peer first and never show the user in two rooms.
-    for (const oldRoomId of leaveAllRooms(userId)) {
-      await announce(oldRoomId, { type: 'voice:leave', channelId: oldRoomId, userId });
       forgetRemoteVoice();
+    }
+    for (const oldRoomId of [...new Set(removedOldRooms)]) {
+      await announce(oldRoomId, { type: 'voice:leave', channelId: oldRoomId, userId });
       await endCallIfEmpty(oldRoomId);
       await syncCallActive(oldRoomId);
     }
-
-    joinRoom(roomId, userId, {
-      muted: Boolean(msg.muted),
-      deafened: Boolean(msg.deafened),
-    });
-    forgetRemoteVoice();
-    const members = await roomMembersAll(roomId);
-    // A second check after joining closes the race where two people
-    // take the last seat at once.
-    if (
-      (access.dm && members.length > dmCap) ||
-      (!access.dm && members.length > MAX_PARTICIPANTS)
-    ) {
-      leaveRoom(roomId, userId);
-      forgetRemoteVoice();
-      sendToUser(userId, {
-        type: 'voice:error',
-        message: access.dm
-          ? access.dm.is_group
-            ? 'That call is full.'
-            : 'That call already has two people.'
-          : 'That voice room is full (8 people).',
-      });
-      return;
-    }
+    if (!roomMembers(roomId).includes(userId) || !hasSockets(userId)) return;
     sendToUser(userId, {
       type: 'voice:joined',
       channelId: roomId,

@@ -12,7 +12,8 @@
 //     npm run check:canary
 // These check that the operator routes return 403 for a normal account and
 // that the account can join and leave a voice channel. The cookie is never
-// printed.
+// printed. CANARY_REQUIRE_SIGNED_IN=1 makes both values mandatory; without
+// them a local run remains signed out and does not join voice.
 import { WebSocket } from 'ws';
 
 const BASE = String(process.env.CANARY_BASE || 'https://covevoice.com').replace(/\/$/, '');
@@ -24,6 +25,20 @@ const COOKIE = COOKIE_INPUT
     : `cove_session=${COOKIE_INPUT}`
   : '';
 const VOICE_CHANNEL = String(process.env.CANARY_VOICE_CHANNEL ?? '').trim();
+const REQUIRE_SIGNED_IN = process.env.CANARY_REQUIRE_SIGNED_IN === '1';
+if ((REQUIRE_SIGNED_IN || COOKIE || VOICE_CHANNEL) && (!COOKIE || !VOICE_CHANNEL)) {
+  console.error('Set both CANARY_COOKIE and CANARY_VOICE_CHANNEL for the signed-in canary.');
+  process.exit(1);
+}
+let baseUrl;
+try { baseUrl = new URL(BASE); } catch {
+  console.error('CANARY_BASE must be a valid HTTP(S) URL.');
+  process.exit(1);
+}
+if (baseUrl.username || baseUrl.password || baseUrl.search || baseUrl.hash || !['http:', 'https:'].includes(baseUrl.protocol)) {
+  console.error('CANARY_BASE must be an HTTP(S) URL without credentials.');
+  process.exit(1);
+}
 const ADMIN_ROUTES = ['/api/admin/users', '/api/admin/servers', '/api/admin/audit'];
 let failures = 0;
 
@@ -33,7 +48,11 @@ async function check(name, work) {
     console.log(`ok  ${name}`);
   } catch (error) {
     failures += 1;
-    console.log(`FAIL ${name} — ${error.message}`);
+    let message = String(error?.message ?? 'check failed');
+    for (const secret of [COOKIE_INPUT, COOKIE]) {
+      if (secret) message = message.split(secret).join('[redacted]');
+    }
+    console.log(`FAIL ${name} — ${message}`);
   }
 }
 
@@ -46,6 +65,7 @@ async function get(pathname, { cookie } = {}) {
   if (cookie) headers.cookie = cookie;
   const response = await fetch(`${BASE}${pathname}`, {
     headers,
+    redirect: 'manual',
     signal: AbortSignal.timeout(12_000),
   });
   return response;
@@ -82,6 +102,16 @@ await check('the status page answers with its counters', async () => {
     throw new Error('slow-down counter missing');
   }
   if (typeof body.voiceRooms !== 'number') throw new Error('voice room count missing');
+  if (!body.voice ||
+      typeof body.voice.localSeats !== 'number' ||
+      typeof body.voice.evictions !== 'number' ||
+      typeof body.voice.peerErrors !== 'number' ||
+      typeof body.voice.duplicateEvents !== 'number') {
+    throw new Error('voice health counters missing');
+  }
+  if (body.voice.drift?.state === 'drift') {
+    throw new Error(`voice drift reports ${Number(body.voice.drift.staleSeats) || 0} stale seat(s)`);
+  }
 });
 
 await check('an unknown picture is a 404, not a server error', async () => {
@@ -123,7 +153,15 @@ for (const route of ADMIN_ROUTES) {
   });
 }
 
+let signedInUserId = null;
 if (COOKIE) {
+  await check('the dedicated canary session is valid', async () => {
+    const response = await get('/api/me', { cookie: COOKIE });
+    if (response.status !== 200) throw new Error(`session answered ${response.status}`);
+    const body = await response.json();
+    if (!body?.user?.id) throw new Error('session has no user');
+    signedInUserId = body.user.id;
+  });
   for (const route of ADMIN_ROUTES) {
     await check(`a normal account is refused at ${route}`, async () => {
       const response = await get(route, { cookie: COOKIE });
@@ -134,7 +172,7 @@ if (COOKIE) {
   skip('signed-in operator route refusal', 'CANARY_COOKIE is not set');
 }
 
-function checkVoiceJoinLeave(cookie, channelId) {
+function checkVoiceJoinLeave(cookie, channelId, userId) {
   return new Promise((resolve, reject) => {
     let settled = false;
     let stage = 'connecting';
@@ -194,7 +232,7 @@ function checkVoiceJoinLeave(cookie, channelId) {
         return;
       }
       if (message?.type === 'voice:error' && stage === 'joining voice') {
-        finish(new Error(`voice join refused: ${String(message.message ?? 'error').slice(0, 160)}`));
+        finish(new Error('voice join refused'));
         return;
       }
       if (message?.type === 'voice:joined' && message.channelId === channelId && stage === 'joining voice') {
@@ -202,7 +240,7 @@ function checkVoiceJoinLeave(cookie, channelId) {
         socket.send(JSON.stringify({ type: 'voice:leave', channelId }));
         return;
       }
-      if (message?.type === 'voice:leave' && message.channelId === channelId && stage === 'leaving voice') {
+      if (message?.type === 'voice:leave' && message.channelId === channelId && message.userId === userId && stage === 'leaving voice') {
         stage = 'closing';
         try {
           socket.close(1000);
@@ -216,7 +254,8 @@ function checkVoiceJoinLeave(cookie, channelId) {
 
 if (COOKIE && VOICE_CHANNEL) {
   await check('a signed-in account can join and leave voice', async () => {
-    await checkVoiceJoinLeave(COOKIE, VOICE_CHANNEL);
+    if (!signedInUserId) throw new Error('the canary session is not valid');
+    await checkVoiceJoinLeave(COOKIE, VOICE_CHANNEL, signedInUserId);
   });
 } else {
   skip(

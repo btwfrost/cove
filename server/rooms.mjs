@@ -6,11 +6,13 @@ const MAX_PARTICIPANTS = 8;
 /** @type {Map<string, Map<string, { muted: boolean, deafened: boolean, joinedAt: number }>>} */
 export const voiceRooms = new Map();
 
-export function roomSnapshot() {
+export function roomSnapshot(includeJoinedAt = false) {
   const out = [];
   for (const [channelId, users] of voiceRooms) {
     for (const [userId, state] of users) {
-      out.push({ channelId, userId, muted: state.muted, deafened: state.deafened });
+      out.push(includeJoinedAt
+        ? { channelId, userId, muted: state.muted, deafened: state.deafened, joinedAt: state.joinedAt }
+        : { channelId, userId, muted: state.muted, deafened: state.deafened });
     }
   }
   return out;

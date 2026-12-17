@@ -38,6 +38,20 @@ export const BUS_ON = SECRET.length >= 16 && PEERS.length > 0;
  */
 const peerWarnedAt = new Map();
 let peerFailureCount = 0;
+let duplicateEvents = 0;
+let voiceEvictions = 0;
+
+/** Called by the private event receiver when a retried event id was seen. */
+export function noteDuplicateEvent() {
+  duplicateEvents += 1;
+}
+
+/** Called after removing local voice seats for a safety action. */
+export function noteVoiceEvictions(count = 1) {
+  const amount = Number(count);
+  if (Number.isSafeInteger(amount) && amount > 0) voiceEvictions += amount;
+}
+
 function notePeerFailure(call, peer, reason) {
   peerFailureCount += 1;
   const key = `${call} ${peer}`;
@@ -181,6 +195,7 @@ function pump() {
           wakePeer(job.peer);
           return;
         }
+        peerFailureCount += 1;
         if (job.tries + 1 < MAX_TRIES) {
           scheduleRetry(job, job.tries + 1);
           return;
@@ -450,7 +465,17 @@ export async function postEveryPeer(path, body, { timeout = 2_500, tries = 2 } =
             signal: AbortSignal.timeout(timeout),
           });
           const data = await res.json().catch(() => ({}));
-          if (res.ok) return { peer, ok: true, closed: Number(data?.closed ?? 0) || 0 };
+          if (res.ok) {
+            return {
+              peer,
+              ok: true,
+              closed: Number(data?.closed ?? 0) || 0,
+              left: Number(data?.left ?? 0) || 0,
+              removed: Array.isArray(data?.removed)
+                ? data.removed.filter((id) => typeof id === 'string')
+                : [],
+            };
+          }
           last = `status ${res.status}`;
         } catch (err) {
           last = failureReason(err);
@@ -482,5 +507,51 @@ export function busStats() {
     dropped,
     retried,
     peerFailures: peerFailureCount,
+    duplicateEvents,
+    voiceEvictions,
   };
+}
+
+/**
+ * Ask each peer for its own seats and open sockets in one private response.
+ * A missing or malformed response is unknown, never an empty machine.
+ * Machine ids let the caller detect a shared address that answered twice.
+ */
+export async function peerVoiceHealth() {
+  if (!BUS_ON) return { expected: 0, snapshots: [] };
+  const snapshots = await Promise.all(
+    PEERS.map(async (peer) => {
+      try {
+        const response = await fetch(`${peer}/internal/voice-health`, {
+          headers: { 'x-cove-bus': SECRET },
+          signal: AbortSignal.timeout(1_500),
+        });
+        if (!response.ok) {
+          notePeerFailure('voice-health', peer, `status ${response.status}`);
+          return null;
+        }
+        const data = await response.json();
+        if (
+          typeof data?.machineId !== 'string' ||
+          !data.machineId ||
+          !Array.isArray(data.members) ||
+          !Array.isArray(data.onlineIds) ||
+          !data.members.every(
+            (entry) =>
+              entry && typeof entry.channelId === 'string' && typeof entry.userId === 'string',
+          ) ||
+          !data.onlineIds.every((id) => typeof id === 'string')
+        ) {
+          notePeerFailure('voice-health', peer, 'invalid snapshot');
+          return null;
+        }
+        wakePeer(peer);
+        return { machineId: data.machineId, members: data.members, onlineIds: data.onlineIds };
+      } catch (error) {
+        notePeerFailure('voice-health', peer, failureReason(error));
+        return null;
+      }
+    }),
+  );
+  return { expected: PEERS.length, snapshots };
 }

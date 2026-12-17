@@ -10,6 +10,8 @@
 // The source may be remote only when COVE_RESTORE_DRILL=1, so a stray .env
 // cannot quietly copy production during a normal test run.
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
 import { createReadStream } from 'node:fs';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import zlib from 'node:zlib';
@@ -22,9 +24,11 @@ import { TABLES } from '../tables.mjs';
 
 const SOURCE = String(process.env.DATABASE_URL ?? '').trim();
 const TARGET = String(process.env.RESTORE_DATABASE_URL ?? '').trim();
-const LOCAL = (url) => /@(localhost|127\.0\.0\.1|\[::1\])(:|$)/.test(url);
-const stamp = Date.now().toString(36);
-const scratch = `cove_restore_${stamp}`;
+const LOCAL = (url) => {
+  try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname); }
+  catch { return false; }
+};
+const scratch = `cove_restore_${crypto.randomBytes(8).toString('hex')}`;
 const work = await mkdtemp(path.join(os.tmpdir(), 'cove-restore-'));
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -124,20 +128,29 @@ async function countsInFile(file) {
 
 if (!SOURCE || !TARGET) {
   console.error('Set DATABASE_URL (source) and RESTORE_DATABASE_URL (target server).');
+  await rm(work, { recursive: true, force: true });
   process.exit(1);
 }
 if (!LOCAL(SOURCE) && process.env.COVE_RESTORE_DRILL !== '1') {
   console.error('DATABASE_URL is remote. Set COVE_RESTORE_DRILL=1 to allow a remote source.');
+  await rm(work, { recursive: true, force: true });
+  process.exit(1);
+}
+if (!LOCAL(TARGET)) {
+  console.error('RESTORE_DATABASE_URL must be a local disposable Postgres server.');
+  await rm(work, { recursive: true, force: true });
   process.exit(1);
 }
 
 let targetAdmin;
+let scratchCreated = false;
 let app;
 try {
   const sourceDb = admin(SOURCE);
   await sourceDb.connect();
-  const sourceSafety = await readSafetySnapshot(sourceDb);
-  await sourceDb.end().catch(() => undefined);
+  let sourceSafety;
+  try { sourceSafety = await readSafetySnapshot(sourceDb); }
+  finally { await sourceDb.end().catch(() => undefined); }
   const safetyRows =
     sourceSafety.users.length +
     sourceSafety.audit.length +
@@ -154,8 +167,8 @@ try {
     DATABASE_URL: SOURCE,
     BACKUP_DIR: work,
   });
-  note(backup.code === 0, 'the backup command finished', backup.output.trim().split('\n').at(-1));
-  if (backup.code !== 0) throw new Error(backup.output);
+  note(backup.code === 0, 'the backup command finished');
+  if (backup.code !== 0) throw new Error('the backup command failed');
 
   const file = (await readdir(work)).find((name) => name.endsWith('.ndjson.gz'));
   note(Boolean(file), 'a backup file was written');
@@ -167,6 +180,7 @@ try {
   targetAdmin = admin(TARGET);
   await targetAdmin.connect();
   await targetAdmin.query(`CREATE DATABASE "${scratch}"`);
+  scratchCreated = true;
   note(true, 'a scratch database was made', scratch);
 
   const restore = await run(process.execPath, ['scripts/restore.mjs', filePath], {
@@ -178,9 +192,10 @@ try {
     R2_ACCESS_KEY_ID: '',
     R2_SECRET_ACCESS_KEY: '',
     R2_BUCKET: '',
+    R2_ENDPOINT: '',
   });
   note(restore.code === 0, 'the file restores into the empty database');
-  if (restore.code !== 0) throw new Error(restore.output);
+  if (restore.code !== 0) throw new Error('the restore command failed');
 
   const copy = admin(withDatabase(TARGET, scratch));
   await copy.connect();
@@ -210,11 +225,39 @@ try {
     Number(dangling.rows[0]?.n ?? 0) === 0,
     'no restored suspension points at a missing operator',
   );
+  // Make a temporary operator only in the restored copy. Never change the
+  // source or reuse a real operator's credentials. Prefer a restored suspended
+  // account; if none exists, add one only after comparing the restored data.
+  const testOperator = `drill_${crypto.randomBytes(6).toString('hex')}`;
+  const testPassword = crypto.randomBytes(24).toString('base64url');
+  const operatorId = crypto.randomUUID();
+  await copy.query(
+    `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
+     VALUES ($1, $2, 'Restore drill operator', $3, '#3ee0bb', '1000', 'offline', $4)`,
+    [operatorId, testOperator, bcrypt.hashSync(testPassword, 10), Date.now()],
+  );
+  let targetId = copySafety.users.find((user) =>
+    user.suspended_at != null && (user.suspended_until == null || Number(user.suspended_until) > Date.now()),
+  )?.id;
+  if (!targetId) {
+    targetId = crypto.randomUUID();
+    await copy.query(
+      `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at, suspended_at, suspended_by)
+       VALUES ($1, $2, 'Restore drill target', 'x', '#3ee0bb', '1001', 'offline', $3, $3, $4)`,
+      [targetId, `drill_${crypto.randomBytes(6).toString('hex')}`, Date.now(), operatorId],
+    );
+    console.log('note no restored suspended account; using a scratch-only target');
+  }
   await copy.end();
 
   const port = await freePort();
   const env = {
+    PATH: process.env.PATH ?? '',
+    SystemRoot: process.env.SystemRoot ?? '',
+    TEMP: process.env.TEMP ?? '',
+    TMP: process.env.TMP ?? '',
     DATABASE_URL: withDatabase(TARGET, scratch),
+    OPERATOR_USERNAME: testOperator,
     COVE_PORT: String(port),
     HOST: '127.0.0.1',
     NODE_ENV: 'test',
@@ -235,7 +278,8 @@ try {
   };
   app = spawn(process.execPath, ['server/index.mjs'], {
     cwd: process.cwd(),
-    env: { ...process.env, ...env },
+    // Do not inherit production mail, push, bus, helper or storage secrets.
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let log = '';
@@ -261,10 +305,46 @@ try {
   note(up, 'the app starts against the restored copy');
   if (!up) {
     console.log(log.slice(0, 2000));
-    process.exitCode = 1;
+    throw new Error('the restored app did not start');
   }
+  const base = `http://127.0.0.1:${port}`;
+  const login = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: testOperator, password: testPassword }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const cookie = (login.headers.getSetCookie?.() ?? []).map((item) => item.split(';')[0]).join('; ');
+  if (login.status !== 200 || !cookie) throw new Error('scratch operator could not sign in');
+  note(true, 'the scratch operator signs in');
+  const clear = await fetch(`${base}/api/admin/users/${targetId}/unsuspend`, {
+    method: 'POST', headers: { cookie }, signal: AbortSignal.timeout(10_000),
+  });
+  if (clear.status !== 200) throw new Error(`scratch unsuspend returned ${clear.status}`);
+  const audit = await fetch(`${base}/api/admin/audit`, {
+    headers: { cookie }, signal: AbortSignal.timeout(10_000),
+  });
+  if (!audit.ok) throw new Error(`scratch audit returned ${audit.status}`);
+  const auditBody = await audit.json();
+  const entries = (auditBody.entries ?? []).filter(
+    (entry) => entry.targetId === targetId && entry.action === 'unsuspend_user' && entry.actorName === testOperator,
+  );
+  if (entries.length !== 1) throw new Error('scratch unsuspend audit entry is missing or duplicated');
+  const verify = admin(withDatabase(TARGET, scratch));
+  await verify.connect();
+  try {
+    const row = await verify.query('SELECT suspended_at, suspended_by FROM users WHERE id = $1', [targetId]);
+    if (!row.rows[0] || row.rows[0].suspended_at !== null || row.rows[0].suspended_by !== null) {
+      throw new Error('scratch account remains suspended');
+    }
+  } finally { await verify.end(); }
+  note(true, 'the scratch operator clears a suspension and sees its audit entry');
 } catch (error) {
-  console.error('drill error:', error.message);
+  let message = String(error?.message ?? 'unknown error');
+  for (const value of [SOURCE, TARGET, process.env.R2_SECRET_ACCESS_KEY, process.env.R2_ACCESS_KEY_ID]) {
+    if (value) message = message.split(value).join('[redacted]');
+  }
+  console.error('drill error:', message);
   process.exitCode = 1;
 } finally {
   if (app) {
@@ -273,9 +353,11 @@ try {
     app.kill('SIGKILL');
   }
   if (targetAdmin) {
-    await targetAdmin
-      .query(`DROP DATABASE IF EXISTS "${scratch}" WITH (FORCE)`)
-      .catch((error) => console.error('could not drop scratch:', error.message));
+    if (scratchCreated) {
+      await targetAdmin
+        .query(`DROP DATABASE IF EXISTS "${scratch}" WITH (FORCE)`)
+        .catch(() => { console.error('could not drop scratch database'); process.exitCode = 1; });
+    }
     await targetAdmin.end().catch(() => undefined);
   }
   await rm(work, { recursive: true, force: true });

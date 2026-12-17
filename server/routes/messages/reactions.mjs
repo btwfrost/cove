@@ -1,6 +1,7 @@
 import { all, one, run } from '../../db.mjs';
 import { broadcastChannel, broadcastGuild } from '../../hub.mjs';
 import { channelAccess, guildAccess, forgetPermissions } from '../../perms.mjs';
+import { evictDeniedVoice } from '../../realtime/voicePermissions.mjs';
 
 /** Reactions and reaction roles on channel messages. */
 export function registerReactions(router, ctx) {
@@ -73,6 +74,7 @@ export function registerReactions(router, ctx) {
         );
       }
       forgetPermissions();
+      await evictDeniedVoice(channel.guild_id, { userId: req.user.id });
       await broadcastGuild(channel.guild_id, {
         type: 'guild:members',
         guildId: channel.guild_id,

@@ -1,11 +1,12 @@
 // Voice room rules: who may join, who hears room events, and call state.
 
 import { all, one } from '../db.mjs';
-import { broadcastChannel, sendToUser } from '../hub.mjs';
-import { channelAccess } from '../perms.mjs';
+import { sendToUser, sendToUsers } from '../hub.mjs';
+import { suspensionActive } from '../suspension.mjs';
+import { freshVoiceAudience, freshVoiceChannelAccess } from './voiceAccess.mjs';
 import { dmById, dmForUser, dmMemberIds, otherMember } from '../dm.mjs';
 import { isBlockedEither } from '../friends.mjs';
-import { guildIdForChannel, guildIdsForUser, roomMembersAll } from '../rooms.mjs';
+import { guildIdForChannel, roomMembersAll } from '../rooms.mjs';
 
 const DM_ROOM_PREFIX = 'dm:';
 const HANGOUT_ROOM_PREFIX = 'hangout:';
@@ -41,6 +42,10 @@ export async function memberTimedOut(guildId, userId) {
  * guild; a dm call needs the caller to be one of the two people in the thread.
  */
 export async function roomContext(roomId, userId) {
+  // Sockets can outlive a suspension while the close is travelling to peers.
+  // Do not trust the user object captured at socket handshake time.
+  const user = await one('SELECT suspended_at, suspended_until FROM users WHERE id = $1', [userId]);
+  if (!user || suspensionActive(user)) return null;
   if (isDmRoom(roomId)) {
     const dm = await dmForUser(dmIdOf(roomId), userId);
     if (!dm) return null;
@@ -74,17 +79,11 @@ export async function roomContext(roomId, userId) {
     );
     return blocked ? null : { hangoutId };
   }
-  const channel = await one('SELECT guild_id, type FROM channels WHERE id = $1', [roomId]);
-  if (!channel || channel.type !== 'voice') return null;
-  const guildId = channel.guild_id;
-  if (!guildId) return null;
-  if (!(await guildIdsForUser(userId)).includes(guildId)) return null;
-  // A timeout keeps a person out of voice until it ends.
-  if (await memberTimedOut(guildId, userId)) return { timeout: true };
-  // A voice room in a hidden channel is as private as the channel itself.
-  const seen = await channelAccess(roomId, guildId, userId, 'viewChannel');
-  if (!seen.ok) return null;
-  return { guildId };
+  // RTC and join decisions must not use the 15-second permission cache.
+  const access = await freshVoiceChannelAccess(roomId, userId);
+  if (!access) return null;
+  if (await memberTimedOut(access.guildId, userId)) return { timeout: true };
+  return access;
 }
 
 /** Sends a voice event to the right audience: a guild, or the two people in a dm. */
@@ -117,7 +116,11 @@ export async function announce(roomId, payload, exceptUserId) {
   const guildId = await guildIdForChannel(roomId);
   // Only people who can see the room hear about it. A hidden voice room must
   // not show its members to a denied member.
-  if (guildId) await broadcastChannel(roomId, guildId, payload, exceptUserId);
+  if (guildId) {
+    const allowed = (await freshVoiceAudience(guildId, roomId))
+      .filter((id) => id !== exceptUserId);
+    sendToUsers(allowed, payload);
+  }
 }
 
 export async function endCallIfEmpty(roomId) {

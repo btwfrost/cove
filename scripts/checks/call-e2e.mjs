@@ -5,8 +5,9 @@
 // device; getDisplayMedia is replaced with a moving canvas so the screen share
 // works in headless browsers and sends real frames.
 //
-// What it proves: a call connects, the other side receives the camera and the
-// screen, and turning the camera off keeps the screen and the call alive.
+// It checks received audio and decoded video, mute, deafen, and recovery after
+// a socket interruption. Browser-generated media goes through real WebRTC;
+// only the microphone and headless screen picker are replaced with test media.
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import os from 'node:os';
@@ -53,16 +54,46 @@ async function makeAccount(browser, name) {
   const context = await browser.newContext();
   await context.addInitScript(() => {
     window.__wsLog = [];
+    window.__callSockets = [];
+    window.__callPeers = [];
+    // Record the actual connections without changing how the app uses them.
     const Native = window.WebSocket;
     window.WebSocket = new Proxy(Native, {
       construct(target, args) {
         const socket = new target(...args);
+        window.__callSockets.push(socket);
         socket.addEventListener('close', (event) => {
           window.__wsLog.push({ code: event.code, reason: String(event.reason).slice(0, 60) });
         });
         return socket;
       },
     });
+    window.RTCPeerConnection = new Proxy(window.RTCPeerConnection, {
+      construct(target, args) {
+        const peer = new target(...args);
+        window.__callPeers.push(peer);
+        return peer;
+      },
+    });
+    // Use a steady audible tone instead of depending on the runner's audio
+    // device. It is a real track encoded and sent by the browser.
+    localStorage.setItem('cove.noisegate', 'off');
+    if (navigator.mediaDevices) {
+      const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+      navigator.mediaDevices.getUserMedia = async (constraints) => {
+        if (!constraints?.audio || constraints.video) return getUserMedia(constraints);
+        const audio = new AudioContext();
+        const oscillator = audio.createOscillator();
+        const gain = audio.createGain();
+        const destination = audio.createMediaStreamDestination();
+        oscillator.frequency.value = 440;
+        gain.gain.value = 0.25;
+        oscillator.connect(gain).connect(destination);
+        oscillator.start();
+        await audio.resume();
+        return destination.stream;
+      };
+    }
     // A real picker cannot open in a headless test. A moving canvas gives the
     // app a real video track, so the screen path is the same after this call.
     if (navigator.mediaDevices) {
@@ -141,6 +172,74 @@ async function videoCount(page) {
   );
 }
 
+// Measure actual received packets and samples from the app's remote audio
+// player. The analyser reads the received stream, not the synthetic source.
+async function sampleAudio(page) {
+  return page.evaluate(async () => {
+    const player = [...document.querySelectorAll('audio')].find(
+      (element) => element.srcObject instanceof MediaStream,
+    );
+    const peer = window.__callPeers.find((entry) => entry.connectionState === 'connected');
+    if (!player || !peer) return { present: false, rms: 0, packets: 0, playerMuted: null };
+    const packets = async () => {
+      const stats = await peer.getStats();
+      return [...stats.values()]
+        .filter((entry) => entry.type === 'inbound-rtp' && entry.kind === 'audio')
+        .reduce((sum, entry) => sum + (entry.packetsReceived ?? 0), 0);
+    };
+    const before = await packets();
+    const audio = new AudioContext();
+    const source = audio.createMediaStreamSource(player.srcObject);
+    const analyser = audio.createAnalyser();
+    analyser.fftSize = 2048;
+    source.connect(analyser);
+    await audio.resume();
+    const samples = new Float32Array(analyser.fftSize);
+    let sum = 0;
+    // Discard the first few readings while the analyser fills its buffer.
+    for (let i = 0; i < 15; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      analyser.getFloatTimeDomainData(samples);
+      if (i >= 5) {
+        sum += Math.sqrt(samples.reduce((total, value) => total + value * value, 0) / samples.length);
+      }
+    }
+    const after = await packets();
+    source.disconnect();
+    await audio.close();
+    return { present: true, rms: sum / 10, packets: Math.max(0, after - before), playerMuted: player.muted };
+  });
+}
+
+async function waitForAudio(page, audible, timeout = 20000) {
+  let sample = null;
+  const ok = await until(async () => {
+    sample = await sampleAudio(page);
+    return sample.present && sample.packets > 0 && (audible ? sample.rms > 0.01 : sample.rms < 0.005);
+  }, timeout, 100);
+  return { ok, sample };
+}
+
+// Each inbound video stream must decode new frames over the sample period.
+async function decodedVideoStreams(page) {
+  return page.evaluate(async () => {
+    const peer = window.__callPeers.find((entry) => entry.connectionState === 'connected');
+    if (!peer) return 0;
+    const read = async () => {
+      const stats = await peer.getStats();
+      return new Map(
+        [...stats.values()]
+          .filter((entry) => entry.type === 'inbound-rtp' && entry.kind === 'video')
+          .map((entry) => [entry.id, entry.framesDecoded ?? 0]),
+      );
+    };
+    const before = await read();
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    const after = await read();
+    return [...after].filter(([id, frames]) => before.has(id) && frames > before.get(id)).length;
+  });
+}
+
 const browser = await chromium.launch({
   headless: true,
   args: [
@@ -215,6 +314,39 @@ try {
   );
   note(quality, 'the call shows a quality dot');
 
+  const audioFromA = await waitForAudio(b.page, true);
+  const audioFromB = await waitForAudio(a.page, true);
+  note(audioFromA.ok, 'B receives audible audio packets from A', JSON.stringify(audioFromA.sample));
+  note(audioFromB.ok, 'A receives audible audio packets from B', JSON.stringify(audioFromB.sample));
+  if (!audioFromA.ok || !audioFromB.ok) throw new Error('the initial audio path did not connect');
+
+  await a.page.locator('[data-call-bar] [title="Mute"]').first().click();
+  const muted = await waitForAudio(b.page, false);
+  note(muted.ok, 'A muting stops audible audio at B', JSON.stringify(muted.sample));
+  await a.page.locator('[data-call-bar] [title="Unmute"]').first().click();
+  const unmuted = await waitForAudio(b.page, true);
+  note(unmuted.ok, 'A unmuting restores audio at B', JSON.stringify(unmuted.sample));
+
+  // Deafen mutes B's remote player and also silences B's microphone.
+  await b.page.locator('[title="Deafen"]').first().click();
+  const deafened = await waitForAudio(a.page, false);
+  const bPlayerMuted = await b.page.evaluate(() => {
+    const player = [...document.querySelectorAll('audio')].find(
+      (element) => element.srcObject instanceof MediaStream,
+    );
+    return player?.muted === true;
+  });
+  note(deafened.ok && bPlayerMuted, 'B deafening mutes playback and B’s microphone', JSON.stringify(deafened.sample));
+  await b.page.locator('[title="Undeafen"]').first().click();
+  const undeafened = await waitForAudio(a.page, true);
+  const bPlayerUnmuted = await b.page.evaluate(() => {
+    const player = [...document.querySelectorAll('audio')].find(
+      (element) => element.srcObject instanceof MediaStream,
+    );
+    return player?.muted === false && !player.paused;
+  });
+  note(undeafened.ok && bPlayerUnmuted, 'B undeafening restores playback and B’s microphone', JSON.stringify(undeafened.sample));
+
   await a.page.locator('[title="Turn the camera on"]').first().click();
   const cameraOn = await until(
     async () => (await a.page.locator('[title="Turn the camera off"]').count()) > 0,
@@ -231,6 +363,29 @@ try {
 
   const twoPictures = await until(async () => (await videoCount(b.page)) >= 2, 25000);
   note(twoPictures, 'the other side sees the camera and the screen', String(await videoCount(b.page)));
+  const videoFrames = await until(async () => (await decodedVideoStreams(b.page)) >= 2, 20000, 100);
+  note(videoFrames, 'B decodes new frames from both the camera and the screen');
+
+  // Close only B's app socket to simulate an interruption. The app must
+  // reconnect and rebuild real audio and video without another Join click.
+  const interrupted = await b.page.evaluate(() => {
+    const socket = window.__callSockets.findLast((entry) => entry.readyState === WebSocket.OPEN);
+    if (!socket) return false;
+    socket.close(4000, 'test interruption');
+    return true;
+  });
+  note(interrupted, 'B’s connection was interrupted');
+  const reconnected = await until(
+    async () =>
+      (await b.page.evaluate(() => window.__callSockets.filter((socket) => socket.readyState === WebSocket.OPEN).length)) > 0 &&
+      (await b.page.locator('[title="Leave call"]').count()) > 0,
+    20000,
+  );
+  note(reconnected, 'B rejoins the call after its connection returns');
+  const recoveredAudio = await waitForAudio(b.page, true, 25000);
+  const recoveredVideo = await until(async () => (await decodedVideoStreams(b.page)) >= 2, 25000, 100);
+  note(recoveredAudio.ok, 'audio recovers after reconnect', JSON.stringify(recoveredAudio.sample));
+  note(recoveredVideo, 'camera and screen frames recover after reconnect');
   await b.page.screenshot({ path: path.join(results, 'before-camera-off.png') }).catch(() => {});
   await a.page.screenshot({ path: path.join(results, 'call-thread.png') }).catch(() => {});
 

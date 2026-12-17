@@ -1,12 +1,12 @@
 # A second Fly app for trying a release before it reaches covevoice.com.
 # It has its own database and its own address, never the live one.
 #
-#   fly apps create cove-staging
-#   fly secrets set -a cove-staging DATABASE_URL=... SITE_ORIGIN=https://cove-staging.fly.dev ...
+#   fly apps create cove-staging-voice
+#   fly secrets set -a cove-staging-voice DATABASE_URL=... SITE_ORIGIN=https://cove-staging-voice.fly.dev ...
 #   fly deploy --config fly.staging.toml
 #
 # docs/STAGING.md has the full one-time list.
-app = "cove-staging"
+app = "cove-staging-voice"
 primary_region = "lhr"
 
 [build]

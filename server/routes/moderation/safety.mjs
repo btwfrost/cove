@@ -1,14 +1,16 @@
 // Operator safety actions: account suspension, message takedown, server takedown
 // and the private operator audit log.
 import { all, one, tx } from '../../db.mjs';
-import { broadcastChannel, closeUserSockets, sendToUser, sendToUsers } from '../../hub.mjs';
-import { postEveryPeer } from '../../bus.mjs';
+import { broadcastChannel, closeSessionSockets, sendToUser, sendToUsers } from '../../hub.mjs';
+import { noteVoiceEvictions, postEveryPeer } from '../../bus.mjs';
 import {
   clearVoiceChannels,
   guildMemberIds,
   guildVoiceEntries,
   invalidateGuildCache,
+  roomSnapshot,
 } from '../../rooms.mjs';
+import { freshVoiceAudiences } from '../../realtime/voicePermissions.mjs';
 import { dmMemberIds, dmPayload } from '../../dm.mjs';
 import { isBlockedEither } from '../../friends.mjs';
 import { writeOperatorAudit } from '../../operatorAudit.mjs';
@@ -87,38 +89,70 @@ export function registerSafetyRoutes(router, deps) {
     });
   });
 
-  router.post('/admin/users/:userId/suspend', requireAuth, async (req, res) => {
-    if (denied(req, res, 'change')) return;
-    const target = await one(
-      'SELECT id, username, display_name, is_bot FROM users WHERE id = $1',
-      [req.params.userId],
+  // Express 4 does not catch a rejected async handler. A failed safety write
+  // must return a server error after rollback, not leave the request hanging.
+  const safetyWrite = (handler) => (req, res, next) => {
+    Promise.resolve(handler(req, res)).catch(() =>
+      next(Object.assign(new Error('Operator safety action failed'), { status: 500 })),
     );
-    if (!target) return fail(res, 404, 'Person not found.');
-    if (String(target.username).toLowerCase() === operatorName()) {
-      return fail(res, 400, 'The operator account cannot be suspended.');
-    }
-    if (target.is_bot) return fail(res, 400, 'Bot accounts cannot be suspended here.');
-    const reason = requiredReason(req.body?.reason);
-    if (!reason) return fail(res, 400, 'Write a reason with 3 characters or more.');
-    let hours = null;
-    if (req.body?.durationHours !== null) {
-      hours = Number(req.body?.durationHours);
-      if (!Number.isInteger(hours) || hours < 1 || hours > 8760) {
-        return fail(res, 400, 'Pick 1 to 8760 hours, or a permanent suspension.');
+  };
+
+  // Row locking orders writes, but two machines can have different clocks or
+  // commit in the same millisecond. Give this account's audit rows a matching
+  // order, so the operator can see the actual sequence of changes.
+  async function safetyAuditTime(client, userId, at) {
+    const previous = await client.query(
+      `SELECT MAX(created_at) AS last FROM operator_audit
+        WHERE target_type = 'user' AND target_id = $1
+          AND action IN ('suspend_user', 'unsuspend_user')`,
+      [userId],
+    );
+    return Math.max(at, Number(previous.rows[0]?.last ?? 0) + 1);
+  }
+
+  router.post('/admin/users/:userId/suspend', requireAuth, safetyWrite(async (req, res) => {
+    if (denied(req, res, 'change')) return;
+    const result = await tx(async (client) => {
+      // This row lock is shared by every app machine. Read the previous state
+      // only after taking it, so concurrent changes produce truthful audit rows.
+      const found = await client.query(
+        `SELECT id, username, is_bot, suspended_at, suspended_until
+           FROM users WHERE id = $1 FOR UPDATE`,
+        [req.params.userId],
+      );
+      const target = found.rows[0];
+      if (!target) return { error: [404, 'Person not found.'] };
+      if (String(target.username).toLowerCase() === operatorName()) {
+        return { error: [400, 'The operator account cannot be suspended.'] };
       }
-    }
-    const at = Date.now();
-    const until = hours === null ? null : at + hours * HOUR_MS;
-    await tx(async (client) => {
+      if (target.is_bot) return { error: [400, 'Bot accounts cannot be suspended here.'] };
+      const reason = requiredReason(req.body?.reason);
+      if (!reason) return { error: [400, 'Write a reason with 3 characters or more.'] };
+      let hours = null;
+      if (req.body?.durationHours !== null) {
+        hours = Number(req.body?.durationHours);
+        if (!Number.isInteger(hours) || hours < 1 || hours > 8760) {
+          return { error: [400, 'Pick 1 to 8760 hours, or a permanent suspension.'] };
+        }
+      }
+      const at = Date.now();
+      const auditAt = await safetyAuditTime(client, target.id, at);
+      const until = hours === null ? null : at + hours * HOUR_MS;
+      const previous = suspensionActive(target, at)
+        ? 'Replaced an active suspension'
+        : target.suspended_at
+          ? 'Replaced an expired suspension'
+          : 'Account was not suspended';
       await client.query(
         `UPDATE users
             SET suspended_at = $1, suspended_until = $2, suspension_reason = $3, suspended_by = $4
           WHERE id = $5`,
         [at, until, reason, req.user.id, target.id],
       );
-      // Signed-out devices must stop at once. The sockets close below; the
-      // peer call closes the sockets that live on the other machines.
-      await client.query('DELETE FROM sessions WHERE user_id = $1', [target.id]);
+      const removedSessions = await client.query(
+        'DELETE FROM sessions WHERE user_id = $1 RETURNING token',
+        [target.id],
+      );
       await client.query('DELETE FROM login_challenges WHERE user_id = $1', [target.id]);
       await client.query('DELETE FROM password_resets WHERE user_id = $1', [target.id]);
       await writeOperatorAudit(
@@ -129,31 +163,51 @@ export function registerSafetyRoutes(router, deps) {
           targetId: target.id,
           targetName: `@${target.username}`,
           reason,
-          detail: hours === null ? 'Permanent suspension' : `Suspended for ${hours} hour(s)`,
-          at,
+          detail: `${hours === null ? 'Permanent suspension' : `Suspended for ${hours} hour(s)`}; ${previous}`,
+          at: auditAt,
         },
         client,
       );
+      return { targetId: target.id, until, reason, tokens: removedSessions.rows.map((row) => row.token) };
     });
-    // Closing the socket lets the normal close handler leave voice rooms,
-    // announce voice:leave to the other people there and end an empty call.
-    invalidateGuildCache(target.id);
-    closeUserSockets(target.id, 'account suspended');
-    void postEveryPeer('/internal/revoke-user', { userId: target.id }).catch(() => undefined);
-    res.json({ ok: true, suspended: true, suspendedUntil: until, suspensionReason: reason });
-  });
+    if (result.error) return fail(res, ...result.error);
 
-  router.post('/admin/users/:userId/unsuspend', requireAuth, async (req, res) => {
+    // Close only the sessions deleted by this action. An unsuspend and a new
+    // login on another machine may have completed before these posts arrive.
+    invalidateGuildCache(result.targetId);
+    for (const token of result.tokens) closeSessionSockets(token, 'account suspended');
+    // A long device list must not start thousands of peer requests at once.
+    let nextToken = 0;
+    const revokeSessions = async () => {
+      while (nextToken < result.tokens.length) {
+        const token = result.tokens[nextToken++];
+        await postEveryPeer('/internal/revoke-session', { token }).catch(() => undefined);
+      }
+    };
+    for (let i = 0; i < Math.min(4, result.tokens.length); i += 1) void revokeSessions();
+    res.json({ ok: true, suspended: true, suspendedUntil: result.until, suspensionReason: result.reason });
+  }));
+
+  router.post('/admin/users/:userId/unsuspend', requireAuth, safetyWrite(async (req, res) => {
     if (denied(req, res, 'change')) return;
-    const target = await one(
-      'SELECT id, username, suspended_at, suspended_until FROM users WHERE id = $1',
-      [req.params.userId],
-    );
-    if (!target) return fail(res, 404, 'Person not found.');
-    if (String(target.username).toLowerCase() === operatorName()) {
-      return fail(res, 400, 'The operator account cannot be changed here.');
-    }
-    await tx(async (client) => {
+    const result = await tx(async (client) => {
+      const found = await client.query(
+        `SELECT id, username, suspended_at, suspended_until
+           FROM users WHERE id = $1 FOR UPDATE`,
+        [req.params.userId],
+      );
+      const target = found.rows[0];
+      if (!target) return { error: [404, 'Person not found.'] };
+      if (String(target.username).toLowerCase() === operatorName()) {
+        return { error: [400, 'The operator account cannot be changed here.'] };
+      }
+      const at = Date.now();
+      const auditAt = await safetyAuditTime(client, target.id, at);
+      const detail = suspensionActive(target, at)
+        ? 'Suspension cleared'
+        : target.suspended_at
+          ? 'Expired suspension cleared'
+          : 'Account was not suspended';
       await client.query(
         `UPDATE users
             SET suspended_at = NULL, suspended_until = NULL,
@@ -168,13 +222,16 @@ export function registerSafetyRoutes(router, deps) {
           targetType: 'user',
           targetId: target.id,
           targetName: `@${target.username}`,
-          detail: target.suspended_at ? 'Suspension cleared' : 'Account was not suspended',
+          detail,
+          at: auditAt,
         },
         client,
       );
+      return {};
     });
+    if (result.error) return fail(res, ...result.error);
     res.json({ ok: true, suspended: false });
-  });
+  }));
 
   /* --------------------------------------------------------------- takedown */
 
@@ -320,6 +377,10 @@ export function registerSafetyRoutes(router, deps) {
     // The cached member ids also survive until the cache is cleared below.
     const memberIds = await guildMemberIds(guild.id);
     const { channelIds, entries } = await guildVoiceEntries(guild.id);
+    const audiences = await freshVoiceAudiences(
+      guild.id,
+      entries.map((entry) => entry.channelId),
+    );
     await tx(async (client) => {
       await client.query('DELETE FROM guilds WHERE id = $1', [guild.id]);
       await writeOperatorAudit(
@@ -335,9 +396,11 @@ export function registerSafetyRoutes(router, deps) {
         client,
       );
     });
+    const localSeats = roomSnapshot().filter((entry) => channelIds.includes(entry.channelId)).length;
     clearVoiceChannels(channelIds);
+    noteVoiceEvictions(localSeats);
     for (const entry of entries) {
-      sendToUsers(memberIds, {
+      sendToUsers([...new Set([...(audiences.get(entry.channelId) ?? []), entry.userId])], {
         type: 'voice:leave',
         channelId: entry.channelId,
         userId: entry.userId,

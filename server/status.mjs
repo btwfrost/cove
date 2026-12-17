@@ -6,6 +6,7 @@ import { connectionCount, slowDownCloseCount } from './realtime.mjs';
 import { ownRegion, regionBlurb, regionList, regionName } from './regions.mjs';
 import { peerHealth } from './bus.mjs';
 import { mailHealth, mailHealthFallback } from './mail.mjs';
+import { startVoiceMonitor, voiceHealth } from './voiceMonitor.mjs';
 
 /** Read once at boot: package.json does not change while the server runs. */
 const version = (() => {
@@ -75,6 +76,7 @@ const STATUS_CACHE_MS = 5000;
  * query that would keep a free Neon compute awake.
  */
 export async function warmStatusCounts() {
+  startVoiceMonitor();
   try {
     lastCounts = await counts();
     countsAt = Date.now();
@@ -137,6 +139,8 @@ export async function statusHandler(req, res) {
     countsAt,
     socket: { connections: connectionCount(), slowDownCloses: slowDownCloseCount() },
     voiceRooms: voiceRooms.size,
+    // Totals only; never expose user ids, room ids or peer addresses.
+    voice: voiceHealth(),
     email: {
       state: mail.state,
       lastSend: mail.lastSend,
