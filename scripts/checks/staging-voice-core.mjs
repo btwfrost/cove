@@ -105,11 +105,13 @@ function connect(base, cookieValue, publicOrigin) {
 
 async function event(peer, match, label, timeout = 15000) {
   const end = Date.now() + timeout;
-  while (Date.now() < end) {
+  while (true) {
     const found = peer.events.findIndex(match);
     if (found !== -1) return peer.events.splice(found, 1)[0];
     if (peer.socket.readyState === WebSocket.CLOSED) throw new Error(`${label}: socket closed`);
-    await wait(100);
+    const left = end - Date.now();
+    if (left <= 0) break;
+    await wait(Math.min(100, left));
   }
   throw new Error(`${label}: timed out`);
 }
@@ -130,6 +132,7 @@ export async function runStagingVoice({
   credentials,
   tunnelReadyAttempts = 60,
   tunnelReadyDelayMs = 500,
+  eventTimeoutMs = 15000,
   log = (line) => console.log(line),
 } = {}) {
   const { secret, channel, cookies } = credentials ?? readStagingCredentials(env);
@@ -207,28 +210,29 @@ export async function runStagingVoice({
       throw new Error('The staging test channel or account is already in voice; stop its call before running this check.');
     }
     sockets.push(connect(tunnels[0].base, cookies[0], publicBase), connect(tunnels[1].base, cookies[1], publicBase));
-    await Promise.all(sockets.map((peer) => event(peer, (msg) => msg.type === 'ready', 'ready')));
+    await Promise.all(sockets.map((peer) => event(peer, (msg) => msg.type === 'ready', 'ready', eventTimeoutMs)));
     sockets[0].socket.send(JSON.stringify({ type: 'voice:join', channelId: channel }));
-    await event(sockets[0], (msg) => msg.type === 'voice:joined' && msg.channelId === channel, 'first join');
+    await event(sockets[0], (msg) => msg.type === 'voice:joined' && msg.channelId === channel, 'first join', eventTimeoutMs);
     sockets[1].socket.send(JSON.stringify({ type: 'voice:join', channelId: channel }));
-    const joined = await event(sockets[1], (msg) => msg.type === 'voice:joined' && msg.channelId === channel, 'second join');
+    const joined = await event(sockets[1], (msg) => msg.type === 'voice:joined' && msg.channelId === channel, 'second join', eventTimeoutMs);
     assert.ok(joined.peers.includes(users[0]), 'second machine must see the first voice seat');
     await event(
       sockets[0],
       (msg) => msg.type === 'voice:join' && msg.userId === users[1] && msg.channelId === channel,
       'cross-machine join',
+      eventTimeoutMs,
     );
     const seats = await Promise.all(tunnels.map((peer) => voiceList(peer.base, secret)));
     assert.ok(seats[0].some((entry) => entry.channelId === channel && entry.userId === users[0]));
     assert.ok(seats[1].some((entry) => entry.channelId === channel && entry.userId === users[1]));
     const marker = randomUUID();
     sockets[0].socket.send(JSON.stringify({ type: 'rtc', to: users[1], channelId: channel, data: { kind: 'staging-check', marker } }));
-    await event(sockets[1], (msg) => msg.type === 'rtc' && msg.from === users[0] && msg.data?.marker === marker, 'cross-machine call data');
+    await event(sockets[1], (msg) => msg.type === 'rtc' && msg.from === users[0] && msg.data?.marker === marker, 'cross-machine call data', eventTimeoutMs);
     sockets[1].socket.send(JSON.stringify({ type: 'voice:leave', channelId: channel }));
-    await event(sockets[0], (msg) => msg.type === 'voice:leave' && msg.userId === users[1] && msg.channelId === channel, 'cross-machine leave');
-    await event(sockets[1], (msg) => msg.type === 'voice:leave' && msg.userId === users[1] && msg.channelId === channel, 'own leave');
+    await event(sockets[0], (msg) => msg.type === 'voice:leave' && msg.userId === users[1] && msg.channelId === channel, 'cross-machine leave', eventTimeoutMs);
+    await event(sockets[1], (msg) => msg.type === 'voice:leave' && msg.userId === users[1] && msg.channelId === channel, 'own leave', eventTimeoutMs);
     sockets[0].socket.send(JSON.stringify({ type: 'voice:leave', channelId: channel }));
-    await event(sockets[0], (msg) => msg.type === 'voice:leave' && msg.userId === users[0] && msg.channelId === channel, 'first own leave');
+    await event(sockets[0], (msg) => msg.type === 'voice:leave' && msg.userId === users[0] && msg.channelId === channel, 'first own leave', eventTimeoutMs);
     const cleared = await Promise.all(tunnels.map((peer) => voiceList(peer.base, secret)));
     assert.ok(cleared.every((entries) => !entries.some((entry) => users.includes(entry.userId))), 'test seats must clear on both machines');
     log('ok   voice join, call data and leave cross the two machines');

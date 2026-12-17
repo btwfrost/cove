@@ -53,7 +53,7 @@ async function startPublic() {
   return { server, wss: null, port: await listen(server) };
 }
 
-async function startMachine({ bus, user, cookie, closeOnJoin = false }) {
+async function startMachine({ bus, user, cookie, closeOnJoin = false, silentReady = false, rejectSocket = false, ignoreJoin = false, dropRtc = false, ignoreLeave = false }) {
   const server = http.createServer((req, res) => {
     const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
     if (pathname === '/internal/health') {
@@ -82,8 +82,12 @@ async function startMachine({ bus, user, cookie, closeOnJoin = false }) {
       socket.close(4401, 'auth');
       return;
     }
+    if (rejectSocket) {
+      socket.close(4401, 'auth');
+      return;
+    }
     bus.sockets.set(user.id, socket);
-    socket.send(JSON.stringify({ type: 'ready' }));
+    if (!silentReady) socket.send(JSON.stringify({ type: 'ready' }));
     socket.on('message', (raw) => {
       let message;
       try {
@@ -95,6 +99,9 @@ async function startMachine({ bus, user, cookie, closeOnJoin = false }) {
         socket.close(4401, 'closed');
         return;
       }
+      if (ignoreJoin && message.type === 'voice:join') return;
+      if (dropRtc && message.type === 'rtc') return;
+      if (ignoreLeave && message.type === 'voice:leave') return;
       if (message.channelId !== FIXTURE_CHANNEL) return;
       if (message.type === 'voice:join') {
         const peers = membersIn(bus).filter((entry) => entry.userId !== user.id).map((entry) => entry.userId);
@@ -136,8 +143,8 @@ const closeServer = async ({ server, wss }) => {
 export async function startStagingFixture(options = {}) {
   const bus = { members: [], sockets: new Map() };
   const publicServer = await startPublic();
-  const machineA = await startMachine({ bus, user: { id: 'user-a', username: 'staging_voice_a' }, cookie: 'cookie-a', closeOnJoin: options.closeOnJoin });
-  const machineB = await startMachine({ bus, user: { id: 'user-b', username: 'staging_voice_b' }, cookie: 'cookie-b', closeOnJoin: options.closeOnJoin });
+  const machineA = await startMachine({ bus, user: { id: 'user-a', username: 'staging_voice_a' }, cookie: 'cookie-a', ...options });
+  const machineB = await startMachine({ bus, user: { id: 'user-b', username: 'staging_voice_b' }, cookie: 'cookie-b', ...options });
   return {
     publicBase: `http://127.0.0.1:${publicServer.port}`,
     flyEnv: (remotePort, extra = {}) => fixtureFlyEnv({ aaaaaaaaaa: machineA.port, bbbbbbbbbb: machineB.port }, remotePort, extra),
@@ -162,6 +169,29 @@ async function runFakeFly() {
       { id: 'dddddddddd', state: 'stopped', image_ref: { repository: STAGING_APP } },
     ]));
     process.exit(0);
+  }
+  if (args[0] === 'machine' && args[1] === 'start') {
+    if (fixture.failStart) process.exit(1);
+    process.exit(0);
+  }
+  if (args[0] === 'ssh' && args[1] === 'console') {
+    const command = String(args[args.indexOf('-C') + 1] ?? '');
+    if (command.includes('printenv COVE_BUS_SECRET')) {
+      if (fixture.failSsh) process.exit(1);
+      process.stdout.write(`${fixture.busSecret ?? FIXTURE_SECRET}\n`);
+      process.exit(0);
+    }
+    if (command.includes('cove-staging-clean.mjs')) {
+      if (fixture.failCleanSsh) process.exit(1);
+      process.stdout.write(`${JSON.stringify(fixture.cleanResult ?? { before: { users: 0, guilds: 0 }, deleted: { users: 0, guilds: 0 }, after: { users: 0, guilds: 0 } })}\n`);
+      process.exit(0);
+    }
+    if (command.includes('cove-staging-count.mjs')) {
+      if (fixture.failCountSsh) process.exit(1);
+      process.stdout.write(`${JSON.stringify(fixture.countResult ?? { users: 0, guilds: 0 })}\n`);
+      process.exit(0);
+    }
+    process.exit(2);
   }
   if (args[0] !== 'proxy') process.exit(2);
   const [local, remote] = String(args[1] ?? '').split(':').map(Number);

@@ -50,13 +50,15 @@ For a repeatable setup, use the guarded setup command:
 STAGING_SETUP_CONFIRM=cove-staging-voice npm run check:staging:setup
 ```
 
-It starts the two staging machines, creates two temporary `staging_voice_*`
-accounts and a `Staging Voice` server with a voice channel, reads the staging bus
-secret over Fly SSH, runs the live check, then deletes every server it can see
-for both accounts and both accounts. It refuses to run without the confirmation value, if staging has
-Turnstile or email sign-up on, or if fewer than two staging machines exist. Set
-`FLYCTL_PATH` to use another `flyctl` binary and `STAGING_APP_PORT` if the app
-listens on another port.
+It starts the two staging machines, reads the staging bus secret over Fly SSH,
+removes stale `staging_voice_*` accounts and `Staging Voice*` servers, creates
+two temporary accounts and a server with a voice channel, runs the live check,
+then deletes every server it can see for both accounts and both accounts. It
+checks that both accounts are gone and that the staging database has no test
+users or servers left. It refuses to run without the confirmation value, if
+staging has Turnstile or email sign-up on, or if fewer than two staging
+machines exist. Set `FLYCTL_PATH` to use another `flyctl` binary and
+`STAGING_APP_PORT` if the app listens on another port.
 
 The script fixes the Fly app and public host to `cove-staging-voice`. The remote
 app port defaults to `8787`; set `STAGING_APP_PORT` if the staging app listens on
@@ -82,8 +84,12 @@ and WebSocket fixtures with a fake fly proxy. The fixture file also acts as the
 fake fly script. The test passes its local origin, fly command and credentials
 directly to the core, so no test-only environment hooks exist in the production
 CLI. The tests also cover failure paths: too few machines, a wrong bus secret, a
-tunnel timeout, a public internal route leak, an early socket close, malformed
-proxy arguments and a busy local port.
+tunnel timeout, a public internal route leak, an early socket close, a socket
+handshake close, event timeouts, malformed proxy arguments and a busy local
+port. `scripts/checks/staging-voice-setup-tests.mjs` covers setup failures: bad
+config, machine start failure, SSH failures, registration and invite failures,
+stale data cleanup, expired cleanup sessions, leftover accounts and database
+verification.
 
 ## Live canary
 

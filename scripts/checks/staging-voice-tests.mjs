@@ -198,6 +198,21 @@ test('staging voice fails cleanly when a voice socket closes early', async () =>
   });
 });
 
+test('staging voice fails cleanly on handshake close and event timeouts', async () => {
+  const cases = [
+    [{ rejectSocket: true }, {}, /ready: socket closed/],
+    [{ silentReady: true }, { eventTimeoutMs: 50 }, /ready: timed out/],
+    [{ ignoreJoin: true }, { eventTimeoutMs: 50 }, /first join: timed out/],
+    [{ dropRtc: true }, { eventTimeoutMs: 50 }, /cross-machine call data: timed out/],
+    [{ ignoreLeave: true }, { eventTimeoutMs: 50 }, /cross-machine leave: timed out/],
+  ];
+  for (const [fixtureOptions, voiceOverrides, pattern] of cases) {
+    await withFixture(fixtureOptions, async (fixture) => {
+      await assert.rejects(() => runStagingVoice(voiceOptions(fixture, voiceOverrides)), pattern);
+    });
+  }
+});
+
 test('fake fly rejects malformed proxy arguments and reports a busy local port', async () => {
   const malformed = spawnSync(
     process.execPath,
