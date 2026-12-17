@@ -1,6 +1,8 @@
-// Tests for the staging voice CLI, its helpers and the local two-machine flow.
+// Tests for the staging voice CLI, helpers, local two-machine flow and failure paths.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -15,11 +17,13 @@ import {
 import {
   FIXTURE_CHANNEL,
   FIXTURE_SECRET,
+  fixtureFlyEnv,
   startStagingFixture,
 } from './staging-voice-fixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.join(here, 'staging-voice.mjs');
+const setupCli = path.join(here, 'staging-voice-setup.mjs');
 const fixtureScript = path.join(here, 'staging-voice-fixture.mjs');
 const validEnv = {
   STAGING_CONFIRM: STAGING_APP,
@@ -56,9 +60,9 @@ test('port, proxy, machine and credential helpers validate their inputs', () => 
   assert.throws(() => readStagingCredentials({ ...validEnv, STAGING_BUS_SECRET: 'short' }), /valid bus secret/);
 });
 
-test('the CLI refuses to run without staging credentials or with a bad port', () => {
+test('the CLI and setup command refuse to run without confirmation or with a bad port', () => {
   const env = { ...process.env };
-  for (const name of ['STAGING_CONFIRM', 'STAGING_COOKIE_A', 'STAGING_COOKIE_B', 'STAGING_VOICE_CHANNEL', 'STAGING_BUS_SECRET', 'STAGING_APP_PORT']) {
+  for (const name of ['STAGING_CONFIRM', 'STAGING_SETUP_CONFIRM', 'STAGING_COOKIE_A', 'STAGING_COOKIE_B', 'STAGING_VOICE_CHANNEL', 'STAGING_BUS_SECRET', 'STAGING_APP_PORT']) {
     delete env[name];
   }
   const missing = spawnSync(process.execPath, [cli], { env: { ...env, ...validEnv, STAGING_CONFIRM: '' }, encoding: 'utf8' });
@@ -67,31 +71,51 @@ test('the CLI refuses to run without staging credentials or with a bad port', ()
   const badPort = spawnSync(process.execPath, [cli], { env: { ...env, ...validEnv, STAGING_APP_PORT: '70000' }, encoding: 'utf8' });
   assert.equal(badPort.status, 1);
   assert.match(badPort.stderr, /STAGING_APP_PORT must be a valid TCP port/);
+  const noSetupConfirm = spawnSync(process.execPath, [setupCli], { env, encoding: 'utf8' });
+  assert.equal(noSetupConfirm.status, 1);
+  assert.match(noSetupConfirm.stderr, /STAGING_SETUP_CONFIRM=cove-staging-voice/);
+  const setupBadPort = spawnSync(process.execPath, [setupCli], {
+    env: { ...env, STAGING_SETUP_CONFIRM: STAGING_APP, STAGING_APP_PORT: '70000' },
+    encoding: 'utf8',
+  });
+  assert.equal(setupBadPort.status, 1);
+  assert.match(setupBadPort.stderr, /STAGING_APP_PORT must be a valid TCP port/);
 });
 
-async function runFixture(remotePort = 8787) {
-  const fixture = await startStagingFixture();
-  const logs = [];
+function voiceOptions(fixture, { remotePort = 8787, flyExtra = {}, ...overrides } = {}) {
+  return {
+    app: STAGING_APP,
+    publicBase: fixture.publicBase,
+    remotePort,
+    fly: process.execPath,
+    flyPrefix: [fixtureScript],
+    env: { ...process.env, ...fixture.flyEnv(remotePort, flyExtra) },
+    credentials: {
+      secret: FIXTURE_SECRET,
+      channel: FIXTURE_CHANNEL,
+      cookies: ['cove_session=cookie-a', 'cove_session=cookie-b'],
+    },
+    log: () => {},
+    ...overrides,
+  };
+}
+
+async function withFixture(options, fn) {
+  const fixture = await startStagingFixture(options);
   try {
-    await runStagingVoice({
-      app: STAGING_APP,
-      publicBase: fixture.publicBase,
-      remotePort,
-      fly: process.execPath,
-      flyPrefix: [fixtureScript],
-      env: { ...process.env, ...fixture.flyEnv(remotePort) },
-      credentials: {
-        secret: FIXTURE_SECRET,
-        channel: FIXTURE_CHANNEL,
-        cookies: ['cove_session=cookie-a', 'cove_session=cookie-b'],
-      },
-      log: (line) => logs.push(line),
-    });
-    assert.equal(logs.length, 4);
-    assert.ok(logs.some((line) => line.includes('voice join, call data and leave cross the two machines')));
+    return await fn(fixture);
   } finally {
     await fixture.close();
   }
+}
+
+async function runFixture(remotePort = 8787) {
+  await withFixture({}, async (fixture) => {
+    const logs = [];
+    await runStagingVoice(voiceOptions(fixture, { remotePort, log: (line) => logs.push(line) }));
+    assert.equal(logs.length, 4);
+    assert.ok(logs.some((line) => line.includes('voice join, call data and leave cross the two machines')));
+  });
 }
 
 test('staging voice flow runs end to end through local tunnels and sockets', async () => {
@@ -100,4 +124,102 @@ test('staging voice flow runs end to end through local tunnels and sockets', asy
 
 test('staging voice flow uses a configured remote tunnel port', async () => {
   await runFixture(9000);
+});
+
+test('staging voice fails cleanly with too few machines or a wrong bus secret', async () => {
+  await withFixture({}, async (fixture) => {
+    await assert.rejects(
+      () => runStagingVoice(voiceOptions(fixture, {
+        flyExtra: { machines: [{ id: 'aaaaaaaaaa', state: 'started', image_ref: { repository: STAGING_APP } }] },
+      })),
+      /Start at least two cove-staging-voice machines/,
+    );
+    await assert.rejects(
+      () => runStagingVoice(voiceOptions(fixture, {
+        credentials: {
+          secret: 'wrong-staging-bus-secret',
+          channel: FIXTURE_CHANNEL,
+          cookies: ['cove_session=cookie-a', 'cove_session=cookie-b'],
+        },
+      })),
+      /bus secret or peer setup is invalid/,
+    );
+  });
+});
+
+test('staging voice fails cleanly when a tunnel is not ready or public internal routes leak', async () => {
+  const closed = net.createServer();
+  await new Promise((resolve, reject) => {
+    closed.once('error', reject);
+    closed.listen(0, '127.0.0.1', resolve);
+  });
+  const closedPort = closed.address().port;
+  await new Promise((resolve) => closed.close(() => resolve()));
+
+  await withFixture({}, async (fixture) => {
+    await assert.rejects(
+      () => runStagingVoice(voiceOptions(fixture, {
+        flyExtra: { ports: { aaaaaaaaaa: closedPort, bbbbbbbbbb: closedPort } },
+        tunnelReadyAttempts: 1,
+        tunnelReadyDelayMs: 10,
+      })),
+      /private tunnel did not become ready/,
+    );
+  });
+
+  const leaky = http.createServer((_req, res) => {
+    res.writeHead(200);
+    res.end('ok');
+  });
+  await new Promise((resolve, reject) => {
+    leaky.once('error', reject);
+    leaky.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    await withFixture({}, async (fixture) => {
+      await assert.rejects(
+        () => runStagingVoice(voiceOptions(fixture, {
+          publicBase: `http://127.0.0.1:${leaky.address().port}`,
+        })),
+        /public internal routes must be hidden/,
+      );
+    });
+  } finally {
+    await new Promise((resolve) => leaky.close(() => resolve()));
+  }
+});
+
+test('staging voice fails cleanly when a voice socket closes early', async () => {
+  await withFixture({ closeOnJoin: true }, async (fixture) => {
+    await assert.rejects(
+      () => runStagingVoice(voiceOptions(fixture)),
+      /first join: socket closed/,
+    );
+  });
+});
+
+test('fake fly rejects malformed proxy arguments and reports a busy local port', async () => {
+  const malformed = spawnSync(
+    process.execPath,
+    [fixtureScript, 'proxy', 'bad', 'host', '-a', STAGING_APP],
+    { env: { ...process.env, ...fixtureFlyEnv({}, 8787) }, encoding: 'utf8' },
+  );
+  assert.equal(malformed.status, 2);
+
+  const blocker = net.createServer();
+  await new Promise((resolve, reject) => {
+    blocker.once('error', reject);
+    blocker.listen(0, '127.0.0.1', resolve);
+  });
+  const port = blocker.address().port;
+  try {
+    const busy = spawnSync(
+      process.execPath,
+      [fixtureScript, 'proxy', `${port}:8787`, 'aaaaaaaaaa.vm.cove-staging-voice.internal', '-a', STAGING_APP],
+      { env: { ...process.env, ...fixtureFlyEnv({ aaaaaaaaaa: 1 }, 8787) }, encoding: 'utf8' },
+    );
+    assert.equal(busy.status, 3);
+  } finally {
+    await new Promise((resolve) => blocker.close(() => resolve()));
+  }
 });

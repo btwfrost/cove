@@ -71,8 +71,8 @@ async function request(base, pathname, options = {}) {
   });
 }
 
-async function waitForPrivate(peer, secret) {
-  for (let i = 0; i < 60; i += 1) {
+async function waitForPrivate(peer, secret, attempts = 60, delayMs = 500) {
+  for (let i = 0; i < attempts; i += 1) {
     if (peer.child.exitCode !== null) break;
     try {
       const response = await request(peer.base, '/internal/health', { headers: { 'x-cove-bus': secret } });
@@ -81,7 +81,7 @@ async function waitForPrivate(peer, secret) {
     } catch (error) {
       if (error.message.includes('bus secret')) throw error;
     }
-    await wait(500);
+    await wait(delayMs);
   }
   throw new Error('A staging private tunnel did not become ready.');
 }
@@ -128,6 +128,8 @@ export async function runStagingVoice({
   flyPrefix = [],
   env = process.env,
   credentials,
+  tunnelReadyAttempts = 60,
+  tunnelReadyDelayMs = 500,
   log = (line) => console.log(line),
 } = {}) {
   const { secret, channel, cookies } = credentials ?? readStagingCredentials(env);
@@ -171,7 +173,7 @@ export async function runStagingVoice({
     }
     log('ok   public internal routes are hidden');
     for (const id of ids.slice(0, 2)) tunnels.push(await tunnel(id));
-    await Promise.all(tunnels.map((peer) => waitForPrivate(peer, secret)));
+    await Promise.all(tunnels.map((peer) => waitForPrivate(peer, secret, tunnelReadyAttempts, tunnelReadyDelayMs)));
     log('ok   two distinct Fly machines answer through private tunnels');
 
     const users = [];

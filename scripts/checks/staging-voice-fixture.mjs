@@ -11,8 +11,8 @@ export const FIXTURE_CHANNEL = '22222222-2222-2222-2222-222222222222';
 export const FIXTURE_SECRET = 'local-staging-bus-secret';
 const FIXTURE_ENV = 'COVE_STAGING_FIXTURE';
 
-export function fixtureFlyEnv(ports, remotePort) {
-  return { [FIXTURE_ENV]: JSON.stringify({ ports, remotePort }) };
+export function fixtureFlyEnv(ports, remotePort, extra = {}) {
+  return { [FIXTURE_ENV]: JSON.stringify({ ports, remotePort, ...extra }) };
 }
 
 function listen(server) {
@@ -53,7 +53,7 @@ async function startPublic() {
   return { server, wss: null, port: await listen(server) };
 }
 
-async function startMachine({ bus, user, cookie }) {
+async function startMachine({ bus, user, cookie, closeOnJoin = false }) {
   const server = http.createServer((req, res) => {
     const pathname = new URL(req.url, 'http://127.0.0.1').pathname;
     if (pathname === '/internal/health') {
@@ -89,6 +89,10 @@ async function startMachine({ bus, user, cookie }) {
       try {
         message = JSON.parse(String(raw));
       } catch {
+        return;
+      }
+      if (closeOnJoin && message.type === 'voice:join') {
+        socket.close(4401, 'closed');
         return;
       }
       if (message.channelId !== FIXTURE_CHANNEL) return;
@@ -129,14 +133,14 @@ const closeServer = async ({ server, wss }) => {
   await new Promise((resolve) => server.close(() => resolve()));
 };
 
-export async function startStagingFixture() {
+export async function startStagingFixture(options = {}) {
   const bus = { members: [], sockets: new Map() };
   const publicServer = await startPublic();
-  const machineA = await startMachine({ bus, user: { id: 'user-a', username: 'staging_voice_a' }, cookie: 'cookie-a' });
-  const machineB = await startMachine({ bus, user: { id: 'user-b', username: 'staging_voice_b' }, cookie: 'cookie-b' });
+  const machineA = await startMachine({ bus, user: { id: 'user-a', username: 'staging_voice_a' }, cookie: 'cookie-a', closeOnJoin: options.closeOnJoin });
+  const machineB = await startMachine({ bus, user: { id: 'user-b', username: 'staging_voice_b' }, cookie: 'cookie-b', closeOnJoin: options.closeOnJoin });
   return {
     publicBase: `http://127.0.0.1:${publicServer.port}`,
-    flyEnv: (remotePort) => fixtureFlyEnv({ aaaaaaaaaa: machineA.port, bbbbbbbbbb: machineB.port }, remotePort),
+    flyEnv: (remotePort, extra = {}) => fixtureFlyEnv({ aaaaaaaaaa: machineA.port, bbbbbbbbbb: machineB.port }, remotePort, extra),
     close: async () => {
       await closeServer(publicServer);
       await closeServer(machineA);
@@ -149,8 +153,9 @@ export async function startStagingFixture() {
 // `proxy` forwards a local port to the matching fixture machine.
 async function runFakeFly() {
   const args = process.argv.slice(2);
+  const fixture = JSON.parse(process.env[FIXTURE_ENV] ?? '{}');
   if (args[0] === 'machines' && args[1] === 'list') {
-    process.stdout.write(JSON.stringify([
+    process.stdout.write(JSON.stringify(fixture.machines ?? [
       { id: 'aaaaaaaaaa', state: 'started', image_ref: { repository: STAGING_APP } },
       { id: 'bbbbbbbbbb', state: 'started', image_ref: { repository: STAGING_APP } },
       { id: 'cccccccccc', state: 'started', image_ref: { repository: 'other-app' } },
@@ -160,7 +165,6 @@ async function runFakeFly() {
   }
   if (args[0] !== 'proxy') process.exit(2);
   const [local, remote] = String(args[1] ?? '').split(':').map(Number);
-  const fixture = JSON.parse(process.env[FIXTURE_ENV] ?? '{}');
   const id = /^([a-f0-9]{10,20})\.vm\./.exec(String(args[2] ?? ''))?.[1];
   if (args[3] !== '-a' || args[4] !== STAGING_APP || remote !== fixture.remotePort || !fixture.ports?.[id]) {
     process.exit(2);

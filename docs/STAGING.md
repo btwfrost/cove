@@ -44,14 +44,28 @@ With `flyctl`, Node 22 and the staging secrets set in the environment:
 STAGING_CONFIRM=cove-staging-voice node scripts/checks/staging-voice.mjs
 ```
 
+For a repeatable setup, use the guarded setup command:
+
+```bash
+STAGING_SETUP_CONFIRM=cove-staging-voice npm run check:staging:setup
+```
+
+It starts the two staging machines, creates two temporary `staging_voice_*`
+accounts and a `Staging Voice` server with a voice channel, reads the staging bus
+secret over Fly SSH, runs the live check, then deletes every server it can see
+for both accounts and both accounts. It refuses to run without the confirmation value, if staging has
+Turnstile or email sign-up on, or if fewer than two staging machines exist. Set
+`FLYCTL_PATH` to use another `flyctl` binary and `STAGING_APP_PORT` if the app
+listens on another port.
+
 The script fixes the Fly app and public host to `cove-staging-voice`. The remote
 app port defaults to `8787`; set `STAGING_APP_PORT` if the staging app listens on
 another port. Set `FLYCTL_PATH` to use a different `flyctl` binary. It selects two
 started machines and opens private tunnels to their individual addresses. It
 checks that public and unauthenticated private requests cannot read internal
 routes. It then checks voice join, call setup data and leave across machines.
-It closes the two test sockets and tunnels at the end. It does not create test
-accounts or server records. Voice membership is temporary in-memory state;
+It closes the two test sockets and tunnels at the end. The production CLI does
+not create test accounts or server records. Voice membership is temporary in-memory state;
 authenticated requests may update the sessions' last-active times. If the app, machines, private network, accounts or secrets are missing,
 the check fails rather than using production or silently skipping.
 
@@ -67,7 +81,9 @@ the core (`scripts/checks/staging-voice-core.mjs`) end to end against local HTTP
 and WebSocket fixtures with a fake fly proxy. The fixture file also acts as the
 fake fly script. The test passes its local origin, fly command and credentials
 directly to the core, so no test-only environment hooks exist in the production
-CLI.
+CLI. The tests also cover failure paths: too few machines, a wrong bus secret, a
+tunnel timeout, a public internal route leak, an early socket close, malformed
+proxy arguments and a busy local port.
 
 ## Live canary
 
