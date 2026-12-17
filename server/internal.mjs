@@ -66,10 +66,7 @@ export function createBusRouter(express) {
     // A peer name can also resolve to this machine, or a retry can carry the
     // same event again. The sender already delivered to its own sockets, so a
     // post from this machine is dropped rather than shown twice.
-    if (req.body?.from === MACHINE_ID) {
-      noteDuplicateEvent();
-      return res.status(204).end();
-    }
+    if (req.body?.from === MACHINE_ID) return res.status(204).end();
     if (!firstTime(req.body?.eventId)) {
       noteDuplicateEvent();
       return res.status(204).end();

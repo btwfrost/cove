@@ -553,5 +553,10 @@ export async function peerVoiceHealth() {
       }
     }),
   );
-  return { expected: PEERS.length, snapshots };
+  // COVE_PEERS lists every machine, so it can include this machine's own
+  // private address. A snapshot with our own machine id is this machine, not
+  // a peer; drop it and lower the expected count so drift can become clear.
+  const own = snapshots.filter((snapshot) => snapshot?.machineId === MACHINE_ID).length;
+  const peers = snapshots.filter((snapshot) => snapshot?.machineId !== MACHINE_ID);
+  return { expected: Math.max(0, PEERS.length - own), snapshots: peers };
 }
