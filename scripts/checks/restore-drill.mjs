@@ -78,6 +78,35 @@ function freePort() {
   });
 }
 
+async function readSafetySnapshot(client) {
+  const users = await client.query(
+    `SELECT id, suspended_at, suspended_until, suspension_reason, suspended_by
+       FROM users
+      WHERE suspended_at IS NOT NULL OR suspended_until IS NOT NULL
+         OR suspension_reason IS NOT NULL OR suspended_by IS NOT NULL
+      ORDER BY id`,
+  );
+  const audit = await client.query(
+    `SELECT id, actor_id, actor_name, action, target_type, target_id, target_name,
+            reason, detail, created_at
+       FROM operator_audit ORDER BY id`,
+  );
+  const bans = await client.query(
+    `SELECT guild_id, user_id, banned_by, reason, created_at
+       FROM guild_bans ORDER BY guild_id, user_id`,
+  );
+  const timeouts = await client.query(
+    `SELECT guild_id, user_id, until, moderator_id, created_at
+       FROM guild_timeouts ORDER BY guild_id, user_id`,
+  );
+  return {
+    users: users.rows,
+    audit: audit.rows,
+    bans: bans.rows,
+    timeouts: timeouts.rows,
+  };
+}
+
 async function countsInFile(file) {
   const counts = new Map(TABLES.map((table) => [table, 0]));
   const lines = readline.createInterface({
@@ -105,6 +134,22 @@ if (!LOCAL(SOURCE) && process.env.COVE_RESTORE_DRILL !== '1') {
 let targetAdmin;
 let app;
 try {
+  const sourceDb = admin(SOURCE);
+  await sourceDb.connect();
+  const sourceSafety = await readSafetySnapshot(sourceDb);
+  await sourceDb.end().catch(() => undefined);
+  const safetyRows =
+    sourceSafety.users.length +
+    sourceSafety.audit.length +
+    sourceSafety.bans.length +
+    sourceSafety.timeouts.length;
+  if (safetyRows === 0 && process.env.COVE_RESTORE_ALLOW_EMPTY_SAFETY !== '1') {
+    throw new Error(
+      'the source has no safety records; seed a suspended account, audit entry, ban and timeout first',
+    );
+  }
+  note(true, 'the source safety records were read', `${sourceSafety.users.length} suspended account(s)`);
+
   const backup = await run(process.execPath, ['scripts/backup.mjs'], {
     DATABASE_URL: SOURCE,
     BACKUP_DIR: work,
@@ -150,6 +195,21 @@ try {
     }
   }
   note(mismatches === 0, 'every table has the same row count as the backup');
+  const copySafety = await readSafetySnapshot(copy);
+  note(
+    JSON.stringify(copySafety) === JSON.stringify(sourceSafety),
+    'the restored safety records match the source',
+    `users=${copySafety.users.length} audit=${copySafety.audit.length} bans=${copySafety.bans.length} timeouts=${copySafety.timeouts.length}`,
+  );
+  const dangling = await copy.query(
+    `SELECT count(*)::int AS n FROM users u
+       LEFT JOIN users op ON op.id = u.suspended_by
+      WHERE u.suspended_by IS NOT NULL AND op.id IS NULL`,
+  );
+  note(
+    Number(dangling.rows[0]?.n ?? 0) === 0,
+    'no restored suspension points at a missing operator',
+  );
   await copy.end();
 
   const port = await freePort();

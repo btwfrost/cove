@@ -1,6 +1,11 @@
 import { all, one, pickColor, run } from '../../db.mjs';
 import { broadcastChannel, broadcastGuild, sendToUser } from '../../hub.mjs';
-import { invalidateGuildCache, leaveGuildRooms, leaveGuildRoomsAll } from '../../rooms.mjs';
+import {
+  guildVoiceEntries,
+  invalidateGuildCache,
+  leaveGuildRooms,
+  leaveGuildRoomsAll,
+} from '../../rooms.mjs';
 import { planMaxGuilds } from '../../billing.mjs';
 import { postEveryPeer } from '../../bus.mjs';
 import { cleanGuildName } from '../../names.mjs';
@@ -144,7 +149,9 @@ export function addGuildCoreRoutes(router, deps) {
     if (guild.owner_id !== req.user.id)
       return fail(res, 403, 'Only the owner can delete this server.');
 
-    for (const entry of await leaveGuildRoomsAll(guildId)) {
+    const captured = await guildVoiceEntries(guildId);
+    await leaveGuildRoomsAll(guildId);
+    for (const entry of captured.entries) {
       await broadcastGuild(guildId, {
         type: 'voice:leave',
         channelId: entry.channelId,
@@ -154,7 +161,10 @@ export function addGuildCoreRoutes(router, deps) {
     await broadcastGuild(guildId, { type: 'guild:delete', guildId });
     await run('DELETE FROM guilds WHERE id = $1', [guildId]);
     invalidateGuildCache();
-    void postEveryPeer('/internal/evict-voice', { guildId }).catch(() => undefined);
+    void postEveryPeer('/internal/evict-voice', {
+      guildId,
+      channelIds: captured.channelIds,
+    }).catch(() => undefined);
     res.json({ ok: true });
   });
 
@@ -173,7 +183,9 @@ export function addGuildCoreRoutes(router, deps) {
     const people = members.filter((member) => !member.is_bot);
 
     if (people.length <= 1) {
-      for (const entry of await leaveGuildRoomsAll(guildId)) {
+      const captured = await guildVoiceEntries(guildId);
+      await leaveGuildRoomsAll(guildId);
+      for (const entry of captured.entries) {
         await broadcastGuild(guildId, {
           type: 'voice:leave',
           channelId: entry.channelId,
@@ -182,8 +194,12 @@ export function addGuildCoreRoutes(router, deps) {
       }
       await broadcastGuild(guildId, { type: 'guild:delete', guildId });
       await run('DELETE FROM guilds WHERE id = $1', [guildId]);
-      void postEveryPeer('/internal/evict-voice', { guildId }).catch(() => undefined);
+      void postEveryPeer('/internal/evict-voice', {
+        guildId,
+        channelIds: captured.channelIds,
+      }).catch(() => undefined);
     } else {
+      const captured = await guildVoiceEntries(guildId, req.user.id);
       await run('DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
         guildId,
         req.user.id,
@@ -192,12 +208,12 @@ export function addGuildCoreRoutes(router, deps) {
         guildId,
         req.user.id,
       ]);
-      for (const roomId of await leaveGuildRooms(req.user.id, guildId)) {
-        await broadcastChannel(roomId, guildId, {
-          type: 'voice:leave',
-          channelId: roomId,
-          userId: req.user.id,
-        });
+      invalidateGuildCache(req.user.id);
+      await leaveGuildRooms(req.user.id, guildId);
+      for (const entry of captured.entries) {
+        const payload = { type: 'voice:leave', channelId: entry.channelId, userId: req.user.id };
+        await broadcastChannel(entry.channelId, guildId, payload);
+        sendToUser(req.user.id, payload);
       }
       if (mine.role === 'owner') {
         const next = people.find((m) => m.user_id !== req.user.id);

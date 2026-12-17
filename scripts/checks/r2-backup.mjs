@@ -32,6 +32,13 @@ const mediaId = crypto.randomUUID();
 const userId = crypto.randomUUID();
 const operatorUserId = crypto.randomUUID();
 const suspendedUserId = crypto.randomUUID();
+const guildId = crypto.randomUUID();
+const auditId = crypto.randomUUID();
+const seedAt = Date.now();
+const suspendedUntil = seedAt + 24 * 60 * 60 * 1000;
+const timeoutUntil = seedAt + 3 * 60 * 60 * 1000;
+const suspensionReason = 'Backup order test';
+const banReason = 'Safety backup ban';
 const mediaKey = `media/${mediaId}`;
 const mediaBytes = Buffer.from('Cove R2 backup test bytes \u0000\u00ff\u0010 end', 'utf8');
 let failures = 0;
@@ -51,6 +58,74 @@ async function connect(url) {
   const client = new pg.Client({ connectionString: url, ssl });
   await client.connect();
   return client;
+}
+
+async function checkSafetyRestore(client, label) {
+  const suspended = await client.query(
+    `SELECT u.id, u.suspended_at, u.suspended_until, u.suspension_reason, u.suspended_by,
+            op.username AS operator_username, op.display_name AS operator_name
+       FROM users u LEFT JOIN users op ON op.id = u.suspended_by
+      WHERE u.id = $1`,
+    [suspendedUserId],
+  );
+  const row = suspended.rows[0];
+  note(
+    row?.suspended_by === operatorUserId &&
+      Number(row?.suspended_at) === seedAt &&
+      Number(row?.suspended_until) === suspendedUntil &&
+      row?.suspension_reason === suspensionReason &&
+      row?.operator_username === `r2op_${stamp}` &&
+      row?.operator_name === 'R2 Operator',
+    `${label} keeps the full suspension record and operator link`,
+  );
+  const audit = await client.query(
+    `SELECT actor_id, actor_name, action, target_type, target_id, target_name, reason, detail
+       FROM operator_audit WHERE id = $1`,
+    [auditId],
+  );
+  const auditRow = audit.rows[0];
+  note(
+    auditRow?.actor_id === operatorUserId &&
+      auditRow?.actor_name === 'R2 Operator' &&
+      auditRow?.action === 'suspend_user' &&
+      auditRow?.target_type === 'user' &&
+      auditRow?.target_id === suspendedUserId &&
+      auditRow?.target_name === `@r2sus_${stamp}` &&
+      auditRow?.reason === suspensionReason &&
+      auditRow?.detail === 'Suspended for 24 hour(s)',
+    `${label} keeps the operator audit entry`,
+  );
+  const ban = await client.query(
+    `SELECT banned_by, reason, created_at FROM guild_bans
+      WHERE guild_id = $1 AND user_id = $2`,
+    [guildId, suspendedUserId],
+  );
+  note(
+    ban.rows[0]?.banned_by === operatorUserId &&
+      ban.rows[0]?.reason === banReason &&
+      Number(ban.rows[0]?.created_at) === seedAt,
+    `${label} keeps the server ban and its moderator`,
+  );
+  const timeout = await client.query(
+    `SELECT moderator_id, until, created_at FROM guild_timeouts
+      WHERE guild_id = $1 AND user_id = $2`,
+    [guildId, userId],
+  );
+  note(
+    timeout.rows[0]?.moderator_id === operatorUserId &&
+      Number(timeout.rows[0]?.until) === timeoutUntil &&
+      Number(timeout.rows[0]?.created_at) === seedAt,
+    `${label} keeps the server timeout and its moderator`,
+  );
+  const dangling = await client.query(
+    `SELECT count(*)::int AS n FROM users u
+       LEFT JOIN users op ON op.id = u.suspended_by
+      WHERE u.suspended_by IS NOT NULL AND op.id IS NULL`,
+  );
+  note(
+    Number(dangling.rows[0]?.n ?? 0) === 0,
+    `${label} leaves no suspension pointing at a missing operator`,
+  );
 }
 
 function run(command, args, env) {
@@ -143,12 +218,11 @@ try {
     await sourceClient.query(
       `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
        VALUES ($1, $2, 'R2 Owner', 'x', '#3ee0bb', '1000', 'online', $3)`,
-      [userId, `r2_${stamp}`, Date.now()],
+      [userId, `r2_${stamp}`, seedAt],
     );
     // The operator row is created later than the suspended row and uses a
     // custom username. Backup must still write the operator first so the
     // suspended_by foreign key restores cleanly.
-    const seedAt = Date.now();
     await sourceClient.query(
       `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
        VALUES ($1, $2, 'R2 Operator', 'x', '#3ee0bb', '1001', 'online', $3),
@@ -163,9 +237,40 @@ try {
       ],
     );
     await sourceClient.query(
-      `UPDATE users SET suspended_at = $1, suspension_reason = 'Backup order test', suspended_by = $2
-        WHERE id = $3`,
-      [seedAt, operatorUserId, suspendedUserId],
+      `UPDATE users
+          SET suspended_at = $1, suspended_until = $2, suspension_reason = $3,
+              suspended_by = $4
+        WHERE id = $5`,
+      [seedAt, suspendedUntil, suspensionReason, operatorUserId, suspendedUserId],
+    );
+    await sourceClient.query(
+      `INSERT INTO guilds (id, name, icon_color, owner_id, created_at)
+       VALUES ($1, 'R2 Safety Server', '#3ee0bb', $2, $3)`,
+      [guildId, userId, seedAt],
+    );
+    await sourceClient.query(
+      `INSERT INTO guild_bans (guild_id, user_id, banned_by, reason, created_at)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [guildId, suspendedUserId, operatorUserId, banReason, seedAt],
+    );
+    await sourceClient.query(
+      `INSERT INTO guild_timeouts (guild_id, user_id, until, moderator_id, created_at)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [guildId, userId, timeoutUntil, operatorUserId, seedAt],
+    );
+    await sourceClient.query(
+      `INSERT INTO operator_audit
+         (id, actor_id, actor_name, action, target_type, target_id, target_name, reason, detail, created_at)
+       VALUES ($1, $2, 'R2 Operator', 'suspend_user', 'user', $3, $4, $5, $6, $7)`,
+      [
+        auditId,
+        operatorUserId,
+        suspendedUserId,
+        `@r2sus_${stamp}`,
+        suspensionReason,
+        'Suspended for 24 hour(s)',
+        seedAt,
+      ],
     );
     await sourceClient.query(
       `INSERT INTO media (id, owner_id, kind, mime, bytes, url, size, created_at, name)
@@ -225,6 +330,17 @@ try {
     operatorIndex !== -1 && suspendedIndex !== -1 && operatorIndex < suspendedIndex,
     'backup writes the suspended_by operator before the suspended user',
   );
+  const safetyLines = (table) => lines.filter((entry) => entry.table === table);
+  note(
+    safetyLines('operator_audit').some((entry) => entry.row.id === auditId) &&
+      safetyLines('guild_bans').some(
+        (entry) => entry.row.guild_id === guildId && entry.row.user_id === suspendedUserId,
+      ) &&
+      safetyLines('guild_timeouts').some(
+        (entry) => entry.row.guild_id === guildId && entry.row.user_id === userId,
+      ),
+    'backup includes the safety audit, ban and timeout records',
+  );
   const mediaEntry = lines.find((entry) => entry.media);
   note(Boolean(mediaEntry), 'the backup includes the R2 media object');
   note(
@@ -264,6 +380,7 @@ try {
   try {
     const row = await r2Check.query('SELECT url, bytes FROM media WHERE id = $1', [mediaId]);
     note(row.rows[0]?.url === mediaKey && row.rows[0]?.bytes == null, 'the restored R2 row keeps its key');
+    await checkSafetyRestore(r2Check, 'R2 restore');
   } finally {
     await r2Check.end().catch(() => undefined);
   }
@@ -291,6 +408,7 @@ try {
       restoredSuspended.rows[0]?.suspended_by === operatorUserId,
       'restore keeps the suspended user link',
     );
+    await checkSafetyRestore(pgCheck, 'Postgres restore');
     const carried = await pgCheck.query(
       `SELECT (SELECT count(*) FROM guild_templates)::int AS templates,
               (SELECT count(*) FROM metric_once)::int AS metrics,

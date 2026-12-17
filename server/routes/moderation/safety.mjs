@@ -6,7 +6,7 @@ import { postEveryPeer } from '../../bus.mjs';
 import {
   clearVoiceChannels,
   guildMemberIds,
-  guildRoomsForDelete,
+  guildVoiceEntries,
   invalidateGuildCache,
 } from '../../rooms.mjs';
 import { dmMemberIds, dmPayload } from '../../dm.mjs';
@@ -315,11 +315,11 @@ export function registerSafetyRoutes(router, deps) {
       guild.id,
     ]);
     const members = Number(count?.n ?? 0);
-    // Capture the audience and the voice rooms before the delete removes the
-    // rows that the lookups read. The cached member ids also survive until the
-    // cache is cleared below.
+    // Capture the audience and every voice room, including rooms on other
+    // machines, before the delete removes the rows that the lookups read.
+    // The cached member ids also survive until the cache is cleared below.
     const memberIds = await guildMemberIds(guild.id);
-    const rooms = await guildRoomsForDelete(guild.id);
+    const { channelIds, entries } = await guildVoiceEntries(guild.id);
     await tx(async (client) => {
       await client.query('DELETE FROM guilds WHERE id = $1', [guild.id]);
       await writeOperatorAudit(
@@ -335,8 +335,8 @@ export function registerSafetyRoutes(router, deps) {
         client,
       );
     });
-    clearVoiceChannels(rooms.channels);
-    for (const entry of rooms.entries) {
+    clearVoiceChannels(channelIds);
+    for (const entry of entries) {
       sendToUsers(memberIds, {
         type: 'voice:leave',
         channelId: entry.channelId,
@@ -345,7 +345,11 @@ export function registerSafetyRoutes(router, deps) {
     }
     sendToUsers(memberIds, { type: 'guild:delete', guildId: guild.id });
     invalidateGuildCache();
-    void postEveryPeer('/internal/evict-voice', { guildId: guild.id }).catch(() => undefined);
+    // Pass the channel ids too: the peer cannot look them up after the guild
+    // row and its channels are gone.
+    void postEveryPeer('/internal/evict-voice', { guildId: guild.id, channelIds }).catch(
+      () => undefined,
+    );
     res.json({ ok: true, guildId: guild.id });
   });
 

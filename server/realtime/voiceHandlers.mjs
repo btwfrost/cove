@@ -66,7 +66,7 @@ export function createVoiceHandlers({ user, userId }) {
         : 2
       : MAX_PARTICIPANTS;
     const existing = (await roomMembersAll(roomId)).filter((id) => id !== userId).length;
-    if (access.dm ? existing >= dmCap : existing >= MAX_PARTICIPANTS - 1) {
+    if (access.dm ? existing >= dmCap : existing >= MAX_PARTICIPANTS) {
       sendToUser(userId, {
         type: 'voice:error',
         message: access.dm

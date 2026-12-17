@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import { all, one, run } from '../../db.mjs';
+import { postEveryPeer } from '../../bus.mjs';
 import { broadcastGuild } from '../../hub.mjs';
+import { guildVoiceEntries, leaveChannelRooms } from '../../rooms.mjs';
 import { cleanChannelName, cleanVoiceName } from '../../names.mjs';
 import {
   ROLE_ADMIN,
@@ -282,13 +284,36 @@ export function addGuildChannelRoutes(router, deps) {
       if (texts.n <= 1) return fail(res, 400, 'Keep at least one text channel.');
     }
 
+    const roomEntries =
+      channel.type === 'voice'
+        ? (await guildVoiceEntries(channel.guild_id)).entries.filter(
+            (entry) => entry.channelId === channel.id,
+          )
+        : [];
     await run('DELETE FROM channels WHERE id = $1', [channel.id]);
+    // A deleted voice channel must not leave seats behind, even for a client
+    // that ignores channel:delete. Tell everyone in the guild that each seat
+    // left, then clear the same room on the other machines.
+    leaveChannelRooms(channel.id);
+    for (const entry of roomEntries) {
+      await broadcastGuild(channel.guild_id, {
+        type: 'voice:leave',
+        channelId: entry.channelId,
+        userId: entry.userId,
+      });
+    }
     await auditLog(channel.guild_id, req.user.id, 'channel_delete', channel.id, channel.name);
     await broadcastGuild(channel.guild_id, {
       type: 'channel:delete',
       guildId: channel.guild_id,
       channelId: channel.id,
     });
+    if (channel.type === 'voice') {
+      void postEveryPeer('/internal/evict-voice', {
+        guildId: channel.guild_id,
+        channelId: channel.id,
+      }).catch(() => undefined);
+    }
     res.json({ ok: true });
   });
 }

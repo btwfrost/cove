@@ -8,8 +8,8 @@
 import { BUS_ON, MACHINE_ID, busSecretMatches } from './bus.mjs';
 import { closeSessionSockets, closeUserSockets, deliverLocal, localOnlineIds } from './hub.mjs';
 import {
-  guildMemberIds,
   invalidateGuildCache,
+  leaveChannelRooms,
   leaveGuildRooms,
   leaveGuildRoomsAll,
   roomSnapshot,
@@ -104,25 +104,41 @@ export function createBusRouter(express) {
   router.post('/internal/evict-voice', async (req, res) => {
     const guildId = String(req.body?.guildId ?? '');
     const userId = req.body?.userId ? String(req.body.userId) : null;
-    if (!guildId || guildId.length > 64 || (userId && userId.length > 64)) {
+    const channelId = req.body?.channelId ? String(req.body.channelId) : null;
+    const rawChannelIds = req.body?.channelIds;
+    const hasChannelIds = rawChannelIds !== undefined;
+    if (hasChannelIds && !Array.isArray(rawChannelIds)) {
       return res.status(400).json({ error: 'bad voice eviction' });
     }
-    const left = userId
-      ? (await leaveGuildRooms(userId, guildId)).map((channelId) => ({ channelId, userId }))
-      : await leaveGuildRoomsAll(guildId);
-    if (left.length) {
-      const members = await guildMemberIds(guildId);
-      for (const entry of left) {
-        deliverLocal(members, {
-          type: 'voice:leave',
-          channelId: entry.channelId,
-          userId: entry.userId,
-        });
-      }
+    const channelIds = hasChannelIds
+      ? rawChannelIds
+          .filter((id) => typeof id === 'string' && id.length > 0 && id.length <= 64)
+          .slice(0, 1_000)
+      : [];
+    if (
+      !guildId ||
+      guildId.length > 64 ||
+      (userId && userId.length > 64) ||
+      (channelId && channelId.length > 64)
+    ) {
+      return res.status(400).json({ error: 'bad voice eviction' });
     }
-    if (userId) deliverLocal([userId], { type: 'guild:removed', guildId });
+    // The machine that started the action already told clients about the
+    // leaves. This side only clears its own room state, so clients do not get
+    // the same voice:leave twice. An explicit empty channelIds list is a
+    // no-op, not a request to clear every room in the guild.
+    let left = 0;
+    if (hasChannelIds) {
+      for (const id of channelIds) left += leaveChannelRooms(id).length;
+    } else if (channelId) {
+      left = leaveChannelRooms(channelId).length;
+    } else if (userId) {
+      left = (await leaveGuildRooms(userId, guildId)).length;
+    } else {
+      left = (await leaveGuildRoomsAll(guildId)).length;
+    }
     invalidateGuildCache(userId || undefined);
-    return res.json({ left: left.length });
+    return res.json({ left });
   });
 
   return router;

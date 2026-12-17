@@ -25,6 +25,7 @@ import { checkRailFolders } from './specs/folders.mjs';
 import { checkPublicPages } from './specs/publicPages.mjs';
 import { checkOperatorInbox } from './specs/operatorInbox.mjs';
 import { checkInteractions } from './specs/interactions.mjs';
+import { checkLiveVoice } from './specs/voiceLive.mjs';
 
 const STEPS = [
   {
@@ -161,6 +162,12 @@ const STEPS = [
     run: checkInteractions,
     needs: ['setup'],
   },
+  {
+    id: 'voice-live',
+    label: 'live voice UI events',
+    run: checkLiveVoice,
+    needs: ['setup'],
+  },
 ];
 
 const ALL_MESSAGE_STEPS = ['messages-core', 'messages-threads', 'messages-library'];
@@ -183,6 +190,7 @@ const ALIASES = {
   keyboard: ['interactions'],
   offline: ['interactions'],
   menus: ['interactions'],
+  voice: ['voice-live'],
 };
 
 function resolveSteps(requested = []) {

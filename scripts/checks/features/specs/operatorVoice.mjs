@@ -110,6 +110,13 @@ export async function runOperatorVoiceChecks(ctx) {
     await ownerSocket.next(
       (data) => data.type === 'guild:delete' && data.guildId === takeGuild.id,
     );
+    const staleInvite = await apiFetch(base, `/api/invites/${invite}`, { cookie: member });
+    assert.equal(staleInvite.status, 404, 'the old invite is gone after a server takedown');
+    const staleJoin = await apiFetch(base, `/api/invites/${invite}`, {
+      method: 'POST',
+      cookie: member,
+    });
+    assert.equal(staleJoin.status, 404, 'the old invite cannot be used after a server takedown');
   } finally {
     ownerSocket.ws.close();
     memberSocket.ws.close();

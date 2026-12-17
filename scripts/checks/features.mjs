@@ -28,6 +28,9 @@ import { runGroupNoticeInviteCallChecks } from './features/specs/noticesCalls.mj
 import { runReportAndSessionChecks } from './features/specs/reportsDevices.mjs';
 import { runDraftAndScheduledChecks } from './features/specs/draftsScheduled.mjs';
 import { runAppearanceLayoutAndPageChecks } from './features/specs/appearancePages.mjs';
+import { runModerationVoiceChecks } from './features/specs/moderationVoice.mjs';
+import { runSafetyApiChecks } from './features/specs/safetyApi.mjs';
+import { runVoicePeerChecks } from './features/specs/voicePeers.mjs';
 import { runOperatorVoiceChecks } from './features/specs/operatorVoice.mjs';
 
 const STEPS = [
@@ -47,6 +50,9 @@ const STEPS = [
   ['reportsDevices.mjs — reports and sessions', runReportAndSessionChecks],
   ['draftsScheduled.mjs — drafts and scheduled', runDraftAndScheduledChecks],
   ['appearancePages.mjs — appearance, layout and pages', runAppearanceLayoutAndPageChecks],
+  ['moderationVoice.mjs — live voice events on moderation actions', runModerationVoiceChecks],
+  ['safetyApi.mjs — operator safety API matrix', runSafetyApiChecks],
+  ['voicePeers.mjs — two-machine voice and safety events', runVoicePeerChecks],
   ['operatorVoice.mjs — live voice events on operator actions', runOperatorVoiceChecks],
 ];
 

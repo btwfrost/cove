@@ -1,7 +1,8 @@
 // Guild membership helpers, member payloads and membership-change broadcasts.
 import { one, run } from '../db.mjs';
+import { postEveryPeer } from '../bus.mjs';
 import { broadcastChannel, broadcastGuild, sendToUser } from '../hub.mjs';
-import { invalidateGuildCache, leaveGuildRooms } from '../rooms.mjs';
+import { guildVoiceEntries, invalidateGuildCache, leaveGuildRooms } from '../rooms.mjs';
 import { baseBits, namesFromBits } from '../perms.mjs';
 import { publicUser } from '../public.mjs';
 import { now } from './constants.mjs';
@@ -33,14 +34,24 @@ export async function afterMembershipChange(guildId, removedUserId, roleChangeFo
   });
   if (removedUserId) {
     // A kicked member must leave this server's voice, but a call in another
-    // server stays open.
-    for (const roomId of await leaveGuildRooms(removedUserId, guildId)) {
-      await broadcastChannel(roomId, guildId, {
+    // server stays open. The removed member is already out of the member list,
+    // so send their own leave event directly; otherwise their client stays in
+    // the call until the socket closes.
+    const captured = await guildVoiceEntries(guildId, removedUserId);
+    await leaveGuildRooms(removedUserId, guildId);
+    for (const entry of captured.entries) {
+      const payload = {
         type: 'voice:leave',
-        channelId: roomId,
+        channelId: entry.channelId,
         userId: removedUserId,
-      });
+      };
+      await broadcastChannel(entry.channelId, guildId, payload);
+      sendToUser(removedUserId, payload);
     }
+    // Another machine may hold this person's voice seat.
+    void postEveryPeer('/internal/evict-voice', { guildId, userId: removedUserId }).catch(
+      () => undefined,
+    );
     sendToUser(removedUserId, { type: 'guild:removed', guildId });
   }
 }

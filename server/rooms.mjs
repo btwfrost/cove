@@ -1,5 +1,5 @@
 import { all, one } from './db.mjs';
-import { remoteVoiceMembers } from './bus.mjs';
+import { forgetRemoteVoice, remoteVoiceMembers } from './bus.mjs';
 
 const MAX_PARTICIPANTS = 8;
 
@@ -68,21 +68,35 @@ export async function leaveGuildRoomsAll(guildId) {
   return left;
 }
 
-/** Reads the local voice rooms of a server before its channel rows go away. */
-export async function guildRoomsForDelete(guildId) {
-  const channels = [];
-  const entries = [];
-  for (const [channelId, users] of voiceRooms) {
-    if ((await guildIdForChannel(channelId)) !== guildId) continue;
-    channels.push(channelId);
-    for (const userId of [...users.keys()]) entries.push({ channelId, userId });
-  }
-  return { channels, entries };
+/**
+ * Every voice seat in a server, across this machine and the others. Call
+ * before deleting channels or the guild, because the lookups read those rows.
+ */
+export async function guildVoiceEntries(guildId, userId = null) {
+  const rows = await all("SELECT id FROM channels WHERE guild_id = $1 AND type = 'voice'", [
+    guildId,
+  ]);
+  const channelIds = new Set(rows.map((row) => row.id));
+  forgetRemoteVoice();
+  const entries = (await roomSnapshotAll()).filter(
+    (entry) =>
+      channelIds.has(entry.channelId) && (userId === null || entry.userId === userId),
+  );
+  return { channelIds: [...channelIds], entries };
 }
 
-/** Clears local voice rooms captured by guildRoomsForDelete. */
+/** Clears local voice rooms by channel id. */
 export function clearVoiceChannels(channelIds) {
   for (const channelId of channelIds) voiceRooms.delete(channelId);
+}
+
+/** Empties one local voice room and returns the seats that were removed. */
+export function leaveChannelRooms(channelId) {
+  const users = voiceRooms.get(channelId);
+  if (!users) return [];
+  const left = [...users.keys()].map((userId) => ({ channelId, userId }));
+  voiceRooms.delete(channelId);
+  return left;
 }
 
 export function leaveAllRooms(userId) {

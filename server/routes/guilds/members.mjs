@@ -1,6 +1,7 @@
 import { all, one, run, tx } from '../../db.mjs';
+import { postEveryPeer } from '../../bus.mjs';
 import { broadcastChannel, broadcastGuild } from '../../hub.mjs';
-import { leaveGuildRooms } from '../../rooms.mjs';
+import { guildVoiceEntries, leaveGuildRooms } from '../../rooms.mjs';
 import { mediaUrl } from '../../public.mjs';
 import {
   ROLE_ADMIN,
@@ -136,13 +137,16 @@ export function addGuildMemberRoutes(router, deps) {
 
     // A timed-out person must also leave voice. They can rejoin when it ends.
     if (until) {
-      for (const roomId of await leaveGuildRooms(userId, guildId)) {
-        await broadcastChannel(roomId, guildId, {
+      const captured = await guildVoiceEntries(guildId, userId);
+      await leaveGuildRooms(userId, guildId);
+      for (const entry of captured.entries) {
+        await broadcastChannel(entry.channelId, guildId, {
           type: 'voice:leave',
-          channelId: roomId,
+          channelId: entry.channelId,
           userId,
         });
       }
+      void postEveryPeer('/internal/evict-voice', { guildId, userId }).catch(() => undefined);
     }
 
     const reason = clean(req.body?.reason, 200) || null;

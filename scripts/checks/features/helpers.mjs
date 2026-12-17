@@ -2,6 +2,7 @@
 // uploads, the mock Discord API and the live socket wrapper.
 
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import http from 'node:http';
 import net from 'node:net';
 import pg from 'pg';
@@ -189,9 +190,79 @@ function createSocketFor(base) {
         };
       });
     }
+    const closed = new Promise((resolve) => {
+      ws.once('close', (code) => resolve(code));
+    });
     await next((data) => data.type === 'ready');
-    return { ws, next };
+    return {
+      ws,
+      next,
+      closed,
+      /** Every frame received so far, for duplicate and ordering checks. */
+      events: queue,
+      clear() {
+        queue.length = 0;
+      },
+    };
   };
+}
+
+/** Inserts a disposable person and an already signed-in session. */
+async function createUserWithSession(db, passwordHash, label, now = Date.now()) {
+  const id = crypto.randomUUID();
+  const username = `${label}_${crypto.randomBytes(3).toString('hex')}`.toLowerCase();
+  const displayName = `Check ${label}`;
+  const token = crypto.randomBytes(32).toString('base64url');
+  await db.run(
+    `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
+     VALUES ($1, $2, $3, $4, '#3ee0bb', '1000', 'online', $5)`,
+    [id, username, displayName, passwordHash, now],
+  );
+  await db.run(
+    `INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+     VALUES ($1, $2, $3, 'feature check', $3)`,
+    [token, id, now],
+  );
+  return { id, username, displayName, token, cookie: `cove_session=${token}` };
+}
+
+/** Opens a socket and reports whether it became ready or closed/refused. */
+function probeSocket(base, cookie, ms = 3000) {
+  return new Promise((resolve) => {
+    const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, {
+      headers: cookie ? { cookie } : {},
+    });
+    let ready = false;
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        if (ws.readyState === 1) ws.close();
+        else ws.terminate();
+      } catch {
+        /* already gone */
+      }
+      resolve(result);
+    };
+    const timer = setTimeout(() => finish({ ready, code: 0, timedOut: true }), ms);
+    ws.on('message', (raw) => {
+      try {
+        const data = JSON.parse(String(raw));
+        if (data.type === 'ready') {
+          ready = true;
+          finish({ ready: true, code: 0, timedOut: false });
+        }
+      } catch {
+        /* not JSON */
+      }
+    });
+    ws.on('close', (code) => finish({ ready, code, timedOut: false }));
+    ws.on('error', () => {
+      /* the close event carries the result */
+    });
+  });
 }
 
 export {
@@ -209,4 +280,6 @@ export {
   MOCK_GUILD_ID,
   startDiscordMock,
   createSocketFor,
+  probeSocket,
+  createUserWithSession,
 };
