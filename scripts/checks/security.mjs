@@ -41,23 +41,39 @@ function check(name, ok, detail = '') {
   }
 }
 
-async function prepareDatabase() {
+async function databaseClient() {
   const { default: pg } = await import('pg');
   const local = /127\.0\.0\.1|localhost/.test(String(process.env.DATABASE_URL));
   const ssl = local ? false : { rejectUnauthorized: false };
-  for (const dbName of [DB_NAME]) {
-    const admin = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl });
-    await admin.connect();
-    const exists = await admin.query('SELECT 1 AS ok FROM pg_database WHERE datname = $1', [dbName]);
-    if (exists.rowCount === 0) await admin.query(`CREATE DATABASE ${dbName}`);
-    await admin.end();
+  return new pg.Client({ connectionString: process.env.DATABASE_URL, ssl });
+}
 
-    const fresh = new pg.Client({ connectionString: testUrl, ssl });
-    await fresh.connect();
-    await fresh.query('DROP SCHEMA IF EXISTS public CASCADE');
-    await fresh.query('CREATE SCHEMA public');
-    await fresh.end();
+async function dropDatabase() {
+  try {
+    const admin = await databaseClient();
+    await admin.connect();
+    await admin.query(`DROP DATABASE IF EXISTS "${DB_NAME}" WITH (FORCE)`);
+    await admin.end();
+  } catch {
+    /* best effort */
   }
+}
+
+async function prepareDatabase() {
+  const admin = await databaseClient();
+  await admin.connect();
+  const exists = await admin.query('SELECT 1 AS ok FROM pg_database WHERE datname = $1', [DB_NAME]);
+  if (exists.rowCount === 0) await admin.query(`CREATE DATABASE ${DB_NAME}`);
+  await admin.end();
+
+  const { default: pg } = await import('pg');
+  const local = /127\.0\.0\.1|localhost/.test(String(process.env.DATABASE_URL));
+  const ssl = local ? false : { rejectUnauthorized: false };
+  const fresh = new pg.Client({ connectionString: testUrl, ssl });
+  await fresh.connect();
+  await fresh.query('DROP SCHEMA IF EXISTS public CASCADE');
+  await fresh.query('CREATE SCHEMA public');
+  await fresh.end();
 }
 
 await prepareDatabase();
@@ -175,22 +191,10 @@ function uploadStatusBeforeBody(route, cookie, declaredBytes) {
 const up = await waitForHealth();
 check('server boots on a fresh database', up, serverLog.slice(-400));
 if (!up) {
-  
-// Drop the temporary database now that its client is closed.
-try {
-  const { default: pg } = await import('pg');
-  const local = /127.0.0.1|localhost/.test(String(process.env.DATABASE_URL));
-  const ssl = local ? false : { rejectUnauthorized: false };
-  const admin = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl });
-  await admin.connect();
-  await admin.query(`DROP DATABASE IF EXISTS "${DB_NAME}" WITH (FORCE)`);
-  await admin.end();
-} catch {
-  // Best effort: a busy connection is not a failed check.
-}
-
-server.kill();
+  server.kill();
   stub.close();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  await dropDatabase();
   process.exit(1);
 }
 
@@ -362,27 +366,26 @@ const media = await call('POST', '/api/media?kind=message', {
   headers: { 'content-type': 'image/png' },
   raw: Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'),
 });
-if (media.status === 201) {
-  const id = media.data.media.id;
-  const anonymous = await fetch(`${base}/api/media/${id}`);
-  check(
-    'a chat picture needs a signed-in viewer',
-    anonymous.status === 401,
-    String(anonymous.status),
-  );
-  await anonymous.arrayBuffer();
-  const signedIn = await fetch(`${base}/api/media/${id}`, { headers: { cookie: cookieA } });
-  check(
-    'media is served with nosniff and a fixed type',
+const mediaId = media.data?.media?.id;
+const anonymous = mediaId ? await fetch(`${base}/api/media/${mediaId}`) : null;
+check(
+  'a chat picture needs a signed-in viewer',
+  Boolean(mediaId) && anonymous.status === 401,
+  mediaId ? String(anonymous.status) : `upload ${media.status}`,
+);
+if (anonymous) await anonymous.arrayBuffer();
+const signedIn = mediaId ? await fetch(`${base}/api/media/${mediaId}`, { headers: { cookie: cookieA } }) : null;
+check(
+  'media is served with nosniff and a fixed type',
+  Boolean(mediaId) &&
     signedIn.status === 200 &&
-      signedIn.headers.get('x-content-type-options') === 'nosniff' &&
-      ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(
-        signedIn.headers.get('content-type'),
-      ),
-    `${signedIn.status} ${signedIn.headers.get('content-type')}`,
-  );
-  await signedIn.arrayBuffer();
-}
+    signedIn.headers.get('x-content-type-options') === 'nosniff' &&
+    ['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(
+      signedIn.headers.get('content-type'),
+    ),
+  signedIn ? `${signedIn.status} ${signedIn.headers.get('content-type')}` : `upload ${media.status}`,
+);
+if (signedIn) await signedIn.arrayBuffer();
 
 const home = await fetch(`${base}/`);
 await home.arrayBuffer();
@@ -522,19 +525,7 @@ try {
 server.kill();
 stub.close();
 await new Promise((resolve) => setTimeout(resolve, 200));
-
-// Drop the temporary database once nothing is connected to it.
-try {
-  const { default: pg } = await import('pg');
-  const local = /127.0.0.1|localhost/.test(String(process.env.DATABASE_URL));
-  const ssl = local ? false : { rejectUnauthorized: false };
-  const admin = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl });
-  await admin.connect();
-  await admin.query(`DROP DATABASE IF EXISTS "${DB_NAME}" WITH (FORCE)`);
-  await admin.end();
-} catch {
-  /* best effort */
-}
+await dropDatabase();
 
 console.log(failures === 0 ? 'all security checks passed' : failures + ' security check(s) failed');
 process.exit(failures === 0 ? 0 : 1);

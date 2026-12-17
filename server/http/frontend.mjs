@@ -12,6 +12,8 @@ import { createShell } from './shell.mjs';
 import { publicPageLimit } from './middleware.mjs';
 import { PUBLIC_CSS_FILE, PUBLIC_CSS_VERSION } from '../publicCss.mjs';
 
+const REVALIDATE_CACHE = 'public, max-age=0, s-maxage=60, stale-while-revalidate=300';
+
 export function installServiceWorkerRoute(app, { dist }) {
   // Cloudflare gives .js files a four-hour browser cache, which kept an old
   // service worker alive after a deploy. This path has no extension, so nothing
@@ -41,7 +43,7 @@ export function installFrontendRoutes(app, { dist }) {
         'Cache-Control',
         String(req.query?.v ?? '') === PUBLIC_CSS_VERSION
           ? 'public, max-age=31536000, immutable'
-          : 'public, max-age=0, s-maxage=60, stale-while-revalidate=300',
+          : REVALIDATE_CACHE,
       );
       res.sendFile(PUBLIC_CSS_FILE);
     });
@@ -61,7 +63,7 @@ export function installFrontendRoutes(app, { dist }) {
           if (/\.(webp|png|jpe?g|svg|woff2?)$/i.test(filePath)) {
             res.setHeader(
               'Cache-Control',
-              'public, max-age=0, s-maxage=60, stale-while-revalidate=300',
+              REVALIDATE_CACHE,
             );
           }
           if (filePath.endsWith('index.html')) {
@@ -69,7 +71,7 @@ export function installFrontendRoutes(app, { dist }) {
             // for a minute. Assets are hashed and cached for a year.
             res.setHeader(
               'Cache-Control',
-              'public, max-age=0, s-maxage=60, stale-while-revalidate=300',
+              REVALIDATE_CACHE,
             );
           }
           if (/^public-[a-z-]+\.js$/.test(path.basename(filePath))) {
@@ -77,7 +79,7 @@ export function installFrontendRoutes(app, { dist }) {
             // browser revalidate them so old cached HTML cannot run stale code.
             res.setHeader(
               'Cache-Control',
-              'public, max-age=0, s-maxage=60, stale-while-revalidate=300',
+              REVALIDATE_CACHE,
             );
           }
         },
@@ -91,7 +93,7 @@ export function installFrontendRoutes(app, { dist }) {
       setNoIndex(res);
       res.setHeader(
         'Cache-Control',
-        'public, max-age=0, s-maxage=60, stale-while-revalidate=300',
+        REVALIDATE_CACHE,
       );
       sendShell(res);
     });
@@ -135,7 +137,7 @@ export function installFrontendRoutes(app, { dist }) {
         setNoIndex(res);
         res.setHeader(
           'Cache-Control',
-          'public, max-age=0, s-maxage=60, stale-while-revalidate=300',
+          REVALIDATE_CACHE,
         );
         sendShell(res);
         return;
