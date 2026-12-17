@@ -14,6 +14,10 @@ import { PUBLIC_CSS_FILE, PUBLIC_CSS_VERSION } from '../publicCss.mjs';
 
 const REVALIDATE_CACHE = 'public, max-age=0, s-maxage=60, stale-while-revalidate=300';
 
+function setRevalidate(res) {
+  res.setHeader('Cache-Control', REVALIDATE_CACHE);
+}
+
 export function installServiceWorkerRoute(app, { dist }) {
   // Cloudflare gives .js files a four-hour browser cache, which kept an old
   // service worker alive after a deploy. This path has no extension, so nothing
@@ -39,12 +43,11 @@ export function installFrontendRoutes(app, { dist }) {
     app.get('/public-pages.css', (req, res, next) => {
       if (!PUBLIC_CSS_FILE) return next();
       res.setHeader('Content-Type', 'text/css; charset=utf-8');
-      res.setHeader(
-        'Cache-Control',
-        String(req.query?.v ?? '') === PUBLIC_CSS_VERSION
-          ? 'public, max-age=31536000, immutable'
-          : REVALIDATE_CACHE,
-      );
+      if (String(req.query?.v ?? '') === PUBLIC_CSS_VERSION) {
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      } else {
+        setRevalidate(res);
+      }
       res.sendFile(PUBLIC_CSS_FILE);
     });
     app.use(
@@ -61,26 +64,17 @@ export function installFrontendRoutes(app, { dist }) {
           // ETag, so a deploy that changes the logo or a screenshot shows up
           // instead of a day-old cached copy.
           if (/\.(webp|png|jpe?g|svg|woff2?)$/i.test(filePath)) {
-            res.setHeader(
-              'Cache-Control',
-              REVALIDATE_CACHE,
-            );
+            setRevalidate(res);
           }
           if (filePath.endsWith('index.html')) {
             // The page shell changes only at deploy time, so the edge may keep it
             // for a minute. Assets are hashed and cached for a year.
-            res.setHeader(
-              'Cache-Control',
-              REVALIDATE_CACHE,
-            );
+            setRevalidate(res);
           }
           if (/^public-[a-z-]+\.js$/.test(path.basename(filePath))) {
             // Public page helpers keep their names across deploys. Make the
             // browser revalidate them so old cached HTML cannot run stale code.
-            res.setHeader(
-              'Cache-Control',
-              REVALIDATE_CACHE,
-            );
+            setRevalidate(res);
           }
         },
       }),
@@ -91,10 +85,7 @@ export function installFrontendRoutes(app, { dist }) {
     // one click away from the home page.
     app.get('/app', (_req, res) => {
       setNoIndex(res);
-      res.setHeader(
-        'Cache-Control',
-        REVALIDATE_CACHE,
-      );
+      setRevalidate(res);
       sendShell(res);
     });
 
@@ -135,10 +126,7 @@ export function installFrontendRoutes(app, { dist }) {
       if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
       if (isPrivateAppPath(req.path)) {
         setNoIndex(res);
-        res.setHeader(
-          'Cache-Control',
-          REVALIDATE_CACHE,
-        );
+        setRevalidate(res);
         sendShell(res);
         return;
       }

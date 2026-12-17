@@ -27,7 +27,7 @@
     "check:operator-recovery": "node --env-file-if-exists=.env scripts/checks/operator-recovery.mjs",
     "check:health": "node --test scripts/checks/mail-health.mjs",
     "check:renewals": "node --test scripts/checks/renewals.mjs",
-    "check:regressions": "node --experimental-strip-types --test scripts/checks/regressions.mjs scripts/checks/bus-retry.mjs scripts/checks/html-escape.mjs scripts/checks/voice-monitor.mjs scripts/checks/status-view.mjs",
+    "check:regressions": "node --experimental-strip-types --test scripts/checks/regressions.mjs scripts/checks/bus-retry.mjs scripts/checks/html-escape.mjs scripts/checks/voice-monitor.mjs scripts/checks/status-view.mjs scripts/checks/staging-voice-dryrun.mjs",
     "check:call": "node scripts/checks/call-e2e.mjs",
     "check:ui": "node scripts/checks/ui-followups.mjs",
     "check:ui:roles": "node scripts/checks/ui-followups.mjs roles-inbox",

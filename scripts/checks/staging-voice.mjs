@@ -35,6 +35,13 @@ if (secret.length < 16 || cookies[0] === cookies[1] || !/^[0-9a-f-]{36}$/i.test(
   console.error('Staging needs a valid bus secret, two distinct session cookies and a voice channel UUID.');
   process.exit(1);
 }
+function proxyArguments(localPort, id) {
+  return ['proxy', `${localPort}:${APP_PORT}`, `${id}.vm.${APP}.internal`, '-a', APP];
+}
+if (process.env.STAGING_DRY_RUN === '1') {
+  console.log(`ok   dry run: remote port ${APP_PORT}; ${proxyArguments('local-free-port', '0123456789a').join(' ')}`);
+  process.exit(0);
+}
 const fly = process.env.FLYCTL_PATH || 'flyctl';
 const list = spawnSync(fly, ['machines', 'list', '-a', APP, '--json'], { encoding: 'utf8' });
 if (list.status !== 0) {
@@ -58,7 +65,7 @@ async function request(base, pathname, options = {}) {
 }
 async function tunnel(id) {
   const port = await freePort();
-  const child = spawn(fly, ['proxy', `${port}:${APP_PORT}`, `${id}.vm.${APP}.internal`, '-a', APP], {
+  const child = spawn(fly, proxyArguments(port, id), {
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   child.stderr.resume();
