@@ -34,8 +34,11 @@ export function ContactPage() {
   }
 
   return (
-    <div className="min-h-[100dvh] bg-ink-900 px-5 py-10 sm:px-8">
-      <div className="mx-auto w-full max-w-3xl">
+    <div className="public-page min-h-[100dvh] bg-ink-900 px-5 py-10 sm:px-8">
+      <a className="public-skip-link" href="#main">
+        Skip to content
+      </a>
+      <main id="main" tabIndex={-1} className="public-main mx-auto w-full max-w-3xl">
         <div className="flex items-center justify-between gap-4">
           <a href="/" className="flex items-center gap-2 text-sm text-slate-400 transition hover:text-white">
             <ArrowLeft size={16} /> Back to Cove
@@ -135,7 +138,7 @@ export function ContactPage() {
             </div>
           </form>
         )}
-      </div>
+      </main>
     </div>
   );
 }

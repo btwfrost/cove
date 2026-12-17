@@ -123,6 +123,39 @@
   }
 }
 
+/* The React fallback public pages keep the same skip link, focus ring and main
+   target as the server-rendered pages. */
+.public-skip-link {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  z-index: 100;
+  border-radius: 6px;
+  background: #5865f2;
+  padding: 0.6rem 1rem;
+  color: #ffffff;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.public-skip-link:focus {
+  top: 1rem;
+  color: #ffffff;
+}
+
+.public-main:focus {
+  outline: none;
+}
+
+.public-page a:focus-visible,
+.public-page button:focus-visible,
+.public-page input:focus-visible,
+.public-page textarea:focus-visible,
+.public-page select:focus-visible {
+  outline: 2px solid #8ea0ff;
+  outline-offset: 2px;
+}
+
 .safe-top {
   padding-top: env(safe-area-inset-top, 0px);
 }

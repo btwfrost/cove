@@ -53,9 +53,13 @@ export function PublicShell({
   children: ReactNode;
 }) {
   return (
-    <div className="min-h-[100dvh] bg-ink-900 px-5 py-8 text-slate-200 sm:px-8 sm:py-10">
-      <div className="mx-auto w-full max-w-5xl">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+    <div className="public-page min-h-[100dvh] bg-ink-900 text-slate-200">
+      <a className="public-skip-link" href="#main">
+        Skip to content
+      </a>
+      <div className="px-5 py-8 sm:px-8 sm:py-10">
+        <div className="mx-auto w-full max-w-5xl">
+          <div className="flex flex-wrap items-center justify-between gap-4">
           <a href="/" className="flex items-center gap-2 text-sm text-slate-400 transition hover:text-white">
             <ArrowLeft size={16} /> Back to Cove
           </a>
@@ -82,23 +86,26 @@ export function PublicShell({
               <Logo size={28} />
             </span>
           </nav>
-        </div>
+          </div>
 
-        <header className="mx-auto mt-10 max-w-2xl text-center">
-          <p className="text-[0.7rem] font-semibold uppercase tracking-[0.18em] text-tide-300">
-            {kicker}
+          <main id="main" tabIndex={-1} className="public-main">
+            <header className="mx-auto mt-10 max-w-2xl text-center">
+              <p className="text-[0.7rem] font-semibold uppercase tracking-[0.18em] text-tide-300">
+                {kicker}
+              </p>
+              <h1 className="mt-3 font-display text-3xl font-semibold tracking-tight text-white sm:text-4xl">
+                {title}
+              </h1>
+              <p className="mt-3 text-sm leading-relaxed text-slate-400">{intro}</p>
+            </header>
+
+            {children}
+          </main>
+
+          <p className="mt-8 text-center text-xs text-slate-500">
+            Cove is open source. Payments use Stripe, and Cove never sees your card number.
           </p>
-          <h1 className="mt-3 font-display text-3xl font-semibold tracking-tight text-white sm:text-4xl">
-            {title}
-          </h1>
-          <p className="mt-3 text-sm leading-relaxed text-slate-400">{intro}</p>
-        </header>
-
-        {children}
-
-        <p className="mt-8 text-center text-xs text-slate-500">
-          Cove is open source. Payments use Stripe, and Cove never sees your card number.
-        </p>
+        </div>
       </div>
     </div>
   );

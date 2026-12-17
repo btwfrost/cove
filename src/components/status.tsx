@@ -73,8 +73,11 @@ export function StatusPage() {
   const counts = countsText(status?.countsAt);
 
   return (
-    <div className="min-h-[100dvh] bg-[#111214] px-5 py-8 sm:px-8 sm:py-10">
-      <div className="mx-auto w-full max-w-3xl">
+    <div className="public-page min-h-[100dvh] bg-[#111214] px-5 py-8 sm:px-8 sm:py-10">
+      <a className="public-skip-link" href="#main">
+        Skip to content
+      </a>
+      <main id="main" tabIndex={-1} className="public-main mx-auto w-full max-w-3xl">
         <div className="flex items-center justify-between gap-4">
           <a
             href="/"
@@ -221,7 +224,7 @@ export function StatusPage() {
             Contact
           </a>
         </nav>
-      </div>
+      </main>
     </div>
   );
 }
