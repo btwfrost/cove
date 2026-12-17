@@ -44,7 +44,9 @@ With `flyctl`, Node 22 and the staging secrets set in the environment:
 STAGING_CONFIRM=cove-staging-voice node scripts/checks/staging-voice.mjs
 ```
 
-The script fixes the Fly app and public host to `cove-staging-voice`. It selects two
+The script fixes the Fly app and public host to `cove-staging-voice`. The remote
+app port defaults to `8787`; set `STAGING_APP_PORT` if the staging app listens on
+another port. Set `FLYCTL_PATH` to use a different `flyctl` binary. It selects two
 started machines and opens private tunnels to their individual addresses. It
 checks that public and unauthenticated private requests cannot read internal
 routes. It then checks voice join, call setup data and leave across machines.
@@ -52,6 +54,17 @@ It closes the two test sockets and tunnels at the end. It does not create test
 accounts or server records. Voice membership is temporary in-memory state;
 authenticated requests may update the sessions' last-active times. If the app, machines, private network, accounts or secrets are missing,
 the check fails rather than using production or silently skipping.
+
+## Local fixture and dry run
+
+`npm run check:regressions` runs the staging voice script without Fly or staging
+credentials in two ways. `STAGING_DRY_RUN=1` checks the arguments and prints a
+JSON plan with the app, remote port and proxy arguments, then exits before Fly.
+The end-to-end local fixture sets the test-only hooks `STAGING_TEST_MODE=1`,
+`STAGING_TEST_PUBLIC_URL=http://127.0.0.1:<port>` (loopback only),
+`FLYCTL_PATH=<node>` and `FLYCTL_NODE_SCRIPT=<fake fly>` to run the full tunnel,
+HTTP and WebSocket flow against local servers. Outside test mode the script uses
+only the fixed Fly app and public host above, and the live staging secrets.
 
 ## Live canary
 

@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
-import { startHarness } from './security-harness.mjs';
+import { databaseClient, startHarness } from './security-harness.mjs';
 
 test(
   'a failed boot still removes the server and temporary database',
@@ -39,10 +39,7 @@ test(
       await new Promise((resolve) => blocker.close(() => resolve()));
     }
 
-    const { default: pg } = await import('pg');
-    const local = /127\.0\.0\.1|localhost/.test(String(process.env.DATABASE_URL));
-    const ssl = local ? false : { rejectUnauthorized: false };
-    const admin = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl });
+    const admin = await databaseClient(String(process.env.DATABASE_URL));
     await admin.connect();
     const found = await admin.query('SELECT 1 FROM pg_database WHERE datname = $1', [dbName]);
     await admin.end();

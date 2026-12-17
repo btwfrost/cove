@@ -9,7 +9,7 @@ export function envPort(name) {
   return Number.isInteger(value) && value > 0 && value < 65536 ? value : null;
 }
 
-async function databaseClient(connectionString = process.env.DATABASE_URL) {
+export async function databaseClient(connectionString = process.env.DATABASE_URL) {
   const { default: pg } = await import('pg');
   const local = /127\.0\.0\.1|localhost/.test(String(connectionString));
   const ssl = local ? false : { rejectUnauthorized: false };

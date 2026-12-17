@@ -164,7 +164,7 @@ function runStaging(env) {
   });
 }
 
-test('staging voice flow runs end to end through local tunnels and sockets', async () => {
+async function withFixture(overrides = {}) {
   const bus = { members: [], sockets: new Map() };
   const publicServer = await startPublic();
   const machineA = await startMachine({
@@ -200,6 +200,7 @@ test('staging voice flow runs end to end through local tunnels and sockets', asy
       FLYCTL_NODE_SCRIPT: fakeFly,
       STAGING_TEST_PORTS: JSON.stringify({ aaaaaaaaaa: machineA.port, bbbbbbbbbb: machineB.port }),
       STAGING_TEST_EXPECT_REMOTE: '8787',
+      ...overrides,
     });
     const result = await runStaging(env);
     assert.equal(result.code, 0, `${result.stderr}\n${result.stdout}`);
@@ -211,4 +212,12 @@ test('staging voice flow runs end to end through local tunnels and sockets', asy
     await closeServer(machineA);
     await closeServer(machineB);
   }
+}
+
+test('staging voice flow runs end to end through local tunnels and sockets', async () => {
+  await withFixture();
+});
+
+test('staging voice flow uses STAGING_APP_PORT for the remote tunnel port', async () => {
+  await withFixture({ STAGING_APP_PORT: '9000', STAGING_TEST_EXPECT_REMOTE: '9000' });
 });
