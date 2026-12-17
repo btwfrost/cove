@@ -153,7 +153,7 @@ test('setup reports cleanup failures and never hides expired sessions or leftove
 
   result = await runSetupCase({ failGuild: true }, { failCountSsh: true });
   assert.equal(result.code, 1);
-  assert.match(result.errors.join('\n'), /Cannot verify staging test data removal over Fly SSH/);
+  assert.match(result.errors.join('\n'), /Cannot verify staging test data removal over Fly/);
   assert.doesNotMatch(result.logs.join('\n'), /staging test data removed/);
 });
 
@@ -181,7 +181,7 @@ test('cleanup command needs confirmation and removes stale data safely', async (
     [{}, { failProdDbId: true }, /Cannot verify that staging uses a separate database from production/],
     [{}, { failCleanSsh: true }, /Cannot clean stale staging test data/],
     [{}, { countResult: { users: 1, guilds: 0 } }, /Staging database still has 1 test users and 0 test servers/],
-    [{}, { failCountSsh: true }, /Cannot verify staging test data removal over Fly SSH/],
+    [{}, { failCountSsh: true }, /Cannot verify staging test data removal over Fly/],
   ];
   for (const [apiOptions, flyExtra, pattern] of failures) {
     result = await runCleanCase(apiOptions, flyExtra);

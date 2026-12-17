@@ -1,4 +1,4 @@
-// Fly CLI helpers: machine selection, tunnels, SSH and the staging bus secret.
+// Fly CLI helpers: machine selection, tunnels, remote commands and the bus secret.
 import { spawn, spawnSync } from 'node:child_process';
 import { freePort } from './free-port.mjs';
 import { STAGING_APP, STAGING_REMOTE_PORT } from './staging-voice-constants.mjs';
@@ -26,7 +26,7 @@ export function proxyArguments({ localPort, remotePort = STAGING_REMOTE_PORT, id
 export function listMachines(options, app = STAGING_APP) {
   const list = flyRun(options, ['machines', 'list', '-a', app, '--json']);
   if (list.status !== 0) {
-    throw new Error('Cannot list cove-staging-voice machines. Check Fly access and staging setup.');
+    throw new Error(`Cannot list Fly machines for ${app}. Check Fly access.`);
   }
   try {
     return JSON.parse(list.stdout);
@@ -59,18 +59,35 @@ export async function ensureMachines(options, app = STAGING_APP) {
   throw new Error('Two staging machines did not start in time.');
 }
 
+function machineExec(options, app, command) {
+  const id = selectMachineIds(listMachines(options, app), app)[0];
+  if (!id) throw new Error(`No started machine is available for ${app}.`);
+  const result = flyRun(options, ['machine', 'exec', id, command, '-a', app, '--json']);
+  if (result.status !== 0) return { status: result.status || 1, stdout: '', stderr: result.stderr ?? '' };
+  try {
+    const data = JSON.parse(result.stdout);
+    return {
+      status: Number(data.exit_code ?? 0),
+      stdout: String(data.stdout ?? ''),
+      stderr: String(data.stderr ?? ''),
+    };
+  } catch {
+    return { status: 1, stdout: '', stderr: result.stderr ?? '' };
+  }
+}
+
 export function readBusSecret(options, app = STAGING_APP) {
-  const ssh = flyRun(options, ['ssh', 'console', '-a', app, '-C', 'printenv COVE_BUS_SECRET']);
-  if (ssh.status !== 0) throw new Error('Cannot read the staging bus secret over Fly SSH.');
-  const secret = String(ssh.stdout).trim().split(/\r?\n/).pop().trim();
+  const result = machineExec(options, app, 'printenv COVE_BUS_SECRET');
+  if (result.status !== 0) throw new Error('Cannot read the staging bus secret over Fly.');
+  const secret = result.stdout.trim().split(/\r?\n/).pop().trim();
   if (secret.length < 16) throw new Error('The staging bus secret is missing or too short.');
   return secret;
 }
 
-export function sshNode(options, app, script, filename) {
+export function execNode(options, app, script, filename) {
   const encoded = Buffer.from(script).toString('base64');
-  const remote = `sh -c 'echo ${encoded} | base64 -d > /tmp/${filename} && cd /app && node /tmp/${filename}; code=$?; rm -f /tmp/${filename}; exit $code'`;
-  return flyRun(options, ['ssh', 'console', '-a', app, '-C', remote]);
+  const command = `sh -c 'echo ${encoded} | base64 -d > /tmp/${filename} && cd /app && node /tmp/${filename}; code=$?; rm -f /tmp/${filename}; exit $code'`;
+  return machineExec(options, app, command);
 }
 
 export async function startTunnel(options, { app = STAGING_APP, remotePort = STAGING_REMOTE_PORT, id } = {}) {

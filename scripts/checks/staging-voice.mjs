@@ -1,13 +1,8 @@
 // Run the staging voice check against real Fly staging machines. The Fly app
 // and public host are fixed here; only credentials and the remote port vary.
-import {
-  parseRemotePort,
-  readStagingCredentials,
-  runStagingVoice,
-  STAGING_APP,
-  STAGING_PUBLIC,
-  STAGING_SECRET_NAMES,
-} from './staging-voice-core.mjs';
+import { parseRemotePort, readStagingCredentials } from './staging-voice-credentials.mjs';
+import { runStagingVoice } from './staging-voice-core.mjs';
+import { STAGING_APP, STAGING_PUBLIC, STAGING_SECRET_NAMES } from './staging-voice-constants.mjs';
 import { redact } from './staging-voice-shared.mjs';
 
 function fail(message) {
