@@ -26,6 +26,8 @@ const dialogStack: number[] = [];
 type DialogFocusOptions = {
   onEscape?: () => void;
   initialFocus?: () => HTMLElement | null;
+  /** Overrides the stored focus target, for a dialog opened from a menu that unmounts. */
+  returnFocus?: () => HTMLElement | null;
 };
 
 /**
@@ -35,19 +37,26 @@ type DialogFocusOptions = {
  */
 export function useDialogFocus(
   ref: RefObject<HTMLElement | null>,
-  { onEscape, initialFocus }: DialogFocusOptions = {},
+  { onEscape, initialFocus, returnFocus }: DialogFocusOptions = {},
 ) {
   const idRef = useRef(0);
   if (idRef.current === 0) idRef.current = nextDialogId++;
   const escapeRef = useRef(onEscape);
   const initialRef = useRef(initialFocus);
+  const returnRef = useRef(returnFocus);
   escapeRef.current = onEscape;
   initialRef.current = initialFocus;
+  returnRef.current = returnFocus;
 
   useEffect(() => {
     const active = document.activeElement;
     const previous = active instanceof HTMLElement && active !== document.body ? active : null;
     return () => {
+      const requested = returnRef.current?.();
+      if (requested?.isConnected) {
+        requested.focus();
+        return;
+      }
       if (previous?.isConnected) previous.focus();
     };
   }, []);
@@ -103,8 +112,10 @@ export function useDialogFocus(
         const index = dialogStack.lastIndexOf(id);
         if (index !== -1) dialogStack.splice(index, 1);
       };
-      const start = initialRef.current?.() ?? focusableIn(root)[0] ?? root;
-      start.focus();
+      const start = initialRef.current
+        ? initialRef.current()
+        : (focusableIn(root)[0] ?? root);
+      (start?.isConnected ? start : root).focus();
       return true;
     };
     let observer: MutationObserver | null = null;

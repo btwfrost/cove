@@ -28,6 +28,7 @@ import { runGroupNoticeInviteCallChecks } from './features/specs/noticesCalls.mj
 import { runReportAndSessionChecks } from './features/specs/reportsDevices.mjs';
 import { runDraftAndScheduledChecks } from './features/specs/draftsScheduled.mjs';
 import { runAppearanceLayoutAndPageChecks } from './features/specs/appearancePages.mjs';
+import { runOperatorVoiceChecks } from './features/specs/operatorVoice.mjs';
 
 const STEPS = [
   ['account.mjs — account and billing', runAccountAndBillingChecks],
@@ -46,6 +47,7 @@ const STEPS = [
   ['reportsDevices.mjs — reports and sessions', runReportAndSessionChecks],
   ['draftsScheduled.mjs — drafts and scheduled', runDraftAndScheduledChecks],
   ['appearancePages.mjs — appearance, layout and pages', runAppearanceLayoutAndPageChecks],
+  ['operatorVoice.mjs — live voice events on operator actions', runOperatorVoiceChecks],
 ];
 
 function stopAt(step, error) {

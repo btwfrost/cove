@@ -135,6 +135,32 @@ function waitForDraftSave(page, scope, content, timeout = 10000) {
   );
 }
 
+/** Reports where keyboard focus is inside an open dialog. */
+async function dialogFocusState(dialog) {
+  return dialog.evaluate((root) => {
+    const items = [
+      ...root.querySelectorAll(
+        'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
+      ),
+    ].filter(
+      (node) =>
+        node.getAttribute('aria-hidden') !== 'true' &&
+        !node.hasAttribute('hidden') &&
+        (node.offsetWidth > 0 || node.offsetHeight > 0 || node.getClientRects().length > 0),
+    );
+    const active = document.activeElement;
+    const label = active
+      ? `${active.tagName.toLowerCase()}:${active.getAttribute('aria-label') || active.textContent.trim().slice(0, 24)}`
+      : 'none';
+    return {
+      inside: Boolean(active && root.contains(active)),
+      index: items.indexOf(active),
+      total: items.length,
+      label,
+    };
+  });
+}
+
 async function api(context, method, pathname, data) {
   const response = await context.request.fetch(`${BASE}${pathname}`, {
     method,
@@ -309,6 +335,7 @@ export {
   waitForAttribute,
   settledBox,
   waitForDraftSave,
+  dialogFocusState,
   api,
   makeAccount,
   cleanup,

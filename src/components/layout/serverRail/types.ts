@@ -53,6 +53,7 @@ export type FolderPopupProps = {
   top: number;
   popupRef: { current: HTMLDivElement | null };
   nameInputRef: { current: HTMLInputElement | null };
+  selectName?: boolean;
   onClose: () => void;
   onRename: (name: string) => void;
   onColor: (color: string) => void;

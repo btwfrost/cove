@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Check, Trash2, X } from 'lucide-react';
+import { useDialogFocus } from '../../../lib/dialogFocus';
 import { openGuild } from '../../../lib/store';
 import { FOLDER_COLORS, MAX_FOLDER_NAME, cleanFolderName } from '../../../lib/serverLayout';
 import type { Guild } from '../../../lib/types';
@@ -13,6 +14,7 @@ export function FolderPopup({
   top,
   popupRef,
   nameInputRef,
+  selectName = false,
   onClose,
   onRename,
   onColor,
@@ -24,6 +26,25 @@ export function FolderPopup({
   const [name, setName] = useState(folder.name);
   const [overId, setOverId] = useState<string | null>(null);
   const cancelRef = useRef(false);
+
+  function cancelAndClose() {
+    cancelRef.current = true;
+    setName(folder.name);
+    onClose();
+  }
+
+  useDialogFocus(popupRef, {
+    onEscape: cancelAndClose,
+    initialFocus: () => {
+      if (window.matchMedia('(pointer: coarse)').matches) return popupRef.current;
+      const input = nameInputRef.current;
+      if (!input) return popupRef.current;
+      if (selectName) input.select();
+      return input;
+    },
+    returnFocus: () =>
+      document.querySelector<HTMLElement>(`[data-folder-trigger="${folder.id}"]`),
+  });
 
   useEffect(() => {
     setName(folder.name);
@@ -48,7 +69,9 @@ export function FolderPopup({
     <div
       ref={popupRef}
       role="dialog"
+      aria-modal="true"
       aria-label={`${folder.name} folder`}
+      tabIndex={-1}
       data-folder-popup
       className="fixed z-[80] w-[272px] max-w-[calc(100vw-16px)] overflow-y-auto rounded-xl border border-white/10 bg-[#232428] p-3 text-slate-200 shadow-2xl"
       style={{ left, top, maxHeight: `calc(100dvh - ${top + 8}px)` }}
@@ -69,11 +92,6 @@ export function FolderPopup({
               event.preventDefault();
               cancelRef.current = false;
               event.currentTarget.blur();
-            } else if (event.key === 'Escape') {
-              cancelRef.current = true;
-              setName(folder.name);
-              event.currentTarget.blur();
-              onClose();
             }
           }}
           className="min-w-0 flex-1 rounded-[4px] border border-transparent bg-ink-900 px-2 py-1.5 text-[14px] font-semibold text-white outline-none transition focus:border-tide-400"

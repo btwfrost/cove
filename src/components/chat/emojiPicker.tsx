@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useDialogFocus } from '../../lib/dialogFocus';
 import { useApp } from '../../lib/store';
 
 /**
@@ -102,20 +103,10 @@ export function EmojiPicker({
     return list.filter((entry) => entry.name.includes(needle));
   }, [guild?.emojis, query]);
 
-  useEffect(() => {
-    searchRef.current?.focus();
-  }, []);
-
-  useEffect(() => {
-    function onKey(event: KeyboardEvent) {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-    }
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useDialogFocus(boxRef, {
+    onEscape: onClose,
+    initialFocus: () => searchRef.current,
+  });
 
   const shown = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -158,7 +149,9 @@ export function EmojiPicker({
       <div
         ref={boxRef}
         role="dialog"
+        aria-modal="true"
         aria-label="Choose an emoji"
+        tabIndex={-1}
         onKeyDown={key}
         className="absolute bottom-full right-0 z-30 mb-2 w-[300px] max-w-[calc(100vw-2.5rem)] animate-pop-in rounded-md border border-ink-900 bg-ink-800 p-2 shadow-panel sm:w-[340px]"
       >

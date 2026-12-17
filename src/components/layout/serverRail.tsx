@@ -53,6 +53,7 @@ export function GuildRail() {
   const [dropKey, setDropKey] = useState<string | null>(null);
   const [menu, setMenu] = useState<RailMenuState | null>(null);
   const [openFolderId, setOpenFolderId] = useState<string | null>(null);
+  const [selectFolderName, setSelectFolderName] = useState(false);
   const [popupAt, setPopupAt] = useState<{ left: number; top: number } | null>(null);
 
   const openFolder =
@@ -139,13 +140,8 @@ export function GuildRail() {
       `[data-folder-trigger="${folderId}"]`,
     );
     placePopup(trigger ?? null);
+    setSelectFolderName(focusName);
     setOpenFolderId(folderId);
-    if (focusName) {
-      window.setTimeout(() => {
-        nameInputRef.current?.focus();
-        nameInputRef.current?.select();
-      }, 40);
-    }
   }
 
   function toggleFolder(folderId: string, trigger: HTMLElement) {
@@ -155,6 +151,7 @@ export function GuildRail() {
       return;
     }
     placePopup(trigger);
+    setSelectFolderName(false);
     setOpenFolderId(folderId);
   }
 
@@ -353,6 +350,7 @@ export function GuildRail() {
               top={popupAt.top}
               popupRef={popupRef}
               nameInputRef={nameInputRef}
+              selectName={selectFolderName}
               onClose={() => setOpenFolderId(null)}
               onRename={(name) => updateServerLayout(renameFolder(layout, openFolder.id, name))}
               onColor={(color) => updateServerLayout(setFolderColor(layout, openFolder.id, color))}

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { RefreshCw, Settings2 } from 'lucide-react';
+import { useDialogFocus } from '../lib/dialogFocus';
 import {
   cameraDeviceId,
   cameraFacingMode,
@@ -9,6 +10,36 @@ import {
   setCameraDevice,
   setCameraMirror,
 } from '../lib/voice';
+
+function CameraDialog({
+  left,
+  top,
+  width,
+  onClose,
+  children,
+}: {
+  left: number;
+  top: number;
+  width: number;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useDialogFocus(ref, { onEscape: onClose });
+  return (
+    <div
+      ref={ref}
+      className="fixed z-[76] rounded-lg border border-ink-600 bg-ink-800 p-3 shadow-panel"
+      style={{ left, top, width }}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Camera options"
+      tabIndex={-1}
+    >
+      {children}
+    </div>
+  );
+}
 
 /**
  * A small menu beside the camera button: pick a camera, swap the front and
@@ -73,11 +104,11 @@ export function CameraMenu() {
         ? createPortal(
             <>
               <div className="fixed inset-0 z-[75]" onClick={() => setOpen(false)} />
-              <div
-                className="fixed z-[76] rounded-lg border border-ink-600 bg-ink-800 p-3 shadow-panel"
-                style={{ left, top, width }}
-                role="dialog"
-                aria-label="Camera options"
+              <CameraDialog
+                left={left}
+                top={top}
+                width={width}
+                onClose={() => setOpen(false)}
               >
                 <p className="text-xs font-semibold text-slate-200">Camera</p>
                 <label className="mt-2 block">
@@ -125,7 +156,7 @@ export function CameraMenu() {
                 <p className="mt-2 text-[10px] leading-relaxed text-slate-500">
                   The mirror changes only how you see yourself.
                 </p>
-              </div>
+              </CameraDialog>
             </>,
             document.body,
           )

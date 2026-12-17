@@ -30,6 +30,8 @@ const pgName = `cove_r2_pg_${stamp}`;
 const work = fs.mkdtempSync(path.join(os.tmpdir(), 'cove-r2-check-'));
 const mediaId = crypto.randomUUID();
 const userId = crypto.randomUUID();
+const operatorUserId = crypto.randomUUID();
+const suspendedUserId = crypto.randomUUID();
 const mediaKey = `media/${mediaId}`;
 const mediaBytes = Buffer.from('Cove R2 backup test bytes \u0000\u00ff\u0010 end', 'utf8');
 let failures = 0;
@@ -143,6 +145,28 @@ try {
        VALUES ($1, $2, 'R2 Owner', 'x', '#3ee0bb', '1000', 'online', $3)`,
       [userId, `r2_${stamp}`, Date.now()],
     );
+    // The operator row is created later than the suspended row and uses a
+    // custom username. Backup must still write the operator first so the
+    // suspended_by foreign key restores cleanly.
+    const seedAt = Date.now();
+    await sourceClient.query(
+      `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
+       VALUES ($1, $2, 'R2 Operator', 'x', '#3ee0bb', '1001', 'online', $3),
+              ($4, $5, 'R2 Suspended', 'x', '#3ee0bb', '1002', 'online', $6)`,
+      [
+        operatorUserId,
+        `r2op_${stamp}`,
+        seedAt + 60_000,
+        suspendedUserId,
+        `r2sus_${stamp}`,
+        seedAt,
+      ],
+    );
+    await sourceClient.query(
+      `UPDATE users SET suspended_at = $1, suspension_reason = 'Backup order test', suspended_by = $2
+        WHERE id = $3`,
+      [seedAt, operatorUserId, suspendedUserId],
+    );
     await sourceClient.query(
       `INSERT INTO media (id, owner_id, kind, mime, bytes, url, size, created_at, name)
        VALUES ($1, $2, 'image', 'image/png', NULL, $3, $4, $5, 'test.png')`,
@@ -194,6 +218,13 @@ try {
     .split('\n')
     .filter(Boolean)
     .map((line) => JSON.parse(line));
+  const userLines = lines.filter((entry) => entry.table === 'users');
+  const operatorIndex = userLines.findIndex((entry) => entry.row.id === operatorUserId);
+  const suspendedIndex = userLines.findIndex((entry) => entry.row.id === suspendedUserId);
+  note(
+    operatorIndex !== -1 && suspendedIndex !== -1 && operatorIndex < suspendedIndex,
+    'backup writes the suspended_by operator before the suspended user',
+  );
   const mediaEntry = lines.find((entry) => entry.media);
   note(Boolean(mediaEntry), 'the backup includes the R2 media object');
   note(
@@ -251,6 +282,14 @@ try {
         row.rows[0]?.bytes != null &&
         Buffer.compare(row.rows[0].bytes, mediaBytes) === 0,
       'restore without R2 puts the media bytes back in Postgres',
+    );
+    const restoredSuspended = await pgCheck.query(
+      'SELECT suspended_by FROM users WHERE id = $1',
+      [suspendedUserId],
+    );
+    note(
+      restoredSuspended.rows[0]?.suspended_by === operatorUserId,
+      'restore keeps the suspended user link',
     );
     const carried = await pgCheck.query(
       `SELECT (SELECT count(*) FROM guild_templates)::int AS templates,

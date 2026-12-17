@@ -1,7 +1,16 @@
-import { STAMP, note, skip, visible, hidden, until, api } from '../harness.mjs';
+import {
+  STAMP,
+  note,
+  skip,
+  visible,
+  hidden,
+  until,
+  dialogFocusState,
+  api,
+} from '../harness.mjs';
 
 export async function checkInteractions(ctx) {
-  const { browser, owner, member, channel } = ctx;
+  const { browser, owner, member, guild, channel } = ctx;
 
   // --- Connection loss and reconnect ---------------------------------------
   const storage = await owner.context.storageState();
@@ -181,29 +190,7 @@ export async function checkInteractions(ctx) {
       const notificationsOpen = await visible(notificationsDialog, 5000);
       note(notificationsOpen, 'the Notifications preference dialog opens');
       if (notificationsOpen) {
-        const focusState = () =>
-          notificationsDialog.evaluate((dialog) => {
-            const items = [
-              ...dialog.querySelectorAll(
-                'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])',
-              ),
-            ].filter(
-              (node) =>
-                node.getAttribute('aria-hidden') !== 'true' &&
-                !node.hasAttribute('hidden') &&
-                (node.offsetWidth > 0 || node.offsetHeight > 0 || node.getClientRects().length > 0),
-            );
-            const active = document.activeElement;
-            const label = active
-              ? `${active.tagName.toLowerCase()}:${active.getAttribute('aria-label') || active.textContent.trim().slice(0, 24)}`
-              : 'none';
-            return {
-              inside: Boolean(active && dialog.contains(active)),
-              index: items.indexOf(active),
-              total: items.length,
-              label,
-            };
-          });
+        const focusState = () => dialogFocusState(notificationsDialog);
         await until(
           async () =>
             await notificationsDialog
@@ -286,6 +273,140 @@ export async function checkInteractions(ctx) {
         await page.keyboard.press('Escape');
         note(await hidden(notificationsDialog, 5000), 'Escape closes the Notifications dialog');
       }
+    }
+  }
+
+  const emojiButton = page.getByRole('button', { name: 'Emoji' }).first();
+  const emojiButtonShown = await visible(emojiButton, 5000);
+  note(emojiButtonShown, 'the emoji button is available for popup focus checks');
+  if (emojiButtonShown) {
+    await emojiButton.click();
+    const emojiDialog = page.getByRole('dialog', { name: 'Choose an emoji', exact: true });
+    const emojiOpen = await visible(emojiDialog, 5000);
+    note(emojiOpen, 'the emoji picker dialog opens');
+    if (emojiOpen) {
+      const emojiFocus = () => dialogFocusState(emojiDialog);
+      await until(async () => (await emojiFocus()).inside, 5000);
+      const initialEmojiFocus = await emojiFocus();
+      note(initialEmojiFocus.inside, 'the emoji picker takes focus');
+      await emojiDialog
+        .locator('button:not([disabled]), input:not([disabled])')
+        .last()
+        .focus();
+      await page.keyboard.press('Tab');
+      const emojiForward = await emojiFocus();
+      note(
+        emojiForward.inside && emojiForward.index === 0,
+        'Tab wraps inside the emoji picker',
+        `${emojiForward.index}/${emojiForward.total}`,
+      );
+      await page.keyboard.press('Shift+Tab');
+      const emojiBack = await emojiFocus();
+      note(
+        emojiBack.inside && emojiBack.index === emojiBack.total - 1,
+        'Shift+Tab wraps inside the emoji picker',
+        `${emojiBack.index}/${emojiBack.total}`,
+      );
+      await page.keyboard.press('Escape');
+      note(await hidden(emojiDialog, 5000), 'Escape closes the emoji picker');
+      const emojiFocusBack = await until(
+        async () =>
+          await emojiButton.evaluate((node) => document.activeElement === node).catch(() => false),
+        5000,
+      );
+      note(emojiFocusBack, 'closing the emoji picker returns focus to its button');
+    }
+  }
+
+  const voiceResult = await api(owner.context, 'POST', `/api/guilds/${guild.id}/channels`, {
+    name: `Voice ${STAMP}`,
+    type: 'voice',
+  });
+  const voiceChannel = voiceResult.body?.channel;
+  note(
+    voiceResult.status === 201 && Boolean(voiceChannel),
+    'a voice channel exists for the camera popup check',
+  );
+  if (voiceChannel) {
+    const callContext = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      storageState: await owner.context.storageState(),
+    });
+    try {
+      await callContext.addInitScript(() => {
+        const media = navigator.mediaDevices;
+        if (!media) return;
+        const fake = async () => {
+          const AudioCtor = window.AudioContext || window.webkitAudioContext;
+          const audio = new AudioCtor();
+          window.__coveFakeAudio = audio;
+          return audio.createMediaStreamDestination().stream;
+        };
+        Object.defineProperty(media, 'getUserMedia', { configurable: true, value: fake });
+      });
+      const callPage = await callContext.newPage();
+      await callPage.goto(ctx.channelUrl, { waitUntil: 'domcontentloaded' });
+      note(
+        await visible(callPage.getByRole('heading', { name: channel.name }).first(), 20000),
+        'the voice page opens for the camera popup check',
+      );
+      const voiceButton = callPage
+        .getByRole('button', { name: voiceChannel.name, exact: true })
+        .first();
+      const voiceButtonShown = await visible(voiceButton, 8000);
+      note(voiceButtonShown, 'the voice channel shows in the sidebar');
+      if (voiceButtonShown) {
+        await voiceButton.click();
+        const cameraButton = callPage
+          .getByRole('button', { name: 'Camera options', exact: true })
+          .first();
+        const cameraShown = await visible(cameraButton, 12000);
+        note(cameraShown, 'joining voice shows the camera options button');
+        if (cameraShown) {
+          await cameraButton.click();
+          const cameraDialog = callPage.getByRole('dialog', { name: 'Camera options', exact: true });
+          const cameraOpen = await visible(cameraDialog, 5000);
+          note(cameraOpen, 'the camera popup opens');
+          if (cameraOpen) {
+            await until(async () => (await dialogFocusState(cameraDialog)).inside, 5000);
+            const initialCameraFocus = await dialogFocusState(cameraDialog);
+            note(initialCameraFocus.inside, 'the camera popup takes focus');
+            const controls = cameraDialog.locator(
+              'select:not([disabled]), input:not([disabled]), button:not([disabled])',
+            );
+            const controlCount = await controls.count();
+            if (controlCount > 0) {
+              await controls.last().focus();
+              await callPage.keyboard.press('Tab');
+              const cameraForward = await dialogFocusState(cameraDialog);
+              note(
+                cameraForward.inside && cameraForward.index === 0,
+                'Tab wraps inside the camera popup',
+                `${cameraForward.index}/${cameraForward.total}`,
+              );
+              await callPage.keyboard.press('Shift+Tab');
+              const cameraBack = await dialogFocusState(cameraDialog);
+              note(
+                cameraBack.inside && cameraBack.index === cameraBack.total - 1,
+                'Shift+Tab wraps inside the camera popup',
+                `${cameraBack.index}/${cameraBack.total}`,
+              );
+            }
+            await callPage.keyboard.press('Escape');
+            note(await hidden(cameraDialog, 5000), 'Escape closes the camera popup');
+            const cameraFocusBack = await until(
+              async () =>
+                await cameraButton
+                  .evaluate((node) => document.activeElement === node)
+                  .catch(() => false),
+              5000,
+            );
+            note(cameraFocusBack, 'closing the camera popup returns focus to its button');
+          }
+        }
+      }
+    } finally {
+      await callContext.close().catch(() => undefined);
     }
   }
 

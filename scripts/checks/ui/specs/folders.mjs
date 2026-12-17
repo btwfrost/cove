@@ -1,4 +1,14 @@
-import { BASE, STAMP, PASSWORD, note, skip, api } from '../harness.mjs';
+import {
+  BASE,
+  STAMP,
+  PASSWORD,
+  note,
+  skip,
+  visible,
+  until,
+  dialogFocusState,
+  api,
+} from '../harness.mjs';
 
 async function railDrag(page, source, target, payload) {
   await source.evaluate((element, data) => {
@@ -71,6 +81,28 @@ export async function checkRailFolders(ctx) {
       await newFolderButton.click();
       const folderDialog = owner.page.getByRole('dialog');
       await folderDialog.waitFor({ timeout: 10000 });
+      const folderFocus = () => dialogFocusState(folderDialog);
+      await until(async () => (await folderFocus()).inside, 5000);
+      const initialFolderFocus = await folderFocus();
+      note(initialFolderFocus.inside, 'the folder dialog takes focus');
+      await folderDialog
+        .locator('button:not([disabled]), input:not([disabled])')
+        .last()
+        .focus();
+      await owner.page.keyboard.press('Tab');
+      const folderForward = await folderFocus();
+      note(
+        folderForward.inside && folderForward.index === 0,
+        'Tab wraps inside the folder dialog',
+        `${folderForward.index}/${folderForward.total}`,
+      );
+      await owner.page.keyboard.press('Shift+Tab');
+      const folderBack = await folderFocus();
+      note(
+        folderBack.inside && folderBack.index === folderBack.total - 1,
+        'Shift+Tab wraps inside the folder dialog',
+        `${folderBack.index}/${folderBack.total}`,
+      );
       const folderName = `Friends ${STAMP}`;
       const renamePut = owner.page.waitForResponse(
         (response) =>
@@ -213,10 +245,45 @@ export async function checkRailFolders(ctx) {
         await reopened.getByLabel('Folder name').fill('Wrong folder name');
         await reopened.getByLabel('Folder name').press('Escape');
         await reopened.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+        const folderTrigger = owner.page.getByRole('button', { name: `${folderName} folder` });
         note(
-          (await owner.page.getByRole('button', { name: `${folderName} folder` }).count()) === 1,
+          (await folderTrigger.count()) === 1,
           'Escape cancels a folder rename',
         );
+        note(
+          await until(
+            async () =>
+              await folderTrigger
+                .evaluate((node) => document.activeElement === node)
+                .catch(() => false),
+            5000,
+          ),
+          'closing the folder dialog returns focus to its folder',
+        );
+        await folderTrigger.click({ button: 'right' });
+        const folderMenu = owner.page.getByRole('menu', { name: `${folderName} options` });
+        if (await visible(folderMenu, 5000)) {
+          await folderMenu.getByRole('menuitem', { name: /Rename or edit folder/ }).click();
+          const editDialog = owner.page.getByRole('dialog');
+          const editOpen = await visible(editDialog, 5000);
+          note(editOpen, 'the folder menu opens the edit dialog');
+          if (editOpen) {
+            await owner.page.keyboard.press('Escape');
+            await editDialog.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+            note(
+              await until(
+                async () =>
+                  await folderTrigger
+                    .evaluate((node) => document.activeElement === node)
+                    .catch(() => false),
+                5000,
+              ),
+              'closing a folder opened from its menu returns focus to the folder',
+            );
+          }
+        } else {
+          skip('folder menu focus return', 'the folder context menu did not open');
+        }
 
         // The same account and folder on a phone: touch long-press and panel fit.
         const phoneContext = await browser.newContext({
@@ -280,6 +347,53 @@ export async function checkRailFolders(ctx) {
               'the folder panel fits inside a phone screen',
               JSON.stringify(phoneBox),
             );
+            if (phonePopupShown) {
+              const phoneFocus = await dialogFocusState(phonePopup);
+              const activeTag = await phonePage
+                .evaluate(() => document.activeElement?.tagName?.toLowerCase() ?? '')
+                .catch(() => '');
+              note(
+                phoneFocus.inside && activeTag !== 'input',
+                'opening the folder on a phone does not focus the name field',
+                activeTag,
+              );
+              await phonePage.keyboard.press('Escape');
+              await phonePopup.waitFor({ state: 'detached', timeout: 5000 }).catch(() => {});
+              const editBox = await phoneFolder.boundingBox();
+              if (editBox) {
+                const editTouch = {
+                  pointerType: 'touch',
+                  pointerId: 2,
+                  isPrimary: true,
+                  bubbles: true,
+                  clientX: editBox.x + editBox.width / 2,
+                  clientY: editBox.y + editBox.height / 2,
+                };
+                await phoneFolder.dispatchEvent('pointerdown', editTouch);
+                const editMenu = phonePage.getByRole('menu', { name: `${folderName} options` });
+                const editMenuShown = await visible(editMenu, 3000);
+                await phoneFolder.dispatchEvent('pointerup', editTouch).catch(() => undefined);
+                if (editMenuShown) {
+                  await editMenu.getByRole('menuitem', { name: /Rename or edit folder/ }).click();
+                  const editPopup = phonePage.getByRole('dialog');
+                  const editPopupShown = await visible(editPopup, 5000);
+                  note(editPopupShown, 'the phone folder menu opens the edit dialog');
+                  if (editPopupShown) {
+                    const editFocus = await dialogFocusState(editPopup);
+                    const editActiveTag = await phonePage
+                      .evaluate(() => document.activeElement?.tagName?.toLowerCase() ?? '')
+                      .catch(() => '');
+                    note(
+                      editFocus.inside && editActiveTag !== 'input',
+                      'opening the folder edit from the phone menu does not focus the name field',
+                      editActiveTag,
+                    );
+                  }
+                } else {
+                  skip('phone folder menu edit', 'the touch menu did not open a second time');
+                }
+              }
+            }
           } else {
             skip('phone folder checks', 'the folder was not shown on the phone');
           }
