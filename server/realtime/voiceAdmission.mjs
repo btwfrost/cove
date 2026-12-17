@@ -20,7 +20,9 @@ async function freshPeerMembers(roomId, userId) {
       try {
         const response = await fetch(`${peer}/internal/voice`, {
           headers: { 'x-cove-bus': secret },
-          signal: AbortSignal.timeout(1500),
+          // Cold cross-region calls can exceed 1.5 s. A join waits for a real
+          // answer rather than treating a slow machine as empty.
+          signal: AbortSignal.timeout(4_000),
         });
         if (!response.ok) return null;
         const body = await response.json();

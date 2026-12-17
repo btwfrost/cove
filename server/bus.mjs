@@ -524,7 +524,9 @@ export async function peerVoiceHealth() {
       try {
         const response = await fetch(`${peer}/internal/voice-health`, {
           headers: { 'x-cove-bus': SECRET },
-          signal: AbortSignal.timeout(1_500),
+          // A cold cross-region call can take more than 1.5 s. This probe runs
+          // in the background every minute, so a longer limit is safe.
+          signal: AbortSignal.timeout(5_000),
         });
         if (!response.ok) {
           notePeerFailure('voice-health', peer, `status ${response.status}`);
