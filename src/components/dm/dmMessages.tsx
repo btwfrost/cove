@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DirectMessage, GuildMember, Message } from '../../lib/types';
 import { buildMentionSet } from '../../lib/mentions';
 import { store, useApp } from '../../lib/store';
+import { loadDmMessages } from '../../lib/dmChat';
 import { takeJump } from '../../lib/jump';
 import { Avatar } from '../ui';
 import { MessageRow, sameDay } from '../chat';
@@ -14,6 +15,7 @@ import { useScrollRestore } from '../../lib/useScrollRestore';
 export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
   const messages = useApp((state) => state.dmMessages[dmId] ?? NO_MESSAGES);
   const loading = useApp((state) => state.dmMessagesLoading[dmId] === true);
+  const error = useApp((state) => state.dmMessagesError[dmId] ?? '');
   const currentUserId = useApp((state) => state.user?.id ?? null);
   const own = useApp((state) => state.user);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -112,6 +114,7 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
 
   useEffect(() => {
     const onJump = () => {
+      if (!store.get().dmMessages[dmId]?.length) return;
       const want = takeJump(`dm:${dmId}`);
       if (want) jumpToDmMessage(want.messageId);
     };
@@ -130,6 +133,17 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
         {messages.length === 0 ? (
           loading ? (
             <MessageSkeleton />
+          ) : error ? (
+            <div className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center">
+              <p className="max-w-md text-sm leading-relaxed text-rose-200">{error}</p>
+              <button
+                type="button"
+                onClick={() => void loadDmMessages(dmId)}
+                className="rounded-[4px] border border-ink-600 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:border-ink-500 hover:text-white"
+              >
+                Try again
+              </button>
+            </div>
           ) : (
           <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center">
             {isGroup || !peer ? (

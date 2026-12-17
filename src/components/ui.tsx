@@ -266,8 +266,19 @@ export function Modal({
   const ref = useRef<HTMLDivElement>(null);
   useDialogFocus(ref, {
     onEscape: onClose,
-    initialFocus: () =>
-      ref.current?.querySelector<HTMLElement>('input, textarea, select, button') ?? ref.current,
+    initialFocus: () => {
+      const root = ref.current;
+      if (!root) return null;
+      const field = root.querySelector<HTMLElement>(
+        'input:not([type="hidden"]):not([disabled]), textarea:not([disabled]), select:not([disabled])',
+      );
+      if (field) return field;
+      return (
+        [...root.querySelectorAll<HTMLElement>('button')].find(
+          (button) => button.getAttribute('aria-label') !== 'Close',
+        ) ?? root
+      );
+    },
   });
 
   return (

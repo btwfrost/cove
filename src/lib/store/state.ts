@@ -76,6 +76,8 @@ export type State = {
   dmMessages: Record<string, Message[]>;
   /** Conversations whose first page is on its way. */
   dmMessagesLoading: Record<string, boolean>;
+  /** A failed conversation read, kept until a retry succeeds. */
+  dmMessagesError: Record<string, string>;
   dmRead: Record<string, number>;
   /** Live one to one calls: dm id to the person calling. */
   dmCalls: Record<
@@ -149,6 +151,7 @@ export const initialState: State = {
   activeDmId: null,
   dmMessages: {},
   dmMessagesLoading: {},
+  dmMessagesError: {},
   dmRead: {},
   dmCalls: {},
   dmActiveCalls: {},

@@ -92,16 +92,20 @@ export function Privacy() {
 export function SignedInDevices() {
   const [sessions, setSessions] = useState<AccountSession[] | null>(null);
   const [logins, setLogins] = useState<{ id: string; device: string; at: number }[]>([]);
+  const [error, setError] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
 
   function load() {
+    setError('');
     return api
       .sessions()
       .then((result) => {
         setSessions(result.sessions);
         setLogins(result.logins);
       })
-      .catch(() => undefined);
+      .catch((next) => {
+        setError(next instanceof Error ? next.message : 'Could not load your devices.');
+      });
   }
 
   useEffect(() => {
@@ -151,7 +155,20 @@ export function SignedInDevices() {
         Devices with an open Cove session. Sign out any device you do not use.
       </p>
       {sessions === null ? (
-        <p className="mt-2 text-xs text-slate-500">Loading devices…</p>
+        error ? (
+          <div className="mt-2 rounded-md border border-rose-500/20 bg-rose-500/10 px-2.5 py-2">
+            <p className="text-xs text-rose-200">{error}</p>
+            <button
+              type="button"
+              onClick={() => void load()}
+              className="mt-1.5 rounded-[4px] border border-ink-600 px-2 py-1 text-[11px] font-medium text-slate-200 transition hover:border-ink-500 hover:text-white"
+            >
+              Try again
+            </button>
+          </div>
+        ) : (
+          <p className="mt-2 text-xs text-slate-500">Loading devices…</p>
+        )
       ) : (
         <ul className="mt-2 space-y-1.5">
           {sessions.map((session) => (

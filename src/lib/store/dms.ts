@@ -99,6 +99,12 @@ export function dropLocalDms(ids: string[]) {
     dmMessages: Object.fromEntries(
       Object.entries(state.dmMessages).filter(([id]) => !gone.has(id)),
     ),
+    dmMessagesLoading: Object.fromEntries(
+      Object.entries(state.dmMessagesLoading).filter(([id]) => !gone.has(id)),
+    ),
+    dmMessagesError: Object.fromEntries(
+      Object.entries(state.dmMessagesError).filter(([id]) => !gone.has(id)),
+    ),
     dmRead: Object.fromEntries(Object.entries(state.dmRead).filter(([id]) => !gone.has(id))),
     typing: Object.fromEntries(Object.entries(state.typing).filter(([id]) => !gone.has(id))),
     activeDmId: state.activeDmId && gone.has(state.activeDmId) ? null : state.activeDmId,
@@ -172,6 +178,12 @@ export function applyBlockLocally(userId: string): string[] {
       typing,
       dmMessages: Object.fromEntries(
         Object.entries(state.dmMessages).filter(([id]) => !removed.has(id)),
+      ),
+      dmMessagesLoading: Object.fromEntries(
+        Object.entries(state.dmMessagesLoading).filter(([id]) => !removed.has(id)),
+      ),
+      dmMessagesError: Object.fromEntries(
+        Object.entries(state.dmMessagesError).filter(([id]) => !removed.has(id)),
       ),
       dmRead: Object.fromEntries(Object.entries(state.dmRead).filter(([id]) => !removed.has(id))),
       activeDmId: state.activeDmId && removed.has(state.activeDmId) ? null : state.activeDmId,

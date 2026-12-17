@@ -222,6 +222,7 @@ export function InviteModal() {
               variant="subtle"
               onClick={() => void copy(code ?? '', 'code')}
               disabled={!code}
+              aria-label="Copy invite code"
               className="shrink-0"
             >
               {copied === 'code' ? <Check size={15} /> : <Copy size={15} />}
@@ -237,6 +238,7 @@ export function InviteModal() {
               variant="subtle"
               onClick={() => void copy(link, 'link')}
               disabled={!link}
+              aria-label="Copy invite link"
               className="shrink-0"
             >
               {copied === 'link' ? <Check size={15} /> : <Copy size={15} />}

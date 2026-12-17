@@ -79,7 +79,11 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') leave();
+      if (event.key !== 'Escape') return;
+      // A nested modal handles its own Escape. Closing the whole settings pane
+      // here would also throw away the dialog the person is looking at.
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      leave();
     };
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);

@@ -51,22 +51,30 @@ export function HangoutsModal() {
   const [active, setActive] = useState<Hangout | null>(null);
   const [creating, setCreating] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [listError, setListError] = useState('');
+  const [listAttempt, setListAttempt] = useState(0);
 
   useEffect(() => {
     let alive = true;
+    setLoading(true);
+    setListError('');
     void api
       .hangouts()
       .then(({ hangouts: list }) => {
         if (alive) setHangouts(list);
       })
-      .catch((error) => toast(error instanceof Error ? error.message : 'Could not load hangouts.', 'error'))
+      .catch((error) => {
+        if (alive) {
+          setListError(error instanceof Error ? error.message : 'Could not load hangouts.');
+        }
+      })
       .finally(() => {
         if (alive) setLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, []);
+  }, [listAttempt]);
 
   function addHangout(hangout: Hangout) {
     setHangouts((list) => [hangout, ...list.filter((entry) => entry.id !== hangout.id)]);
@@ -110,6 +118,17 @@ export function HangoutsModal() {
             <p className="flex items-center gap-2 py-6 text-sm text-slate-500">
               <Loader2 size={15} className="animate-spin" /> Loading hangouts…
             </p>
+          ) : listError ? (
+            <div className="rounded-lg border border-rose-500/20 bg-rose-500/10 p-5 text-center">
+              <p className="text-sm text-rose-200">{listError}</p>
+              <button
+                type="button"
+                onClick={() => setListAttempt((attempt) => attempt + 1)}
+                className="mt-2 rounded-[4px] border border-ink-600 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-ink-500 hover:text-white"
+              >
+                Try again
+              </button>
+            </div>
           ) : hangouts.length === 0 ? (
             <div className="rounded-lg border border-ink-700 bg-ink-900/60 p-5 text-center">
               <UsersRound size={24} className="mx-auto text-slate-500" />
@@ -259,6 +278,8 @@ function HangoutChat({
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [messagesError, setMessagesError] = useState('');
+  const [messageAttempt, setMessageAttempt] = useState(0);
   const endRef = useRef<HTMLDivElement>(null);
   // True from the click until the call connects, so closing during the mic
   // prompt still cancels the join.
@@ -293,12 +314,19 @@ function HangoutChat({
 
   useEffect(() => {
     let alive = true;
+    setLoading(true);
+    setMessagesError('');
     async function load() {
       try {
         const { messages: next } = await api.hangoutMessages(hangout.id);
-        if (alive) setMessages(next);
-      } catch {
-        /* the next poll tries again */
+        if (alive) {
+          setMessages(next);
+          setMessagesError('');
+        }
+      } catch (error) {
+        if (alive) {
+          setMessagesError(error instanceof Error ? error.message : 'Could not load messages.');
+        }
       } finally {
         if (alive) setLoading(false);
       }
@@ -309,7 +337,7 @@ function HangoutChat({
       alive = false;
       window.clearInterval(timer);
     };
-  }, [hangout.id]);
+  }, [hangout.id, messageAttempt]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'nearest' });
@@ -456,6 +484,17 @@ function HangoutChat({
           <p className="flex items-center gap-2 text-xs text-slate-500">
             <Loader2 size={13} className="animate-spin" /> Loading messages…
           </p>
+        ) : messagesError && messages.length === 0 ? (
+          <div className="py-8 text-center">
+            <p className="text-xs text-rose-200">{messagesError}</p>
+            <button
+              type="button"
+              onClick={() => setMessageAttempt((attempt) => attempt + 1)}
+              className="mt-2 rounded-[4px] border border-ink-600 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:border-ink-500 hover:text-white"
+            >
+              Try again
+            </button>
+          </div>
         ) : messages.length === 0 ? (
           <p className="py-8 text-center text-xs text-slate-500">
             Say hello. This is the start of {hangout.name}.
@@ -492,6 +531,7 @@ function HangoutChat({
       </div>
       <div className="mt-2 flex items-end gap-2">
         <textarea
+          aria-label={`Message ${hangout.name}`}
           className={`${inputClass} max-h-28 min-h-[42px] resize-none`}
           value={text}
           onChange={(event) => setText(event.target.value.slice(0, 4000))}
@@ -505,7 +545,12 @@ function HangoutChat({
           rows={1}
           maxLength={4000}
         />
-        <Button type="button" disabled={busy || !text.trim()} onClick={() => void send()}>
+        <Button
+          type="button"
+          aria-label="Send message"
+          disabled={busy || !text.trim()}
+          onClick={() => void send()}
+        >
           {busy ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
         </Button>
       </div>

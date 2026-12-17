@@ -56,6 +56,13 @@ export function UserProfileModal({
   const friends = useApp((state) => state.friends);
   const dms = useApp((state) => state.dms);
   const presence = useApp((state) => state.presence);
+  const canMention = useApp(
+    (state) =>
+      state.view === 'guild' &&
+      state.guilds
+        .find((entry) => entry.id === state.activeGuildId)
+        ?.channels.find((entry) => entry.id === state.activeChannelId)?.type === 'text',
+  );
   const lastSeen = useApp((state) => state.lastSeenAt);
   const stale = useApp((state) => state.presenceStale);
   const serverOffset = useApp((state) => state.serverOffset);
@@ -301,7 +308,7 @@ export function UserProfileModal({
           </div>
 
           <div className="mt-2 grid grid-cols-2 gap-2">
-            {guild ? (
+            {guild && canMention ? (
               <Button
                 variant="ghost"
                 className="border border-ink-700 text-xs"

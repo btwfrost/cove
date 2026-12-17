@@ -24,6 +24,7 @@ import { checkRegions, regionProblems } from './region-watch.mjs';
 import { splitLink } from '../../src/lib/textRules.ts';
 import { gifLink } from '../../src/lib/gifLink.ts';
 import { paymentUrl } from '../../src/lib/paymentUrl.ts';
+import { parseSearchQuery } from '../../server/searchFilters.mjs';
 import {
   dmInviteCodeForPath,
   isStandalonePath,
@@ -564,6 +565,24 @@ test('route helpers own standalone paths, reset and modal entry points', () => {
   });
   assert.deepEqual(viewForPath('/friends'), { view: 'friends', dmId: null });
   assert.deepEqual(viewForPath('/'), { view: 'guild', dmId: null });
+});
+
+test('message search filters parse names, media, dates and channels', () => {
+  assert.deepEqual(parseSearchQuery('hello from:@Alice has:image before:2026-01-31 after:2025-01-01 in:#general'), {
+    text: 'hello',
+    from: 'Alice',
+    has: 'image',
+    before: Date.UTC(2026, 0, 31),
+    after: Date.UTC(2025, 0, 1),
+    in: 'general',
+  });
+  assert.equal(parseSearchQuery('from:alice').text, '');
+  assert.equal(parseSearchQuery('has:file').has, 'file');
+  assert.match(parseSearchQuery('has:unknown').error ?? '', /has:image/);
+  assert.match(parseSearchQuery('before:2026-02-31').error ?? '', /dates like/);
+  assert.match(parseSearchQuery('before:2025-01-01 after:2026-01-01').error ?? '', /after date/);
+  assert.match(parseSearchQuery('from:').error ?? '', /after from/);
+  assert.match(parseSearchQuery('in:').error ?? '', /after in/);
 });
 
 test('the last seen label stays short and honest', () => {

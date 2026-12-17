@@ -10,11 +10,24 @@ const dmLoads = new Map<string, Promise<void>>();
 
 function setDmLoading(dmId: string, loading: boolean) {
   store.set((state) => {
-    if (Boolean(state.dmMessagesLoading[dmId]) === loading) return {};
     const dmMessagesLoading = { ...state.dmMessagesLoading };
-    if (loading) dmMessagesLoading[dmId] = true;
-    else delete dmMessagesLoading[dmId];
-    return { dmMessagesLoading };
+    const dmMessagesError = { ...state.dmMessagesError };
+    let changed = false;
+    if (loading) {
+      if (!dmMessagesLoading[dmId]) {
+        dmMessagesLoading[dmId] = true;
+        changed = true;
+      }
+      if (dmMessagesError[dmId]) {
+        delete dmMessagesError[dmId];
+        changed = true;
+      }
+    } else if (dmMessagesLoading[dmId]) {
+      delete dmMessagesLoading[dmId];
+      changed = true;
+    }
+    if (!changed) return {};
+    return { dmMessagesLoading, dmMessagesError };
   });
 }
 
@@ -36,19 +49,23 @@ export function loadDmMessages(dmId: string, markReadAfter = true): Promise<void
   const task = (async () => {
     try {
       const { messages } = await api.dmMessages(dmId);
-      store.set((state) => ({
-        dmMessages: { ...state.dmMessages, [dmId]: messages.map((m) => ({ ...m, dmId })) },
-      }));
+      store.set((state) => {
+        const dmMessagesError = { ...state.dmMessagesError };
+        delete dmMessagesError[dmId];
+        return {
+          dmMessages: { ...state.dmMessages, [dmId]: messages.map((m) => ({ ...m, dmId })) },
+          dmMessagesError,
+        };
+      });
       // A hover must not clear a badge; a click during the hover still should.
       if (markReadAfter) markDmRead(dmId);
     } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not load this conversation.';
+      store.set((state) => ({
+        dmMessagesError: { ...state.dmMessagesError, [dmId]: message },
+      }));
       // A background warm read fails quietly; an open conversation says why.
-      if (markReadAfter) {
-        toast(
-          error instanceof Error ? error.message : 'Could not load this conversation.',
-          'error',
-        );
-      }
+      if (markReadAfter) toast(message, 'error');
     } finally {
       setDmLoading(dmId, false);
     }

@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Hash, MessageSquare, Search, Volume2 } from 'lucide-react';
-import { setActiveChannel, setActiveDm, useApp } from '../lib/store';
+import { openModal, setActiveChannel, setActiveDm, useApp } from '../lib/store';
+import { rememberJump } from '../lib/jump';
+import { useDialogFocus } from '../lib/dialogFocus';
 import { Avatar } from './ui';
 
 type Item = {
@@ -49,13 +51,18 @@ export function Palette({
   // A channel search starts narrow and can be widened to the whole account.
   const [narrow, setNarrow] = useState(Boolean(scope));
   const only = narrow ? scope : undefined;
+  const onlyId = only?.id;
+  const onlyName = only?.name;
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const [hits, setHits] = useState<Hit[]>([]);
   const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const requestSeq = useRef(0);
+  useDialogFocus(panelRef, { onEscape: onClose });
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -94,7 +101,7 @@ export function Palette({
 
   const filtered = useMemo(() => {
     // Inside one channel there is no jump list, only messages.
-    if (only) return [];
+    if (onlyId) return [];
     const needle = query.trim().toLowerCase();
     if (!needle) {
       return items.filter((item) => item.kind === 'channel').slice(0, 8);
@@ -105,7 +112,7 @@ export function Palette({
           item.label.toLowerCase().includes(needle) || item.hint.toLowerCase().includes(needle),
       )
       .slice(0, 9);
-  }, [items, query, only]);
+  }, [items, query, onlyId]);
 
   useEffect(() => {
     setIndex(0);
@@ -141,20 +148,25 @@ export function Palette({
       requestSeq.current += 1;
       setHits([]);
       setSearching(false);
+      setSearchError('');
       return;
     }
 
     const seq = requestSeq.current + 1;
     requestSeq.current = seq;
     setSearching(true);
+    setSearchError('');
 
     const timer = window.setTimeout(() => {
-      const channelQuery = only ? `&channelId=${encodeURIComponent(only.id)}` : '';
+      const channelQuery = onlyId ? `&channelId=${encodeURIComponent(onlyId)}` : '';
       fetch(`/api/search/messages?q=${encodeURIComponent(needle)}${channelQuery}`, {
         credentials: 'same-origin',
       })
         .then(async (response) => {
-          if (!response.ok) return { results: [] as Hit[] };
+          if (!response.ok) {
+            const data = (await response.json().catch(() => null)) as { error?: string } | null;
+            throw new Error(data?.error ?? 'Search failed.');
+          }
           return (await response.json()) as { results?: Hit[] };
         })
         .then((data) => {
@@ -162,15 +174,16 @@ export function Palette({
           setHits(data.results ?? []);
           setSearching(false);
         })
-        .catch(() => {
+        .catch((error) => {
           if (seq !== requestSeq.current) return;
           setHits([]);
+          setSearchError(error instanceof Error ? error.message : 'Search failed.');
           setSearching(false);
         });
     }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [query, only]);
+  }, [query, onlyId]);
 
   function choose(item: Item | undefined) {
     if (!item) return;
@@ -178,15 +191,24 @@ export function Palette({
       setActiveChannel(item.guildId, item.channelId);
     } else if (item.kind === 'member') {
       const guild = guilds.find((g) => g.id === item.guildId);
-      const text = guild?.channels.find((c) => c.type === 'text');
-      if (guild && text) setActiveChannel(guild.id, text.id);
+      const member = guild?.members.find((entry) => entry.id === item.userId);
+      if (guild && member) {
+        openModal({ kind: 'user-profile', userId: member.id, guildId: guild.id, snapshot: member });
+      }
     }
     onClose();
   }
 
   function openHit(hit: Hit) {
-    if (hit.guildId && hit.channelId) setActiveChannel(hit.guildId, hit.channelId);
-    else if (hit.dmId) setActiveDm(hit.dmId);
+    if (hit.guildId && hit.channelId) {
+      rememberJump(hit.channelId, hit.id);
+      setActiveChannel(hit.guildId, hit.channelId);
+      window.dispatchEvent(new CustomEvent('cove:jump-message'));
+    } else if (hit.dmId) {
+      rememberJump(`dm:${hit.dmId}`, hit.id);
+      setActiveDm(hit.dmId);
+      window.dispatchEvent(new CustomEvent('cove:jump-message'));
+    }
     onClose();
   }
 
@@ -199,7 +221,14 @@ export function Palette({
         if (event.target === event.currentTarget) onClose();
       }}
     >
-      <div className="w-full max-w-lg animate-pop-in overflow-hidden rounded-lg border border-ink-600 bg-ink-800 shadow-panel">
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Quick switch and message search"
+        className="w-full max-w-lg animate-pop-in overflow-hidden rounded-lg border border-ink-600 bg-ink-800 shadow-panel"
+      >
         <div className="flex items-center gap-2.5 border-b border-ink-700 px-4 py-3">
           <Search size={16} className="text-slate-500" />
           <input
@@ -207,10 +236,6 @@ export function Palette({
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                onClose();
-                return;
-              }
               // With nothing to pick, the arrows keep moving the caret.
               if (total === 0) return;
               const last = total - 1;
@@ -238,7 +263,7 @@ export function Palette({
               }
             }}
             placeholder={
-              only ? `Search in #${only.name}…` : 'Jump to a channel or person, or find a message…'
+              onlyName ? `Search in #${onlyName}…` : 'Jump to a channel or person, or find a message…'
             }
             className="w-full bg-transparent text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none"
           />
@@ -246,12 +271,21 @@ export function Palette({
             esc
           </kbd>
         </div>
+        <p className="border-b border-ink-700 px-4 py-1.5 text-[10px] text-slate-600">
+          Filters: from:name · has:image|video|file|link · before:YYYY-MM-DD · after:YYYY-MM-DD · in:#channel
+        </p>
 
         <div ref={listRef} className="max-h-80 overflow-y-auto p-2">
           {filtered.length === 0 ? (
-            asked ? null : (
-              <p className="px-3 py-6 text-center text-sm text-slate-500">Nothing matched that.</p>
-            )
+            only && !asked ? (
+              <p className="px-3 py-6 text-center text-sm text-slate-500">
+                Type at least 2 characters to search this channel.
+              </p>
+            ) : !asked ? (
+              <p className="px-3 py-6 text-center text-sm text-slate-500">
+                No channels or people to show.
+              </p>
+            ) : null
           ) : (
             filtered.map((item, itemIndex) => (
               <button
@@ -288,7 +322,7 @@ export function Palette({
           {asked ? (
             <div className="mt-1 border-t border-ink-700 pt-1">
               <p className="flex items-center justify-between px-3 py-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
-                  {only ? `Messages in #${only.name}` : 'Messages'}
+                  {onlyName ? `Messages in #${onlyName}` : 'Messages'}
                 <span className="flex items-center gap-2 normal-case tracking-normal text-slate-600">
                   {only ? (
                     <button
@@ -336,7 +370,10 @@ export function Palette({
                 </button>
                 );
               })}
-              {!searching && hits.length === 0 ? (
+              {!searching && searchError ? (
+                <p className="px-3 py-2 text-xs text-rose-300">{searchError}</p>
+              ) : null}
+              {!searching && !searchError && hits.length === 0 ? (
                 <p className="px-3 py-2 text-xs text-slate-500">No messages matched.</p>
               ) : null}
             </div>

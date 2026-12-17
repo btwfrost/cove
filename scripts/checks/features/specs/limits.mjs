@@ -24,6 +24,62 @@ export async function runSearchUploadAndAccessChecks(ctx) {
   });
   assert.equal(plusSearch.data.results.length, 1, 'plus search reads three years');
 
+  // Search filters: author, media kind, link, date range and channel name.
+  const filterId = crypto.randomUUID();
+  const imageId = crypto.randomUUID();
+  const fileId = crypto.randomUUID();
+  const filterAt = now - 10 * 24 * 60 * 60 * 1000;
+  await db.run(
+    `INSERT INTO media (id, owner_id, kind, mime, size, created_at)
+     VALUES ($1, $2, 'message', 'image/png', 10, $3),
+            ($4, $2, 'file', 'application/octet-stream', 10, $3)`,
+    [imageId, memberId, filterAt, fileId],
+  );
+  await db.run(
+    `INSERT INTO messages (id, channel_id, author_id, content, created_at, media_id, media_ids)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [
+      filterId,
+      general.id,
+      memberId,
+      'filter-target https://example.com/a',
+      filterAt,
+      imageId,
+      [imageId, fileId],
+    ],
+  );
+  const search = (query) =>
+    apiFetch(base, `/api/search/messages?q=${encodeURIComponent(query)}`, { cookie: member });
+  const filterDay = new Date(filterAt).toISOString().slice(0, 10);
+  const nextDay = new Date(filterAt + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  for (const [query, expected] of [
+    ['filter-target from:feature_member', 1],
+    ['filter-target from:feature_owner', 0],
+    ['filter-target has:image', 1],
+    ['filter-target has:file', 1],
+    ['filter-target has:link', 1],
+    ['filter-target has:video', 0],
+    [`filter-target before:${filterDay}`, 0],
+    [`filter-target after:${filterDay}`, 1],
+    [`filter-target before:${nextDay}`, 1],
+    ['filter-target in:#general', 1],
+    [`filter-target in:${general.id}`, 1],
+    ['filter-target in:#not-a-channel', 0],
+    ['filter-target from:me', 1],
+  ]) {
+    const result = await search(query);
+    assert.equal(result.status, 200, `${query}: ${JSON.stringify(result.data)}`);
+    assert.equal(result.data.results.length, expected, query);
+  }
+  const filteredOnly = await search('from:feature_member has:image');
+  assert.equal(filteredOnly.status, 200, JSON.stringify(filteredOnly.data));
+  assert.ok(
+    filteredOnly.data.results.some((row) => row.id === filterId),
+    'filters work without text',
+  );
+  assert.equal((await search('has:unknown')).status, 400);
+  assert.equal((await search('before:2026-02-31')).status, 400);
+
   // 11 MB is over the free cap and under Plus; 21 MB is over Plus and under Pro.
   for (const { size, cases } of [
     { size: 11, cases: [['free', 413], ['plus', 201]] },
