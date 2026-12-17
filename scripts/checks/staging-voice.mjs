@@ -8,7 +8,23 @@ import { WebSocket } from 'ws';
 import { freePort } from './free-port.mjs';
 
 const APP = 'cove-staging-voice';
-const PUBLIC = 'https://cove-staging-voice.fly.dev';
+const TEST_MODE = process.env.STAGING_TEST_MODE === '1';
+function publicOrigin() {
+  if (!TEST_MODE) return 'https://cove-staging-voice.fly.dev';
+  let url = null;
+  try {
+    url = new URL(String(process.env.STAGING_TEST_PUBLIC_URL ?? ''));
+  } catch {
+    url = null;
+  }
+  if (!url || url.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(url.hostname) ||
+      url.pathname !== '/' || url.search || url.hash) {
+    console.error('STAGING_TEST_PUBLIC_URL must be a plain loopback http origin in test mode.');
+    process.exit(1);
+  }
+  return url.origin;
+}
+const PUBLIC = publicOrigin();
 // The Fly app listens on 8787. Each local tunnel end uses a free port.
 const APP_PORT = (() => {
   const value = Number(process.env.STAGING_APP_PORT ?? '8787');
@@ -39,11 +55,16 @@ function proxyArguments(localPort, id) {
   return ['proxy', `${localPort}:${APP_PORT}`, `${id}.vm.${APP}.internal`, '-a', APP];
 }
 if (process.env.STAGING_DRY_RUN === '1') {
-  console.log(`ok   dry run: remote port ${APP_PORT}; ${proxyArguments('local-free-port', '0123456789a').join(' ')}`);
+  console.log(JSON.stringify({
+    app: APP,
+    remotePort: APP_PORT,
+    proxy: proxyArguments('local-free-port', '0123456789a'),
+  }));
   process.exit(0);
 }
 const fly = process.env.FLYCTL_PATH || 'flyctl';
-const list = spawnSync(fly, ['machines', 'list', '-a', APP, '--json'], { encoding: 'utf8' });
+const flyPrefix = TEST_MODE && process.env.FLYCTL_NODE_SCRIPT ? [process.env.FLYCTL_NODE_SCRIPT] : [];
+const list = spawnSync(fly, [...flyPrefix, 'machines', 'list', '-a', APP, '--json'], { encoding: 'utf8' });
 if (list.status !== 0) {
   console.error('Cannot list cove-staging-voice machines. Check Fly access and staging setup.');
   process.exit(1);
@@ -65,7 +86,7 @@ async function request(base, pathname, options = {}) {
 }
 async function tunnel(id) {
   const port = await freePort();
-  const child = spawn(fly, proxyArguments(port, id), {
+  const child = spawn(fly, [...flyPrefix, ...proxyArguments(port, id)], {
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   child.stderr.resume();

@@ -29,20 +29,34 @@ function run(extra = {}) {
 test('dry run plans a local free port to the remote 8787 port', () => {
   const result = run();
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /remote port 8787/);
-  assert.match(result.stdout, /proxy local-free-port:8787 0123456789a\.vm\.cove-staging-voice\.internal -a cove-staging-voice/);
+  const plan = JSON.parse(result.stdout);
+  assert.equal(plan.app, 'cove-staging-voice');
+  assert.equal(plan.remotePort, 8787);
+  assert.deepEqual(plan.proxy, [
+    'proxy',
+    'local-free-port:8787',
+    '0123456789a.vm.cove-staging-voice.internal',
+    '-a',
+    'cove-staging-voice',
+  ]);
 });
 
 test('STAGING_APP_PORT changes the remote tunnel port', () => {
   const result = run({ STAGING_APP_PORT: '9000' });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /remote port 9000/);
-  assert.match(result.stdout, /local-free-port:9000/);
-  assert.doesNotMatch(result.stdout, /:8787/);
+  const plan = JSON.parse(result.stdout);
+  assert.equal(plan.remotePort, 9000);
+  assert.equal(plan.proxy[1], 'local-free-port:9000');
 });
 
 test('invalid STAGING_APP_PORT refuses to run', () => {
   const result = run({ STAGING_APP_PORT: '70000' });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /STAGING_APP_PORT must be a valid TCP port/);
+});
+
+test('test mode refuses a non-loopback public URL', () => {
+  const result = run({ STAGING_TEST_MODE: '1', STAGING_TEST_PUBLIC_URL: 'https://example.com' });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /must be a plain loopback http origin/);
 });

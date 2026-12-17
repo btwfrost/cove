@@ -8,19 +8,11 @@
  * server you are not in, no operator inbox for the public, real image sniffing,
  * HTML stored as text, a safe session cookie, and the security headers.
  */
-import { spawn } from 'node:child_process';
-import http from 'node:http';
-import path from 'node:path';
 import WebSocket from 'ws';
 import { freePort } from './free-port.mjs';
-
-function envPort(name) {
-  const value = Number(process.env[name]);
-  return Number.isInteger(value) && value > 0 && value < 65536 ? value : null;
-}
+import { envPort, startHarness } from './security-harness.mjs';
 
 const PORT = envPort('COVE_SECURITY_PORT') ?? (await freePort());
-const base = `http://127.0.0.1:${PORT}`;
 const run = `${Date.now().toString(36).slice(-4)}${process.pid.toString(36).slice(-3)}`;
 const DB_NAME = `cove_security_${run}`;
 const PASSWORD = 'security-check-123';
@@ -41,156 +33,16 @@ function check(name, ok, detail = '') {
   }
 }
 
-async function databaseClient(connectionString = process.env.DATABASE_URL) {
-  const { default: pg } = await import('pg');
-  const local = /127\.0\.0\.1|localhost/.test(String(connectionString));
-  const ssl = local ? false : { rejectUnauthorized: false };
-  return new pg.Client({ connectionString, ssl });
-}
-
-async function dropDatabase() {
-  try {
-    const admin = await databaseClient();
-    await admin.connect();
-    await admin.query(`DROP DATABASE IF EXISTS "${DB_NAME}" WITH (FORCE)`);
-    await admin.end();
-  } catch {
-    /* best effort */
-  }
-}
-
-async function prepareDatabase() {
-  const admin = await databaseClient();
-  await admin.connect();
-  const exists = await admin.query('SELECT 1 AS ok FROM pg_database WHERE datname = $1', [DB_NAME]);
-  if (exists.rowCount === 0) await admin.query(`CREATE DATABASE ${DB_NAME}`);
-  await admin.end();
-
-  const fresh = await databaseClient(testUrl);
-  await fresh.connect();
-  await fresh.query('DROP SCHEMA IF EXISTS public CASCADE');
-  await fresh.query('CREATE SCHEMA public');
-  await fresh.end();
-}
-
-let server = null;
-let stub = null;
-let serverLog = '';
+let harness = null;
 try {
-  await prepareDatabase();
-  // A stub that says every bot check passed, so the test needs no Cloudflare.
-  stub = http.createServer((req, res) => {
-    res.setHeader('content-type', 'application/json');
-    res.end(JSON.stringify({ success: true }));
+  harness = await startHarness({
+    port: PORT,
+    dbName: DB_NAME,
+    testUrl,
+    operatorName: `operator_${run}`,
   });
-
-  await new Promise((resolve, reject) => {
-    stub.once('error', reject);
-    stub.listen(0, '127.0.0.1', resolve);
-  });
-  const stubAddress = stub.address();
-  const STUB_PORT = typeof stubAddress === 'object' && stubAddress ? stubAddress.port : 0;
-
-  server = spawn(process.execPath, ['--env-file-if-exists=.env', 'server/index.mjs'], {
-    cwd: path.resolve(import.meta.dirname, '..', '..'),
-    env: {
-      ...process.env,
-      PORT: String(PORT),
-      COVE_PORT: String(PORT),
-      DATABASE_URL: testUrl,
-      HOST: '127.0.0.1',
-      ALLOW_SIGNUP: 'true',
-      NODE_ENV: 'test',
-      TRUST_PROXY: 'true',
-      SITE_ORIGIN: `http://127.0.0.1:${PORT}`,
-      TURNSTILE_SECRET_KEY: 'security-secret',
-      TURNSTILE_SITE_KEY: 'security-site-key',
-      TURNSTILE_VERIFY_URL: `http://127.0.0.1:${STUB_PORT}/siteverify`,
-      OPERATOR_USERNAME: `operator_${run}`,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  server.stdout.on('data', (chunk) => (serverLog += String(chunk)));
-  server.stderr.on('data', (chunk) => (serverLog += String(chunk)));
-
-  async function waitForHealth() {
-    for (let i = 0; i < 100; i += 1) {
-      try {
-        const res = await fetch(`${base}/api/health`);
-        if (res.ok) return true;
-      } catch {
-        /* not up yet */
-      }
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    return false;
-  }
-
-  async function call(method, route, { body, cookie, headers = {}, raw } = {}) {
-    const res = await fetch(`${base}${route}`, {
-      method,
-      headers: {
-        origin: base,
-        ...(body ? { 'content-type': 'application/json' } : {}),
-        ...(cookie ? { cookie } : {}),
-        ...headers,
-      },
-      body: body ? JSON.stringify(body) : raw,
-    });
-    const text = await res.text();
-    let data = null;
-    try {
-      data = text ? JSON.parse(text) : null;
-    } catch {
-      data = { text: text.slice(0, 120) };
-    }
-    return {
-      status: res.status,
-      data,
-      text,
-      cookie: (res.headers.getSetCookie?.() ?? []).map((one) => one.split(';')[0]).join('; '),
-      setCookie: res.headers.getSetCookie?.() ?? [],
-      headers: res.headers,
-    };
-  }
-
-  // Sends only the headers (plus the declared length) and waits for an answer.
-  // A route that buffers the body first would hang until the timeout.
-  function uploadStatusBeforeBody(route, cookie, declaredBytes) {
-    return new Promise((resolve, reject) => {
-      const req = http.request(
-        `${base}${route}`,
-        {
-          method: 'POST',
-          timeout: 3000,
-          headers: {
-            origin: base,
-            cookie,
-            'content-type': 'application/octet-stream',
-            'content-length': String(declaredBytes),
-          },
-        },
-        (res) => {
-          res.resume();
-          res.on('end', () => {
-            req.destroy();
-            resolve(res.statusCode);
-          });
-        },
-      );
-      req.on('timeout', () => {
-        req.destroy();
-        reject(new Error('upload guard timed out'));
-      });
-      req.on('error', reject);
-      req.flushHeaders();
-    });
-  }
-
-  const up = await waitForHealth();
-  check('server boots on a fresh database', up, serverLog.slice(-400));
-  if (!up) throw new Error(`server did not boot: ${serverLog.slice(-400)}`);
-
+  const { base, call, uploadStatusBeforeBody } = harness;
+  check('server boots on a fresh database', true);
   const signedOut = await call('GET', '/api/reports');
   check('operator inbox needs a session (401)', signedOut.status === 401, `got ${signedOut.status}`);
 
@@ -202,7 +54,7 @@ try {
   });
   check('two accounts register', a.status === 201 && b.status === 201, `${a.status}/${b.status}`);
   if (a.status !== 201 || b.status !== 201) {
-    throw new Error(`accounts did not register: ${a.status}/${b.status} ${serverLog.slice(-600)}`);
+    throw new Error(`accounts did not register: ${a.status}/${b.status} ${harness.serverLog.slice(-600)}`);
   }
   const cookieA = a.cookie;
   const cookieB = b.cookie;
@@ -499,23 +351,12 @@ try {
   check('a token stops working after sign-out', afterLogout.status === 401, `got ${afterLogout.status}`);
   check('sign-out closes the open socket', wsReady && closeCode === 4401, `ready ${wsReady} close ${closeCode}`);
 
-  // Clean up the three accounts and close their client.
-  try {
-    const client = await databaseClient(testUrl);
-    await client.connect();
-    await client.query("DELETE FROM users WHERE username LIKE 'sec_%'");
-    await client.end();
-  } catch {
-    /* cleanup is best effort */
-  }
 } catch (error) {
   failures += 1;
-  console.error('security check error: ' + (error instanceof Error ? error.message : String(error)));
+  const detail = harness?.serverLog?.slice(-400);
+  console.error('security check error: ' + (error instanceof Error ? error.message : String(error)) + (detail ? ' ' + detail : ''));
 } finally {
-  if (server) server.kill();
-  if (stub) stub.close();
-  await new Promise((resolve) => setTimeout(resolve, 200));
-  await dropDatabase();
+  if (harness) await harness.stop();
 }
 
 console.log(failures === 0 ? 'all security checks passed' : failures + ' security check(s) failed');
