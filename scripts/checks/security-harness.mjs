@@ -35,8 +35,9 @@ async function dropDatabase(dbName) {
   }
 }
 
-async function waitForHealth(base, attempts) {
-  for (let i = 0; i < attempts; i += 1) {
+async function waitForHealth(base, server) {
+  for (let i = 0; i < 100; i += 1) {
+    if (server.exitCode !== null) return false;
     try {
       const res = await fetch(`${base}/api/health`);
       if (res.ok) return true;
@@ -109,7 +110,7 @@ function uploadStatusBeforeBody(base, route, cookie, declaredBytes) {
   });
 }
 
-export async function startHarness({ port, dbName, testUrl, operatorName, healthAttempts = 100 }) {
+export async function startHarness({ port, dbName, testUrl, operatorName }) {
   const base = `http://127.0.0.1:${port}`;
   let server = null;
   let stub = null;
@@ -160,7 +161,7 @@ export async function startHarness({ port, dbName, testUrl, operatorName, health
     server.stdout.on('data', (chunk) => (serverLog += String(chunk)));
     server.stderr.on('data', (chunk) => (serverLog += String(chunk)));
 
-    if (!(await waitForHealth(base, healthAttempts))) {
+    if (!(await waitForHealth(base, server))) {
       throw new Error(`server did not boot: ${serverLog.slice(-400)}`);
     }
     return {

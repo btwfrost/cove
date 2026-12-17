@@ -55,16 +55,17 @@ accounts or server records. Voice membership is temporary in-memory state;
 authenticated requests may update the sessions' last-active times. If the app, machines, private network, accounts or secrets are missing,
 the check fails rather than using production or silently skipping.
 
-## Local fixture and dry run
+## Local fixture
 
-`npm run check:regressions` runs the staging voice script without Fly or staging
-credentials in two ways. `STAGING_DRY_RUN=1` checks the arguments and prints a
-JSON plan with the app, remote port and proxy arguments, then exits before Fly.
-The end-to-end local fixture sets the test-only hooks `STAGING_TEST_MODE=1`,
-`STAGING_TEST_PUBLIC_URL=http://127.0.0.1:<port>` (loopback only),
-`FLYCTL_PATH=<node>` and `FLYCTL_NODE_SCRIPT=<fake fly>` to run the full tunnel,
-HTTP and WebSocket flow against local servers. Outside test mode the script uses
-only the fixed Fly app and public host above, and the live staging secrets.
+The production CLI (`scripts/checks/staging-voice.mjs`) fixes the Fly app and
+public host above and has no test-mode branches. It reads only the live
+credentials above, optional `STAGING_APP_PORT` and `FLYCTL_PATH`.
+
+`npm run check:regressions` tests the CLI guards and helpers without Fly or
+staging credentials, then runs the core (`scripts/checks/staging-voice-core.mjs`)
+end to end against local HTTP and WebSocket fixtures with a fake fly proxy. The
+test passes its local origin, fly command and test credentials directly to the
+core, so no test-only environment hooks exist in the production CLI.
 
 ## Live canary
 

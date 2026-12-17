@@ -31,7 +31,6 @@ test(
             dbName,
             testUrl: url.toString(),
             operatorName: `operator_${suffix}`,
-            healthAttempts: 1,
           }),
         /server did not boot/,
       );
