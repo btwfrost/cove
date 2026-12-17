@@ -9,7 +9,7 @@ const SHELL = '/';
 // Only app addresses may replace the offline shell. Public pages, downloads
 // and server pages must never be stored as the app or cached as a 122 MB file.
 const APP_SHELL_PATH =
-  /^\/(?:app|reset|friends|dms|bots|admin|support|plans|pricing|donate|settings(?:\/.*)?|g\/[0-9a-fA-F-]{36}\/[0-9a-fA-F-]{36}|dm\/[0-9a-fA-F-]{36})?\/?$/;
+  /^\/(?:app|reset|friends|dms|bots|admin|settings(?:\/.*)?|g\/[0-9a-fA-F-]{36}\/[0-9a-fA-F-]{36}|dm\/[0-9a-fA-F-]{36})?\/?$/;
 
 function isAppShellPath(pathname) {
   return pathname === '/' || APP_SHELL_PATH.test(pathname);

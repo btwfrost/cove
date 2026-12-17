@@ -3,7 +3,7 @@ import { Heart, Loader2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { paymentUrl } from '../../lib/paymentUrl';
 import { Button } from '../ui';
-import { DONATION_AMOUNTS } from '../../../shared/publicContent.js';
+import { DONATE_COPY, DONATE_LINKS, DONATION_AMOUNTS } from '../../../shared/publicContent.js';
 import { PublicShell } from './shared';
 
 /** Small one-time gifts. This works before sign-in too. */
@@ -42,9 +42,7 @@ export function DonateButtons({ compact = false }: { compact?: boolean }) {
         ))}
       </div>
       {error ? <p className="mt-2 text-xs text-rose-300">{error}</p> : null}
-      <p className="mt-2 text-[11px] text-slate-500">
-        One-time card payment. No account needed, and no subscription.
-      </p>
+      <p className="mt-2 text-[11px] text-slate-500">{DONATE_COPY.cardNote}</p>
     </div>
   );
 }
@@ -59,8 +57,8 @@ export function DonatePage() {
   useEffect(() => {
     document.title = 'Donate to Cove';
     window.scrollTo(0, 0);
-    if (donated) setNotice('Thank you. Your gift helps keep Cove online.');
-    if (cancelled) setNotice('The donation was cancelled. Nothing was charged.');
+    if (donated) setNotice(DONATE_COPY.thanks);
+    if (cancelled) setNotice(DONATE_COPY.cancelled);
     const params = new URLSearchParams(window.location.search);
     const sessionId = params.get('session_id');
     if (donated && sessionId) {
@@ -75,11 +73,7 @@ export function DonatePage() {
   }, [donated, cancelled]);
 
   return (
-    <PublicShell
-      kicker="Donate"
-      title="Give once. Keep Cove small."
-      intro="Cove is free to use. A one-time gift helps pay for the machines, the domain and the work behind it. There is no subscription."
-    >
+    <PublicShell kicker={DONATE_COPY.kicker} title={DONATE_COPY.title} intro={DONATE_COPY.intro}>
       {notice ? (
         <p
           role="status"
@@ -92,42 +86,24 @@ export function DonatePage() {
       <section className="mx-auto mt-6 max-w-2xl rounded-lg border border-ink-700 bg-ink-850 p-5 sm:p-6">
         <div className="flex items-center gap-2">
           <Heart size={18} className="text-rose-300" />
-          <h2 className="font-display text-xl font-semibold text-white">Pick an amount</h2>
+          <h2 className="font-display text-xl font-semibold text-white">{DONATE_COPY.amountTitle}</h2>
         </div>
-        <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-400">
-          Stripe handles the card. Cove never sees your card number, and nothing is charged again
-          later.
-        </p>
+        <p className="mt-1 max-w-xl text-sm leading-relaxed text-slate-400">{DONATE_COPY.stripeNote}</p>
         <div className="mt-4">
           <DonateButtons />
         </div>
       </section>
 
       <section className="mx-auto mt-4 grid max-w-2xl gap-2 text-sm sm:grid-cols-2">
-        <a
-          href="/faq"
-          className="rounded-lg border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
-        >
-          Questions about Cove
-        </a>
-        <a
-          href="/contact"
-          className="rounded-lg border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
-        >
-          Ask the operator
-        </a>
-        <a
-          href="/plans"
-          className="rounded-lg border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
-        >
-          See paid plans
-        </a>
-        <a
-          href="/support"
-          className="rounded-lg border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
-        >
-          Get help
-        </a>
+        {DONATE_LINKS.map(({ href, label }) => (
+          <a
+            key={href}
+            href={href}
+            className="rounded-lg border border-ink-700 bg-ink-850 px-4 py-3 text-slate-300 transition hover:border-ink-500 hover:text-white"
+          >
+            {label}
+          </a>
+        ))}
       </section>
     </PublicShell>
   );

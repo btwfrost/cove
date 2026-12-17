@@ -182,6 +182,54 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
     'the status page carries its first snapshot for browser refreshes',
   );
 
+  // Each interactive public page loads only its own helper module.
+  const pageHelpers = {
+    '/support': { src: '/public-support.js', marker: '#donate' },
+    '/donate': { src: '/public-donate.js', marker: '/api/billing/donate' },
+    '/contact': { src: '/public-contact.js', marker: '/api/contact' },
+    '/status': { src: '/public-status.js', marker: '/shared/statusView.js' },
+  };
+  for (const [pathname, helper] of Object.entries(pageHelpers)) {
+    const html = await (await fetch(`${base}${pathname}`)).text();
+    assert.ok(
+      html.includes(`<script type="module" src="${helper.src}"></script>`),
+      `${pathname} loads only its own helper module`,
+    );
+    for (const other of Object.values(pageHelpers)) {
+      if (other.src === helper.src) continue;
+      assert.ok(!html.includes(other.src), `${pathname} does not load ${other.src}`);
+    }
+    const scriptResponse = await fetch(`${base}${helper.src}`);
+    const scriptText = await scriptResponse.text();
+    assert.equal(scriptResponse.status, 200, `${helper.src} answers`);
+    assert.match(
+      scriptResponse.headers.get('content-type') ?? '',
+      /javascript/,
+      `${helper.src} is served as JavaScript`,
+    );
+    assert.ok(scriptText.includes(helper.marker), `${helper.src} holds its page logic`);
+  }
+  for (const pathname of ['/plans', '/terms', '/privacy', '/rules']) {
+    const html = await (await fetch(`${base}${pathname}`)).text();
+    assert.ok(
+      !/<script type="module" src="\/public-[^\"]+\.js"/.test(html),
+      `${pathname} loads no page helper module`,
+    );
+  }
+  const sharedHelper = await fetch(`${base}/public-shared.js`);
+  assert.equal(sharedHelper.status, 200, 'the shared browser helper answers');
+  const oldHelper = await (await fetch(`${base}/public-pages.js`)).text();
+  assert.ok(
+    !oldHelper.includes('/api/contact') && !oldHelper.includes('/api/status'),
+    'the old helper path is only a compatibility loader',
+  );
+  const serviceWorkerText = await (await fetch(`${base}/service-worker`)).text();
+  const appShellRule = /const APP_SHELL_PATH =\\s*([\\s\\S]*?);/.exec(serviceWorkerText)?.[1] ?? '';
+  assert.ok(
+    !/(?:plans|pricing|donate|support)/.test(appShellRule),
+    'public pages are not stored as the offline app shell',
+  );
+
   // The public CSS is one cached file, not repeated inside every page.
   const guestPlans = await fetch(`${base}/plans`);
   const guestPlansHtml = await guestPlans.text();
@@ -293,6 +341,40 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
     assert.ok(!plusHtml.includes('Create a free account'), `paid account sees no sign-up on ${pathname}`);
   }
 
+  // A real database fault during session lookup must not turn a signed-in
+  // visitor into a cached guest page.
+  await db.run('ALTER TABLE sessions RENAME TO sessions_plans_fault');
+  try {
+    const faultResponse = await fetch(`${base}/plans`, { headers: { cookie: owner } });
+    const faultHtml = await faultResponse.text();
+    assert.equal(faultResponse.status, 200, 'a database fault still answers on /plans');
+    assert.match(
+      faultResponse.headers.get('cache-control') ?? '',
+      /private, no-store/,
+      'a database fault response stays out of shared caches',
+    );
+    assert.ok(
+      faultHtml.includes('Your plan is in your account.'),
+      'a database fault keeps the account wording',
+    );
+    assert.ok(
+      faultHtml.includes('We could not read your plan just now. Open Account settings to see it.'),
+      'a database fault tells the visitor to check Account settings',
+    );
+    assert.ok(faultHtml.includes('Manage in Account'), 'a database fault keeps the account action');
+    assert.ok(faultHtml.includes('Open Cove'), 'a database fault keeps the app link');
+    assert.ok(faultHtml.includes('Manage your plan'), 'a database fault keeps the manage link');
+    assert.ok(!faultHtml.includes('You are on '), 'a database fault does not guess a plan');
+    assert.ok(!faultHtml.includes('Create a free account'), 'a database fault hides sign-up');
+  } finally {
+    await db.run('ALTER TABLE IF EXISTS sessions_plans_fault RENAME TO sessions');
+  }
+  const afterFault = await fetch(`${base}/plans`, { headers: { cookie: owner } });
+  assert.ok(
+    (await afterFault.text()).includes('You are on Cove Free.'),
+    '/plans reads the real session again after the database fault',
+  );
+
   // When the plan lookup fails, account links stay and the response is private.
   const { plansPage } = await import('../../../../server/publicContentPages.mjs');
   const unknownPlanHtml = plansPage({ signedIn: true, planKnown: false });
@@ -329,10 +411,17 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
     'the status view module is JavaScript',
   );
   assert.match(statusViewJs, /export function statusSummary/, 'the status module exports the shared summary');
-  const publicScript = await (await fetch(`${base}/public-pages.js`)).text();
+  const publicStatusScript = await (await fetch(`${base}/public-status.js`)).text();
   assert.ok(
-    publicScript.includes("from '/shared/statusView.js'"),
-    'the public page helper imports the shared status module',
+    publicStatusScript.includes("from '/shared/statusView.js'"),
+    'the status page helper imports the shared status module',
+  );
+  const publicContentResponse = await fetch(`${base}/shared/publicContent.js`);
+  assert.equal(publicContentResponse.status, 200, 'the shared public content module answers');
+  assert.match(
+    await publicContentResponse.text(),
+    /export const PLANS_COPY/,
+    'the public content module holds the page copy',
   );
 
   // Public pages are indexable with their own canonical address. /pricing is

@@ -1,14 +1,21 @@
 // Server-rendered public pages: plans, support, donate, contact, status and
 // the legal pages. Each one is complete HTML without the app bundle, so a
 // search engine and a slow phone read the whole page in one request. The few
-// controls that need the API use the small shared module in public/public-pages.js.
+// controls that need the API use one small page helper from public/.
 
 import { page } from './pages.mjs';
 import { PLANS } from './billing.mjs';
 import {
+  CONTACT_COPY,
   CONTACT_TOPICS,
+  DONATE_COPY,
+  DONATE_LINKS,
   DONATION_AMOUNTS,
   HELP_LINKS,
+  PLANS_COPY,
+  STATUS_COPY,
+  SUPPORT_COPY,
+  contactIntroParts,
   planPrice,
 } from '../shared/publicContent.js';
 import { LEGAL_DOCS } from '../shared/legal.js';
@@ -54,7 +61,7 @@ const DESCRIPTIONS = {
 // The query version comes from the CSS file contents, so a CSS edit always
 // reaches browsers even behind the one-year immutable cache.
 const PUBLIC_CSS = `<link rel="stylesheet" href="${PUBLIC_CSS_HREF}" />`;
-const PUBLIC_SCRIPT = '<script type="module" src="/public-pages.js"></script>';
+const publicScript = (name) => `<script type="module" src="/public-${name}.js"></script>`;
 
 function publicPage({ title, description, path, canonical, body, scripts = '' }) {
   return page({
@@ -109,9 +116,9 @@ export function plansPage({ signedIn = false, currentPlan = 'free', planKnown = 
   const currentName = PLANS[planKey].name;
   const body = `
       <section class="p-hero">
-        <p class="p-kicker">Plans</p>
-        <h1>More room, when your group grows.</h1>
-        <p class="p-lede">Every plan includes chat, voice and screen share. Paid plans add servers, larger uploads, longer search and a profile badge.</p>
+        <p class="p-kicker">${escapeHtml(PLANS_COPY.kicker)}</p>
+        <h1>${escapeHtml(PLANS_COPY.title)}</h1>
+        <p class="p-lede">${escapeHtml(PLANS_COPY.intro)}</p>
       </section>
       <section class="p-grid p-plans" aria-label="Plans">${planCards(signedIn, known ? planKey : null)}</section>
       <section class="p-cta-card">
@@ -120,19 +127,19 @@ export function plansPage({ signedIn = false, currentPlan = 'free', planKnown = 
             signedIn
               ? known
                 ? `You are on ${escapeHtml(currentName)}.`
-                : 'Your plan is in your account.'
-              : 'Plans belong to an account.'
+                : escapeHtml(PLANS_COPY.unknownTitle)
+              : escapeHtml(PLANS_COPY.accountTitle)
           }</p>
           <p class="p-muted">${
             signedIn
               ? known
-                ? 'See every limit and change your plan in Account settings.'
-                : 'We could not read your plan just now. Open Account settings to see it.'
-              : 'Make a free account first. You can upgrade or cancel at any time.'
+                ? escapeHtml(PLANS_COPY.signedInBody)
+                : escapeHtml(PLANS_COPY.unknownBody)
+              : escapeHtml(PLANS_COPY.accountBody)
           }</p>
         </div>
         <a href="${signedIn ? '/settings/account' : '/app?mode=register'}" class="p-btn p-btn-main">${
-          signedIn ? 'Manage your plan →' : 'Create a free account →'
+          signedIn ? `${escapeHtml(PLANS_COPY.manageLabel)} →` : `${escapeHtml(PLANS_COPY.createLabel)} →`
         }</a>
       </section>
       <p class="p-small-center">Questions about a plan? <a href="/support">Visit Support</a>.</p>`;
@@ -147,9 +154,9 @@ export function plansPage({ signedIn = false, currentPlan = 'free', planKnown = 
 export function supportPage() {
   const body = `
       <section class="p-hero">
-        <p class="p-kicker">Support</p>
-        <h1>How can we help?</h1>
-        <p class="p-lede">Pick a topic. If the answer is not here, send a private message to the operator.</p>
+        <p class="p-kicker">${escapeHtml(SUPPORT_COPY.kicker)}</p>
+        <h1>${escapeHtml(SUPPORT_COPY.title)}</h1>
+        <p class="p-lede">${escapeHtml(SUPPORT_COPY.intro)}</p>
       </section>
       <section class="p-grid p-grid-3" aria-label="Help topics">
         ${HELP_LINKS.map(
@@ -161,35 +168,31 @@ export function supportPage() {
         ).join('')}
       </section>
       <section class="p-cta-card">
-        <a href="/contact" class="p-btn p-btn-main">Send a private message</a>
-        <a href="/status" class="p-btn">Check the service status →</a>
+        <a href="/contact" class="p-btn p-btn-main">${escapeHtml(SUPPORT_COPY.messageCta)}</a>
+        <a href="/status" class="p-btn">${escapeHtml(SUPPORT_COPY.statusCta)} →</a>
       </section>
-      <p class="p-small-center">Want to help pay for the machines? <a href="/donate">Make a one-time gift</a>.</p>`;
+      <p class="p-small-center">${escapeHtml(SUPPORT_COPY.giftQuestion)} <a href="/donate">${escapeHtml(SUPPORT_COPY.giftCta)}</a>.</p>`;
   return publicPage({
     title: 'Support — Cove',
     description: DESCRIPTIONS['/support'],
     path: '/support',
     body,
-    scripts: PUBLIC_SCRIPT,
+    scripts: publicScript('support'),
   });
 }
 
 export function donatePage({ donated = false, cancelled = false } = {}) {
-  const notice = donated
-    ? 'Thank you. Your gift helps keep Cove online.'
-    : cancelled
-      ? 'The donation was cancelled. Nothing was charged.'
-      : '';
+  const notice = donated ? DONATE_COPY.thanks : cancelled ? DONATE_COPY.cancelled : '';
   const body = `
       <section class="p-hero">
-        <p class="p-kicker">Donate</p>
-        <h1>Give once. Keep Cove small.</h1>
-        <p class="p-lede">Cove is free to use. A one-time gift helps pay for the machines, the domain and the work behind it. There is no subscription.</p>
+        <p class="p-kicker">${escapeHtml(DONATE_COPY.kicker)}</p>
+        <h1>${escapeHtml(DONATE_COPY.title)}</h1>
+        <p class="p-lede">${escapeHtml(DONATE_COPY.intro)}</p>
       </section>
       <p id="donate-notice" class="p-notice" role="status"${notice ? '' : ' hidden'}>${escapeHtml(notice)}</p>
       <section class="p-panel" aria-labelledby="donate-amount-title">
-        <h2 id="donate-amount-title">Pick an amount</h2>
-        <p class="p-muted">Stripe handles the card. Cove never sees your card number, and nothing is charged again later.</p>
+        <h2 id="donate-amount-title">${escapeHtml(DONATE_COPY.amountTitle)}</h2>
+        <p class="p-muted">${escapeHtml(DONATE_COPY.stripeNote)}</p>
         <div class="p-gifts">
           ${DONATION_AMOUNTS.map(
             (cents) => `<button type="button" class="p-gift" data-amount="${cents}">$${cents / 100}</button>`,
@@ -197,25 +200,26 @@ export function donatePage({ donated = false, cancelled = false } = {}) {
         </div>
       </section>
       <section class="p-grid p-grid-3" style="margin-top: 1rem">
-        <a class="p-link-card" href="/faq"><span class="p-card-title">Questions about Cove</span><span class="p-card-open">Open →</span></a>
-        <a class="p-link-card" href="/contact"><span class="p-card-title">Ask the operator</span><span class="p-card-open">Open →</span></a>
-        <a class="p-link-card" href="/plans"><span class="p-card-title">See paid plans</span><span class="p-card-open">Open →</span></a>
-        <a class="p-link-card" href="/support"><span class="p-card-title">Get help</span><span class="p-card-open">Open →</span></a>
+        ${DONATE_LINKS.map(
+          ({ href, label }) =>
+            `<a class="p-link-card" href="${href}"><span class="p-card-title">${escapeHtml(label)}</span><span class="p-card-open">Open →</span></a>`,
+        ).join('')}
       </section>`;
   return publicPage({
     title: 'Donate to Cove',
     description: DESCRIPTIONS['/donate'],
     path: '/donate',
     body,
-    scripts: PUBLIC_SCRIPT,
+    scripts: publicScript('donate'),
   });
 }
 
 export function contactPage() {
+  const intro = contactIntroParts(OPERATOR_NAME);
   const body = `
       <section class="p-hero" style="text-align:left; margin-left:0">
-        <h1>Contact the operator</h1>
-        <p class="p-lede" style="margin-left:0">This instance is run by ${escapeHtml(OPERATOR_NAME)}, the data controller. This is a private message that only the operator can read. No other user can see it, and it is never shown on your profile. You can also write to <a href="mailto:${escapeHtml(SUPPORT_EMAIL)}">${escapeHtml(SUPPORT_EMAIL)}</a>.</p>
+        <h1>${escapeHtml(CONTACT_COPY.title)}</h1>
+        <p class="p-lede" style="margin-left:0">${escapeHtml(intro.before)}<a href="mailto:${escapeHtml(SUPPORT_EMAIL)}">${escapeHtml(SUPPORT_EMAIL)}</a>${escapeHtml(intro.after)}</p>
       </section>
       <form id="contact-form" class="p-form" novalidate>
         <fieldset class="p-fieldset">
@@ -228,24 +232,24 @@ export function contactPage() {
           </div>
         </fieldset>
         <label class="p-label" for="contact-message">Your message <span id="contact-count">0 / 4000</span></label>
-        <textarea class="p-input" id="contact-message" name="message" rows="6" maxlength="4000" required placeholder="Say what happened, with dates and usernames if they matter."></textarea>
-        <div class="p-note">You must be signed in to send this, so the operator can answer you and so the form cannot be flooded. Messages are limited to three a day. This is not a public support desk: use the Report button for a person or a message, so the evidence is saved too.</div>
+        <textarea class="p-input" id="contact-message" name="message" rows="6" maxlength="4000" required placeholder="${escapeHtml(CONTACT_COPY.placeholder)}"></textarea>
+        <div class="p-note">${escapeHtml(CONTACT_COPY.note)}</div>
         <div class="p-actions">
           <div class="p-actions-links">
             <a href="/rules">Rules</a>
             <a href="/terms">Terms</a>
             <a href="/privacy">Privacy</a>
           </div>
-          <button type="submit" id="contact-send" class="p-btn p-btn-main" disabled>Send privately</button>
+          <button type="submit" id="contact-send" class="p-btn p-btn-main" disabled>${escapeHtml(CONTACT_COPY.sendLabel)}</button>
         </div>
         <p id="contact-status" class="p-notice" role="status" hidden></p>
       </form>`;
   return publicPage({
-    title: 'Contact the operator — Cove',
+    title: CONTACT_COPY.pageTitle,
     description: DESCRIPTIONS['/contact'],
     path: '/contact',
     body,
-    scripts: PUBLIC_SCRIPT,
+    scripts: publicScript('contact'),
   });
 }
 
@@ -276,8 +280,8 @@ export function statusPage(status = null) {
   const counts = countsText(status?.countsAt);
   const body = `
       ${status ? `<div id="status-data" hidden data-status="${escapeHtml(JSON.stringify(status))}"></div>` : ''}
-      <h1>Cove Status</h1>
-      <p class="p-lede" style="margin-left:0">Live health of the app, voice rooms, regions and sign-in email. This page refreshes every minute. Account counts come from the last server start, so the free database can sleep.</p>
+      <h1>${escapeHtml(STATUS_COPY.title)}</h1>
+      <p class="p-lede" style="margin-left:0">${escapeHtml(STATUS_COPY.intro)}</p>
       <div id="status-card" class="p-status-card p-${escapeHtml(summary.state)}" role="status">
         <span id="status-icon" class="p-status-icon" aria-hidden="true">${summary.state === 'up' ? '✓' : '!'}</span>
         <div class="min-w-0">
@@ -313,7 +317,7 @@ export function statusPage(status = null) {
     description: DESCRIPTIONS['/status'],
     path: '/status',
     body,
-    scripts: PUBLIC_SCRIPT,
+    scripts: publicScript('status'),
   });
 }
 

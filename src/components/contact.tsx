@@ -3,7 +3,7 @@ import { ArrowLeft, Send } from 'lucide-react';
 import { api } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import { Button, Field, Logo, inputClass } from './ui';
-import { CONTACT_TOPICS } from '../../shared/publicContent.js';
+import { CONTACT_COPY, CONTACT_TOPICS, contactIntroParts } from '../../shared/publicContent.js';
 
 export function ContactPage() {
   const [topic, setTopic] = useState<string>('privacy');
@@ -14,7 +14,7 @@ export function ContactPage() {
   const operatorName = useApp((state) => state.operatorName);
 
   useEffect(() => {
-    document.title = 'Contact the operator — Cove';
+    document.title = CONTACT_COPY.pageTitle;
     window.scrollTo(0, 0);
   }, []);
 
@@ -33,6 +33,8 @@ export function ContactPage() {
     setBusy(false);
   }
 
+  const intro = contactIntroParts(operatorName);
+
   return (
     <div className="public-page min-h-[100dvh] bg-ink-900 px-5 py-10 sm:px-8">
       <a className="public-skip-link" href="#main">
@@ -47,28 +49,23 @@ export function ContactPage() {
         </div>
 
         <h1 className="mt-8 font-display text-3xl font-semibold tracking-tight text-white">
-          Contact the operator
+          {CONTACT_COPY.title}
         </h1>
         <p className="mt-3 max-w-2xl text-sm leading-relaxed text-slate-400">
-          This instance is run by {operatorName}, the data controller. This is a private message
-          that only the operator can read. No other user can see it, and it is never shown on your
-          profile. You can also write to{' '}
+          {intro.before}
           <a
             className="text-slate-200 underline decoration-slate-600 hover:text-white"
             href={`mailto:${supportEmail}`}
           >
             {supportEmail}
           </a>
-          .
+          {intro.after}
         </p>
 
         {sent ? (
           <div className="mt-8 rounded-lg border border-tide-500/40 bg-tide-500/10 p-5">
-            <p className="text-sm font-semibold text-tide-100">Message sent.</p>
-            <p className="mt-1 text-sm leading-relaxed text-slate-300">
-              The operator reads it and answers when there is something to say. Data requests are
-              handled within 30 days, as the privacy notice says.
-            </p>
+            <p className="text-sm font-semibold text-tide-100">{CONTACT_COPY.sentTitle}</p>
+            <p className="mt-1 text-sm leading-relaxed text-slate-300">{CONTACT_COPY.sentBody}</p>
             <div className="mt-4 flex flex-wrap gap-2">
               <Button type="button" variant="ghost" onClick={() => setSent(false)}>
                 Send another message
@@ -110,14 +107,12 @@ export function ContactPage() {
                 maxLength={4000}
                 rows={6}
                 required
-                placeholder="Say what happened, with dates and usernames if they matter."
+                placeholder={CONTACT_COPY.placeholder}
               />
             </Field>
 
             <div className="rounded-lg border border-ink-700 bg-ink-900/50 p-3 text-[11px] leading-relaxed text-slate-500">
-              You must be signed in to send this, so the operator can answer you and so the form
-              cannot be flooded. Messages are limited to three a day. This is not a public support
-              desk: use the Report button for a person or a message, so the evidence is saved too.
+              {CONTACT_COPY.note}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -133,7 +128,7 @@ export function ContactPage() {
                 </a>
               </div>
               <Button type="submit" disabled={busy || message.trim().length < 10}>
-                <Send size={15} /> {busy ? 'Sending…' : 'Send privately'}
+                <Send size={15} /> {busy ? 'Sending…' : CONTACT_COPY.sendLabel}
               </Button>
             </div>
           </form>

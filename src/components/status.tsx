@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { STATUS_COPY } from '../../shared/publicContent.js';
 import {
   countsText,
   emailAlertBody,
@@ -97,12 +98,9 @@ export function StatusPage() {
         </div>
 
         <h1 className="mt-8 text-3xl font-bold tracking-tight text-[#f2f3f5] sm:text-[34px]">
-          Cove Status
+          {STATUS_COPY.title}
         </h1>
-        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[#b5bac1]">
-          Live health of the app, voice rooms, regions and sign-in email. This page refreshes every
-          minute. Account counts come from the last server start, so the free database can sleep.
-        </p>
+        <p className="mt-3 max-w-2xl text-sm leading-relaxed text-[#b5bac1]">{STATUS_COPY.intro}</p>
 
         <div
           className={`mt-6 flex items-center gap-4 rounded-lg border p-4 sm:p-5 ${

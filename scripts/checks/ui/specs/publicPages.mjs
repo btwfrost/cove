@@ -13,7 +13,7 @@ async function hasTitle(page, expected) {
   return until(async () => (await page.title()) === expected, 5000);
 }
 
-async function checkStructure(page, path) {
+async function checkStructure(page, path, prefix = '') {
   const info = await page.evaluate(() => {
     const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')]
       .filter((element) => {
@@ -29,7 +29,7 @@ async function checkStructure(page, path) {
         level: Number(element.tagName.slice(1)),
         text: (element.textContent || '').trim(),
       }));
-    const skip = document.querySelector('a.skip-link');
+    const skip = document.querySelector('a.skip-link, a.public-skip-link');
     const main = document.querySelector('main#main');
     return {
       headings,
@@ -45,12 +45,12 @@ async function checkStructure(page, path) {
   }
   note(
     h1Count === 1 && ordered,
-    `${path} has one h1 and ordered headings`,
+    `${prefix}${path} has one h1 and ordered headings`,
     info.headings.map((heading) => heading.level).join(','),
   );
   note(
     info.skipText === 'Skip to content' && info.skipHref === '#main' && info.hasMain,
-    `${path} has a skip link and main target`,
+    `${prefix}${path} has a skip link and main target`,
   );
 }
 
@@ -579,6 +579,86 @@ export async function checkPublicPages(ctx) {
           JSON.stringify(fit),
         );
       }
+    }
+
+    // The React fallback pages must keep the same accessibility. Load the app
+    // shell at each public address so the app renders its fallback component.
+    const shellHtml = await (await fetch(`${BASE}/app`)).text();
+    const fallbackPaths = [
+      '/plans',
+      '/pricing',
+      '/support',
+      '/donate',
+      '/status',
+      '/contact',
+      '/terms',
+      '/rules',
+      '/privacy',
+    ];
+    const fallbackGuest = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      serviceWorkers: 'block',
+    });
+    const fallbackPage = await fallbackGuest.newPage();
+    try {
+      await fallbackPage.route(
+        (url) => fallbackPaths.includes(url.pathname),
+        (route) =>
+          route.fulfill({
+            status: 200,
+            contentType: 'text/html; charset=utf-8',
+            body: shellHtml,
+          }),
+      );
+      for (const path of fallbackPaths) {
+        await openPage(fallbackPage, path);
+        await checkStructure(fallbackPage, path, 'React fallback ');
+      }
+      await openPage(fallbackPage, '/plans');
+      await fallbackPage.keyboard.press('Tab');
+      const fallbackFocus = await fallbackPage.evaluate(() => {
+        const element = document.activeElement;
+        const rect = element?.getBoundingClientRect();
+        const style = element ? getComputedStyle(element) : null;
+        return {
+          className: typeof element?.className === 'string' ? element.className : '',
+          text: (element?.textContent || '').trim(),
+          top: rect?.top ?? -1,
+          outlineStyle: style?.outlineStyle ?? '',
+          outlineWidth: style?.outlineWidth ?? '',
+        };
+      });
+      note(
+        fallbackFocus.className.includes('public-skip-link') &&
+          fallbackFocus.text === 'Skip to content' &&
+          fallbackFocus.top >= 0 &&
+          fallbackFocus.outlineStyle !== 'none' &&
+          fallbackFocus.outlineWidth !== '0px',
+        'React fallback keyboard focus reaches the skip link with a visible ring',
+        JSON.stringify(fallbackFocus),
+      );
+      await fallbackPage.keyboard.press('Enter');
+      note(
+        await until(() => fallbackPage.evaluate(() => document.activeElement?.id === 'main'), 3000),
+        'the React fallback skip link moves focus to the main content',
+      );
+
+      await fallbackPage.setViewportSize({ width: 320, height: 568 });
+      for (const path of fallbackPaths) {
+        await openPage(fallbackPage, path);
+        const fit = await fallbackPage.evaluate(() => ({
+          width: window.innerWidth,
+          doc: document.documentElement.scrollWidth,
+          body: document.body.scrollWidth,
+        }));
+        note(
+          fit.doc <= fit.width + 1 && fit.body <= fit.width + 1,
+          `React fallback ${path} fits a narrow phone width`,
+          JSON.stringify(fit),
+        );
+      }
+    } finally {
+      await fallbackGuest.close().catch(() => undefined);
     }
   } finally {
     await guest.close().catch(() => undefined);

@@ -9,7 +9,7 @@ import {
   Sparkles,
   Wrench,
 } from 'lucide-react';
-import { HELP_LINKS } from '../../../shared/publicContent.js';
+import { HELP_LINKS, SUPPORT_COPY } from '../../../shared/publicContent.js';
 import { PublicShell } from './shared';
 
 const HELP_ICONS: Record<string, typeof MessageCircleQuestion> = {
@@ -34,11 +34,7 @@ export function SupportPage() {
   }, []);
 
   return (
-    <PublicShell
-      kicker="Support"
-      title="How can we help?"
-      intro="Pick a topic. If the answer is not here, send a private message to the operator."
-    >
+    <PublicShell kicker={SUPPORT_COPY.kicker} title={SUPPORT_COPY.title} intro={SUPPORT_COPY.intro}>
       <section className="mt-6 grid gap-2 sm:grid-cols-2 lg:grid-cols-3" aria-label="Help topics">
         {HELP_LINKS.map((entry) => {
           const Icon = HELP_ICONS[entry.icon] ?? MessageCircleQuestion;
@@ -66,20 +62,20 @@ export function SupportPage() {
           href="/contact"
           className="flex items-center justify-center gap-2 rounded-[3px] bg-tide-400 px-4 py-3 text-sm font-semibold text-white transition hover:bg-tide-500"
         >
-          <HelpCircle size={16} /> Send a private message
+          <HelpCircle size={16} /> {SUPPORT_COPY.messageCta}
         </a>
         <a
           href="/status"
           className="flex items-center justify-center gap-2 rounded-[4px] border border-ink-600 px-4 py-3 text-sm font-semibold text-slate-200 transition hover:bg-ink-700"
         >
-          Check the service status <ArrowRight size={15} />
+          {SUPPORT_COPY.statusCta} <ArrowRight size={15} />
         </a>
       </section>
 
       <p className="mt-5 text-center text-xs text-slate-500">
-        Want to help pay for the machines?{' '}
+        {SUPPORT_COPY.giftQuestion}{' '}
         <a href="/donate" className="underline hover:text-slate-300">
-          Make a one-time gift
+          {SUPPORT_COPY.giftCta}
         </a>
         .
       </p>

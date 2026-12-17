@@ -28,6 +28,7 @@ import { publicPageLimit } from './middleware.mjs';
 const PUBLIC_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHARED_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../shared');
 const STATUS_VIEW_JS = fs.readFileSync(path.join(SHARED_DIR, 'statusView.js'), 'utf8');
+const PUBLIC_CONTENT_JS = fs.readFileSync(path.join(SHARED_DIR, 'publicContent.js'), 'utf8');
 
 export function installPublicPages(app) {
   // The status view model is shared by the server page, the browser helper and
@@ -36,6 +37,11 @@ export function installPublicPages(app) {
     res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
     res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
     res.send(STATUS_VIEW_JS);
+  });
+  app.get('/shared/publicContent.js', (_req, res) => {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+    res.send(PUBLIC_CONTENT_JS);
   });
 
   // The public server directory. Its list changes when an owner lists a server,
