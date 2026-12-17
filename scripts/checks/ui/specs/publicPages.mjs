@@ -231,6 +231,79 @@ export async function checkPublicPages(ctx) {
       }
     }
 
+    // Signed-in visitors get account actions, and the helpers still work with
+    // a real session cookie.
+    try {
+      await ownerPage.goto(`${BASE}/plans`, { waitUntil: 'domcontentloaded' });
+      note(
+        await visible(
+          ownerPage.getByRole('heading', {
+            name: 'More room, when your group grows.',
+            exact: true,
+          }),
+          15000,
+        ),
+        'the signed-in plans page shows its heading',
+      );
+      note(
+        await visible(ownerPage.getByText('Your plan belongs to your account.', { exact: true }), 5000),
+        'the signed-in plans page shows account wording',
+      );
+      const managePlan = ownerPage.getByRole('link', { name: /Manage your plan/ }).first();
+      note(
+        (await managePlan.getAttribute('href')) === '/settings/account',
+        'the signed-in plans page points at account settings',
+      );
+      note(
+        (await ownerPage.locator('a[href="/app?mode=register"]').count()) === 0,
+        'the signed-in plans page hides the sign-up link',
+      );
+      for (const [path, heading] of [
+        ['/pricing', 'More room, when your group grows.'],
+        ['/support', 'How can we help?'],
+        ['/donate', 'Give once. Keep Cove small.'],
+        ['/status', 'Cove Status'],
+        ['/contact', 'Contact the operator'],
+        ['/terms', 'Terms of service'],
+      ]) {
+        await ownerPage.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' });
+        note(
+          await visible(ownerPage.getByRole('heading', { name: heading, exact: true }), 10000),
+          `the signed-in ${path} page opens`,
+        );
+      }
+      await ownerPage.goto(`${BASE}/contact`, { waitUntil: 'domcontentloaded' });
+      const signedMessage = ownerPage.getByPlaceholder(
+        'Say what happened, with dates and usernames if they matter.',
+      );
+      await signedMessage.fill('This is a signed-in test message for the operator.');
+      const signedSend = ownerPage.getByRole('button', { name: /Send privately/ }).first();
+      const sendEnabled = await until(() => signedSend.isEnabled().catch(() => false), 3000);
+      note(sendEnabled, 'the signed-in contact button enables when a message is typed');
+      if (sendEnabled) {
+        await signedSend.click();
+        note(
+          await visible(
+            ownerPage.getByRole('status').filter({ hasText: 'Message sent.' }).first(),
+            10000,
+          ),
+          'the signed-in contact form sends a message',
+        );
+      }
+      await ownerPage.goto(`${BASE}/support#donate`, { waitUntil: 'domcontentloaded' });
+      note(
+        await visible(
+          ownerPage.getByRole('heading', { name: 'Give once. Keep Cove small.', exact: true }),
+          10000,
+        ),
+        'the signed-in old support donation link opens the donate page',
+      );
+    } finally {
+      if (ctx.channelUrl) {
+        await ownerPage.goto(ctx.channelUrl, { waitUntil: 'domcontentloaded' }).catch(() => undefined);
+      }
+    }
+
     await page.setViewportSize({ width: 390, height: 844 });
     for (const path of ['/plans', '/support', '/donate', '/status', '/contact', '/terms']) {
       await openPage(page, path);

@@ -158,13 +158,101 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
     ['/donate', 'Give once. Keep Cove small.'],
     ['/contact', 'Contact the operator'],
     ['/status', 'Cove Status'],
+    ['/terms', 'Terms of service'],
   ]) {
     const response = await fetch(`${base}${pathname}`);
     assert.equal(response.status, 200, `${pathname} answers`);
     const html = await response.text();
     assert.doesNotMatch(html, /<div id="root">/, `${pathname} is server-rendered, not the app shell`);
     assert.ok(html.includes(heading), `${pathname} carries its heading in the HTML`);
+    assert.match(
+      html,
+      /<link rel="stylesheet" href="\/public-pages\.css\?v=\d+" \/>/,
+      `${pathname} links the cached public stylesheet`,
+    );
   }
+
+  // The public CSS is one cached file, not repeated inside every page.
+  const guestPlans = await fetch(`${base}/plans`);
+  const guestPlansHtml = await guestPlans.text();
+  assert.match(guestPlans.headers.get('cache-control') ?? '', /public/, 'guest plans page is cacheable');
+  assert.ok(guestPlansHtml.includes('Create a free account'), 'guest plans page shows sign-up');
+  assert.ok(guestPlansHtml.includes('href="/app?mode=register"'), 'guest plans page links to register');
+  assert.ok(guestPlansHtml.includes('Start free'), 'guest plans page offers the free start');
+  assert.ok(guestPlansHtml.includes('Make an account to upgrade'), 'guest plans page asks for an account to upgrade');
+  assert.ok(!guestPlansHtml.includes('.p-status-card'), 'public page CSS is not repeated inline');
+  const cssResponse = await fetch(`${base}/public-pages.css?v=1`);
+  const css = await cssResponse.text();
+  assert.equal(cssResponse.status, 200, 'the public stylesheet answers');
+  assert.match(
+    cssResponse.headers.get('cache-control') ?? '',
+    /max-age=31536000/,
+    'the public stylesheet has a long cache',
+  );
+  assert.match(cssResponse.headers.get('cache-control') ?? '', /immutable/, 'the public stylesheet is immutable');
+  assert.ok(css.includes('.p-status-card'), 'the stylesheet holds the public page rules');
+
+  // A signed-in visitor gets account actions and a private response.
+  const signedPlans = await fetch(`${base}/plans`, { headers: { cookie: owner } });
+  const signedPlansHtml = await signedPlans.text();
+  assert.equal(signedPlans.status, 200, 'signed-in plans page answers');
+  assert.match(
+    signedPlans.headers.get('cache-control') ?? '',
+    /private, no-store/,
+    'signed-in plans page is not shared by caches',
+  );
+  assert.ok(
+    signedPlansHtml.includes('Your plan belongs to your account.'),
+    'signed-in plans page shows account wording',
+  );
+  assert.ok(
+    signedPlansHtml.includes('href="/settings/account"'),
+    'signed-in plans page links to account settings',
+  );
+  assert.ok(signedPlansHtml.includes('Manage your plan'), 'signed-in plans page shows the manage link');
+  assert.ok(signedPlansHtml.includes('Open Cove'), 'signed-in plans page opens the app from the free plan');
+  assert.ok(signedPlansHtml.includes('Manage in Account'), 'signed-in plans page sends paid plans to account settings');
+  assert.ok(
+    !signedPlansHtml.includes('Create a free account'),
+    'signed-in plans page does not ask to make an account',
+  );
+  const signedPricing = await fetch(`${base}/pricing`, { headers: { cookie: owner } });
+  const signedPricingHtml = await signedPricing.text();
+  assert.match(
+    signedPricing.headers.get('cache-control') ?? '',
+    /private, no-store/,
+    'signed-in pricing page is not shared by caches',
+  );
+  assert.match(
+    signedPricingHtml,
+    /Manage your plan/,
+    'signed-in pricing address shows the same account action',
+  );
+
+  // Old donation return links on /support still reach /donate.
+  const supportRedirect = await fetch(`${base}/support?donation=thanks`, { redirect: 'manual' });
+  assert.equal(supportRedirect.status, 302, 'old support donation links redirect');
+  assert.equal(
+    supportRedirect.headers.get('location'),
+    '/donate?donation=thanks',
+    'the redirect keeps the donation answer',
+  );
+
+  // The status view model is served once and shared with the browser helper.
+  const statusViewResponse = await fetch(`${base}/shared/statusView.js`);
+  const statusViewJs = await statusViewResponse.text();
+  assert.equal(statusViewResponse.status, 200, 'the shared status view module answers');
+  assert.match(
+    statusViewResponse.headers.get('content-type') ?? '',
+    /javascript/,
+    'the status view module is JavaScript',
+  );
+  assert.match(statusViewJs, /export function statusSummary/, 'the status module exports the shared summary');
+  const publicScript = await (await fetch(`${base}/public-pages.js`)).text();
+  assert.ok(
+    publicScript.includes("from '/shared/statusView.js'"),
+    'the public page helper imports the shared status module',
+  );
 
   // Public pages are indexable with their own canonical address. /pricing is
   // the same page as /plans, so it points its canonical there.

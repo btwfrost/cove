@@ -1,5 +1,8 @@
 // Server-rendered public pages: server directory, server pages, import guide,
 // email invite landing page, bot directory and written content pages.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { contentPages } from '../pages.mjs';
 import {
   directoryHtml,
@@ -22,8 +25,18 @@ import { statusSnapshot } from '../status.mjs';
 import { publicPageLimit } from './middleware.mjs';
 
 const PUBLIC_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SHARED_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../shared');
+const STATUS_VIEW_JS = fs.readFileSync(path.join(SHARED_DIR, 'statusView.js'), 'utf8');
 
 export function installPublicPages(app) {
+  // The status view model is shared by the server page, the browser helper and
+  // the React page. Serve the one file instead of copying its words.
+  app.get('/shared/statusView.js', (_req, res) => {
+    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=60, stale-while-revalidate=300');
+    res.send(STATUS_VIEW_JS);
+  });
+
   // The public server directory. Its list changes when an owner lists a server,
   // so one answer serves every visit for a minute.
   app.get('/servers', async (req, res) => {

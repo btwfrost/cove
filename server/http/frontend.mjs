@@ -40,6 +40,11 @@ export function installFrontendRoutes(app, { dist }) {
         index: false,
         setHeaders(res, filePath) {
           if (filePath.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache');
+          // The public pages link this file with a version query. Let browsers
+          // keep it for a year; bump the query when the CSS changes.
+          if (filePath.endsWith('public-pages.css')) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          }
           // Unhashed pictures and icons keep their name across releases. Let the
           // edge hold a copy for a minute and make browsers revalidate with the
           // ETag, so a deploy that changes the logo or a screenshot shows up

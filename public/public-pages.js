@@ -1,6 +1,16 @@
 // Small browser helpers for the server-rendered public pages.
 // The HTML is complete without this file; this adds donations, the contact
 // form and live status updates when JavaScript is available.
+import {
+  countsText,
+  emailAlertBody,
+  regionSummaryText,
+  regionView,
+  serviceRows,
+  statusSummary,
+  uptimeSentence,
+} from '/shared/statusView.js';
+
 (function () {
   'use strict';
 
@@ -154,47 +164,6 @@
   // ---------------------------------------------------------------- status
   var statusCard = document.getElementById('status-card');
   if (statusCard) {
-    function describeEmail(state) {
-      switch (state) {
-        case 'inactive':
-          return {
-            value: 'Sender inactive',
-            good: false,
-            title: 'Email codes are not being sent',
-            body: 'The Mailjet sender is inactive. A new account cannot verify its email until the sender is active.',
-          };
-        case 'failed':
-          return {
-            value: 'Last send failed',
-            good: false,
-            title: 'Email codes may not be sent',
-            body: 'The last attempt to send an email failed. A new account may not get its code.',
-          };
-        case 'error':
-          return {
-            value: 'Check failed',
-            good: false,
-            title: 'Cannot check sign-in email',
-            body: 'Cove could not confirm that sign-in email works. This can be a short network problem; if it stays red, contact the operator.',
-          };
-        case 'ok':
-          return { value: 'Working', good: true, title: '', body: '' };
-        case 'off':
-          return { value: 'Not set up', good: true, title: '', body: '' };
-        default:
-          return { value: 'Checking…', good: true, title: '', body: '' };
-      }
-    }
-
-    function formatUptime(seconds) {
-      if (seconds < 60) return seconds + ' seconds';
-      var minutes = Math.floor(seconds / 60);
-      if (minutes < 60) return minutes + ' minutes';
-      var hours = Math.floor(minutes / 60);
-      if (hours < 24) return hours + ' hours';
-      return Math.floor(hours / 24) + ' days';
-    }
-
     function setService(id, value, tone) {
       var element = document.getElementById(id);
       if (!element) return;
@@ -203,30 +172,22 @@
     }
 
     function regionItem(server) {
-      var label =
-        server.state === 'up'
-          ? server.here
-            ? 'You are here'
-            : 'Operational'
-          : server.state === 'down'
-            ? 'Outage'
-            : 'Not checked';
-      var color =
-        server.state === 'up' ? '#57f287' : server.state === 'down' ? '#fa777c' : '#949ba4';
+      var view = regionView(server);
       var item = document.createElement('li');
       item.className = 'p-region';
       var top = document.createElement('div');
       top.className = 'p-region-top';
       var dot = document.createElement('span');
-      dot.className = 'p-dot p-dot-' + String(server.state || 'unknown');
+      dot.className = 'p-dot';
+      dot.style.background = view.dot;
       dot.setAttribute('aria-hidden', 'true');
       var name = document.createElement('span');
       name.className = 'p-region-name';
       name.textContent = server.name || server.code || '';
       var state = document.createElement('span');
       state.className = 'p-region-state';
-      state.style.color = color;
-      state.textContent = label;
+      state.style.color = view.color;
+      state.textContent = view.label;
       top.appendChild(dot);
       top.appendChild(name);
       top.appendChild(state);
@@ -244,45 +205,18 @@
       return item;
     }
 
-    var poll = async function () {
-      try {
-        var response = await fetch('/api/status', { credentials: 'same-origin' });
-        if (!response.ok) throw new Error('status failed');
-        var status = await response.json();
-        var email = describeEmail(status.email && status.email.state);
-        var regionsDown = status.servers.filter(function (server) {
-          return server.state === 'down';
-        }).length;
-        var regionsMissing = Math.max(0, status.totalServers - status.checkedServers);
-        var regionsBad = regionsDown > 0 || regionsMissing > 0;
-        var state =
-          !status.ok || status.database === 'down' || !email.good
-            ? 'down'
-            : regionsBad
-              ? 'partial'
-              : 'up';
-        var title =
-          state === 'up'
-            ? 'All systems operational'
-            : state === 'down'
-              ? 'Some systems need attention'
-              : regionsDown > 0
-                ? 'A region needs attention'
-                : regionsMissing + ' region' + (regionsMissing === 1 ? '' : 's') + ' not checked';
-        statusCard.className = 'p-status-card p-' + state;
-        var icon = document.getElementById('status-icon');
-        if (icon) icon.textContent = state === 'up' ? '✓' : '!';
-        var titleElement = document.getElementById('status-title');
-        if (titleElement) titleElement.textContent = title;
-        var detail = document.getElementById('status-detail');
-        if (detail) {
-          detail.textContent =
-            'Version ' +
-            status.version +
-            ' · checked ' +
-            new Date(status.checkedAt).toLocaleTimeString() +
-            (regionsBad ? ' · ' + status.checkedServers + '/' + status.totalServers + ' regions checked' : '');
-        }
+    function renderStatus(status, failed) {
+      var summary = statusSummary(status, failed);
+      var email = summary.email;
+      statusCard.className = 'p-status-card p-' + summary.state;
+      var icon = document.getElementById('status-icon');
+      if (icon) icon.textContent = summary.state === 'up' ? '✓' : '!';
+      var titleElement = document.getElementById('status-title');
+      if (titleElement) titleElement.textContent = summary.title;
+      var detail = document.getElementById('status-detail');
+      if (detail) detail.textContent = summary.detail;
+
+      if (status) {
         var panel = document.getElementById('status-regions-panel');
         if (panel) panel.hidden = !status.servers || !status.servers.length;
         var regionList = document.getElementById('status-regions');
@@ -290,35 +224,19 @@
           regionList.replaceChildren.apply(regionList, status.servers.map(regionItem));
         }
         var regionSummary = document.getElementById('status-region-summary');
-        if (regionSummary) {
-          regionSummary.textContent =
-            (status.regionName
-              ? 'The nearest machine answers you; this one was ' + status.regionName + '.'
-              : 'The nearest machine answers each visitor.') +
-            ' Checked ' +
-            status.checkedServers +
-            ' of ' +
-            status.totalServers +
-            ' places.';
-        }
-        setService('svc-app', 'Operational', 'good');
-        setService(
-          'svc-db',
-          status.database === 'up' ? 'Operational' : 'Outage',
-          status.database === 'up' ? 'good' : 'bad',
-        );
-        setService('svc-users', status.data ? String(status.data.users) : '—', 'plain');
-        setService('svc-guilds', status.data ? String(status.data.guilds) : '—', 'plain');
-        setService('svc-messages', status.data ? String(status.data.messages) : '—', 'plain');
-        setService('svc-connections', String(status.socket.connections), 'plain');
-        setService('svc-voice', String(status.voiceRooms), 'plain');
-        setService('svc-email', email.value, email.good ? 'good' : 'bad');
+        if (regionSummary) regionSummary.textContent = regionSummaryText(status);
+      }
+
+      serviceRows(status, failed).forEach(function (row) {
+        setService(row.id, row.value, row.tone);
+      });
+
+      if (status) {
         var counts = document.getElementById('status-counts');
+        var countsLabel = countsText(status.countsAt);
         if (counts) {
-          counts.hidden = !status.countsAt;
-          counts.textContent = status.countsAt
-            ? 'Counts last updated ' + new Date(status.countsAt).toLocaleString() + '.'
-            : '';
+          counts.hidden = !countsLabel;
+          counts.textContent = countsLabel;
         }
         var alert = document.getElementById('status-email-alert');
         if (alert) {
@@ -328,11 +246,7 @@
             var strong = document.createElement('strong');
             strong.textContent = email.title;
             var span = document.createElement('span');
-            span.textContent =
-              email.body +
-              (status.email && status.email.lastSend
-                ? ' Last try: ' + new Date(status.email.lastSend.at).toLocaleString() + '.'
-                : '');
+            span.textContent = emailAlertBody(status, email);
             alert.appendChild(strong);
             alert.appendChild(document.createTextNode(' '));
             alert.appendChild(span);
@@ -341,19 +255,22 @@
         var uptime = document.getElementById('status-uptime');
         if (uptime) {
           uptime.textContent =
-            'The app has been running for ' +
-            formatUptime(status.uptimeSeconds) +
-            '. If something looks wrong, send a private message from the contact page.';
+            uptimeSentence(status) +
+            ' If something looks wrong, send a private message from the contact page.';
         }
+      }
+    }
+
+    var lastStatus = null;
+    var poll = async function () {
+      try {
+        var response = await fetch('/api/status', { credentials: 'same-origin' });
+        if (!response.ok) throw new Error('status failed');
+        lastStatus = await response.json();
+        renderStatus(lastStatus, false);
       } catch {
-        statusCard.className = 'p-status-card';
-        var failIcon = document.getElementById('status-icon');
-        if (failIcon) failIcon.textContent = '!';
-        var failTitle = document.getElementById('status-title');
-        if (failTitle) failTitle.textContent = 'Cannot reach the status API';
-        var failDetail = document.getElementById('status-detail');
-        if (failDetail) failDetail.textContent = 'Trying again in a minute.';
-        setService('svc-app', 'Unreachable', 'bad');
+        // Keep the last snapshot visible, with the unreachable warning on top.
+        renderStatus(lastStatus, true);
       }
     };
 

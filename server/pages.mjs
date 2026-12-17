@@ -280,6 +280,7 @@ export function page({
   imageType = 'image/png',
   preload = '',
   css = '',
+  head = '',
   chrome = 'default',
   robots = 'index, follow, max-image-preview:large',
   structuredData = true,
@@ -336,7 +337,7 @@ export function page({
     <meta name="twitter:image" content="${ORIGIN}${image}" />
     <meta name="twitter:image:alt" content="${imageAlt}" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg?v=2" />${preload ? `\n    <link rel="preload" as="image" href="${preload}" fetchpriority="high" />` : ''}
-    <style>${STYLE}${css}</style>${pageSchema ? `\n    <script type="application/ld+json">\n${pageSchema}\n    </script>` : ''}${analytics ? `\n    ${analytics}` : ''}
+    <style>${STYLE}${css}</style>${head ? `\n    ${head}` : ''}${pageSchema ? `\n    <script type="application/ld+json">\n${pageSchema}\n    </script>` : ''}${analytics ? `\n    ${analytics}` : ''}
   </head>
   <body>
 ${header}
