@@ -61,11 +61,13 @@ The production CLI (`scripts/checks/staging-voice.mjs`) fixes the Fly app and
 public host above and has no test-mode branches. It reads only the live
 credentials above, optional `STAGING_APP_PORT` and `FLYCTL_PATH`.
 
-`npm run check:regressions` tests the CLI guards and helpers without Fly or
-staging credentials, then runs the core (`scripts/checks/staging-voice-core.mjs`)
-end to end against local HTTP and WebSocket fixtures with a fake fly proxy. The
-test passes its local origin, fly command and test credentials directly to the
-core, so no test-only environment hooks exist in the production CLI.
+`npm run check:regressions` runs `scripts/checks/staging-voice-tests.mjs`. It
+tests the CLI guards and helpers without Fly or staging credentials, then runs
+the core (`scripts/checks/staging-voice-core.mjs`) end to end against local HTTP
+and WebSocket fixtures with a fake fly proxy. The fixture file also acts as the
+fake fly script. The test passes its local origin, fly command and credentials
+directly to the core, so no test-only environment hooks exist in the production
+CLI.
 
 ## Live canary
 

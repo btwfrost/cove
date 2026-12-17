@@ -1,4 +1,4 @@
-// Guard tests for the staging voice CLI and its helpers.
+// Tests for the staging voice CLI, its helpers and the local two-machine flow.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
@@ -8,12 +8,19 @@ import {
   parseRemotePort,
   proxyArguments,
   readStagingCredentials,
+  runStagingVoice,
   selectMachineIds,
   STAGING_APP,
 } from './staging-voice-core.mjs';
+import {
+  FIXTURE_CHANNEL,
+  FIXTURE_SECRET,
+  startStagingFixture,
+} from './staging-voice-fixture.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.join(here, 'staging-voice.mjs');
+const fixtureScript = path.join(here, 'staging-voice-fixture.mjs');
 const validEnv = {
   STAGING_CONFIRM: STAGING_APP,
   STAGING_COOKIE_A: 'cookie-a',
@@ -22,7 +29,7 @@ const validEnv = {
   STAGING_BUS_SECRET: 'staging-bus-secret-value',
 };
 
-test('port and proxy arguments default to the remote 8787 port', () => {
+test('port, proxy, machine and credential helpers validate their inputs', () => {
   assert.equal(parseRemotePort(undefined), 8787);
   assert.equal(parseRemotePort('9000'), 9000);
   assert.throws(() => parseRemotePort('70000'), /valid TCP port/);
@@ -33,13 +40,6 @@ test('port and proxy arguments default to the remote 8787 port', () => {
     '-a',
     'cove-staging-voice',
   ]);
-  assert.equal(
-    proxyArguments({ localPort: 19000, remotePort: 9000, id: '0123456789a' })[1],
-    '19000:9000',
-  );
-});
-
-test('machine selection keeps only unique started machines of the staging app', () => {
   assert.deepEqual(
     selectMachineIds([
       { id: 'aaaaaaaaaa', state: 'started', image_ref: { repository: STAGING_APP } },
@@ -47,42 +47,57 @@ test('machine selection keeps only unique started machines of the staging app', 
       { id: 'bbbbbbbbbb', state: 'started', image_ref: { repository: STAGING_APP } },
       { id: 'cccccccccc', state: 'started', image_ref: { repository: 'other-app' } },
       { id: 'dddddddddd', state: 'stopped', image_ref: { repository: STAGING_APP } },
-      { id: 'not-valid', state: 'started', image_ref: { repository: STAGING_APP } },
     ]),
     ['aaaaaaaaaa', 'bbbbbbbbbb'],
   );
-});
-
-test('staging credentials require confirmation, distinct cookies and a channel UUID', () => {
-  const credentials = readStagingCredentials(validEnv);
-  assert.deepEqual(credentials.cookies, ['cove_session=cookie-a', 'cove_session=cookie-b']);
+  assert.deepEqual(readStagingCredentials(validEnv).cookies, ['cove_session=cookie-a', 'cove_session=cookie-b']);
   assert.throws(() => readStagingCredentials({ ...validEnv, STAGING_CONFIRM: '' }), /STAGING_CONFIRM/);
-  assert.throws(
-    () => readStagingCredentials({ ...validEnv, STAGING_COOKIE_B: 'cookie-a' }),
-    /two distinct session cookies/,
-  );
-  assert.throws(
-    () => readStagingCredentials({ ...validEnv, STAGING_BUS_SECRET: 'short' }),
-    /valid bus secret/,
-  );
+  assert.throws(() => readStagingCredentials({ ...validEnv, STAGING_COOKIE_B: 'cookie-a' }), /two distinct/);
+  assert.throws(() => readStagingCredentials({ ...validEnv, STAGING_BUS_SECRET: 'short' }), /valid bus secret/);
 });
 
-function runCli(extraEnv = {}) {
+test('the CLI refuses to run without staging credentials or with a bad port', () => {
   const env = { ...process.env };
   for (const name of ['STAGING_CONFIRM', 'STAGING_COOKIE_A', 'STAGING_COOKIE_B', 'STAGING_VOICE_CHANNEL', 'STAGING_BUS_SECRET', 'STAGING_APP_PORT']) {
     delete env[name];
   }
-  return spawnSync(process.execPath, [cli], {
-    env: { ...env, ...validEnv, ...extraEnv },
-    encoding: 'utf8',
-  });
-}
-
-test('the CLI refuses to run without staging credentials or with a bad port', () => {
-  const missing = runCli({ STAGING_CONFIRM: '' });
+  const missing = spawnSync(process.execPath, [cli], { env: { ...env, ...validEnv, STAGING_CONFIRM: '' }, encoding: 'utf8' });
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /Set STAGING_CONFIRM=cove-staging-voice/);
-  const badPort = runCli({ STAGING_APP_PORT: '70000' });
+  const badPort = spawnSync(process.execPath, [cli], { env: { ...env, ...validEnv, STAGING_APP_PORT: '70000' }, encoding: 'utf8' });
   assert.equal(badPort.status, 1);
   assert.match(badPort.stderr, /STAGING_APP_PORT must be a valid TCP port/);
+});
+
+async function runFixture(remotePort = 8787) {
+  const fixture = await startStagingFixture();
+  const logs = [];
+  try {
+    await runStagingVoice({
+      app: STAGING_APP,
+      publicBase: fixture.publicBase,
+      remotePort,
+      fly: process.execPath,
+      flyPrefix: [fixtureScript],
+      env: { ...process.env, ...fixture.flyEnv(remotePort) },
+      credentials: {
+        secret: FIXTURE_SECRET,
+        channel: FIXTURE_CHANNEL,
+        cookies: ['cove_session=cookie-a', 'cove_session=cookie-b'],
+      },
+      log: (line) => logs.push(line),
+    });
+    assert.equal(logs.length, 4);
+    assert.ok(logs.some((line) => line.includes('voice join, call data and leave cross the two machines')));
+  } finally {
+    await fixture.close();
+  }
+}
+
+test('staging voice flow runs end to end through local tunnels and sockets', async () => {
+  await runFixture();
+});
+
+test('staging voice flow uses a configured remote tunnel port', async () => {
+  await runFixture(9000);
 });
