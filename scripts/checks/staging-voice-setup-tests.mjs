@@ -73,6 +73,24 @@ test('setup refuses bad config, machine start failure, SSH failures and unsafe d
   }
 });
 
+test('setup accepts a pinned production database identity hash without production Fly access', async () => {
+  let result = await runSetupCase({ failRegister: true }, { failProdDbId: true }, {
+    PRODUCTION_DB_IDENTITY_HASH: 'b'.repeat(64),
+  });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /Could not create staging test account a/);
+
+  result = await runSetupCase({}, { failProdDbId: true }, {
+    PRODUCTION_DB_IDENTITY_HASH: 'a'.repeat(64),
+  });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /Staging database matches production database/);
+
+  result = await runSetupCase({}, {}, { PRODUCTION_DB_IDENTITY_HASH: 'not-a-hash' });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /PRODUCTION_DB_IDENTITY_HASH must be a 64-character SHA-256 hex value/);
+});
+
 test('setup uses a separate production token when one is set', async () => {
   const flyExtra = { requireProdToken: 'prod-token' };
   let result = await runSetupCase({ failRegister: true }, flyExtra, {

@@ -65,10 +65,13 @@ port.
 The database check reads a hash of the database cluster identity and database
 ID from the staging app and the production app `covevoice` with Fly machine
 exec. It falls back to a hash of the database host, port and name if the cluster
-query is not allowed. It never prints the secret or the database URL. The
-operator or token needs Fly access to both apps. Set `FLY_PRODUCTION_API_TOKEN`
-to use a separate Fly token for the production identity check; otherwise the
-normal `FLY_API_TOKEN` is used.
+query is not allowed. It never prints the secret or the database URL. Set
+`PRODUCTION_DB_IDENTITY_HASH` to the production hash to skip the production Fly
+read; the check then compares the staging hash with that pinned value. If the
+variable is not set, the operator or token needs Fly access to both apps. Set
+`FLY_PRODUCTION_API_TOKEN` to use a separate Fly token for the production
+identity check; otherwise the normal `FLY_API_TOKEN` is used. Update
+`PRODUCTION_DB_IDENTITY_HASH` if the production database is recreated.
 
 To remove stale staging test data without running the voice check:
 
@@ -78,8 +81,9 @@ STAGING_CLEAN_CONFIRM=cove-staging-voice npm run check:staging:clean
 
 The manual GitHub Actions workflow `Staging setup check` runs the setup command.
 Type `cove-staging-voice` in the confirmation input. It uses
-`FLY_STAGING_API_TOKEN` for staging and `FLY_API_TOKEN` for the production
-database identity check. Both tokens need Fly access to their app.
+`FLY_STAGING_API_TOKEN` for staging and the repository variable
+`PRODUCTION_DB_IDENTITY_HASH` for the production database identity check. The
+token needs Fly access to the staging app.
 
 The script fixes the Fly app and public host to `cove-staging-voice`. The remote
 app port defaults to `8787`; set `STAGING_APP_PORT` if the staging app listens on

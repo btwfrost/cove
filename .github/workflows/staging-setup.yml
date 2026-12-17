@@ -33,17 +33,17 @@ jobs:
 
       - uses: superfly/flyctl-actions/setup-flyctl@master
 
-      - name: Check Fly tokens
+      - name: Check staging setup config
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
-          FLY_PRODUCTION_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          PRODUCTION_DB_IDENTITY_HASH: ${{ vars.PRODUCTION_DB_IDENTITY_HASH }}
         run: |
           test -n "$FLY_API_TOKEN" || (echo "Missing FLY_STAGING_API_TOKEN"; exit 1)
-          test -n "$FLY_PRODUCTION_API_TOKEN" || (echo "Missing FLY_API_TOKEN"; exit 1)
+          test -n "$PRODUCTION_DB_IDENTITY_HASH" || (echo "Missing repository variable PRODUCTION_DB_IDENTITY_HASH"; exit 1)
 
       - name: Check staging setup
         run: npm run check:staging:setup
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
-          FLY_PRODUCTION_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          PRODUCTION_DB_IDENTITY_HASH: ${{ vars.PRODUCTION_DB_IDENTITY_HASH }}
           STAGING_SETUP_CONFIRM: ${{ inputs.confirm }}

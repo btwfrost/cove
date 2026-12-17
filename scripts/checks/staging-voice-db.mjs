@@ -42,14 +42,28 @@ function productionOptions(options) {
   return { ...options, env: { ...options.env, FLY_API_TOKEN: token } };
 }
 
+function expectedProductionIdentity(options) {
+  const raw = String(options.env?.PRODUCTION_DB_IDENTITY_HASH ?? '').trim().toLowerCase();
+  if (!raw) return null;
+  if (!/^[a-f0-9]{64}$/.test(raw)) {
+    throw new Error('Cannot verify that staging uses a separate database from production: PRODUCTION_DB_IDENTITY_HASH must be a 64-character SHA-256 hex value.');
+  }
+  return raw;
+}
+
 export function assertSeparateDatabase(options) {
   const staging = databaseIdentity(options, STAGING_APP);
+  const expected = expectedProductionIdentity(options);
   let production;
-  try {
-    production = databaseIdentity(productionOptions(options), PRODUCTION_APP);
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    throw new Error(`Cannot verify that staging uses a separate database from production: ${detail}`);
+  if (expected) {
+    production = expected;
+  } else {
+    try {
+      production = databaseIdentity(productionOptions(options), PRODUCTION_APP);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Cannot verify that staging uses a separate database from production: ${detail}`);
+    }
   }
   if (staging === production) {
     throw new Error('Staging database matches production database; refusing to run.');
