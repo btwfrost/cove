@@ -54,6 +54,15 @@ jobs:
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
 
+      - name: Start both staging machines
+        run: |
+          ids=$(flyctl machines list -a cove-staging-voice --json | jq -r '.[] | select(.state != "started") | .id')
+          if [ -n "$ids" ]; then
+            flyctl machines start --wait -a cove-staging-voice $ids
+          fi
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
+
       - name: Check two staging machines
         run: node scripts/checks/staging-voice.mjs
         env:
