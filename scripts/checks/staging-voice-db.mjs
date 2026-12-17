@@ -47,8 +47,9 @@ export function assertSeparateDatabase(options) {
   let production;
   try {
     production = databaseIdentity(productionOptions(options), PRODUCTION_APP);
-  } catch {
-    throw new Error('Cannot verify that staging uses a separate database from production.');
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Cannot verify that staging uses a separate database from production: ${detail}`);
   }
   if (staging === production) {
     throw new Error('Staging database matches production database; refusing to run.');

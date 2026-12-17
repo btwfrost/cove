@@ -41,6 +41,18 @@ jobs:
           test -n "$FLY_API_TOKEN" || (echo "Missing FLY_STAGING_API_TOKEN"; exit 1)
           test -n "$FLY_PRODUCTION_API_TOKEN" || (echo "Missing FLY_API_TOKEN"; exit 1)
 
+      - name: Diagnose production SSH
+        continue-on-error: true
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: flyctl ssh console -a covevoice -C 'echo production-ssh-ok'
+
+      - name: Diagnose production SSH with staging token
+        continue-on-error: true
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
+        run: flyctl ssh console -a covevoice -C 'echo production-ssh-staging-token-ok'
+
       - name: Check staging setup
         run: npm run check:staging:setup
         env:
