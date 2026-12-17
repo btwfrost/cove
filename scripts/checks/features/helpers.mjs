@@ -4,9 +4,9 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
-import net from 'node:net';
 import pg from 'pg';
 import { WebSocket } from 'ws';
+import { freePort } from '../free-port.mjs';
 
 const BASE_URL = String(process.env.DATABASE_URL ?? '').trim();
 const LOCAL = /@(localhost|127\.0\.0\.1|\[::1\])(:|\/)/.test(BASE_URL);
@@ -17,17 +17,6 @@ const SKIP = !BASE_URL
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      server.close(() => resolve(address.port));
-    });
-  });
 }
 
 function adminClient(url) {

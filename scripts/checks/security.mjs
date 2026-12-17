@@ -2,8 +2,8 @@
  * Security checks: a small set of holes that must stay closed.
  * Run with: node scripts/checks/security.mjs
  *
- * It boots a throwaway server on port 8791 with its own database
- * (`cove_security`), registers two accounts and asserts the basics:
+ * It boots a throwaway server on a free local port with a unique throwaway
+ * database, registers two accounts and asserts the basics:
  * no direct-object access to another person's conversation, no posting into a
  * server you are not in, no operator inbox for the public, real image sniffing,
  * HTML stored as text, a safe session cookie, and the security headers.
@@ -12,16 +12,22 @@ import { spawn } from 'node:child_process';
 import http from 'node:http';
 import path from 'node:path';
 import WebSocket from 'ws';
+import { freePort } from './free-port.mjs';
 
-const PORT = 8879;
-const STUB_PORT = 8878;
+function envPort(name) {
+  const value = Number(process.env[name]);
+  return Number.isInteger(value) && value > 0 && value < 65536 ? value : null;
+}
+
+const PORT = envPort('COVE_SECURITY_PORT') ?? (await freePort());
 const base = `http://127.0.0.1:${PORT}`;
-const run = Date.now().toString(36).slice(-4);
+const run = `${Date.now().toString(36).slice(-4)}${process.pid.toString(36).slice(-3)}`;
+const DB_NAME = `cove_security_${run}`;
 const PASSWORD = 'security-check-123';
 
 const testUrl = (() => {
   const url = new URL(String(process.env.DATABASE_URL ?? ''));
-  url.pathname = '/cove_security';
+  url.pathname = `/${DB_NAME}`;
   return url.toString();
 })();
 
@@ -39,7 +45,7 @@ async function prepareDatabase() {
   const { default: pg } = await import('pg');
   const local = /127\.0\.0\.1|localhost/.test(String(process.env.DATABASE_URL));
   const ssl = local ? false : { rejectUnauthorized: false };
-  for (const dbName of ['cove_security']) {
+  for (const dbName of [DB_NAME]) {
     const admin = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl });
     await admin.connect();
     const exists = await admin.query('SELECT 1 AS ok FROM pg_database WHERE datname = $1', [dbName]);
@@ -62,7 +68,12 @@ const stub = http.createServer((req, res) => {
   res.end(JSON.stringify({ success: true }));
 });
 
-await new Promise((resolve) => stub.listen(STUB_PORT, '127.0.0.1', resolve));
+await new Promise((resolve, reject) => {
+  stub.once('error', reject);
+  stub.listen(0, '127.0.0.1', resolve);
+});
+const stubAddress = stub.address();
+const STUB_PORT = typeof stubAddress === 'object' && stubAddress ? stubAddress.port : 0;
 
 const server = spawn(process.execPath, ['--env-file-if-exists=.env', 'server/index.mjs'], {
   cwd: path.resolve(import.meta.dirname, '..', '..'),
@@ -172,7 +183,7 @@ try {
   const ssl = local ? false : { rejectUnauthorized: false };
   const admin = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl });
   await admin.connect();
-  await admin.query('DROP DATABASE IF EXISTS cove_security');
+  await admin.query(`DROP DATABASE IF EXISTS "${DB_NAME}" WITH (FORCE)`);
   await admin.end();
 } catch {
   // Best effort: a busy connection is not a failed check.
@@ -386,6 +397,76 @@ const wanted = [
 const present = wanted.filter((name) => home.headers.get(name));
 check(`security headers on / (${present.length}/${wanted.length})`, present.length === wanted.length, wanted.filter((name) => !home.headers.get(name)).join(', '));
 
+// Public page helpers and shared modules must revalidate, and a public page
+// must not leak signed-in details into a shared cache.
+const helperFiles = [
+  '/public-pages.js',
+  '/public-shared.js',
+  '/public-donate.js',
+  '/public-contact.js',
+  '/public-status.js',
+  '/public-support.js',
+  '/shared/statusView.js',
+  '/shared/publicContent.js',
+];
+const helperProblems = [];
+for (const helper of helperFiles) {
+  const response = await fetch(`${base}${helper}`);
+  const cache = response.headers.get('cache-control') ?? '';
+  const type = response.headers.get('content-type') ?? '';
+  await response.arrayBuffer();
+  if (
+    response.status !== 200 ||
+    !/javascript/.test(type) ||
+    !/max-age=0/.test(cache) ||
+    /immutable/.test(cache)
+  ) {
+    helperProblems.push(`${helper}: ${response.status} ${type} ${cache}`);
+  }
+}
+check(
+  `public helper scripts answer as JavaScript and revalidate (${helperFiles.length})`,
+  helperProblems.length === 0,
+  helperProblems.join('; '),
+);
+
+const guestPlans = await fetch(`${base}/plans`);
+const guestPlansHtml = await guestPlans.text();
+const publicCssHref =
+  /<link rel="stylesheet" href="(\/public-pages\.css\?v=[a-f0-9]+)" \/>/.exec(guestPlansHtml)?.[1] ?? '';
+const versionedCss = publicCssHref ? await fetch(`${base}${publicCssHref}`) : null;
+const bareCss = await fetch(`${base}/public-pages.css`);
+const versionedCache = versionedCss?.headers.get('cache-control') ?? '';
+const bareCache = bareCss.headers.get('cache-control') ?? '';
+await versionedCss?.arrayBuffer();
+await bareCss.arrayBuffer();
+check(
+  'public CSS keeps the long cache only on its exact content version',
+  Boolean(publicCssHref) &&
+    Boolean(versionedCss) &&
+    versionedCss.status === 200 &&
+    /immutable/.test(versionedCache) &&
+    !/immutable/.test(bareCache) &&
+    /max-age=0/.test(bareCache),
+  `href ${publicCssHref}, version ${versionedCache}, bare ${bareCache}`,
+);
+
+const signedPlans = await fetch(`${base}/plans`, { headers: { cookie: outsider } });
+const signedPlansHtml = await signedPlans.text();
+const publicHeaderNames = wanted.filter((name) => guestPlans.headers.get(name));
+const publicCache = guestPlans.headers.get('cache-control') ?? '';
+const privateCache = signedPlans.headers.get('cache-control') ?? '';
+check(
+  'public pages keep security headers and split guest from signed-in caches',
+  publicHeaderNames.length === wanted.length &&
+    /public, max-age=300/.test(publicCache) &&
+    /private, no-store/.test(privateCache) &&
+    signedPlansHtml.includes('You are on Cove Free.') &&
+    !signedPlansHtml.includes('Create a free account') &&
+    guestPlansHtml.includes('Skip to content'),
+  `headers ${publicHeaderNames.length}/${wanted.length}, guest ${publicCache}, signed ${privateCache}`,
+);
+
 // A session token must die on sign-out, and an open socket for that session
 // must close too.
 const ws = new WebSocket(`ws://127.0.0.1:${PORT}/ws`, {
@@ -449,7 +530,7 @@ try {
   const ssl = local ? false : { rejectUnauthorized: false };
   const admin = new pg.Client({ connectionString: process.env.DATABASE_URL, ssl });
   await admin.connect();
-  await admin.query('DROP DATABASE IF EXISTS cove_security');
+  await admin.query(`DROP DATABASE IF EXISTS "${DB_NAME}" WITH (FORCE)`);
   await admin.end();
 } catch {
   /* best effort */

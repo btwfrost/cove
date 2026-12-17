@@ -4,12 +4,20 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import net from 'node:net';
 import { WebSocket } from 'ws';
+import { freePort } from './free-port.mjs';
 
 const APP = 'cove-staging-voice';
 const PUBLIC = 'https://cove-staging-voice.fly.dev';
-const PORT = 8787;
+// The Fly app listens on 8787. Each local tunnel end uses a free port.
+const APP_PORT = (() => {
+  const value = Number(process.env.STAGING_APP_PORT ?? '8787');
+  if (!Number.isInteger(value) || value <= 0 || value >= 65536) {
+    console.error('STAGING_APP_PORT must be a valid TCP port.');
+    process.exit(1);
+  }
+  return value;
+})();
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const secrets = ['STAGING_COOKIE_A', 'STAGING_COOKIE_B', 'STAGING_VOICE_CHANNEL', 'STAGING_BUS_SECRET'];
 if (process.env.STAGING_CONFIRM !== APP || secrets.some((name) => !String(process.env[name] ?? '').trim())) {
@@ -45,19 +53,12 @@ if (ids.length < 2) {
   process.exit(1);
 }
 
-async function freePort() {
-  const listener = net.createServer();
-  await new Promise((resolve, reject) => { listener.once('error', reject); listener.listen(0, '127.0.0.1', resolve); });
-  const port = listener.address().port;
-  await new Promise((resolve) => listener.close(resolve));
-  return port;
-}
 async function request(base, pathname, options = {}) {
   return fetch(`${base}${pathname}`, { redirect: 'manual', signal: AbortSignal.timeout(6000), ...options });
 }
 async function tunnel(id) {
   const port = await freePort();
-  const child = spawn(fly, ['proxy', `${port}:${PORT}`, `${id}.vm.${APP}.internal`, '-a', APP], {
+  const child = spawn(fly, ['proxy', `${port}:${APP_PORT}`, `${id}.vm.${APP}.internal`, '-a', APP], {
     stdio: ['ignore', 'ignore', 'pipe'],
   });
   child.stderr.resume();

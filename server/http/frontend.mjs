@@ -72,6 +72,14 @@ export function installFrontendRoutes(app, { dist }) {
               'public, max-age=0, s-maxage=60, stale-while-revalidate=300',
             );
           }
+          if (/^public-[a-z-]+\.js$/.test(path.basename(filePath))) {
+            // Public page helpers keep their names across deploys. Make the
+            // browser revalidate them so old cached HTML cannot run stale code.
+            res.setHeader(
+              'Cache-Control',
+              'public, max-age=0, s-maxage=60, stale-while-revalidate=300',
+            );
+          }
         },
       }),
     );

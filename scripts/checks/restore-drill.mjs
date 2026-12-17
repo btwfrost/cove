@@ -16,11 +16,11 @@ import { createReadStream } from 'node:fs';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import zlib from 'node:zlib';
 import readline from 'node:readline';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import pg from 'pg';
 import { TABLES } from '../tables.mjs';
+import { freePort } from './free-port.mjs';
 
 const SOURCE = String(process.env.DATABASE_URL ?? '').trim();
 const TARGET = String(process.env.RESTORE_DATABASE_URL ?? '').trim();
@@ -68,17 +68,6 @@ function run(command, args, env) {
     });
     child.on('error', reject);
     child.on('close', (code) => resolve({ code, output }));
-  });
-}
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      server.close(() => resolve(address.port));
-    });
   });
 }
 

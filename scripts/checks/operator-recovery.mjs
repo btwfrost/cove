@@ -13,6 +13,7 @@ import http from 'node:http';
 import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import WebSocket from 'ws';
+import { freePort } from './free-port.mjs';
 
 let PORT = 0;
 let STUB_PORT = 0;
@@ -58,14 +59,6 @@ const testUrl = (() => {
 })();
 const localDb = /127\.0\.0\.1|localhost/.test(databaseUrl);
 const ssl = localDb ? false : { rejectUnauthorized: false };
-
-async function freePort() {
-  const probe = http.createServer();
-  await new Promise((resolve) => probe.listen(0, '127.0.0.1', resolve));
-  const port = probe.address().port;
-  await new Promise((resolve) => probe.close(resolve));
-  return port;
-}
 
 async function prepareDatabase() {
   const { default: pg } = await import('pg');
