@@ -116,6 +116,8 @@ const ROLES = [
       'mentionEveryone',
       'timeoutMembers',
       'banMembers',
+      'manageMessages',
+      'pinMessages',
     ],
   },
   {
@@ -135,6 +137,8 @@ const ROLES = [
       'mentionEveryone',
       'timeoutMembers',
       'banMembers',
+      'manageMessages',
+      'pinMessages',
     ],
   },
 ];

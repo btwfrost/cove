@@ -28,7 +28,7 @@ export function installServiceWorkerRoute(app, { dist }) {
 }
 
 export function installFrontendRoutes(app, { dist }) {
-  const { indexFile, isPrivateAppPath, setNoIndex, sendShell, pageHtml } = createShell({ dist });
+  const { indexFile, isPrivateAppPath, setNoIndex, sendShell } = createShell({ dist });
 
   if (fs.existsSync(indexFile)) {
     app.use(
@@ -109,15 +109,6 @@ export function installFrontendRoutes(app, { dist }) {
 
     app.get('*', (req, res, next) => {
       if (req.path.startsWith('/api') || req.path.startsWith('/ws')) return next();
-      const html = pageHtml(req.path);
-      if (html) {
-        res.setHeader(
-          'Cache-Control',
-          'public, max-age=0, s-maxage=60, stale-while-revalidate=300',
-        );
-        res.type('html').send(html);
-        return;
-      }
       if (isPrivateAppPath(req.path)) {
         setNoIndex(res);
         res.setHeader(

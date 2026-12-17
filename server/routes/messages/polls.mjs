@@ -35,6 +35,9 @@ export function registerPolls(router, ctx) {
     }
     const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
     if (!access.ok) return fail(res, access.status, access.error);
+    if ((access.bits & BITS.createPolls) === 0) {
+      return fail(res, 403, 'You cannot create polls here.');
+    }
     if (await newMemberPause(channel, req.user)) {
       return fail(res, 429, 'New members wait five seconds between messages.');
     }
@@ -134,11 +137,11 @@ export function registerPolls(router, ctx) {
     if (!row) return fail(res, 404, 'Poll not found.');
     const channel = await channelVisible(row.channel_id, req.user.id);
     if (!channel) return fail(res, 404, 'Poll not found.');
+    // Discord lets anyone who can see the channel vote, even in a read-only
+    // channel. A timeout still stops voting.
     if (await memberIsTimedOut(channel, req.user.id)) {
       return fail(res, 403, 'You are timed out in this server.');
     }
-    const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'addReactions');
-    if (!access.ok) return fail(res, access.status, access.error);
     const optionIndex = Number(req.body?.optionIndex);
     const optionCount = Array.isArray(row.options) ? row.options.length : 0;
     if (!Number.isInteger(optionIndex) || optionIndex < 0 || optionIndex >= optionCount) {
@@ -162,6 +165,7 @@ export function registerPolls(router, ctx) {
       );
     }
     const fullRow = await one('SELECT * FROM messages WHERE id = $1', [row.id]);
+    if (!fullRow) return fail(res, 404, 'Poll not found.');
     await withMedia([fullRow]);
     const reactions = await reactionsFor([fullRow.id]);
     const info = await replyInfoFor([fullRow]);

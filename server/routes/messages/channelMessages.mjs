@@ -5,7 +5,7 @@ import { take, waitSeconds } from '../../rate.mjs';
 import { messageText } from '../../text.mjs';
 import { all, one, run } from '../../db.mjs';
 import { broadcastChannel } from '../../hub.mjs';
-import { channelAccess, BITS } from '../../perms.mjs';
+import { channelAccess, channelAccessFlags, BITS } from '../../perms.mjs';
 import { bumpOnce } from '../../metrics.mjs';
 import { deliverChannelMentions } from '../../channelDelivery.mjs';
 import { recentChannelPage, shapeChannelPage } from '../../messagePage.mjs';
@@ -48,8 +48,7 @@ export function registerChannelMessages(router, ctx) {
   router.get('/channels/:channelId/access', requireAuth, async (req, res) => {
     const channel = await channelVisible(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
-    const send = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
-    res.json({ canSend: send.ok });
+    res.json(await channelAccessFlags(channel.id, channel.guild_id, req.user.id));
   });
 
   // One thread: the parent and its replies, oldest first.

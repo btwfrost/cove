@@ -85,17 +85,9 @@ export async function warmStatusCounts() {
   }
 }
 
-export async function statusHandler(req, res) {
-  if (process.env.COVE_STATUS_LOG === '1') {
-    const userAgent = String(req.get('user-agent') ?? '').slice(0, 160);
-    const referer = String(req.get('referer') ?? '').slice(0, 200);
-    console.log(`[status] ua="${userAgent}" ref="${referer}"`);
-  }
-  if (cachedStatus && Date.now() - cachedAt < STATUS_CACHE_MS) {
-    res.setHeader('Cache-Control', 'no-store');
-    res.status(200).json(cachedStatus);
-    return;
-  }
+/** The public health answer, shared by the status JSON route and the page. */
+export async function statusSnapshot() {
+  if (cachedStatus && Date.now() - cachedAt < STATUS_CACHE_MS) return cachedStatus;
   // This route never queries the database: the public page polls it every
   // minute, and a free Neon compute must be allowed to sleep. Counts come from
   // the boot snapshot; the database state is therefore "at last start".
@@ -123,7 +115,6 @@ export async function statusHandler(req, res) {
   // choice; every other state except "ok" needs attention.
   const emailBroken = mail.state !== 'ok' && mail.state !== 'off';
 
-  res.setHeader('Cache-Control', 'no-store');
   const body = {
     ok: database !== 'down' && !emailBroken,
     version,
@@ -150,5 +141,15 @@ export async function statusHandler(req, res) {
   };
   cachedStatus = body;
   cachedAt = Date.now();
-  res.status(200).json(body);
+  return body;
+}
+
+export async function statusHandler(req, res) {
+  if (process.env.COVE_STATUS_LOG === '1') {
+    const userAgent = String(req.get('user-agent') ?? '').slice(0, 160);
+    const referer = String(req.get('referer') ?? '').slice(0, 200);
+    console.log(`[status] ua="${userAgent}" ref="${referer}"`);
+  }
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(200).json(await statusSnapshot());
 }

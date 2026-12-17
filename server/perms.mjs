@@ -14,6 +14,17 @@
  * made role cannot be used to take a server over.
  */
 import { all, one } from './db.mjs';
+import {
+  BASE_BITS,
+  CHANNEL_PERMISSION_KEYS,
+  CUSTOM_PERMISSIONS,
+  LEGACY_BITS,
+  PERMISSION_BITS as BITS,
+  PERMISSION_DENIED as DENIED,
+  PERMISSION_NAMES,
+  TWO_FACTOR_BITS,
+  roleHasPermission,
+} from '../shared/permissions.js';
 
 export const ROLE_OWNER = 'owner';
 export const ROLE_ADMIN = 'admin';
@@ -21,110 +32,10 @@ export const ROLE_MEMBER = 'member';
 
 export const ROLES = [ROLE_OWNER, ROLE_ADMIN, ROLE_MEMBER];
 
-/** Bit per permission. Stored as an integer on each made role. */
-export const BITS = {
-  sendMessages: 1,
-  addReactions: 2,
-  createInvites: 4,
-  manageChannels: 8,
-  manageGuild: 16,
-  kickMembers: 32,
-  mentionEveryone: 64,
-  viewChannel: 128,
-  timeoutMembers: 256,
-  banMembers: 512,
-};
-
-export const PERMISSION_NAMES = Object.keys(BITS);
-
-/** What a made role may hold. Everything else belongs to the base roles. */
-export const CUSTOM_PERMISSIONS = [
-  'sendMessages',
-  'addReactions',
-  'createInvites',
-  'manageChannels',
-  'mentionEveryone',
-  'timeoutMembers',
-  'banMembers',
-];
-
-const BASE_BITS = {
-  owner: PERMISSION_NAMES.reduce((total, name) => total | BITS[name], 0),
-  admin:
-    BITS.sendMessages |
-    BITS.addReactions |
-    BITS.createInvites |
-    BITS.manageChannels |
-    BITS.manageGuild |
-    BITS.kickMembers |
-    BITS.mentionEveryone |
-    BITS.timeoutMembers |
-    BITS.banMembers,
-  member: BITS.sendMessages | BITS.addReactions | BITS.createInvites | BITS.viewChannel,
-};
-
-// An admin may also see a channel that someone tried to hide: a channel lock
-// must never lock an admin out of their own server.
-BASE_BITS.admin |= BITS.viewChannel;
-
-const MATRIX = {
-  owner: [
-    'manageGuild',
-    'manageChannels',
-    'manageRoles',
-    'kickMembers',
-    'timeoutMembers',
-    'banMembers',
-    'createInvite',
-    'sendMessages',
-    'mentionEveryone',
-    'addReactions',
-  ],
-  admin: [
-    'manageGuild',
-    'manageChannels',
-    'kickMembers',
-    'timeoutMembers',
-    'banMembers',
-    'createInvite',
-    'sendMessages',
-    'mentionEveryone',
-    'addReactions',
-  ],
-  member: ['createInvite', 'sendMessages', 'addReactions'],
-};
-
-/** Old permission names still used by routes, and the bit each one needs. */
-const LEGACY_BITS = {
-  manageGuild: BITS.manageGuild,
-  manageChannels: BITS.manageChannels,
-  kickMembers: BITS.kickMembers,
-  timeoutMembers: BITS.timeoutMembers,
-  banMembers: BITS.banMembers,
-  createInvite: BITS.createInvites,
-  sendMessages: BITS.sendMessages,
-  mentionEveryone: BITS.mentionEveryone,
-  addReactions: BITS.addReactions,
-  viewChannel: BITS.viewChannel,
-};
-
-const DENIED = {
-  manageGuild: 'Only admins can change server settings.',
-  manageChannels: 'Only admins can change channels.',
-  manageRoles: 'Only the owner can change roles.',
-  kickMembers: 'Only admins can remove members.',
-  timeoutMembers: 'You cannot time people out here.',
-  banMembers: 'You cannot ban people here.',
-  createInvite: 'You cannot create invites here.',
-  sendMessages: 'You cannot post in this server.',
-  mentionEveryone: 'You cannot ping everyone here.',
-  addReactions: 'You cannot react in this server.',
-  viewChannel: 'You cannot see this channel.',
-};
+export { BITS, CHANNEL_PERMISSION_KEYS, CUSTOM_PERMISSIONS, PERMISSION_NAMES };
 
 export function can(role, permission) {
-  const list = MATRIX[role];
-  return Array.isArray(list) && list.includes(permission);
+  return roleHasPermission(role, permission);
 }
 
 /** Turns ['sendMessages'] into a bitmask, ignoring names it does not know. */
@@ -247,28 +158,17 @@ export async function guildAccess(guildId, userId, permission) {
   const mine = await permissionsFor(guildId, userId);
   if (!mine) return { ok: false, status: 404, error: 'Server not found.' };
 
-  if (permission === 'manageRoles') {
-    if (mine.role !== ROLE_OWNER) {
-      return { ok: false, status: 403, error: DENIED.manageRoles };
-    }
-    return { ok: true, role: mine.role, bits: mine.bits };
-  }
-
   const bit = LEGACY_BITS[permission];
   if (bit && (mine.bits & bit) === 0) {
     return { ok: false, status: 403, error: DENIED[permission] ?? 'You cannot do that.' };
   }
 
-  // Names that are not bits (manageRoles above) fall through to the base matrix.
   if (!bit && !can(mine.role, permission)) {
     return { ok: false, status: 403, error: DENIED[permission] ?? 'You cannot do that.' };
   }
 
   return { ok: true, role: mine.role, bits: mine.bits };
 }
-
-const TWO_FACTOR_BITS =
-  BITS.manageGuild | BITS.manageChannels | BITS.kickMembers | BITS.timeoutMembers | BITS.banMembers;
 
 /**
  * When an owner turns on "Require two-factor for admins", admins and holders
@@ -373,13 +273,6 @@ export async function channelAccess(channelId, guildId, userId, permission) {
   const mine = await channelBits(channelId, guildId, userId);
   if (!mine) return { ok: false, status: 404, error: 'Channel not found.' };
 
-  if (permission === 'manageRoles') {
-    if (mine.role !== ROLE_OWNER) {
-      return { ok: false, status: 403, error: DENIED.manageRoles };
-    }
-    return { ok: true, role: mine.role, bits: mine.bits };
-  }
-
   const bit = LEGACY_BITS[permission];
   if (bit && (mine.bits & bit) === 0) {
     return {
@@ -398,4 +291,20 @@ export async function channelAccess(channelId, guildId, userId, permission) {
   }
 
   return { ok: true, role: mine.role, bits: mine.bits };
+}
+
+/** The channel capability flags the composer and message tools need. */
+export async function channelAccessFlags(channelId, guildId, userId) {
+  const [send, poll, pin, manage] = await Promise.all([
+    channelAccess(channelId, guildId, userId, 'sendMessages'),
+    channelAccess(channelId, guildId, userId, 'createPolls'),
+    channelAccess(channelId, guildId, userId, 'pinMessages'),
+    channelAccess(channelId, guildId, userId, 'manageMessages'),
+  ]);
+  return {
+    canSend: send.ok,
+    canCreatePolls: send.ok && poll.ok,
+    canPin: pin.ok,
+    canManageMessages: manage.ok,
+  };
 }

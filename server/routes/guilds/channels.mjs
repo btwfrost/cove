@@ -6,6 +6,7 @@ import { guildVoiceEntries, leaveChannelRooms } from '../../rooms.mjs';
 import { evictDeniedVoice, freshVoiceAudiences } from '../../realtime/voicePermissions.mjs';
 import { cleanChannelName, cleanVoiceName } from '../../names.mjs';
 import {
+  CHANNEL_PERMISSION_KEYS,
   ROLE_ADMIN,
   ROLE_MEMBER,
   bitsFromNames,
@@ -196,7 +197,7 @@ export function addGuildChannelRoutes(router, deps) {
 
   // What one channel lets each role do. Any member who can see the channel may
   // read the list; only an admin may change it.
-  const CHANNEL_PERMISSIONS = ['viewChannel', 'sendMessages', 'addReactions'];
+  const CHANNEL_PERMISSIONS = CHANNEL_PERMISSION_KEYS;
 
   function channelMasks(allow, deny) {
     return { allow: bitsFromNames(allow), deny: bitsFromNames(deny) };
@@ -232,7 +233,10 @@ export function addGuildChannelRoutes(router, deps) {
     if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
 
     const roleId = String(req.body?.roleId ?? '').trim();
-    if (roleId !== ROLE_MEMBER && roleId !== ROLE_ADMIN) {
+    if (roleId === ROLE_ADMIN) {
+      return fail(res, 400, 'Admins always keep access to every channel.');
+    }
+    if (roleId !== ROLE_MEMBER) {
       const role = await one('SELECT id FROM guild_roles WHERE id = $1 AND guild_id = $2', [
         roleId,
         channel.guild_id,

@@ -56,6 +56,15 @@ export function applyBootstrap(data: Bootstrap) {
     canSend: initial
       ? { ...known.canSend, [initial.channelId]: initial.canSend !== false }
       : known.canSend,
+    canCreatePolls: initial
+      ? { ...known.canCreatePolls, [initial.channelId]: initial.canCreatePolls !== false }
+      : known.canCreatePolls,
+    canPin: initial
+      ? { ...known.canPin, [initial.channelId]: initial.canPin === true }
+      : known.canPin,
+    canManageMessages: initial
+      ? { ...known.canManageMessages, [initial.channelId]: initial.canManageMessages === true }
+      : known.canManageMessages,
     canSendStale,
     notificationPrefs: data.notificationPrefs ?? { guilds: {}, channels: {} },
     savedIds: Object.fromEntries((data.savedIds ?? []).map((id) => [id, true] as const)),

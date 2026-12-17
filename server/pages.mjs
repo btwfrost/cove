@@ -138,6 +138,21 @@ const HEADER = `
       </nav>
     </header>`;
 
+// Plans, support, donate, status, contact and legal pages share one small top
+// bar. The links have a name so a screen reader and a check can find them.
+const PUBLIC_HEADER = `
+    <header class="p-top">
+      <div class="p-top-in">
+        <a class="p-back" href="/">← Back to Cove</a>
+        <nav class="p-nav" aria-label="Cove pages">
+          <a href="/plans">Plans</a>
+          <a href="/donate">Donate</a>
+          <a href="/support">Support</a>
+          <a class="p-logo" href="/" aria-label="Cove home"><img src="/logo.svg?v=2" alt="" width="26" height="26" /></a>
+        </nav>
+      </div>
+    </header>`;
+
 /*
  * The home page carries its own header and footer. It has one job: show the
  * product and offer two ways in. The signed-in app and the legal pages keep the
@@ -255,6 +270,7 @@ export function page({
   title,
   description,
   path,
+  canonical = path,
   body,
   jsonLd,
   image = '/og.png',
@@ -268,8 +284,9 @@ export function page({
   robots = 'index, follow, max-image-preview:large',
   structuredData = true,
 }) {
-  const url = `${ORIGIN}${path}`;
-  const header = chrome === 'landing' ? LANDING_HEADER : HEADER;
+  const url = `${ORIGIN}${canonical}`;
+  const header =
+    chrome === 'landing' ? LANDING_HEADER : chrome === 'public' ? PUBLIC_HEADER : HEADER;
   const footer = chrome === 'landing' ? LANDING_FOOTER : FOOTER;
   const pageSchema = jsonLd ?? (structuredData
     ? JSON.stringify(

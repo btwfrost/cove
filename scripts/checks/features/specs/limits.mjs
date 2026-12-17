@@ -48,17 +48,19 @@ export async function runSearchUploadAndAccessChecks(ctx) {
   const locked = await apiFetch(base, `/api/channels/${general.id}/permissions`, {
     method: 'PUT',
     cookie: owner,
-    body: { roleId: 'member', allow: [], deny: ['sendMessages'] },
+    body: { roleId: 'member', allow: [], deny: ['sendMessages', 'createPolls'] },
   });
   assert.equal(locked.status, 200, `lock: ${JSON.stringify(locked.data)}`);
   const readOnly = await apiFetch(base, `/api/channels/${general.id}/messages`, {
     cookie: member,
   });
   assert.equal(readOnly.data.canSend, false);
+  assert.equal(readOnly.data.canCreatePolls, false, 'a locked channel also hides poll creation');
   const accessLocked = await apiFetch(base, `/api/channels/${general.id}/access`, {
     cookie: member,
   });
   assert.equal(accessLocked.data.canSend, false);
+  assert.equal(accessLocked.data.canCreatePolls, false);
 
   // A base role change must change the answer too. Promote to admin, then put
   // the member role back, with the channel still locked for members.
@@ -100,4 +102,5 @@ export async function runSearchUploadAndAccessChecks(ctx) {
     cookie: member,
   });
   assert.equal(accessOpen.data.canSend, true);
+  assert.equal(accessOpen.data.canCreatePolls, true);
 }

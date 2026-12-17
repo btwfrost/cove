@@ -103,6 +103,18 @@ export function loadMessages(
           canSend: accessChanged
             ? current.canSend
             : { ...current.canSend, [channelId]: data.canSend !== false },
+          canCreatePolls: accessChanged
+            ? current.canCreatePolls
+            : { ...current.canCreatePolls, [channelId]: data.canCreatePolls !== false },
+          canPin: accessChanged
+            ? current.canPin
+            : { ...current.canPin, [channelId]: data.canPin === true },
+          canManageMessages: accessChanged
+            ? current.canManageMessages
+            : {
+                ...current.canManageMessages,
+                [channelId]: data.canManageMessages === true,
+              },
           canSendStale: accessChanged ? current.canSendStale : canSendStale,
         };
       });
@@ -158,13 +170,22 @@ export function refreshChannelAccess(channelId: string): Promise<void> {
   accessVersions.set(channelId, version);
   return (async () => {
     try {
-      const { canSend } = await api.channelAccess(channelId);
+      const access = await api.channelAccess(channelId);
       if (accessVersions.get(channelId) !== version) return;
       store.set((state) => {
         const canSendStale = { ...state.canSendStale };
         delete canSendStale[channelId];
         return {
-          canSend: { ...state.canSend, [channelId]: canSend },
+          canSend: { ...state.canSend, [channelId]: access.canSend },
+          canCreatePolls: {
+            ...state.canCreatePolls,
+            [channelId]: access.canCreatePolls !== false,
+          },
+          canPin: { ...state.canPin, [channelId]: access.canPin === true },
+          canManageMessages: {
+            ...state.canManageMessages,
+            [channelId]: access.canManageMessages === true,
+          },
           canSendStale,
         };
       });

@@ -1,4 +1,5 @@
 import type { Appearance } from './theme';
+import { CHANNEL_PERMISSIONS, PERMISSIONS } from '../../shared/permissions.js';
 
 export type PresenceStatus = 'online' | 'idle' | 'dnd' | 'invisible' | 'offline';
 
@@ -54,16 +55,7 @@ export type GuildRole = {
   memberCount: number;
 };
 
-export type PermissionName =
-  | 'sendMessages'
-  | 'addReactions'
-  | 'createInvites'
-  | 'manageChannels'
-  | 'manageGuild'
-  | 'kickMembers'
-  | 'mentionEveryone'
-  | 'timeoutMembers'
-  | 'banMembers';
+export type PermissionName = (typeof PERMISSIONS)[number]['key'];
 
 export type ChannelCategory = {
   id: string;
@@ -297,18 +289,24 @@ export type PinnedMessage = {
   attachments?: Attachment[];
 };
 
+export type ChannelAccess = {
+  canSend: boolean;
+  canCreatePolls: boolean;
+  canPin: boolean;
+  canManageMessages: boolean;
+};
+
 export type Bootstrap = {
   user: User;
   guilds: Guild[];
   readState: Record<string, number>;
   channelMeta: Record<string, number>;
   /** First page of the channel the app opens, so the first screen has its words. */
-  initialMessages?: {
+  initialMessages?: ({
     channelId: string;
     messages: Message[];
     hasMore: boolean;
-    canSend: boolean;
-  } | null;
+  } & ChannelAccess) | null;
   /** Server and channel notice choices, as saved by this account. */
   notificationPrefs?: {
     guilds: Record<string, string>;
@@ -489,8 +487,8 @@ export type HangoutMessage = {
   createdAt: number;
 };
 
-/** Which of the three channel powers an override speaks about. */
-export type ChannelPermissionName = 'viewChannel' | 'sendMessages' | 'addReactions';
+/** The channel powers an override can allow or deny. */
+export type ChannelPermissionName = (typeof CHANNEL_PERMISSIONS)[number]['key'];
 
 /** One role's allow and deny lists for one channel. */
 export type ChannelOverride = {

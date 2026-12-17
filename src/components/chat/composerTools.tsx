@@ -86,6 +86,7 @@ export function MobileToolsMenu({
   value,
   mediaCount,
   pollOpen,
+  canPoll,
   onTogglePoll,
   onBeforeOpen,
 }: {
@@ -93,6 +94,7 @@ export function MobileToolsMenu({
   value: string;
   mediaCount: number;
   pollOpen: boolean;
+  canPoll: boolean;
   onTogglePoll: () => void;
   onBeforeOpen?: () => void;
 }) {
@@ -139,12 +141,14 @@ export function MobileToolsMenu({
               variant="menu"
               onDone={() => setOpen(false)}
             />
-            <PollTool
-              pollOpen={pollOpen}
-              onToggle={onTogglePoll}
-              variant="menu"
-              onDone={() => setOpen(false)}
-            />
+            {canPoll ? (
+              <PollTool
+                pollOpen={pollOpen}
+                onToggle={onTogglePoll}
+                variant="menu"
+                onDone={() => setOpen(false)}
+              />
+            ) : null}
           </div>
         </>
       ) : null}

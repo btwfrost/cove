@@ -38,6 +38,69 @@ export async function runPollChecks(ctx) {
   assert.ok(pollMessage.poll.expiresAt > Date.now(), 'the poll has an end time');
   assert.equal(pollMessage.poll.closed, false);
 
+  // Create Polls is a channel permission, like Discord. A channel override can
+  // deny it for members without taking away their other rights.
+  const denyPolls = await apiFetch(base, `/api/channels/${general.id}/permissions`, {
+    method: 'PUT',
+    cookie: owner,
+    body: { roleId: 'member', allow: [], deny: ['createPolls'] },
+  });
+  assert.equal(denyPolls.status, 200, `deny polls: ${JSON.stringify(denyPolls.data)}`);
+  const deniedPoll = await apiFetch(base, `/api/channels/${general.id}/polls`, {
+    method: 'POST',
+    cookie: member,
+    body: { question: 'Blocked poll', options: ['A', 'B'], durationHours: 24 },
+  });
+  assert.equal(deniedPoll.status, 403, 'a channel override can deny poll creation');
+  const allowPolls = await apiFetch(base, `/api/channels/${general.id}/permissions`, {
+    method: 'PUT',
+    cookie: owner,
+    body: { roleId: 'member', allow: [], deny: [] },
+  });
+  assert.equal(allowPolls.status, 200, `allow polls: ${JSON.stringify(allowPolls.data)}`);
+  const memberPoll = await apiFetch(base, `/api/channels/${general.id}/polls`, {
+    method: 'POST',
+    cookie: member,
+    body: { question: 'Member poll', options: ['A', 'B'], durationHours: 24 },
+  });
+  assert.equal(memberPoll.status, 201, `member poll: ${JSON.stringify(memberPoll.data)}`);
+  const memberPollDelete = await apiFetch(base, `/api/messages/${memberPoll.data.message.id}`, {
+    method: 'DELETE',
+    cookie: member,
+  });
+  assert.equal(memberPollDelete.status, 200, 'a member can delete their own poll');
+
+  // Voting follows View Channel, not Add Reactions. A read-only member can
+  // still vote, as on Discord.
+  const denyReactions = await apiFetch(base, `/api/channels/${general.id}/permissions`, {
+    method: 'PUT',
+    cookie: owner,
+    body: { roleId: 'member', allow: [], deny: ['addReactions'] },
+  });
+  assert.equal(denyReactions.status, 200, `deny reactions: ${JSON.stringify(denyReactions.data)}`);
+  const voteWithoutReactions = await apiFetch(base, `/api/messages/${pollMessage.id}/poll/vote`, {
+    method: 'POST',
+    cookie: member,
+    body: { optionIndex: 0 },
+  });
+  assert.equal(
+    voteWithoutReactions.status,
+    200,
+    `a member can vote without Add Reactions: ${JSON.stringify(voteWithoutReactions.data)}`,
+  );
+  const removeWithoutReactions = await apiFetch(base, `/api/messages/${pollMessage.id}/poll/vote`, {
+    method: 'POST',
+    cookie: member,
+    body: { optionIndex: 0, remove: true },
+  });
+  assert.equal(removeWithoutReactions.status, 200, 'a member can remove a vote without Add Reactions');
+  const clearReactions = await apiFetch(base, `/api/channels/${general.id}/permissions`, {
+    method: 'PUT',
+    cookie: owner,
+    body: { roleId: 'member', allow: [], deny: [] },
+  });
+  assert.equal(clearReactions.status, 200, `clear reactions: ${JSON.stringify(clearReactions.data)}`);
+
   const outsiderId = crypto.randomUUID();
   await db.run(
     `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at)

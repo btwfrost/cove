@@ -1,4 +1,5 @@
 import { all } from './db.mjs';
+import { channelAccessFlags } from './perms.mjs';
 import { mediaUrl } from './public.mjs';
 
 /** Adds every file on each row, in order, so a row can draw them. */
@@ -113,18 +114,18 @@ export async function recentChannelPage(channelId, limit, before = null) {
  * has already checked that this person may see the channel.
  */
 export async function shapeChannelPage(rows, channel, userId, limit, deps) {
-  const { reactionsFor, replyInfoFor, shapeMessage, channelAccess, mediaTypes } = deps;
+  const { reactionsFor, replyInfoFor, shapeMessage, mediaTypes } = deps;
   rows.reverse();
   const ids = rows.map((row) => row.id);
   // These answers do not need each other. One wait is shorter than five on a
   // database across the network, which is what a channel switch feels like.
-  const [, reactions, info, sendAccess, polls] = await Promise.all([
+  const [, reactions, info, flags, polls] = await Promise.all([
     withMessageMedia(rows, mediaTypes),
     reactionsFor(ids),
     replyInfoFor(rows),
-    // The open channel needs this before it draws the box, so a read-only
-    // channel shows a lock instead of a box that refuses the send.
-    channelAccess(channel.id, channel.guild_id, userId, 'sendMessages'),
+    // The open channel needs these before it draws the box and message tools,
+    // so a read-only channel shows a lock instead of controls that refuse.
+    channelAccessFlags(channel.id, channel.guild_id, userId),
     pollsFor(ids, userId),
   ]);
   const messages = rows.map((row) => shapeMessage(row, reactions.get(row.id), info(row)));
@@ -132,5 +133,9 @@ export async function shapeChannelPage(rows, channel, userId, limit, deps) {
     const poll = polls.get(message.id);
     if (poll) message.poll = poll;
   }
-  return { messages, hasMore: rows.length === limit, canSend: sendAccess.ok };
+  return {
+    messages,
+    hasMore: rows.length === limit,
+    ...flags,
+  };
 }

@@ -151,11 +151,62 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
 
   /* --------------------------------------------------------- public pages */
 
-  for (const pathname of ['/support', '/plans', '/pricing', '/donate']) {
+  for (const [pathname, heading] of [
+    ['/support', 'How can we help?'],
+    ['/plans', 'More room, when your group grows.'],
+    ['/pricing', 'More room, when your group grows.'],
+    ['/donate', 'Give once. Keep Cove small.'],
+    ['/contact', 'Contact the operator'],
+    ['/status', 'Cove Status'],
+  ]) {
     const response = await fetch(`${base}${pathname}`);
     assert.equal(response.status, 200, `${pathname} answers`);
-    assert.match(await response.text(), /<div id="root">/, `${pathname} is the app shell`);
+    const html = await response.text();
+    assert.doesNotMatch(html, /<div id="root">/, `${pathname} is server-rendered, not the app shell`);
+    assert.ok(html.includes(heading), `${pathname} carries its heading in the HTML`);
   }
+
+  // Public pages are indexable with their own canonical address. /pricing is
+  // the same page as /plans, so it points its canonical there.
+  for (const [pathname, canonical] of [
+    ['/plans', '/plans'],
+    ['/pricing', '/plans'],
+    ['/support', '/support'],
+    ['/donate', '/donate'],
+  ]) {
+    const response = await fetch(`${base}${pathname}`);
+    const html = await response.text();
+    assert.match(html, /<meta name="robots" content="index, follow/, `${pathname} is indexable`);
+    assert.ok(
+      html.includes(`<link rel="canonical" href="${base}${canonical}" />`),
+      `${pathname} has canonical ${canonical}`,
+    );
+  }
+  const privateApp = await fetch(`${base}/app`);
+  assert.match(
+    privateApp.headers.get('x-robots-tag') ?? '',
+    /noindex/,
+    'the app shell stays out of search results',
+  );
+  const botDirectory = await fetch(`${base}/bots/directory`);
+  const botDirectoryHtml = await botDirectory.text();
+  assert.match(botDirectoryHtml, /<meta name="robots" content="index, follow/, 'the bot directory is indexable');
+  assert.ok(
+    botDirectoryHtml.includes(`<link rel="canonical" href="${base}/bots/directory" />`),
+    'the bot directory has its own canonical address',
+  );
+  const sitemapResponse = await fetch(`${base}/sitemap.xml`);
+  const sitemap = await sitemapResponse.text();
+  assert.equal(sitemapResponse.status, 200, 'the sitemap answers');
+  for (const pathname of ['/bots/directory', '/plans', '/support', '/donate', '/servers', '/import']) {
+    assert.ok(sitemap.includes(`<loc>${base}${pathname}</loc>`), `the sitemap lists ${pathname}`);
+  }
+  assert.ok(!sitemap.includes(`<loc>${base}/pricing</loc>`), 'the sitemap lists the canonical plans page only');
+  const robotsResponse = await fetch(`${base}/robots.txt`);
+  const robots = await robotsResponse.text();
+  assert.equal(robotsResponse.status, 200, 'robots.txt answers');
+  assert.ok(robots.includes(`Sitemap: ${base}/sitemap.xml`), 'robots.txt points at the sitemap');
+  assert.ok(robots.includes('Disallow: /api/'), 'robots.txt keeps the API out of search');
 
   const importResponse = await fetch(`${base}/import`);
   assert.equal(importResponse.status, 200, 'the import page answers');

@@ -1,7 +1,33 @@
 import { one, run } from '../../db.mjs';
 import { broadcastChannel } from '../../hub.mjs';
 import { messageText } from '../../text.mjs';
-import { channelAccess, BITS } from '../../perms.mjs';
+import { channelAccess, needsAdminTwoFactor, BITS } from '../../perms.mjs';
+
+/** The base role and highest made-role position for one member. */
+async function memberRank(guildId, userId) {
+  const row = await one(
+    `SELECT gm.role,
+            COALESCE((
+              SELECT MAX(r.position)
+                FROM guild_member_roles mr
+                JOIN guild_roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+               WHERE mr.guild_id = gm.guild_id AND mr.user_id = gm.user_id
+            ), 0) AS top_role
+       FROM guild_members gm
+      WHERE gm.guild_id = $1 AND gm.user_id = $2`,
+    [guildId, userId],
+  );
+  return row ? { role: row.role, top: Number(row.top_role) || 0 } : null;
+}
+
+/** True when the actor ranks above the target, as Discord's hierarchy does. */
+function outranks(actor, target) {
+  const base = { owner: 3, admin: 2, member: 1 };
+  const mine = base[actor.role] ?? 1;
+  const theirs = base[target.role] ?? 1;
+  if (mine !== theirs) return mine > theirs;
+  return mine === 1 && actor.top > target.top;
+}
 
 /** Editing and deleting channel messages. */
 export function registerMessageChanges(router, ctx) {
@@ -9,7 +35,6 @@ export function registerMessageChanges(router, ctx) {
     requireAuth,
     fail,
     now,
-    membership,
     channelVisible,
     memberIsTimedOut,
     withMedia,
@@ -69,10 +94,31 @@ export function registerMessageChanges(router, ctx) {
     if (!row) return fail(res, 404, 'Message not found.');
     const channel = await channelVisible(row.channel_id, req.user.id);
     if (!channel) return fail(res, 404, 'Message not found.');
-    const mine = await membership(channel.guild_id, req.user.id);
-    const canDelete =
-      row.author_id === req.user.id || (mine && (mine.role === 'owner' || mine.role === 'admin'));
-    if (!canDelete) return fail(res, 403, 'You cannot delete this message.');
+    const isOwn = row.author_id === req.user.id;
+    if (!isOwn) {
+      const canManage = await channelAccess(
+        channel.id,
+        channel.guild_id,
+        req.user.id,
+        'manageMessages',
+      );
+      if (!canManage.ok) return fail(res, 403, 'You cannot delete this message.');
+      const blocked = await needsAdminTwoFactor(channel.guild_id, canManage, req.user);
+      if (blocked) return fail(res, 403, blocked);
+      const [actor, target] = await Promise.all([
+        memberRank(channel.guild_id, req.user.id),
+        memberRank(channel.guild_id, row.author_id),
+      ]);
+      if (target && (!actor || !outranks(actor, target))) {
+        return fail(
+          res,
+          403,
+          target.role === 'owner'
+            ? 'The owner’s messages cannot be deleted.'
+            : 'You cannot delete a message from someone with an equal or higher role.',
+        );
+      }
+    }
 
     await run('DELETE FROM messages WHERE id = $1', [row.id]);
     // A deleted message must not leave an unread badge behind on a channel that

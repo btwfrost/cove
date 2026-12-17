@@ -44,6 +44,12 @@ export type State = {
   hasMore: Record<string, boolean>;
   /** Whether the open member may write in each channel. Missing means yes. */
   canSend: Record<string, boolean>;
+  /** Whether the open member may start polls in each channel. */
+  canCreatePolls: Record<string, boolean>;
+  /** Whether the open member may pin messages in each channel. */
+  canPin: Record<string, boolean>;
+  /** Whether the open member may delete other people's messages in each channel. */
+  canManageMessages: Record<string, boolean>;
   /** Notice choices: channel wins over server; missing means all. */
   notificationPrefs: { guilds: Record<string, string>; channels: Record<string, string> };
   /** Channels whose write access changed and must be read again. */
@@ -123,6 +129,9 @@ export const initialState: State = {
   messagesError: {},
   hasMore: {},
   canSend: {},
+  canCreatePolls: {},
+  canPin: {},
+  canManageMessages: {},
   canSendStale: {},
   notificationPrefs: { guilds: {}, channels: {} },
   reactionRoles: {},

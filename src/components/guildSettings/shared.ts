@@ -1,6 +1,7 @@
 import { api } from '../../lib/api';
 import { store } from '../../lib/store';
 import type { PermissionName } from '../../lib/types';
+import { MADE_ROLE_PERMISSIONS as SHARED_MADE_ROLE_PERMISSIONS } from '../../../shared/permissions.js';
 
 export const COLORS = [
   '#5865f2',
@@ -24,16 +25,13 @@ export const TIMEOUT_CHOICES = [
   { minutes: 40320, label: '4 weeks' },
 ];
 
-/** The bits a made role may hold. Matches what the server accepts. */
-export const MADE_ROLE_PERMISSIONS: { id: PermissionName; label: string; hint: string }[] = [
-  { id: 'sendMessages', label: 'Send messages', hint: 'Talk in text channels' },
-  { id: 'addReactions', label: 'Add reactions', hint: 'React to messages' },
-  { id: 'createInvites', label: 'Create invites', hint: 'Make invite links' },
-  { id: 'manageChannels', label: 'Manage channels', hint: 'Create, rename, delete channels' },
-  { id: 'mentionEveryone', label: 'Mention everyone', hint: 'Use @everyone and @here' },
-  { id: 'timeoutMembers', label: 'Time people out', hint: 'Stop a member from posting for a while' },
-  { id: 'banMembers', label: 'Ban people', hint: 'Remove a member and block their return' },
-];
+/** The bits a made role may hold, shared with the server permission table. */
+export const MADE_ROLE_PERMISSIONS: { id: PermissionName; label: string; hint: string }[] =
+  SHARED_MADE_ROLE_PERMISSIONS.map((entry) => ({
+    id: entry.id as PermissionName,
+    label: entry.label,
+    hint: entry.hint ?? '',
+  }));
 
 export const PERMISSION_LABEL: Record<string, string> = Object.fromEntries(
   MADE_ROLE_PERMISSIONS.map((entry) => [entry.id, entry.label]),
@@ -63,6 +61,9 @@ export const ROLE_ROWS: { label: string; owner: string; admin: string; member: s
   { label: 'Remove another admin', owner: 'Yes', admin: 'No', member: 'No' },
   { label: 'Time people out', owner: 'Everyone', admin: 'Members', member: 'No' },
   { label: 'Ban people', owner: 'Everyone', admin: 'Members', member: 'No' },
+  { label: 'Create polls', owner: 'Yes', admin: 'Yes', member: 'Yes' },
+  { label: 'Delete other people’s messages', owner: 'Yes', admin: 'Yes', member: 'No' },
+  { label: 'Pin messages', owner: 'Yes', admin: 'Yes', member: 'No' },
   { label: 'Create invite codes', owner: 'Yes', admin: 'Yes', member: 'Yes' },
   { label: 'Hand over the server', owner: 'Yes', admin: 'No', member: 'No' },
   { label: 'Delete the server', owner: 'Yes', admin: 'No', member: 'No' },

@@ -1,9 +1,9 @@
-import type { Message, PinnedMessage, ReactionRole, SavedMessage } from '../types';
+import type { ChannelAccess, Message, PinnedMessage, ReactionRole, SavedMessage } from '../types';
 import { json, request } from './core';
 
 export const messagesApi = {
   messages: (channelId: string, before?: number, cancel?: AbortSignal) =>
-    request<{ messages: Message[]; hasMore: boolean; canSend: boolean }>(
+    request<{ messages: Message[]; hasMore: boolean } & ChannelAccess>(
       `/channels/${channelId}/messages${before ? `?before=${before}` : ''}`,
       {
         // A hung request must end in an error and a retry, not a spinner for ever.
@@ -14,7 +14,7 @@ export const messagesApi = {
       },
     ),
   channelAccess: (channelId: string) =>
-    request<{ canSend: boolean }>(`/channels/${channelId}/access`),
+    request<ChannelAccess>(`/channels/${channelId}/access`),
   sendMessage: (channelId: string, body: { content: string; id: string; mediaIds?: string[] }) =>
     request<{ message: Message }>(`/channels/${channelId}/messages`, {
       method: 'POST',

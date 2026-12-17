@@ -23,6 +23,7 @@ export function MessageToolbar({
   editing,
   isOwn,
   canPin,
+  canManageRoles,
   canDelete,
   saved,
   onToggleSaved,
@@ -37,6 +38,7 @@ export function MessageToolbar({
   editing: boolean;
   isOwn: boolean;
   canPin?: boolean;
+  canManageRoles?: boolean;
   canDelete: boolean;
   saved: boolean;
   onToggleSaved: () => void;
@@ -93,7 +95,7 @@ export function MessageToolbar({
           <ShieldEllipsis size={14} />
         </ToolButton>
       ) : null}
-      {!message.dmId && canPin && !editing && !message.pending ? (
+      {!message.dmId && canManageRoles && !editing && !message.pending ? (
         <ToolButton
           title="Reaction role"
           onClick={() =>

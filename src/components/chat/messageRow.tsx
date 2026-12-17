@@ -29,6 +29,7 @@ export function MessageRow({
   isOwn,
   canDelete,
   canPin,
+  canManageRoles,
   reactionRoles = [],
   knownMentions,
   currentUserId,
@@ -46,6 +47,7 @@ export function MessageRow({
   isOwn: boolean;
   canDelete: boolean;
   canPin?: boolean;
+  canManageRoles?: boolean;
   reactionRoles?: ReactionRole[];
   /** Names that may light up in the text. Built once per channel. */
   knownMentions: Set<string>;
@@ -266,6 +268,14 @@ export function MessageRow({
             </div>
           ) : (
             <div>
+              {grouped && message.pinned ? (
+                <span
+                  className="mr-1.5 inline-flex align-middle text-tide-300"
+                  title="Pinned message"
+                >
+                  <Pin size={11} />
+                </span>
+              ) : null}
               {message.replyTo ? (
                 <div className="mb-0.5 flex min-w-0 items-center gap-1.5 text-[13px] leading-[18px] text-[#b5bac1]">
                   <Reply size={12} className="shrink-0 -scale-x-100" />
@@ -315,6 +325,7 @@ export function MessageRow({
         editing={editing}
         isOwn={isOwn}
         canPin={canPin}
+        canManageRoles={canManageRoles}
         canDelete={canDelete}
         saved={saved}
         onToggleSaved={() => void toggleSaved()}

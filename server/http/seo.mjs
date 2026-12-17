@@ -14,6 +14,10 @@ const SITEMAP_PATHS = [
   '/faq',
   '/import',
   '/download',
+  '/bots/directory',
+  '/plans',
+  '/support',
+  '/donate',
   '/rules',
   '/terms',
   '/privacy',
@@ -30,6 +34,10 @@ const SITEMAP_PRIORITY = {
   '/faq': '0.7',
   '/import': '0.8',
   '/download': '0.8',
+  '/bots/directory': '0.6',
+  '/plans': '0.7',
+  '/support': '0.6',
+  '/donate': '0.5',
 };
 
 /**
@@ -50,7 +58,15 @@ function fileDate(...names) {
 }
 
 const CONTENT_LAST_MOD =
-  fileDate('server/pages.mjs', 'server/landing.mjs', 'server/directory.mjs') ?? '2026-12-12';
+  fileDate(
+    'server/pages.mjs',
+    'server/landing.mjs',
+    'server/directory.mjs',
+    'server/botDirectory.mjs',
+    'server/importPage.mjs',
+    'server/publicContentPages.mjs',
+    'shared/legal.js',
+  ) ?? '2026-12-12';
 const DOWNLOAD_LAST_MOD = fileDate('desktop/builds/latest.yml') ?? CONTENT_LAST_MOD;
 
 function xmlEscape(value) {
@@ -78,7 +94,7 @@ export function installSeoRoutes(app, { dist }) {
       const changefreq =
         entry === '/' || entry === '/status' || entry === '/servers'
           ? 'daily'
-          : entry === '/download'
+          : entry === '/download' || entry === '/bots/directory'
             ? 'weekly'
             : 'monthly';
       return `  <url>\n    <loc>${origin}${entry === '/' ? '/' : entry}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>${changefreq}</changefreq>\n    <priority>${SITEMAP_PRIORITY[entry] ?? '0.6'}</priority>\n  </url>`;

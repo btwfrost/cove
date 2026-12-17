@@ -1,6 +1,7 @@
 import { all, one, run } from '../../db.mjs';
 import { broadcastChannel } from '../../hub.mjs';
 import { mediaUrl } from '../../public.mjs';
+import { channelAccess } from '../../perms.mjs';
 
 /** Pinned messages in a channel. */
 export function registerPins(router, ctx) {
@@ -9,7 +10,6 @@ export function registerPins(router, ctx) {
     fail,
     rateLimit,
     now,
-    membership,
     channelVisible,
     withMedia,
     reactionsFor,
@@ -70,10 +70,8 @@ export function registerPins(router, ctx) {
     if (!channel || channel.type !== 'text') return fail(res, 404, 'Message not found.');
     if (row.parent_id) return fail(res, 400, 'Pin a message in the channel, not a thread reply.');
 
-    const mine = await membership(channel.guild_id, req.user.id);
-    if (!mine || (mine.role !== 'owner' && mine.role !== 'admin')) {
-      return fail(res, 403, 'Only the owner and admins can pin messages.');
-    }
+    const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'pinMessages');
+    if (!access.ok) return fail(res, access.status, access.error);
 
     const existing = await one('SELECT 1 AS pinned FROM message_pins WHERE message_id = $1', [row.id]);
     if (!existing) {
@@ -110,10 +108,8 @@ export function registerPins(router, ctx) {
     const channel = await channelVisible(row.channel_id, req.user.id);
     if (!channel || channel.type !== 'text') return fail(res, 404, 'Message not found.');
 
-    const mine = await membership(channel.guild_id, req.user.id);
-    if (!mine || (mine.role !== 'owner' && mine.role !== 'admin')) {
-      return fail(res, 403, 'Only the owner and admins can unpin messages.');
-    }
+    const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'pinMessages');
+    if (!access.ok) return fail(res, access.status, access.error);
 
     const removed = await run('DELETE FROM message_pins WHERE message_id = $1', [row.id]);
     if (removed > 0) {

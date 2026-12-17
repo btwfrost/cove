@@ -10,6 +10,15 @@ import {
 import { invitePage } from '../invitePage.mjs';
 import { botDirectoryHtml } from '../botDirectory.mjs';
 import { importPage } from '../importPage.mjs';
+import {
+  contactPage,
+  donatePage,
+  legalPage,
+  plansPage,
+  statusPage,
+  supportPage,
+} from '../publicContentPages.mjs';
+import { statusSnapshot } from '../status.mjs';
 import { publicPageLimit } from './middleware.mjs';
 
 const PUBLIC_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -102,12 +111,77 @@ export function installPublicPages(app) {
     }
   });
 
-  // Two pages with real text, so a search engine reads them without JavaScript.
+  // Written pages that need no API call. They answer with complete HTML.
   for (const content of contentPages()) {
     app.get(content.path, (_req, res) => {
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=600');
       res.send(content.html);
+    });
+  }
+
+  function sendPage(res, html, cache = 'public, max-age=300') {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', cache);
+    res.send(html);
+  }
+
+  // Plans have their own server-rendered page. /pricing is the same page with
+  // a canonical address of /plans, so search engines index it only once. A
+  // browser with a session cookie gets account links and a private response.
+  function plans(res, req) {
+    const signedIn = String(req.headers.cookie ?? '').includes('cove_session=');
+    sendPage(
+      res,
+      plansPage({ signedIn }),
+      signedIn ? 'private, no-store' : 'public, max-age=300',
+    );
+  }
+  app.get('/plans', (req, res) => plans(res, req));
+  app.get('/pricing', (req, res) => plans(res, req));
+
+  app.get('/support', (req, res) => {
+    // Old donation return links land on /support. Send them to the gift page.
+    if (req.originalUrl.includes('?') && new URLSearchParams(req.originalUrl.split('?')[1]).has('donation')) {
+      res.redirect(302, `/donate${req.originalUrl.slice(req.path.length)}`);
+      return;
+    }
+    sendPage(res, supportPage());
+  });
+
+  app.get('/donate', (req, res) => {
+    sendPage(
+      res,
+      donatePage({
+        donated: req.query?.donation === 'thanks',
+        cancelled: req.query?.donation === 'cancelled',
+      }),
+      'public, max-age=0, s-maxage=60',
+    );
+  });
+
+  app.get('/contact', (_req, res) => sendPage(res, contactPage()));
+
+  // The status page carries its first snapshot in the HTML and then refreshes
+  // itself from /api/status every minute.
+  app.get('/status', async (_req, res) => {
+    let snapshot = null;
+    try {
+      snapshot = await statusSnapshot();
+    } catch {
+      /* the page can still show a checking state */
+    }
+    sendPage(res, statusPage(snapshot), 'public, max-age=0, s-maxage=30');
+  });
+
+  for (const pathname of ['/rules', '/terms', '/privacy']) {
+    app.get(pathname, (_req, res) => {
+      const html = legalPage(pathname);
+      if (!html) {
+        res.status(404).type('text/plain').send('Not found');
+        return;
+      }
+      sendPage(res, html);
     });
   }
 }

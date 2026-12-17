@@ -22,11 +22,13 @@ export function Composer({
   channelName,
   replyTo,
   onCancelReply,
+  canPoll,
 }: {
   channelId: string;
   channelName: string;
   replyTo: ReplyTarget | null;
   onCancelReply: () => void;
+  canPoll: boolean;
 }) {
   const [value, setValue] = useState('');
   const [sending, setSending] = useState(false);
@@ -94,6 +96,10 @@ export function Composer({
   useEffect(() => {
     if (replyTo) textareaRef.current?.focus();
   }, [replyTo]);
+
+  useEffect(() => {
+    if (!canPoll) setPollOpen(false);
+  }, [canPoll]);
 
   function autoGrow() {
     const node = textareaRef.current;
@@ -176,7 +182,7 @@ export function Composer({
         <MentionMenu people={suggestions} active={mentionIndex} onPick={pickMention} />
       ) : null}
       <TypingIndicator channelId={channelId} />
-      {pollOpen ? (
+      {pollOpen && canPoll ? (
         <PollComposer channelId={channelId} onClose={() => setPollOpen(false)} />
       ) : null}
       {replyTo ? (
@@ -251,6 +257,7 @@ export function Composer({
           value={value}
           mediaCount={media.length}
           pollOpen={pollOpen}
+          canPoll={canPoll}
           onTogglePoll={togglePoll}
           onBeforeOpen={() => {
             setGifOpen(false);
@@ -263,7 +270,7 @@ export function Composer({
           mediaCount={media.length}
           variant="toolbar"
         />
-        <PollTool pollOpen={pollOpen} onToggle={togglePoll} variant="toolbar" />
+        {canPoll ? <PollTool pollOpen={pollOpen} onToggle={togglePoll} variant="toolbar" /> : null}
         <GifButton
           open={gifOpen}
           setOpen={(open) => {

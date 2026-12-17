@@ -73,7 +73,7 @@ export function PinnedPanel({
           <p className="mt-1 text-xs leading-relaxed text-slate-500">
             {canPin
               ? 'Hover a message and choose Pin to keep a rule, link or decision here.'
-              : 'The owner or an admin can pin a message here.'}
+              : 'Someone with the Pin Messages permission can pin a message here.'}
           </p>
         </div>
       ) : null}

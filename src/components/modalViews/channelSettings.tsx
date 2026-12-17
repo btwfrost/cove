@@ -3,6 +3,7 @@ import { Check, Minus, ShieldCheck, Trash2, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { closeModal, store, toast, useApp } from '../../lib/store';
 import type { ChannelPermissionName } from '../../lib/types';
+import { CHANNEL_PERMISSIONS as SHARED_CHANNEL_PERMISSIONS } from '../../../shared/permissions.js';
 import { Button, Field, Modal, inputClass } from '../ui';
 
 export function ChannelSettings({ channelId }: { channelId: string }) {
@@ -142,11 +143,11 @@ export function ChannelSettings({ channelId }: { channelId: string }) {
   );
 }
 
-const CHANNEL_PERMISSIONS: { key: ChannelPermissionName; label: string }[] = [
-  { key: 'viewChannel', label: 'View channel' },
-  { key: 'sendMessages', label: 'Send messages' },
-  { key: 'addReactions', label: 'Add reactions' },
-];
+const CHANNEL_PERMISSIONS: { key: ChannelPermissionName; label: string }[] =
+  SHARED_CHANNEL_PERMISSIONS.map((entry) => ({
+    key: entry.key as ChannelPermissionName,
+    label: entry.label,
+  }));
 
 type ChannelChoice = 'allow' | 'neutral' | 'deny';
 
@@ -180,11 +181,11 @@ export function ChannelPermissions({ channelId }: { channelId: string }) {
 
   if (!guild || !channel) return null;
 
-  // The three base roles have fixed ids; made roles come from the server.
+  // The base roles have fixed ids; made roles come from the server. Admins
+  // always keep access, so they have no override row.
   const BASE_IDS = new Set(['owner', 'admin', 'member']);
   const roles = [
     { id: 'member', name: '@everyone', color: '#9aa4b2' },
-    { id: 'admin', name: 'Admin', color: '#7c9cff' },
     ...(guild.roles ?? [])
       .filter((role) => !BASE_IDS.has(role.id))
       .map((role) => ({ id: role.id, name: role.name, color: role.color })),

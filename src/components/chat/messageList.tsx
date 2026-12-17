@@ -19,6 +19,8 @@ export function MessageList({
   loading,
   error,
   canPin,
+  canManageMessages,
+  canManageRoles,
   reactionRoles,
   onReply,
   onOpenThread,
@@ -27,6 +29,8 @@ export function MessageList({
   loading: boolean;
   error: string | null;
   canPin: boolean;
+  canManageMessages: boolean;
+  canManageRoles: boolean;
   reactionRoles: Record<string, ReactionRole[]>;
   onReply: (target: ReplyTarget) => void;
   onOpenThread: (message: Message) => void;
@@ -34,7 +38,6 @@ export function MessageList({
   const messages = useApp((state) => state.messages[channelId] ?? NO_MESSAGES);
   const guild = useApp((state) => guildById(state, state.activeGuildId));
   const members = guild?.members ?? NO_MEMBERS;
-  const role = guild?.role ?? 'member';
   const currentUserId = useApp((state) => state.user?.id ?? null);
   // One lookup and one mention set per channel, not one of each per row.
   const memberById = useMemo(
@@ -113,7 +116,6 @@ export function MessageList({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channelId]);
 
-  const canModerate = role === 'owner' || role === 'admin';
   const channelName = guild?.channels.find((entry) => entry.id === channelId)?.name ?? 'channel';
 
   return (
@@ -174,8 +176,9 @@ export function MessageList({
                   member={member}
                   grouped={grouped}
                   isOwn={isOwn}
-                  canDelete={isOwn || canModerate}
+                  canDelete={isOwn || canManageMessages}
                   canPin={canPin}
+                  canManageRoles={canManageRoles}
                   reactionRoles={reactionRoles[message.id] ?? NO_REACTION_ROLES}
                   knownMentions={knownMentions}
                   currentUserId={currentUserId}

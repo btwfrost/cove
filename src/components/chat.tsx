@@ -60,6 +60,27 @@ export function ChatView() {
     return map;
   }, [channelRoles]);
   const myMember = guild?.members.find((member) => member.id === me?.id);
+  const canCreatePolls = useApp(
+    (state) =>
+      state.canCreatePolls[state.activeChannelId ?? ''] ??
+      (guild?.role === 'owner' ||
+        guild?.role === 'admin' ||
+        Boolean(myMember?.permissions?.includes('createPolls'))),
+  );
+  const canPin = useApp(
+    (state) =>
+      state.canPin[state.activeChannelId ?? ''] ??
+      (guild?.role === 'owner' ||
+        guild?.role === 'admin' ||
+        Boolean(myMember?.permissions?.includes('pinMessages'))),
+  );
+  const canManageMessages = useApp(
+    (state) =>
+      state.canManageMessages[state.activeChannelId ?? ''] ??
+      (guild?.role === 'owner' ||
+        guild?.role === 'admin' ||
+        Boolean(myMember?.permissions?.includes('manageMessages'))),
+  );
   const timeoutUntil = myMember?.timeoutUntil ?? 0;
   const timedOut = timeoutUntil > now;
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
@@ -254,7 +275,9 @@ export function ChatView() {
               channelId={channel.id}
               loading={loadingMessages}
               error={messagesError}
-              canPin={guild?.role === 'owner' || guild?.role === 'admin'}
+              canPin={canPin}
+              canManageMessages={canManageMessages}
+              canManageRoles={guild?.role === 'owner'}
               reactionRoles={rolesByMessage}
               onReply={setReplyTo}
               onOpenThread={(message) => setThreadId(message.id)}
@@ -275,6 +298,7 @@ export function ChatView() {
                 channelName={channel.name}
                 replyTo={replyTo}
                 onCancelReply={() => setReplyTo(null)}
+                canPoll={canCreatePolls}
               />
             )}
           </div>
@@ -291,7 +315,7 @@ export function ChatView() {
       {pinsOpen && channel ? (
         <PinnedPanel
           channelId={channel.id}
-          canPin={guild?.role === 'owner' || guild?.role === 'admin'}
+          canPin={canPin}
           onClose={() => setPinsOpen(false)}
         />
       ) : null}
