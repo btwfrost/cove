@@ -3,9 +3,8 @@ import { Heart, Loader2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { paymentUrl } from '../../lib/paymentUrl';
 import { Button } from '../ui';
+import { DONATION_AMOUNTS } from '../../../shared/publicContent.js';
 import { PublicShell } from './shared';
-
-const DONATION_AMOUNTS = [300, 500, 1000, 2500];
 
 /** Small one-time gifts. This works before sign-in too. */
 export function DonateButtons({ compact = false }: { compact?: boolean }) {

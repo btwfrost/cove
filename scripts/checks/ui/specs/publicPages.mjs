@@ -13,6 +13,47 @@ async function hasTitle(page, expected) {
   return until(async () => (await page.title()) === expected, 5000);
 }
 
+async function checkStructure(page, path) {
+  const info = await page.evaluate(() => {
+    const headings = [...document.querySelectorAll('h1,h2,h3,h4,h5,h6')]
+      .filter((element) => {
+        if (element.closest('[hidden]')) return false;
+        const style = getComputedStyle(element);
+        return (
+          style.display !== 'none' &&
+          style.visibility !== 'hidden' &&
+          element.getClientRects().length > 0
+        );
+      })
+      .map((element) => ({
+        level: Number(element.tagName.slice(1)),
+        text: (element.textContent || '').trim(),
+      }));
+    const skip = document.querySelector('a.skip-link');
+    const main = document.querySelector('main#main');
+    return {
+      headings,
+      skipText: skip?.textContent?.trim() || '',
+      skipHref: skip?.getAttribute('href') || '',
+      hasMain: Boolean(main),
+    };
+  });
+  const h1Count = info.headings.filter((heading) => heading.level === 1).length;
+  let ordered = info.headings.length > 0 && info.headings[0].level === 1;
+  for (let index = 1; index < info.headings.length; index += 1) {
+    if (info.headings[index].level > info.headings[index - 1].level + 1) ordered = false;
+  }
+  note(
+    h1Count === 1 && ordered,
+    `${path} has one h1 and ordered headings`,
+    info.headings.map((heading) => heading.level).join(','),
+  );
+  note(
+    info.skipText === 'Skip to content' && info.skipHref === '#main' && info.hasMain,
+    `${path} has a skip link and main target`,
+  );
+}
+
 export async function checkPublicPages(ctx) {
   const { browser, owner } = ctx;
   const guest = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -97,6 +138,101 @@ export async function checkPublicPages(ctx) {
       'the donate return page shows the thank-you notice',
     );
 
+    // The donate buttons call the API, show an error, then follow Stripe.
+    let donateMode = 'error';
+    let donateBody = null;
+    await page.route('**/api/billing/donate', async (route) => {
+      donateBody = route.request().postDataJSON();
+      if (donateMode === 'error') {
+        await route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Could not start the donation.' }),
+        });
+      } else {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ url: 'https://checkout.stripe.com/c/pay/cs_test' }),
+        });
+      }
+    });
+    await page.route('https://checkout.stripe.com/**', (route) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'text/html',
+        body: '<!doctype html><html><head><title>Stripe test</title></head><body><h1>Stripe test</h1></body></html>',
+      }),
+    );
+    try {
+      await openPage(page, '/donate');
+      await page.getByRole('button', { name: '$3', exact: true }).click();
+      note(
+        (await visible(
+          page.locator('#donate-notice').filter({ hasText: 'Could not start the donation.' }),
+          5000,
+        )) && donateBody?.amountCents === 300,
+        'the donate button sends the chosen amount and shows an error',
+      );
+      note(
+        await until(
+          () => page.getByRole('button', { name: '$3', exact: true }).isEnabled().catch(() => false),
+          3000,
+        ),
+        'the donate buttons re-enable after an error',
+      );
+      donateMode = 'success';
+      await page.getByRole('button', { name: '$5', exact: true }).click();
+      const redirected = await until(
+        () => page.url() === 'https://checkout.stripe.com/c/pay/cs_test',
+        5000,
+      );
+      note(
+        redirected && donateBody?.amountCents === 500,
+        'the donate button redirects to Stripe with the chosen amount',
+      );
+    } finally {
+      await page.unroute('**/api/billing/donate');
+      await page.unroute('https://checkout.stripe.com/**');
+    }
+
+    let failedConfirmCalled = false;
+    await page.route('**/api/billing/donation/confirm', async (route) => {
+      failedConfirmCalled = true;
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ error: 'Could not confirm the donation yet.' }),
+      });
+    });
+    try {
+      await openPage(page, '/donate?donation=thanks&session_id=cs_fail');
+      const tried = await until(() => failedConfirmCalled, 5000);
+      await page.waitForTimeout(150);
+      note(
+        tried && page.url().includes('session_id=cs_fail'),
+        'a failed donation confirm keeps the session token in the URL',
+      );
+    } finally {
+      await page.unroute('**/api/billing/donation/confirm');
+    }
+
+    let confirmBody = null;
+    await page.route('**/api/billing/donation/confirm', async (route) => {
+      confirmBody = route.request().postDataJSON();
+      await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    });
+    try {
+      await openPage(page, '/donate?donation=thanks&session_id=cs_test');
+      const cleaned = await until(() => !page.url().includes('session_id'), 5000);
+      note(
+        cleaned && confirmBody?.sessionId === 'cs_test',
+        'the donation return confirms and removes the session token from the URL',
+      );
+    } finally {
+      await page.unroute('**/api/billing/donation/confirm');
+    }
+
     await openPage(page, '/status');
     note(
       await visible(page.getByRole('heading', { name: 'Cove Status', exact: true }), 15000),
@@ -128,6 +264,51 @@ export async function checkPublicPages(ctx) {
       (await page.locator('a[href="/rules"], a[href="/terms"], a[href="/privacy"], a[href="/contact"]').count()) >= 4,
       'the status page links to the legal and contact pages',
     );
+
+    // A failed refresh keeps the last snapshot, and a later refresh recovers.
+    const clockGuest = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const clockPage = await clockGuest.newPage();
+    try {
+      let statusShouldFail = true;
+      await clockPage.route('**/api/status', async (route) => {
+        if (statusShouldFail) await route.abort();
+        else await route.continue();
+      });
+      await clockPage.clock.install();
+      await openPage(clockPage, '/status');
+      const initialReady = await until(
+        async () =>
+          healthPattern.test(
+            await clockPage.getByRole('status').first().innerText().catch(() => ''),
+          ),
+        10000,
+      );
+      note(initialReady, 'the clocked status page loads its first snapshot');
+      const regionsBefore = await clockPage.locator('.p-region').count();
+      await clockPage.clock.fastForward(60000);
+      note(
+        await visible(clockPage.getByText('Cannot reach the status API', { exact: true }), 5000),
+        'a failed status refresh shows the unreachable warning',
+      );
+      const detailText = await clockPage.locator('#status-detail').innerText().catch(() => '');
+      note(
+        (await clockPage.locator('.p-region').count()) === regionsBefore &&
+          regionsBefore > 0 &&
+          detailText.includes('Version'),
+        'a failed status refresh keeps the last snapshot on screen',
+      );
+      statusShouldFail = false;
+      await clockPage.clock.fastForward(60000);
+      note(
+        await until(async () => {
+          const text = await clockPage.getByRole('status').first().innerText().catch(() => '');
+          return healthPattern.test(text) && !text.includes('Cannot reach');
+        }, 10000),
+        'the status page recovers on the next refresh',
+      );
+    } finally {
+      await clockGuest.close().catch(() => undefined);
+    }
 
     await openPage(page, '/contact');
     note(
@@ -168,6 +349,22 @@ export async function checkPublicPages(ctx) {
         `the contact page links to ${href}`,
       );
     }
+    await page
+      .getByPlaceholder('Say what happened, with dates and usernames if they matter.')
+      .fill('This is a signed-out test message.');
+    const guestSend = page.getByRole('button', { name: /Send privately/ }).first();
+    note(
+      await until(() => guestSend.isEnabled().catch(() => false), 3000),
+      'the signed-out contact button enables when a message is typed',
+    );
+    await guestSend.click();
+    note(
+      await visible(
+        page.getByRole('status').filter({ hasText: 'Sign in first, then send the message.' }).first(),
+        5000,
+      ),
+      'the signed-out contact form asks for sign-in',
+    );
 
     for (const [path, title] of [
       ['/terms', 'Terms of service'],
@@ -187,6 +384,41 @@ export async function checkPublicPages(ctx) {
         `the ${path} legal page shows its content and links`,
       );
     }
+
+    for (const path of [
+      '/plans',
+      '/support',
+      '/donate',
+      '/status',
+      '/contact',
+      '/terms',
+      '/rules',
+      '/privacy',
+    ]) {
+      await openPage(page, path);
+      await checkStructure(page, path);
+    }
+    await openPage(page, '/plans');
+    await page.keyboard.press('Tab');
+    const focus = await page.evaluate(() => {
+      const element = document.activeElement;
+      const rect = element?.getBoundingClientRect();
+      return {
+        className: typeof element?.className === 'string' ? element.className : '',
+        text: (element?.textContent || '').trim(),
+        top: rect?.top ?? -1,
+      };
+    });
+    note(
+      focus.className.includes('skip-link') && focus.text === 'Skip to content' && focus.top >= 0,
+      'keyboard focus reaches the skip link first',
+      JSON.stringify(focus),
+    );
+    await page.keyboard.press('Enter');
+    note(
+      await until(() => page.evaluate(() => document.activeElement?.id === 'main'), 3000),
+      'the skip link moves focus to the main content',
+    );
 
     const ownerPage = owner.page;
     try {
@@ -246,8 +478,13 @@ export async function checkPublicPages(ctx) {
         'the signed-in plans page shows its heading',
       );
       note(
-        await visible(ownerPage.getByText('Your plan belongs to your account.', { exact: true }), 5000),
-        'the signed-in plans page shows account wording',
+        await visible(ownerPage.getByText('You are on Cove Free.', { exact: true }), 5000),
+        'the signed-in plans page names the real current plan',
+      );
+      note(
+        (await ownerPage.getByRole('link', { name: /Choose Cove Plus/ }).first().getAttribute('href')) ===
+          '/settings/account',
+        'the signed-in plans page offers the Plus upgrade in account settings',
       );
       const managePlan = ownerPage.getByRole('link', { name: /Manage your plan/ }).first();
       note(
@@ -258,6 +495,15 @@ export async function checkPublicPages(ctx) {
         (await ownerPage.locator('a[href="/app?mode=register"]').count()) === 0,
         'the signed-in plans page hides the sign-up link',
       );
+      await managePlan.click();
+      note(
+        (await until(() => ownerPage.url().endsWith('/settings/account'), 5000)) &&
+          (await visible(
+            ownerPage.getByRole('button', { name: /Choose Cove Plus/ }).first(),
+            15000,
+          )),
+        'the signed-in manage plan link opens account settings',
+      );
       for (const [path, heading] of [
         ['/pricing', 'More room, when your group grows.'],
         ['/support', 'How can we help?'],
@@ -265,6 +511,8 @@ export async function checkPublicPages(ctx) {
         ['/status', 'Cove Status'],
         ['/contact', 'Contact the operator'],
         ['/terms', 'Terms of service'],
+        ['/rules', 'Community rules'],
+        ['/privacy', 'Privacy notice'],
       ]) {
         await ownerPage.goto(`${BASE}${path}`, { waitUntil: 'domcontentloaded' });
         note(
@@ -304,19 +552,33 @@ export async function checkPublicPages(ctx) {
       }
     }
 
-    await page.setViewportSize({ width: 390, height: 844 });
-    for (const path of ['/plans', '/support', '/donate', '/status', '/contact', '/terms']) {
-      await openPage(page, path);
-      const fit = await page.evaluate(() => ({
-        width: window.innerWidth,
-        doc: document.documentElement.scrollWidth,
-        body: document.body.scrollWidth,
-      }));
-      note(
-        fit.doc <= fit.width + 1 && fit.body <= fit.width + 1,
-        `${path} fits a phone width`,
-        JSON.stringify(fit),
-      );
+    for (const [width, height, label] of [
+      [390, 844, 'a phone width'],
+      [320, 568, 'a narrow phone width'],
+    ]) {
+      await page.setViewportSize({ width, height });
+      for (const path of [
+        '/plans',
+        '/support',
+        '/donate',
+        '/status',
+        '/contact',
+        '/terms',
+        '/rules',
+        '/privacy',
+      ]) {
+        await openPage(page, path);
+        const fit = await page.evaluate(() => ({
+          width: window.innerWidth,
+          doc: document.documentElement.scrollWidth,
+          body: document.body.scrollWidth,
+        }));
+        note(
+          fit.doc <= fit.width + 1 && fit.body <= fit.width + 1,
+          `${path} fits ${label}`,
+          JSON.stringify(fit),
+        );
+      }
     }
   } finally {
     await guest.close().catch(() => undefined);

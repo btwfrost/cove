@@ -10,6 +10,7 @@ import { notFoundPage } from '../pages.mjs';
 import { bumpOnce, dayKey, onceKey } from '../metrics.mjs';
 import { createShell } from './shell.mjs';
 import { publicPageLimit } from './middleware.mjs';
+import { PUBLIC_CSS_FILE, PUBLIC_CSS_VERSION } from '../publicCss.mjs';
 
 export function installServiceWorkerRoute(app, { dist }) {
   // Cloudflare gives .js files a four-hour browser cache, which kept an old
@@ -31,6 +32,19 @@ export function installFrontendRoutes(app, { dist }) {
   const { indexFile, isPrivateAppPath, setNoIndex, sendShell } = createShell({ dist });
 
   if (fs.existsSync(indexFile)) {
+    // Only the versioned CSS URL gets a long immutable cache. A bare request
+    // to /public-pages.css revalidates, so an old link never stays stale.
+    app.get('/public-pages.css', (req, res, next) => {
+      if (!PUBLIC_CSS_FILE) return next();
+      res.setHeader('Content-Type', 'text/css; charset=utf-8');
+      res.setHeader(
+        'Cache-Control',
+        String(req.query?.v ?? '') === PUBLIC_CSS_VERSION
+          ? 'public, max-age=31536000, immutable'
+          : 'public, max-age=0, s-maxage=60, stale-while-revalidate=300',
+      );
+      res.sendFile(PUBLIC_CSS_FILE);
+    });
     app.use(
       '/assets',
       express.static(path.join(dist, 'assets'), { immutable: true, maxAge: '1y' }),
@@ -40,11 +54,6 @@ export function installFrontendRoutes(app, { dist }) {
         index: false,
         setHeaders(res, filePath) {
           if (filePath.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache');
-          // The public pages link this file with a version query. Let browsers
-          // keep it for a year; bump the query when the CSS changes.
-          if (filePath.endsWith('public-pages.css')) {
-            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-          }
           // Unhashed pictures and icons keep their name across releases. Let the
           // edge hold a copy for a minute and make browsers revalidate with the
           // ETag, so a deploy that changes the logo or a screenshot shows up

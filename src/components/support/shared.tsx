@@ -2,58 +2,16 @@ import type { ReactNode } from 'react';
 import { ArrowLeft, BadgeCheck } from 'lucide-react';
 import { api } from '../../lib/api';
 import type { User } from '../../lib/types';
+import { SHOWN_PLANS as CONTENT_PLANS, planPrice } from '../../../shared/publicContent.js';
 import { Logo } from '../ui';
 
 export type Billing = Awaited<ReturnType<typeof api.billing>>;
 export type Plan = Billing['plans'][number];
 
-export const SHOWN_PLANS: Plan[] = [
-  {
-    id: 'free',
-    name: 'Cove Free',
-    priceCents: 0,
-    servers: 5,
-    blurb: 'Everything you need to talk with friends.',
-    features: [
-      '5 servers you own',
-      'Voice rooms and screen share',
-      '10 MB pictures and files',
-      'One year of message search',
-      'Unlimited direct messages',
-    ],
-  },
-  {
-    id: 'plus',
-    name: 'Cove Plus',
-    priceCents: 500,
-    servers: 10,
-    blurb: 'More room for your groups and projects.',
-    features: [
-      '10 servers you own',
-      'Voice rooms and screen share',
-      '20 MB pictures and files',
-      'Three years of message search',
-      'A Plus badge on your profile',
-    ],
-  },
-  {
-    id: 'pro',
-    name: 'Cove Pro',
-    priceCents: 1000,
-    servers: 25,
-    blurb: 'For busy communities and small teams.',
-    features: [
-      '25 servers you own',
-      'Voice rooms and screen share',
-      '30 MB pictures and files',
-      'Search every message, with no time limit',
-      'A Pro badge on your profile',
-    ],
-  },
-];
+export const SHOWN_PLANS = CONTENT_PLANS as unknown as Plan[];
 
 export function price(cents: number) {
-  return cents === 0 ? 'Free' : `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`;
+  return planPrice(cents);
 }
 
 export function planLabel(plan: User['plan']) {

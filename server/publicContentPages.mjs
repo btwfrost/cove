@@ -4,9 +4,16 @@
 // controls that need the API use the small shared module in public/public-pages.js.
 
 import { page } from './pages.mjs';
-import { PLANS, DONATION_AMOUNTS } from './billing.mjs';
+import { PLANS } from './billing.mjs';
+import {
+  CONTACT_TOPICS,
+  DONATION_AMOUNTS,
+  HELP_LINKS,
+  planPrice,
+} from '../shared/publicContent.js';
 import { LEGAL_DOCS } from '../shared/legal.js';
 import { OPERATOR_NAME, SUPPORT_EMAIL } from './instance.mjs';
+import { PUBLIC_CSS_HREF } from './publicCss.mjs';
 import {
   countsText,
   emailAlertBody,
@@ -23,10 +30,6 @@ function escapeHtml(value) {
     (character) =>
       ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character],
   );
-}
-
-function price(cents) {
-  return cents === 0 ? 'Free' : `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`;
 }
 
 const DESCRIPTIONS = {
@@ -48,9 +51,9 @@ const DESCRIPTIONS = {
     'What Cove stores, where it sits, how long it stays, the cookie-free Umami analytics, and how to ask for a copy or for deletion: messages, pictures, sign-in and technical logs.',
 };
 
-// Bump the version when public-pages.css changes, so a long browser cache
-// picks up the new file.
-const PUBLIC_CSS = '<link rel="stylesheet" href="/public-pages.css?v=1" />';
+// The query version comes from the CSS file contents, so a CSS edit always
+// reaches browsers even behind the one-year immutable cache.
+const PUBLIC_CSS = `<link rel="stylesheet" href="${PUBLIC_CSS_HREF}" />`;
 const PUBLIC_SCRIPT = '<script type="module" src="/public-pages.js"></script>';
 
 function publicPage({ title, description, path, canonical, body, scripts = '' }) {
@@ -65,7 +68,7 @@ function publicPage({ title, description, path, canonical, body, scripts = '' })
   });
 }
 
-function planCards(signedIn) {
+function planCards(signedIn, currentPlan) {
   return Object.values(PLANS)
     .map((plan) => {
       const paid = plan.priceCents > 0;
@@ -81,35 +84,50 @@ function planCards(signedIn) {
         ? signedIn
           ? 'Open Cove'
           : 'Start free'
-        : signedIn
-          ? 'Manage in Account'
-          : 'Make an account to upgrade';
+        : !signedIn
+          ? 'Make an account to upgrade'
+          : currentPlan === null
+            ? 'Manage in Account'
+            : currentPlan === plan.id
+              ? 'Current plan'
+              : `Choose ${plan.name}`;
       return `<article class="p-card${plan.id === 'plus' ? ' p-card-hot' : ''}">
         ${plan.id === 'plus' ? '<span class="p-badge">Most popular</span>' : ''}
         <h2>${escapeHtml(plan.name)}</h2>
         <p class="p-muted">${escapeHtml(plan.blurb)}</p>
-        <p class="p-price"><strong>${price(plan.priceCents)}</strong>${paid ? '<span> / month</span>' : ''}</p>
+        <p class="p-price"><strong>${planPrice(plan.priceCents)}</strong>${paid ? '<span> / month</span>' : ''}</p>
         <ul class="p-list">${plan.features.map((feature) => `<li>${escapeHtml(feature)}</li>`).join('')}</ul>
-        <a class="p-btn${plan.id === 'plus' ? ' p-btn-main' : ''}" href="${href}">${action}</a>
+        <a class="p-btn${plan.id === 'plus' ? ' p-btn-main' : ''}" href="${href}">${escapeHtml(action)}</a>
       </article>`;
     })
     .join('');
 }
 
-export function plansPage({ signedIn = false } = {}) {
+export function plansPage({ signedIn = false, currentPlan = 'free', planKnown = true } = {}) {
+  const known = signedIn && planKnown && Boolean(PLANS[currentPlan]);
+  const planKey = known ? currentPlan : 'free';
+  const currentName = PLANS[planKey].name;
   const body = `
       <section class="p-hero">
         <p class="p-kicker">Plans</p>
         <h1>More room, when your group grows.</h1>
         <p class="p-lede">Every plan includes chat, voice and screen share. Paid plans add servers, larger uploads, longer search and a profile badge.</p>
       </section>
-      <section class="p-grid p-plans" aria-label="Plans">${planCards(signedIn)}</section>
+      <section class="p-grid p-plans" aria-label="Plans">${planCards(signedIn, known ? planKey : null)}</section>
       <section class="p-cta-card">
         <div>
-          <p class="p-card-title">${signedIn ? 'Your plan belongs to your account.' : 'Plans belong to an account.'}</p>
+          <p class="p-card-title">${
+            signedIn
+              ? known
+                ? `You are on ${escapeHtml(currentName)}.`
+                : 'Your plan is in your account.'
+              : 'Plans belong to an account.'
+          }</p>
           <p class="p-muted">${
             signedIn
-              ? 'See your current plan and every limit in Account settings.'
+              ? known
+                ? 'See every limit and change your plan in Account settings.'
+                : 'We could not read your plan just now. Open Account settings to see it.'
               : 'Make a free account first. You can upgrade or cancel at any time.'
           }</p>
         </div>
@@ -126,15 +144,6 @@ export function plansPage({ signedIn = false } = {}) {
   });
 }
 
-const HELP_LINKS = [
-  ['/faq', 'Questions and answers', 'Accounts, voice, privacy, uploads and the Windows app.'],
-  ['/plans', 'Plans and limits', 'What each plan adds, and where to change it.'],
-  ['/import', 'Move from Discord', 'Read the six import steps and what comes over.'],
-  ['/download', 'Windows app', 'Download Cove or let the app update itself.'],
-  ['/faq', 'Voice and screen share', 'Microphone, speakers, and screen sharing help.'],
-  ['/contact', 'Contact the operator', 'Report a problem or ask a private question.'],
-];
-
 export function supportPage() {
   const body = `
       <section class="p-hero">
@@ -144,7 +153,7 @@ export function supportPage() {
       </section>
       <section class="p-grid p-grid-3" aria-label="Help topics">
         ${HELP_LINKS.map(
-          ([href, title, copy]) => `<a class="p-link-card" href="${href}">
+          ({ href, title, body: copy }) => `<a class="p-link-card" href="${href}">
             <span class="p-card-title">${escapeHtml(title)}</span>
             <span class="p-card-body">${escapeHtml(copy)}</span>
             <span class="p-card-open">Open →</span>
@@ -202,14 +211,6 @@ export function donatePage({ donated = false, cancelled = false } = {}) {
   });
 }
 
-const CONTACT_TOPICS = [
-  ['privacy', 'Privacy: a copy of my data, a correction, or deletion'],
-  ['rules', 'Rules: report something, or ask about a decision'],
-  ['terms', 'Terms: a question about the terms of service'],
-  ['security', 'Security: a bug or a break-in'],
-  ['other', 'Something else'],
-];
-
 export function contactPage() {
   const body = `
       <section class="p-hero" style="text-align:left; margin-left:0">
@@ -221,7 +222,7 @@ export function contactPage() {
           <legend>Topic</legend>
           <div class="p-topics">
             ${CONTACT_TOPICS.map(
-              ([value, label], index) =>
+              ({ value, label }, index) =>
                 `<button type="button" class="p-topic" data-topic="${value}" aria-pressed="${index === 0 ? 'true' : 'false'}">${escapeHtml(label)}</button>`,
             ).join('')}
           </div>
@@ -274,6 +275,7 @@ export function statusPage(status = null) {
   const rows = serviceRows(status, false);
   const counts = countsText(status?.countsAt);
   const body = `
+      ${status ? `<div id="status-data" hidden data-status="${escapeHtml(JSON.stringify(status))}"></div>` : ''}
       <h1>Cove Status</h1>
       <p class="p-lede" style="margin-left:0">Live health of the app, voice rooms, regions and sign-in email. This page refreshes every minute. Account counts come from the last server start, so the free database can sleep.</p>
       <div id="status-card" class="p-status-card p-${escapeHtml(summary.state)}" role="status">

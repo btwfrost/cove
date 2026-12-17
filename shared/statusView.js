@@ -67,12 +67,13 @@ function describeEmail(state) {
 
 /** @param {number} seconds */
 function formatUptime(seconds) {
-  if (seconds < 60) return `${seconds} seconds`;
+  const plural = (value, unit) => `${value} ${unit}${value === 1 ? '' : 's'}`;
+  if (seconds < 60) return plural(seconds, 'second');
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} minutes`;
+  if (minutes < 60) return plural(minutes, 'minute');
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} hours`;
-  return `${Math.floor(hours / 24)} days`;
+  if (hours < 24) return plural(hours, 'hour');
+  return plural(Math.floor(hours / 24), 'day');
 }
 
 /** @param {StatusServer} server */

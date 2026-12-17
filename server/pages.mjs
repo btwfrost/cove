@@ -124,6 +124,16 @@ const STYLE = `
       footer a { color: #949ba4; text-decoration: none; }
       footer a:hover { color: #c9cdfb; }
       footer ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+      .skip-link {
+        position: absolute; left: 1rem; top: -4rem; z-index: 100;
+        background: #5865f2; color: #ffffff; padding: 0.6rem 1rem; border-radius: 6px;
+        font-weight: 600;
+      }
+      .skip-link:focus { top: 1rem; color: #ffffff; }
+      main:focus { outline: none; }
+      a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+        outline: 2px solid #8ea0ff; outline-offset: 2px;
+      }
     `;
 
 const HEADER = `
@@ -340,8 +350,8 @@ export function page({
     <style>${STYLE}${css}</style>${head ? `\n    ${head}` : ''}${pageSchema ? `\n    <script type="application/ld+json">\n${pageSchema}\n    </script>` : ''}${analytics ? `\n    ${analytics}` : ''}
   </head>
   <body>
-${header}
-    <main>
+    <a class="skip-link" href="#main">Skip to content</a>${header}
+    <main id="main" tabindex="-1">
 ${body}
     </main>${footer}
   </body>

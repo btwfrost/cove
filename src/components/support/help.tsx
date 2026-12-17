@@ -9,46 +9,17 @@ import {
   Sparkles,
   Wrench,
 } from 'lucide-react';
+import { HELP_LINKS } from '../../../shared/publicContent.js';
 import { PublicShell } from './shared';
 
-const HELP_LINKS = [
-  {
-    href: '/faq',
-    title: 'Questions and answers',
-    body: 'Accounts, voice, privacy, uploads and the Windows app.',
-    icon: MessageCircleQuestion,
-  },
-  {
-    href: '/plans',
-    title: 'Plans and limits',
-    body: 'What each plan adds, and where to change it.',
-    icon: Sparkles,
-  },
-  {
-    href: '/import',
-    title: 'Move from Discord',
-    body: 'Read the six import steps and what comes over.',
-    icon: Server,
-  },
-  {
-    href: '/download',
-    title: 'Windows app',
-    body: 'Download Cove or let the app update itself.',
-    icon: Wrench,
-  },
-  {
-    href: '/faq',
-    title: 'Voice and screen share',
-    body: 'Microphone, speakers, and screen sharing help.',
-    icon: Mic,
-  },
-  {
-    href: '/contact',
-    title: 'Contact the operator',
-    body: 'Report a problem or ask a private question.',
-    icon: KeyRound,
-  },
-];
+const HELP_ICONS: Record<string, typeof MessageCircleQuestion> = {
+  help: MessageCircleQuestion,
+  plans: Sparkles,
+  import: Server,
+  download: Wrench,
+  voice: Mic,
+  contact: KeyRound,
+};
 
 /** The help page at /support. The ? buttons in the app always land here. */
 export function SupportPage() {
@@ -70,7 +41,7 @@ export function SupportPage() {
     >
       <section className="mt-6 grid gap-2 sm:grid-cols-2 lg:grid-cols-3" aria-label="Help topics">
         {HELP_LINKS.map((entry) => {
-          const Icon = entry.icon;
+          const Icon = HELP_ICONS[entry.icon] ?? MessageCircleQuestion;
           return (
             <a
               key={`${entry.href}:${entry.title}`}

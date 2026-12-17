@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { one, run } from './db.mjs';
+import { DONATION_AMOUNTS, SHOWN_PLANS } from '../shared/publicContent.js';
 
 /**
  * Small Stripe client for Cove.
@@ -9,58 +10,17 @@ import { one, run } from './db.mjs';
  * app stays small and the calls are easy to test with a fake server.
  */
 
-export const PLANS = {
-  free: {
-    id: 'free',
-    name: 'Cove Free',
-    priceCents: 0,
-    servers: 5,
-    uploadBytes: 10 * 1024 * 1024,
-    searchDays: 365,
-    blurb: 'Everything you need to talk with friends.',
-    features: [
-      '5 servers you own',
-      'Voice rooms and screen share',
-      '10 MB pictures and files',
-      'One year of message search',
-      'Unlimited direct messages',
-    ],
-  },
-  plus: {
-    id: 'plus',
-    name: 'Cove Plus',
-    priceCents: 500,
-    servers: 10,
-    uploadBytes: 20 * 1024 * 1024,
-    searchDays: 1095,
-    blurb: 'More room for your groups and projects.',
-    features: [
-      '10 servers you own',
-      'Voice rooms and screen share',
-      '20 MB pictures and files',
-      'Three years of message search',
-      'A Plus badge on your profile',
-      'Unlimited direct messages',
-    ],
-  },
-  pro: {
-    id: 'pro',
-    name: 'Cove Pro',
-    priceCents: 1000,
-    servers: 25,
-    uploadBytes: 30 * 1024 * 1024,
-    searchDays: 0,
-    blurb: 'For busy communities and small teams.',
-    features: [
-      '25 servers you own',
-      'Voice rooms and screen share',
-      '30 MB pictures and files',
-      'Search every message, with no time limit',
-      'A Pro badge on your profile',
-      'Unlimited direct messages',
-    ],
-  },
+const PLAN_LIMITS = {
+  free: { uploadBytes: 10 * 1024 * 1024, searchDays: 365 },
+  plus: { uploadBytes: 20 * 1024 * 1024, searchDays: 1095 },
+  pro: { uploadBytes: 30 * 1024 * 1024, searchDays: 0 },
 };
+
+export const PLANS = Object.fromEntries(
+  SHOWN_PLANS.map((plan) => [plan.id, { ...plan, ...PLAN_LIMITS[plan.id] }]),
+);
+
+export { DONATION_AMOUNTS };
 
 /** The biggest chat upload this plan allows, in bytes. */
 export function planUploadBytes(plan) {
@@ -75,7 +35,6 @@ export function planSearchDays(plan) {
 /** The date at the top of the plan terms. A checkout saves this version. */
 export const PLAN_TERMS_VERSION = '2026-12-14';
 
-export const DONATION_AMOUNTS = [300, 500, 1000, 2500];
 const MAX_DONATION = 50000;
 
 export function planMaxGuilds(plan) {

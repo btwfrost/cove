@@ -1,10 +1,10 @@
 // Feature checks for appearance, server folders, account export and public pages.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { apiFetch } from '../helpers.mjs';
+import { apiFetch, createUserWithSession } from '../helpers.mjs';
 
 export async function runAppearanceLayoutAndPageChecks(ctx) {
-  const { base, owner, member, guild } = ctx;
+  const { base, db, owner, member, guild, hashPassword, password } = ctx;
 
   /* ---------------------------------- appearance, server folders and pages */
 
@@ -167,10 +167,20 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
     assert.ok(html.includes(heading), `${pathname} carries its heading in the HTML`);
     assert.match(
       html,
-      /<link rel="stylesheet" href="\/public-pages\.css\?v=\d+" \/>/,
+      /<link rel="stylesheet" href="\/public-pages\.css\?v=[a-f0-9]+" \/>/,
       `${pathname} links the cached public stylesheet`,
     );
+    assert.ok(
+      html.includes('<a class="skip-link" href="#main">Skip to content</a>'),
+      `${pathname} has a skip link`,
+    );
+    assert.ok(html.includes('<main id="main" tabindex="-1">'), `${pathname} has a main target`);
   }
+  const statusPageHtml = await (await fetch(`${base}/status`)).text();
+  assert.ok(
+    statusPageHtml.includes('id="status-data"'),
+    'the status page carries its first snapshot for browser refreshes',
+  );
 
   // The public CSS is one cached file, not repeated inside every page.
   const guestPlans = await fetch(`${base}/plans`);
@@ -181,16 +191,46 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
   assert.ok(guestPlansHtml.includes('Start free'), 'guest plans page offers the free start');
   assert.ok(guestPlansHtml.includes('Make an account to upgrade'), 'guest plans page asks for an account to upgrade');
   assert.ok(!guestPlansHtml.includes('.p-status-card'), 'public page CSS is not repeated inline');
-  const cssResponse = await fetch(`${base}/public-pages.css?v=1`);
+  const cssHref = /<link rel="stylesheet" href="(\/public-pages\.css\?v=[a-f0-9]+)" \/>/.exec(
+    guestPlansHtml,
+  )?.[1];
+  assert.ok(cssHref, 'the plans page links a versioned stylesheet');
+  const cssResponse = await fetch(`${base}${cssHref}`);
   const css = await cssResponse.text();
   assert.equal(cssResponse.status, 200, 'the public stylesheet answers');
   assert.match(
     cssResponse.headers.get('cache-control') ?? '',
     /max-age=31536000/,
-    'the public stylesheet has a long cache',
+    'the versioned stylesheet has a long cache',
   );
-  assert.match(cssResponse.headers.get('cache-control') ?? '', /immutable/, 'the public stylesheet is immutable');
+  assert.match(cssResponse.headers.get('cache-control') ?? '', /immutable/, 'the versioned stylesheet is immutable');
   assert.ok(css.includes('.p-status-card'), 'the stylesheet holds the public page rules');
+  const bareCss = await fetch(`${base}/public-pages.css`);
+  assert.equal(bareCss.status, 200, 'the bare stylesheet URL answers');
+  assert.doesNotMatch(
+    bareCss.headers.get('cache-control') ?? '',
+    /immutable/,
+    'the bare stylesheet URL does not get an immutable cache',
+  );
+  assert.match(
+    bareCss.headers.get('cache-control') ?? '',
+    /max-age=0/,
+    'the bare stylesheet URL revalidates',
+  );
+
+  // An expired or junk session cookie must not unlock the signed-in page.
+  const badCookiePlans = await fetch(`${base}/plans`, {
+    headers: { cookie: 'cove_session=not-a-real-session-token' },
+  });
+  const badCookieHtml = await badCookiePlans.text();
+  assert.equal(badCookiePlans.status, 200, 'a junk session cookie still gets the plans page');
+  assert.ok(badCookieHtml.includes('Create a free account'), 'a junk cookie gets the guest page');
+  assert.ok(!badCookieHtml.includes('You are on '), 'a junk cookie does not get account wording');
+  assert.match(
+    badCookiePlans.headers.get('cache-control') ?? '',
+    /public/,
+    'a junk cookie response stays cacheable like the guest page',
+  );
 
   // A signed-in visitor gets account actions and a private response.
   const signedPlans = await fetch(`${base}/plans`, { headers: { cookie: owner } });
@@ -202,8 +242,8 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
     'signed-in plans page is not shared by caches',
   );
   assert.ok(
-    signedPlansHtml.includes('Your plan belongs to your account.'),
-    'signed-in plans page shows account wording',
+    signedPlansHtml.includes('You are on Cove Free.'),
+    'signed-in plans page names the real current plan',
   );
   assert.ok(
     signedPlansHtml.includes('href="/settings/account"'),
@@ -211,10 +251,15 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
   );
   assert.ok(signedPlansHtml.includes('Manage your plan'), 'signed-in plans page shows the manage link');
   assert.ok(signedPlansHtml.includes('Open Cove'), 'signed-in plans page opens the app from the free plan');
-  assert.ok(signedPlansHtml.includes('Manage in Account'), 'signed-in plans page sends paid plans to account settings');
+  assert.ok(signedPlansHtml.includes('Choose Cove Plus'), 'signed-in plans page offers the paid upgrade');
+  assert.ok(signedPlansHtml.includes('Choose Cove Pro'), 'signed-in plans page offers the pro upgrade');
   assert.ok(
     !signedPlansHtml.includes('Create a free account'),
     'signed-in plans page does not ask to make an account',
+  );
+  assert.ok(
+    !signedPlansHtml.includes('Make an account to upgrade'),
+    'signed-in plans page does not ask for an account to upgrade',
   );
   const signedPricing = await fetch(`${base}/pricing`, { headers: { cookie: owner } });
   const signedPricingHtml = await signedPricing.text();
@@ -228,6 +273,42 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
     /Manage your plan/,
     'signed-in pricing address shows the same account action',
   );
+
+  // A paid account sees its own plan as current on both addresses.
+  const plusUser = await createUserWithSession(db, hashPassword(password), 'plans_plus');
+  await db.run('UPDATE users SET plan = $1 WHERE id = $2', ['plus', plusUser.id]);
+  for (const pathname of ['/plans', '/pricing']) {
+    const plusResponse = await fetch(`${base}${pathname}`, { headers: { cookie: plusUser.cookie } });
+    const plusHtml = await plusResponse.text();
+    assert.equal(plusResponse.status, 200, `paid account gets ${pathname}`);
+    assert.match(
+      plusResponse.headers.get('cache-control') ?? '',
+      /private, no-store/,
+      `paid account ${pathname} is not shared by caches`,
+    );
+    assert.ok(plusHtml.includes('You are on Cove Plus.'), `paid account sees its plan on ${pathname}`);
+    assert.ok(plusHtml.includes('>Current plan<'), `paid account sees the current plan label on ${pathname}`);
+    assert.ok(plusHtml.includes('Choose Cove Pro'), `paid account can move up on ${pathname}`);
+    assert.ok(!plusHtml.includes('Choose Cove Plus'), `paid account is not asked to buy Plus on ${pathname}`);
+    assert.ok(!plusHtml.includes('Create a free account'), `paid account sees no sign-up on ${pathname}`);
+  }
+
+  // When the plan lookup fails, account links stay and the response is private.
+  const { plansPage } = await import('../../../../server/publicContentPages.mjs');
+  const unknownPlanHtml = plansPage({ signedIn: true, planKnown: false });
+  assert.ok(
+    unknownPlanHtml.includes('Your plan is in your account.'),
+    'failed plan lookup keeps the account wording',
+  );
+  assert.ok(
+    unknownPlanHtml.includes('We could not read your plan just now.'),
+    'failed plan lookup tells the visitor to check Account settings',
+  );
+  assert.ok(unknownPlanHtml.includes('Manage in Account'), 'failed plan lookup keeps the account action');
+  assert.ok(unknownPlanHtml.includes('Open Cove'), 'failed plan lookup keeps the app link');
+  assert.ok(unknownPlanHtml.includes('Manage your plan'), 'failed plan lookup keeps the manage link');
+  assert.ok(!unknownPlanHtml.includes('You are on '), 'failed plan lookup does not guess a plan');
+  assert.ok(!unknownPlanHtml.includes('Create a free account'), 'failed plan lookup hides sign-up');
 
   // Old donation return links on /support still reach /donate.
   const supportRedirect = await fetch(`${base}/support?donation=thanks`, { redirect: 'manual' });

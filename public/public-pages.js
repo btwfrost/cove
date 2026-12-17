@@ -262,6 +262,14 @@ import {
     }
 
     var lastStatus = null;
+    var statusData = document.getElementById('status-data');
+    if (statusData) {
+      try {
+        lastStatus = JSON.parse(statusData.dataset.status || 'null');
+      } catch {
+        lastStatus = null;
+      }
+    }
     var poll = async function () {
       try {
         var response = await fetch('/api/status', { credentials: 'same-origin' });

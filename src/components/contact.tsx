@@ -3,17 +3,10 @@ import { ArrowLeft, Send } from 'lucide-react';
 import { api } from '../lib/api';
 import { toast, useApp } from '../lib/store';
 import { Button, Field, Logo, inputClass } from './ui';
-
-const TOPICS = [
-  ['privacy', 'Privacy: a copy of my data, a correction, or deletion'],
-  ['rules', 'Rules: report something, or ask about a decision'],
-  ['terms', 'Terms: a question about the terms of service'],
-  ['security', 'Security: a bug or a break-in'],
-  ['other', 'Something else'],
-] as const;
+import { CONTACT_TOPICS } from '../../shared/publicContent.js';
 
 export function ContactPage() {
-  const [topic, setTopic] = useState<(typeof TOPICS)[number][0]>('privacy');
+  const [topic, setTopic] = useState<string>('privacy');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
@@ -89,7 +82,7 @@ export function ContactPage() {
           <form onSubmit={submit} className="mt-8 space-y-4">
             <Field label="Topic">
               <div className="grid gap-1.5">
-                {TOPICS.map(([value, label]) => (
+                {CONTACT_TOPICS.map(({ value, label }) => (
                   <button
                     key={value}
                     type="button"

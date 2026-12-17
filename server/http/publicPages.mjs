@@ -22,6 +22,7 @@ import {
   supportPage,
 } from '../publicContentPages.mjs';
 import { statusSnapshot } from '../status.mjs';
+import { readToken, userByToken } from '../auth.mjs';
 import { publicPageLimit } from './middleware.mjs';
 
 const PUBLIC_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -141,17 +142,38 @@ export function installPublicPages(app) {
 
   // Plans have their own server-rendered page. /pricing is the same page with
   // a canonical address of /plans, so search engines index it only once. A
-  // browser with a session cookie gets account links and a private response.
-  function plans(res, req) {
-    const signedIn = String(req.headers.cookie ?? '').includes('cove_session=');
+  // real session gets its current plan and a private response; an expired or
+  // junk cookie gets the guest page, not account links. A database error must
+  // not turn a signed-in visitor into a cached guest, so keep the account
+  // links and the private header when the plan cannot be read.
+  async function plans(res, req) {
+    const token = readToken(req);
+    let user = null;
+    let lookupFailed = false;
+    if (token) {
+      try {
+        user = await userByToken(token);
+      } catch {
+        lookupFailed = true;
+      }
+    }
+    if (lookupFailed) {
+      sendPage(res, plansPage({ signedIn: true, planKnown: false }), 'private, no-store');
+      return;
+    }
+    const signedIn = Boolean(user);
     sendPage(
       res,
-      plansPage({ signedIn }),
+      plansPage({ signedIn, currentPlan: user?.plan ?? 'free' }),
       signedIn ? 'private, no-store' : 'public, max-age=300',
     );
   }
-  app.get('/plans', (req, res) => plans(res, req));
-  app.get('/pricing', (req, res) => plans(res, req));
+  app.get('/plans', (req, res, next) => {
+    void plans(res, req).catch(next);
+  });
+  app.get('/pricing', (req, res, next) => {
+    void plans(res, req).catch(next);
+  });
 
   app.get('/support', (req, res) => {
     // Old donation return links land on /support. Send them to the gift page.
