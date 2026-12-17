@@ -8,6 +8,7 @@ import {
   STAGING_PUBLIC,
   STAGING_SECRET_NAMES,
 } from './staging-voice-core.mjs';
+import { redact } from './staging-voice-shared.mjs';
 
 function fail(message) {
   console.error(message);
@@ -28,7 +29,7 @@ try {
   fail(error.message);
 }
 
-const redact = [
+const redactValues = [
   credentials.secret,
   ...credentials.cookies,
   ...STAGING_SECRET_NAMES.map((name) => process.env[name]),
@@ -44,10 +45,6 @@ try {
     credentials,
   });
 } catch (error) {
-  let message = String(error?.message ?? 'error');
-  for (const value of redact) {
-    if (value) message = message.split(value).join('[redacted]');
-  }
-  console.error(`staging voice check failed: ${message}`);
+  console.error(`staging voice check failed: ${redact(error?.message ?? 'error', redactValues)}`);
   process.exitCode = 1;
 }

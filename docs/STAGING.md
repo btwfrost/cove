@@ -50,15 +50,32 @@ For a repeatable setup, use the guarded setup command:
 STAGING_SETUP_CONFIRM=cove-staging-voice npm run check:staging:setup
 ```
 
-It starts the two staging machines, reads the staging bus secret over Fly SSH,
-removes stale `staging_voice_*` accounts and `Staging Voice*` servers, creates
-two temporary accounts and a server with a voice channel, runs the live check,
-then deletes every server it can see for both accounts and both accounts. It
-checks that both accounts are gone and that the staging database has no test
-users or servers left. It refuses to run without the confirmation value, if
-staging has Turnstile or email sign-up on, or if fewer than two staging
-machines exist. Set `FLYCTL_PATH` to use another `flyctl` binary and
-`STAGING_APP_PORT` if the app listens on another port.
+It starts the two staging machines, checks that the staging database is not the
+production database, reads the staging bus secret over Fly SSH, removes stale
+`staging_voice_*` accounts and `Staging Voice*` servers, creates two temporary
+accounts and a server with a voice channel, runs the live check, then deletes
+every server it can see for both accounts and both accounts. It checks that both
+accounts are gone and that the staging database has no test users or servers
+left. It refuses to run without the confirmation value, if staging has Turnstile
+or email sign-up on, if fewer than two staging machines exist, or if it cannot
+prove that staging and production use different databases. Set `FLYCTL_PATH` to
+use another `flyctl` binary and `STAGING_APP_PORT` if the app listens on another
+port.
+
+The database check reads a hash of the database host, port and name from the
+staging app and the production app `covevoice` over Fly SSH. It never prints the
+secret or the database URL. The operator or token needs Fly SSH access to both
+apps.
+
+To remove stale staging test data without running the voice check:
+
+```bash
+STAGING_CLEAN_CONFIRM=cove-staging-voice npm run check:staging:clean
+```
+
+The manual GitHub Actions workflow `Staging setup check` runs the setup command.
+Type `cove-staging-voice` in the confirmation input. It uses the `FLY_API_TOKEN`
+secret, which needs Fly SSH access to both `cove-staging-voice` and `covevoice`.
 
 The script fixes the Fly app and public host to `cove-staging-voice`. The remote
 app port defaults to `8787`; set `STAGING_APP_PORT` if the staging app listens on
@@ -80,16 +97,20 @@ credentials above, optional `STAGING_APP_PORT` and `FLYCTL_PATH`.
 `npm run check:regressions` runs `scripts/checks/staging-voice-tests.mjs`. It
 tests the CLI guards and helpers without Fly or staging credentials, then runs
 the core (`scripts/checks/staging-voice-core.mjs`) end to end against local HTTP
-and WebSocket fixtures with a fake fly proxy. The fixture file also acts as the
-fake fly script. The test passes its local origin, fly command and credentials
-directly to the core, so no test-only environment hooks exist in the production
-CLI. The tests also cover failure paths: too few machines, a wrong bus secret, a
-tunnel timeout, a public internal route leak, an early socket close, a socket
-handshake close, event timeouts, malformed proxy arguments and a busy local
-port. `scripts/checks/staging-voice-setup-tests.mjs` covers setup failures: bad
-config, machine start failure, SSH failures, registration and invite failures,
-stale data cleanup, expired cleanup sessions, leftover accounts and database
-verification.
+and WebSocket fixtures with a fake fly proxy. `staging-voice-fixture.mjs` owns
+the HTTP and WebSocket fixture servers. `staging-voice-fake-fly.mjs` owns the
+fake Fly CLI. Shared HTTP, redaction and config helpers live in
+`staging-voice-shared.mjs`; Fly helpers live in `staging-voice-fly.mjs`; database
+helpers live in `staging-voice-db.mjs`. The test passes its local origin, fly
+command and credentials directly to the core, so no test-only environment hooks
+exist in the production CLI. The tests also cover failure paths: too few
+machines, a wrong bus secret, a tunnel timeout, a public internal route leak, an
+early socket close, a socket handshake close, event timeouts, malformed proxy
+arguments and a busy local port. `scripts/checks/staging-voice-setup-tests.mjs`
+covers setup and cleanup failures: bad config, machine start failure, SSH
+failures, unsafe database identity, registration, server, channel, invite and
+join failures, stale data cleanup, expired cleanup sessions, server delete
+failures, leftover accounts, count failures and database verification.
 
 ## Live canary
 

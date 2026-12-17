@@ -1,15 +1,18 @@
-// Failure-path tests for the guarded staging setup command.
+// Failure-path tests for the guarded staging setup and cleanup commands.
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import http from 'node:http';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { STAGING_APP } from './staging-voice-core.mjs';
-import { fixtureFlyEnv } from './staging-voice-fixture.mjs';
+import { fixtureFlyEnv } from './staging-voice-fake-fly.mjs';
 import { runStagingSetup } from './staging-voice-setup.mjs';
+import { runStagingClean } from './staging-voice-clean.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const fixtureScript = path.join(here, 'staging-voice-fixture.mjs');
+const fixtureScript = path.join(here, 'staging-voice-fake-fly.mjs');
+const cleanCli = path.join(here, 'staging-voice-clean.mjs');
 
 function createMockApi(options = {}) {
   const accounts = new Map();
@@ -128,12 +131,20 @@ function createMockApi(options = {}) {
   };
 }
 
-async function runSetupCase(apiOptions = {}, flyExtra = {}) {
+async function withMockApi(apiOptions, run) {
   const api = createMockApi(apiOptions);
   await api.listen();
-  const logs = [];
-  const errors = [];
   try {
+    return await run(api);
+  } finally {
+    await api.close();
+  }
+}
+
+async function runSetupCase(apiOptions = {}, flyExtra = {}) {
+  return withMockApi(apiOptions, async (api) => {
+    const logs = [];
+    const errors = [];
     const code = await runStagingSetup({
       base: api.base,
       fly: process.execPath,
@@ -144,12 +155,26 @@ async function runSetupCase(apiOptions = {}, flyExtra = {}) {
       error: (line) => errors.push(line),
     });
     return { code, logs, errors, accounts: api.accounts, guilds: api.guilds };
-  } finally {
-    await api.close();
-  }
+  });
 }
 
-test('setup refuses bad config, machine start failure and SSH failures', async () => {
+async function runCleanCase(apiOptions = {}, flyExtra = {}) {
+  return withMockApi(apiOptions, async (api) => {
+    const logs = [];
+    const errors = [];
+    const code = await runStagingClean({
+      base: api.base,
+      fly: process.execPath,
+      flyPrefix: [fixtureScript],
+      env: { ...process.env, ...fixtureFlyEnv({}, 8787, flyExtra) },
+      log: (line) => logs.push(line),
+      error: (line) => errors.push(line),
+    });
+    return { code, logs, errors };
+  });
+}
+
+test('setup refuses bad config, machine start failure, SSH failures and unsafe databases', async () => {
   let result = await runSetupCase({ siteOrigin: 'https://other.example' });
   assert.equal(result.code, 1);
   assert.match(result.errors.join('\n'), /does not match/);
@@ -179,6 +204,19 @@ test('setup refuses bad config, machine start failure and SSH failures', async (
   result = await runSetupCase({}, { failCleanSsh: true });
   assert.equal(result.code, 1);
   assert.match(result.errors.join('\n'), /Cannot clean stale staging test data/);
+
+  result = await runSetupCase({}, { sameDb: true });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /Staging database matches production database/);
+  assert.equal(result.accounts.size, 0);
+
+  result = await runSetupCase({}, { failProdDbId: true });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /Cannot verify that staging uses a separate database from production/);
+
+  result = await runSetupCase({}, { failStagingDbId: true });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /Cannot read the staging database identity/);
 });
 
 test('setup removes stale test data before creating new data', async () => {
@@ -194,15 +232,34 @@ test('setup removes stale test data before creating new data', async () => {
   assert.match(result.errors.join('\n'), /Could not create staging test account a/);
 });
 
-test('setup fails cleanly when registration or invite fails and removes partial data', async () => {
+test('setup fails cleanly when registration, server, channel, invite or join fails', async () => {
   let result = await runSetupCase({ failRegister: true });
   assert.equal(result.code, 1);
   assert.match(result.errors.join('\n'), /Could not create staging test account a \(500\)/);
   assert.equal(result.accounts.size, 0);
 
+  result = await runSetupCase({ failGuild: true });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /Could not create staging server \(500\)/);
+  assert.equal(result.accounts.size, 0);
+
+  result = await runSetupCase({ failChannel: true });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /Could not create staging voice channel \(500\)/);
+  assert.equal(result.accounts.size, 0);
+  assert.equal(result.guilds.size, 0);
+  assert.match(result.logs.join('\n'), /staging test data removed/);
+
   result = await runSetupCase({ failInvite: true });
   assert.equal(result.code, 1);
   assert.match(result.errors.join('\n'), /Could not invite the second staging account \(500\)/);
+  assert.equal(result.accounts.size, 0);
+  assert.equal(result.guilds.size, 0);
+  assert.match(result.logs.join('\n'), /staging test data removed/);
+
+  result = await runSetupCase({ failJoin: true });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /The second staging account could not join \(500\)/);
   assert.equal(result.accounts.size, 0);
   assert.equal(result.guilds.size, 0);
   assert.match(result.logs.join('\n'), /staging test data removed/);
@@ -230,8 +287,62 @@ test('setup reports cleanup failures and never hides expired sessions or leftove
   assert.match(result.errors.join('\n'), /still exists/);
   assert.doesNotMatch(result.logs.join('\n'), /staging test data removed/);
 
+  result = await runSetupCase({ failChannel: true, failGuildDelete: true });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /server delete returned 500/);
+  assert.match(result.errors.join('\n'), /account delete returned 409/);
+  assert.doesNotMatch(result.logs.join('\n'), /staging test data removed/);
+
   result = await runSetupCase({ failGuild: true }, { countResult: { users: 1, guilds: 1 } });
   assert.equal(result.code, 1);
   assert.match(result.errors.join('\n'), /staging database still has 1 test users and 1 test servers/);
   assert.doesNotMatch(result.logs.join('\n'), /staging test data removed/);
+
+  result = await runSetupCase({ failGuild: true }, { failCountSsh: true });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /Cannot verify staging test data removal over Fly SSH/);
+  assert.doesNotMatch(result.logs.join('\n'), /staging test data removed/);
+});
+
+test('cleanup command needs confirmation and removes stale data safely', async () => {
+  const env = { ...process.env };
+  delete env.STAGING_CLEAN_CONFIRM;
+  const missing = spawnSync(process.execPath, [cleanCli], { env, encoding: 'utf8' });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /STAGING_CLEAN_CONFIRM=cove-staging-voice/);
+
+  let result = await runCleanCase({}, {
+    cleanResult: {
+      before: { users: 2, guilds: 3 },
+      deleted: { users: 2, guilds: 3 },
+      after: { users: 0, guilds: 0 },
+    },
+  });
+  assert.equal(result.code, 0);
+  assert.match(result.logs.join('\n'), /removed 2 test users and 3 test servers/);
+  assert.match(result.logs.join('\n'), /staging test data is clean/);
+
+  result = await runCleanCase({ siteOrigin: 'https://other.example' });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /does not match/);
+
+  result = await runCleanCase({}, { sameDb: true });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /Staging database matches production database/);
+
+  result = await runCleanCase({}, { failProdDbId: true });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /Cannot verify that staging uses a separate database from production/);
+
+  result = await runCleanCase({}, { failCleanSsh: true });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /Cannot clean stale staging test data/);
+
+  result = await runCleanCase({}, { countResult: { users: 1, guilds: 0 } });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /Staging database still has 1 test users and 0 test servers/);
+
+  result = await runCleanCase({}, { failCountSsh: true });
+  assert.equal(result.code, 1);
+  assert.match(result.errors.join('\n'), /Cannot verify staging test data removal over Fly SSH/);
 });

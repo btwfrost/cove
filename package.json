@@ -22,6 +22,7 @@
     "check:live": "node scripts/checks/live-check.mjs",
     "check:security": "node --env-file-if-exists=.env scripts/checks/security.mjs",
     "check:staging:setup": "node scripts/checks/staging-voice-setup.mjs",
+    "check:staging:clean": "node scripts/checks/staging-voice-clean.mjs",
     "check:billing": "node --env-file-if-exists=.env --test scripts/checks/billing.mjs scripts/checks/billing-db.mjs",
     "check:migrations": "node --env-file-if-exists=.env scripts/checks/migrations.mjs",
     "check:r2-backup": "node --env-file-if-exists=.env scripts/checks/r2-backup.mjs",

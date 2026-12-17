@@ -1,20 +1,18 @@
 // Core of the staging voice check. The production CLI fixes the Fly app and
 // public host; tests call this directly with local fixture settings.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
-import { freePort } from './free-port.mjs';
+import {
+  STAGING_APP,
+  STAGING_PUBLIC,
+  STAGING_REMOTE_PORT,
+  STAGING_SECRET_NAMES,
+} from './staging-voice-constants.mjs';
+import { listMachines, selectMachineIds, startTunnel } from './staging-voice-fly.mjs';
+import { request } from './staging-voice-shared.mjs';
 
-export const STAGING_APP = 'cove-staging-voice';
-export const STAGING_PUBLIC = 'https://cove-staging-voice.fly.dev';
-export const STAGING_REMOTE_PORT = 8787;
-export const STAGING_SECRET_NAMES = [
-  'STAGING_COOKIE_A',
-  'STAGING_COOKIE_B',
-  'STAGING_VOICE_CHANNEL',
-  'STAGING_BUS_SECRET',
-];
+export { STAGING_APP, STAGING_PUBLIC, STAGING_REMOTE_PORT, STAGING_SECRET_NAMES };
 
 export function parseRemotePort(raw) {
   const value = Number(raw ?? String(STAGING_REMOTE_PORT));
@@ -47,29 +45,7 @@ export function readStagingCredentials(env = process.env) {
   return { secret, channel, cookies };
 }
 
-export function selectMachineIds(machines, app = STAGING_APP) {
-  const started = Array.isArray(machines)
-    ? machines.filter((machine) => machine?.state === 'started')
-    : [];
-  return [...new Set(started
-    .filter((machine) => machine.image_ref?.repository === app)
-    .map((machine) => machine.id)
-    .filter((id) => /^[a-f0-9]{10,20}$/.test(id)))];
-}
-
-export function proxyArguments({ localPort, remotePort = STAGING_REMOTE_PORT, id, app = STAGING_APP }) {
-  return ['proxy', `${localPort}:${remotePort}`, `${id}.vm.${app}.internal`, '-a', app];
-}
-
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function request(base, pathname, options = {}) {
-  return fetch(`${base}${pathname}`, {
-    redirect: 'manual',
-    signal: AbortSignal.timeout(6000),
-    ...options,
-  });
-}
 
 async function waitForPrivate(peer, secret, attempts = 60, delayMs = 500) {
   for (let i = 0; i < attempts; i += 1) {
@@ -136,33 +112,10 @@ export async function runStagingVoice({
   log = (line) => console.log(line),
 } = {}) {
   const { secret, channel, cookies } = credentials ?? readStagingCredentials(env);
-  const list = spawnSync(fly, [...flyPrefix, 'machines', 'list', '-a', app, '--json'], {
-    encoding: 'utf8',
-    env,
-  });
-  if (list.status !== 0) {
-    throw new Error('Cannot list cove-staging-voice machines. Check Fly access and staging setup.');
-  }
-  let machines;
-  try {
-    machines = JSON.parse(list.stdout);
-  } catch {
-    throw new Error('Cannot read the staging machine list.');
-  }
-  const ids = selectMachineIds(machines, app);
+  const flyOptions = { fly, flyPrefix, env };
+  const ids = selectMachineIds(listMachines(flyOptions, app), app);
   if (ids.length < 2) {
     throw new Error('Start at least two cove-staging-voice machines before this check.');
-  }
-
-  async function tunnel(id) {
-    const port = await freePort();
-    const child = spawn(fly, [...flyPrefix, ...proxyArguments({ localPort: port, remotePort, id, app })], {
-      stdio: ['ignore', 'ignore', 'pipe'],
-      env,
-    });
-    child.stderr.resume();
-    child.on('error', () => {});
-    return { child, base: `http://127.0.0.1:${port}` };
   }
 
   const tunnels = [];
@@ -175,7 +128,9 @@ export async function runStagingVoice({
       assert.equal(response.status, 404, 'public internal routes must be hidden');
     }
     log('ok   public internal routes are hidden');
-    for (const id of ids.slice(0, 2)) tunnels.push(await tunnel(id));
+    for (const id of ids.slice(0, 2)) {
+      tunnels.push(await startTunnel(flyOptions, { app, remotePort, id }));
+    }
     await Promise.all(tunnels.map((peer) => waitForPrivate(peer, secret, tunnelReadyAttempts, tunnelReadyDelayMs)));
     log('ok   two distinct Fly machines answer through private tunnels');
 

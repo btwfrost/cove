@@ -8,23 +8,22 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   parseRemotePort,
-  proxyArguments,
   readStagingCredentials,
   runStagingVoice,
-  selectMachineIds,
   STAGING_APP,
 } from './staging-voice-core.mjs';
+import { proxyArguments, selectMachineIds } from './staging-voice-fly.mjs';
 import {
   FIXTURE_CHANNEL,
   FIXTURE_SECRET,
-  fixtureFlyEnv,
   startStagingFixture,
 } from './staging-voice-fixture.mjs';
+import { fixtureFlyEnv } from './staging-voice-fake-fly.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const cli = path.join(here, 'staging-voice.mjs');
 const setupCli = path.join(here, 'staging-voice-setup.mjs');
-const fixtureScript = path.join(here, 'staging-voice-fixture.mjs');
+const fixtureScript = path.join(here, 'staging-voice-fake-fly.mjs');
 const validEnv = {
   STAGING_CONFIRM: STAGING_APP,
   STAGING_COOKIE_A: 'cookie-a',
@@ -89,7 +88,7 @@ function voiceOptions(fixture, { remotePort = 8787, flyExtra = {}, ...overrides 
     remotePort,
     fly: process.execPath,
     flyPrefix: [fixtureScript],
-    env: { ...process.env, ...fixture.flyEnv(remotePort, flyExtra) },
+    env: { ...process.env, ...fixtureFlyEnv(fixture.ports, remotePort, flyExtra) },
     credentials: {
       secret: FIXTURE_SECRET,
       channel: FIXTURE_CHANNEL,
@@ -201,6 +200,7 @@ test('staging voice fails cleanly when a voice socket closes early', async () =>
 test('staging voice fails cleanly on handshake close and event timeouts', async () => {
   const cases = [
     [{ rejectSocket: true }, {}, /ready: socket closed/],
+    [{ rejectUpgrade: true }, {}, /ready: socket closed/],
     [{ silentReady: true }, { eventTimeoutMs: 50 }, /ready: timed out/],
     [{ ignoreJoin: true }, { eventTimeoutMs: 50 }, /first join: timed out/],
     [{ dropRtc: true }, { eventTimeoutMs: 50 }, /cross-machine call data: timed out/],

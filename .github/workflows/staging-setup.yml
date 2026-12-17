@@ -1,0 +1,45 @@
+name: Staging setup check
+
+# Manual only. Creates temporary staging test data, runs the live voice check,
+# then removes the data again. Type the confirmation value to run it.
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type cove-staging-voice to create and remove temporary staging test data
+        required: true
+        type: string
+
+concurrency:
+  group: staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install
+        run: npm ci --omit=dev
+
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Check Fly token
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+        run: test -n "$FLY_API_TOKEN" || (echo "Missing FLY_API_TOKEN"; exit 1)
+
+      - name: Check staging setup
+        run: npm run check:staging:setup
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          STAGING_SETUP_CONFIRM: ${{ inputs.confirm }}
