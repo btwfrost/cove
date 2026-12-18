@@ -5,9 +5,9 @@
 // ever. This job looks for those rows, waits a week in case something still
 // wants them, and removes them.
 //
-// It never deletes a row that a message, a direct message, an avatar, a banner
-// or a server icon still uses. Every error is caught: the job must never stop
-// the app.
+// It never deletes a row that a message, a direct message, an avatar, a banner,
+// a server icon or a server banner still uses. Every error is caught: the job
+// must never stop the app.
 import { all, run } from './db.mjs';
 import { forgetMediaObject } from './mediaStore.mjs';
 
@@ -33,7 +33,10 @@ export async function pruneMediaOnce(now = Date.now()) {
               OR u.banner_media_id = m.id
               OR u.background_media_id = m.id
         )
-        AND NOT EXISTS (SELECT 1 FROM guilds g WHERE g.icon_media_id = m.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM guilds g
+           WHERE g.icon_media_id = m.id OR g.banner_media_id = m.id
+        )
         AND NOT EXISTS (SELECT 1 FROM guild_emojis e WHERE e.media_id = m.id)
       LIMIT ${BATCH}`,
     [cutoff],

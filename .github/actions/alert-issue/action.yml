@@ -1,0 +1,95 @@
+name: Alert issue
+description: Open, comment on or close the single GitHub issue for a health check.
+
+inputs:
+  title:
+    description: Exact issue title used for the alert.
+    required: true
+  code:
+    description: Exit code from the check script; 0 closes the issue.
+    required: true
+  log-file:
+    description: File with the check output to include on failure.
+    required: false
+    default: ''
+  failure-summary:
+    description: First sentence of a failure comment.
+    required: true
+  fixed-summary:
+    description: First sentence of a recovery comment.
+    required: true
+  state-reason:
+    description: Optional GitHub close reason.
+    required: false
+    default: ''
+  token:
+    description: GitHub token with issues write access.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/github-script@v7
+      env:
+        ALERT_TITLE: ${{ inputs.title }}
+        ALERT_CODE: ${{ inputs.code }}
+        ALERT_LOG_FILE: ${{ inputs.log-file }}
+        ALERT_FAILURE_SUMMARY: ${{ inputs.failure-summary }}
+        ALERT_FIXED_SUMMARY: ${{ inputs.fixed-summary }}
+        ALERT_STATE_REASON: ${{ inputs.state-reason }}
+      with:
+        github-token: ${{ inputs.token }}
+        script: |
+          const fs = require('fs');
+          const title = process.env.ALERT_TITLE;
+          const code = String(process.env.ALERT_CODE ?? '').trim();
+          const now = new Date().toISOString();
+          const open = await github.rest.issues.listForRepo({
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            state: 'open',
+            per_page: 50,
+          });
+          if (code !== '0') {
+            const file = process.env.ALERT_LOG_FILE;
+            const detail =
+              file && fs.existsSync(file)
+                ? fs.readFileSync(file, 'utf8').trim().slice(0, 6000)
+                : '';
+            const body = `${process.env.ALERT_FAILURE_SUMMARY} at ${now}.\n\n\`\`\`\n${detail}\n\`\`\`\n\nRun: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const existing = open.data.find((issue) => issue.title === title);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+              });
+            }
+            return;
+          }
+          for (const issue of open.data.filter((entry) => entry.title === title)) {
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+              body: `${process.env.ALERT_FIXED_SUMMARY} at ${now}.`,
+            });
+            const update = {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+              state: 'closed',
+            };
+            if (process.env.ALERT_STATE_REASON) {
+              update.state_reason = process.env.ALERT_STATE_REASON;
+            }
+            await github.rest.issues.update(update);
+          }

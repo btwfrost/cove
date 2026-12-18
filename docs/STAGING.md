@@ -15,11 +15,14 @@ test accounts. Never copy production database, R2, mail, TURN or session keys.
    `http://<machine-a>.vm.cove-staging-voice.internal:8787,http://<machine-b>.vm.cove-staging-voice.internal:8787`.
    These must be distinct staging machines, never production addresses.
    The app must listen on `[::]:8787` as in `fly.staging.toml`.
-2. Deploy with `flyctl deploy --config fly.staging.toml --remote-only`. Start
-   two staging machines and leave them running during the check. Apply the
-   private peer addresses above after the machines exist, then verify both
-   machines restarted with the same settings. Staging auto-stop must not stop
-   either machine while this check runs.
+2. Deploy with `flyctl deploy --config fly.staging.toml --remote-only`. Staging
+   keeps two machines awake (`auto_stop_machines = false`,
+   `min_machines_running = 2`), so both peers stay healthy and ready for a
+   check. Apply the private peer addresses above after the machines exist,
+   then verify both machines restarted with the same settings. The staging
+   workflow runs `node scripts/checks/peer-guard.mjs --app cove-staging-voice`
+   before every deploy. Run it by hand after a machine change; it fails when
+   `COVE_PEERS` has a stale, missing, duplicate or wrong-app peer address.
 3. Create two dedicated **non-operator** accounts with usernames beginning
    `staging_voice_`. Create a dedicated server named `Staging Voice` and a
    voice channel in it. Join both accounts to that server. Do not use these
@@ -32,7 +35,8 @@ test accounts. Never copy production database, R2, mail, TURN or session keys.
    - `STAGING_VOICE_CHANNEL`: the dedicated voice channel UUID.
 
 The staging workflow is manual. It runs the existing two machines by default.
-The optional `deploy` input deploys staging first. It does not create machines,
+The optional `deploy` input guards the staging peer list and deploys staging
+first. It does not create machines,
 accounts, servers or databases. Run it only after confirming the staging app
 uses the isolated database and secrets. Rotate expired cookies as needed.
 

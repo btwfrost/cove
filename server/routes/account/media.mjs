@@ -161,6 +161,7 @@ export function registerMediaRoutes(router, express, deps) {
         kind !== 'message' &&
         kind !== 'file' &&
         kind !== 'icon' &&
+        kind !== 'server-banner' &&
         kind !== 'background' &&
         kind !== 'bot-avatar' &&
         kind !== 'bot-banner' &&

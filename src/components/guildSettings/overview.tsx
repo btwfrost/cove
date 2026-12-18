@@ -45,7 +45,7 @@ export function Overview({ guild }: { guild: Guild }) {
   return (
     <form onSubmit={save} className="space-y-4">
       <div className="overflow-hidden rounded-lg border border-ink-700">
-        <Banner color={color} height={64} />
+        <Banner src={guild.bannerUrl} color={color} height={64} />
         <div className="-mt-6 flex items-end gap-3 bg-ink-900/50 px-3 pb-3">
           <Avatar name={name || guild.name} color={color} size={52} rounded="squircle" src={guild.iconUrl} />
           <div className="min-w-0 flex-1 pb-1">
@@ -78,6 +78,36 @@ export function Overview({ guild }: { guild: Guild }) {
         onClear={async () => {
           const { guild: updated } = await api.updateGuild(guild.id, { iconMediaId: null });
           setIconId(null);
+          store.set((state) => ({
+            guilds: state.guilds.map((entry) =>
+              entry.id === updated.id ? { ...updated, role: entry.role } : entry,
+            ),
+          }));
+        }}
+      />
+
+      <PicturePicker
+        label="Server banner"
+        hint="Shown at the top of this settings page. Up to 10 MB."
+        kind="server-banner"
+        url={guild.bannerUrl}
+        color={color}
+        name={name || guild.name}
+        disabled={!canEdit}
+        onUploaded={async (media) => {
+          const { guild: updated } = await api.updateGuild(guild.id, {
+            bannerMediaId: media.id,
+          });
+          store.set((state) => ({
+            guilds: state.guilds.map((entry) =>
+              entry.id === updated.id ? { ...updated, role: entry.role } : entry,
+            ),
+          }));
+        }}
+        onClear={async () => {
+          const { guild: updated } = await api.updateGuild(guild.id, {
+            bannerMediaId: null,
+          });
           store.set((state) => ({
             guilds: state.guilds.map((entry) =>
               entry.id === updated.id ? { ...updated, role: entry.role } : entry,

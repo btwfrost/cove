@@ -2,6 +2,7 @@ import { useState, type ReactNode } from 'react';
 import {
   BadgeCheck,
   Bell,
+  CalendarDays,
   ChevronDown,
   LogOut,
   PanelRight,
@@ -121,6 +122,14 @@ export function ChannelSidebar() {
                 onClick={() => {
                   setMenuOpen(false);
                   openModal({ kind: 'guild-settings', tab: 'roles' });
+                }}
+              />
+              <MenuItem
+                icon={<CalendarDays size={15} />}
+                label="Events"
+                onClick={() => {
+                  setMenuOpen(false);
+                  openModal({ kind: 'guild-settings', tab: 'events' });
                 }}
               />
               <MenuItem

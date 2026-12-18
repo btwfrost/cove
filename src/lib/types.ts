@@ -142,6 +142,7 @@ export type Guild = {
   name: string;
   iconColor: string;
   iconUrl?: string | null;
+  bannerUrl?: string | null;
   ownerId: string;
   role: Role;
   channels: Channel[];
@@ -308,6 +309,28 @@ export type AutoModRule = {
   timeoutMinutes: number | null;
   enabled: boolean;
   createdAt: number | null;
+};
+
+export type GuildEventRsvp = 'interested' | 'going';
+
+export type GuildEvent = {
+  id: string;
+  guildId: string;
+  title: string;
+  description: string;
+  location: string;
+  channelId: string | null;
+  channelName: string | null;
+  startsAt: number;
+  endsAt: number;
+  createdBy: string | null;
+  creatorName: string | null;
+  createdAt: number | null;
+  updatedAt: number | null;
+  interestedCount: number;
+  goingCount: number;
+  myRsvp: GuildEventRsvp | null;
+  status: 'upcoming' | 'active' | 'ended';
 };
 
 export type LinkPreview = {

@@ -35,6 +35,14 @@ async function refreshGuild(guildId: string) {
   }
 }
 
+export function handleGuildEvents(payload: Record<string, unknown>) {
+  const guildId = String(payload.guildId ?? '');
+  if (!guildId) return;
+  window.dispatchEvent(
+    new CustomEvent('cove:events-changed', { detail: { guildId } }),
+  );
+}
+
 export function handleGuildUpdateOrJoin(payload: Record<string, unknown>) {
   const guild = payload.guild as Guild | undefined;
   if (!guild) {

@@ -22,6 +22,8 @@ import { cleanCustomStatus, customStatusOf } from '../../server/customStatus.mjs
 import { customStatusLabel } from '../../src/lib/customStatus.ts';
 import { checkRegions, regionProblems } from './region-watch.mjs';
 import { checkPeers, peerProblems } from './peer-watch.mjs';
+import { parseGuardArgs, peerConfigProblems, runPeerGuard } from './peer-guard.mjs';
+import { eventView, parseEventInput } from '../../server/events.mjs';
 import { splitLink } from '../../src/lib/textRules.ts';
 import { gifLink } from '../../src/lib/gifLink.ts';
 import { paymentUrl } from '../../src/lib/paymentUrl.ts';
@@ -594,6 +596,173 @@ test('the peer check skips a status answer from before peer health existed', asy
   });
   assert.equal(result.ok, true);
   assert.match(logs[0], /does not report peer health yet/);
+});
+
+test('scheduled events validate times, place and limits', () => {
+  const now = Date.UTC(2027, 0, 1, 12);
+  const startsAt = now + 60 * 60_000;
+  const endsAt = startsAt + 60 * 60_000;
+  const good = parseEventInput(
+    { title: '  Game night  ', description: 'Bring snacks.\n', location: '  Room 5 ', startsAt, endsAt },
+    { now },
+  );
+  assert.equal(good.ok, true);
+  assert.deepEqual(good.value, {
+    title: 'Game night',
+    description: 'Bring snacks.',
+    location: 'Room 5',
+    channelId: null,
+    startsAt,
+    endsAt,
+  });
+  const channelId = '11111111-1111-4111-8111-111111111111';
+  assert.equal(
+    parseEventInput({ title: 'In channel', channelId, startsAt, endsAt }, { now }).ok,
+    true,
+  );
+  assert.equal(parseEventInput({ title: 'No place', startsAt, endsAt }, { now }).ok, false);
+  assert.equal(
+    parseEventInput({ title: 'x', location: 'Room', startsAt, endsAt }, { now }).ok,
+    false,
+  );
+  assert.equal(
+    parseEventInput({ title: 'Backwards', location: 'Room', startsAt: endsAt, endsAt: startsAt }, { now }).ok,
+    false,
+  );
+  assert.equal(
+    parseEventInput(
+      { title: 'Too long', location: 'Room', startsAt, endsAt: startsAt + 31 * 24 * 60 * 60_000 },
+      { now },
+    ).ok,
+    false,
+  );
+  assert.equal(
+    parseEventInput(
+      { title: 'Past', location: 'Room', startsAt: now - 120_000, endsAt: now + 60_000 },
+      { now },
+    ).ok,
+    false,
+  );
+  assert.equal(
+    parseEventInput(
+      { title: 'Far future', location: 'Room', startsAt: now + 400 * 24 * 60 * 60_000, endsAt: now + 401 * 24 * 60 * 60_000 },
+      { now },
+    ).ok,
+    false,
+  );
+  const pastEvent = {
+    id: 'e1',
+    guild_id: 'g1',
+    title: 'Old event',
+    description: '',
+    location: 'Room',
+    channel_id: null,
+    starts_at: now - 10 * 24 * 60 * 60_000,
+    ends_at: now - 9 * 24 * 60 * 60_000,
+    created_at: now - 11 * 24 * 60 * 60_000,
+    updated_at: now - 11 * 24 * 60 * 60_000,
+  };
+  const rename = parseEventInput({ title: 'Renamed old event' }, { existing: pastEvent, now });
+  assert.equal(rename.ok, true, 'a past event can be renamed without moving its start');
+  assert.equal(rename.value.startsAt, pastEvent.starts_at);
+});
+
+test('an event view reports its phase and RSVP counts', () => {
+  const now = Date.UTC(2027, 0, 1, 12);
+  const row = {
+    id: 'e1',
+    guild_id: 'g1',
+    title: 'Game night',
+    description: 'Bring snacks',
+    location: 'Room',
+    channel_id: null,
+    created_by: 'u1',
+    starts_at: now + 60_000,
+    ends_at: now + 3_600_000,
+    created_at: now - 60_000,
+    updated_at: now - 60_000,
+  };
+  const upcoming = eventView(row, { interestedCount: 2, goingCount: 1, myRsvp: 'going', now });
+  assert.equal(upcoming.status, 'upcoming');
+  assert.equal(upcoming.interestedCount, 2);
+  assert.equal(upcoming.goingCount, 1);
+  assert.equal(upcoming.myRsvp, 'going');
+  assert.equal(eventView({ ...row, starts_at: now - 1000, ends_at: now + 1000 }, { now }).status, 'active');
+  assert.equal(eventView({ ...row, starts_at: now - 2000, ends_at: now - 1000 }, { now }).status, 'ended');
+});
+
+test('pre-deploy peer guard flags stale, missing, duplicate, wrong-app and invalid peers', () => {
+  const machines = [{ id: 'aaaaaaaaaaaa' }, { id: 'bbbbbbbbbbbb' }];
+  const good =
+    'http://aaaaaaaaaaaa.vm.covevoice.internal:8787,http://bbbbbbbbbbbb.vm.covevoice.internal:8787';
+  assert.deepEqual(peerConfigProblems(machines, good, { app: 'covevoice' }).problems, []);
+  assert.deepEqual(peerConfigProblems([{ id: 'aaaaaaaaaaaa' }], '', { app: 'covevoice' }).problems, []);
+
+  const stale = peerConfigProblems(
+    machines,
+    'http://aaaaaaaaaaaa.vm.covevoice.internal:8787,http://cccccccccccc.vm.covevoice.internal:8787',
+    { app: 'covevoice' },
+  ).problems;
+  assert.ok(stale.some((line) => line.includes('is stale')), 'the stale peer is named');
+  assert.ok(stale.some((line) => line.includes('bbbbbbbbbbbb is missing')), 'the missing machine is named');
+
+  const duplicate = peerConfigProblems(
+    machines,
+    'http://aaaaaaaaaaaa.vm.covevoice.internal:8787,http://aaaaaaaaaaaa.vm.covevoice.internal:8787,http://bbbbbbbbbbbb.vm.covevoice.internal:8787',
+    { app: 'covevoice' },
+  ).problems;
+  assert.ok(duplicate.some((line) => line.includes('more than once')), 'a duplicate peer is named');
+
+  const wrongApp = peerConfigProblems(
+    machines,
+    'http://aaaaaaaaaaaa.vm.covevoice.internal:8787,http://bbbbbbbbbbbb.vm.other-app.internal:8787',
+    { app: 'covevoice' },
+  ).problems;
+  assert.ok(wrongApp.some((line) => line.includes('points at other-app')), 'a wrong-app peer is named');
+
+  assert.ok(
+    peerConfigProblems(machines, 'not a url', { app: 'covevoice' }).problems.some((line) =>
+      line.includes('not a valid URL'),
+    ),
+  );
+  assert.ok(
+    peerConfigProblems(machines, 'http://aaaaaaaaaaaa.vm.covevoice.internal:9999', { app: 'covevoice' }).problems.some(
+      (line) => line.includes('uses port 9999'),
+    ),
+  );
+  assert.ok(
+    peerConfigProblems(machines, '', { app: 'covevoice' }).problems.some((line) =>
+      line.includes('COVE_PEERS is not set'),
+    ),
+  );
+  assert.deepEqual(parseGuardArgs(['--app', 'covevoice', '--port', '8787'], {}), {
+    app: 'covevoice',
+    port: 8787,
+  });
+  assert.match(parseGuardArgs([], {}).error, /Set --app/);
+});
+
+test('the pre-deploy peer guard reads the started machine and checks its peer list', () => {
+  const machines = [{ id: 'aaaaaaaaaaaa', state: 'started' }, { id: 'bbbbbbbbbbbb', state: 'stopped' }];
+  const calls = [];
+  const lines = [];
+  const run = (_fly, args) => {
+    calls.push(args.join(' '));
+    if (args[0] === 'machines') return { status: 0, stdout: JSON.stringify(machines) };
+    return {
+      status: 0,
+      stdout: JSON.stringify({
+        exit_code: 0,
+        stdout:
+          'http://aaaaaaaaaaaa.vm.covevoice.internal:8787,http://bbbbbbbbbbbb.vm.covevoice.internal:8787\n',
+        stderr: '',
+      }),
+    };
+  };
+  const result = runPeerGuard({ app: 'covevoice', run, log: (line) => lines.push(line) });
+  assert.equal(result.ok, true);
+  assert.match(lines[0], /ok  COVE_PEERS matches 2 machines for covevoice \(2\/2\)/);
+  assert.ok(calls.some((call) => call.includes('machine exec aaaaaaaaaaaa printenv COVE_PEERS -a covevoice --json')));
 });
 
 test('a custom status trims, caps and clears cleanly', () => {

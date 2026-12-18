@@ -146,7 +146,21 @@ than `COVE_PEERS` lists. A stale machine address leaves every listed region up,
 so the region alert does not catch it. The **Peer alert** workflow runs it every
 ten minutes, opens one GitHub issue when a peer stops answering, and closes it
 when every configured peer answers again. Set `PEER_CHECK_BASE` to check
-another address.
+another address. Both checks use the shared retry loop in `status-watch.mjs`,
+and the three alert workflows use the shared `.github/actions/alert-issue`
+action to open, comment on and close their issue.
+
+## `peer-guard.mjs` — check `COVE_PEERS` before a deploy
+
+```bash
+npm run guard:peers -- --app covevoice
+```
+
+Lists the Fly machines for the app, reads `COVE_PEERS` from a started machine
+with Fly machine exec, and fails if the list has a stale, missing, duplicate,
+invalid or wrong-app peer address. Pass `--port` if the app does not use 8787,
+or set `PEER_GUARD_APP` and `PEER_GUARD_PORT`. The staging deploy workflow runs
+it before every staging deploy.
 
 ## `visual-seed.mjs` — fill an empty install with sample data
 

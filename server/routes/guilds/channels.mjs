@@ -335,6 +335,15 @@ export function addGuildChannelRoutes(router, deps) {
     const audience = channel.type === 'voice'
       ? (await freshVoiceAudiences(channel.guild_id, [channel.id])).get(channel.id) ?? []
       : [];
+    // Events that pointed at this channel keep their place as a plain note.
+    const movedEvents = await run(
+      `UPDATE guild_events
+          SET channel_id = NULL,
+              location = CASE WHEN location = '' THEN $2 ELSE location END,
+              updated_at = $3
+        WHERE channel_id = $1`,
+      [channel.id, 'Removed channel', now()],
+    );
     await run('DELETE FROM channels WHERE id = $1', [channel.id]);
     // A deleted voice channel must not leave seats behind, even for a client
     // that ignores channel:delete. Tell the allowed audience, then clear peers.
@@ -352,6 +361,12 @@ export function addGuildChannelRoutes(router, deps) {
       guildId: channel.guild_id,
       channelId: channel.id,
     });
+    if (movedEvents > 0) {
+      await broadcastGuild(channel.guild_id, {
+        type: 'guild:events',
+        guildId: channel.guild_id,
+      });
+    }
     if (channel.type === 'voice') {
       void postEveryPeer('/internal/evict-voice', {
         guildId: channel.guild_id,

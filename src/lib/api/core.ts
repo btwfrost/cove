@@ -63,6 +63,7 @@ export const uploadImage = async (
   kind:
     | 'avatar'
     | 'banner'
+    | 'server-banner'
     | 'icon'
     | 'message'
     | 'video'

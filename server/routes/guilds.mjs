@@ -9,6 +9,7 @@ import { addGuildTemplateRoutes } from './guilds/templates.mjs';
 import { addGuildSettingsRoutes } from './guilds/settings.mjs';
 import { addGuildChannelRoutes } from './guilds/channels.mjs';
 import { addGuildAutoModRoutes } from './guilds/automod.mjs';
+import { addGuildEventRoutes } from './guilds/events.mjs';
 
 /** Routes in this folder receive the shared helpers from `api.mjs`. */
 export function addGuildRoutes(router, deps) {
@@ -42,5 +43,6 @@ export function addGuildRoutes(router, deps) {
   addGuildTemplateRoutes(router, deps);
   addGuildSettingsRoutes(router, deps);
   addGuildAutoModRoutes(router, deps);
+  addGuildEventRoutes(router, deps);
   addGuildChannelRoutes(router, deps);
 }

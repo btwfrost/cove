@@ -48,18 +48,24 @@ jobs:
             fi
           done
 
-      - name: Deploy to cove-staging-voice if requested
-        if: inputs.deploy
-        run: flyctl deploy --config fly.staging.toml --remote-only
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
-
       - name: Start both staging machines
         run: |
           ids=$(flyctl machines list -a cove-staging-voice --json | jq -r '.[] | select(.state != "started") | .id')
           if [ -n "$ids" ]; then
             flyctl machines start --wait -a cove-staging-voice $ids
           fi
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
+
+      - name: Guard staging peers before deploy
+        if: inputs.deploy
+        run: node scripts/checks/peer-guard.mjs --app cove-staging-voice --port 8787
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
+
+      - name: Deploy to cove-staging-voice if requested
+        if: inputs.deploy
+        run: flyctl deploy --config fly.staging.toml --remote-only
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
 

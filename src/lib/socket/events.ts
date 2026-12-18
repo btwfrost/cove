@@ -22,6 +22,7 @@ import {
   handleChannelPermissions,
   handleChannelUpdate,
   handleGuildEmojis,
+  handleGuildEvents,
   handleGuildLayout,
   handleGuildMembersRemovedDelete,
   handleGuildUpdateOrJoin,
@@ -106,6 +107,9 @@ export function dispatch(payload: Record<string, unknown>) {
       return;
     case 'guild:layout':
       handleGuildLayout();
+      return;
+    case 'guild:events':
+      handleGuildEvents(payload);
       return;
     case 'channel:delete':
       handleChannelDelete(payload);

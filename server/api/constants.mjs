@@ -11,6 +11,8 @@ export const IMAGE_KINDS = new Set([
   'avatar',
   'banner',
   'icon',
+  // A wide picture at the top of a server settings page.
+  'server-banner',
   // A wide picture behind the app, chosen in Appearance settings.
   'background',
   'message',

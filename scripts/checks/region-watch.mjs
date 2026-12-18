@@ -9,19 +9,7 @@
 //   npm run check:regions
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-
-const DEFAULT_BASE = String(
-  process.env.REGION_CHECK_BASE || process.env.SITE_URL || 'https://covevoice.com',
-).replace(/\/+$/, '');
-const DEFAULT_ATTEMPTS = Math.max(1, Number(process.env.REGION_CHECK_ATTEMPTS) || 3);
-const DEFAULT_DELAY_MS = (() => {
-  const given = process.env.REGION_CHECK_DELAY_MS;
-  if (given === undefined || given === '') return 5000;
-  const value = Number(given);
-  return Number.isFinite(value) && value >= 0 ? value : 5000;
-})();
-
-const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+import { readWatchEnv, watchStatus } from './status-watch.mjs';
 
 /** Plain sentences for every place that is not up. Empty means all is well. */
 export function regionProblems(status) {
@@ -53,42 +41,23 @@ export function regionProblems(status) {
  * Ask the status endpoint up to `attempts` times. Returns
  * { ok, body, problems }. Never throws.
  */
-export async function checkRegions({
-  base = DEFAULT_BASE,
-  attempts = DEFAULT_ATTEMPTS,
-  delayMs = DEFAULT_DELAY_MS,
-  timeoutMs = 12_000,
-  fetchImpl = fetch,
-  log = console.log,
-} = {}) {
-  const tries = Math.max(1, Number(attempts) || 1);
-  let lastBody = null;
-  let problems = ['The region check did not run.'];
-  for (let attempt = 1; attempt <= tries; attempt += 1) {
-    try {
-      const response = await fetchImpl(`${base}/api/status`, {
-        headers: { 'user-agent': 'Cove-region-watch/1' },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (!response.ok) throw new Error(`status ${response.status}`);
-      const body = await response.json();
-      lastBody = body;
-      problems = regionProblems(body);
-      if (problems.length === 0) {
-        const up = body.servers.filter((server) => server?.state === 'up').length;
-        const total = Number.isFinite(body.totalServers) ? body.totalServers : body.servers.length;
-        log(`ok  every region answered (${up}/${total})`);
-        return { ok: true, body, problems: [] };
-      }
-      log(`lost ${problems.join('; ')} (attempt ${attempt}/${tries})`);
-    } catch (error) {
-      lastBody = null;
-      problems = [`The status endpoint did not answer: ${error.message}`];
-      log(`${problems[0]} (attempt ${attempt}/${tries})`);
-    }
-    if (attempt < tries) await wait(delayMs);
-  }
-  return { ok: false, body: lastBody, problems };
+export async function checkRegions(options = {}) {
+  const env = readWatchEnv('REGION');
+  return watchStatus({
+    base: options.base ?? env.base,
+    attempts: options.attempts ?? env.attempts,
+    delayMs: options.delayMs ?? env.delayMs,
+    timeoutMs: options.timeoutMs ?? 12_000,
+    fetchImpl: options.fetchImpl ?? fetch,
+    log: options.log ?? console.log,
+    userAgent: 'Cove-region-watch/1',
+    problems: regionProblems,
+    pass: (body) => {
+      const up = body.servers.filter((server) => server?.state === 'up').length;
+      const total = Number.isFinite(body.totalServers) ? body.totalServers : body.servers.length;
+      return `ok  every region answered (${up}/${total})`;
+    },
+  });
 }
 
 const direct =

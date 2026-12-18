@@ -162,7 +162,7 @@ export function addGuildEmojiRoutes(router, deps) {
     const still = await one(
       `SELECT 1 AS ok WHERE
          EXISTS (SELECT 1 FROM guild_emojis WHERE media_id = $1)
-         OR EXISTS (SELECT 1 FROM guilds WHERE icon_media_id = $1)
+         OR EXISTS (SELECT 1 FROM guilds WHERE icon_media_id = $1 OR banner_media_id = $1)
          OR EXISTS (SELECT 1 FROM users WHERE avatar_media_id = $1 OR banner_media_id = $1 OR background_media_id = $1)`,
       [row.media_id],
     );

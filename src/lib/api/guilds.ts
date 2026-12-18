@@ -7,6 +7,8 @@ import type {
   EmailInvite,
   Guild,
   GuildBan,
+  GuildEvent,
+  GuildEventRsvp,
   GuildMember,
   User,
 } from '../types';
@@ -21,6 +23,7 @@ export const guildsApi = {
       name?: string;
       iconColor?: string;
       iconMediaId?: string | null;
+      bannerMediaId?: string | null;
       welcomeChannelId?: string | null;
       welcomeMessage?: string;
     },
@@ -118,6 +121,50 @@ export const guildsApi = {
     }),
   deleteAutomodRule: (guildId: string, ruleId: string) =>
     request<{ ok: true }>(`/guilds/${guildId}/automod/${ruleId}`, { method: 'DELETE' }),
+  events: (guildId: string) =>
+    request<{ events: GuildEvent[] }>(`/guilds/${guildId}/events`),
+  createEvent: (
+    guildId: string,
+    body: {
+      title: string;
+      description?: string;
+      location?: string;
+      channelId?: string | null;
+      startsAt: number;
+      endsAt: number;
+    },
+  ) =>
+    request<{ event: GuildEvent }>(`/guilds/${guildId}/events`, {
+      method: 'POST',
+      body: json(body),
+    }),
+  updateEvent: (
+    guildId: string,
+    eventId: string,
+    body: Partial<{
+      title: string;
+      description: string;
+      location: string;
+      channelId: string | null;
+      startsAt: number;
+      endsAt: number;
+    }>,
+  ) =>
+    request<{ event: GuildEvent }>(`/guilds/${guildId}/events/${eventId}`, {
+      method: 'PATCH',
+      body: json(body),
+    }),
+  deleteEvent: (guildId: string, eventId: string) =>
+    request<{ ok: true }>(`/guilds/${guildId}/events/${eventId}`, { method: 'DELETE' }),
+  rsvpEvent: (guildId: string, eventId: string, status: GuildEventRsvp) =>
+    request<{ event: GuildEvent }>(`/guilds/${guildId}/events/${eventId}/rsvp`, {
+      method: 'PUT',
+      body: json({ status }),
+    }),
+  clearEventRsvp: (guildId: string, eventId: string) =>
+    request<{ event: GuildEvent }>(`/guilds/${guildId}/events/${eventId}/rsvp`, {
+      method: 'DELETE',
+    }),
   timeoutMember: (
     guildId: string,
     userId: string,

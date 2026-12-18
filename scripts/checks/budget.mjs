@@ -9,7 +9,8 @@ import zlib from 'node:zlib';
 
 const DIST = path.join(process.cwd(), 'dist', 'assets');
 const LIMITS = {
-  totalKb: 260,
+  // Raised from 260 for server events and server banners (261.6 KB measured).
+  totalKb: 265,
   fileKb: 150,
 };
 

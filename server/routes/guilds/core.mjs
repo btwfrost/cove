@@ -95,6 +95,24 @@ export function addGuildCoreRoutes(router, deps) {
       }
     }
 
+    if (req.body && 'bannerMediaId' in req.body) {
+      const value = req.body.bannerMediaId;
+      if (value === null || value === '') {
+        await run('UPDATE guilds SET banner_media_id = NULL WHERE id = $1', [guildId]);
+      } else if (typeof value === 'string' && UUID.test(value)) {
+        const picture = await one('SELECT kind FROM media WHERE id = $1 AND owner_id = $2', [
+          value,
+          req.user.id,
+        ]);
+        if (!picture || picture.kind !== 'server-banner') {
+          return fail(res, 400, 'That image is not a server banner.');
+        }
+        await run('UPDATE guilds SET banner_media_id = $1 WHERE id = $2', [value, guildId]);
+      } else {
+        return fail(res, 400, 'That image is not valid.');
+      }
+    }
+
     if (req.body && 'welcomeChannelId' in req.body) {
       const value = req.body.welcomeChannelId;
       if (value === null || value === '') {

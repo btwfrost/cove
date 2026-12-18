@@ -5,7 +5,7 @@
  * WebP. A large camera picture therefore works without another site.
  */
 
-export type ImageKind = 'avatar' | 'banner' | 'icon' | 'message' | 'background';
+export type ImageKind = 'avatar' | 'banner' | 'server-banner' | 'icon' | 'message' | 'background';
 
 const MAX_SOURCE = 10 * 1024 * 1024;
 const MAX_OUT = 2 * 1024 * 1024;
@@ -14,6 +14,7 @@ const SHAPES: Record<Exclude<ImageKind, 'message'>, { width: number; height: num
   avatar: { width: 512, height: 512 },
   icon: { width: 512, height: 512 },
   banner: { width: 1280, height: 480 },
+  'server-banner': { width: 1280, height: 480 },
   background: { width: 1920, height: 1080 },
 };
 

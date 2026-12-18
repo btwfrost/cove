@@ -128,6 +128,7 @@ export async function guildPayload(guildId, userId) {
     name: guild.name,
     iconColor: guild.icon_color,
     iconUrl: guild.icon_media_id ? `/api/media/${guild.icon_media_id}` : null,
+    bannerUrl: guild.banner_media_id ? `/api/media/${guild.banner_media_id}` : null,
     ownerId: guild.owner_id,
     role: mine.role,
     channels,
