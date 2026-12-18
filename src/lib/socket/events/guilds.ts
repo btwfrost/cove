@@ -66,9 +66,28 @@ export function handleGuildScreening(payload: Record<string, unknown>) {
   const guildId = String(payload.guildId ?? '');
   if (!guildId) return;
   const screeningRequired = payload.screeningRequired === true;
+  const reviewPending = payload.reviewPending === true;
   store.set((state) => ({
-    guilds: state.guilds.map((g) => (g.id === guildId ? { ...g, screeningRequired } : g)),
+    guilds: state.guilds.map((g) =>
+      g.id === guildId ? { ...g, screeningRequired, reviewPending } : g,
+    ),
   }));
+}
+
+/** The review queue changed: the Onboarding tab reloads its list. */
+export function handleGuildReview(payload: Record<string, unknown>) {
+  const guildId = String(payload.guildId ?? '');
+  window.dispatchEvent(new CustomEvent('cove:review-changed', { detail: { guildId } }));
+}
+
+/** A moderator approved or denied this member's join request. */
+export function handleGuildReviewResult(payload: Record<string, unknown>) {
+  const guildName = String(payload.guildName ?? 'the server');
+  if (payload.approved === true) {
+    toast(`Your request to join ${guildName} was approved.`, 'success');
+  } else {
+    toast(`Your request to join ${guildName} was declined.`, 'info');
+  }
 }
 
 export function handleGuildMembersRemovedDelete(payload: Record<string, unknown>) {

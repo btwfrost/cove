@@ -16,6 +16,7 @@ import { checkResetPage } from './specs/reset.mjs';
 import { checkServerSettings } from './specs/serverSettings.mjs';
 import { checkServerEvents } from './specs/serverEvents.mjs';
 import { checkServerOnboarding } from './specs/serverOnboarding.mjs';
+import { checkServerReview } from './specs/serverReview.mjs';
 import { checkServerStage } from './specs/serverStage.mjs';
 import { setupGroupDm } from './specs/groupSetup.mjs';
 import { checkPhoneLayout } from './specs/phone.mjs';
@@ -108,6 +109,12 @@ const STEPS = [
     id: 'server-onboarding',
     label: 'server onboarding and membership screening',
     run: checkServerOnboarding,
+    needs: ['setup'],
+  },
+  {
+    id: 'server-review',
+    label: 'membership review queue and command picker',
+    run: checkServerReview,
     needs: ['setup'],
   },
   {
@@ -216,6 +223,7 @@ const ALIASES = {
   stickers: ['server-events'],
   soundboard: ['server-events'],
   onboarding: ['server-onboarding'],
+  review: ['server-review'],
   stage: ['server-stage'],
 };
 

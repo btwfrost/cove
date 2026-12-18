@@ -3,12 +3,13 @@ import { one } from './db.mjs';
 
 /**
  * True when the server has screening on and this plain member has not accepted
- * the current rules. Owners and admins never wait on their own rules.
+ * the current rules, or when their join request is waiting for review. Owners
+ * and admins never wait on their own rules.
  */
 export async function needsScreening(guildId, userId) {
   if (!guildId || !userId) return false;
   const row = await one(
-    `SELECT g.screening_enabled, m.role,
+    `SELECT g.screening_enabled, m.role, m.pending_review,
             EXISTS (
               SELECT 1 FROM guild_rule_acceptances a
                WHERE a.guild_id = g.id AND a.user_id = m.user_id
@@ -18,5 +19,9 @@ export async function needsScreening(guildId, userId) {
       WHERE g.id = $1`,
     [guildId, userId],
   );
-  return Boolean(row && row.screening_enabled && row.role === 'member' && !row.accepted);
+  return Boolean(
+    row &&
+      row.role === 'member' &&
+      (row.pending_review || (row.screening_enabled && !row.accepted)),
+  );
 }

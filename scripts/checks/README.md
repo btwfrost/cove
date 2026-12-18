@@ -37,7 +37,8 @@ npm run check:ui
 Runs the ordered browser checks for roles and the Inbox, polls, composers,
 message actions, account settings, sign-up/sign-in/two-factor, password reset,
 server settings and moderation, server events/banners/stickers/soundboard,
-server onboarding/screening, stage channels, group DMs, scroll refresh,
+server onboarding/screening, the review queue and bot command picker, stage
+channels, group DMs, scroll refresh,
 appearance, phone layout, server folders, public
 pages, the operator inbox (`/admin`) and connection/keyboard/menu behavior. It needs Playwright Chromium (`npx
 playwright install chromium`).
@@ -58,6 +59,7 @@ npm run check:ui:auth
 npm run check:ui:server-settings
 npm run check:ui:server-events
 npm run check:ui:server-onboarding
+npm run check:ui:server-review
 npm run check:ui:server-stage
 npm run check:ui:phone
 npm run check:ui:public-pages

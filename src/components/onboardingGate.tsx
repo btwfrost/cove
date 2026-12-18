@@ -8,13 +8,15 @@ import { Button } from './ui';
 /**
  * The server rules screen for a member who has not accepted the rules yet.
  * It opens when the member enters a screened server and can be reopened from
- * the posting banner after choosing "Not now".
+ * the posting banner after choosing "Not now". When review is on, the screen
+ * shows a waiting state until a moderator approves the request.
  */
 export function OnboardingGate() {
   const guild = useApp(
     (state) => state.guilds.find((entry) => entry.id === state.activeGuildId) ?? null,
   );
   const required = Boolean(guild?.screeningRequired);
+  const guildReviewPending = guild?.reviewPending;
   const guildId = guild?.id ?? null;
   const [open, setOpen] = useState(false);
   const [data, setData] = useState<GuildOnboarding | null>(null);
@@ -60,12 +62,15 @@ export function OnboardingGate() {
     return () => {
       alive = false;
     };
-  }, [open, guildId]);
+  }, [open, guildId, guildReviewPending]);
 
   if (!required || !guild || !guildId || !open) return null;
 
   const rules = data?.rules ?? [];
   const questions = data?.questions ?? [];
+  const pending =
+    guild.reviewPending === true ||
+    (guild.reviewPending === undefined && Boolean(data?.pending));
   const allAnswered = questions.every((question) => {
     const choice = answers[question.id];
     return Number.isInteger(choice) && choice >= 0 && choice < question.options.length;
@@ -77,16 +82,31 @@ export function OnboardingGate() {
     setBusy(true);
     setError(null);
     try {
-      await api.acceptOnboarding(
+      const result = await api.acceptOnboarding(
         guildId,
         questions.map((question) => ({
           questionId: question.id,
           optionIndex: answers[question.id],
         })),
       );
+      if (result.pending) {
+        setData((current) => (current ? { ...current, pending: true } : current));
+        store.set((state) => ({
+          guilds: state.guilds.map((entry) =>
+            entry.id === guildId
+              ? { ...entry, screeningRequired: true, reviewPending: true }
+              : entry,
+          ),
+        }));
+        toast('Join request sent. A moderator will review your answers.', 'success');
+        setBusy(false);
+        return;
+      }
       store.set((state) => ({
         guilds: state.guilds.map((entry) =>
-          entry.id === guildId ? { ...entry, screeningRequired: false } : entry,
+          entry.id === guildId
+            ? { ...entry, screeningRequired: false, reviewPending: false }
+            : entry,
         ),
       }));
       setOpen(false);
@@ -107,60 +127,78 @@ export function OnboardingGate() {
       >
         <div className="flex items-center gap-2 text-tide-300">
           <ShieldCheck size={18} />
-          <p className="text-[11px] font-semibold uppercase tracking-[0.02em]">Server rules</p>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.02em]">
+            {pending ? 'Membership review' : 'Server rules'}
+          </p>
         </div>
-        <h2 className="mt-1 text-lg font-semibold text-white">Welcome to {guild.name}</h2>
+        <h2 className="mt-1 text-lg font-semibold text-white">
+          {pending ? 'Waiting for approval' : `Welcome to ${guild.name}`}
+        </h2>
         <p className="mt-1 text-sm text-slate-400">
-          Read the rules and answer the questions to join the conversation.
+          {pending
+            ? `Your answers are with the staff of ${guild.name}. You can read channels while you wait. Posting turns on after approval.`
+            : 'Read the rules and answer the questions to join the conversation.'}
         </p>
-        {loading && !data ? (
-          <p className="mt-4 text-sm text-slate-400">Loading the rules…</p>
-        ) : null}
-        {rules.length > 0 ? (
-          <ol className="mt-4 space-y-3">
-            {rules.map((rule, index) => (
-              <li key={rule.id} className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
-                <p className="text-sm font-semibold text-white">
-                  <span className="mr-1.5 text-ink-400">{index + 1}.</span>
-                  {rule.title}
-                </p>
-                {rule.description ? (
-                  <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
-                    {rule.description}
-                  </p>
-                ) : null}
-              </li>
-            ))}
-          </ol>
-        ) : null}
-        {questions.length > 0 ? (
-          <div className="mt-5 space-y-4">
-            {questions.map((question, questionIndex) => (
-              <fieldset key={question.id}>
-                <legend className="text-sm font-medium text-[#dbdee1]">{question.prompt}</legend>
-                <div className="mt-2 space-y-1.5">
-                  {question.options.map((option, optionIndex) => (
-                    <label
-                      key={option}
-                      className="flex cursor-pointer items-center gap-2 rounded-md border border-ink-700 bg-ink-900/40 px-2.5 py-2 text-sm text-slate-300 transition hover:border-tide-400/50"
-                    >
-                      <input
-                        type="radio"
-                        name={`onboarding-${question.id}-${questionIndex}`}
-                        checked={answers[question.id] === optionIndex}
-                        onChange={() =>
-                          setAnswers((current) => ({ ...current, [question.id]: optionIndex }))
-                        }
-                        className="accent-tide-400"
-                      />
-                      {option}
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-            ))}
-          </div>
-        ) : null}
+        {pending ? null : (
+          <>
+            {loading && !data ? (
+              <p className="mt-4 text-sm text-slate-400">Loading the rules…</p>
+            ) : null}
+            {rules.length > 0 ? (
+              <ol className="mt-4 space-y-3">
+                {rules.map((rule, index) => (
+                  <li
+                    key={rule.id}
+                    className="rounded-lg border border-ink-700 bg-ink-900/50 p-3"
+                  >
+                    <p className="text-sm font-semibold text-white">
+                      <span className="mr-1.5 text-ink-400">{index + 1}.</span>
+                      {rule.title}
+                    </p>
+                    {rule.description ? (
+                      <p className="mt-0.5 text-xs leading-relaxed text-slate-400">
+                        {rule.description}
+                      </p>
+                    ) : null}
+                  </li>
+                ))}
+              </ol>
+            ) : null}
+            {questions.length > 0 ? (
+              <div className="mt-5 space-y-4">
+                {questions.map((question, questionIndex) => (
+                  <fieldset key={question.id}>
+                    <legend className="text-sm font-medium text-[#dbdee1]">
+                      {question.prompt}
+                    </legend>
+                    <div className="mt-2 space-y-1.5">
+                      {question.options.map((option, optionIndex) => (
+                        <label
+                          key={option}
+                          className="flex cursor-pointer items-center gap-2 rounded-md border border-ink-700 bg-ink-900/40 px-2.5 py-2 text-sm text-slate-300 transition hover:border-tide-400/50"
+                        >
+                          <input
+                            type="radio"
+                            name={`onboarding-${question.id}-${questionIndex}`}
+                            checked={answers[question.id] === optionIndex}
+                            onChange={() =>
+                              setAnswers((current) => ({
+                                ...current,
+                                [question.id]: optionIndex,
+                              }))
+                            }
+                            className="accent-tide-400"
+                          />
+                          {option}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                ))}
+              </div>
+            ) : null}
+          </>
+        )}
         {error ? (
           <p
             role="alert"
@@ -170,12 +208,20 @@ export function OnboardingGate() {
           </p>
         ) : null}
         <div className="mt-5 flex items-center justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
-            Not now
-          </Button>
-          <Button type="button" disabled={busy || !ready} onClick={() => void accept()}>
-            {busy ? 'Saving…' : 'Accept rules'}
-          </Button>
+          {pending ? (
+            <Button type="button" onClick={() => setOpen(false)}>
+              Close
+            </Button>
+          ) : (
+            <>
+              <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
+                Not now
+              </Button>
+              <Button type="button" disabled={busy || !ready} onClick={() => void accept()}>
+                {busy ? 'Saving…' : 'Accept rules'}
+              </Button>
+            </>
+          )}
         </div>
       </div>
     </div>

@@ -24,7 +24,9 @@ A real 1:1 copy needs four kinds of parity at the same time:
 Cove already matches Discord's core for small groups: servers, channels, roles,
 text chat, forums, reactions, polls, voice rooms, DMs, group DMs, friends,
 moderation, AutoMod, server events, banners, stickers, soundboard, stage
-channels and membership screening. The gaps below are real.
+channels, membership screening with a review queue, and the first part of the
+bot platform (gateway, slash commands, interaction responses). The gaps below
+are real.
 
 ## Remaining areas
 
@@ -80,9 +82,8 @@ channels and membership screening. The gaps below are real.
 - **Welcome screen**: choose channels new people see, with a short server
   description (Cove has server onboarding rules and questions, not the
   Discord welcome screen editor).
-- **Membership review queue**: Discord can send rule answers to a review
-  queue before a person joins. Cove currently accepts answers and lets the
-  person in; an approve/deny queue and applicant DMs are missing.
+- **Applicant direct messages**: the review queue approves or denies with a
+  live notice, but staff cannot open a DM with an applicant before deciding.
 - **Server levels and boosts**: boost tiers, extra upload limits, vanity URL,
   boost-only roles and perks, boost progress bar.
 - **Server subscriptions and store channels**: paid roles and server
@@ -99,11 +100,11 @@ channels and membership screening. The gaps below are real.
 
 ### 4. Bots and the developer platform
 
-- **Bot gateway**: a WebSocket gateway with sharding, intents, heartbeats and
-  resume, so bots can react to events in real time (Cove has bot accounts,
-  tokens and an HTTP API only).
-- **Slash commands and context menu commands**: register commands, send
-  choices, handle interactions and respond with messages or modals.
+- **Bot gateway extras**: the gateway, heartbeats, message dispatches and
+  slash commands exist ([`BOT_PLATFORM.md`](BOT_PLATFORM.md)); sharding,
+  intents, resume/session replay and presence updates are missing.
+- **Slash command extras and context menus**: choices, optional options,
+  autocomplete, modals and user/message context menu commands are missing.
 - **Message components and modals API**: buttons, selects, forms and
   autocomplete end to end.
 - **Webhooks**: create, execute and edit messages through a webhook URL,
@@ -203,27 +204,29 @@ channels and membership screening. The gaps below are real.
 | Phase | Focus | Why first |
 | --- | --- | --- |
 | 0 (done) | Stages, onboarding/screening, server-side sound length check | Closes two large community gaps with the current mesh design |
-| 1 | Membership review queue, welcome screen, announcement channels, threads list, per-channel notification overrides, channel topics everywhere, message forwarding | Small, visible parity items that do not need new infrastructure |
-| 2 | Bot platform: gateway, slash commands, components, webhooks, OAuth2 install | Turns bots into real apps and unlocks the ecosystem |
-| 3 | SFU voice: receive-only listeners, rooms over 8, stages over 16, Go Live, noise suppression, larger soundboard limits | Removes the biggest scale limits and makes stages work for large audiences |
+| 0.5 (done) | Membership review queue, bot gateway and slash commands, SFU voice plan | Review closes the screening loop; the gateway starts the ecosystem; the SFU plan makes the next voice step concrete |
+| 1 | Welcome screen, announcement channels, threads list, per-channel notification overrides, channel topics everywhere, message forwarding | Small, visible parity items that do not need new infrastructure |
+| 2 | Bot platform: webhooks, embeds, components, command choices, gateway resume, OAuth2 install | Turns bots into real apps and unlocks the ecosystem |
+| 3 | SFU voice: receive-only listeners, rooms over 8, stages over 16, Go Live, noise suppression, larger soundboard limits (see [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md)) | Removes the biggest scale limits and makes stages work for large audiences |
 | 4 | Activities, embedded apps, bot marketplace, global emoji/sticker packs, boosts and subscriptions | Community and monetisation features that depend on the bot and voice work |
 | 5 | Native mobile apps, macOS/Linux desktop, localization, accessibility | Wider reach and daily-use parity |
 | 6 | Advanced safety (raid protection, appeals, age assurance), compliance, infrastructure at scale | Long-term trust and growth work |
 
 ## Near-term follow-ups after this batch
 
-1. Stage: use an SFU or a receive-only peer path so listeners do not open a
-   microphone sender at all; raise the stage cap above 16 and speakers above 8.
-2. Stage: add a "request to speak" queue visible to moderators, stage
-   moderator roles, and a text room tied to each stage.
-3. Onboarding: add a review queue where owners approve or deny applicants and
-   send them a direct message; add a welcome screen editor.
-4. Onboarding: show a "rules accepted" badge in the member list and let
-   owners see each member's answers in Server settings.
+1. Bot platform: add webhooks, embeds, message components, command choices
+   and gateway resume/session replay (see [`NEXT_BATCH.md`](NEXT_BATCH.md)).
+2. Community: add the welcome screen editor, stage talk-on queue and text
+   room, thread browser and per-channel notification overrides.
+3. Review queue: let staff open a DM with an applicant before approving or
+   denying, and show a "rules accepted" badge in the member list.
+4. Voice: run the SFU phase 0 spike from
+   [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md), then give stage listeners a
+   receive-only path and raise the stage cap above 16.
 5. Soundboard: add per-user soundboards and preview playback inside the
    picker; keep the server length check as the source of truth.
-6. Add the parity test count to CI docs when the next batch lands, and keep
-   this roadmap updated after each release.
+6. Keep this roadmap and [`NEXT_BATCH.md`](NEXT_BATCH.md) updated after each
+   batch lands.
 
 ## How to read progress
 

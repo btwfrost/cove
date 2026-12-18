@@ -1,4 +1,5 @@
 import type {
+  BotCommand,
   ChannelAccess,
   ForumPost,
   ForumSort,
@@ -24,11 +25,16 @@ export const messagesApi = {
     ),
   channelAccess: (channelId: string) =>
     request<ChannelAccess>(`/channels/${channelId}/access`),
+  channelCommands: (channelId: string) =>
+    request<{ commands: BotCommand[] }>(`/channels/${channelId}/commands`),
   sendMessage: (channelId: string, body: { content: string; id: string; mediaIds?: string[] }) =>
-    request<{ message: Message }>(`/channels/${channelId}/messages`, {
-      method: 'POST',
-      body: json(body),
-    }),
+    request<{ message?: Message; pending?: boolean; interaction?: { id: string } }>(
+      `/channels/${channelId}/messages`,
+      {
+        method: 'POST',
+        body: json(body),
+      },
+    ),
   sendSticker: (channelId: string, stickerId: string) =>
     request<{ message: Message }>(`/channels/${channelId}/messages`, {
       method: 'POST',

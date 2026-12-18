@@ -3,6 +3,7 @@ import { channelAccess } from './perms.mjs';
 import { BUS_ON, forwardEvent, remoteOnlineIds } from './bus.mjs';
 import { all } from './db.mjs';
 import { friendIds } from './friends.mjs';
+import { gatewayFrameFor, isGatewayFrame } from './botEvents.mjs';
 
 /** @type {Map<string, Set<import('ws').WebSocket>>} */
 const sockets = new Map();
@@ -140,9 +141,15 @@ export function localOnlineIds() {
 }
 
 function send(ws, payload) {
-  if (ws.readyState === 1) {
-    ws.send(JSON.stringify(payload));
+  if (ws.readyState !== 1) return;
+  let out = payload;
+  // A bot socket speaks the gateway protocol, not the browser event names.
+  // This runs on local delivery and on events forwarded from other machines.
+  if (ws.coveIsBot === true && !isGatewayFrame(payload)) {
+    out = gatewayFrameFor(payload);
+    if (!out) return;
   }
+  ws.send(JSON.stringify(out));
 }
 
 /** Local delivery only. A forwarded event goes through this and stops here. */

@@ -23,6 +23,13 @@ export function createSocketHandler({ ws, user, userId, isBot }) {
   async function handle(msg) {
     try {
       switch (msg.type) {
+        case 'heartbeat': {
+          if (ws.readyState === 1) {
+            ws.send(JSON.stringify({ type: 'heartbeat:ack', now: Date.now() }));
+          }
+          return;
+        }
+
         case 'status': {
           if (typeof msg.status !== 'string') return;
           if (!['online', 'idle', 'dnd', 'invisible'].includes(msg.status)) return;
@@ -97,9 +104,6 @@ export function createSocketHandler({ ws, user, userId, isBot }) {
   }
 
   return function onMessage(raw) {
-    // Bots listen. They act through the HTTPS API, which checks scopes.
-    if (isBot) return;
-
     let msg;
     try {
       msg = JSON.parse(String(raw));
@@ -107,6 +111,9 @@ export function createSocketHandler({ ws, user, userId, isBot }) {
       return;
     }
     if (!msg || typeof msg.type !== 'string') return;
+    // Bots listen. They act through the HTTPS API, which checks scopes; the
+    // only frame a bot may send is a gateway heartbeat.
+    if (isBot && msg.type !== 'heartbeat') return;
 
     const now = Date.now();
     if (msg.type === 'rtc') {

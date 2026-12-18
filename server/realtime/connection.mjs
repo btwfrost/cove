@@ -16,6 +16,7 @@ import { viewableChannelIds } from '../perms.mjs';
 import { guildIdsForUser, leaveAllRooms, roomSnapshot, roomSnapshotAll } from '../rooms.mjs';
 import { forgetRemoteVoice } from '../bus.mjs';
 import { take } from '../rate.mjs';
+import { sendBotReady } from '../botGateway.mjs';
 import { announce, endCallIfEmpty, syncCallActive } from './roomAccess.mjs';
 import { authenticateSocket, clientIp } from './requestAuth.mjs';
 import { canOpenSocket, registerSocket, unregisterSocket } from './state.mjs';
@@ -123,6 +124,7 @@ export async function handleConnection(ws, request) {
       voice: roomSnapshot().filter((entry) => visibleChannels.has(entry.channelId)),
     }),
   );
+  if (isBot) void sendBotReady(ws, user).catch(() => undefined);
 
   // Then the same view with the other regions' people and voice seats added.
   void regions.then((answer) => {

@@ -9,9 +9,12 @@ const PNG = Buffer.from(
 );
 
 function wavBytes() {
-  const data = Buffer.alloc(44);
+  // One second of 8-bit mono silence at 8000 Hz, so the server can read the
+  // real clip length from the header.
+  const samples = 8000;
+  const data = Buffer.alloc(44 + samples);
   data.write('RIFF', 0, 'latin1');
-  data.writeUInt32LE(36, 4);
+  data.writeUInt32LE(36 + samples, 4);
   data.write('WAVE', 8, 'latin1');
   data.write('fmt ', 12, 'latin1');
   data.writeUInt32LE(16, 16);
@@ -22,7 +25,7 @@ function wavBytes() {
   data.writeUInt16LE(1, 32);
   data.writeUInt16LE(8, 34);
   data.write('data', 36, 'latin1');
-  data.writeUInt32LE(0, 40);
+  data.writeUInt32LE(samples, 40);
   return data;
 }
 

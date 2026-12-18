@@ -3,6 +3,7 @@ import { Plus, Reply, Send, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useDraft } from '../../lib/drafts';
 import { guildById, useApp } from '../../lib/store';
+import type { BotCommand } from '../../lib/types';
 import { sendGif, sendMessage, type ReplyTarget } from '../../lib/chat';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { PollComposer } from './pollComposer';
@@ -36,10 +37,13 @@ export function Composer({
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [gifOpen, setGifOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
+  const [commands, setCommands] = useState<BotCommand[]>([]);
+  const fetchedCommandsFor = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const typingAt = useRef(0);
   const narrow = useMediaQuery('(max-width: 359px)');
-  const members = useApp((state) => guildById(state, state.activeGuildId)?.members ?? []);
+  const guild = useApp((state) => guildById(state, state.activeGuildId));
+  const members = useMemo(() => guild?.members ?? [], [guild]);
   const me = useApp((state) => state.user);
   const people = useMemo<MentionPerson[]>(
     () =>
@@ -68,12 +72,61 @@ export function Composer({
     onPicked: autoGrow,
   });
 
+  const commandQuery = /^\/([a-z0-9_-]*)$/.exec(value)?.[1] ?? null;
+  const commandChannel = Boolean(
+    guild?.channels.some((channel) => channel.id === channelId && channel.type === 'text'),
+  );
+
+  const matchingCommands =
+    commandQuery === null
+      ? []
+      : commands.filter((command) => command.name.startsWith(commandQuery)).slice(0, 8);
+
+  useEffect(() => {
+    if (
+      commandQuery === null ||
+      !commandChannel ||
+      fetchedCommandsFor.current === channelId
+    ) {
+      return;
+    }
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      api
+        .channelCommands(channelId)
+        .then(({ commands: list }) => {
+          if (!alive) return;
+          fetchedCommandsFor.current = channelId;
+          setCommands(list);
+        })
+        .catch(() => undefined);
+    }, 100);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [channelId, commandQuery, commandChannel]);
+
+  function pickCommand(name: string) {
+    const next = `/${name} `;
+    setValue(next);
+    requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(next.length, next.length);
+      autoGrow();
+    });
+  }
+
   useEffect(() => {
     setValue('');
     setMedia([]);
     setEmojiOpen(false);
     setGifOpen(false);
     setPollOpen(false);
+    setCommands([]);
+    fetchedCommandsFor.current = null;
     clearMention();
     // A phone must not open the keyboard just because a channel was picked.
     // A mouse or trackpad still gets the caret, as before.
@@ -179,6 +232,30 @@ export function Composer({
       {...dragHandlers}
     >
       <DropOverlay active={dragging} />
+      {commandQuery !== null && matchingCommands.length > 0 ? (
+        <div
+          role="listbox"
+          aria-label="Bot commands"
+          className="absolute bottom-full left-4 z-20 mb-1 w-[min(28rem,calc(100%-2rem))] overflow-hidden rounded-lg border border-ink-700 bg-ink-800 shadow-panel"
+        >
+          {matchingCommands.map((command) => (
+            <button
+              key={`${command.botId}:${command.name}`}
+              type="button"
+              role="option"
+              aria-selected={false}
+              onClick={() => pickCommand(command.name)}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition hover:bg-ink-700"
+            >
+              <span className="shrink-0 font-semibold text-tide-300">/{command.name}</span>
+              <span className="min-w-0 flex-1 truncate text-xs text-slate-400">
+                {command.description}
+              </span>
+              <span className="shrink-0 text-[10px] text-ink-400">@{command.botUsername}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       {suggestions.length > 0 ? (
         <MentionMenu people={suggestions} active={mentionIndex} onPick={pickMention} />
       ) : null}
@@ -243,6 +320,15 @@ export function Composer({
           }}
           onBlur={() => window.setTimeout(() => clearMention(), 120)}
           onKeyDown={(event) => {
+            if (
+              commandQuery !== null &&
+              matchingCommands.length > 0 &&
+              (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey))
+            ) {
+              event.preventDefault();
+              pickCommand(matchingCommands[0].name);
+              return;
+            }
             if (mentionKeyDown(event)) return;
             if (event.key === 'Enter' && !event.shiftKey) {
               event.preventDefault();

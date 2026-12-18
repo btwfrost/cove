@@ -12,6 +12,7 @@ import { recentChannelPage, shapeChannelPage } from '../../messagePage.mjs';
 import { publicUserFromSession } from '../../public.mjs';
 import { enforceAutoMod } from '../../automod.mjs';
 import { needsScreening } from '../../screening.mjs';
+import { invokeBotCommand, listCommandsForChannel } from '../../botCommands.mjs';
 
 /** Channel message pages, replies and sending. */
 export function registerChannelMessages(router, ctx) {
@@ -51,6 +52,13 @@ export function registerChannelMessages(router, ctx) {
     const channel = await channelVisible(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
     res.json(await channelAccessFlags(channel.id, channel.guild_id, req.user.id));
+  });
+
+  // Slash commands from bots installed in this server.
+  router.get('/channels/:channelId/commands', requireAuth, async (req, res) => {
+    const channel = await channelVisible(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    res.json({ commands: await listCommandsForChannel(channel) });
   });
 
   // One thread: the parent and its replies, oldest first.
@@ -170,6 +178,24 @@ export function registerChannelMessages(router, ctx) {
 
     if (!rateLimit(`msg:${req.user.id}`, 12, 10_000)) {
       return fail(res, 429, 'Slow down a moment.');
+    }
+
+    // A slash command goes to the bot that registered it, not into chat. A
+    // command with files, a sticker or a reply stays a normal message.
+    const slash = /^\/([a-z0-9_-]{1,32})(?:\s+([\s\S]*))?$/.exec(content);
+    if (slash && !replyToRequested && mediaIds.length === 0 && !gifIn && !stickerId) {
+      const result = await invokeBotCommand({
+        channel,
+        user: req.user,
+        name: slash[1],
+        options: slash[2] ?? '',
+        now,
+        rateLimit,
+      });
+      if (result) {
+        if (!result.ok) return fail(res, result.status, result.error);
+        return res.status(202).json({ pending: true, interaction: result.interaction });
+      }
     }
 
     const requested = String(req.body?.id ?? '');

@@ -126,11 +126,15 @@ export function addGuildMemberRoutes(router, deps) {
         'SELECT 1 FROM guild_members WHERE guild_id = $1 AND user_id = $2 FOR UPDATE',
         [guildId, userId],
       );
-      await client.query('UPDATE guild_members SET role = $1 WHERE guild_id = $2 AND user_id = $3', [
+      await client.query('UPDATE guild_members SET role = $1, pending_review = FALSE WHERE guild_id = $2 AND user_id = $3', [
         role,
         guildId,
         userId,
       ]);
+      await client.query(
+        'DELETE FROM guild_review_requests WHERE guild_id = $1 AND user_id = $2 AND status = \'pending\'',
+        [guildId, userId],
+      );
     });
     const named = await one('SELECT display_name FROM users WHERE id = $1', [userId]);
     await auditLog(
@@ -372,12 +376,16 @@ export function addGuildMemberRoutes(router, deps) {
 
     await tx(async (client) => {
       await client.query(
-        'UPDATE guild_members SET role = $1 WHERE guild_id = $2 AND user_id = $3',
+        'UPDATE guild_members SET role = $1, pending_review = FALSE WHERE guild_id = $2 AND user_id = $3',
         [ROLE_ADMIN, guildId, req.user.id],
       );
       await client.query(
-        'UPDATE guild_members SET role = $1 WHERE guild_id = $2 AND user_id = $3',
+        'UPDATE guild_members SET role = $1, pending_review = FALSE WHERE guild_id = $2 AND user_id = $3',
         [ROLE_OWNER, guildId, userId],
+      );
+      await client.query(
+        "DELETE FROM guild_review_requests WHERE guild_id = $1 AND status = 'pending' AND user_id IN ($2, $3)",
+        [guildId, req.user.id, userId],
       );
       await client.query('UPDATE guilds SET owner_id = $1 WHERE id = $2', [userId, guildId]);
     });

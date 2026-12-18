@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import { all, one, run, tx } from '../../db.mjs';
 import { guildAccess } from '../../perms.mjs';
 import { adminNeedsTwoFactor } from './shared.mjs';
-import { sendToUsers } from '../../hub.mjs';
+import { broadcastGuild, sendToUser, sendToUsers } from '../../hub.mjs';
+import { mediaUrl } from '../../public.mjs';
 
 const MAX_RULES = 20;
 const MAX_RULE_TITLE = 80;
@@ -56,28 +57,88 @@ async function loadQuestions(guildId) {
   return rows.map(questionView);
 }
 
-/** Tell every plain member whether they must accept the rules right now. */
+/** Tell every plain member whether they must accept the rules or wait for review. */
 async function notifyScreening(guildId) {
   const rows = await all(
-    `SELECT m.user_id,
-            (g.screening_enabled AND NOT EXISTS (
+    `SELECT m.user_id, m.pending_review,
+            (m.pending_review OR (g.screening_enabled AND NOT EXISTS (
               SELECT 1 FROM guild_rule_acceptances a
                WHERE a.guild_id = g.id AND a.user_id = m.user_id
-            )) AS required
+            ))) AS required
        FROM guild_members m
        JOIN guilds g ON g.id = m.guild_id
       WHERE m.guild_id = $1 AND m.role = 'member'`,
     [guildId],
   );
-  const need = rows.filter((row) => row.required).map((row) => row.user_id);
-  const free = rows.filter((row) => !row.required).map((row) => row.user_id);
-  if (need.length) sendToUsers(need, { type: 'guild:screening', guildId, screeningRequired: true });
-  if (free.length) sendToUsers(free, { type: 'guild:screening', guildId, screeningRequired: false });
+  const need = rows.filter((row) => row.required);
+  const free = rows.filter((row) => !row.required);
+  for (const row of need) {
+    sendToUser(row.user_id, {
+      type: 'guild:screening',
+      guildId,
+      screeningRequired: true,
+      reviewPending: Boolean(row.pending_review),
+    });
+  }
+  if (free.length) {
+    sendToUsers(
+      free.map((row) => row.user_id),
+      { type: 'guild:screening', guildId, screeningRequired: false, reviewPending: false },
+    );
+  }
+}
+
+/** Pending join requests with the answers each member gave. */
+async function loadReviewQueue(guildId) {
+  const requests = await all(
+    `SELECT m.user_id, u.username, u.display_name, u.avatar_color, u.avatar_media_id,
+            COALESCE(r.created_at, m.joined_at) AS created_at
+       FROM guild_members m
+       JOIN users u ON u.id = m.user_id
+       LEFT JOIN guild_review_requests r
+         ON r.guild_id = m.guild_id AND r.user_id = m.user_id AND r.status = 'pending'
+      WHERE m.guild_id = $1 AND m.role = 'member' AND m.pending_review = TRUE
+      ORDER BY COALESCE(r.created_at, m.joined_at) ASC, u.username ASC`,
+    [guildId],
+  );
+  if (requests.length === 0) return [];
+  const answers = await all(
+    `SELECT a.user_id, q.prompt, q.options, a.option_index
+       FROM guild_onboarding_answers a
+       JOIN guild_onboarding_questions q ON q.id = a.question_id
+      WHERE a.guild_id = $1
+      ORDER BY q.position, q.created_at`,
+    [guildId],
+  );
+  const byUser = new Map();
+  for (const row of answers) {
+    let options = row.options;
+    if (!Array.isArray(options)) {
+      try {
+        options = JSON.parse(String(options ?? '[]'));
+      } catch {
+        options = [];
+      }
+    }
+    const answer = Array.isArray(options) ? String(options[row.option_index] ?? '') : '';
+    const list = byUser.get(row.user_id) ?? [];
+    list.push({ prompt: row.prompt, answer });
+    byUser.set(row.user_id, list);
+  }
+  return requests.map((row) => ({
+    userId: row.user_id,
+    username: row.username,
+    displayName: row.display_name,
+    avatarColor: row.avatar_color,
+    avatarUrl: mediaUrl(row.avatar_media_id),
+    createdAt: Number(row.created_at) || 0,
+    answers: byUser.get(row.user_id) ?? [],
+  }));
 }
 
 /** Server rules, join questions and membership screening acceptance. */
 export function addGuildOnboardingRoutes(router, deps) {
-  const { requireAuth, fail, rateLimit, now, membership, auditLog } = deps;
+  const { requireAuth, fail, rateLimit, now, membership, auditLog, afterMembershipChange } = deps;
 
   async function manager(guildId, user, res) {
     const access = await guildAccess(guildId, user.id, 'manageGuild');
@@ -96,9 +157,10 @@ export function addGuildOnboardingRoutes(router, deps) {
   // Members read the rules they must accept. Managers read the same page to
   // edit the rules and questions.
   router.get('/guilds/:guildId/onboarding', requireAuth, async (req, res) => {
-    const guild = await one('SELECT id, screening_enabled FROM guilds WHERE id = $1', [
-      req.params.guildId,
-    ]);
+    const guild = await one(
+      'SELECT id, screening_enabled, screening_review FROM guilds WHERE id = $1',
+      [req.params.guildId],
+    );
     if (!guild) return fail(res, 404, 'Server not found.');
     const mine = await membership(guild.id, req.user.id);
     if (!mine) return fail(res, 404, 'Server not found.');
@@ -118,9 +180,11 @@ export function addGuildOnboardingRoutes(router, deps) {
     for (const row of answerRows) answers[row.question_id] = Number(row.option_index);
     res.json({
       screeningEnabled: Boolean(guild.screening_enabled),
+      reviewEnabled: Boolean(guild.screening_review),
       rules,
       questions,
       accepted: Boolean(accepted),
+      pending: Boolean(mine.pending_review),
       answers,
     });
   });
@@ -162,10 +226,19 @@ export function addGuildOnboardingRoutes(router, deps) {
           [rule.id, req.params.guildId, rule.title, rule.description, index, stamp],
         );
       }
-      // New rules mean everyone reads and accepts them again.
+      // New rules mean everyone reads and accepts them again. A pending
+      // request also starts again, so the member can submit fresh answers.
       await client.query('DELETE FROM guild_rule_acceptances WHERE guild_id = $1', [
         req.params.guildId,
       ]);
+      await client.query(
+        "UPDATE guild_members SET pending_review = FALSE WHERE guild_id = $1 AND role = 'member' AND pending_review = TRUE",
+        [req.params.guildId],
+      );
+      await client.query(
+        "DELETE FROM guild_review_requests WHERE guild_id = $1 AND status = 'pending'",
+        [req.params.guildId],
+      );
     });
     await auditLog(
       req.params.guildId,
@@ -226,6 +299,14 @@ export function addGuildOnboardingRoutes(router, deps) {
       await client.query('DELETE FROM guild_rule_acceptances WHERE guild_id = $1', [
         req.params.guildId,
       ]);
+      await client.query(
+        "UPDATE guild_members SET pending_review = FALSE WHERE guild_id = $1 AND role = 'member' AND pending_review = TRUE",
+        [req.params.guildId],
+      );
+      await client.query(
+        "DELETE FROM guild_review_requests WHERE guild_id = $1 AND status = 'pending'",
+        [req.params.guildId],
+      );
     });
     await auditLog(
       req.params.guildId,
@@ -241,9 +322,25 @@ export function addGuildOnboardingRoutes(router, deps) {
   router.patch('/guilds/:guildId/onboarding', requireAuth, async (req, res) => {
     const access = await manager(req.params.guildId, req.user, res);
     if (!access) return;
-    const wants = req.body?.screeningEnabled;
-    if (typeof wants !== 'boolean') return fail(res, 400, 'Say whether screening is on or off.');
-    if (wants) {
+    const rawScreening = req.body?.screeningEnabled;
+    const rawReview = req.body?.reviewEnabled;
+    if (typeof rawScreening !== 'boolean' && typeof rawReview !== 'boolean') {
+      return fail(res, 400, 'Say whether screening is on or off.');
+    }
+    const current = await one(
+      'SELECT screening_enabled, screening_review FROM guilds WHERE id = $1',
+      [req.params.guildId],
+    );
+    if (!current) return fail(res, 404, 'Server not found.');
+    const screening = typeof rawScreening === 'boolean' ? rawScreening : Boolean(current.screening_enabled);
+    let review = typeof rawReview === 'boolean' ? rawReview : Boolean(current.screening_review);
+    if (typeof rawScreening === 'boolean' && !screening && typeof rawReview !== 'boolean') {
+      review = false;
+    }
+    if (review && !screening) {
+      return fail(res, 400, 'Turn on membership screening before you turn on review.');
+    }
+    if (screening) {
       const count = await one('SELECT count(*)::int AS n FROM guild_rules WHERE guild_id = $1', [
         req.params.guildId,
       ]);
@@ -251,22 +348,161 @@ export function addGuildOnboardingRoutes(router, deps) {
         return fail(res, 400, 'Add at least one rule before you turn on membership screening.');
       }
     }
+    const stamp = now();
+    const releasing = Boolean(current.screening_review) && !review;
     await tx(async (client) => {
       await client.query('SELECT id FROM guilds WHERE id = $1 FOR UPDATE', [req.params.guildId]);
-      await client.query('UPDATE guilds SET screening_enabled = $1 WHERE id = $2', [
-        wants,
-        req.params.guildId,
-      ]);
+      await client.query(
+        'UPDATE guilds SET screening_enabled = $1, screening_review = $2 WHERE id = $3',
+        [screening, review, req.params.guildId],
+      );
+      if (releasing) {
+        // Turning review off accepts the members who already sent their answers.
+        await client.query(
+          `INSERT INTO guild_rule_acceptances (guild_id, user_id, accepted_at)
+           SELECT guild_id, user_id, $2 FROM guild_members
+            WHERE guild_id = $1 AND pending_review = TRUE
+           ON CONFLICT (guild_id, user_id) DO NOTHING`,
+          [req.params.guildId, stamp],
+        );
+        await client.query(
+          `UPDATE guild_review_requests
+              SET status = 'approved', decided_at = $2, decided_by = $3
+            WHERE guild_id = $1 AND status = 'pending'`,
+          [req.params.guildId, stamp, req.user.id],
+        );
+        await client.query(
+          'UPDATE guild_members SET pending_review = FALSE WHERE guild_id = $1 AND pending_review = TRUE',
+          [req.params.guildId],
+        );
+      }
     });
-    await auditLog(
-      req.params.guildId,
-      req.user.id,
-      'onboarding_settings',
-      req.params.guildId,
-      wants ? 'Membership screening on' : 'Membership screening off',
-    );
+    const note = `${screening ? 'Membership screening on' : 'Membership screening off'}${
+      review ? ', review on' : releasing ? ', review off and waiting members accepted' : ''
+    }`;
+    await auditLog(req.params.guildId, req.user.id, 'onboarding_settings', req.params.guildId, note);
     await notifyScreening(req.params.guildId);
-    res.json({ screeningEnabled: wants });
+    if (releasing) await broadcastGuild(req.params.guildId, { type: 'guild:review', guildId: req.params.guildId });
+    res.json({ screeningEnabled: screening, reviewEnabled: review });
+  });
+
+  // The review queue: every plain member whose answers wait for a decision.
+  router.get('/guilds/:guildId/onboarding/review', requireAuth, async (req, res) => {
+    const access = await manager(req.params.guildId, req.user, res);
+    if (!access) return;
+    res.json({ requests: await loadReviewQueue(req.params.guildId) });
+  });
+
+  router.post('/guilds/:guildId/onboarding/review/:userId/approve', requireAuth, async (req, res) => {
+    const guildId = req.params.guildId;
+    const targetId = req.params.userId;
+    const access = await manager(guildId, req.user, res);
+    if (!access) return;
+    const stamp = now();
+    let target = null;
+    let missing = false;
+    await tx(async (client) => {
+      await client.query('SELECT id FROM guilds WHERE id = $1 FOR UPDATE', [guildId]);
+      const found = await client.query(
+        `SELECT m.role, m.pending_review, u.username, u.display_name
+           FROM guild_members m JOIN users u ON u.id = m.user_id
+          WHERE m.guild_id = $1 AND m.user_id = $2
+          FOR UPDATE OF m`,
+        [guildId, targetId],
+      );
+      const row = found.rows[0];
+      if (!row || row.role !== 'member' || !row.pending_review) {
+        missing = true;
+        return;
+      }
+      target = row;
+      await client.query(
+        'UPDATE guild_members SET pending_review = FALSE WHERE guild_id = $1 AND user_id = $2',
+        [guildId, targetId],
+      );
+      await client.query(
+        `INSERT INTO guild_rule_acceptances (guild_id, user_id, accepted_at)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (guild_id, user_id) DO UPDATE SET accepted_at = EXCLUDED.accepted_at`,
+        [guildId, targetId, stamp],
+      );
+      await client.query(
+        `INSERT INTO guild_review_requests (id, guild_id, user_id, status, created_at, decided_at, decided_by)
+         VALUES ($1, $2, $3, 'approved', $4, $4, $5)
+         ON CONFLICT (guild_id, user_id) DO UPDATE
+            SET status = 'approved', decided_at = EXCLUDED.decided_at, decided_by = EXCLUDED.decided_by`,
+        [crypto.randomUUID(), guildId, targetId, stamp, req.user.id],
+      );
+    });
+    if (missing) return fail(res, 404, 'No join request from that person is waiting.');
+    await auditLog(guildId, req.user.id, 'onboarding_approve', targetId, target.username);
+    await notifyScreening(guildId);
+    const guild = await one('SELECT name FROM guilds WHERE id = $1', [guildId]);
+    sendToUser(targetId, {
+      type: 'guild:review-result',
+      guildId,
+      guildName: guild?.name ?? 'the server',
+      approved: true,
+    });
+    await broadcastGuild(guildId, { type: 'guild:review', guildId });
+    res.json({ ok: true, approved: true, userId: targetId });
+  });
+
+  router.post('/guilds/:guildId/onboarding/review/:userId/deny', requireAuth, async (req, res) => {
+    const guildId = req.params.guildId;
+    const targetId = req.params.userId;
+    const access = await manager(guildId, req.user, res);
+    if (!access) return;
+    const stamp = now();
+    let target = null;
+    let missing = false;
+    await tx(async (client) => {
+      await client.query('SELECT id FROM guilds WHERE id = $1 FOR UPDATE', [guildId]);
+      const found = await client.query(
+        `SELECT m.role, m.pending_review, u.username, u.display_name
+           FROM guild_members m JOIN users u ON u.id = m.user_id
+          WHERE m.guild_id = $1 AND m.user_id = $2
+          FOR UPDATE OF m`,
+        [guildId, targetId],
+      );
+      const row = found.rows[0];
+      if (!row || row.role !== 'member' || !row.pending_review) {
+        missing = true;
+        return;
+      }
+      target = row;
+      await client.query('DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
+        guildId,
+        targetId,
+      ]);
+      await client.query('DELETE FROM guild_rule_acceptances WHERE guild_id = $1 AND user_id = $2', [
+        guildId,
+        targetId,
+      ]);
+      await client.query('DELETE FROM guild_onboarding_answers WHERE guild_id = $1 AND user_id = $2', [
+        guildId,
+        targetId,
+      ]);
+      await client.query(
+        `INSERT INTO guild_review_requests (id, guild_id, user_id, status, created_at, decided_at, decided_by)
+         VALUES ($1, $2, $3, 'denied', $4, $4, $5)
+         ON CONFLICT (guild_id, user_id) DO UPDATE
+            SET status = 'denied', decided_at = EXCLUDED.decided_at, decided_by = EXCLUDED.decided_by`,
+        [crypto.randomUUID(), guildId, targetId, stamp, req.user.id],
+      );
+    });
+    if (missing) return fail(res, 404, 'No join request from that person is waiting.');
+    await auditLog(guildId, req.user.id, 'onboarding_deny', targetId, target.username);
+    const guild = await one('SELECT name FROM guilds WHERE id = $1', [guildId]);
+    await afterMembershipChange(guildId, targetId);
+    sendToUser(targetId, {
+      type: 'guild:review-result',
+      guildId,
+      guildName: guild?.name ?? 'the server',
+      approved: false,
+    });
+    await broadcastGuild(guildId, { type: 'guild:review', guildId });
+    res.json({ ok: true, denied: true, userId: targetId });
   });
 
   router.post('/guilds/:guildId/onboarding/accept', requireAuth, async (req, res) => {
@@ -274,7 +510,10 @@ export function addGuildOnboardingRoutes(router, deps) {
       return fail(res, 429, 'Too many tries. Wait a moment.');
     }
     const guildId = req.params.guildId;
-    const guild = await one('SELECT id, screening_enabled FROM guilds WHERE id = $1', [guildId]);
+    const guild = await one(
+      'SELECT id, screening_enabled, screening_review FROM guilds WHERE id = $1',
+      [guildId],
+    );
     const mine = guild ? await membership(guildId, req.user.id) : null;
     if (!guild || !mine) return fail(res, 404, 'Server not found.');
     if (!guild.screening_enabled) return res.json({ ok: true, accepted: true });
@@ -301,6 +540,7 @@ export function addGuildOnboardingRoutes(router, deps) {
 
     const stamp = now();
     let stale = false;
+    let pending = false;
     await tx(async (client) => {
       await client.query('SELECT id FROM guilds WHERE id = $1 FOR UPDATE', [guildId]);
       const currentRules = await client.query(
@@ -322,12 +562,43 @@ export function addGuildOnboardingRoutes(router, deps) {
         stale = true;
         return;
       }
-      await client.query(
-        `INSERT INTO guild_rule_acceptances (guild_id, user_id, accepted_at)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (guild_id, user_id) DO UPDATE SET accepted_at = EXCLUDED.accepted_at`,
-        [guildId, req.user.id, stamp],
+      const flags = await client.query(
+        'SELECT screening_enabled, screening_review FROM guilds WHERE id = $1',
+        [guildId],
       );
+      // Only plain members wait for review; owners and admins are exempt.
+      pending = Boolean(flags.rows[0]?.screening_review) && mine.role === 'member';
+      if (pending) {
+        // Review is on: keep answers for the queue and block posting until a
+        // moderator approves. Any old acceptance is cleared so it cannot skip.
+        await client.query(
+          'DELETE FROM guild_rule_acceptances WHERE guild_id = $1 AND user_id = $2',
+          [guildId, req.user.id],
+        );
+        await client.query(
+          'UPDATE guild_members SET pending_review = TRUE WHERE guild_id = $1 AND user_id = $2',
+          [guildId, req.user.id],
+        );
+        await client.query(
+          `INSERT INTO guild_review_requests (id, guild_id, user_id, status, created_at, decided_at, decided_by)
+           VALUES ($1, $2, $3, 'pending', $4, NULL, NULL)
+           ON CONFLICT (guild_id, user_id) DO UPDATE
+              SET status = 'pending', created_at = EXCLUDED.created_at,
+                  decided_at = NULL, decided_by = NULL`,
+          [crypto.randomUUID(), guildId, req.user.id, stamp],
+        );
+      } else {
+        await client.query('UPDATE guild_members SET pending_review = FALSE WHERE guild_id = $1 AND user_id = $2', [
+          guildId,
+          req.user.id,
+        ]);
+        await client.query(
+          `INSERT INTO guild_rule_acceptances (guild_id, user_id, accepted_at)
+           VALUES ($1, $2, $3)
+           ON CONFLICT (guild_id, user_id) DO UPDATE SET accepted_at = EXCLUDED.accepted_at`,
+          [guildId, req.user.id, stamp],
+        );
+      }
       await client.query(
         'DELETE FROM guild_onboarding_answers WHERE guild_id = $1 AND user_id = $2',
         [guildId, req.user.id],
@@ -342,6 +613,7 @@ export function addGuildOnboardingRoutes(router, deps) {
     });
     if (stale) return fail(res, 409, 'The server rules changed. Read them again.');
     await notifyScreening(guildId);
-    res.json({ ok: true, accepted: true });
+    if (pending) await broadcastGuild(guildId, { type: 'guild:review', guildId });
+    res.json({ ok: true, accepted: !pending, pending });
   });
 }

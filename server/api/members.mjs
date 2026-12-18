@@ -10,10 +10,10 @@ import { publicUser } from '../public.mjs';
 import { now } from './constants.mjs';
 
 export function membership(guildId, userId) {
-  return one('SELECT role FROM guild_members WHERE guild_id = $1 AND user_id = $2', [
-    guildId,
-    userId,
-  ]);
+  return one(
+    'SELECT role, pending_review FROM guild_members WHERE guild_id = $1 AND user_id = $2',
+    [guildId, userId],
+  );
 }
 
 /** Clears the room caches and tells the guild (and the person who left) about it.

@@ -1,11 +1,16 @@
 // Bot token API: profile, media upload and channel reads/writes.
 import crypto from 'node:crypto';
-import { all, one, run } from '../../db.mjs';
+import { all, one, run, tx } from '../../db.mjs';
 import { broadcastChannel } from '../../hub.mjs';
 import { publicUser } from '../../public.mjs';
 import { BITS, channelAccess, viewableChannelIds } from '../../perms.mjs';
 import { saveMedia } from '../../mediaStore.mjs';
 import { botFromRequest, botPayload, botScopes } from '../../bots.mjs';
+import {
+  COMMAND_NAME,
+  MAX_BOT_COMMANDS,
+  respondToInteraction,
+} from '../../botCommands.mjs';
 import {
   BOT_ACTIVITY_MS,
   MAX_CONTENT,
@@ -66,6 +71,61 @@ export function registerTokenRoutes(express, router, deps) {
 
   router.get('/bot/me', needs('read'), async (req, res) => {
     res.json({ bot: botPayload(req.bot), guilds: await serversFor(req.bot.id) });
+  });
+
+  // Gateway slash commands the bot registers for every server it is in.
+  router.get('/bot/commands', needs('read'), async (req, res) => {
+    const rows = await all(
+      'SELECT name, description FROM bot_commands WHERE bot_id = $1 ORDER BY name ASC',
+      [req.bot.id],
+    );
+    res.json({ commands: rows });
+  });
+
+  router.put('/bot/commands', needs('write'), async (req, res) => {
+    if (!rateLimit(`bot-commands:${req.bot.id}`, 20, 60_000)) {
+      return fail(res, 429, 'Too many command changes. Try again in a minute.');
+    }
+    const input = Array.isArray(req.body?.commands) ? req.body.commands : null;
+    if (!input || input.length > MAX_BOT_COMMANDS) {
+      return fail(res, 400, `List up to ${MAX_BOT_COMMANDS} commands.`);
+    }
+    const commands = [];
+    const names = new Set();
+    for (const item of input) {
+      const name = String(item?.name ?? '').trim().toLowerCase();
+      if (!COMMAND_NAME.test(name)) {
+        return fail(res, 400, 'Command names use 1 to 32 lowercase letters, numbers, dashes or underscores.');
+      }
+      if (names.has(name)) return fail(res, 400, `The command /${name} is listed twice.`);
+      const description = text(item?.description, 100);
+      if (!description) return fail(res, 400, `Give /${name} a short description.`);
+      names.add(name);
+      commands.push({ name, description });
+    }
+    const stamp = now();
+    await tx(async (client) => {
+      await client.query('DELETE FROM bot_commands WHERE bot_id = $1', [req.bot.id]);
+      for (const command of commands) {
+        await client.query(
+          'INSERT INTO bot_commands (id, bot_id, name, description, created_at) VALUES ($1, $2, $3, $4, $5)',
+          [crypto.randomUUID(), req.bot.id, command.name, command.description, stamp],
+        );
+      }
+    });
+    res.json({ commands });
+  });
+
+  // The bot answers an interaction from the gateway with one channel message.
+  router.post('/bot/interactions/:id/respond', needs('write'), async (req, res) => {
+    const result = await respondToInteraction({
+      bot: req.bot,
+      interactionId: req.params.id,
+      content: req.body?.content,
+      deps: { now, shapeMessage, rateLimit, MAX_CONTENT },
+    });
+    if (result.error) return fail(res, result.status, result.error);
+    res.status(result.status).json({ message: result.message });
   });
 
   // A bot token can update the same profile fields as its owner. Display name,

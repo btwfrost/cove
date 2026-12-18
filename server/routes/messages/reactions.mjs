@@ -1,5 +1,6 @@
 import { all, one, run } from '../../db.mjs';
 import { broadcastChannel, broadcastGuild } from '../../hub.mjs';
+import { needsScreening } from '../../screening.mjs';
 import { channelAccess, guildAccess, forgetPermissions } from '../../perms.mjs';
 import { evictDeniedVoice } from '../../realtime/voicePermissions.mjs';
 
@@ -26,6 +27,9 @@ export function registerReactions(router, ctx) {
     if (!channel) return fail(res, 404, 'Message not found.');
     if (await memberIsTimedOut(channel, req.user.id)) {
       return fail(res, 403, 'You are timed out in this server.');
+    }
+    if (channel.guild_id && (await needsScreening(channel.guild_id, req.user.id))) {
+      return fail(res, 403, 'Accept the server rules before reacting.');
     }
 
     const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'addReactions');

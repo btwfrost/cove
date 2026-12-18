@@ -42,6 +42,7 @@
     "check:ui:server-settings": "node scripts/checks/ui-followups.mjs server-settings",
     "check:ui:server-events": "node scripts/checks/ui-followups.mjs server-events",
     "check:ui:server-onboarding": "node scripts/checks/ui-followups.mjs server-onboarding",
+    "check:ui:server-review": "node scripts/checks/ui-followups.mjs server-review",
     "check:ui:server-stage": "node scripts/checks/ui-followups.mjs server-stage",
     "check:ui:group-settings": "node scripts/checks/ui-followups.mjs group-settings",
     "check:ui:group-chat": "node scripts/checks/ui-followups.mjs group-chat,group-safety",

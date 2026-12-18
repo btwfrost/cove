@@ -152,10 +152,32 @@ export type GuildOnboardingQuestion = {
 /** What this member sees on the server rules screen, plus their old answers. */
 export type GuildOnboarding = {
   screeningEnabled: boolean;
+  reviewEnabled: boolean;
   rules: GuildRule[];
   questions: GuildOnboardingQuestion[];
   accepted: boolean;
+  pending: boolean;
   answers: Record<string, number>;
+};
+
+/** One join request waiting in the server review queue. */
+export type GuildReviewRequest = {
+  userId: string;
+  username: string;
+  displayName: string;
+  avatarColor: string;
+  avatarUrl: string | null;
+  createdAt: number;
+  answers: { prompt: string; answer: string }[];
+};
+
+/** A slash command registered by a bot in this server. */
+export type BotCommand = {
+  name: string;
+  description: string;
+  botId: string;
+  botUsername: string;
+  botDisplayName: string;
 };
 
 /** One message a person kept for later. */
@@ -189,6 +211,8 @@ export type Guild = {
   role: Role;
   /** True when this member must accept the server rules before posting. */
   screeningRequired?: boolean;
+  /** True while a moderator still has to approve this member's join request. */
+  reviewPending?: boolean;
   channels: Channel[];
   /** Pictures this server lets people type as :name:. */
   emojis?: GuildEmoji[];

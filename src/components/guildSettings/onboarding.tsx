@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Plus, ShieldCheck, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { toast, useApp } from '../../lib/store';
-import type { Guild } from '../../lib/types';
+import type { Guild, GuildReviewRequest } from '../../lib/types';
 import { Button, Field, inputClass } from '../ui';
 
 type RuleDraft = { title: string; description: string };
@@ -20,6 +20,9 @@ export function OnboardingSettings({ guild }: { guild: Guild }) {
   const myId = useApp((state) => state.user?.id);
   const [loading, setLoading] = useState(true);
   const [screening, setScreening] = useState(false);
+  const [reviewEnabled, setReviewEnabled] = useState(false);
+  const [requests, setRequests] = useState<GuildReviewRequest[]>([]);
+  const [deciding, setDeciding] = useState<string | null>(null);
   const [rules, setRules] = useState<RuleDraft[]>([]);
   const [savedRules, setSavedRules] = useState<RuleDraft[]>([]);
   const [questions, setQuestions] = useState<QuestionDraft[]>([]);
@@ -38,6 +41,7 @@ export function OnboardingSettings({ guild }: { guild: Guild }) {
       .then((data) => {
         if (!alive) return;
         setScreening(Boolean(data.screeningEnabled));
+        setReviewEnabled(Boolean(data.reviewEnabled));
         const nextRules = data.rules.map((rule) => ({
           title: rule.title,
           description: rule.description ?? '',
@@ -64,13 +68,50 @@ export function OnboardingSettings({ guild }: { guild: Guild }) {
     };
   }, [guild.id]);
 
+  useEffect(() => {
+    if (!canEdit) {
+      setRequests([]);
+      return;
+    }
+    let alive = true;
+    const load = () => {
+      void api
+        .guildReviewQueue(guild.id)
+        .then(({ requests: list }) => {
+          if (alive) setRequests(list);
+        })
+        .catch(() => undefined);
+    };
+    load();
+    const onChange = (event: Event) => {
+      const detail = (event as CustomEvent<{ guildId?: string }>).detail;
+      if (!detail?.guildId || detail.guildId === guild.id) load();
+    };
+    window.addEventListener('cove:review-changed', onChange);
+    return () => {
+      alive = false;
+      window.removeEventListener('cove:review-changed', onChange);
+    };
+  }, [guild.id, canEdit]);
+
+  async function refreshQueue() {
+    try {
+      const { requests: list } = await api.guildReviewQueue(guild.id);
+      setRequests(list);
+    } catch {
+      /* the queue stays as it was */
+    }
+  }
+
   async function toggleScreening() {
     if (busy || !canEdit) return;
     const next = !screening;
     setBusy('screening');
     try {
-      const data = await api.setScreening(guild.id, next);
+      const data = await api.setScreening(guild.id, { screeningEnabled: next });
       setScreening(Boolean(data.screeningEnabled));
+      setReviewEnabled(Boolean(data.reviewEnabled));
+      if (!next) setRequests([]);
       toast(
         data.screeningEnabled
           ? 'New members now accept the rules before posting.'
@@ -81,6 +122,49 @@ export function OnboardingSettings({ guild }: { guild: Guild }) {
       toast(error instanceof Error ? error.message : 'Could not change screening.', 'error');
     } finally {
       setBusy(null);
+    }
+  }
+
+  async function toggleReview() {
+    if (busy || !canEdit || !screening) return;
+    const next = !reviewEnabled;
+    setBusy('review');
+    try {
+      const data = await api.setScreening(guild.id, { reviewEnabled: next });
+      setReviewEnabled(Boolean(data.reviewEnabled));
+      setScreening(Boolean(data.screeningEnabled));
+      if (!next) await refreshQueue();
+      toast(
+        data.reviewEnabled
+          ? 'New members wait for approval before they can post.'
+          : 'Join requests are approved automatically now.',
+        'success',
+      );
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not change review.', 'error');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function decide(request: GuildReviewRequest, approve: boolean) {
+    if (deciding) return;
+    setDeciding(request.userId);
+    try {
+      if (approve) await api.approveReview(guild.id, request.userId);
+      else await api.denyReview(guild.id, request.userId);
+      setRequests((current) => current.filter((entry) => entry.userId !== request.userId));
+      toast(
+        approve
+          ? `${request.displayName} can now post in this server.`
+          : `${request.displayName} was denied and removed.`,
+        'success',
+      );
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not update the request.', 'error');
+      await refreshQueue();
+    } finally {
+      setDeciding(null);
     }
   }
 
@@ -182,6 +266,106 @@ export function OnboardingSettings({ guild }: { guild: Guild }) {
           />
         </button>
       </div>
+
+      <div className="flex items-start justify-between gap-4 rounded-lg border border-ink-700 bg-ink-900/40 p-3">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-white">
+            Review new members before they can post
+          </p>
+          <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+            {screening
+              ? 'New members wait in the join requests queue after they answer the rules.'
+              : 'Turn on rule acceptance first, then review each join request.'}
+          </p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={reviewEnabled}
+          aria-label="Review new members before they can post"
+          disabled={!canEdit || busy !== null || !screening}
+          onClick={() => void toggleReview()}
+          className={`relative h-6 w-11 shrink-0 rounded-full transition disabled:opacity-50 ${
+            reviewEnabled ? 'bg-tide-400' : 'bg-ink-600'
+          }`}
+        >
+          <span
+            className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${
+              reviewEnabled ? 'left-[22px]' : 'left-0.5'
+            }`}
+          />
+        </button>
+      </div>
+
+      <section
+        aria-label="Join requests"
+        className="space-y-3 rounded-lg border border-ink-700 bg-ink-900/40 p-3"
+      >
+        <div>
+          <h3 className="text-sm font-semibold text-white">
+            Join requests{requests.length ? ` (${requests.length})` : ''}
+          </h3>
+          <p className="mt-0.5 text-xs text-slate-500">
+            {canEdit
+              ? 'Approve a member to let them post, or deny to remove them from the server.'
+              : 'Only staff with the manage server permission can answer join requests.'}
+          </p>
+        </div>
+        {requests.length === 0 ? (
+          <p className="text-xs text-slate-500">No requests are waiting.</p>
+        ) : (
+          <ul className="space-y-2">
+            {requests.map((request) => (
+              <li
+                key={request.userId}
+                className="space-y-2 rounded-md border border-ink-700/70 bg-ink-800/60 p-2.5"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-white">
+                      {request.displayName}
+                    </p>
+                    <p className="truncate text-xs text-slate-500">@{request.username}</p>
+                  </div>
+                  {canEdit ? (
+                    <div className="flex shrink-0 gap-2">
+                      <Button
+                        type="button"
+                        disabled={deciding === request.userId}
+                        aria-label={`Approve ${request.displayName}`}
+                        onClick={() => void decide(request, true)}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={deciding === request.userId}
+                        aria-label={`Deny ${request.displayName}`}
+                        onClick={() => void decide(request, false)}
+                      >
+                        Deny
+                      </Button>
+                    </div>
+                  ) : null}
+                </div>
+                {request.answers.length ? (
+                  <dl className="space-y-1 rounded bg-ink-900/50 px-2.5 py-2">
+                    {request.answers.map((answer, index) => (
+                      <div key={index} className="text-xs">
+                        <dt className="text-slate-500">{answer.prompt}</dt>
+                        <dd className="text-slate-200">{answer.answer || '—'}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : (
+                  <p className="text-xs text-slate-500">No join question answers.</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
 
       <section className="space-y-3 rounded-lg border border-ink-700 bg-ink-900/40 p-3">
         <div className="flex items-start justify-between gap-3">

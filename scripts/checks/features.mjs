@@ -41,6 +41,8 @@ import { runEventAndBannerChecks } from './features/specs/events.mjs';
 import { runStickerAndSoundboardChecks } from './features/specs/stickersSoundboard.mjs';
 import { runOnboardingChecks } from './features/specs/onboarding.mjs';
 import { runStageChecks } from './features/specs/stage.mjs';
+import { runReviewQueueChecks } from './features/specs/reviewQueue.mjs';
+import { runBotPlatformChecks } from './features/specs/botPlatform.mjs';
 
 const STEPS = [
   ['account.mjs — account and billing', runAccountAndBillingChecks],
@@ -72,6 +74,8 @@ const STEPS = [
   ['stickersSoundboard.mjs — stickers and soundboard', runStickerAndSoundboardChecks],
   ['onboarding.mjs — server rules and membership screening', runOnboardingChecks],
   ['stage.mjs — stage channels, hands and moderator controls', runStageChecks],
+  ['reviewQueue.mjs — membership review queue', runReviewQueueChecks],
+  ['botPlatform.mjs — bot gateway, slash commands and interactions', runBotPlatformChecks],
 ];
 
 function stopAt(step, error) {

@@ -149,8 +149,11 @@ export async function guildPayload(guildId, userId) {
     // True when this member must accept the server rules before posting or
     // joining voice. Owners and admins never wait on their own rules.
     screeningRequired: Boolean(
-      guild.screening_enabled && mine.role === ROLE_MEMBER && !acceptedRules,
+      mine.role === ROLE_MEMBER &&
+        (mine.pending_review || (guild.screening_enabled && !acceptedRules)),
     ),
+    // True while a moderator still has to approve this member's join request.
+    reviewPending: Boolean(mine.pending_review),
     channels,
     categories,
     members,

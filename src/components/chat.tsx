@@ -308,14 +308,16 @@ export function ChatView() {
               >
                 <Lock size={13} className="mt-0.5 shrink-0" />
                 <span className="min-w-0 flex-1">
-                  Accept the server rules to post in this server.
+                  {activeGuild.reviewPending
+                    ? 'Your join request is waiting for approval.'
+                    : 'Accept the server rules to post in this server.'}
                 </span>
                 <button
                   type="button"
                   onClick={() => window.dispatchEvent(new Event('cove:open-onboarding'))}
                   className="shrink-0 rounded bg-amber-300 px-2.5 py-1 text-xs font-semibold text-ink-900 transition hover:bg-amber-200"
                 >
-                  Read the rules
+                  {activeGuild.reviewPending ? 'View status' : 'Read the rules'}
                 </button>
               </div>
             ) : timedOut ? (

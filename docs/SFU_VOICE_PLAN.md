@@ -1,0 +1,268 @@
+# SFU voice plan
+
+This document is the plan for moving Cove voice from the peer-to-peer mesh to
+a Selective Forwarding Unit (SFU). An SFU receives each speaker's audio or
+video once and forwards it to every listener. That removes the mesh limits:
+today a room holds 8 people and a stage holds 16 people with 8 speakers,
+because every browser sends its media to every other browser.
+
+The goal is not only larger rooms. It is also:
+
+- receive-only stage listeners: an audience member never opens a microphone
+  or video sender;
+- Go Live streaming: one stream in, many viewers out;
+- screen share with tab or system audio;
+- room-level scale (hundreds of listeners) and better mobile battery life;
+- a path to noise suppression and video backgrounds without full mesh upload.
+
+The plan keeps the current mesh path as a fallback. Deployments without an
+SFU, and small calls, continue to work exactly as they do now.
+
+## Current state
+
+- Browsers use `RTCPeerConnection` in a full mesh. Each peer creates one
+  connection per other participant.
+- Signaling runs in `server/realtime/voiceHandlers.mjs` and the room state is
+  in `server/rooms.mjs`. Cross-machine presence uses `server/bus.mjs` with
+  internal peer posts, and voice seats are mirrored between Fly machines.
+- Permissions and admission (channel access, timeout, membership screening,
+  voice admission caps, stage speaker limits) are enforced on the Cove server
+  before a join or a seat change is announced.
+- Client voice code lives in `src/lib/voice/` with UI in
+  `src/components/chat/voiceStage.tsx` and the call dock.
+- Rooms are announced over the existing `/ws` socket. Media never touches the
+  Cove Node process today.
+
+## Recommended architecture
+
+Use a dedicated SFU product, not a hand-written media server in `server/`.
+
+### Option A: LiveKit (recommended for phase 1)
+
+- Open-source SFU with a managed cloud and a self-hostable single binary
+  (`livekit-server`, Go). Clients use `livekit-client` (WebRTC + WebSocket
+  signaling); servers mint short-lived JWT join tokens and can call the
+  LiveKit server API for room metadata, mute, remove participant, and webhooks.
+- Fits Cove's deployment: one SFU process per Fly region, close to the Cove
+  machine in the same region, with a shared Redis or NATS for multi-node SFU
+  later.
+- Gives receive-only listeners, stage roles, simulcast, dynacast, Go Live
+  (one stream to many viewers), screen share audio, noise suppression
+  (`RNNoise` / Krisp in client SDK), virtual backgrounds, end-to-end
+  encryption (optional), recording and webhooks out of the box.
+- License: Apache 2.0 for the server; client SDK is Apache 2.0. Cloud pricing
+  is per participant-minute; self-hosting avoids per-minute fees but needs
+  bandwidth and TURN/SFU capacity.
+
+### Option B: mediasoup (if we want a Node-native SFU we operate)
+
+- Node library with workers in C++. Full control over transports, producers
+  and consumers, and no extra product dependency. But Cove must build and
+  operate its own signaling, room lifecycle, TURN, multi-region placement,
+  client SDK, recording, and monitoring. More work and more failure modes.
+
+### Option C: Cloudflare Calls / Realtime
+
+- Managed SFU close to Cloudflare's edge; low operations cost, but a newer
+  API and a different data path from Fly. Good for a quick prototype, less
+  control over stage semantics and server-side permissions.
+
+**Choice:** phase 1 with LiveKit self-hosted on Fly (one SFU machine per
+active region), with a managed LiveKit Cloud fallback for regions without a
+self-hosted SFU. Keep the mesh code for small rooms and as the rollback path.
+
+## Target topology
+
+```
+Browser (Cove web app)
+  |  HTTPS + /ws (Cove API, permissions, signaling, room state)
+  v
+Cove app machine (region iad)  ---- internal bus ----  Cove app machine (region lhr)
+  |  LiveKit server API (server SDK, mint tokens, kick, mute)
+  v
+LiveKit SFU (region iad)  <-- WebRTC media (Opus audio, VP8/H264 video, screen) --> Browsers
+  |
+  +--> webhook events -> Cove /api/voice/events (participant joined/left, track published)
+```
+
+- Each Cove machine talks to the SFU in its own Fly region (`SFU_URL_IAD`,
+  `SFU_URL_LHR`, ...). The token includes the room name `channel:<channelId>`
+  and a region hint.
+- Cove remains the source of truth for who may join, speak, listen, or share.
+  The SFU is told about role changes and removals through its server API.
+- LiveKit webhooks update room state if a browser crashes or loses the
+  connection. The existing `/ws` room events stay for UI presence and other
+  clients; SFU participant events reconcile with them.
+
+## Data model and state
+
+No new user-facing tables are required for phase 1. Add operational fields
+where needed:
+
+- `channels.sfu_mode`: `inherit` (default), `mesh`, or `sfu`; a server-level
+  `guilds.voice_mode` can force mesh for self-hosted deployments without an
+  SFU.
+- `voice_participants` in memory stays the room snapshot. Extend it with
+  `transport: 'mesh' | 'sfu'`, `sfuIdentity`, and `role: 'speaker' | 'listener'`
+  so existing sockets and bus updates keep working.
+- A short-lived `voice_join_tokens` cache (in memory or the existing rate
+  limiter) prevents minting a token for every reconnect; the token itself
+  carries the grant and is never stored in a table.
+- Optional `voice_usage` table for minutes per guild/user (for plan limits,
+  operator metrics and cost control).
+
+## Signaling flow
+
+1. Client sends `voice:join` over `/ws` with `{channelId, sfu: true}`.
+2. Cove runs the existing admission checks: channel visibility, timeout,
+   screening, voice admission caps, stage role rules. On failure it returns
+   `voice:error` as today.
+3. Cove picks the SFU region, mints a LiveKit token:
+   - `identity = userId` (unique per user in the room);
+   - `room = channel:<channelId>`;
+   - `canPublish = true` only for speakers (listeners on a stage get
+     `canPublish: false`, so no sender is created);
+   - `canSubscribe = true`; `canPublishData = false` until needed;
+   - metadata includes `{role, displayName, avatarUrl, muted}`.
+4. Cove sends `voice:sfu` over `/ws` with `{url, token, mode}` and adds the
+   participant to the room snapshot with `transport: 'sfu'`.
+5. Client connects to LiveKit, publishes microphone (and camera/screen when
+   enabled), and subscribes to other tracks. Stage listeners connect with
+   `canPublish: false` and never call `getUserMedia`.
+6. Client sends `voice:state` updates (mute, deafen, speaking, camera/screen)
+   over `/ws` as it does now, and also listens for LiveKit track events.
+7. On leave, kick, ban, timeout, role change or stage move, Cove calls the
+   LiveKit server API to remove the participant or update permissions, and
+   sends the same `/ws` events as today.
+8. Reconnect: client refreshes `/ws` state, requests a new token if its
+   token expired (tokens live 2 hours), and rejoins the LiveKit room. A
+   short grace window (10 seconds) keeps the seat while the browser retries.
+
+Bus events between Cove machines need one new message: `voice:sfu-kick` with
+`{channelId, userId, reason}` so a kick on machine A removes the participant
+from the SFU in the same region; the SFU regional affinity means the join
+token's SFU host must be known to the machine that handles the kick, or the
+kick is routed over the internal bus to the owning machine.
+
+## Stage channels with an SFU
+
+- Stage model stays the same: speakers can publish audio, listeners cannot.
+- On `canPublish: false`, `livekit-client` does not create an audio sender.
+  This is the receive-only listener change.
+- Raise hand, invite to speak, move to audience map to LiveKit permission
+  updates (`canPublish` toggle) plus the existing stage events.
+- Speaker cap becomes a Cove policy (for example 8 speakers) independent of
+  room size; listener cap rises to hundreds per stage (bounded by SFU capacity
+  and plan limits).
+- Go Live uses LiveKit's simulcast and dynacast: one publisher, many viewers.
+
+## Security
+
+- SFU join tokens are short-lived (2 hours), bound to one room and one user,
+  signed with a per-region API secret, and only minted after Cove's normal
+  access checks succeed.
+- Never expose the LiveKit API secret to the browser. The browser receives
+  only the signed token and SFU URL.
+- SFU webhooks are verified with the LiveKit webhook signature; reject any
+  event without a valid signature and replay protection.
+- Participants are identified by Cove user id; the SFU cannot grant
+  permissions, only follow `canPublish` in the token.
+- Kick/ban/timeout/role changes revoke access at the SFU immediately; the
+  existing `/ws` eviction path must also call the SFU kick and not only
+  remove the participant from the local snapshot.
+- Network: run SFU machines with Fly private networking to Cove machines;
+  open only the WebRTC UDP port range and TLS/WSS on the SFU hostname.
+- Rate limits: join token minting shares the existing voice join budget;
+  token refresh is allowed for the same user and channel without counting as
+  a new join.
+- Optional E2EE (LiveKit supports it) for DMs and private rooms; note that
+  server-side bots/recording cannot read E2EE media.
+
+## Migration phases
+
+### Phase 0: spike and decision (1-2 days)
+
+- Deploy LiveKit on one Fly region with a test app; confirm WebRTC through
+  Fly and TURN over 443 in a restricted network.
+- Measure audio quality, join time and reconnect on two continents.
+- Decide managed vs self-hosted for phase 1; write the cost note.
+
+### Phase 1: DM and group calls (3-5 days)
+
+- Add server endpoints to mint SFU tokens for DM/group calls and a feature
+  flag (`SFU_DM=1`) that routes only new calls to the SFU.
+- Client voice module gets a transport abstraction (`mesh` and `sfu`);
+  shared UI call controls stay unchanged.
+- Keep mesh as the default until one week of staging use passes.
+
+### Phase 2: server voice rooms (1 week)
+
+- Route voice channels to the SFU when `channels.sfu_mode = 'sfu'` or the
+  server default is SFU. Raise the voice room cap (for example 50, then 200)
+  behind a server setting.
+- Add SFU webhook handling and reconciliation with `voice_participants`.
+- Extend cross-machine tests: join on two machines, kick across machines,
+  SFU webhook cleanup after a dropped browser.
+
+### Phase 3: stage channels (1 week)
+
+- Stage listeners use `canPublish: false`; remove the muted-sender workaround.
+- Raise the stage cap above 16 with a speaker cap of 8; keep the existing
+  raise-hand and speaker controls.
+- Add talk-on queue and stage text chat as separate UI batches.
+
+### Phase 4: Go Live, screen share audio, extras (1-2 weeks)
+
+- Go Live: one video publisher, viewer-only stage with SFU subscriptions.
+- Screen share with tab/system audio through `getDisplayMedia({audio: true})`.
+- Noise suppression and video backgrounds from the client SDK.
+- Per-user soundboards: keep clips in the SFU room by publishing a short
+  audio track or playing locally to all subscribers through a room data
+  message that triggers client-side playback.
+
+### Phase 5: cleanup and scale (ongoing)
+
+- Multi-node SFU per region (Redis/NATS) and autoscaling by participant count.
+- Region selection for rooms and calls.
+- Metrics: join success rate, time to first audio, packet loss, jitter, MOS
+  estimates, SFU CPU/bandwidth, reconnect rate.
+- Alerting on SFU webhook lag, token mint failures and SFU CPU saturation.
+
+## Cost model (order of magnitude)
+
+- Self-hosted LiveKit on Fly: one shared-cpu or performance machine per
+  active region plus egress bandwidth. Egress dominates: Opus audio is about
+  50 kbps per stream, so 100 listeners on one speaker is roughly 5 Mbps
+  outbound; video simulcast costs much more. Budget per-machine egress and
+  cap room sizes per plan.
+- Managed LiveKit Cloud: per participant-minute pricing; simpler operations,
+  and it autoscales. Good for a launch fallback before committing to
+  self-hosted capacity in every region.
+- Existing mesh stays free for small rooms (up to 8), so default deployments
+  without an SFU keep their current cost.
+
+## Test plan
+
+- Unit: token minting checks (permissions, stages, timeout, screening,
+  region choice, token claims), SFU mode selection and webhook signature
+  verification.
+- Integration (feature checks): two clients join a voice channel in SFU mode
+  with a mock SFU HTTP API; verify token grants, kick/ban/timeout eviction
+  calls, stage listener `canPublish: false`, role changes update permissions.
+- Browser: real WebRTC through a staging SFU with fake media devices, verify
+  audio reaches the other browser, listener sends no RTP, reconnect after
+  network loss, and kick removes audio.
+- Load: 100 listeners on one speaker in one region, then 2 regions; measure
+  SFU CPU and egress.
+- Rollback drill: turn the feature flag off and confirm new rooms use mesh
+  and existing rooms drain without a server restart.
+
+## Open questions
+
+- Managed LiveKit Cloud vs self-hosted Fly SFU for launch: depends on measured
+  egress pricing and region coverage.
+- Whether to keep mesh for DM calls or send all calls through the SFU for
+  simpler code and consistent noise suppression.
+- Plan limits for room size and Go Live viewers.
+- Recording: LiveKit Egress can record rooms, but storage cost and consent
+  rules need a product decision.

@@ -12,6 +12,7 @@ import type {
   GuildMember,
   GuildOnboarding,
   GuildOnboardingQuestion,
+  GuildReviewRequest,
   GuildRule,
   GuildSound,
   User,
@@ -246,14 +247,35 @@ export const guildsApi = {
       method: 'PUT',
       body: json({ questions }),
     }),
-  setScreening: (guildId: string, screeningEnabled: boolean) =>
-    request<{ screeningEnabled: boolean }>(`/guilds/${guildId}/onboarding`, {
-      method: 'PATCH',
-      body: json({ screeningEnabled }),
-    }),
+  setScreening: (
+    guildId: string,
+    changes: { screeningEnabled?: boolean; reviewEnabled?: boolean },
+  ) =>
+    request<{ screeningEnabled: boolean; reviewEnabled: boolean }>(
+      `/guilds/${guildId}/onboarding`,
+      {
+        method: 'PATCH',
+        body: json(changes),
+      },
+    ),
   acceptOnboarding: (guildId: string, answers: { questionId: string; optionIndex: number }[]) =>
-    request<{ ok: true; accepted: boolean }>(`/guilds/${guildId}/onboarding/accept`, {
-      method: 'POST',
-      body: json({ answers }),
-    }),
+    request<{ ok: true; accepted: boolean; pending?: boolean }>(
+      `/guilds/${guildId}/onboarding/accept`,
+      {
+        method: 'POST',
+        body: json({ answers }),
+      },
+    ),
+  guildReviewQueue: (guildId: string) =>
+    request<{ requests: GuildReviewRequest[] }>(`/guilds/${guildId}/onboarding/review`),
+  approveReview: (guildId: string, userId: string) =>
+    request<{ ok: true; approved: boolean }>(
+      `/guilds/${guildId}/onboarding/review/${userId}/approve`,
+      { method: 'POST' },
+    ),
+  denyReview: (guildId: string, userId: string) =>
+    request<{ ok: true; denied: boolean }>(
+      `/guilds/${guildId}/onboarding/review/${userId}/deny`,
+      { method: 'POST' },
+    ),
 };

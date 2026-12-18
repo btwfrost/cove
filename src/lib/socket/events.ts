@@ -25,6 +25,8 @@ import {
   handleGuildEvents,
   handleGuildLayout,
   handleGuildMembersRemovedDelete,
+  handleGuildReview,
+  handleGuildReviewResult,
   handleGuildScreening,
   handleGuildSounds,
   handleGuildStickers,
@@ -97,6 +99,12 @@ export function dispatch(payload: Record<string, unknown>) {
       return;
     case 'guild:screening':
       handleGuildScreening(payload);
+      return;
+    case 'guild:review':
+      handleGuildReview(payload);
+      return;
+    case 'guild:review-result':
+      handleGuildReviewResult(payload);
       return;
     case 'guild:members':
     case 'guild:removed':

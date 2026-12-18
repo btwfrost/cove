@@ -53,11 +53,22 @@ export async function sendMessage(
       ...(files.length ? { mediaIds: files.map((file) => file.id) } : {}),
       ...(replyTo ? { replyTo: replyTo.id } : {}),
     };
-    const { message } = await api.sendMessage(
+    const result = await api.sendMessage(
       channelId,
       body as { content: string; id: string; mediaIds?: string[] },
     );
-    replaceMessage(message);
+    if (result.pending) {
+      // A slash command is not a chat message. The bot's reply arrives later
+      // as a normal message event, so drop the optimistic bubble now.
+      store.set((snapshot) => ({
+        messages: {
+          ...snapshot.messages,
+          [channelId]: (snapshot.messages[channelId] ?? []).filter((m) => m.id !== id),
+        },
+      }));
+      return true;
+    }
+    if (result.message) replaceMessage(result.message);
     return true;
   } catch (error) {
     store.set((snapshot) => ({
