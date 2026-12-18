@@ -11,6 +11,7 @@ export function ChannelSettings({ channelId }: { channelId: string }) {
   const channel = guild?.channels.find((entry) => entry.id === channelId) ?? null;
   const [name, setName] = useState(channel?.name ?? '');
   const [topic, setTopic] = useState(channel?.topic ?? '');
+  const [forumTags, setForumTags] = useState((channel?.forumTags ?? []).join(', '));
   const [busy, setBusy] = useState(false);
   const [slow, setSlow] = useState<number>(0);
 
@@ -37,6 +38,14 @@ export function ChannelSettings({ channelId }: { channelId: string }) {
       const { channel: updated } = await api.updateChannel(channel!.id, {
         name: name.trim() || channel!.name,
         topic,
+        ...(channel!.type === 'forum'
+          ? {
+              forumTags: forumTags
+                .split(',')
+                .map((entry) => entry.trim())
+                .filter(Boolean),
+            }
+          : {}),
       });
       store.set((state) => ({
         guilds: state.guilds.map((entry) =>
@@ -114,14 +123,25 @@ export function ChannelSettings({ channelId }: { channelId: string }) {
             </select>
           </Field>
         ) : null}
-        {channel.type === 'text' ? (
+        {channel.type === 'text' || channel.type === 'forum' ? (
           <Field label="Topic" hint="optional">
             <input
               className={inputClass}
               value={topic}
               onChange={(event) => setTopic(event.target.value)}
-              placeholder="What is this channel for?"
+              placeholder={channel.type === 'forum' ? 'What is this forum for?' : 'What is this channel for?'}
               maxLength={200}
+            />
+          </Field>
+        ) : null}
+        {channel.type === 'forum' ? (
+          <Field label="Post tags" hint="comma separated, up to 10">
+            <input
+              className={inputClass}
+              value={forumTags}
+              onChange={(event) => setForumTags(event.target.value)}
+              placeholder="help, showcase, ideas"
+              maxLength={300}
             />
           </Field>
         ) : null}

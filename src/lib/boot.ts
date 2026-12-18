@@ -108,7 +108,10 @@ export async function boot() {
     const wanted = guildHit ? guilds.find((guild) => guild.id === guildHit[1]) : null;
     const wantedChannel = wanted?.channels.find((channel) => channel.id === guildHit?.[2]);
     const firstGuild = opened ?? guilds[0] ?? null;
-    const firstText = firstGuild?.channels.find((channel) => channel.type === 'text') ?? null;
+    const firstText =
+      firstGuild?.channels.find((channel) => channel.type === 'text') ??
+      firstGuild?.channels.find((channel) => channel.type === 'forum') ??
+      null;
     // A deep link opens its channel straight away. Loading the default first
     // only to replace it made two reads and a visible swap.
     const openGuild = wanted && wantedChannel ? wanted : firstGuild;

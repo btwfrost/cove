@@ -33,6 +33,10 @@ export function shapeMessage(row, reactions, extra = {}) {
     replyTo: extra.replyTo ?? null,
     replyCount: extra.replyCount ?? 0,
     pinned: Boolean(extra.pinned),
+    forumTitle: row.forum_title ?? null,
+    forumTags: Array.isArray(row.forum_tags) ? row.forum_tags : [],
+    forumLocked: Boolean(row.forum_locked),
+    forumPinnedAt: row.forum_pinned_at == null ? null : Number(row.forum_pinned_at),
     // Every file on the message, oldest field first. The `media*` fields below
     // stay for an older client and carry the first file.
     attachments:
@@ -78,8 +82,12 @@ export async function replyInfoFor(rows) {
   const [found, meta] = await Promise.all([
     parentIds.length
       ? all(
-          `SELECT m.id, m.content, u.display_name FROM messages m
+          `SELECT m.id, m.content,
+                  COALESCE(NULLIF(gm.nickname, ''), u.display_name) AS display_name
+             FROM messages m
              JOIN users u ON u.id = m.author_id
+             JOIN channels c ON c.id = m.channel_id
+             LEFT JOIN guild_members gm ON gm.guild_id = c.guild_id AND gm.user_id = m.author_id
             WHERE m.id = ANY($1::text[])`,
           [parentIds],
         )

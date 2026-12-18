@@ -10,6 +10,7 @@ import { bumpOnce } from '../../metrics.mjs';
 import { deliverChannelMentions } from '../../channelDelivery.mjs';
 import { recentChannelPage, shapeChannelPage } from '../../messagePage.mjs';
 import { publicUserFromSession } from '../../public.mjs';
+import { enforceAutoMod } from '../../automod.mjs';
 
 /** Channel message pages, replies and sending. */
 export function registerChannelMessages(router, ctx) {
@@ -77,9 +78,16 @@ export function registerChannelMessages(router, ctx) {
   router.post('/channels/:channelId/messages', requireAuth, async (req, res) => {
     const channel = await channelVisible(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
-    if (channel.type !== 'text') return fail(res, 400, 'You can only write in text channels.');
+    if (channel.type !== 'text' && channel.type !== 'forum') {
+      return fail(res, 400, 'You can only write in text or forum channels.');
+    }
     if (await memberIsTimedOut(channel, req.user.id)) {
       return fail(res, 403, 'You are timed out in this server.');
+    }
+
+    const replyToRequested = String(req.body?.replyTo ?? '').trim();
+    if (channel.type === 'forum' && !replyToRequested) {
+      return fail(res, 400, 'Open a forum post to reply.');
     }
 
     const content = messageText(req.body?.content);
@@ -128,6 +136,15 @@ export function registerChannelMessages(router, ctx) {
       return fail(res, 403, 'You cannot ping everyone in this server.');
     }
 
+    // AutoMod runs before the slow-mode clock, so a blocked message never
+    // takes the member's only slot for the next few seconds.
+    const verdict = await enforceAutoMod({
+      channel,
+      user: { ...req.user, is_bot: req.user.isBot === true || req.user.is_bot === true },
+      content,
+    });
+    if (verdict) return fail(res, verdict.status, verdict.error);
+
     if (!rateLimit(`msg:${req.user.id}`, 12, 10_000)) {
       return fail(res, 429, 'Slow down a moment.');
     }
@@ -142,15 +159,28 @@ export function registerChannelMessages(router, ctx) {
     let parentId = null;
     let parentAuthorId = null;
     let replyTo = null;
-    const replyToRequested = String(req.body?.replyTo ?? '').trim();
     if (replyToRequested) {
-      const parent = await one('SELECT id, channel_id, content, author_id FROM messages WHERE id = $1', [
-        replyToRequested,
-      ]);
+      const parent = await one(
+        'SELECT id, channel_id, content, author_id, parent_id, forum_locked FROM messages WHERE id = $1',
+        [replyToRequested],
+      );
       if (!parent || parent.channel_id !== channel.id) {
         return fail(res, 400, 'You can only reply to a message in this channel.');
       }
-      const parentAuthor = await one('SELECT display_name FROM users WHERE id = $1', [parent.author_id]);
+      if (channel.type === 'forum') {
+        if (parent.parent_id) {
+          return fail(res, 400, 'Replies go to a forum post, not another reply.');
+        }
+        if (parent.forum_locked) return fail(res, 403, 'This forum post is locked.');
+      }
+      const parentAuthor = await one(
+        `SELECT COALESCE(NULLIF(gm.nickname, ''), u.display_name) AS display_name
+           FROM messages m
+           JOIN users u ON u.id = m.author_id
+           LEFT JOIN guild_members gm ON gm.guild_id = $2 AND gm.user_id = m.author_id
+          WHERE m.id = $1`,
+        [parent.id, channel.guild_id],
+      );
       parentId = parent.id;
       parentAuthorId = parent.author_id;
       replyTo = {

@@ -246,9 +246,17 @@ export function userMenuEntries({
   });
 
   if (!self) {
+    const inSharedServer = store
+      .get()
+      .guilds.some(
+        (entry) =>
+          entry.members.some((member) => member.id === currentUserId) &&
+          entry.members.some((member) => member.id === person.id),
+      );
     const canMessage =
       !person.isBot &&
       (relation === 'friend' ||
+        inSharedServer ||
         store.get().dms.some((entry) => entry.dm.peer?.id === person.id));
     if (canMessage) {
       entries.push({

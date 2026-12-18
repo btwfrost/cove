@@ -1,9 +1,13 @@
 import type {
   AuditEntry,
+  AutoModAction,
+  AutoModKind,
+  AutoModRule,
   DirectoryServer,
   EmailInvite,
   Guild,
   GuildBan,
+  GuildMember,
   User,
 } from '../types';
 import { json, request } from './core';
@@ -72,6 +76,48 @@ export const guildsApi = {
     }),
   kickMember: (guildId: string, userId: string) =>
     request<{ ok: true }>(`/guilds/${guildId}/members/${userId}`, { method: 'DELETE' }),
+  setMemberNickname: (guildId: string, userId: string, nickname: string | null) =>
+    request<{ ok: true; nickname: string | null; member: GuildMember }>(
+      `/guilds/${guildId}/members/${userId}/nickname`,
+      { method: 'PATCH', body: json({ nickname }) },
+    ),
+  automodRules: (guildId: string) =>
+    request<{ rules: AutoModRule[] }>(`/guilds/${guildId}/automod`),
+  createAutomodRule: (
+    guildId: string,
+    body: {
+      name: string;
+      kind: AutoModKind;
+      words?: string[];
+      threshold?: number;
+      action: AutoModAction;
+      timeoutMinutes?: number | null;
+      enabled?: boolean;
+    },
+  ) =>
+    request<{ rule: AutoModRule }>(`/guilds/${guildId}/automod`, {
+      method: 'POST',
+      body: json(body),
+    }),
+  updateAutomodRule: (
+    guildId: string,
+    ruleId: string,
+    body: Partial<{
+      name: string;
+      kind: AutoModKind;
+      words: string[];
+      threshold: number;
+      action: AutoModAction;
+      timeoutMinutes: number | null;
+      enabled: boolean;
+    }>,
+  ) =>
+    request<{ rule: AutoModRule }>(`/guilds/${guildId}/automod/${ruleId}`, {
+      method: 'PATCH',
+      body: json(body),
+    }),
+  deleteAutomodRule: (guildId: string, ruleId: string) =>
+    request<{ ok: true }>(`/guilds/${guildId}/automod/${ruleId}`, { method: 'DELETE' }),
   timeoutMember: (
     guildId: string,
     userId: string,

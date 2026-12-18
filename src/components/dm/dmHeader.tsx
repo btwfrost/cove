@@ -30,10 +30,12 @@ type Props = {
   stale?: boolean;
   inCall: boolean;
   onToggleCall: () => void;
+  /** Pending message requests have no call button until accepted. */
+  hideCall?: boolean;
 };
 
 /** Name, presence and the call, group, friends and report buttons. */
-export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall }: Props) {
+export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall, hideCall }: Props) {
   const now = useNow();
   const serverOffset = useApp((state) => state.serverOffset);
   const currentUserId = useApp((state) => state.user?.id ?? null);
@@ -140,26 +142,30 @@ export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall }: 
         >
           Friends
         </button>
-        <button
-          type="button"
-          onClick={openGroup}
-          title={isGroup ? 'Group settings' : 'Add people'}
-          aria-label={isGroup ? 'Group settings' : 'Add people'}
-          className={iconButton}
-        >
-          <UserPlus size={20} />
-        </button>
-        <button
-          type="button"
-          onClick={onToggleCall}
-          title={inCall ? 'Leave call' : 'Call'}
-          aria-label={inCall ? 'Leave call' : 'Call'}
-          className={`rounded p-1.5 transition hover:bg-ink-700 ${
-            inCall ? 'text-[#23a55a] hover:text-white' : 'text-ink-400 hover:text-white'
-          }`}
-        >
-          {inCall ? <PhoneOff size={20} /> : <Phone size={20} />}
-        </button>
+        {!hideCall ? (
+          <button
+            type="button"
+            onClick={openGroup}
+            title={isGroup ? 'Group settings' : 'Add people'}
+            aria-label={isGroup ? 'Group settings' : 'Add people'}
+            className={iconButton}
+          >
+            <UserPlus size={20} />
+          </button>
+        ) : null}
+        {!hideCall ? (
+          <button
+            type="button"
+            onClick={onToggleCall}
+            title={inCall ? 'Leave call' : 'Call'}
+            aria-label={inCall ? 'Leave call' : 'Call'}
+            className={`rounded p-1.5 transition hover:bg-ink-700 ${
+              inCall ? 'text-[#23a55a] hover:text-white' : 'text-ink-400 hover:text-white'
+            }`}
+          >
+            {inCall ? <PhoneOff size={20} /> : <Phone size={20} />}
+          </button>
+        ) : null}
         {isGroup ? (
           <button
             type="button"

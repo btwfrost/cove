@@ -115,6 +115,9 @@ export function registerGroups(router, ctx) {
       return fail(res, 429, 'Slow down a moment.');
     const dm = await dmForUser(req.params.dmId, req.user.id);
     if (!dm) return fail(res, 404, 'Conversation not found.');
+    if (!dm.is_group && dm.request_state === 'pending') {
+      return fail(res, 400, 'Accept this message request before adding people.');
+    }
     const raw = Array.isArray(req.body?.userIds)
       ? req.body.userIds
       : req.body?.userId

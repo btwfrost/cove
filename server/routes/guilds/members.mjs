@@ -11,6 +11,7 @@ import {
   guildAccess,
   permissionsFor,
 } from '../../perms.mjs';
+import { cleanNickname } from '../../names.mjs';
 import { adminNeedsTwoFactor, moderationTarget } from './shared.mjs';
 
 export function addGuildMemberRoutes(router, deps) {
@@ -26,6 +27,78 @@ export function addGuildMemberRoutes(router, deps) {
     auditLog,
     guildPayload,
   } = deps;
+
+  // A server nickname overrides the account display name here only. People
+  // may rename themselves; the owner or an admin may rename anyone except the
+  // owner.
+  router.patch('/guilds/:guildId/members/:userId/nickname', requireAuth, async (req, res) => {
+    if (!rateLimit(`nickname:${req.user.id}`, 30, 60_000)) {
+      return fail(res, 429, 'Slow down a moment.');
+    }
+    const { guildId, userId } = req.params;
+    const mine = await membership(guildId, req.user.id);
+    if (!mine) return fail(res, 404, 'Server not found.');
+    const target = await one(
+      `SELECT u.display_name, m.role, m.nickname
+         FROM guild_members m JOIN users u ON u.id = m.user_id
+        WHERE m.guild_id = $1 AND m.user_id = $2`,
+      [guildId, userId],
+    );
+    if (!target) return fail(res, 404, 'That person is not in this server.');
+    if (userId !== req.user.id) {
+      const access = await guildAccess(guildId, req.user.id, 'manageGuild');
+      if (!access.ok) return fail(res, access.status, access.error);
+      const blocked = await adminNeedsTwoFactor(guildId, access, req.user);
+      if (blocked) return fail(res, 403, blocked);
+      if (target.role === ROLE_OWNER) {
+        return fail(res, 403, 'Only the owner can change their own nickname.');
+      }
+    }
+
+    const raw = req.body?.nickname;
+    let nickname = null;
+    if (raw !== null && raw !== undefined && String(raw).trim() !== '') {
+      const checked = cleanNickname(raw);
+      if (!checked.ok) return fail(res, 400, checked.error);
+      nickname = checked.value;
+    }
+    await run('UPDATE guild_members SET nickname = $1 WHERE guild_id = $2 AND user_id = $3', [
+      nickname,
+      guildId,
+      userId,
+    ]);
+    await auditLog(
+      guildId,
+      req.user.id,
+      'nickname_update',
+      userId,
+      nickname || target.nickname || target.display_name,
+      nickname ? `Nickname set to ${nickname}` : 'Nickname cleared',
+    );
+    await broadcastGuild(guildId, {
+      type: 'guild:members',
+      guildId,
+      userId,
+      nickname: true,
+    });
+    const row = await one(
+      `SELECT u.*, m.role, m.nickname, t.until AS timeout_until
+         FROM guild_members m
+         JOIN users u ON u.id = m.user_id
+         LEFT JOIN guild_timeouts t
+           ON t.guild_id = m.guild_id AND t.user_id = m.user_id AND t.until > $3
+        WHERE m.guild_id = $1 AND m.user_id = $2`,
+      [guildId, userId, now()],
+    );
+    const bits = await permissionsFor(guildId, userId);
+    const roleIds = (
+      await all('SELECT role_id FROM guild_member_roles WHERE guild_id = $1 AND user_id = $2', [
+        guildId,
+        userId,
+      ])
+    ).map((entry) => entry.role_id);
+    res.json({ ok: true, nickname, member: memberPayload(row, roleIds, bits?.bits) });
+  });
 
   router.patch('/guilds/:guildId/members/:userId', requireAuth, async (req, res) => {
     const { guildId, userId } = req.params;
@@ -71,7 +144,7 @@ export function addGuildMemberRoutes(router, deps) {
     await afterMembershipChange(guildId, undefined, userId);
 
     const row = await one(
-      `SELECT u.*, m.role FROM guild_members m JOIN users u ON u.id = m.user_id
+      `SELECT u.*, m.role, m.nickname FROM guild_members m JOIN users u ON u.id = m.user_id
         WHERE m.guild_id = $1 AND m.user_id = $2`,
       [guildId, userId],
     );

@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Bell, Check, Plus, Users, UsersRound, X } from 'lucide-react';
 import {
+  dropLocalDms,
+  incomingDmRequests,
   openFriends,
   refreshDms,
   setActiveDm,
@@ -46,15 +48,52 @@ export function DmSidebar() {
   const activeDmId = useApp((state) => state.activeDmId);
   const view = useApp((state) => state.view);
   const incoming = useApp((state) => state.friends?.incoming.length ?? 0);
+  const incomingRequestCount = useApp((state) => incomingDmRequests(state));
   const presence = useApp((state) => state.presence);
   const me = useApp((state) => state.user);
   const dmCalls = useApp((state) => state.dmCalls);
   const invitesVersion = useApp((state) => state.invitesVersion);
   const [invites, setInvites] = useState<DmInvite[]>([]);
   const [inviteBusy, setInviteBusy] = useState<string | null>(null);
-  const unreadDms = dms.reduce((total, entry) => total + (entry.unread > 0 ? 1 : 0), 0);
+  const pendingDms = dms.filter((entry) => entry.dm.requestState === 'pending');
+  const incomingRequests = pendingDms.filter(
+    (entry) => entry.dm.requestedBy && entry.dm.requestedBy !== me?.id,
+  );
+  const outgoingRequests = pendingDms.filter(
+    (entry) => !entry.dm.requestedBy || entry.dm.requestedBy === me?.id,
+  );
+  const directDms = dms.filter((entry) => entry.dm.requestState !== 'pending');
+  const unreadDms = directDms.reduce((total, entry) => total + (entry.unread > 0 ? 1 : 0), 0);
   const unreadChannels = useApp((state) => unreadChannelRows(state));
-  const inboxCount = incoming + unreadDms + unreadChannels.length;
+  const inboxCount = incoming + unreadDms + unreadChannels.length + incomingRequestCount;
+
+  async function acceptRequest(dmId: string) {
+    if (inviteBusy) return;
+    setInviteBusy(dmId);
+    try {
+      const result = await api.acceptDmRequest(dmId);
+      markRecentDm(result.dm.id);
+      upsertDmSummary(result.dm, result.unread);
+      setActiveDm(result.dm.id);
+      toast('Message request accepted.', 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not accept the request.', 'error');
+    }
+    setInviteBusy(null);
+  }
+
+  async function declineRequest(dmId: string) {
+    if (inviteBusy) return;
+    setInviteBusy(dmId);
+    try {
+      await api.declineDmRequest(dmId);
+      dropLocalDms([dmId]);
+      toast('Message request declined.', 'info');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not decline the request.', 'error');
+    }
+    setInviteBusy(null);
+  }
 
   useEffect(() => {
     if (!store.get().dms.length) void refreshDms();
@@ -215,17 +254,92 @@ export function DmSidebar() {
           </div>
         ) : null}
 
+        {incomingRequests.length + outgoingRequests.length > 0 ? (
+          <div className="mb-3">
+            <p className="mb-1 flex items-center gap-1.5 px-2 text-[11px] font-semibold uppercase tracking-[0.02em] text-ink-400">
+              Message requests
+              {incomingRequestCount > 0 ? (
+                <span className="min-w-[16px] rounded-full bg-[#f23f43] px-1 text-center text-[10px] font-bold leading-4 text-white">
+                  {incomingRequestCount > 99 ? '99+' : incomingRequestCount}
+                </span>
+              ) : null}
+            </p>
+            <div className="space-y-[2px]">
+              {[...incomingRequests, ...outgoingRequests].map((entry) => {
+                const dm = entry.dm;
+                const incomingReq = Boolean(dm.requestedBy && dm.requestedBy !== me?.id);
+                const title = dmTitle(dm, me?.id);
+                const face = dm.peer;
+                const active = dm.id === activeDmId && view === 'dms';
+                return (
+                  <div
+                    key={dm.id}
+                    className={`flex items-center gap-1 rounded-[4px] pr-1 transition ${
+                      active ? 'bg-ink-700' : 'hover:bg-ink-750/60'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => setActiveDm(dm.id)}
+                      className="flex min-w-0 flex-1 items-center gap-2 rounded-[4px] px-2 py-1.5 text-left"
+                    >
+                      <Avatar
+                        name={title}
+                        color={face?.avatarColor ?? '#5865f2'}
+                        size={28}
+                        src={face?.avatarUrl ?? null}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium text-slate-200">
+                          {title}
+                        </span>
+                        <span className="block truncate text-[10px] text-ink-500">
+                          {incomingReq ? 'Message request' : 'Request sent'}
+                        </span>
+                      </span>
+                    </button>
+                    {incomingReq ? (
+                      <div className="flex shrink-0 gap-0.5">
+                        <button
+                          type="button"
+                          disabled={inviteBusy === dm.id}
+                          onClick={() => void acceptRequest(dm.id)}
+                          title={`Accept request from ${title}`}
+                          aria-label={`Accept request from ${title}`}
+                          className="rounded p-1 text-tide-300 transition hover:bg-tide-500/20 disabled:opacity-40"
+                        >
+                          <Check size={14} />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={inviteBusy === dm.id}
+                          onClick={() => void declineRequest(dm.id)}
+                          title={`Decline request from ${title}`}
+                          aria-label={`Decline request from ${title}`}
+                          className="rounded p-1 text-ink-400 transition hover:bg-rose-500/15 hover:text-rose-300 disabled:opacity-40"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : null}
+
         <p className="mb-1 px-2 text-[11px] font-semibold uppercase tracking-[0.02em] text-ink-400">
           Direct messages
         </p>
 
-        {dms.length === 0 ? (
+        {directDms.length === 0 ? (
           <p className="px-2 py-1 text-[13px] leading-relaxed text-ink-500">
             No conversations yet. Add a friend, then start a new message.
           </p>
         ) : (
           <div className="space-y-[2px]">
-            {dms.map((entry) => {
+            {directDms.map((entry) => {
               const active = entry.dm.id === activeDmId && view === 'dms';
               const dm = entry.dm;
               const isGroup = Boolean(dm.isGroup);

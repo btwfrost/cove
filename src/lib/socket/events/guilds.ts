@@ -160,10 +160,14 @@ export function handleChannelDelete(payload: Record<string, unknown>) {
   });
   if (state.activeChannelId === channelId) {
     const guild = state.guilds.find((g) => g.id === guildId);
-    const next = guild?.channels.find((c) => c.type === 'text' && c.id !== channelId);
+    const next =
+      guild?.channels.find((c) => c.type === 'text' && c.id !== channelId) ??
+      guild?.channels.find((c) => c.type === 'forum' && c.id !== channelId);
     if (next) {
       store.set({ activeChannelId: next.id });
-      void import('../../chat').then((mod) => mod.loadMessages(next.id));
+      if (next.type === 'text') {
+        void import('../../chat').then((mod) => mod.loadMessages(next.id));
+      }
     } else {
       store.set({ activeChannelId: null });
     }

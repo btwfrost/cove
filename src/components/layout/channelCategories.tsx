@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronRight,
   Hash,
+  MessagesSquare,
   Pencil,
   Plus,
   Trash2,
@@ -16,7 +17,7 @@ import {
   useCategoryDrop,
   useCollapsedFolders,
 } from './channelState';
-import { TextChannelItem, VoiceChannelItem } from './channelItems';
+import { ForumChannelItem, TextChannelItem, VoiceChannelItem } from './channelItems';
 
 function ChannelGroup({
   label,
@@ -83,6 +84,13 @@ function CategoryBlock({
           icon: <Hash size={14} />,
           run: () =>
             openModal({ kind: 'channel-in-category', guildId, categoryId, type: 'text' }),
+        },
+        {
+          kind: 'item',
+          label: 'New forum',
+          icon: <MessagesSquare size={14} />,
+          run: () =>
+            openModal({ kind: 'channel-in-category', guildId, categoryId, type: 'forum' }),
         },
         {
           kind: 'item',
@@ -182,6 +190,7 @@ export function ChannelList({ guild, canManage }: { guild: Guild; canManage: boo
   const categories = [...(guild.categories ?? [])].sort((a, b) => a.position - b.position);
   const loose = guild.channels.filter((channel) => !channel.categoryId);
   const looseText = loose.filter((channel) => channel.type === 'text');
+  const looseForum = loose.filter((channel) => channel.type === 'forum');
   const looseVoice = loose.filter((channel) => channel.type === 'voice');
   const showGroups = loose.length > 0 || categories.length === 0;
   const drop = useCategoryDrop(guild.id, null);
@@ -211,6 +220,21 @@ export function ChannelList({ guild, canManage }: { guild: Guild; canManage: boo
           </ChannelGroup>
 
           <ChannelGroup
+            label="Forums"
+            onAdd={
+              canManage ? () => openModal({ kind: 'create-channel', type: 'forum' }) : undefined
+            }
+            empty="No forums yet."
+          >
+            {looseForum.map((channel) =>
+              draggableChannel(
+                channel,
+                <ForumChannelItem guildId={guild.id} channelId={channel.id} />,
+              ),
+            )}
+          </ChannelGroup>
+
+          <ChannelGroup
             label="Voice channels"
             onAdd={
               canManage ? () => openModal({ kind: 'create-channel', type: 'voice' }) : undefined
@@ -228,9 +252,10 @@ export function ChannelList({ guild, canManage }: { guild: Guild; canManage: boo
       ) : null}
 
       {categories.map((category) => {
+        const order = (type: string) => (type === 'text' ? 0 : type === 'forum' ? 1 : 2);
         const inside = guild.channels
           .filter((channel) => channel.categoryId === category.id)
-          .sort((a, b) => (a.type === b.type ? 0 : a.type === 'text' ? -1 : 1));
+          .sort((a, b) => (a.type === b.type ? 0 : order(a.type) - order(b.type)));
         return (
           <CategoryBlock
             key={category.id}
@@ -247,6 +272,8 @@ export function ChannelList({ guild, canManage }: { guild: Guild; canManage: boo
                 channel,
                 channel.type === 'text' ? (
                   <TextChannelItem guildId={guild.id} channelId={channel.id} />
+                ) : channel.type === 'forum' ? (
+                  <ForumChannelItem guildId={guild.id} channelId={channel.id} />
                 ) : (
                   <VoiceChannelItem guildId={guild.id} channelId={channel.id} />
                 ),

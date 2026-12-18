@@ -13,6 +13,7 @@ export {
   unreadChannelRows,
   noticeMuted,
   incomingRequests,
+  incomingDmRequests,
   dmUnread,
   dmById,
 } from './store/selectors';

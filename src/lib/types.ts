@@ -66,16 +66,20 @@ export type ChannelCategory = {
 export type Channel = {
   id: string;
   name: string;
-  type: 'text' | 'voice';
+  type: 'text' | 'voice' | 'forum';
   topic: string;
   /** The category this channel sits in, or null for the top of the list. */
   categoryId?: string | null;
+  /** Tag choices for forum posts. Empty lets authors add free tags. */
+  forumTags?: string[];
 };
 
 export type GuildMember = User & {
   role: Role;
   roleIds?: string[];
   permissions?: PermissionName[];
+  /** A name chosen for this server, or null for the account display name. */
+  nickname?: string | null;
   /** Saved when the server last saw this member online. */
   lastSeenAt?: number | null;
   /** End of a server timeout, or null when the member can speak freely. */
@@ -262,6 +266,55 @@ export type Message = {
   attachments?: Attachment[];
   /** A poll attached to this message, when the message is a poll. */
   poll?: Poll | null;
+  /** Forum post heading, tags, lock and pin (root posts only). */
+  forumTitle?: string | null;
+  forumTags?: string[];
+  forumLocked?: boolean;
+  forumPinnedAt?: number | null;
+  /** Newest reply time, used to sort active forum posts. */
+  lastActivityAt?: number | null;
+};
+
+export type ForumAuthor = {
+  id: string;
+  username: string;
+  displayName: string;
+  avatarColor: string;
+  avatarUrl?: string | null;
+  isBot?: boolean;
+};
+
+export type ForumPost = Message & {
+  forumTitle: string | null;
+  forumTags: string[];
+  forumLocked: boolean;
+  forumPinnedAt: number | null;
+  lastActivityAt?: number | null;
+  author?: ForumAuthor | null;
+  replyCount: number;
+};
+
+export type ForumSort = 'active' | 'new';
+
+export type AutoModKind = 'keyword' | 'invite' | 'mentions' | 'link';
+export type AutoModAction = 'alert' | 'block' | 'timeout';
+export type AutoModRule = {
+  id: string;
+  name: string;
+  kind: AutoModKind;
+  words: string[];
+  threshold: number;
+  action: AutoModAction;
+  timeoutMinutes: number | null;
+  enabled: boolean;
+  createdAt: number | null;
+};
+
+export type LinkPreview = {
+  title: string | null;
+  description: string | null;
+  siteName: string | null;
+  imageUrl: string | null;
 };
 
 export type ReactionRole = {
@@ -402,6 +455,10 @@ export type DirectMessage = {
   peer: User | null;
   /** Present on group messages; one to one threads use peer. */
   members?: User[];
+  /** Pending one-to-one requests wait for the recipient to accept. */
+  requestState?: 'pending' | 'accepted';
+  requestedBy?: string | null;
+  requestedAt?: number | null;
 };
 
 export type DmSummary = {
@@ -502,10 +559,10 @@ export type ModalState =
   | { kind: 'create-guild' }
   | { kind: 'invite' }
   | { kind: 'guild-settings'; tab?: string }
-  | { kind: 'create-channel'; type: 'text' | 'voice' }
+  | { kind: 'create-channel'; type: 'text' | 'voice' | 'forum' }
   | { kind: 'category-name'; guildId: string; categoryId?: string; initial?: string }
   | { kind: 'category-delete'; guildId: string; categoryId: string; name: string }
-  | { kind: 'channel-in-category'; guildId: string; categoryId: string; type: 'text' | 'voice' }
+  | { kind: 'channel-in-category'; guildId: string; categoryId: string; type: 'text' | 'voice' | 'forum' }
   | { kind: 'channel-settings'; channelId: string }
   | { kind: 'channel-permissions'; channelId: string }
   | { kind: 'reaction-role'; messageId: string; channelId: string }

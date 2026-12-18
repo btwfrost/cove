@@ -58,16 +58,28 @@ export async function deliverDmMessage({ dm, sender, author, message, pushBody }
   } else {
     sendToUser(sender.id, payload);
     const peerId = otherMember(dm, sender.id);
-    if (peerId) {
-      sendToUser(peerId, payload);
-      if (!hasSockets(peerId)) {
-        void notifyUser(peerId, {
-          title: senderName,
-          body,
-          url: `/dm/${dm.id}`,
-          tag: `dm-${dm.id}`,
-        });
-      }
+    if (!peerId) return;
+    if (dm.request_state === 'pending') {
+      // The first message creates the request quietly. No push, no sound,
+      // and no unread count until the recipient accepts it.
+      const view = await dmPayload(dm, peerId);
+      sendToUser(peerId, {
+        ...payload,
+        dm: view.dm,
+        unread: 0,
+        silent: true,
+        request: true,
+      });
+      return;
+    }
+    sendToUser(peerId, payload);
+    if (!hasSockets(peerId)) {
+      void notifyUser(peerId, {
+        title: senderName,
+        body,
+        url: `/dm/${dm.id}`,
+        tag: `dm-${dm.id}`,
+      });
     }
   }
 }

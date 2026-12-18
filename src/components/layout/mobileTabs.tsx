@@ -1,5 +1,6 @@
 import { Bell, MessageSquare, Server, User } from 'lucide-react';
 import {
+  incomingDmRequests,
   incomingRequests,
   openDms,
   openModal,
@@ -21,14 +22,19 @@ function Badge({ count }: { count: number }) {
 export function MobileTabs() {
   const view = useApp((state) => state.view);
   const modalKind = useApp((state) => state.modal.kind);
-  const dmBadge = useApp((state) => state.dms.reduce((total, entry) => total + Math.max(0, entry.unread), 0) + incomingRequests(state));
+  const dmBadge = useApp(
+    (state) =>
+      state.dms.reduce((total, entry) => total + Math.max(0, entry.unread), 0) +
+      incomingRequests(state) +
+      incomingDmRequests(state),
+  );
   const channelBadge = useApp((state) =>
     state.guilds.reduce(
       (total, guild) =>
         total +
         guild.channels.filter(
           (channel) =>
-            channel.type === 'text' &&
+            (channel.type === 'text' || channel.type === 'forum') &&
             channel.id !== state.activeChannelId &&
             unreadCount(state, channel.id) > 0,
         ).length,
@@ -47,7 +53,8 @@ export function MobileTabs() {
     // Keep a voice channel the reader is in; the drawer only needs to open.
     const selected = guild.channels.some((channel) => channel.id === state.activeChannelId)
       ? state.activeChannelId
-      : (guild.channels.find((channel) => channel.type === 'text')?.id ?? state.activeChannelId);
+      : ((guild.channels.find((channel) => channel.type === 'text') ??
+          guild.channels.find((channel) => channel.type === 'forum'))?.id ?? state.activeChannelId);
     store.set({
       view: 'guild',
       activeGuildId: guild.id,

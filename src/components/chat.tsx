@@ -7,6 +7,7 @@ import {
   Hash,
   HelpCircle,
   Lock,
+  MessagesSquare,
   Pin,
   Search,
   UserPlus,
@@ -18,6 +19,7 @@ import {
   cancelWarmReads,
   loadMessages,
   loadReactionRoles,
+  refreshChannelAccess,
   warmGuildChannels,
   type ReplyTarget,
 } from '../lib/chat';
@@ -31,6 +33,7 @@ import { ThreadPanel } from './chat/threadPanel';
 import { PinnedPanel } from './chat/pinnedPanel';
 import { SavedPanel } from './chat/savedPanel';
 import { VoiceStage } from './chat/voiceStage';
+import { ForumView } from './forum';
 import { Palette } from './Palette';
 import { Onboarding } from './onboarding';
 
@@ -117,6 +120,7 @@ export function ChatView() {
     // marks the channel read only after its words arrive.
     cancelWarmReads();
     if (channel && channel.type === 'text') void loadMessages(channel.id);
+    if (channel && channel.type === 'forum') void refreshChannelAccess(channel.id);
   }, [channel?.id, channel?.type]);
 
   useEffect(() => {
@@ -154,6 +158,8 @@ export function ChatView() {
         </button>
         {channel.type === 'voice' ? (
           <Volume2 size={24} className="shrink-0 text-[#80848e]" />
+        ) : channel.type === 'forum' ? (
+          <MessagesSquare size={22} className="shrink-0 text-[#80848e]" />
         ) : (
           <Hash size={24} className="shrink-0 text-[#80848e]" />
         )}
@@ -267,6 +273,8 @@ export function ChatView() {
 
       {channel.type === 'voice' ? (
         <VoiceStage channelId={channel.id} name={channel.name} topic={channel.topic} />
+      ) : channel.type === 'forum' ? (
+        <ForumView channel={channel} />
       ) : (
         <div className="flex min-h-0 flex-1">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">

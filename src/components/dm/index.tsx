@@ -1,6 +1,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { MessageSquarePlus, Phone, PhoneMissed, X } from 'lucide-react';
-import { dismissDmCall, dmById, store, toast, useApp } from '../../lib/store';
+import { Check, MessageSquarePlus, Phone, PhoneMissed, X } from 'lucide-react';
+import {
+  dismissDmCall,
+  dmById,
+  dropLocalDms,
+  store,
+  toast,
+  upsertDmSummary,
+  useApp,
+} from '../../lib/store';
 import { joinVoice, leaveVoice } from '../../lib/socket';
 import {
   camerasVersion,
@@ -18,7 +26,7 @@ import {
 import { loadDmMessages, markDmRead } from '../../lib/chat';
 import { shownPresence } from '../../lib/presence';
 import { api } from '../../lib/api';
-import type { DirectMessage, MissedCall } from '../../lib/types';
+import type { DirectMessage, Message, MissedCall } from '../../lib/types';
 import { Button } from '../ui';
 import { VoiceMixer } from '../voiceMixer';
 import { CallBar, DmScreens, IncomingCall } from './callStrip';
@@ -29,6 +37,7 @@ import { FriendsView } from './friendsView';
 import { callTime, dmAvatarMember, dmMembersOf, dmTitle } from './shared';
 
 const NO_ROOM: { userId: string; muted: boolean; deafened: boolean }[] = [];
+const NO_DM_MESSAGES: Message[] = [];
 
 /** The right-hand side when a conversation is open. */
 export function DmView() {
@@ -88,6 +97,40 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
   const title = dmTitle(dm, selfId);
   const members = dmMembersOf(dm, own);
   const face = isGroup ? dmAvatarMember(dm, selfId) : peer;
+  const requestPending = !isGroup && dm.requestState === 'pending';
+  const incomingRequest = requestPending && dm.requestedBy !== selfId;
+  const requestMessages = useApp((state) => state.dmMessages[dmId] ?? NO_DM_MESSAGES);
+  const ownRequestMessage = requestMessages.some((message) => message.authorId === selfId);
+  // The sender may write one message before the request shows up for the
+  // other person. Once it is sent, the box waits for an answer.
+  const canWriteRequest = requestPending && !incomingRequest && !ownRequestMessage;
+  const [requestBusy, setRequestBusy] = useState(false);
+
+  async function acceptRequest() {
+    if (requestBusy) return;
+    setRequestBusy(true);
+    try {
+      const result = await api.acceptDmRequest(dmId);
+      upsertDmSummary(result.dm, result.unread);
+      toast('Message request accepted.', 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not accept the request.', 'error');
+    }
+    setRequestBusy(false);
+  }
+
+  async function declineRequest() {
+    if (requestBusy) return;
+    setRequestBusy(true);
+    try {
+      await api.declineDmRequest(dmId);
+      dropLocalDms([dmId]);
+      toast('Message request declined.', 'info');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not decline the request.', 'error');
+    }
+    setRequestBusy(false);
+  }
 
   useEffect(() => {
     void loadDmMessages(dmId);
@@ -229,9 +272,62 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
         stale={lastSeenStale}
         inCall={inCall || dialing}
         onToggleCall={toggleCall}
+        hideCall={requestPending}
       />
 
-      {incomingCall && !inCall ? (
+      {requestPending ? (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5 text-xs ${
+            incomingRequest
+              ? 'border-tide-500/20 bg-tide-500/10 text-slate-200'
+              : 'border-amber-400/20 bg-amber-400/[0.06] text-amber-100'
+          }`}
+        >
+          {incomingRequest ? (
+            <>
+              <div className="min-w-0 flex-1">
+                <p className="font-semibold text-white">
+                  Message request from {peer?.displayName ?? 'someone'}
+                </p>
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  Accept to reply, call and add people. Decline removes this request.
+                </p>
+              </div>
+              <div className="flex shrink-0 gap-1.5">
+                <button
+                  type="button"
+                  disabled={requestBusy}
+                  onClick={() => void acceptRequest()}
+                  className="inline-flex items-center gap-1 rounded-[4px] bg-tide-400 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-tide-500 disabled:opacity-50"
+                >
+                  <Check size={12} /> Accept
+                </button>
+                <button
+                  type="button"
+                  disabled={requestBusy}
+                  onClick={() => void declineRequest()}
+                  className="inline-flex items-center gap-1 rounded-[4px] border border-ink-600 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 transition hover:border-rose-500/50 hover:text-rose-200 disabled:opacity-50"
+                >
+                  <X size={12} /> Decline
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold">
+                {canWriteRequest ? 'Message request' : 'Message request sent'}
+              </p>
+              <p className="mt-0.5 text-[11px] text-amber-200/70">
+                {canWriteRequest
+                  ? `Send one message. ${peer?.displayName ?? 'They'} will see it as a message request and can accept or decline.`
+                  : `Wait for ${peer?.displayName ?? 'them'} to accept before sending more or calling.`}
+              </p>
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {incomingCall && !inCall && !requestPending ? (
         <IncomingCall
           call={incomingCall}
           isGroup={isGroup}
@@ -334,7 +430,7 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
 
       {inCall ? <DmScreens members={members} selfId={selfId} group={isGroup} /> : null}
 
-      <DmComposer dmId={dmId} dm={dm} />
+      {requestPending && !canWriteRequest ? null : <DmComposer dmId={dmId} dm={dm} />}
     </div>
   );
 }

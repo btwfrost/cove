@@ -5,9 +5,13 @@ import type { Guild } from '../../lib/types';
 export function revealGuild(guild: Guild) {
   upsertGuild(guild);
   store.set({ view: 'guild', activeGuildId: guild.id, activeDmId: null, mobile: 'chat' });
-  const text = guild.channels.find((channel) => channel.type === 'text');
-  if (text) {
-    store.set({ activeChannelId: text.id });
-    void import('../../lib/chat').then((mod) => mod.loadMessages(text.id));
+  const channel =
+    guild.channels.find((entry) => entry.type === 'text') ??
+    guild.channels.find((entry) => entry.type === 'forum');
+  if (channel) {
+    store.set({ activeChannelId: channel.id });
+    if (channel.type === 'text') {
+      void import('../../lib/chat').then((mod) => mod.loadMessages(channel.id));
+    }
   }
 }

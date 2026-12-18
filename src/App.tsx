@@ -72,7 +72,8 @@ export default function App() {
       (total, guild) =>
         total +
         guild.channels.filter(
-          (channel) => channel.type === 'text' && unreadCount(state, channel.id) > 0,
+          (channel) =>
+            (channel.type === 'text' || channel.type === 'forum') && unreadCount(state, channel.id) > 0,
         ).length,
       0,
     ),

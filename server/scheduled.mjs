@@ -22,6 +22,7 @@ import {
 import { publicUser } from './public.mjs';
 import { canPingEveryone, deliverChannelMentions } from './channelDelivery.mjs';
 import { deliverDmMessage } from './dmDelivery.mjs';
+import { enforceAutoMod } from './automod.mjs';
 
 let timer = null;
 
@@ -122,6 +123,11 @@ async function deliverChannel(item, user) {
     channelAccess(channel.id, channel.guild_id, user.id, 'sendMessages'),
   ]);
   if (!view.ok || !send.ok) return;
+  const verdict = await enforceAutoMod({ channel, user, content: item.content });
+  if (verdict) {
+    console.warn(`[scheduled] dropped ${item.id}: ${verdict.error}`);
+    return;
+  }
   if (await deferForChannelGuard(item, user, channel)) return;
 
   const id = crypto.randomUUID();
@@ -161,6 +167,7 @@ async function deliverDm(item, user) {
   const dm = await dmForUser(item.target_id, user.id);
   if (!dm) return;
   if (!dm.is_group) {
+    if (dm.request_state !== 'accepted') return;
     const peerId = otherMember(dm, user.id);
     if (!peerId || (await isBlockedEither(user.id, peerId))) return;
   }

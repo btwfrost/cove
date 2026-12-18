@@ -10,6 +10,11 @@ export function handleMessageCreate(payload: Record<string, unknown>) {
   const message = payload.message as Message;
   const author = payload.author as User | undefined;
   const state = store.get();
+  if (message?.channelId) {
+    window.dispatchEvent(
+      new CustomEvent('cove:forum-change', { detail: { channelId: message.channelId } }),
+    );
+  }
   const list = state.messages[message.channelId];
   const channelMeta = {
     ...state.channelMeta,
@@ -90,7 +95,13 @@ export function handleMessageCreate(payload: Record<string, unknown>) {
 }
 
 export function handleMessageUpdate(payload: Record<string, unknown>) {
-  replaceMessage(payload.message as Message);
+  const message = payload.message as Message;
+  replaceMessage(message);
+  if (message?.channelId) {
+    window.dispatchEvent(
+      new CustomEvent('cove:forum-change', { detail: { channelId: message.channelId } }),
+    );
+  }
 }
 
 export function handleMessagePin(payload: Record<string, unknown>) {
@@ -116,6 +127,7 @@ export function handleMessageDelete(payload: Record<string, unknown>) {
   const channelId = String(payload.channelId);
   removeMessage(channelId, String(payload.messageId));
   window.dispatchEvent(new CustomEvent('cove:pins-changed', { detail: { channelId } }));
+  window.dispatchEvent(new CustomEvent('cove:forum-change', { detail: { channelId } }));
   if (payload.latestAt !== undefined) {
     const latestAt = Number(payload.latestAt) || 0;
     // The fallback count reads this time, so a closed channel stops

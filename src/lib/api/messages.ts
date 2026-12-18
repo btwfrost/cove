@@ -1,4 +1,13 @@
-import type { ChannelAccess, Message, PinnedMessage, ReactionRole, SavedMessage } from '../types';
+import type {
+  ChannelAccess,
+  ForumPost,
+  ForumSort,
+  LinkPreview,
+  Message,
+  PinnedMessage,
+  ReactionRole,
+  SavedMessage,
+} from '../types';
 import { json, request } from './core';
 
 export const messagesApi = {
@@ -75,6 +84,37 @@ export const messagesApi = {
     request<{ message: Message }>(`/messages/${id}/pin`, { method: 'PUT' }),
   unpinMessage: (id: string) =>
     request<{ ok: true }>(`/messages/${id}/pin`, { method: 'DELETE' }),
+
+  forumPosts: (channelId: string, options?: { sort?: ForumSort; tag?: string | null }) => {
+    const params = new URLSearchParams();
+    if (options?.sort) params.set('sort', options.sort);
+    if (options?.tag) params.set('tag', options.tag);
+    const query = params.toString();
+    return request<{
+      posts: ForumPost[];
+      tags: string[];
+      sort: ForumSort;
+      tag: string | null;
+    }>(`/channels/${channelId}/forum-posts${query ? `?${query}` : ''}`);
+  },
+  createForumPost: (
+    channelId: string,
+    body: { title: string; content: string; tags: string[]; id?: string },
+  ) =>
+    request<{ post: ForumPost; message: ForumPost }>(`/channels/${channelId}/forum-posts`, {
+      method: 'POST',
+      body: json(body),
+    }),
+  updateForumMeta: (
+    messageId: string,
+    body: { title?: string; tags?: string[]; locked?: boolean; pinned?: boolean },
+  ) =>
+    request<{ post: ForumPost }>(`/messages/${messageId}/forum-meta`, {
+      method: 'PATCH',
+      body: json(body),
+    }),
+  linkPreview: (url: string) =>
+    request<{ preview: LinkPreview | null }>(`/link-preview?url=${encodeURIComponent(url)}`),
 
   markRead: (channelId: string, at: number) =>
     request<{ ok: true }>(`/channels/${channelId}/read`, { method: 'POST', body: json({ at }) }),

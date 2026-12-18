@@ -8,6 +8,7 @@ import { addGuildEmojiRoutes } from './guilds/emojis.mjs';
 import { addGuildTemplateRoutes } from './guilds/templates.mjs';
 import { addGuildSettingsRoutes } from './guilds/settings.mjs';
 import { addGuildChannelRoutes } from './guilds/channels.mjs';
+import { addGuildAutoModRoutes } from './guilds/automod.mjs';
 
 /** Routes in this folder receive the shared helpers from `api.mjs`. */
 export function addGuildRoutes(router, deps) {
@@ -40,5 +41,6 @@ export function addGuildRoutes(router, deps) {
   addGuildEmojiRoutes(router, deps);
   addGuildTemplateRoutes(router, deps);
   addGuildSettingsRoutes(router, deps);
+  addGuildAutoModRoutes(router, deps);
   addGuildChannelRoutes(router, deps);
 }

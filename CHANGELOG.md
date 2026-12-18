@@ -2,6 +2,16 @@
 
 ## 1.0.22
 
+- Forums: forum channels hold titled posts with tags, replies, an Active/New sort and tag filters. Authors can edit the title, tags and body; staff can pin and lock a post. Forums have unread badges and live updates.
+
+- Message requests: people in a shared server who are not friends can send one opening message; the recipient can accept, decline, or accept by replying. Pending requests stay quiet and unread-free, and limit the sender to one message until accepted. Declining removes the conversation and records the refusal.
+
+- Server nicknames: owners and admins can rename members (not the owner), and each person can rename themselves. The nickname applies only inside that server in messages, replies, member lists, profiles, search and mention matching.
+
+- AutoMod: Server settings → AutoMod manages up to 25 rules for keywords, invites, mention counts or links with alert, block or timeout actions. Owners, admins, managers and bots are exempt; edits, forum posts and post titles are checked too. The most serious matching rule wins, timeouts remove the member from voice, and all actions are audited.
+
+- Link previews: the first web link in a message shows a compact card with title, description, site name and picture. The server-side fetcher blocks private and local addresses, rechecks each redirect, enforces size and time caps, caches results, and proxies only images from fresh cached previews.
+
 - Chat scroll on refresh: a direct message or channel restores its place before the first paint, keeps the saved distance while older pages load instead of showing the top of the chat, and a phone refresh inside a chat stays in the chat instead of opening the channel drawer.
 
 - Server folders and order: drag one server onto another to make a Discord-style folder, drag servers onto a folder or between rail slots to arrange them, and use the folder panel or right-click/long-press menu to rename, colour, move or remove. The layout is saved to the account and follows every device.

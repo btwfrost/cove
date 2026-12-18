@@ -25,6 +25,9 @@ import { splitLink } from '../../src/lib/textRules.ts';
 import { gifLink } from '../../src/lib/gifLink.ts';
 import { paymentUrl } from '../../src/lib/paymentUrl.ts';
 import { parseSearchQuery } from '../../server/searchFilters.mjs';
+import { normalizeWords, parseRuleInput, pickMatchingRule, ruleMatches } from '../../server/automod.mjs';
+import { cleanChannelTags, cleanForumTag, cleanPostTags, storedTags } from '../../server/forums.mjs';
+import { isPrivateAddress, parseMetadata, validatePreviewUrl } from '../../server/linkPreview.mjs';
 import {
   dmInviteCodeForPath,
   isStandalonePath,
@@ -583,6 +586,158 @@ test('message search filters parse names, media, dates and channels', () => {
   assert.match(parseSearchQuery('before:2025-01-01 after:2026-01-01').error ?? '', /after date/);
   assert.match(parseSearchQuery('from:').error ?? '', /after from/);
   assert.match(parseSearchQuery('in:').error ?? '', /after in/);
+});
+
+test('AutoMod rules normalize words and match each rule kind', () => {
+  assert.deepEqual(normalizeWords(' Bad, bad\nGOOD  DAY ,, '), ['bad', 'good day']);
+  assert.deepEqual(normalizeWords(['One', 'one', 'two']), ['one', 'two']);
+
+  const keyword = parseRuleInput({
+    name: 'Words',
+    kind: 'keyword',
+    words: ['Bad', 'bad', 'good day'],
+    action: 'block',
+  });
+  assert.equal(keyword.ok, true);
+  assert.equal(keyword.value.words, 'bad\ngood day');
+  assert.equal(keyword.value.timeout_minutes, null);
+  assert.equal(keyword.value.enabled, true);
+
+  assert.equal(parseRuleInput({ name: '', kind: 'keyword', words: ['x'], action: 'block' }).ok, false);
+  assert.equal(parseRuleInput({ name: 'N', kind: 'nope', action: 'block' }).ok, false);
+  assert.equal(parseRuleInput({ name: 'N', kind: 'keyword', words: [], action: 'block' }).ok, false);
+  assert.equal(parseRuleInput({ name: 'N', kind: 'mentions', threshold: 1, action: 'block' }).ok, false);
+  assert.equal(
+    parseRuleInput({ name: 'N', kind: 'keyword', words: ['x'], action: 'timeout', timeoutMinutes: 5 }).ok,
+    false,
+  );
+  const timeout = parseRuleInput({
+    name: 'Time out',
+    kind: 'keyword',
+    words: ['x'],
+    action: 'timeout',
+    timeoutMinutes: 60,
+  });
+  assert.equal(timeout.ok, true);
+  assert.equal(timeout.value.timeout_minutes, 60);
+  const keptDisabled = parseRuleInput(
+    { name: 'Still off', kind: 'invite', action: 'block' },
+    { enabled: false },
+  );
+  assert.equal(keptDisabled.ok, true);
+  assert.equal(keptDisabled.value.enabled, false);
+
+  assert.equal(ruleMatches({ kind: 'keyword', words: 'bad\ngood day' }, 'A BAD word'), true);
+  assert.equal(ruleMatches({ kind: 'keyword', words: 'bad' }, 'nothing here'), false);
+  assert.equal(ruleMatches({ kind: 'invite' }, 'join discord.gg/abcdef'), true);
+  assert.equal(ruleMatches({ kind: 'invite' }, 'https://example.com/about'), false);
+  assert.equal(ruleMatches({ kind: 'link' }, 'see www.example.com/page'), true);
+  assert.equal(ruleMatches({ kind: 'link' }, 'no address here'), false);
+  assert.equal(ruleMatches({ kind: 'mentions', threshold: 3 }, 'hi @alice @bob @carol'), true);
+  assert.equal(ruleMatches({ kind: 'mentions', threshold: 3 }, 'hi @alice @bob'), false);
+  assert.equal(ruleMatches({ kind: 'mentions', threshold: 3 }, 'mail@alice @bob @carol'), false);
+  assert.equal(ruleMatches({ kind: 'mentions', threshold: 3 }, 'mail@alice @bob @carol @dave'), true);
+
+  const rules = [
+    { id: 'alert', kind: 'keyword', words: 'same', action: 'alert' },
+    { id: 'block', kind: 'keyword', words: 'same', action: 'block' },
+    { id: 'timeout', kind: 'keyword', words: 'same', action: 'timeout' },
+  ];
+  assert.equal(pickMatchingRule(rules, 'same words')?.id, 'timeout', 'timeout outranks block and alert');
+  assert.equal(pickMatchingRule(rules.slice(0, 2), 'same words')?.id, 'block', 'block outranks alert');
+  assert.equal(pickMatchingRule(rules.slice(0, 1), 'same words')?.id, 'alert');
+  assert.equal(pickMatchingRule(rules, 'other words'), null);
+});
+
+test('forum tags keep their shape and limits', () => {
+  assert.equal(cleanForumTag(' help ').value, 'help');
+  assert.deepEqual(cleanChannelTags(['Help', 'help', ' News ']).value, ['Help', 'News']);
+  assert.equal(cleanChannelTags(Array.from({ length: 11 }, (_, i) => `t${i}`)).ok, false);
+  assert.equal(cleanChannelTags('help').ok, false);
+  assert.equal(cleanForumTag('<bad>').ok, false);
+  assert.equal(cleanForumTag('x'.repeat(25)).ok, false);
+
+  const fixed = cleanPostTags(['HELP', 'news'], ['Help', 'Showcase', 'News']);
+  assert.equal(fixed.ok, true);
+  assert.deepEqual(fixed.value, ['Help', 'News'], 'known tags keep the forum spelling');
+  assert.equal(cleanPostTags(['nope'], ['Help']).ok, false);
+  assert.equal(
+    cleanPostTags(['a', 'b', 'c', 'd', 'e', 'f'], ['a', 'b', 'c', 'd', 'e', 'f']).ok,
+    false,
+    'a post picks at most five tags',
+  );
+  assert.equal(cleanPostTags(['a', 'b', 'c', 'd'], []).ok, false, 'free tags stop at three');
+  assert.deepEqual(cleanPostTags(['a', 'b', 'c'], []).value, ['a', 'b', 'c']);
+  assert.deepEqual(storedTags(['a', 3, null, 'b']), ['a', 'b']);
+  assert.deepEqual(storedTags(null), []);
+});
+
+test('link previews validate addresses and block private networks', () => {
+  for (const address of [
+    '127.0.0.1',
+    '10.1.2.3',
+    '172.16.0.1',
+    '192.168.1.1',
+    '169.254.169.254',
+    '100.64.0.1',
+    '0.0.0.0',
+    '::1',
+    'fe80::1',
+    'fc00::1',
+    '::ffff:127.0.0.1',
+  ]) {
+    assert.equal(isPrivateAddress(address), true, `${address} is private`);
+  }
+  assert.equal(isPrivateAddress('8.8.8.8'), false);
+  assert.equal(isPrivateAddress('2606:4700:4700::1111'), false);
+
+  assert.deepEqual(validatePreviewUrl('https://example.com/page#part'), {
+    ok: true,
+    url: 'https://example.com/page',
+  });
+  assert.equal(validatePreviewUrl('https://example.com/a?b=1').url, 'https://example.com/a?b=1');
+  for (const bad of [
+    'ftp://example.com/x',
+    'javascript:alert(1)',
+    'http://localhost/x',
+    'http://127.0.0.1/x',
+    'http://[::1]/x',
+    'http://10.0.0.1/x',
+    'http://192.168.1.1/x',
+    'http://169.254.169.254/latest',
+    'https://user:pass@example.com/x',
+    'https://example.com:8443/x',
+    'https://intranet/x',
+    'https://example.com/a b',
+    'not a url',
+  ]) {
+    assert.equal(validatePreviewUrl(bad).ok, false, `${bad} is refused`);
+  }
+});
+
+test('link preview metadata decodes text and rejects private pictures', () => {
+  const html = `<html><head><title>Fallback &amp; Title</title>
+    <meta property="og:title" content="Cove &amp; Friends">
+    <meta name="description" content="A &lt;b&gt;small&lt;/b&gt; place.">
+    <meta property="og:site_name" content="Cove">
+    <meta property="og:image" content="/share.png">
+  </head></html>`;
+  assert.deepEqual(parseMetadata(html, 'https://www.example.com/posts/1'), {
+    title: 'Cove & Friends',
+    description: 'A small place.',
+    siteName: 'Cove',
+    imageUrl: 'https://www.example.com/share.png',
+  });
+  const privateImage = `<title>Hi</title>
+    <meta property="og:image" content="http://127.0.0.1/secret.png">`;
+  assert.equal(parseMetadata(privateImage, 'https://example.com/')?.imageUrl, null);
+  assert.deepEqual(parseMetadata('<title>Hi</title>', 'https://www.example.com/a'), {
+    title: 'Hi',
+    description: null,
+    siteName: 'example.com',
+    imageUrl: null,
+  });
+  assert.equal(parseMetadata('<meta property="og:image" content="/x.png">', 'https://example.com/'), null);
 });
 
 test('the last seen label stays short and honest', () => {

@@ -37,6 +37,10 @@ export function registerActivity(router, ctx) {
     if (await memberIsTimedOut(channel, req.user.id)) {
       return fail(res, 403, 'You are timed out in this server.');
     }
+    const nickname = await all(
+      'SELECT nickname FROM guild_members WHERE guild_id = $1 AND user_id = $2',
+      [channel.guild_id, req.user.id],
+    );
     await broadcastChannel(
       channel.id,
       channel.guild_id,
@@ -44,7 +48,7 @@ export function registerActivity(router, ctx) {
         type: 'typing',
         channelId: channel.id,
         userId: req.user.id,
-        displayName: req.user.displayName,
+        displayName: nickname[0]?.nickname || req.user.displayName,
       },
       req.user.id,
     );
@@ -97,11 +101,13 @@ export function registerActivity(router, ctx) {
       const rows = await all(
         `SELECT m.id, m.content, m.created_at, m.channel_id,
                 c.name AS channel_name, g.id AS guild_id, g.name AS guild_name,
-                u.id AS author_id, u.username, u.display_name, u.avatar_color, u.avatar_media_id
+                u.id AS author_id, u.username, u.display_name, u.avatar_color, u.avatar_media_id,
+                COALESCE(NULLIF(gm.nickname, ''), u.display_name) AS shown_name
            FROM messages m
            JOIN channels c ON c.id = m.channel_id
            JOIN guilds g ON g.id = c.guild_id
            JOIN users u ON u.id = m.author_id
+           LEFT JOIN guild_members gm ON gm.guild_id = c.guild_id AND gm.user_id = m.author_id
           WHERE m.channel_id = $1
             ${clauses.length ? `AND ${clauses.join(' AND ')}` : ''}
           ORDER BY m.created_at DESC
@@ -120,7 +126,7 @@ export function registerActivity(router, ctx) {
         author: {
           id: row.author_id,
           username: row.username,
-          displayName: row.display_name,
+          displayName: row.shown_name ?? row.display_name,
           avatarColor: row.avatar_color,
           avatarUrl: mediaUrl(row.avatar_media_id),
         },
@@ -164,11 +170,13 @@ export function registerActivity(router, ctx) {
       guildRows = await all(
         `SELECT m.id, m.content, m.created_at, m.channel_id,
                 c.name AS channel_name, g.id AS guild_id, g.name AS guild_name,
-                u.id AS author_id, u.username, u.display_name, u.avatar_color, u.avatar_media_id
+                u.id AS author_id, u.username, u.display_name, u.avatar_color, u.avatar_media_id,
+                COALESCE(NULLIF(gm.nickname, ''), u.display_name) AS shown_name
            FROM messages m
            JOIN channels c ON c.id = m.channel_id
            JOIN guilds g ON g.id = c.guild_id
            JOIN users u ON u.id = m.author_id
+           LEFT JOIN guild_members gm ON gm.guild_id = c.guild_id AND gm.user_id = m.author_id
           WHERE m.channel_id = ANY($1::text[])
             ${clauses.length ? `AND ${clauses.join(' AND ')}` : ''}
           ORDER BY m.created_at DESC
@@ -201,6 +209,7 @@ export function registerActivity(router, ctx) {
            JOIN users u ON u.id = m.author_id
           WHERE (EXISTS (SELECT 1 FROM dm_members dm WHERE dm.dm_id = d.id AND dm.user_id = $1)
                  OR d.user_a = $1 OR d.user_b = $1)
+            AND (d.is_group OR d.request_state = 'accepted')
             ${clauses.length ? `AND ${clauses.join(' AND ')}` : ''}
           ORDER BY m.created_at DESC
           LIMIT 30`,
@@ -221,7 +230,7 @@ export function registerActivity(router, ctx) {
         author: {
           id: row.author_id,
           username: row.username,
-          displayName: row.display_name,
+          displayName: row.shown_name ?? row.display_name,
           avatarColor: row.avatar_color,
           avatarUrl: mediaUrl(row.avatar_media_id),
         },

@@ -198,6 +198,21 @@ export function cleanVoiceName(value) {
   return { ok: true, value: text };
 }
 
+/** A server nickname can be one character, and is cleared with an empty value. */
+export function cleanNickname(value) {
+  const text = plain(value);
+  if (!text) return { ok: false, error: 'Give a nickname, or clear it to use your name.' };
+  if (text.length > DISPLAY_MAX) {
+    return { ok: false, error: `Nickname must be ${DISPLAY_MAX} characters or fewer.` };
+  }
+  if (/[<>`]/.test(text)) {
+    return { ok: false, error: 'Nickname cannot use <, > or backticks.' };
+  }
+  const refused = refusal(text, 'Nickname');
+  if (refused) return { ok: false, error: refused };
+  return { ok: true, value: text };
+}
+
 export function cleanRoleName(value) {
   const text = plain(value).slice(0, ROLE_MAX);
   if (!text) return { ok: false, error: 'Give the role a name.' };

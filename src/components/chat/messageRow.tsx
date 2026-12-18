@@ -21,6 +21,8 @@ import { PollCard } from './pollCard';
 import { GifInMessage, MessageAttachments } from './messageAttachments';
 import { MessageReactions, ReactionRoleBadges } from './messageReactions';
 import { MessageToolbar } from './messageToolbar';
+import { LinkPreviewCard } from './linkPreview';
+import { firstLink } from '../../lib/linkPreview';
 
 export function MessageRow({
   message,
@@ -78,6 +80,8 @@ export function MessageRow({
   // behind it. Its menu must not offer server moderation.
   const guild = message.dmId ? null : activeGuild;
   const roleColor = memberRoleColor(guild, member);
+  const previewUrl = message.poll ? null : firstLink(message.content);
+  const showPreview = Boolean(previewUrl) && !message.pending && !gifLink(message.content);
 
   const saved = useApp((state) => Boolean(state.savedIds[message.id]));
 
@@ -123,9 +127,13 @@ export function MessageRow({
       onStopEdit();
       return;
     }
-    if (message.dmId) await editDmMessage(message.dmId, message.id, next);
-    else await editMessage(message.id, next);
-    onStopEdit();
+    try {
+      if (message.dmId) await editDmMessage(message.dmId, message.id, next);
+      else await editMessage(message.id, next);
+      onStopEdit();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not save the edit.', 'error');
+    }
   }
 
   function removeThis() {
@@ -296,6 +304,7 @@ export function MessageRow({
               {!(message.attachments?.length ?? 0) && !message.mediaUrl && message.content && !message.poll ? (
                 <GifInMessage content={message.content} />
               ) : null}
+              {showPreview && previewUrl ? <LinkPreviewCard url={previewUrl} /> : null}
               {message.poll ? <PollCard message={message} /> : null}
               {message.editedAt ? (
                 <span className="ml-1.5 align-baseline text-[10px] text-ink-500">(edited)</span>

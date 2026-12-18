@@ -21,6 +21,13 @@ const ACTION_LABEL: Record<string, string> = {
   directory_update: 'Changed the public listing',
   directory_remove: 'Removed from the public directory',
   directory_restore: 'Allowed to be listed again',
+  nickname_update: 'Changed a server nickname',
+  automod_alert: 'AutoMod alert',
+  automod_block: 'AutoMod blocked a message',
+  automod_timeout: 'AutoMod timed out a member',
+  automod_rule_create: 'Created an AutoMod rule',
+  automod_rule_update: 'Changed an AutoMod rule',
+  automod_rule_delete: 'Deleted an AutoMod rule',
 };
 
 const NOTE_LABEL: Record<string, string> = {

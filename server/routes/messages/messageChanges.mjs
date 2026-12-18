@@ -2,6 +2,7 @@ import { one, run } from '../../db.mjs';
 import { broadcastChannel } from '../../hub.mjs';
 import { messageText } from '../../text.mjs';
 import { channelAccess, needsAdminTwoFactor, BITS } from '../../perms.mjs';
+import { enforceAutoMod } from '../../automod.mjs';
 
 /** The base role and highest made-role position for one member. */
 async function memberRank(guildId, userId) {
@@ -62,6 +63,10 @@ export function registerMessageChanges(router, ctx) {
     if (await memberIsTimedOut(channel, req.user.id)) {
       return fail(res, 403, 'You are timed out in this server.');
     }
+    if (channel.type === 'forum' && row.parent_id) {
+      const parent = await one('SELECT forum_locked FROM messages WHERE id = $1', [row.parent_id]);
+      if (parent?.forum_locked) return fail(res, 403, 'This forum post is locked.');
+    }
 
     const content = messageText(req.body?.content);
     if (!content) return fail(res, 400, 'Message is empty.');
@@ -69,6 +74,14 @@ export function registerMessageChanges(router, ctx) {
     if (/@(everyone|here)\b/i.test(content) && (canSend.bits & BITS.mentionEveryone) === 0) {
       return fail(res, 403, 'You cannot ping everyone in this server.');
     }
+    // Editing must not bypass AutoMod. The edited words are checked against
+    // the same rules as a new message before anything is written.
+    const verdict = await enforceAutoMod({
+      channel,
+      user: { ...req.user, is_bot: req.user.isBot === true || req.user.is_bot === true },
+      content,
+    });
+    if (verdict) return fail(res, verdict.status, verdict.error);
 
     const edited = now();
     await run('UPDATE messages SET content = $1, edited_at = $2 WHERE id = $3', [

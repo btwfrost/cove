@@ -16,6 +16,7 @@ import { addDiscordImportRoutes } from './routes/discordImport.mjs';
 import { addHangoutRoutes } from './routes/hangouts.mjs';
 import { addNotificationRoutes } from './routes/notifications.mjs';
 import { addInsightsRoutes } from './routes/insights.mjs';
+import { addLinkPreviewRoutes } from './routes/linkPreview.mjs';
 
 export function createApi(express) {
   const router = express.Router();
@@ -29,6 +30,7 @@ export function createApi(express) {
   addInsightsRoutes(router, deps);
   addGuildRoutes(router, deps);
   addMessageRoutes(router, deps);
+  addLinkPreviewRoutes(router, deps);
   addDmRoutes(router, deps);
   addModerationRoutes(router, deps);
   // The directory route must answer before /bots/:id, so it is added first.

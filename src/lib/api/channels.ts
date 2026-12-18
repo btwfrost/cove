@@ -2,12 +2,23 @@ import type { Channel, ChannelCategory, ChannelOverride } from '../types';
 import { json, request } from './core';
 
 export const channelsApi = {
-  createChannel: (guildId: string, body: { name: string; type: 'text' | 'voice' }) =>
+  createChannel: (
+    guildId: string,
+    body: { name: string; type: 'text' | 'voice' | 'forum'; forumTags?: string[] },
+  ) =>
     request<{ channel: Channel }>(`/guilds/${guildId}/channels`, {
       method: 'POST',
       body: json(body),
     }),
-  updateChannel: (id: string, body: { name?: string; topic?: string; categoryId?: string | null }) =>
+  updateChannel: (
+    id: string,
+    body: {
+      name?: string;
+      topic?: string;
+      categoryId?: string | null;
+      forumTags?: string[];
+    },
+  ) =>
     request<{ channel: Channel }>(`/channels/${id}`, { method: 'PATCH', body: json(body) }),
   deleteChannel: (id: string) => request<{ ok: true }>(`/channels/${id}`, { method: 'DELETE' }),
 

@@ -4,6 +4,7 @@ import {
   CheckCheck,
   Hash,
   Link2,
+  MessagesSquare,
   MicOff,
   Pencil,
   Settings,
@@ -263,6 +264,119 @@ export function TextChannelItem({ guildId, channelId }: { guildId: string; chann
         ) : null}
         <Hash
           size={20}
+          className={`shrink-0 ${active || unread ? 'text-[#dbdee1]' : 'text-[#80848e]'}`}
+        />
+        <span className={`min-w-0 flex-1 truncate ${unread ? 'font-semibold' : ''}`}>
+          {channel.name}
+        </span>
+        {unread ? (
+          <span className="min-w-[16px] rounded-full bg-[#f23f43] px-1 py-0.5 text-center text-[11px] font-bold leading-4 text-white">
+            {unread > 99 ? '99+' : unread}
+          </span>
+        ) : null}
+      </button>
+      {menu.element}
+      {renaming ? (
+        <RenameChannel
+          guildId={guildId}
+          channelId={channelId}
+          current={channel.name}
+          onClose={() => setRenaming(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+export function ForumChannelItem({ guildId, channelId }: { guildId: string; channelId: string }) {
+  const active = useApp((state) => state.activeChannelId === channelId);
+  const unread = useApp((state) => (active ? 0 : unreadCount(state, channelId)));
+  const channel = useApp((state) => channelById(state, channelId)?.channel ?? null);
+  const guild = useApp((state) => guildById(state, guildId));
+  const me = useApp((state) => state.user);
+  const menu = useContextMenu();
+  const [renaming, setRenaming] = useState(false);
+  if (!channel || !guild) return null;
+
+  const canManage = canManageChannels(guild, me?.id);
+  const entries: MenuEntry[] = [
+    {
+      kind: 'item',
+      label: 'Open forum',
+      icon: <MessagesSquare size={14} />,
+      run: () => setActiveChannel(guildId, channelId),
+    },
+    {
+      kind: 'item',
+      label: 'Copy link',
+      icon: <Link2 size={14} />,
+      run: () => void copyText(channelLink(guildId, channelId), 'Forum link copied.'),
+    },
+    {
+      kind: 'item',
+      label: 'Notifications',
+      icon: <Bell size={14} />,
+      run: () =>
+        openModal({
+          kind: 'notifications',
+          guildId,
+          channelId,
+          label: `#${channel.name}`,
+        }),
+    },
+  ];
+
+  if (canManage) {
+    entries.push(
+      { kind: 'separator' },
+      { kind: 'item', label: 'Rename', icon: <Pencil size={14} />, run: () => setRenaming(true) },
+      {
+        kind: 'submenu',
+        label: 'Move to category',
+        entries: categoryChoices(guildId, channelId, channel.categoryId ?? null, guild.categories),
+      },
+      {
+        kind: 'item',
+        label: 'Permissions',
+        icon: <ShieldCheck size={14} />,
+        run: () => openModal({ kind: 'channel-permissions', channelId }),
+      },
+      {
+        kind: 'item',
+        label: 'Edit channel',
+        icon: <Settings size={14} />,
+        run: () => openModal({ kind: 'channel-settings', channelId }),
+      },
+      {
+        kind: 'item',
+        label: 'Delete channel',
+        icon: <Trash2 size={14} />,
+        danger: true,
+        run: () => void deleteChannelWith(guildId, channelId, channel.name),
+      },
+    );
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setActiveChannel(guildId, channelId)}
+        onContextMenu={(event) => menu.openEvent(event, entries)}
+        {...longPress((x, y) => menu.openAt(x, y, entries))}
+        className={`group relative flex min-h-[34px] w-full items-center gap-1.5 rounded-[4px] px-2 py-[6px] text-left text-[15px] transition md:min-h-0 ${
+          active
+            ? 'bg-ink-700 text-white'
+            : unread
+              ? 'font-medium text-white hover:bg-ink-750/60'
+              : 'font-medium text-[#949ba4] hover:bg-ink-750/60 hover:text-[#dbdee1]'
+        }`}
+      >
+        {unread && !active ? (
+          <span aria-hidden="true" className="absolute -left-1 h-2 w-1 rounded-r-full bg-white" />
+        ) : null}
+        <MessagesSquare
+          size={19}
           className={`shrink-0 ${active || unread ? 'text-[#dbdee1]' : 'text-[#80848e]'}`}
         />
         <span className={`min-w-0 flex-1 truncate ${unread ? 'font-semibold' : ''}`}>

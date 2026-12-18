@@ -7,6 +7,7 @@ import {
   setActiveDm,
   store,
   toast,
+  upsertDmSummary,
 } from '../../lib/store';
 import { leaveVoice } from '../../lib/socket';
 
@@ -27,13 +28,11 @@ export function channelLink(guildId: string, channelId: string) {
 
 export async function openDmWith(userId: string) {
   try {
-    const { dm } = await api.openDm(userId);
+    const { dm, unread } = await api.openDm(userId);
     markRecentDm(dm.id);
-    store.set((state) => ({
-      dms: state.dms.some((entry) => entry.dm.id === dm.id)
-        ? state.dms
-        : [{ dm, unread: 0 }, ...state.dms],
-    }));
+    // Replace the row even when it exists: a pending request can become
+    // accepted on the server, and the open view must show the composer.
+    upsertDmSummary(dm, unread);
     setActiveDm(dm.id);
   } catch (error) {
     toast(error instanceof Error ? error.message : 'Could not open that conversation.', 'error');
@@ -72,7 +71,8 @@ export async function deleteChannelWith(guildId: string, channelId: string, name
     const state = store.get();
     const guild = state.guilds.find((entry) => entry.id === guildId);
     const rest = guild ? guild.channels.filter((entry) => entry.id !== channelId) : [];
-    const nextText = rest.find((entry) => entry.type === 'text');
+    const nextText =
+      rest.find((entry) => entry.type === 'text') ?? rest.find((entry) => entry.type === 'forum');
     store.set((snapshot) => ({
       guilds: snapshot.guilds.map((entry) =>
         entry.id === guildId ? { ...entry, channels: rest } : entry,

@@ -66,8 +66,11 @@ export async function afterMembershipChange(guildId, removedUserId, roleChangeFo
 
 export function memberPayload(row, roleIds = [], bits = null) {
   const total = bits ?? baseBits(row.role);
+  const nickname = row.nickname ? String(row.nickname) : null;
   return {
     ...publicUser(row),
+    displayName: nickname || row.display_name,
+    nickname,
     role: row.role,
     roleIds,
     permissions: namesFromBits(total),

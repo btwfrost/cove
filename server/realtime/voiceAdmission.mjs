@@ -73,6 +73,7 @@ async function freshRoomAccess(client, roomId, userId) {
     );
     const dm = result.rows[0];
     if (!dm) return null;
+    if (!dm.is_group && dm.request_state !== 'accepted') return null;
     const memberRows = await client.query(
       'SELECT user_id FROM dm_members WHERE dm_id = $1 ORDER BY joined_at, user_id FOR SHARE',
       [id],

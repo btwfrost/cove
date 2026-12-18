@@ -5,6 +5,7 @@ import { broadcastGuild, sendToUsers } from '../../hub.mjs';
 import { guildVoiceEntries, leaveChannelRooms } from '../../rooms.mjs';
 import { evictDeniedVoice, freshVoiceAudiences } from '../../realtime/voicePermissions.mjs';
 import { cleanChannelName, cleanVoiceName } from '../../names.mjs';
+import { cleanChannelTags, storedTags } from '../../forums.mjs';
 import {
   CHANNEL_PERMISSION_KEYS,
   ROLE_ADMIN,
@@ -111,10 +112,17 @@ export function addGuildChannelRoutes(router, deps) {
     const needsTwoFactor = await adminNeedsTwoFactor(guildId, access, req.user);
     if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
 
-    const type = req.body?.type === 'voice' ? 'voice' : 'text';
+    const type =
+      req.body?.type === 'voice' ? 'voice' : req.body?.type === 'forum' ? 'forum' : 'text';
     const checkedName = type === 'voice' ? cleanVoiceName(req.body?.name) : cleanChannelName(req.body?.name);
     if (!checkedName.ok) return fail(res, 400, checkedName.error);
     const name = checkedName.value;
+    let forumTags = [];
+    if (type === 'forum') {
+      const checkedTags = cleanChannelTags(req.body?.forumTags ?? []);
+      if (!checkedTags.ok) return fail(res, 400, checkedTags.error);
+      forumTags = checkedTags.value;
+    }
 
     const position = (
       await one(
@@ -133,10 +141,17 @@ export function addGuildChannelRoutes(router, deps) {
       categoryId = category.id;
     }
 
-    const channel = { id: crypto.randomUUID(), name, type, topic: '', categoryId };
+    const channel = {
+      id: crypto.randomUUID(),
+      name,
+      type,
+      topic: '',
+      categoryId,
+      forumTags,
+    };
     await run(
-      'INSERT INTO channels (id, guild_id, name, type, topic, position, category_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
-      [channel.id, guildId, name, type, '', position, categoryId, now()],
+      'INSERT INTO channels (id, guild_id, name, type, topic, position, category_id, forum_tags, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+      [channel.id, guildId, name, type, '', position, categoryId, forumTags, now()],
     );
 
     await auditLog(guildId, req.user.id, 'channel_create', channel.id, name);
@@ -162,6 +177,17 @@ export function addGuildChannelRoutes(router, deps) {
     if (typeof req.body?.topic === 'string') {
       await run('UPDATE channels SET topic = $1 WHERE id = $2', [topic, channel.id]);
     }
+    if (typeof req.body?.forumTags !== 'undefined') {
+      if (channel.type !== 'forum') {
+        return fail(res, 400, 'Only forums have post tags.');
+      }
+      const checkedTags = cleanChannelTags(req.body.forumTags);
+      if (!checkedTags.ok) return fail(res, 400, checkedTags.error);
+      await run('UPDATE channels SET forum_tags = $1 WHERE id = $2', [
+        checkedTags.value,
+        channel.id,
+      ]);
+    }
     // `categoryId: null` takes the channel out of its category.
     if (typeof req.body?.categoryId !== 'undefined') {
       const wanted = req.body.categoryId;
@@ -186,6 +212,7 @@ export function addGuildChannelRoutes(router, deps) {
       type: updated.type,
       topic: updated.topic ?? '',
       categoryId: updated.category_id ?? null,
+      forumTags: storedTags(updated.forum_tags),
     };
     await broadcastGuild(channel.guild_id, {
       type: 'channel:update',

@@ -34,7 +34,14 @@ export const socialApi = {
     request<{ users: SearchUser[] }>(`/users/search?q=${encodeURIComponent(q)}`),
 
   openDm: (userId: string) =>
-    request<{ dm: DirectMessage }>('/dms', { method: 'POST', body: json({ userId }) }),
+    request<{ dm: DirectMessage; unread?: number }>('/dms', {
+      method: 'POST',
+      body: json({ userId }),
+    }),
+  acceptDmRequest: (dmId: string) =>
+    request<{ dm: DirectMessage; unread?: number }>(`/dms/${dmId}/accept`, { method: 'POST' }),
+  declineDmRequest: (dmId: string) =>
+    request<{ ok: true }>(`/dms/${dmId}/decline`, { method: 'POST' }),
   createGroupDm: (userIds: string[], name?: string) =>
     request<{ dm: DirectMessage; unread?: number }>('/dms/group', {
       method: 'POST',

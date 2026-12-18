@@ -78,6 +78,14 @@ export function handleDmCreate(payload: Record<string, unknown>) {
     }
     const known = state.dms.some((entry) => entry.dm.id === dmId);
     if (incoming?.id) {
+      if (
+        !known &&
+        incoming.requestState === 'pending' &&
+        author &&
+        author.id !== state.user?.id
+      ) {
+        toast(`${author.displayName} sent you a message request.`, 'info');
+      }
       const unread = Number(payload.unread);
       markRecentDm(dmId);
       store.set((snapshot) => {
@@ -161,6 +169,7 @@ export function handleDmRemoved(payload: Record<string, unknown>) {
   const wasMember = state.dms.some((entry) => entry.dm.id === dmId);
   if (state.voice.channelId === `dm:${dmId}`) leaveVoice();
   dropLocalDms([dmId]);
+  if (payload.reason === 'request-declined' || payload.silent) return;
   if (wasMember) toast('You are no longer in that group.', 'info');
 }
 

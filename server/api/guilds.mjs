@@ -47,7 +47,7 @@ export async function guildPayload(guildId, userId) {
       ),
       all('SELECT user_id, role_id FROM guild_member_roles WHERE guild_id = $1', [guildId]),
       all(
-        `SELECT u.*, m.role, t.until AS timeout_until
+        `SELECT u.*, m.role, m.nickname, t.until AS timeout_until
            FROM guild_members m
            JOIN users u ON u.id = m.user_id
            LEFT JOIN guild_timeouts t
@@ -79,6 +79,7 @@ export async function guildPayload(guildId, userId) {
       type: c.type,
       topic: c.topic ?? '',
       categoryId: c.category_id ?? null,
+      forumTags: Array.isArray(c.forum_tags) ? c.forum_tags : [],
     }));
   const categories = categoryRows.map((row) => ({
     id: row.id,

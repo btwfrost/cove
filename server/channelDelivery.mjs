@@ -29,7 +29,9 @@ async function mentionPeople(channel, content, authorId) {
        FROM guild_members gm
        JOIN users u ON u.id = gm.user_id
       WHERE gm.guild_id = $1
-        AND lower(u.username) = ANY($2)
+        AND (lower(u.username) = ANY($2)
+          OR lower(COALESCE(gm.nickname, '')) = ANY($2)
+          OR lower(u.display_name) = ANY($2))
         AND u.id <> $3
         -- A blocked person must not ring the phone of the person who blocked
         -- them, even in a shared server.

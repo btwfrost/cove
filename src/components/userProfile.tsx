@@ -17,7 +17,8 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
-import { closeModal, openModal, refreshFriends, toast, useApp } from '../lib/store';
+import { closeModal, openModal, refreshFriends, store, toast, useApp } from '../lib/store';
+import { api } from '../lib/api';
 import type { GuildMember, User } from '../lib/types';
 import { lastSeenLabel, shownPresence } from '../lib/presence';
 import { useNow } from '../lib/useNow';
@@ -61,7 +62,11 @@ export function UserProfileModal({
       state.view === 'guild' &&
       state.guilds
         .find((entry) => entry.id === state.activeGuildId)
-        ?.channels.find((entry) => entry.id === state.activeChannelId)?.type === 'text',
+        ?.channels.find((entry) => entry.id === state.activeChannelId)?.type === 'forum' ||
+      state.view === 'guild' &&
+        (state.guilds
+          .find((entry) => entry.id === state.activeGuildId)
+          ?.channels.find((entry) => entry.id === state.activeChannelId)?.type === 'text'),
   );
   const lastSeen = useApp((state) => state.lastSeenAt);
   const stale = useApp((state) => state.presenceStale);
@@ -69,6 +74,8 @@ export function UserProfileModal({
   const now = useNow();
   const [busy, setBusy] = useState(false);
   const [timeoutMinutes, setTimeoutMinutes] = useState(60);
+  const [nicknameDraft, setNicknameDraft] = useState('');
+  const [nicknameBusy, setNicknameBusy] = useState(false);
   const profileRef = useRef<HTMLDivElement>(null);
   useDialogFocus(profileRef, { onEscape: closeModal });
 
@@ -90,6 +97,11 @@ export function UserProfileModal({
   useEffect(() => {
     if (!friends) void refreshFriends();
   }, [friends]);
+
+  const currentNickname = member?.nickname ?? '';
+  useEffect(() => {
+    setNicknameDraft(currentNickname);
+  }, [userId, guildId, currentNickname]);
 
   if (!person) return null;
 
@@ -154,6 +166,37 @@ export function UserProfileModal({
     } finally {
       setBusy(false);
     }
+  }
+
+  const canEditNickname = Boolean(
+    guild &&
+      member &&
+      (self || ((guild.role === 'owner' || guild.role === 'admin') && member.role !== 'owner')),
+  );
+
+  async function saveNickname(value: string | null) {
+    if (!guild || !member || nicknameBusy) return;
+    setNicknameBusy(true);
+    try {
+      const result = await api.setMemberNickname(guild.id, person!.id, value);
+      store.set((state) => ({
+        guilds: state.guilds.map((entry) =>
+          entry.id === guild.id
+            ? {
+                ...entry,
+                members: entry.members.map((item) =>
+                  item.id === person!.id ? { ...item, ...result.member } : item,
+                ),
+              }
+            : entry,
+        ),
+      }));
+      setNicknameDraft(result.nickname ?? '');
+      toast(result.nickname ? 'Server nickname saved.' : 'Server nickname cleared.', 'success');
+    } catch (error) {
+      toast(error instanceof Error ? error.message : 'Could not save the nickname.', 'error');
+    }
+    setNicknameBusy(false);
   }
 
   return (
@@ -252,6 +295,53 @@ export function UserProfileModal({
             </p>
           )}
 
+          {guild && member && canEditNickname ? (
+            <section className="mt-3 rounded-lg border border-ink-700 bg-ink-900/40 p-3">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">
+                Server nickname · {guild.name}
+              </p>
+              <p className="mt-1 text-[10px] leading-relaxed text-slate-500">
+                Shown only in this server. Leave it empty to use the account name.
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                <input
+                  value={nicknameDraft}
+                  onChange={(event) => setNicknameDraft(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault();
+                      void saveNickname(nicknameDraft.trim() || null);
+                    }
+                  }}
+                  maxLength={32}
+                  placeholder="Use display name"
+                  aria-label={`Nickname for ${person.displayName} in ${guild.name}`}
+                  className="min-w-0 flex-1 rounded-[4px] border border-ink-600 bg-ink-900 px-2 py-1.5 text-xs text-slate-200 outline-none placeholder:text-slate-600 focus:border-tide-500/60"
+                />
+                <Button
+                  variant="subtle"
+                  className="px-2.5 py-1.5 text-xs"
+                  disabled={
+                    nicknameBusy || nicknameDraft.trim() === (member.nickname ?? '').trim()
+                  }
+                  onClick={() => void saveNickname(nicknameDraft.trim() || null)}
+                >
+                  {nicknameBusy ? 'Saving…' : 'Save'}
+                </Button>
+                {member.nickname ? (
+                  <Button
+                    variant="ghost"
+                    className="px-2 py-1.5 text-xs"
+                    disabled={nicknameBusy}
+                    onClick={() => void saveNickname(null)}
+                  >
+                    Clear
+                  </Button>
+                ) : null}
+              </div>
+            </section>
+          ) : null}
+
           {madeRoles.length > 0 ? (
             <div className="mt-3 flex flex-wrap gap-1.5">
               {madeRoles.map((entry) => (
@@ -274,7 +364,9 @@ export function UserProfileModal({
           ) : null}
 
           <div className="mt-4 flex gap-2">
-            {!self && !person.isBot && (relation === 'friend' || Boolean(dmPeer)) ? (
+            {!self &&
+            !person.isBot &&
+            (relation === 'friend' || Boolean(dmPeer) || sharedServers.length > 0) ? (
               <Button
                 className="flex-1"
                 onClick={() => {

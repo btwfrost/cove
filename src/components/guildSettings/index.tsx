@@ -8,15 +8,26 @@ import { Members } from './members';
 import { Invites } from './invites';
 import { Bans } from './bans';
 import { Audit } from './audit';
+import { AutoMod } from './automod';
 import { Danger } from './danger';
 
-type Tab = 'overview' | 'roles' | 'emoji' | 'members' | 'bans' | 'audit' | 'invites' | 'danger';
+type Tab =
+  | 'overview'
+  | 'roles'
+  | 'emoji'
+  | 'members'
+  | 'automod'
+  | 'bans'
+  | 'audit'
+  | 'invites'
+  | 'danger';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'roles', label: 'Roles' },
   { id: 'emoji', label: 'Emoji' },
   { id: 'members', label: 'Members' },
+  { id: 'automod', label: 'AutoMod' },
   { id: 'bans', label: 'Bans' },
   { id: 'audit', label: 'Audit log' },
   { id: 'invites', label: 'Invites' },
@@ -28,6 +39,7 @@ const TAB_SLUGS: Record<Tab, string> = {
   roles: '/settings/server/roles',
   emoji: '/settings/server/emoji',
   members: '/settings/server/members',
+  automod: '/settings/server/automod',
   bans: '/settings/server/bans',
   audit: '/settings/server/audit',
   invites: '/settings/server/invites',
@@ -97,7 +109,7 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
   const canBans = base || permissions.includes('banMembers');
   const tabs = TABS.filter((entry) => {
     if (entry.id === 'bans') return canBans;
-    if (entry.id === 'audit') return base;
+    if (entry.id === 'audit' || entry.id === 'automod') return base;
     return true;
   });
 
@@ -147,6 +159,7 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
             {tab === 'roles' ? <Roles guild={guild} /> : null}
             {tab === 'emoji' ? <Emojis guild={guild} /> : null}
             {tab === 'members' ? <Members guild={guild} /> : null}
+            {tab === 'automod' ? <AutoMod guild={guild} /> : null}
             {tab === 'bans' ? <Bans guild={guild} /> : null}
             {tab === 'audit' ? <Audit guild={guild} /> : null}
             {tab === 'invites' ? <Invites guild={guild} /> : null}

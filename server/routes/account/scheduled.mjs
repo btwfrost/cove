@@ -65,6 +65,8 @@ export function registerScheduledRoutes(router, deps) {
     } else {
       const dm = await dmForUser(targetId, req.user.id);
       if (!dm) return fail(res, 404, 'Conversation not found.');
+      if (!dm.is_group && dm.request_state === 'pending')
+        return fail(res, 403, 'Wait for them to accept your message request.');
       if (!dm.is_group && (await isBlockedEither(req.user.id, otherMember(dm, req.user.id))))
         return fail(res, 403, 'You cannot message this person.');
     }

@@ -45,12 +45,12 @@ export type UnreadChannelRow = {
   at: number;
 };
 
-/** Text channels with something new, newest first. The open channel is left out. */
+/** Text and forum channels with something new, newest first. The open channel is left out. */
 export function unreadChannelRows(state: State): UnreadChannelRow[] {
   const rows: UnreadChannelRow[] = [];
   for (const guild of state.guilds) {
     for (const channel of guild.channels) {
-      if (channel.type !== 'text' || channel.id === state.activeChannelId) continue;
+      if ((channel.type !== 'text' && channel.type !== 'forum') || channel.id === state.activeChannelId) continue;
       const count = unreadCount(state, channel.id);
       if (count === 0) continue;
       const list = state.messages[channel.id];
@@ -82,6 +82,16 @@ export function incomingRequests(state: State) {
 
 export function dmUnread(state: State) {
   return state.dms.reduce((total, entry) => total + Math.max(0, entry.unread), 0);
+}
+
+/** Pending message requests sent to this account by someone else. */
+export function incomingDmRequests(state: State) {
+  return state.dms.filter(
+    (entry) =>
+      entry.dm.requestState === 'pending' &&
+      Boolean(entry.dm.requestedBy) &&
+      entry.dm.requestedBy !== state.user?.id,
+  ).length;
 }
 
 export function dmById(state: State, id: string | null) {

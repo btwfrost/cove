@@ -20,15 +20,24 @@ export async function dmBetween(a, b) {
   );
 }
 
-export async function openDm(a, b) {
+export async function openDm(a, b, requesterId = null) {
   const existing = await dmBetween(a, b);
   if (existing) return existing;
   const id = crypto.randomUUID();
   const [userA, userB] = ordered(a, b);
   const at = Date.now();
   await run(
-    'INSERT INTO dms (id, user_a, user_b, is_group, name, created_at) VALUES ($1, $2, $3, FALSE, NULL, $4)',
-    [id, userA, userB, at],
+    `INSERT INTO dms (id, user_a, user_b, is_group, name, created_at, request_state, requested_by, requested_at)
+     VALUES ($1, $2, $3, FALSE, NULL, $4, $5, $6, $7)`,
+    [
+      id,
+      userA,
+      userB,
+      at,
+      requesterId ? 'pending' : 'accepted',
+      requesterId,
+      requesterId ? at : null,
+    ],
   );
   await run(
     'INSERT INTO dm_members (dm_id, user_id, joined_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
@@ -170,11 +179,15 @@ export async function dmPayload(dm, viewerId) {
         one('SELECT * FROM users WHERE id = $1', [last.author_id]),
       ])
     : [[], null];
+  const pending = !dm.is_group && dm.request_state === 'pending';
   const base = {
     id: dm.id,
     isGroup: Boolean(dm.is_group),
     name: dm.is_group ? (dm.name ?? null) : null,
     lastReadAt,
+    requestState: pending ? 'pending' : 'accepted',
+    requestedBy: pending ? (dm.requested_by ?? null) : null,
+    requestedAt: pending ? Number(dm.requested_at) || null : null,
     lastMessage: last
       ? shapeDmMessage(last, lastItems, lastAuthor ? publicUser(lastAuthor) : null)
       : null,
@@ -192,7 +205,7 @@ export async function dmPayload(dm, viewerId) {
       ...base,
       peer: peer ? publicUser(peer) : null,
     },
-    unread: unread?.n ?? 0,
+    unread: pending ? 0 : (unread?.n ?? 0),
   };
 }
 
@@ -204,6 +217,9 @@ export async function dmList(userId) {
     `SELECT d.id AS dm_id,
             d.is_group,
             d.name AS dm_name,
+            d.request_state,
+            d.requested_by,
+            d.requested_at,
             p.*,
             COALESCE(r.last_read_at, 0) AS last_read_at,
             lm.id AS last_message_id,
@@ -229,9 +245,11 @@ export async function dmList(userId) {
          SELECT count(*)::int AS n
            FROM dm_messages m
           WHERE m.dm_id = d.id AND m.author_id <> $1 AND m.created_at > COALESCE(r.last_read_at, 0)
+            AND (d.is_group OR d.request_state = 'accepted')
        ) un ON TRUE
       WHERE (EXISTS (SELECT 1 FROM dm_members m WHERE m.dm_id = d.id AND m.user_id = $1)
              OR d.user_a = $1 OR d.user_b = $1)
+        AND (d.is_group OR d.request_state = 'accepted' OR lm.id IS NOT NULL)
         AND (d.is_group OR (p.id IS NOT NULL AND NOT EXISTS (
           SELECT 1 FROM blocks b
            WHERE (b.blocker_id = $1 AND b.blocked_id = p.id)
@@ -299,11 +317,15 @@ export async function dmList(userId) {
           lastAuthorMap.get(row.last_author_id) ?? null,
         )
       : null;
+    const pending = !row.is_group && row.request_state === 'pending';
     const base = {
       id: row.dm_id,
       isGroup: Boolean(row.is_group),
       name: row.is_group ? (row.dm_name ?? null) : null,
       lastReadAt: row.last_read_at,
+      requestState: pending ? 'pending' : 'accepted',
+      requestedBy: pending ? (row.requested_by ?? null) : null,
+      requestedAt: pending ? Number(row.requested_at) || null : null,
       lastMessage: last,
     };
     return {

@@ -49,6 +49,7 @@ export async function roomContext(roomId, userId) {
   if (isDmRoom(roomId)) {
     const dm = await dmForUser(dmIdOf(roomId), userId);
     if (!dm) return null;
+    if (!dm.is_group && dm.request_state !== 'accepted') return null;
     // A block also ends calling in a one to one thread. Groups stay reachable
     // for the other members even when two of them have blocked each other.
     if (!dm.is_group) {

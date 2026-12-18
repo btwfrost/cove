@@ -10,13 +10,9 @@ export const NO_TYPERS: { userId: string; displayName: string; until: number }[]
 /** Opens a conversation, adding it to the list when it is new to this tab. */
 export async function startDm(userId: string) {
   try {
-    const { dm } = await api.openDm(userId);
+    const { dm, unread } = await api.openDm(userId);
     markRecentDm(dm.id);
-    store.set((state) => ({
-      dms: state.dms.some((entry) => entry.dm.id === dm.id)
-        ? state.dms
-        : [{ dm, unread: 0 }, ...state.dms],
-    }));
+    upsertDmSummary(dm, unread);
     setActiveDm(dm.id);
   } catch (error) {
     toast(error instanceof Error ? error.message : 'Could not open that conversation.', 'error');

@@ -51,7 +51,7 @@ export function GuildIcon({
   const unread = useApp((state) => {
     if (!guild) return 0;
     return guild.channels.reduce((total, channel) => {
-      if (channel.type !== 'text' || channel.id === state.activeChannelId) return total;
+      if ((channel.type !== 'text' && channel.type !== 'forum') || channel.id === state.activeChannelId) return total;
       return total + unreadCount(state, channel.id);
     }, 0);
   });
@@ -132,7 +132,7 @@ export function FolderButton({
       const guild = state.guilds.find((entry) => entry.id === guildId);
       if (!guild) continue;
       for (const channel of guild.channels) {
-        if (channel.type === 'text' && channel.id !== state.activeChannelId) {
+        if ((channel.type === 'text' || channel.type === 'forum') && channel.id !== state.activeChannelId) {
           total += unreadCount(state, channel.id);
         }
       }

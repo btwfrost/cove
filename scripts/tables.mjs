@@ -3,6 +3,7 @@
 // step with server/migrations/; the migration check compares the two.
 // schema_migrations is bookkeeping and is created by initDb on restore.
 export const TABLES = Object.freeze([
+  'link_previews',
   'mail_health',
   'metric_once',
   'metrics_daily',
@@ -10,6 +11,7 @@ export const TABLES = Object.freeze([
   'users',
   'account_recovery_codes',
   'blocks',
+  'dm_request_denials',
   'bots',
   'contact_messages',
   'dms',
@@ -40,6 +42,7 @@ export const TABLES = Object.freeze([
   'dm_reads',
   'email_invites',
   'guild_audit',
+  'guild_automod_rules',
   'guild_bans',
   'guild_emojis',
   'guild_members',
