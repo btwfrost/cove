@@ -37,6 +37,11 @@ export const messagesApi = {
       method: 'POST',
       body: json({ customId, values }),
     }),
+  submitBotModal: (interactionId: string, values: Record<string, string>) =>
+    request<{ pending: true; interaction: { id: string; customId: string } }>(
+      `/interactions/${encodeURIComponent(interactionId)}/modal`,
+      { method: 'POST', body: json({ values }) },
+    ),
   sendMessage: (channelId: string, body: { content: string; id: string; mediaIds?: string[] }) =>
     request<{ message?: Message; pending?: boolean; interaction?: { id: string } }>(
       `/channels/${channelId}/messages`,

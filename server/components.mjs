@@ -154,3 +154,78 @@ export function findComponent(components, customId) {
   }
   return null;
 }
+
+const MODAL_STYLES = new Set(['short', 'paragraph']);
+const MODAL_STYLE_NUMBERS = { 1: 'short', 2: 'paragraph' };
+
+function modalInt(value, fallback, max) {
+  if (value === undefined || value === null) return fallback;
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 0 || number > max) return null;
+  return number;
+}
+
+/** Validates a modal response: title, customId and up to 5 text inputs. */
+export function sanitizeModal(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return { error: 'A modal must be an object with a customId, title and components.' };
+  }
+  const customId = cleanText(input.customId ?? input.custom_id, 100);
+  if (!customId) return { error: 'Give the modal a customId of 1 to 100 characters.' };
+  const title = cleanText(input.title, 45);
+  if (!title) return { error: 'Give the modal a title of 1 to 45 characters.' };
+  const rawRows = input.components;
+  if (!Array.isArray(rawRows) || rawRows.length === 0 || rawRows.length > MAX_ROWS) {
+    return { error: `A modal needs 1 to ${MAX_ROWS} component rows.` };
+  }
+  const seen = new Set();
+  const rows = [];
+  let inputs = 0;
+  for (const rawRow of rawRows) {
+    const rawItems = Array.isArray(rawRow?.components) ? rawRow.components : [rawRow];
+    if (rawItems.length !== 1) {
+      return { error: 'Each modal row holds one text input.' };
+    }
+    const item = rawItems[0];
+    if (!item || typeof item !== 'object') return { error: 'Each modal row holds one text input.' };
+    if (item.type !== undefined && item.type !== 'text' && item.type !== 4) {
+      return { error: 'A modal only accepts text inputs.' };
+    }
+    inputs += 1;
+    if (inputs > 5) return { error: 'A modal can hold up to 5 text inputs.' };
+    const inputId = cleanText(item.customId ?? item.custom_id, 100);
+    if (!inputId) return { error: 'Give every text input a customId of 1 to 100 characters.' };
+    if (seen.has(inputId)) return { error: `The customId "${inputId}" is used twice.` };
+    seen.add(inputId);
+    const label = cleanText(item.label, 45);
+    if (!label) return { error: 'Give every text input a label of 1 to 45 characters.' };
+    const styleIn = typeof item.style === 'number' ? MODAL_STYLE_NUMBERS[item.style] : item.style;
+    const style = styleIn === undefined || styleIn === null || styleIn === '' ? 'short' : styleIn;
+    if (!MODAL_STYLES.has(style)) return { error: 'Use a text input style: short or paragraph.' };
+    const placeholder = cleanText(item.placeholder, 100);
+    const value = cleanText(item.value, 4000);
+    const required = item.required === undefined ? true : Boolean(item.required);
+    const minLength = modalInt(item.minLength, 0, 4000);
+    if (minLength === null) return { error: 'minLength must be a whole number from 0 to 4000.' };
+    const maxLength = modalInt(item.maxLength, 4000, 4000);
+    if (maxLength === null || maxLength < 1) {
+      return { error: 'maxLength must be a whole number from 1 to 4000.' };
+    }
+    if (minLength > maxLength) return { error: 'minLength cannot be more than maxLength.' };
+    if (value.length > maxLength) return { error: `The starting value for "${label}" is too long.` };
+    rows.push({
+      components: [{
+        type: 'text',
+        customId: inputId,
+        label,
+        style,
+        placeholder,
+        value,
+        required,
+        minLength,
+        maxLength,
+      }],
+    });
+  }
+  return { modal: { customId, title, components: rows } };
+}

@@ -3,6 +3,7 @@
 // dispatch a sequence number and keep it for a short resume window.
 import crypto from 'node:crypto';
 import { all, one, run } from './db.mjs';
+import { DEFAULT_BOT_INTENTS, allowsEvent, normalizeIntents } from './botIntents.mjs';
 
 export const GATEWAY_SESSION_TTL_MS = 15 * 60_000;
 export const MAX_REPLAY_EVENTS = 500;
@@ -54,7 +55,17 @@ export function recordBotDispatch(botIds, event, data, dedupeKey = null) {
 
 async function recordBotDispatchNow(botIds, event, data, dedupeKey) {
   if (!botIds || botIds.length === 0) return [];
-  const ids = [...new Set(botIds)];
+  const requested = [...new Set(botIds)];
+  // Drop bots that turned off the intent family this event belongs to.
+  const botRows = await all(
+    'SELECT user_id, intents FROM bots WHERE user_id = ANY($1::text[])',
+    [requested],
+  );
+  const intentsById = new Map(botRows.map((row) => [row.user_id, normalizeIntents(row.intents)]));
+  const ids = requested.filter((botId) =>
+    allowsEvent(intentsById.get(botId) ?? DEFAULT_BOT_INTENTS, event),
+  );
+  if (ids.length === 0) return [];
   const now = Date.now();
   const sessions = await all(
     `SELECT DISTINCT bot_id FROM bot_gateway_sessions
@@ -115,6 +126,8 @@ export async function resumeBotSession(botId, sessionId, afterSeq) {
   if (!session || Number(session.expires_at) <= now) {
     return { ok: false, reason: 'Invalid session' };
   }
+  const botRow = await one('SELECT intents FROM bots WHERE user_id = $1', [botId]);
+  const intents = normalizeIntents(botRow?.intents);
   const rows = await all(
     `SELECT frame FROM bot_gateway_events
       WHERE bot_id = $1 AND seq > $2 AND created_at >= $3
@@ -133,5 +146,17 @@ export async function resumeBotSession(botId, sessionId, afterSeq) {
     now + GATEWAY_SESSION_TTL_MS,
     session.id,
   ]);
-  return { ok: true, sessionId: session.id, frames: rows.map((row) => row.frame) };
+  const frames = [];
+  for (const row of rows) {
+    let frame = row.frame;
+    if (typeof frame === 'string') {
+      try {
+        frame = JSON.parse(frame);
+      } catch {
+        continue;
+      }
+    }
+    if (frame && allowsEvent(intents, frame.event)) frames.push(frame);
+  }
+  return { ok: true, sessionId: session.id, frames };
 }

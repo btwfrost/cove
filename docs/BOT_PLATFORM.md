@@ -27,6 +27,26 @@ It is a start, not the full Discord bot platform.
   (`kind = 'component'`, `values` and `message_id`) and dispatches
   `INTERACTION_CREATE` with `type: "component"`, `customId`, `values` and
   `messageId`. A disabled component or an invalid select value is refused.
+- **Modals**: a bot answers a slash command or component interaction with
+  `POST /api/bot/interactions/:id/respond` and
+  `{ "modal": { "customId": "...", "title": "...", "components": [...] } }`.
+  A modal response cannot also carry content, embeds, components or
+  `updateMessage`. `title` is 1–45 characters, `customId` is 1–100, and there
+  are 1–5 rows, each with one text input (`type: "text"` or `4`, `customId`,
+  `label` 1–45, `style`: `short` or `paragraph`, `placeholder`, `value`,
+  `required` (default true), `minLength`, `maxLength` up to 4000). Custom ids
+  are unique in the modal. Cove marks the interaction answered, stores the
+  modal and sends a targeted `modal:open` socket event to the person who
+  invoked it. The app opens a form and sends values to
+  `POST /api/interactions/:id/modal` with `{ "values": { "field": "text" } }`.
+  The interaction author, channel send permission, screening, timeout and
+  field rules are checked. Cove creates a child interaction
+  (`kind = 'modal_submit'`, `custom_id`, `values`, `message_id`, `parent_id`)
+  and dispatches `INTERACTION_CREATE` with `type: "modal_submit"`,
+  `customId`, `values`, `parentId`, `messageId` and the usual server, channel
+  and user fields. The bot answers it once; with a `messageId`,
+  `updateMessage: true` edits the message that opened the modal. A modal can
+  only be submitted once; a second submit returns `409`.
 - **Embeds**: messages from bots (and interaction responses) can carry up to
   10 embeds with `title`, `description`, `url`, `color`, `author`, `footer`,
   `image`, `thumbnail`, `fields` (up to 25) and `timestamp`. Only http(s)
@@ -36,7 +56,15 @@ It is a start, not the full Discord bot platform.
   `Authorization: Bearer <token>` header (or `?token=<token>` because browser
   WebSocket clients cannot set headers). The connection needs the `read`
   scope. A write-only bot cannot open the gateway. The server sends `ready`,
-  then `bot:ready` with the bot's id, server ids and a resume `sessionId`.
+  then `bot:ready` with the bot's id, server ids, the current `intents` mask
+  and a resume `sessionId`.
+- **Gateway intents**: a bot stores a bitmask: `1` messages (`MESSAGE_*`),
+  `2` interactions (`INTERACTION_*`), `3` both (the default), and `0` none.
+  The owner sets it at `/bots` or with `PATCH /api/bots/:id/intents`; the bot
+  can set its own with `PUT /api/bot/intents` and `{ "intents": 2 }` (write
+  scope). Dispatches are saved and sent only when the event's bit is on, and
+  resume replay filters by the current mask. Control frames (`ready`,
+  `bot:ready`, heartbeats, resume) always arrive.
 - **Heartbeats**: send `{"type":"heartbeat"}`; the gateway answers
   `{"type":"heartbeat:ack","now":<ms>}`.
 - **Resume**: a bot gateway session lasts 15 minutes and extends on resume,
@@ -50,7 +78,7 @@ It is a start, not the full Discord bot platform.
   and channel view permission, so a removed bot cannot recover old messages.
 - **Dispatches**: the gateway sends
   `{"type":"dispatch","event":"...","data":{...},"seq":<n>}` for events the bot
-  can see. The `seq` increases per bot and lets a resumed socket pick up where
+  can see and whose intent bit is on. The `seq` increases per bot and lets a resumed socket pick up where
   it stopped.
   Delivery uses the same hub and cross-machine bus as browser events, so a bot
   connected to one machine receives events and interactions that arrive on
@@ -64,7 +92,9 @@ It is a start, not the full Discord bot platform.
   - `INTERACTION_CREATE`: a person invoked one of the bot's slash commands
     (`id`, `commandName`, `options`, `guildId`, `channelId`, `channel`, `user`)
     or used a component on a bot message (`id`, `type: "component"`, `customId`,
-    `values`, `messageId`, `guildId`, `channelId`, `channel`, `user`).
+    `values`, `messageId`, `guildId`, `channelId`, `channel`, `user`). A
+    modal submit arrives as `type: "modal_submit"` with `customId`, `values`,
+    `parentId` and `messageId`.
 - **Slash commands**: a write-scoped bot registers up to 25 commands with
   `PUT /api/bot/commands`:
   ```json
@@ -120,7 +150,43 @@ It is a start, not the full Discord bot platform.
   interaction, `updateMessage: true` edits the original bot message in place
   (content, embeds and components are replaced, `edited_at` is set, and a
   `message:update` event goes out) and answers `200`. Interactions expire after
-  15 minutes; a second response returns `409`.
+  15 minutes; a second response returns `409`. A modal response uses
+  `{ "modal": { ... } }` instead of message fields and answers `200` with
+  `{ "modal": { "customId", "title" } }`.
+
+## OAuth2 bot install
+
+Each bot is an OAuth2 client. Its client id is the bot id. The owner sees the
+client id, redirect URIs, install link and intents at `/bots` → OAuth, or uses
+the API:
+
+- `PATCH /api/bots/:id/oauth` with `{ "redirectUris": [...] }` stores 1–5 exact
+  redirect URIs (https; plain http only for localhost).
+- `POST /api/bots/:id/secret` returns a new client secret once. The secret is
+  also returned once when the bot is created; only its hash is stored.
+
+A server manager opens
+`/oauth2/authorize?client_id=<bot>&redirect_uri=<uri>&response_type=code&scope=bot%20commands&state=<state>`.
+The page asks them to approve the bot and pick a server they manage. In the
+API, `GET /api/oauth2/authorize` returns the bot, scopes, guild picker and
+validation; `POST /api/oauth2/authorize` with `{ "clientId", "guildId",
+"scopes", "redirectUri", "state" }` adds the bot to that server (same manage
+permission and two-factor checks as the server membership route), makes a
+one-time code valid for 10 minutes and returns `{ "redirectUrl" }` with `code`
+and `state` added to the redirect URI. Unknown scopes, unregistered redirect
+URIs and servers the person cannot manage are refused. Install scopes are
+recorded and returned; `bot` is required, and `commands` marks apps that
+register slash commands. The bot's own `read`/`write` token scopes still decide
+which bot HTTP routes a token may use.
+
+The bot backend swaps the code with `POST /api/oauth2/token`:
+`{ "grant_type": "authorization_code", "client_id", "client_secret", "code",
+"redirect_uri" }`. Client credentials can also use HTTP Basic auth. A good
+exchange returns `{ "access_token": "cove_oa_...", "token_type": "Bearer",
+"expires_in", "scope" }`; the token lasts 30 days and works as `Authorization:
+Bearer <token>` on the bot HTTP API. Codes work once, expire, must match the
+bot and redirect URI. Rotating the client secret also retires unused codes and
+older OAuth access tokens; old client secrets stop working for token requests.
 
 ## Incoming webhooks
 
@@ -184,10 +250,10 @@ ws.on('message', async (raw) => {
 
 ## Not built yet
 
-- Modals, multi-select and text-input components, and component messages with
-  files or polls.
+- Multi-select menus, user/message context menu commands, and component
+  messages with files or polls.
 - Editing or deleting messages through a webhook URL, webhook threads/forum
   posts and webhook follow-ups.
-- OAuth2 install flow and per-server command permissions.
-- Gateway intents, sharding and presence updates.
+- Per-server bot command permissions and command scope management.
+- Gateway sharding, presence updates and outbound bot WebSocket connections.
 - Bot marketplace, reviews and paid bots.

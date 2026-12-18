@@ -15,6 +15,7 @@ import { ChannelPermissions, ChannelSettings } from './modalViews/channelSetting
 import { CreateGuild } from './modalViews/createGuild';
 import { InviteModal, JoinInvite } from './modalViews/invites';
 import { CustomStatusModal, ReportModal } from './modalViews/reportStatus';
+import { BotModal } from './modalViews/botModal';
 
 // Group dialogs load on demand, so their controls stay out of the first load.
 const GuildSettings = lazy(() =>
@@ -37,6 +38,17 @@ export function Modals() {
   const modal = useApp((state) => state.modal);
 
   switch (modal.kind) {
+    case 'bot-modal':
+      return (
+        <BotModal
+          key={modal.interactionId}
+          modal={{
+            interactionId: modal.interactionId,
+            title: modal.title,
+            components: modal.components,
+          }}
+        />
+      );
     case 'create-guild':
       return <CreateGuild />;
     case 'invite':

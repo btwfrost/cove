@@ -26,7 +26,7 @@ exist in Cove. For the full gap list and the phased plan to get closer to a
 | **Welcome screen** | Server settings → Welcome turns on a member dialog with a description (up to 300 characters) and up to 8 featured channels with short notes (up to 120 characters). Members see channel links and Continue to server; dismissing it is remembered per account and server. Hidden channels are filtered for each member, changes update open tabs live (`guild:welcome`), and saves are audited (`welcome_update`). |
 | **Incoming webhooks and embeds** | Server settings → Webhooks creates up to 10 incoming webhooks for text channels, shows the token URL once, rotates the token and deletes the webhook. `POST /api/webhooks/:id/:token` posts content and up to 10 embeds (title, description, link, colour, author, footer, image, thumbnail, timestamp, up to 25 fields) with optional username/avatar, using the maker's channel permissions or the owner's, rate limited and audited (`webhook_create`, `webhook_token`, `webhook_delete`). Unsafe URLs are dropped. Chat renders embeds as cards; bot message send and interaction responses accept embeds too. |
 | **Membership review queue** | With screening on, owners/admins turn on "Review new members before they can post". A member who accepts the rules and answers the join questions waits with a "Waiting for approval" screen, a chat banner and no composer. Server settings → Onboarding lists each pending request with the member's answers and Approve/Deny buttons; approval opens posting and sends a live notice, denial removes the member with a live notice and audit rows (`onboarding_approve`, `onboarding_deny`). Turning review off accepts waiting members; changing rules restarts pending requests. |
-| Bots | Bot accounts, tokens, profiles, public bot directory, **bot gateway** on `/ws` (token auth, `bot:ready` with `sessionId`, heartbeat, `resume` with missed-event replay, sequenced `MESSAGE_CREATE`/`UPDATE`/`DELETE` and `INTERACTION_CREATE` dispatches), **slash commands** with options/choices/autocomplete (`/api/bot/commands`), a `/` command picker with choice and autocomplete menus, **message components** (buttons and select menus on bot messages, component interactions, update-in-place responses), one-time interaction responses that post as the bot, and embeds on bot messages and responses; see [`BOT_PLATFORM.md`](BOT_PLATFORM.md) |
+| Bots | Bot accounts, tokens, profiles, public bot directory, **bot gateway** on `/ws` (token auth, `bot:ready` with `sessionId` and `intents`, heartbeat, `resume` with missed-event replay, sequenced `MESSAGE_CREATE`/`UPDATE`/`DELETE` and `INTERACTION_CREATE` dispatches), **gateway intents** (messages `1`, interactions `2`, both `3`, none `0`) filtering dispatches and replay, **slash commands** with options/choices/autocomplete (`/api/bot/commands`), a `/` command picker with choice and autocomplete menus, **message components** (buttons and select menus on bot messages, component interactions, update-in-place responses), **modals** (one to five text inputs, targeted `modal:open`, `modal_submit` interactions, update-in-place answers), **OAuth2 install** (client id/secret, redirect URIs, `/oauth2/authorize` approval page, one-time code exchange for a 30-day Bearer token), one-time interaction responses that post as the bot, and embeds on bot messages and responses; see [`BOT_PLATFORM.md`](BOT_PLATFORM.md) |
 | SFU voice | Plan in [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md) plus **join token minting**: `POST /api/channels/:channelId/voice/sfu-token` returns a two-hour HS256 LiveKit-compatible JWT for voice/stage channels when `SFU_URL`, `SFU_API_KEY` and `SFU_API_SECRET` are set, after access, screening and timeout checks (`canPublish: false` for stage listeners unless the stage is empty or they already speak). Media is still a peer-to-peer mesh; the browser SFU transport, SFU webhooks and kick API are not built. |
 | Platform | Web app, installable PWA, Windows app, self-hosting docs |
 
@@ -36,11 +36,11 @@ These are real gaps. They are listed in the order we plan to add them. The
 full brainstorm with phases is in
 [`DISCORD_1_1_ROADMAP.md`](DISCORD_1_1_ROADMAP.md).
 
-1. **Message components and bot platform depth**: webhooks, embeds, slash
-   commands and one-time interaction responses exist, but buttons, select
-   menus, modals, command choices/autocomplete, OAuth2 install, gateway
-   resume/intents and marketplace discovery/reviews/paid bots are still
-   missing. Webhook posts cannot edit or delete their messages yet. See
+1. **Bot platform depth**: webhooks, embeds, slash commands, components,
+   modals, command choices/autocomplete, OAuth2 install, gateway resume and
+   intents exist, but user/message context menu commands, per-server command
+   permissions, webhook message edit/delete and marketplace
+   discovery/reviews/paid bots are still missing. See
    [`BOT_PLATFORM.md`](BOT_PLATFORM.md).
 2. **Sticker packs and Nitro extras**: server stickers exist (static and
    animated pictures, sent as messages, up to 30 per server), but Discord-style
@@ -69,17 +69,16 @@ full brainstorm with phases is in
 
 ## Next feature batch
 
-This batch landed **incoming webhooks and embeds** (Server settings →
-Webhooks, token URLs, rotation, execution with content/username/avatar/embeds,
-sanitizer and chat cards, bot message and interaction embeds), **SFU join
-token minting** (`POST /api/channels/:channelId/voice/sfu-token` with a
-LiveKit-compatible HS256 JWT), the **welcome screen** (description plus up to
-8 featured channels with notes and a dismissible member dialog) and the
-**stage speaker queue** (ordered raised hands with positions and moderator
-invite controls). The brainstorm for the next batch is in
-[`NEXT_BATCH.md`](NEXT_BATCH.md): OAuth2 install and webhook edit/delete;
-the SFU phase 1 browser transport; thread browser,
-announcement channels and per-channel notifications.
+This batch landed **bot modals** (text-input forms opened by commands or
+component interactions, with targeted `modal:open` and `modal_submit`
+interactions), **OAuth2 bot install** (client secret, redirect URIs and
+install link in `/bots`, `/oauth2/authorize` approval page, one-time code
+exchange for a 30-day Bearer token) and **gateway intents** (messages and
+interactions bits that filter live dispatches and resume replay). The
+brainstorm for the next batch is in [`NEXT_BATCH.md`](NEXT_BATCH.md): webhook
+edit/delete and per-server command permissions; the SFU phase 1 browser
+transport; thread browser, announcement channels and per-channel
+notifications.
 
 The full list of what is done and what is missing stays in
 [`DISCORD_PARITY.md`](DISCORD_PARITY.md).

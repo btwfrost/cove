@@ -739,8 +739,38 @@ export type ChannelOverride = {
   deny: string[];
 };
 
+export type BotModalInput = {
+  type: 'text';
+  customId: string;
+  label: string;
+  style: 'short' | 'paragraph';
+  placeholder: string;
+  value: string;
+  required: boolean;
+  minLength: number;
+  maxLength: number;
+};
+
+export type BotModalRow = { components: BotModalInput[] };
+
+export type BotModal = {
+  customId: string;
+  title: string;
+  components: BotModalRow[];
+};
+
 export type ModalState =
   | { kind: 'none' }
+  | {
+      kind: 'bot-modal';
+      interactionId: string;
+      customId: string;
+      title: string;
+      components: BotModalRow[];
+      channelId?: string;
+      guildId?: string;
+      messageId?: string | null;
+    }
   | { kind: 'create-guild' }
   | { kind: 'invite' }
   | { kind: 'guild-settings'; tab?: string }

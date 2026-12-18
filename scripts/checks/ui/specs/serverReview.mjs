@@ -225,30 +225,51 @@ export async function checkServerReview(ctx) {
             frame.data?.type === 'component'
           ) {
             const body =
-              frame.data.customId === 'approve'
+              frame.data.customId === 'open_form'
                 ? {
-                    content: 'Approved in the browser',
-                    updateMessage: true,
-                    components: [
-                      {
-                        components: [
-                          {
-                            type: 'select',
-                            customId: 'pick',
-                            placeholder: 'Pick a colour',
-                            options: [
-                              { label: 'Red', value: 'red' },
-                              { label: 'Blue', value: 'blue' },
-                            ],
-                          },
-                        ],
-                      },
-                    ],
+                    modal: {
+                      customId: 'feedback',
+                      title: 'Quick feedback',
+                      components: [
+                        {
+                          components: [
+                            {
+                              type: 'text',
+                              customId: 'note',
+                              label: 'Note',
+                              style: 'paragraph',
+                              required: true,
+                              maxLength: 200,
+                            },
+                          ],
+                        },
+                      ],
+                    },
                   }
-                : {
-                    content: `Picked ${frame.data.values.join(', ')}`,
-                    updateMessage: true,
-                  };
+                : frame.data.customId === 'approve'
+                  ? {
+                      content: 'Approved in the browser',
+                      updateMessage: true,
+                      components: [
+                        {
+                          components: [
+                            {
+                              type: 'select',
+                              customId: 'pick',
+                              placeholder: 'Pick a colour',
+                              options: [
+                                { label: 'Red', value: 'red' },
+                                { label: 'Blue', value: 'blue' },
+                              ],
+                            },
+                          ],
+                        },
+                      ],
+                    }
+                  : {
+                      content: `Picked ${frame.data.values.join(', ')}`,
+                      updateMessage: true,
+                    };
             await owner.context.request
               .fetch(`${BASE}/api/bot/interactions/${frame.data.id}/respond`, {
                 method: 'POST',
@@ -257,6 +278,27 @@ export async function checkServerReview(ctx) {
                   'content-type': 'application/json',
                 },
                 data: body,
+                failOnStatusCode: false,
+              })
+              .catch(() => undefined);
+          }
+          if (
+            frame.type === 'dispatch' &&
+            frame.event === 'INTERACTION_CREATE' &&
+            frame.data?.type === 'modal_submit' &&
+            frame.data?.customId === 'feedback'
+          ) {
+            await owner.context.request
+              .fetch(`${BASE}/api/bot/interactions/${frame.data.id}/respond`, {
+                method: 'POST',
+                headers: {
+                  authorization: `Bearer ${botToken}`,
+                  'content-type': 'application/json',
+                },
+                data: {
+                  content: `Thanks: ${frame.data.values?.note ?? ''}`,
+                  updateMessage: true,
+                },
                 failOnStatusCode: false,
               })
               .catch(() => undefined);
@@ -298,6 +340,24 @@ export async function checkServerReview(ctx) {
         },
       );
       note(posted.status() === 201, 'a bot message with buttons and a select is posted');
+      const postedModal = await owner.context.request.post(
+        `${BASE}/api/bot/channels/${general.id}/messages`,
+        {
+          headers: { authorization: `Bearer ${botToken}` },
+          data: {
+            content: `Modal card ${STAMP}`,
+            components: [
+              {
+                components: [
+                  { type: 'button', style: 'primary', label: 'Open form', customId: 'open_form' },
+                ],
+              },
+            ],
+          },
+          failOnStatusCode: false,
+        },
+      );
+      note(postedModal.status() === 201, 'a bot message with a form button is posted');
       const approveButton = page.getByRole('button', { name: 'Approve', exact: true });
       note(await visible(approveButton, 8000), 'the bot message shows an action button');
       if (await visible(approveButton, 500)) {
@@ -315,6 +375,23 @@ export async function checkServerReview(ctx) {
           await visible(page.getByText('Picked blue').first(), 8000),
           'picking a select option updates the bot message',
         );
+      }
+      const formButton = page.getByRole('button', { name: 'Open form', exact: true });
+      note(await visible(formButton, 5000), 'the bot message shows the form button');
+      if (await visible(formButton, 500)) {
+        await formButton.click();
+        const formDialog = page.getByRole('dialog', { name: 'Quick feedback' });
+        note(await visible(formDialog, 8000), 'clicking the form button opens the bot modal');
+        if (await visible(formDialog, 500)) {
+          const noteField = formDialog.getByLabel('Note', { exact: true });
+          await noteField.fill('great');
+          await formDialog.getByRole('button', { name: 'Submit', exact: true }).click();
+          note(
+            await visible(page.getByText('Thanks: great').first(), 8000),
+            'submitting the modal sends its values and updates the bot message',
+          );
+          note(await hidden(formDialog, 5000), 'the modal closes after submit');
+        }
       }
       // Live autocomplete for the second option of /ping.
       await editor.fill('/ping ');
@@ -441,6 +518,83 @@ export async function checkServerReview(ctx) {
         await visible(memberPage.getByText(`Approved and talking ${STAMP}`).first(), 8000),
         'the approved message shows in the chat',
       );
+    }
+    /* --------------------------------------------- oauth2 install page */
+
+    if (botId) {
+      const doneUrl = `${BASE}/oauth2/done`;
+      const configured = await api(owner.context, 'PATCH', `/api/bots/${botId}/oauth`, {
+        redirectUris: [doneUrl],
+      });
+      note(configured.status === 200, 'the bot saves an OAuth redirect URI');
+      const installQuery = new URLSearchParams({
+        client_id: botId,
+        redirect_uri: doneUrl,
+        response_type: 'code',
+        scope: 'bot commands',
+        state: 'ui-check',
+      });
+      await page.goto(`${BASE}/oauth2/authorize?${installQuery}`, { waitUntil: 'domcontentloaded' });
+      note(
+        await visible(page.getByRole('heading', { name: 'Add Picker Bot', exact: true }), 10000),
+        'the OAuth install page names the bot',
+      );
+      note(
+        await visible(page.getByText('This bot will be able to:').first(), 3000),
+        'the install page lists the bot permissions',
+      );
+      const serverSelect = page.getByRole('combobox');
+      note(await visible(serverSelect, 4000), 'the install page shows the server picker');
+      if (await visible(serverSelect, 500)) {
+        const names = await serverSelect.locator('option').allTextContents();
+        note(names.includes(labGuild.name), 'the server picker lists a server the account manages');
+        const approved = page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/oauth2/authorize') &&
+            response.request().method() === 'POST',
+          { timeout: 10000 },
+        );
+        await page.getByRole('button', { name: 'Add to server', exact: true }).click();
+        const approval = await approved.catch(() => null);
+        note(Boolean(approval && approval.status() === 200), 'the install page sends the approval');
+        await page
+          .waitForURL((url) => url.pathname === '/oauth2/done', { timeout: 8000 })
+          .catch(() => undefined);
+        const landed = new URL(page.url());
+        note(
+          landed.pathname === '/oauth2/done' && landed.searchParams.has('code'),
+          'the browser returns to the redirect URI with a code',
+        );
+      }
+      await page.goto(`${BASE}/bots`, { waitUntil: 'domcontentloaded' });
+      note(
+        await visible(page.getByRole('heading', { name: 'Make a bot for your server', exact: true }), 10000),
+        'the bots page opens after the install',
+      );
+      const oauthButton = page.getByRole('button', { name: 'OAuth', exact: true }).first();
+      note(await visible(oauthButton, 6000), 'the bot card has an OAuth settings button');
+      if (await visible(oauthButton, 500)) {
+        await oauthButton.click();
+        note(
+          await visible(page.getByText('OAuth2 install', { exact: true }).first(), 5000),
+          'the OAuth editor opens on the bots page',
+        );
+        const serverChip = page.locator('article span', { hasText: labGuild.name }).first();
+        note(await visible(serverChip, 3000), 'the bot card shows its server chip');
+        const savedOauth = page.waitForResponse(
+          (response) =>
+            response.url().endsWith(`/api/bots/${botId}/intents`) &&
+            response.request().method() === 'PATCH' &&
+            response.ok(),
+          { timeout: 10000 },
+        );
+        await page.getByRole('button', { name: 'Save OAuth and intents', exact: true }).click();
+        note(Boolean(await savedOauth.catch(() => null)), 'the OAuth editor saves redirect URIs and intents');
+        note(
+          await visible(serverChip, 4000),
+          'saving OAuth settings keeps the bot server chip',
+        );
+      }
     }
   } finally {
     if (botId) {

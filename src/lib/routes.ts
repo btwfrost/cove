@@ -5,6 +5,7 @@ export const GUILD_PATH = /^\/g\/([0-9a-fA-F-]{36})\/([0-9a-fA-F-]{36})\/?$/;
 export const DM_PATH = /^\/dm\/([0-9a-fA-F-]{36})\/?$/;
 const DM_INVITE_PATH = /^\/dm-invite\/([A-Za-z0-9_-]{4,64})\/?$/;
 const MODAL_PATH = /^\/(?:settings|invite|dm-invite)(?:\/|$)/;
+const OAUTH_PATH = /^\/oauth2\/authorize$/;
 
 /** Lower-case path with no trailing slash, except the root. */
 export function normalizePath(rawPath: string) {
@@ -23,9 +24,18 @@ export function viewForPath(path: string): {
   return { view: 'guild', dmId: null };
 }
 
+/** True for the bot install approval page. */
+export function isOAuthPath(pathname: string) {
+  return OAUTH_PATH.test(normalizePath(pathname));
+}
+
 /** True when the signed-in shell must not rewrite the address bar for this path. */
 export function isStandalonePath(pathname: string) {
-  return publicPageForPath(pathname) !== null || MODAL_PATH.test(normalizePath(pathname));
+  return (
+    publicPageForPath(pathname) !== null ||
+    MODAL_PATH.test(normalizePath(pathname)) ||
+    isOAuthPath(pathname)
+  );
 }
 
 /** A modal that a direct link should open after the app is ready. */

@@ -7,6 +7,7 @@ import { BITS, channelAccess, viewableChannelIds } from '../../perms.mjs';
 import { saveMedia } from '../../mediaStore.mjs';
 import { sanitizeEmbeds, embedsFromRow } from '../../embeds.mjs';
 import { botFromRequest, botPayload, botScopes } from '../../bots.mjs';
+import { intentNames, sanitizeIntents } from '../../botIntents.mjs';
 import { componentsFromRow, sanitizeComponents } from '../../components.mjs';
 import {
   COMMAND_NAME,
@@ -156,11 +157,25 @@ export function registerTokenRoutes(express, router, deps) {
       content: req.body?.content,
       embeds: req.body?.embeds,
       components: req.body?.components,
+      modal: req.body?.modal,
       updateMessage: req.body?.updateMessage === true,
       deps: { now, shapeMessage, rateLimit, MAX_CONTENT },
     });
     if (result.error) return fail(res, result.status, result.error);
+    if (result.modal) return res.status(result.status).json({ modal: result.modal });
     res.status(result.status).json({ message: result.message });
+  });
+
+  // A bot chooses which gateway event families it gets. Control frames such as
+  // hello, ready and resume always arrive.
+  router.put('/bot/intents', needs('write'), async (req, res) => {
+    if (!rateLimit(`bot-intents:${req.bot.id}`, 20, 60_000)) {
+      return fail(res, 429, 'Too many intent changes. Try again in a minute.');
+    }
+    const parsed = sanitizeIntents(req.body?.intents);
+    if (parsed.error) return fail(res, 400, parsed.error);
+    await run('UPDATE bots SET intents = $1 WHERE user_id = $2', [parsed.intents, req.bot.id]);
+    res.json({ intents: parsed.intents, names: intentNames(parsed.intents) });
   });
 
   // A bot sends autocomplete choices for an open autocomplete interaction.

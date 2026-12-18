@@ -17,7 +17,9 @@ const LIMITS = {
   // 274.7 KB total and 151.6 KB for the largest file, under the same limits.
   // Message components, command choices and gateway resume measured 276.1 KB
   // total and 152.8 KB for the largest file.
-  totalKb: 278,
+  // Modals, OAuth2 install and intents measured 280.4 KB total; the bots page
+  // and install page are now lazy chunks, and the largest file is 148.7 KB.
+  totalKb: 282,
   fileKb: 155,
 };
 

@@ -9,7 +9,7 @@ import {
   useApp,
 } from './lib/store';
 import { boot, consumeDmLink } from './lib/boot';
-import { dmInviteCodeForPath, isStandalonePath, normalizePath, publicPageForPath } from './lib/routes';
+import { dmInviteCodeForPath, isOAuthPath, isStandalonePath, normalizePath, publicPageForPath } from './lib/routes';
 import { stopSocket } from './lib/socket';
 import { AuthScreen } from './components/AuthScreen';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -27,7 +27,6 @@ import { ContactPage } from './components/contact';
 import { StatusPage } from './components/status';
 import { DonatePage, PlansPage, SupportPage } from './components/support';
 import { ResetPage } from './components/reset';
-import { BotsPage } from './components/bots';
 import { CallRinger } from './components/dm/callRinger';
 import { PushToTalk } from './components/layout/pushToTalk';
 import { DmCallDock } from './components/dm/dmCallDock';
@@ -48,6 +47,12 @@ const DmInviteJoin = lazy(() =>
 );
 const AdminPage = lazy(() =>
   import('./components/admin').then((module) => ({ default: module.AdminPage })),
+);
+const BotsPage = lazy(() =>
+  import('./components/bots/BotsPage').then((module) => ({ default: module.BotsPage })),
+);
+const BotAuthorizePage = lazy(() =>
+  import('./components/bots/BotAuthorizePage').then((module) => ({ default: module.BotAuthorizePage })),
 );
 
 export default function App() {
@@ -208,7 +213,20 @@ export default function App() {
         <DesktopNotice />
       </>
     );
-  if (publicPage === 'bots') return <BotsPage />;
+  if (publicPage === 'bots') {
+    return (
+      <Suspense fallback={<Splash />}>
+        <BotsPage />
+      </Suspense>
+    );
+  }
+  if (isOAuthPath(window.location.pathname)) {
+    return (
+      <Suspense fallback={<Splash />}>
+        <BotAuthorizePage />
+      </Suspense>
+    );
+  }
 
   const dmInviteCode = dmInviteCodeForPath(window.location.pathname);
   if (dmInviteCode) {

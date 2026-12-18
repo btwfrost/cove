@@ -1,7 +1,7 @@
 // Slash commands registered by bots, invoked by people in server channels.
 import crypto from 'node:crypto';
 import { all, one, run, tx } from './db.mjs';
-import { broadcastChannel, isOnline } from './hub.mjs';
+import { broadcastChannel, isOnline, sendToUser } from './hub.mjs';
 import { BUS_ON, remoteOnlineIds } from './bus.mjs';
 import { BITS, channelAccess } from './perms.mjs';
 import { publicUser } from './public.mjs';
@@ -11,6 +11,7 @@ import {
   componentsFromRow,
   findComponent,
   sanitizeComponents,
+  sanitizeModal,
 } from './components.mjs';
 
 export const MAX_BOT_COMMANDS = 25;
@@ -450,14 +451,15 @@ export async function createComponentInteraction({
   };
 }
 
-/** A bot answers one interaction by posting a message, or by editing the
- *  bot message that carried the button or select. */
+/** A bot answers one interaction by posting a message, editing the bot
+ *  message that carried the button or select, or opening a modal. */
 export async function respondToInteraction({
   bot,
   interactionId,
   content,
   embeds,
   components,
+  modal,
   updateMessage,
   deps,
 }) {
@@ -469,7 +471,16 @@ export async function respondToInteraction({
   const parsedComponents = sanitizeComponents(components);
   if (parsedComponents.error) return { status: 400, error: parsedComponents.error };
   const cleanComponents = parsedComponents.components;
-  if (!body && cleanEmbeds.length === 0 && cleanComponents.length === 0) {
+  const wantsModal = modal !== undefined && modal !== null;
+  let cleanModal = null;
+  if (wantsModal) {
+    if (body || cleanEmbeds.length > 0 || cleanComponents.length > 0 || updateMessage) {
+      return { status: 400, error: 'Send a modal or a message response, not both.' };
+    }
+    const parsedModal = sanitizeModal(modal);
+    if (parsedModal.error) return { status: 400, error: parsedModal.error };
+    cleanModal = parsedModal.modal;
+  } else if (!body && cleanEmbeds.length === 0 && cleanComponents.length === 0) {
     return { status: 400, error: 'Write a message, add an embed or add components.' };
   }
   if (!rateLimit(`bot-respond:${bot.id}`, 30, 10_000)) {
@@ -484,6 +495,31 @@ export async function respondToInteraction({
   const time = now();
   if (time - Number(row.created_at) > INTERACTION_TTL_MS) {
     return { status: 410, error: 'This interaction has expired.' };
+  }
+  if (wantsModal) {
+    if (row.kind !== 'command' && row.kind !== 'component') {
+      return { status: 400, error: 'A modal can only answer a command or component interaction.' };
+    }
+    const claimed = await run(
+      `UPDATE bot_interactions
+          SET response = 'modal', responded_at = $1, modal = $2::jsonb
+        WHERE id = $3 AND responded_at IS NULL`,
+      [time, JSON.stringify(cleanModal), row.id],
+    );
+    if (claimed.rowCount === 0) {
+      return { status: 409, error: 'This interaction already got a response.' };
+    }
+    sendToUser(row.user_id, {
+      type: 'modal:open',
+      interactionId: row.id,
+      customId: cleanModal.customId,
+      title: cleanModal.title,
+      components: cleanModal.components,
+      channelId: row.channel_id,
+      guildId: row.guild_id,
+      messageId: row.message_id ?? null,
+    });
+    return { status: 200, modal: { customId: cleanModal.customId, title: cleanModal.title } };
   }
   const channel = await one('SELECT * FROM channels WHERE id = $1', [row.channel_id]);
   if (!channel || channel.type !== 'text') return { status: 404, error: 'No such channel.' };
@@ -600,4 +636,136 @@ export async function respondToInteraction({
     author: publicUser(bot),
   });
   return { status: 201, message };
+}
+
+/** A person fills in and sends a bot modal. The child interaction goes to the
+ *  bot over its gateway, and the parent can no longer be answered. */
+export async function submitModal({ interactionId, user, values, deps }) {
+  const { now, rateLimit, channelVisible, memberIsTimedOut, needsScreening } = deps;
+  if (rateLimit && !rateLimit(`modal:${user.id}`, 30, 10_000)) {
+    return { status: 429, error: 'Slow down a moment.' };
+  }
+  const row = await one('SELECT * FROM bot_interactions WHERE id = $1 AND user_id = $2', [
+    interactionId,
+    user.id,
+  ]);
+  if (!row) return { status: 404, error: 'No such interaction.' };
+  if (!row.modal) return { status: 400, error: 'That interaction has no modal.' };
+  if (row.modal_submitted_at) return { status: 409, error: 'This modal was already submitted.' };
+  const time = now();
+  const opened = Number(row.responded_at ?? row.created_at);
+  if (time - opened > INTERACTION_TTL_MS) {
+    return { status: 410, error: 'This modal has expired.' };
+  }
+  let stored = row.modal;
+  if (typeof stored === 'string') {
+    try {
+      stored = JSON.parse(stored);
+    } catch {
+      stored = null;
+    }
+  }
+  const parsed = sanitizeModal(stored);
+  if (parsed.error) return { status: 400, error: 'That modal is not valid.' };
+  const modal = parsed.modal;
+  if (!values || typeof values !== 'object' || Array.isArray(values)) {
+    return { status: 400, error: 'Send an object of field values.' };
+  }
+  const fields = modal.components.flatMap((rowValue) => rowValue.components);
+  const cleanValues = {};
+  for (const field of fields) {
+    const raw = values[field.customId];
+    if (raw !== undefined && raw !== null && typeof raw !== 'string') {
+      return { status: 400, error: `${field.label} must be text.` };
+    }
+    const textValue = String(raw ?? '')
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ');
+    if (textValue.length > field.maxLength) {
+      return { status: 400, error: `${field.label} is too long. Keep it to ${field.maxLength} characters.` };
+    }
+    if (field.required && !textValue.trim()) {
+      return { status: 400, error: `${field.label} is required.` };
+    }
+    if (textValue.length < field.minLength) {
+      return { status: 400, error: `${field.label} must be at least ${field.minLength} characters.` };
+    }
+    cleanValues[field.customId] = textValue;
+  }
+  const channel = await one('SELECT * FROM channels WHERE id = $1', [row.channel_id]);
+  if (!channel || channel.type !== 'text') return { status: 404, error: 'No such interaction.' };
+  if (channelVisible && !(await channelVisible(channel.id, user.id))) {
+    return { status: 404, error: 'No such interaction.' };
+  }
+  const access = await channelAccess(channel.id, channel.guild_id, user.id, 'sendMessages');
+  if (!access.ok) return { status: 403, error: 'You cannot post in that channel.' };
+  if (await memberIsTimedOut(channel, user.id)) {
+    return { status: 403, error: 'You are timed out in this server.' };
+  }
+  if (await needsScreening(channel.guild_id, user.id)) {
+    return { status: 403, error: 'Accept the server rules before posting.' };
+  }
+  const botMember = await one(
+    'SELECT 1 AS ok FROM guild_members WHERE guild_id = $1 AND user_id = $2',
+    [channel.guild_id, row.bot_id],
+  );
+  if (!botMember) return { status: 409, error: 'That bot is no longer in this server.' };
+  const botAccess = await channelAccess(channel.id, channel.guild_id, row.bot_id, 'viewChannel');
+  if (!botAccess.ok) return { status: 409, error: 'That bot cannot view this channel.' };
+  const id = crypto.randomUUID();
+  let duplicate = false;
+  await tx(async (client) => {
+    const claimed = await client.query(
+      `UPDATE bot_interactions
+          SET modal_submitted_at = $1
+        WHERE id = $2 AND modal_submitted_at IS NULL
+        RETURNING id`,
+      [time, row.id],
+    );
+    if (claimed.rowCount === 0) {
+      duplicate = true;
+      return;
+    }
+    await client.query(
+      `INSERT INTO bot_interactions
+         (id, bot_id, command_name, guild_id, channel_id, user_id, options, created_at,
+          kind, custom_id, values, message_id, parent_id)
+       VALUES ($1, $2, NULL, $3, $4, $5, '', $6, 'modal_submit', $7, $8::jsonb, $9, $10)`,
+      [
+        id,
+        row.bot_id,
+        row.guild_id,
+        row.channel_id,
+        user.id,
+        time,
+        modal.customId,
+        JSON.stringify(cleanValues),
+        row.message_id ?? null,
+        row.id,
+      ],
+    );
+  });
+  if (duplicate) return { status: 409, error: 'This modal was already submitted.' };
+  await sendBotEvent(
+    row.bot_id,
+    'INTERACTION_CREATE',
+    {
+      id,
+      type: 'modal_submit',
+      customId: modal.customId,
+      values: cleanValues,
+      messageId: row.message_id ?? null,
+      parentId: row.id,
+      guildId: row.guild_id,
+      channelId: row.channel_id,
+      channel: { id: channel.id, name: channel.name },
+      user: interactionUser(user),
+      createdAt: time,
+    },
+    `INTERACTION_CREATE:${id}`,
+  );
+  return {
+    status: 202,
+    pending: true,
+    interaction: { id, customId: modal.customId, parentId: row.id },
+  };
 }

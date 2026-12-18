@@ -75,7 +75,8 @@ are real.
 - **Inbox and mentions tabs**: a dedicated inbox view with unread, mentions
   and scheduled tabs like Discord's.
 - **Message components**: buttons, select menus, modals and autocomplete
-  rendered from bot messages.
+  exist end to end; user/message context menu commands and multi-select menus
+  are still missing.
 - **Custom status presets**, quiet hours and scheduled status changes.
 
 ### 3. Servers and community
@@ -102,17 +103,20 @@ are real.
 ### 4. Bots and the developer platform
 
 - **Bot gateway extras**: the gateway, heartbeats, message dispatches, slash
-  commands, webhooks and embeds exist ([`BOT_PLATFORM.md`](BOT_PLATFORM.md));
-  sharding, intents, resume/session replay and presence updates are missing.
-- **Slash command extras and context menus**: options, choices and
-  autocomplete exist; modals and user/message context menu commands are missing.
+  commands, webhooks, embeds, resume/session replay and intents exist
+  ([`BOT_PLATFORM.md`](BOT_PLATFORM.md)); sharding and presence updates are
+  missing.
+- **Slash command extras and context menus**: options, choices, autocomplete
+  and modals exist; user/message context menu commands and per-server command
+  permissions are missing.
 - **Message components and modals API**: buttons, selects, forms and
-  autocomplete end to end.
+  autocomplete work end to end; multi-select menus are missing.
 - **Webhook extras**: incoming webhooks (create, list, rotate, delete, post
   with content and embeds, optional name/avatar) are built; editing or deleting
   webhook messages, threads/forum posts and signed follow-ups remain.
-- **OAuth2 install flow**: install a bot into a server with chosen
-  permissions, per-server bot permissions and command scopes.
+- **OAuth2 install flow**: install a bot into a server with chosen scopes
+  (`bot`, `commands`) through `/oauth2/authorize` and exchange a one-time code
+  for a 30-day token; per-server bot permissions are still missing.
 - **Bot marketplace**: discovery, reviews, verification badges, categories,
   one-click install and paid bots.
 - **Rich presence and activity SDK**: activities and live status on profiles.
@@ -209,7 +213,7 @@ are real.
 | 0.5 (done) | Membership review queue, bot gateway and slash commands, SFU voice plan | Review closes the screening loop; the gateway starts the ecosystem; the SFU plan makes the next voice step concrete |
 | 0.6 (done) | Incoming webhooks and embeds, SFU join token minting, welcome screen, ordered stage speaker queue | Completes the webhook/embed basics, starts the SFU path with real tokens, and closes two visible community gaps |
 | 1 | Announcement channels, threads list, per-channel notification overrides, channel topics everywhere, message forwarding, stage text chat | Small, visible parity items that do not need new infrastructure |
-| 2 | Bot platform: message components, command choices/autocomplete, gateway resume, OAuth2 install, webhook edit/delete | Turns bots into real apps and unlocks the ecosystem |
+| 2 (part 1 done) | Bot platform: message components, command choices/autocomplete, gateway resume, modals, intents and OAuth2 install are in; webhook edit/delete, context menu commands and per-server command permissions remain | Turns bots into real apps and unlocks the ecosystem |
 | 3 | SFU voice: receive-only listeners, rooms over 8, stages over 16, Go Live, noise suppression, larger soundboard limits (see [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md)) | Removes the biggest scale limits and makes stages work for large audiences |
 | 4 | Activities, embedded apps, bot marketplace, global emoji/sticker packs, boosts and subscriptions | Community and monetisation features that depend on the bot and voice work |
 | 5 | Native mobile apps, macOS/Linux desktop, localization, accessibility | Wider reach and daily-use parity |
@@ -217,8 +221,8 @@ are real.
 
 ## Near-term follow-ups after this batch
 
-1. Bot platform: add message components, command choices/autocomplete,
-   gateway resume/session replay and OAuth2 install (see
+1. Bot platform: add webhook message edit/delete, user/message context menu
+   commands and per-server command permissions (see
    [`NEXT_BATCH.md`](NEXT_BATCH.md)).
 2. Community: add a thread browser, announcement channels and crossposting,
    per-channel notification overrides and stage text chat.

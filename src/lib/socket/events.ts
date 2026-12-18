@@ -1,4 +1,6 @@
 // Routes live socket events to their domain handlers.
+import { openModal } from '../store';
+import type { BotModalRow } from '../types';
 import {
   handleDmCall,
   handleDmCallActive,
@@ -215,6 +217,20 @@ export function dispatch(payload: Record<string, unknown>) {
       return;
     case 'rtc':
       handleRtc(payload);
+      return;
+    case 'modal:open':
+      openModal({
+        kind: 'bot-modal',
+        interactionId: String(payload.interactionId ?? ''),
+        customId: String(payload.customId ?? ''),
+        title: String(payload.title ?? 'Form'),
+        components: Array.isArray(payload.components)
+          ? (payload.components as BotModalRow[])
+          : [],
+        channelId: typeof payload.channelId === 'string' ? payload.channelId : undefined,
+        guildId: typeof payload.guildId === 'string' ? payload.guildId : undefined,
+        messageId: typeof payload.messageId === 'string' ? payload.messageId : null,
+      });
       return;
     default:
       return;

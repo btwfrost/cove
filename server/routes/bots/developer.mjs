@@ -5,12 +5,14 @@ import { requireAuth } from '../../auth.mjs';
 import { broadcastGuild } from '../../hub.mjs';
 import { forgetMediaObject } from '../../mediaStore.mjs';
 import { invalidateGuildCache } from '../../rooms.mjs';
-import { hashBotToken, newBotToken } from '../../bots.mjs';
+import { hashBotToken, hashClientSecret, newBotToken, newClientSecret } from '../../bots.mjs';
+import { intentNames, sanitizeIntents } from '../../botIntents.mjs';
 import {
   BOT_COLUMNS,
   USERNAME,
   announceBotProfile,
   botView,
+  cleanRedirectUris,
   cleanScopes,
   editBotProfile,
   looksOfficial,
@@ -81,8 +83,13 @@ export function registerDeveloperRoutes(router, deps) {
 
     const id = crypto.randomUUID();
     const token = newBotToken();
+    const clientSecret = newClientSecret();
     const scopes = cleanScopes(req.body?.scopes);
     if (scopes.length === 0) return fail(res, 400, 'Pick at least one scope: read or write.');
+    const parsedIntents = req.body?.intents === undefined
+      ? { intents: 3 }
+      : sanitizeIntents(req.body.intents);
+    if (parsedIntents.error) return fail(res, 400, parsedIntents.error);
     const time = now();
     await run(
       `INSERT INTO users (id, username, display_name, password_hash, avatar_color, tag, status, created_at, is_bot)
@@ -90,11 +97,20 @@ export function registerDeveloperRoutes(router, deps) {
       [id, username, name, `bot:${crypto.randomBytes(24).toString('hex')}`, String(Math.floor(1000 + Math.random() * 9000)), time],
     );
     await run(
-      'INSERT INTO bots (user_id, owner_id, token_hash, created_at, scopes) VALUES ($1, $2, $3, $4, $5)',
-      [id, req.user.id, hashBotToken(token), time, scopes.join(',')],
+      `INSERT INTO bots (user_id, owner_id, token_hash, created_at, scopes, intents, client_secret_hash)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [
+        id,
+        req.user.id,
+        hashBotToken(token),
+        time,
+        scopes.join(','),
+        parsedIntents.intents,
+        hashClientSecret(clientSecret),
+      ],
     );
     const row = await ownBot(id, req.user.id);
-    res.status(201).json({ bot: botView(row), token });
+    res.status(201).json({ bot: botView(row), token, clientSecret });
   });
 
   router.patch('/bots/:id', requireAuth, async (req, res) => {
@@ -125,6 +141,55 @@ export function registerDeveloperRoutes(router, deps) {
       bot.user_id,
     ]);
     res.json({ token });
+  });
+
+  // OAuth2 install settings: the bot id is the client id. Redirect URIs must
+  // be exact matches, and the secret is shown once at birth and on rotation.
+  router.patch('/bots/:id/oauth', requireAuth, async (req, res) => {
+    const bot = await ownBot(req.params.id, req.user.id);
+    if (!bot) return fail(res, 404, 'No such bot.');
+    if (!rateLimit(`bot-oauth:${bot.user_id}`, 30, 60_000)) {
+      return fail(res, 429, 'Too many OAuth changes. Try again in a minute.');
+    }
+    const parsed = cleanRedirectUris(req.body?.redirectUris);
+    if (parsed.error) return fail(res, 400, parsed.error);
+    await run('UPDATE bots SET redirect_uris = $1::jsonb WHERE user_id = $2', [
+      JSON.stringify(parsed.uris),
+      bot.user_id,
+    ]);
+    const row = await ownBot(bot.user_id, req.user.id);
+    res.json({ bot: { ...botView(row), servers: await serversFor(bot.user_id) } });
+  });
+
+  router.post('/bots/:id/secret', requireAuth, async (req, res) => {
+    const bot = await ownBot(req.params.id, req.user.id);
+    if (!bot) return fail(res, 404, 'No such bot.');
+    if (!rateLimit(`bot-secret:${bot.user_id}`, 10, 60_000)) {
+      return fail(res, 429, 'Too many secret changes. Try again in a minute.');
+    }
+    const clientSecret = newClientSecret();
+    // A new secret also retires unused codes and older OAuth access tokens.
+    await run('DELETE FROM bot_oauth_codes WHERE bot_id = $1 AND used_at IS NULL', [bot.user_id]);
+    await run('DELETE FROM bot_oauth_tokens WHERE bot_id = $1', [bot.user_id]);
+    await run('UPDATE bots SET client_secret_hash = $1 WHERE user_id = $2', [
+      hashClientSecret(clientSecret),
+      bot.user_id,
+    ]);
+    res.json({ clientSecret });
+  });
+
+  router.patch('/bots/:id/intents', requireAuth, async (req, res) => {
+    const bot = await ownBot(req.params.id, req.user.id);
+    if (!bot) return fail(res, 404, 'No such bot.');
+    const parsed = sanitizeIntents(req.body?.intents);
+    if (parsed.error) return fail(res, 400, parsed.error);
+    await run('UPDATE bots SET intents = $1 WHERE user_id = $2', [parsed.intents, bot.user_id]);
+    const row = await ownBot(bot.user_id, req.user.id);
+    res.json({
+      bot: { ...botView(row), servers: await serversFor(bot.user_id) },
+      intents: parsed.intents,
+      names: intentNames(parsed.intents),
+    });
   });
 
   router.delete('/bots/:id', requireAuth, async (req, res) => {

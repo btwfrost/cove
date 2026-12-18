@@ -9,6 +9,7 @@ import { all, one } from './db.mjs';
 import { sendToUser } from './hub.mjs';
 import { channelAccess } from './perms.mjs';
 import { createBotSession, recordBotDispatch, resumeBotSession } from './botDispatch.mjs';
+import { normalizeIntents } from './botIntents.mjs';
 
 function send(ws, payload) {
   if (ws.readyState !== 1) return;
@@ -22,6 +23,7 @@ function send(ws, payload) {
 /** Tells a newly connected bot who it is and which servers it is in. */
 export async function sendBotReady(ws, bot) {
   const rows = await all('SELECT guild_id FROM guild_members WHERE user_id = $1', [bot.id]);
+  const botRow = await one('SELECT intents FROM bots WHERE user_id = $1', [bot.id]);
   const sessionId = await createBotSession(bot.id, Date.now()).catch(() => null);
   if (sessionId) ws.coveBotSessionId = sessionId;
   send(ws, {
@@ -33,6 +35,7 @@ export async function sendBotReady(ws, bot) {
       displayName: bot.display_name ?? bot.displayName ?? bot.username,
       isBot: true,
     },
+    intents: normalizeIntents(botRow?.intents),
     guilds: rows.map((row) => row.guild_id),
   });
 }
@@ -41,9 +44,7 @@ export async function sendBotReady(ws, bot) {
  *  When the bot has a resume session, the dispatch gets a sequence number and
  *  is kept for replay. */
 export async function sendBotEvent(botId, event, data, dedupeKey = null) {
-  const frames = await recordBotDispatch([botId], event, data, dedupeKey).catch(() => [
-    { botId, frame: { type: 'dispatch', event, data } },
-  ]);
+  const frames = await recordBotDispatch([botId], event, data, dedupeKey).catch(() => []);
   for (const entry of frames) sendToUser(entry.botId, entry.frame);
 }
 

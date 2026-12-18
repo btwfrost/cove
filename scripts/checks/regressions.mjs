@@ -791,6 +791,9 @@ test('route helpers own standalone paths, reset and modal entry points', () => {
   assert.equal(isStandalonePath('/pricing'), true);
   assert.equal(isStandalonePath('/bots'), true);
   assert.equal(isStandalonePath('/admin'), true);
+  assert.equal(isStandalonePath('/oauth2/authorize'), true);
+  assert.equal(isStandalonePath('/oauth2/authorize/'), true);
+  assert.equal(publicPageForPath('/oauth2/authorize'), null);
   assert.equal(isStandalonePath('/'), false);
   assert.equal(isStandalonePath('/friends'), false);
   assert.equal(isStandalonePath('/dms'), false);

@@ -11,6 +11,7 @@ import { addBotRoutes } from './routes/bots.mjs';
 import { addEmailInviteRoutes } from './routes/emailInvites.mjs';
 import { addPrivacyRoutes } from './routes/privacy.mjs';
 import { addBotDirectoryRoutes } from './routes/botDirectory.mjs';
+import { addBotOAuthRoutes } from './routes/botOAuth.mjs';
 import { addBillingRoutes } from './routes/billing.mjs';
 import { addDiscordImportRoutes } from './routes/discordImport.mjs';
 import { addHangoutRoutes } from './routes/hangouts.mjs';
@@ -39,6 +40,7 @@ export function createApi(express) {
   addModerationRoutes(router, deps);
   // The directory route must answer before /bots/:id, so it is added first.
   addBotDirectoryRoutes(express, router, deps);
+  addBotOAuthRoutes(express, router, deps);
   addBotRoutes(express, router, deps);
   addEmailInviteRoutes(express, router, deps);
   addPrivacyRoutes(express, router, deps);

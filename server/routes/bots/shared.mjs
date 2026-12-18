@@ -34,6 +34,7 @@ export const BOT_ACTIVITY_MS = 60_000;
 export const botActivity = new Map();
 
 export const BOT_COLUMNS = `u.id, b.user_id, b.owner_id, b.created_at, b.scopes,
+  b.intents, b.client_secret_hash, b.redirect_uris,
   u.username, u.display_name, u.avatar_color, u.tag, u.status, u.bio,
   u.avatar_media_id, u.banner_media_id`;
 
@@ -51,12 +52,62 @@ export function looksOfficial(value) {
   return words.split(/ +/).some((word) => RESERVED.has(word));
 }
 
+/** Reads redirect URIs stored as JSONB (an array or a JSON string). */
+export function parseRedirectUris(value) {
+  let list = value;
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      list = [];
+    }
+  }
+  if (!Array.isArray(list)) return [];
+  return list.filter((one) => typeof one === 'string');
+}
+
+/** Checks up to five http(s) redirect URIs. Plain HTTP is local testing only. */
+export function cleanRedirectUris(value) {
+  if (!Array.isArray(value)) return { error: 'Send a list of redirect URIs.' };
+  if (value.length > 5) return { error: 'Use at most 5 redirect URIs.' };
+  const out = [];
+  for (const raw of value) {
+    if (typeof raw !== 'string') return { error: 'Each redirect URI must be text.' };
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 512) {
+      return { error: 'Each redirect URI must be 1 to 512 characters.' };
+    }
+    let parsed;
+    try {
+      parsed = new URL(trimmed);
+    } catch {
+      return { error: `That redirect URI is not valid: ${trimmed}` };
+    }
+    if (parsed.username || parsed.password) {
+      return { error: 'A redirect URI cannot include a username or password.' };
+    }
+    const local = ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && local)) {
+      return { error: 'Use an https redirect URI (http is allowed for localhost only).' };
+    }
+    if (parsed.hash) return { error: 'A redirect URI cannot include a # fragment.' };
+    const clean = parsed.toString();
+    if (!out.includes(clean)) out.push(clean);
+  }
+  return { uris: out };
+}
+
 export function botView(row) {
   return {
     ...botPayload({ ...row, id: row.user_id ?? row.id }),
     ownerId: row.owner_id,
     createdAt: row.created_at,
     servers: [],
+    oauth: {
+      clientId: row.user_id ?? row.id,
+      redirectUris: parseRedirectUris(row.redirect_uris),
+      hasSecret: Boolean(row.client_secret_hash),
+    },
   };
 }
 

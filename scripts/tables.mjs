@@ -71,6 +71,8 @@ export const TABLES = Object.freeze([
   'bot_interactions',
   'bot_gateway_sessions',
   'bot_gateway_events',
+  'bot_oauth_codes',
+  'bot_oauth_tokens',
   'reads',
   'saved_dm_messages',
   'mentions',

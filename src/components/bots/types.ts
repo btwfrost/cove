@@ -12,6 +12,8 @@ export type DeveloperBot = {
   createdAt: number;
   servers: BotServer[];
   scopes: string[];
+  intents: number;
+  oauth: { clientId: string; redirectUris: string[]; hasSecret: boolean };
 };
 
 export type Listing = { description: string; listed: boolean };

@@ -17,6 +17,7 @@ import {
   createComponentInteraction,
   invokeBotCommand,
   listCommandsForChannel,
+  submitModal,
 } from '../../botCommands.mjs';
 
 /** Channel message pages, replies and sending. */
@@ -105,6 +106,18 @@ export function registerChannelMessages(router, ctx) {
       pending: true,
       interaction: result.interaction,
     });
+  });
+
+  // A person sends the modal opened by a bot command or component.
+  router.post('/interactions/:interactionId/modal', requireAuth, async (req, res) => {
+    const result = await submitModal({
+      interactionId: req.params.interactionId,
+      user: req.user,
+      values: req.body?.values,
+      deps: { now, rateLimit, channelVisible, memberIsTimedOut, needsScreening },
+    });
+    if (result.error) return fail(res, result.status, result.error);
+    res.status(result.status).json({ pending: true, interaction: result.interaction });
   });
 
   // One thread: the parent and its replies, oldest first.

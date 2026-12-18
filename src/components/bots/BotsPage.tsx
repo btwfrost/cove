@@ -5,6 +5,7 @@ import {
   Copy,
   Globe,
   KeyRound,
+  Link2,
   Pencil,
   Plus,
   Server,
@@ -14,6 +15,7 @@ import {
 import { api } from '../../lib/api';
 import { useApp } from '../../lib/store';
 import { BotDirectoryEditor } from './BotDirectoryEditor';
+import { BotOAuthEditor } from './BotOAuthEditor';
 import { BotProfileEditor } from './BotProfileEditor';
 import { BotQuickStart } from './quickStart';
 import type { BotServer, DeveloperBot, Listing } from './types';
@@ -35,14 +37,19 @@ export function BotsPage() {
   const [username, setUsername] = useState('');
   const [canRead, setCanRead] = useState(true);
   const [canWrite, setCanWrite] = useState(true);
+  const [intentMessages, setIntentMessages] = useState(true);
+  const [intentInteractions, setIntentInteractions] = useState(true);
   const [token, setToken] = useState<{ bot: string; value: string } | null>(null);
+  const [clientSecret, setClientSecret] = useState<{ bot: string; value: string } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [secretCopied, setSecretCopied] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [listings, setListings] = useState<Record<string, Listing>>({});
   const [directoryFor, setDirectoryFor] = useState<string | null>(null);
+  const [oauthFor, setOauthFor] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const data = await api.developerBots();
@@ -90,12 +97,14 @@ export function BotsPage() {
       return;
     }
     try {
-      const result = await api.createBot(name, username, scopes);
+      const intents = (intentMessages ? 1 : 0) | (intentInteractions ? 2 : 0);
+      const result = await api.createBot(name, username, scopes, intents);
       setBots((list) => [...list, result.bot]);
       setToken({ bot: result.bot.id, value: result.token });
+      setClientSecret({ bot: result.bot.id, value: result.clientSecret });
       setName('');
       setUsername('');
-      setNotice('Bot created. Copy the token now: it is shown only once.');
+      setNotice('Bot created. Copy the token and client secret now: they are shown only once.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not create the bot.');
     } finally {
@@ -131,6 +140,8 @@ export function BotsPage() {
       await api.deleteBot(bot.id);
       setBots((list) => list.filter((item) => item.id !== bot.id));
       if (token?.bot === bot.id) setToken(null);
+      if (clientSecret?.bot === bot.id) setClientSecret(null);
+      if (oauthFor === bot.id) setOauthFor(null);
       setNotice('Bot deleted.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not delete the bot.');
@@ -176,6 +187,13 @@ export function BotsPage() {
     await navigator.clipboard.writeText(token.value);
     setCopied(true);
     setTimeout(() => setCopied(false), 1600);
+  }
+
+  async function copySecret() {
+    if (!clientSecret) return;
+    await navigator.clipboard.writeText(clientSecret.value);
+    setSecretCopied(true);
+    setTimeout(() => setSecretCopied(false), 1600);
   }
 
   return (
@@ -266,6 +284,24 @@ export function BotsPage() {
               />
               Send messages
             </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={intentMessages}
+                onChange={(event) => setIntentMessages(event.target.checked)}
+                className="accent-tide-500"
+              />
+              Gateway messages
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={intentInteractions}
+                onChange={(event) => setIntentInteractions(event.target.checked)}
+                className="accent-tide-500"
+              />
+              Gateway interactions
+            </label>
           </div>
           <p className="mt-2 text-xs text-slate-400">
             3 to 24 letters, numbers, dots, dashes or underscores.
@@ -341,6 +377,13 @@ export function BotsPage() {
                     <Globe size={13} /> Directory
                   </button>
                   <button
+                    onClick={() => setOauthFor(oauthFor === bot.id ? null : bot.id)}
+                    disabled={busy}
+                    className="flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs hover:bg-white/5 disabled:opacity-50"
+                  >
+                    <Link2 size={13} /> OAuth
+                  </button>
+                  <button
                     onClick={() => rotate(bot)}
                     disabled={busy}
                     className="flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1.5 text-xs hover:bg-white/5 disabled:opacity-50"
@@ -375,6 +418,32 @@ export function BotsPage() {
                 />
               ) : null}
 
+              {oauthFor === bot.id ? (
+                <BotOAuthEditor
+                  bot={bot}
+                  onCancel={() => setOauthFor(null)}
+                  onSecret={() =>
+                    setBots((list) =>
+                      list.map((item) =>
+                        item.id === bot.id
+                          ? { ...item, oauth: { ...item.oauth, hasSecret: true } }
+                          : item,
+                      ),
+                    )
+                  }
+                  onSaved={(updated, message) => {
+                    setBots((list) =>
+                      list.map((item) =>
+                        item.id === updated.id
+                          ? { ...item, ...updated, servers: updated.servers ?? item.servers }
+                          : item,
+                      ),
+                    );
+                    setNotice(message);
+                  }}
+                />
+              ) : null}
+
               {directoryFor === bot.id ? (
                 <BotDirectoryEditor
                   bot={bot}
@@ -390,6 +459,26 @@ export function BotsPage() {
                     );
                   }}
                 />
+              ) : null}
+
+              {clientSecret?.bot === bot.id ? (
+                <div className="mt-3 rounded-lg border border-tide-500/40 bg-tide-500/5 p-3">
+                  <p className="text-xs text-slate-400">
+                    This client secret is shown once. Store it like a password.
+                  </p>
+                  <div className="mt-2 flex gap-2">
+                    <code className="min-w-0 flex-1 truncate rounded bg-black/30 px-2 py-1.5 font-mono text-xs">
+                      {clientSecret.value}
+                    </code>
+                    <button
+                      onClick={copySecret}
+                      className="flex shrink-0 items-center gap-1 rounded border border-white/10 px-2 text-xs hover:bg-white/5"
+                    >
+                      {secretCopied ? <Check size={13} /> : <Copy size={13} />}
+                      {secretCopied ? 'Copied' : 'Copy'}
+                    </button>
+                  </div>
+                </div>
               ) : null}
 
               {token?.bot === bot.id ? (

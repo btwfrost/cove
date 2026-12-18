@@ -1,7 +1,7 @@
 // Feature checks for the bot gateway, slash commands and interactions.
 import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
-import { apiFetch } from '../helpers.mjs';
+import { apiFetch, createUserWithSession } from '../helpers.mjs';
 
 function openBotGateway(base, token) {
   const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, {
@@ -61,6 +61,11 @@ function openBotGateway(base, token) {
 export async function runBotPlatformChecks(ctx) {
   const { base, owner, ownerId } = ctx;
   await ctx.db.run("UPDATE users SET plan = 'pro' WHERE id = $1", [ownerId]);
+  const outsider = await createUserWithSession(
+    ctx.db,
+    ctx.hashPassword(ctx.password),
+    'bot_outsider',
+  );
   const created = await apiFetch(base, '/api/guilds', {
     method: 'POST',
     cookie: owner,
@@ -82,16 +87,20 @@ export async function runBotPlatformChecks(ctx) {
     assert.equal(made.status, 201, `create bot: ${JSON.stringify(made.data)}`);
     const bot = made.data.bot;
     const token = made.data.token;
+    const clientSecret = made.data.clientSecret;
+    assert.match(clientSecret, /^cove_cs_[A-Za-z0-9_-]{30,}$/, 'create returns one client secret');
+    assert.equal(bot.oauth.clientId, bot.id);
+    assert.equal(bot.oauth.hasSecret, true);
     const added = await apiFetch(base, `/api/bots/${bot.id}/servers`, {
       method: 'POST',
       cookie: owner,
       body: { guildId: guild.id },
     });
     assert.equal(added.status, 200, `add bot to server: ${JSON.stringify(added.data)}`);
-    return { bot, token };
+    return { bot, token, clientSecret };
   }
 
-  const { bot, token } = await makeBot('read,write');
+  const { bot, token, clientSecret } = await makeBot('read,write');
   const auth = { authorization: `Bearer ${token}` };
   async function botFetch(pathname, method = 'GET', body) {
     const response = await fetch(`${base}${pathname}`, {
@@ -172,6 +181,7 @@ export async function runBotPlatformChecks(ctx) {
     const botReady = await gateway.next((data) => data.type === 'bot:ready', 'bot:ready');
     assert.equal(botReady.bot.id, bot.id);
     assert.ok(typeof botReady.sessionId === 'string' && botReady.sessionId.length > 10, 'bot:ready carries a resume session');
+    assert.equal(botReady.intents, 3, 'bot:ready starts with both intents on');
     assert.ok(botReady.guilds.includes(guild.id), 'bot:ready lists the server the bot is in');
     const sessionBefore = await ctx.db.one(
       'SELECT expires_at FROM bot_gateway_sessions WHERE bot_id = $1 ORDER BY created_at DESC LIMIT 1',
@@ -570,6 +580,144 @@ export async function runBotPlatformChecks(ctx) {
     assert.equal(pickedReply.status, 201, `component reply: ${JSON.stringify(pickedReply.data)}`);
     assert.equal(pickedReply.data.message.components[0].components[0].customId, 'again');
 
+    // Modals: a button opens a form, the form submits values and the bot can
+    // update the message that carried the button.
+    const modalMessage = await botFetch(`/api/bot/channels/${general.id}/messages`, 'POST', {
+      content: 'Open the form',
+      components: [
+        {
+          components: [
+            { type: 'button', style: 'primary', label: 'Open form', customId: 'open_form' },
+          ],
+        },
+      ],
+    });
+    assert.equal(modalMessage.status, 201, `modal button message: ${JSON.stringify(modalMessage.data)}`);
+    const modalMessageId = modalMessage.data.message.id;
+    const modalClick = await apiFetch(base, `/api/messages/${modalMessageId}/interactions`, {
+      method: 'POST',
+      cookie: owner,
+      body: { customId: 'open_form' },
+    });
+    assert.equal(modalClick.status, 202, `modal click: ${JSON.stringify(modalClick.data)}`);
+    const modalInteractionId = modalClick.data.interaction.id;
+    const ownerSocket = await ctx.socketFor(owner);
+    try {
+      const badModal = await botFetch(`/api/bot/interactions/${modalInteractionId}/respond`, 'POST', {
+        modal: {
+          customId: 'form',
+          title: '',
+          components: [{ components: [{ type: 'text', customId: 'note', label: 'Note' }] }],
+        },
+      });
+      assert.equal(badModal.status, 400, 'a modal needs a title');
+      const modalPlusMessage = await botFetch(
+        `/api/bot/interactions/${modalInteractionId}/respond`,
+        'POST',
+        {
+          content: 'also a message',
+          modal: {
+            customId: 'form',
+            title: 'Quick feedback',
+            components: [{ components: [{ type: 'text', customId: 'note', label: 'Note' }] }],
+          },
+        },
+      );
+      assert.equal(modalPlusMessage.status, 400, 'a modal cannot mix with a message response');
+      const modalRespond = await botFetch(
+        `/api/bot/interactions/${modalInteractionId}/respond`,
+        'POST',
+        {
+          modal: {
+            customId: 'form',
+            title: 'Quick feedback',
+            components: [
+              {
+                components: [
+                  {
+                    type: 'text',
+                    customId: 'note',
+                    label: 'Note',
+                    style: 'paragraph',
+                    required: true,
+                    maxLength: 200,
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      );
+      assert.equal(modalRespond.status, 200, `modal response: ${JSON.stringify(modalRespond.data)}`);
+      assert.equal(modalRespond.data.modal.customId, 'form');
+      const openedModal = await ownerSocket.next(
+        (frame) => frame.type === 'modal:open' && frame.interactionId === modalInteractionId,
+      );
+      assert.equal(openedModal.title, 'Quick feedback');
+      assert.equal(openedModal.customId, 'form');
+      assert.equal(openedModal.channelId, general.id);
+      assert.equal(openedModal.messageId, modalMessageId);
+      assert.equal(openedModal.components[0].components[0].customId, 'note');
+      const modalAgain = await botFetch(
+        `/api/bot/interactions/${modalInteractionId}/respond`,
+        'POST',
+        { modal: { customId: 'form', title: 'Again', components: [{ components: [{ type: 'text', customId: 'x', label: 'X' }] }] } },
+      );
+      assert.equal(modalAgain.status, 409, 'a modal interaction only gets one response');
+      const missingNote = await apiFetch(base, `/api/interactions/${modalInteractionId}/modal`, {
+        method: 'POST',
+        cookie: owner,
+        body: { values: { note: '   ' } },
+      });
+      assert.equal(missingNote.status, 400, 'a required modal field must be filled');
+      const badValues = await apiFetch(base, `/api/interactions/${modalInteractionId}/modal`, {
+        method: 'POST',
+        cookie: owner,
+        body: { values: 'not an object' },
+      });
+      assert.equal(badValues.status, 400, 'modal values must be an object');
+      const otherSubmit = await apiFetch(base, `/api/interactions/${modalInteractionId}/modal`, {
+        method: 'POST',
+        cookie: outsider.cookie,
+        body: { values: { note: 'From someone else' } },
+      });
+      assert.equal(otherSubmit.status, 404, 'only the interaction author can submit the modal');
+      const modalSubmit = await apiFetch(base, `/api/interactions/${modalInteractionId}/modal`, {
+        method: 'POST',
+        cookie: owner,
+        body: { values: { note: 'Great bot' } },
+      });
+      assert.equal(modalSubmit.status, 202, `modal submit: ${JSON.stringify(modalSubmit.data)}`);
+      const submitId = modalSubmit.data.interaction.id;
+      const submitEvent = await gateway.next(
+        (data) =>
+          data.type === 'dispatch' &&
+          data.event === 'INTERACTION_CREATE' &&
+          data.data?.type === 'modal_submit' &&
+          data.data?.id === submitId,
+        'modal_submit INTERACTION_CREATE',
+      );
+      assert.equal(submitEvent.data.customId, 'form');
+      assert.deepEqual(submitEvent.data.values, { note: 'Great bot' });
+      assert.equal(submitEvent.data.messageId, modalMessageId);
+      assert.equal(submitEvent.data.parentId, modalInteractionId);
+      const duplicateSubmit = await apiFetch(base, `/api/interactions/${modalInteractionId}/modal`, {
+        method: 'POST',
+        cookie: owner,
+        body: { values: { note: 'Again' } },
+      });
+      assert.equal(duplicateSubmit.status, 409, 'a modal can only be submitted once');
+      const modalReply = await botFetch(`/api/bot/interactions/${submitId}/respond`, 'POST', {
+        content: `Thanks: ${submitEvent.data.values.note}`,
+        updateMessage: true,
+      });
+      assert.equal(modalReply.status, 200, `modal update: ${JSON.stringify(modalReply.data)}`);
+      assert.equal(modalReply.data.message.id, modalMessageId);
+      assert.equal(modalReply.data.message.content, 'Thanks: Great bot');
+    } finally {
+      ownerSocket.ws.close();
+    }
+
     // Gateway resume: a new socket replays frames missed after the last seq.
     const seqBeforeClose = Math.max(
       ...gateway.frames
@@ -615,6 +763,142 @@ export async function runBotPlatformChecks(ctx) {
       resumedGateway.ws.close();
     }
 
+    // Gateway intents: a bot can turn off message or interaction dispatches.
+    const intentGateway = openBotGateway(base, token);
+    try {
+      await intentGateway.ready;
+      const readyFrame = await intentGateway.next((data) => data.type === 'bot:ready', 'intent bot:ready');
+      assert.equal(readyFrame.intents, 3);
+      const invalidIntents = await botFetch('/api/bot/intents', 'PUT', { intents: 4 });
+      assert.equal(invalidIntents.status, 400, 'unknown intent bits are rejected');
+      const readOnlyIntents = await fetch(`${base}/api/bot/intents`, {
+        method: 'PUT',
+        headers: {
+          authorization: `Bearer ${readOnly.token}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ intents: 1 }),
+      });
+      assert.equal(readOnlyIntents.status, 403, 'a read-only token cannot change intents');
+      const setInteractions = await botFetch('/api/bot/intents', 'PUT', { intents: 2 });
+      assert.equal(setInteractions.status, 200, `set intents: ${JSON.stringify(setInteractions.data)}`);
+      assert.deepEqual(setInteractions.data.names, ['interactions']);
+      intentGateway.frames.length = 0;
+      const quietText = `Quiet message ${stamp}`;
+      const quietSend = await apiFetch(base, `/api/channels/${general.id}/messages`, {
+        method: 'POST',
+        cookie: owner,
+        body: { content: quietText },
+      });
+      assert.equal(quietSend.status, 201);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.ok(
+        !intentGateway.frames.some(
+          (frame) =>
+            frame.type === 'dispatch' &&
+            frame.event === 'MESSAGE_CREATE' &&
+            frame.data?.content === quietText,
+        ),
+        'turning off the messages intent stops MESSAGE_CREATE',
+      );
+      const pingWithIntents = await apiFetch(base, `/api/channels/${general.id}/messages`, {
+        method: 'POST',
+        cookie: owner,
+        body: { content: '/ping intents' },
+      });
+      assert.equal(pingWithIntents.status, 202, 'a command still invokes with interactions on');
+      const interactionWithIntents = pingWithIntents.data.interaction.id;
+      const intentEvent = await intentGateway.next(
+        (data) =>
+          data.type === 'dispatch' &&
+          data.event === 'INTERACTION_CREATE' &&
+          data.data?.id === interactionWithIntents,
+        'interaction with intents 2',
+      );
+      assert.equal(intentEvent.data.commandName, 'ping');
+      assert.equal(intentEvent.data.options, 'intents');
+      const zeroIntents = await botFetch('/api/bot/intents', 'PUT', { intents: 0 });
+      assert.equal(zeroIntents.status, 200);
+      assert.deepEqual(zeroIntents.data.names, []);
+      const pingQuiet = await apiFetch(base, `/api/channels/${general.id}/messages`, {
+        method: 'POST',
+        cookie: owner,
+        body: { content: '/ping quiet' },
+      });
+      assert.equal(pingQuiet.status, 202);
+      const quietInteraction = pingQuiet.data.interaction.id;
+      intentGateway.ws.send(JSON.stringify({ type: 'heartbeat' }));
+      await intentGateway.next((data) => data.type === 'heartbeat:ack', 'intent heartbeat:ack');
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      assert.ok(
+        !intentGateway.frames.some(
+          (frame) =>
+            frame.type === 'dispatch' &&
+            frame.event === 'INTERACTION_CREATE' &&
+            frame.data?.id === quietInteraction,
+        ),
+        'turning off the interactions intent stops INTERACTION_CREATE',
+      );
+      assert.ok(
+        intentGateway.frames.some((frame) => frame.type === 'heartbeat:ack'),
+        'control frames still arrive with intents off',
+      );
+    } finally {
+      intentGateway.ws.close();
+    }
+    assert.equal((await botFetch('/api/bot/intents', 'PUT', { intents: 3 })).status, 200);
+
+    // A bot removed after opening a modal must not get the form values.
+    const lateGateway = openBotGateway(base, token);
+    try {
+      await lateGateway.ready;
+      await lateGateway.next((data) => data.type === 'bot:ready', 'late bot:ready');
+      const lateMessage = await botFetch(`/api/bot/channels/${general.id}/messages`, 'POST', {
+        content: 'Late form',
+        components: [
+          {
+            components: [
+              { type: 'button', style: 'primary', label: 'Late form', customId: 'late_form' },
+            ],
+          },
+        ],
+      });
+      assert.equal(lateMessage.status, 201, 'late form message posted');
+      const lateClick = await apiFetch(base, `/api/messages/${lateMessage.data.message.id}/interactions`, {
+        method: 'POST',
+        cookie: owner,
+        body: { customId: 'late_form' },
+      });
+      assert.equal(lateClick.status, 202, `late form click: ${JSON.stringify(lateClick.data)}`);
+      const lateModal = await botFetch(
+        `/api/bot/interactions/${lateClick.data.interaction.id}/respond`,
+        'POST',
+        {
+          modal: {
+            customId: 'late',
+            title: 'Late form',
+            components: [
+              { components: [{ type: 'text', customId: 'text', label: 'Text', required: true }] },
+            ],
+          },
+        },
+      );
+      assert.equal(lateModal.status, 200, `late modal: ${JSON.stringify(lateModal.data)}`);
+      const removedBot = await apiFetch(base, `/api/bots/${bot.id}/servers/${guild.id}`, {
+        method: 'DELETE',
+        cookie: owner,
+      });
+      assert.equal(removedBot.status, 200, 'the bot leaves the server before the modal is sent');
+      const lateSubmit = await apiFetch(base, `/api/interactions/${lateClick.data.interaction.id}/modal`, {
+        method: 'POST',
+        cookie: owner,
+        body: { values: { text: 'hello' } },
+      });
+      assert.equal(lateSubmit.status, 409, 'a removed bot does not receive modal values');
+    } finally {
+      lateGateway.ws.close();
+    }
+
     const unknown = await apiFetch(base, `/api/channels/${general.id}/messages`, {
       method: 'POST',
       cookie: owner,
@@ -631,8 +915,203 @@ export async function runBotPlatformChecks(ctx) {
     gateway.ws.close();
   }
 
+  // OAuth2 bot install: server managers approve, then the bot exchanges a
+  // one-time code for a Bearer token.
+  const redirectUri = 'https://bot.example/oauth/callback';
+  const oauthSetup = await apiFetch(base, `/api/bots/${bot.id}/oauth`, {
+    method: 'PATCH',
+    cookie: owner,
+    body: { redirectUris: [redirectUri] },
+  });
+  assert.equal(oauthSetup.status, 200, `oauth setup: ${JSON.stringify(oauthSetup.data)}`);
+  assert.deepEqual(oauthSetup.data.bot.oauth.redirectUris, [redirectUri]);
+  const badOauthUri = await apiFetch(base, `/api/bots/${bot.id}/oauth`, {
+    method: 'PATCH',
+    cookie: owner,
+    body: { redirectUris: ['http://bot.example/oauth/callback'] },
+  });
+  assert.equal(badOauthUri.status, 400, 'plain http is only allowed for localhost');
+  const tooManyUris = await apiFetch(base, `/api/bots/${bot.id}/oauth`, {
+    method: 'PATCH',
+    cookie: owner,
+    body: { redirectUris: Array.from({ length: 6 }, (_, i) => `https://bot.example/cb${i}`) },
+  });
+  assert.equal(tooManyUris.status, 400, 'at most 5 redirect URIs are allowed');
+  const botList = await apiFetch(base, '/api/bots', { cookie: owner });
+  assert.equal(botList.status, 200);
+  const listedBot = botList.data.bots.find((one) => one.id === bot.id);
+  assert.equal(listedBot.oauth.hasSecret, true);
+  assert.equal(listedBot.oauth.clientId, bot.id);
+  assert.deepEqual(listedBot.oauth.redirectUris, [redirectUri]);
+  assert.equal(listedBot.intents, 3);
+
+  const installGuildRes = await apiFetch(base, '/api/guilds', {
+    method: 'POST',
+    cookie: owner,
+    body: { name: `OAuth Lab ${stamp}`, iconColor: '#5865f2' },
+  });
+  assert.equal(installGuildRes.status, 201, `oauth guild: ${JSON.stringify(installGuildRes.data)}`);
+  const installGuild = installGuildRes.data.guild;
+  const authorizeQuery = new URLSearchParams({
+    client_id: bot.id,
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    scope: 'bot commands',
+    state: 'oauth-state',
+    guild_id: installGuild.id,
+  });
+  const oauthInfo = await apiFetch(base, `/api/oauth2/authorize?${authorizeQuery}`, { cookie: owner });
+  assert.equal(oauthInfo.status, 200, `oauth info: ${JSON.stringify(oauthInfo.data)}`);
+  assert.equal(oauthInfo.data.bot.id, bot.id);
+  assert.deepEqual(oauthInfo.data.scopes, ['bot', 'commands']);
+  assert.equal(oauthInfo.data.state, 'oauth-state');
+  assert.equal(oauthInfo.data.guildId, installGuild.id);
+  assert.ok(oauthInfo.data.guilds.some((one) => one.id === installGuild.id));
+  const badRedirect = await apiFetch(
+    base,
+    `/api/oauth2/authorize?client_id=${bot.id}&redirect_uri=${encodeURIComponent('https://evil.example/cb')}&response_type=code&scope=bot`,
+    { cookie: owner },
+  );
+  assert.equal(badRedirect.status, 400, 'unregistered redirect URIs are rejected');
+  const notManager = await apiFetch(base, '/api/oauth2/authorize', {
+    method: 'POST',
+    cookie: outsider.cookie,
+    body: {
+      clientId: bot.id,
+      guildId: installGuild.id,
+      scopes: ['bot'],
+      redirectUri,
+      state: 'nope',
+    },
+  });
+  assert.equal(notManager.status, 403, 'only a server manager can approve the install');
+
+  async function authorizeInstall(state) {
+    const approved = await apiFetch(base, '/api/oauth2/authorize', {
+      method: 'POST',
+      cookie: owner,
+      body: {
+        clientId: bot.id,
+        guildId: installGuild.id,
+        scopes: ['bot', 'commands'],
+        redirectUri,
+        state,
+      },
+    });
+    assert.equal(approved.status, 200, `oauth approve: ${JSON.stringify(approved.data)}`);
+    const url = new URL(approved.data.redirectUrl);
+    assert.equal(`${url.origin}${url.pathname}`, redirectUri);
+    assert.equal(url.searchParams.get('state'), state);
+    const code = url.searchParams.get('code');
+    assert.match(code, /^cove_oc_/);
+    return code;
+  }
+
+  async function exchangeToken(body, headers = {}) {
+    const response = await fetch(`${base}/api/oauth2/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: JSON.stringify(body),
+    });
+    const raw = await response.text();
+    let data = null;
+    try {
+      data = raw ? JSON.parse(raw) : null;
+    } catch {
+      data = raw;
+    }
+    return { status: response.status, data };
+  }
+
+  const firstCode = await authorizeInstall('oauth-state');
+  const joinedCheck = await botFetch('/api/bot/guilds');
+  assert.ok(
+    joinedCheck.data.guilds.some((one) => one.id === installGuild.id),
+    'approving the install adds the bot to that server',
+  );
+  const badSecret = await exchangeToken({
+    grant_type: 'authorization_code',
+    client_id: bot.id,
+    client_secret: 'cove_cs_wrong_secret_value_that_is_long_enough_000',
+    code: firstCode,
+    redirect_uri: redirectUri,
+  });
+  assert.equal(badSecret.status, 401, 'a wrong client secret is refused');
+  const wrongRedirect = await exchangeToken({
+    grant_type: 'authorization_code',
+    client_id: bot.id,
+    client_secret: clientSecret,
+    code: firstCode,
+    redirect_uri: 'https://bot.example/other',
+  });
+  assert.equal(wrongRedirect.status, 400, 'the token request must repeat the redirect URI');
+  const exchanged = await exchangeToken({
+    grant_type: 'authorization_code',
+    client_id: bot.id,
+    client_secret: clientSecret,
+    code: firstCode,
+    redirect_uri: redirectUri,
+  });
+  assert.equal(exchanged.status, 200, `token exchange: ${JSON.stringify(exchanged.data)}`);
+  assert.equal(exchanged.data.token_type, 'Bearer');
+  assert.ok(exchanged.data.expires_in > 0);
+  assert.match(exchanged.data.access_token, /^cove_oa_/);
+  assert.equal(exchanged.data.scope, 'bot commands');
+  const oauthAuth = { authorization: `Bearer ${exchanged.data.access_token}` };
+  const oauthMe = await fetch(`${base}/api/bot/me`, { headers: oauthAuth });
+  assert.equal(oauthMe.status, 200, 'an OAuth access token authenticates as the bot');
+  const oauthMeData = await oauthMe.json();
+  assert.equal(oauthMeData.bot.id, bot.id);
+  const oauthGuilds = await fetch(`${base}/api/bot/guilds`, { headers: oauthAuth });
+  const oauthGuildsData = await oauthGuilds.json();
+  assert.ok(oauthGuildsData.guilds.some((one) => one.id === installGuild.id));
+  const reusedCode = await exchangeToken({
+    grant_type: 'authorization_code',
+    client_id: bot.id,
+    client_secret: clientSecret,
+    code: firstCode,
+    redirect_uri: redirectUri,
+  });
+  assert.equal(reusedCode.status, 400, 'an authorization code only works once');
+
+  const rotatedRes = await apiFetch(base, `/api/bots/${bot.id}/secret`, {
+    method: 'POST',
+    cookie: owner,
+  });
+  assert.equal(rotatedRes.status, 200, `rotate secret: ${JSON.stringify(rotatedRes.data)}`);
+  assert.match(rotatedRes.data.clientSecret, /^cove_cs_/);
+  assert.notEqual(rotatedRes.data.clientSecret, clientSecret);
+  const staleToken = await fetch(`${base}/api/bot/me`, { headers: oauthAuth });
+  assert.equal(staleToken.status, 401, 'rotating the secret retires older OAuth access tokens');
+  const secondCode = await authorizeInstall('rotated');
+  const oldSecret = await exchangeToken({
+    grant_type: 'authorization_code',
+    client_id: bot.id,
+    client_secret: clientSecret,
+    code: secondCode,
+    redirect_uri: redirectUri,
+  });
+  assert.equal(oldSecret.status, 401, 'the old client secret stops working after rotation');
+  const basicAuth = Buffer.from(`${bot.id}:${rotatedRes.data.clientSecret}`).toString('base64');
+  const formResponse = await fetch(`${base}/api/oauth2/token`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/x-www-form-urlencoded',
+      authorization: `Basic ${basicAuth}`,
+    },
+    body: new URLSearchParams({
+      grant_type: 'authorization_code',
+      code: secondCode,
+      redirect_uri: redirectUri,
+    }),
+  });
+  const basicExchange = { status: formResponse.status, data: await formResponse.json() };
+  assert.equal(basicExchange.status, 200, `basic token exchange: ${JSON.stringify(basicExchange.data)}`);
+  assert.match(basicExchange.data.access_token, /^cove_oa_/);
+
   const cleanupBot = await apiFetch(base, `/api/bots/${bot.id}`, { method: 'DELETE', cookie: owner });
   assert.equal(cleanupBot.status, 204, 'the test bot was removed');
   await apiFetch(base, `/api/bots/${readOnly.bot.id}`, { method: 'DELETE', cookie: owner });
+  await apiFetch(base, `/api/guilds/${installGuild.id}`, { method: 'DELETE', cookie: owner });
   await apiFetch(base, `/api/guilds/${guild.id}`, { method: 'DELETE', cookie: owner });
 }

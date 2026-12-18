@@ -12,7 +12,7 @@ import {
 // The app shell is private. These addresses must still answer 200 so the app
 // can open, but search engines must not index them or their invite codes.
 const PRIVATE_APP_PATH =
-  /^\/(?:app|reset|friends|dms|bots|admin|settings(?:\/.*)?|invite\/[a-zA-Z0-9]+|g\/[0-9a-fA-F-]{36}\/[0-9a-fA-F-]{36}|dm\/[0-9a-fA-F-]{36}|dm-invite\/[A-Za-z0-9_-]{4,64})\/?$/i;
+  /^\/(?:app|reset|friends|dms|bots|admin|oauth2\/authorize|settings(?:\/.*)?|invite\/[a-zA-Z0-9]+|g\/[0-9a-fA-F-]{36}\/[0-9a-fA-F-]{36}|dm\/[0-9a-fA-F-]{36}|dm-invite\/[A-Za-z0-9_-]{4,64})\/?$/i;
 
 function isPrivateAppPath(pathname) {
   return PRIVATE_APP_PATH.test(pathname);

@@ -7,6 +7,16 @@ by impact per day of work. Nothing here is a promise; the full map is in
 
 ## Already done in the recent batches
 
+- **Modals, OAuth2 install and gateway intents**: bot slash commands and
+  component interactions can answer with a modal (one to five text inputs);
+  the app opens the form, submits values and dispatches `INTERACTION_CREATE`
+  with `type: "modal_submit"`; the bot can update the message that opened the
+  form. Each bot is an OAuth2 client with a client id, one-time shown client
+  secret, redirect URIs and an install page at `/oauth2/authorize` that adds
+  the bot to a server a manager picks; `POST /api/oauth2/token` swaps a
+  one-time code for a 30-day Bearer token. Gateway intents (`1` messages, `2`
+  interactions, `3` both, `0` none) filter live dispatches and resume replay.
+  See [`BOT_PLATFORM.md`](BOT_PLATFORM.md).
 - **Message components, command choices and gateway resume**: bot messages and
   interaction responses accept action rows with buttons (primary, secondary,
   success, danger, link) and select menus; chat renders them and sends
@@ -103,18 +113,19 @@ spike should prove media capacity before committing to every region.
 
 ## Recommendation for the next batch
 
-Take **Batch A items 1-2 (message components, command choices)** with a
-small start on **Batch C (SFU browser transport on top of the token
-endpoint)**. Components and choices make the bot platform useful; the SFU
-transport is the biggest remaining scale limit and now has a token endpoint
-to build on.
+Finish the rest of **Batch A** (webhook message edit/delete, context menu
+commands, per-server command permissions) or start **Batch C (SFU browser
+transport on top of the token endpoint)**. The bot platform now has
+components, modals, OAuth2 install, intents and resume; the SFU transport is
+the biggest remaining scale limit and now has a token endpoint to build on.
 
 ## What still blocks a literal 1:1 clone
 
 - SFU voice has token minting only: voice is still a mesh, so rooms cap at 8
   and stages at 16; no browser SFU transport, SFU webhooks or kick API yet.
-- No message components, command choices/autocomplete, OAuth2 install, bot
-  marketplace or gateway resume yet. Webhooks cannot edit or delete messages.
+- Bot gateway, components, modals, OAuth2 install and intents exist; no bot
+  marketplace, reviews, paid bots, context menu commands or per-server command
+  permissions yet. Webhooks cannot edit or delete messages.
 - No stage text chat, announcement channels, full thread browser or boosts.
 - No native mobile apps or macOS/Linux desktop builds yet.
 - Discord's scale, safety operations, localization and monetisation systems
