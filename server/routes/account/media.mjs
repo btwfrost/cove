@@ -5,6 +5,13 @@ import { saveMedia } from '../../mediaStore.mjs';
 import { getObject } from '../../r2.mjs';
 import { planUploadBytes } from '../../billing.mjs';
 import { channelAccess } from '../../perms.mjs';
+import { imageSize } from '../../api/media.mjs';
+
+const SERVER_ASSET_TABLES = {
+  emoji: 'guild_emojis',
+  sticker: 'guild_stickers',
+  sound: 'guild_sounds',
+};
 
 /** Uploads and private/public media reads. */
 export function registerMediaRoutes(router, express, deps) {
@@ -15,6 +22,7 @@ export function registerMediaRoutes(router, express, deps) {
     now,
     imageMime,
     videoMime,
+    audioMime,
     UUID,
     IMAGE_KINDS,
     MAX_IMAGE,
@@ -28,6 +36,8 @@ export function registerMediaRoutes(router, express, deps) {
     const chatLimit = chatMedia(kind) ? planUploadBytes(plan) : MAX_IMAGE;
     const limitMb = Math.round(chatLimit / (1024 * 1024));
     if (kind === 'emoji') return { bytes: 512 * 1024, error: 'Keep an emoji under 512 KB.' };
+    if (kind === 'sticker') return { bytes: 1024 * 1024, error: 'Keep a sticker under 1 MB.' };
+    if (kind === 'sound') return { bytes: 1024 * 1024, error: 'Keep a sound under 1 MB.' };
     if (kind === 'video') {
       return {
         bytes: Math.min(MAX_VIDEO, chatLimit),
@@ -65,7 +75,7 @@ export function registerMediaRoutes(router, express, deps) {
         return fail(
           res,
           400,
-          'Pick avatar, banner, icon, background, message, video, file or emoji.',
+          'Pick avatar, banner, icon, background, message, video, file, emoji, sticker or sound.',
         );
       }
       const limit = mediaCap(kind, req.user.plan);
@@ -119,6 +129,42 @@ export function registerMediaRoutes(router, express, deps) {
         return;
       }
 
+      // A sticker sits in the chat as a big picture. It stays small so a
+      // server can keep many of them.
+      if (kind === 'sticker') {
+        if (body.length > 1024 * 1024) {
+          return fail(res, 413, 'Keep a sticker under 1 MB.');
+        }
+        const mime = imageMime(body);
+        if (!mime) return fail(res, 415, 'Use a PNG, JPEG, WebP or GIF picture.');
+        const size = imageSize(body);
+        if (!size || size.width < 1 || size.height < 1) {
+          return fail(res, 400, 'That sticker picture could not be read.');
+        }
+        if (size.width > 512 || size.height > 512) {
+          return fail(res, 400, 'Keep a sticker up to 512 by 512 pixels.');
+        }
+        const id = crypto.randomUUID();
+        await saveMedia({ id, ownerId: req.user.id, kind, mime, bytes: body, createdAt: now() });
+        res.status(201).json({ media: { id, url: `/api/media/${id}`, mime } });
+        return;
+      }
+
+      // A soundboard sound is a short audio clip. The bytes decide the type.
+      if (kind === 'sound') {
+        if (body.length > 1024 * 1024) {
+          return fail(res, 413, 'Keep a sound under 1 MB.');
+        }
+        const mime = audioMime(body);
+        if (!mime) {
+          return fail(res, 415, 'Use an MP3, OGG, WAV, M4A, WebM or FLAC sound.');
+        }
+        const id = crypto.randomUUID();
+        await saveMedia({ id, ownerId: req.user.id, kind, mime, bytes: body, createdAt: now() });
+        res.status(201).json({ media: { id, url: `/api/media/${id}`, mime } });
+        return;
+      }
+
       if (kind === 'file') {
         if (body.length > chatLimit) {
           return fail(res, 413, `That file is too large. Keep it under ${limitMb} MB.`);
@@ -165,7 +211,9 @@ export function registerMediaRoutes(router, express, deps) {
         kind !== 'background' &&
         kind !== 'bot-avatar' &&
         kind !== 'bot-banner' &&
-        kind !== 'emoji'
+        kind !== 'emoji' &&
+        kind !== 'sticker' &&
+        kind !== 'sound'
       ) {
         await run('DELETE FROM media WHERE owner_id = $1 AND kind = $2 AND id <> $3', [
           req.user.id,
@@ -223,22 +271,32 @@ export function registerMediaRoutes(router, express, deps) {
         return fail(res, 403, 'Not yours to see.');
       }
     }
-    // A custom emoji belongs to one server. A signed-out visitor and a person
-    // outside that server must not read it.
-    if (row.kind === 'emoji') {
-      const viewer = await userByToken(readToken(req));
-      if (!viewer) return fail(res, 401, 'Sign in first.');
-      const member = await one(
-        `SELECT 1 AS ok FROM guild_emojis e
-           JOIN guild_members m ON m.guild_id = e.guild_id
-          WHERE e.media_id = $1 AND m.user_id = $2`,
-        [req.params.id, viewer.id],
-      );
-      if (!member) return fail(res, 403, 'Not yours to see.');
+    // A custom emoji, sticker or sound belongs to one server. A signed-out
+    // visitor and a person outside that server must not read it.
+    const serverAsset = SERVER_ASSET_TABLES[row.kind] ?? null;
+    if (serverAsset) {
+      const live = await one(`SELECT 1 AS ok FROM ${serverAsset} WHERE media_id = $1 LIMIT 1`, [
+        req.params.id,
+      ]);
+      if (live) {
+        const viewer = await userByToken(readToken(req));
+        if (!viewer) return fail(res, 401, 'Sign in first.');
+        const member = await one(
+          `SELECT 1 AS ok FROM ${serverAsset} e
+             JOIN guild_members m ON m.guild_id = e.guild_id
+            WHERE e.media_id = $1 AND m.user_id = $2`,
+          [req.params.id, viewer.id],
+        );
+        if (!member) return fail(res, 403, 'Not yours to see.');
+      } else if (!sent) {
+        // The server removed this sticker or sound and no chat message holds
+        // its picture, so nothing may read it.
+        return fail(res, 404, 'No such file.');
+      }
     }
-    // A chat picture and a custom emoji are private, so a shared cache must
+    // A chat picture and a server asset are private, so a shared cache must
     // not keep them.
-    const privateMedia = privateOne || row.kind === 'emoji';
+    const privateMedia = privateOne || Boolean(serverAsset);
     // The checks above are done. Only now may the bytes leave the bucket.
     if (row.url) {
       // The bucket is private, so the server reads the object and passes it on.

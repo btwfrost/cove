@@ -36,9 +36,9 @@ npm run check:ui
 
 Runs the ordered browser checks for roles and the Inbox, polls, composers,
 message actions, account settings, sign-up/sign-in/two-factor, password reset,
-server settings and moderation, group DMs, scroll refresh, appearance, phone
-layout, server folders, public pages, the operator inbox (`/admin`) and
-connection/keyboard/menu behavior. It needs Playwright Chromium (`npx
+server settings and moderation, server events/banners/stickers/soundboard,
+group DMs, scroll refresh, appearance, phone layout, server folders, public
+pages, the operator inbox (`/admin`) and connection/keyboard/menu behavior. It needs Playwright Chromium (`npx
 playwright install chromium`).
 
 Without `UI_BASE` (or `CALL_BASE`), the run starts its own throwaway database on
@@ -55,6 +55,7 @@ npm run check:ui:reset
 npm run check:ui:messages
 npm run check:ui:auth
 npm run check:ui:server-settings
+npm run check:ui:server-events
 npm run check:ui:phone
 npm run check:ui:public-pages
 npm run check:ui:operator-inbox

@@ -20,6 +20,27 @@ export function MessageAttachments({ message }: { message: Message }) {
           ]
         : [];
   if (files.length === 0) return null;
+  if (message.stickerId) {
+    const sticker = files.find((file) => file.type === 'image');
+    if (!sticker) return null;
+    return (
+      <div className="mt-1.5">
+        <button
+          type="button"
+          onClick={() => window.open(sticker.url, '_blank', 'noopener')}
+          title="Open the sticker"
+          className="block"
+        >
+          <img
+            src={sticker.url}
+            alt="Sticker"
+            loading="lazy"
+            className="h-40 w-40 max-w-full object-contain"
+          />
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="mt-1.5 flex flex-col items-start gap-2">
       {files.map((file, index) =>

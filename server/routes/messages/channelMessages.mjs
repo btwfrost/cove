@@ -117,6 +117,25 @@ export function registerChannelMessages(router, ctx) {
     let mediaId = mediaIds[0] ?? null;
     // A GIF from the picker arrives as an address; it becomes a picture below.
     const gifIn = String(req.body?.gif ?? '').trim();
+    // A sticker goes on its own. The picture is copied from the server sticker,
+    // so the message keeps it even after the sticker is removed.
+    const stickerIn = String(req.body?.stickerId ?? '').trim();
+    let stickerId = null;
+    if (stickerIn) {
+      if (!UUID.test(stickerIn)) return fail(res, 400, 'That sticker is not valid.');
+      if (!channel.guild_id) return fail(res, 400, 'Stickers only work in server channels.');
+      if (content || mediaIds.length || gifIn) {
+        return fail(res, 400, 'Send a sticker on its own.');
+      }
+      const sticker = await one(
+        'SELECT id, media_id FROM guild_stickers WHERE id = $1 AND guild_id = $2',
+        [stickerIn, channel.guild_id],
+      );
+      if (!sticker) return fail(res, 400, 'That sticker is not in this server.');
+      stickerId = sticker.id;
+      mediaId = sticker.media_id;
+      mediaIds.push(sticker.media_id);
+    }
     if (!content && !mediaId && !gifIn) return fail(res, 400, 'Message is empty.');
 
     const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
@@ -161,7 +180,7 @@ export function registerChannelMessages(router, ctx) {
     let replyTo = null;
     if (replyToRequested) {
       const parent = await one(
-        'SELECT id, channel_id, content, author_id, parent_id, forum_locked FROM messages WHERE id = $1',
+        'SELECT id, channel_id, content, author_id, parent_id, forum_locked, sticker_id FROM messages WHERE id = $1',
         [replyToRequested],
       );
       if (!parent || parent.channel_id !== channel.id) {
@@ -186,7 +205,7 @@ export function registerChannelMessages(router, ctx) {
       replyTo = {
         id: parent.id,
         authorName: parentAuthor?.display_name ?? 'Someone',
-        content: String(parent.content).slice(0, 80),
+        content: String(parent.content || (parent.sticker_id ? 'Sticker' : '')).slice(0, 80),
       };
     }
 
@@ -221,8 +240,8 @@ export function registerChannelMessages(router, ctx) {
 
     const time = now();
     await run(
-      'INSERT INTO messages (id, channel_id, author_id, content, parent_id, created_at, media_id, media_ids) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)',
-      [id, channel.id, req.user.id, content, parentId, time, mediaId, mediaIds],
+      'INSERT INTO messages (id, channel_id, author_id, content, parent_id, created_at, media_id, media_ids, sticker_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+      [id, channel.id, req.user.id, content, parentId, time, mediaId, mediaIds, stickerId],
     );
     // A direct reply is its own inbox alert. The parent author must still see
     // the channel, and a block stops the alert in both directions.
@@ -271,6 +290,11 @@ export function registerChannelMessages(router, ctx) {
         [channel.guild_id, usedEmoji],
       ).catch(() => undefined);
     }
+    if (stickerId) {
+      void run('UPDATE guild_stickers SET uses = uses + 1 WHERE id = $1', [stickerId]).catch(
+        () => undefined,
+      );
+    }
     // The first sent message is the moment an account becomes a participant.
     // The unique key makes this one extra insert, never a second count.
     void bumpOnce('first_message', req.user.id, { lifetime: true });
@@ -286,6 +310,7 @@ export function registerChannelMessages(router, ctx) {
       edited_at: null,
       media_id: mediaId,
       media_ids: mediaIds,
+      sticker_id: stickerId,
     };
     await withMedia([fresh]);
     const message = shapeMessage(fresh, [], { replyTo, replyCount: 0 });

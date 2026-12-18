@@ -14,6 +14,7 @@ import { checkAccountSettings } from './specs/account.mjs';
 import { checkAuthFlows } from './specs/auth.mjs';
 import { checkResetPage } from './specs/reset.mjs';
 import { checkServerSettings } from './specs/serverSettings.mjs';
+import { checkServerEvents } from './specs/serverEvents.mjs';
 import { setupGroupDm } from './specs/groupSetup.mjs';
 import { checkPhoneLayout } from './specs/phone.mjs';
 import { checkGroupSettings } from './specs/groupSettings.mjs';
@@ -93,6 +94,12 @@ const STEPS = [
     id: 'server-settings',
     label: 'server settings and moderation',
     run: checkServerSettings,
+    needs: ['setup'],
+  },
+  {
+    id: 'server-events',
+    label: 'server events, banners, stickers and soundboard',
+    run: checkServerEvents,
     needs: ['setup'],
   },
   {
@@ -191,6 +198,9 @@ const ALIASES = {
   offline: ['interactions'],
   menus: ['interactions'],
   voice: ['voice-live'],
+  events: ['server-events'],
+  stickers: ['server-events'],
+  soundboard: ['server-events'],
 };
 
 function resolveSteps(requested = []) {

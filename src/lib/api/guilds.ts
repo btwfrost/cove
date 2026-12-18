@@ -10,6 +10,7 @@ import type {
   GuildEvent,
   GuildEventRsvp,
   GuildMember,
+  GuildSound,
   User,
 } from '../types';
 import { json, request } from './core';
@@ -218,4 +219,13 @@ export const guildsApi = {
     request<{ guild: Guild; alreadyMember?: boolean }>(`/invite-email/${code}/accept`, {
       method: 'POST',
     }),
+  guildSounds: (guildId: string) =>
+    request<{ sounds: (GuildSound & { createdAt: number })[] }>(`/guilds/${guildId}/sounds`),
+  addGuildSound: (guildId: string, body: { name: string; mediaId: string }) =>
+    request<{ sound: GuildSound }>(`/guilds/${guildId}/sounds`, {
+      method: 'POST',
+      body: json(body),
+    }),
+  deleteGuildSound: (guildId: string, soundId: string) =>
+    request<{ ok: true }>(`/guilds/${guildId}/sounds/${soundId}`, { method: 'DELETE' }),
 };

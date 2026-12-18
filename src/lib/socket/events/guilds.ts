@@ -145,6 +145,48 @@ export function handleGuildEmojis(payload: Record<string, unknown>) {
     .catch(() => undefined);
 }
 
+export function handleGuildStickers(payload: Record<string, unknown>) {
+  const guildId = String(payload.guildId ?? '');
+  if (!store.get().guilds.some((guild) => guild.id === guildId)) return;
+  void api
+    .guildStickers(guildId)
+    .then(({ stickers }) => {
+      store.set((state) => ({
+        guilds: state.guilds.map((guild) =>
+          guild.id === guildId
+            ? {
+                ...guild,
+                stickers: stickers.map(({ id, name, description, url }) => ({
+                  id,
+                  name,
+                  description,
+                  url,
+                })),
+              }
+            : guild,
+        ),
+      }));
+    })
+    .catch(() => undefined);
+}
+
+export function handleGuildSounds(payload: Record<string, unknown>) {
+  const guildId = String(payload.guildId ?? '');
+  if (!store.get().guilds.some((guild) => guild.id === guildId)) return;
+  void api
+    .guildSounds(guildId)
+    .then(({ sounds }) => {
+      store.set((state) => ({
+        guilds: state.guilds.map((guild) =>
+          guild.id === guildId
+            ? { ...guild, sounds: sounds.map(({ id, name, url }) => ({ id, name, url })) }
+            : guild,
+        ),
+      }));
+    })
+    .catch(() => undefined);
+}
+
 export function handleGuildLayout() {
   // The channel folders changed: fetch the guild again so the sidebar
   // matches the server without a reload.

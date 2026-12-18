@@ -69,6 +69,12 @@ jobs:
         env:
           FLY_API_TOKEN: ${{ secrets.FLY_STAGING_API_TOKEN }}
 
+      - name: Check staging regions
+        run: node scripts/checks/region-watch.mjs
+        env:
+          REGION_CHECK_BASE: https://cove-staging-voice.fly.dev
+          REGION_CHECK_ATTEMPTS: '4'
+
       - name: Check two staging machines
         run: node scripts/checks/staging-voice.mjs
         env:

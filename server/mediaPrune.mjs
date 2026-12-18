@@ -38,6 +38,8 @@ export async function pruneMediaOnce(now = Date.now()) {
            WHERE g.icon_media_id = m.id OR g.banner_media_id = m.id
         )
         AND NOT EXISTS (SELECT 1 FROM guild_emojis e WHERE e.media_id = m.id)
+        AND NOT EXISTS (SELECT 1 FROM guild_stickers s WHERE s.media_id = m.id)
+        AND NOT EXISTS (SELECT 1 FROM guild_sounds s WHERE s.media_id = m.id)
       LIMIT ${BATCH}`,
     [cutoff],
   );

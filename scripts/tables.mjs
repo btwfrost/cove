@@ -45,6 +45,8 @@ export const TABLES = Object.freeze([
   'guild_automod_rules',
   'guild_bans',
   'guild_emojis',
+  'guild_stickers',
+  'guild_sounds',
   'guild_events',
   'guild_event_rsvps',
   'guild_members',

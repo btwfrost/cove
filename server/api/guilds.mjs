@@ -34,6 +34,8 @@ export async function guildPayload(guildId, userId) {
     memberRows,
     invite,
     emojiRows,
+    stickerRows,
+    soundRows,
     permissions,
   ] = await Promise.all([
       all('SELECT * FROM channels WHERE guild_id = $1 ORDER BY position, created_at', [guildId]),
@@ -58,6 +60,14 @@ export async function guildPayload(guildId, userId) {
       one('SELECT code FROM invites WHERE guild_id = $1 ORDER BY created_at LIMIT 1', [guildId]),
       all(
         'SELECT id, name, media_id FROM guild_emojis WHERE guild_id = $1 ORDER BY position, name LIMIT 100',
+        [guildId],
+      ),
+      all(
+        'SELECT id, name, description, media_id FROM guild_stickers WHERE guild_id = $1 ORDER BY position, name LIMIT 30',
+        [guildId],
+      ),
+      all(
+        'SELECT id, name, media_id FROM guild_sounds WHERE guild_id = $1 ORDER BY position, name LIMIT 20',
         [guildId],
       ),
       // Load permissions with the other reads. The channel visibility check
@@ -136,6 +146,17 @@ export async function guildPayload(guildId, userId) {
     members,
     roles,
     emojis: emojiRows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      url: `/api/media/${row.media_id}`,
+    })),
+    stickers: stickerRows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      description: row.description ?? '',
+      url: `/api/media/${row.media_id}`,
+    })),
+    sounds: soundRows.map((row) => ({
       id: row.id,
       name: row.name,
       url: `/api/media/${row.media_id}`,

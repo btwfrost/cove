@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { all, one, run, tx } from '../../db.mjs';
 import { broadcastGuild } from '../../hub.mjs';
-import { forgetMediaObject } from '../../mediaStore.mjs';
+import { releaseMedia } from '../../mediaRefs.mjs';
 import { guildAccess } from '../../perms.mjs';
 import { adminNeedsTwoFactor } from './shared.mjs';
 
@@ -158,28 +158,8 @@ export function addGuildEmojiRoutes(router, deps) {
       req.params.guildId,
     ]);
     // The same picture can be used by two servers if its owner added it to
-    // both. Only remove the upload when no other emoji points at it.
-    const still = await one(
-      `SELECT 1 AS ok WHERE
-         EXISTS (SELECT 1 FROM guild_emojis WHERE media_id = $1)
-         OR EXISTS (SELECT 1 FROM guilds WHERE icon_media_id = $1 OR banner_media_id = $1)
-         OR EXISTS (SELECT 1 FROM users WHERE avatar_media_id = $1 OR banner_media_id = $1 OR background_media_id = $1)`,
-      [row.media_id],
-    );
-    if (!still) {
-      const picture = await one('SELECT id, url FROM media WHERE id = $1', [row.media_id]);
-      if (picture) {
-        try {
-          // The bucket object goes first. If the store refuses, the row stays
-          // so the daily prune can try again; deleting it now would leave an
-          // object that nothing ever points at.
-          await forgetMediaObject(picture);
-          await run('DELETE FROM media WHERE id = $1', [picture.id]);
-        } catch {
-          /* the prune retries tomorrow */
-        }
-      }
-    }
+    // both. Only remove the upload when nothing else points at it.
+    await releaseMedia(row.media_id);
     await broadcastGuild(req.params.guildId, { type: 'guild:emojis', guildId: req.params.guildId });
     res.json({ ok: true });
   });

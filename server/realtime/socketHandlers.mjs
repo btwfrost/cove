@@ -64,6 +64,11 @@ export function createSocketHandler({ ws, user, userId, isBot }) {
           return;
         }
 
+        case 'voice:soundboard': {
+          await voice.soundboard(msg);
+          return;
+        }
+
         case 'rtc': {
           await voice.rtc(msg);
           return;

@@ -31,6 +31,7 @@ import {
 import type { GuildMember } from '../../lib/types';
 import { Avatar, StatusDot } from '../ui';
 import { CameraMenu } from '../cameraMenu';
+import { SoundboardButton } from './soundboard';
 import { VideoSurface } from '../videoSurface';
 import { ScreenCard } from '../screenCard';
 
@@ -219,6 +220,7 @@ export function VoiceStage({
                 {camera ? 'Stop camera' : 'Camera'}
               </button>
               <CameraMenu />
+              <SoundboardButton channelId={channelId} />
               <button
                 type="button"
                 onClick={() => leaveVoice()}

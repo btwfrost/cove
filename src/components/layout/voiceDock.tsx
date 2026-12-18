@@ -28,6 +28,7 @@ import { toast } from '../../lib/store';
 import { SpeakingMic } from '../chat/voiceStage';
 import { IconButton } from './iconButton';
 import { CameraMenu } from '../cameraMenu';
+import { SoundboardButton } from '../chat/soundboard';
 import { VideoSurface } from '../videoSurface';
 import { ScreenCard } from '../screenCard';
 import { CallQualityDot } from '../callQuality';
@@ -181,6 +182,7 @@ export function VoiceDock() {
           </IconButton>
         ) : null}
         {voice.channelId ? <CameraMenu /> : null}
+        {voice.channelId ? <SoundboardButton channelId={voice.channelId} compact /> : null}
         {voice.channelId ? (
           <IconButton
             active={isScreenSharing()}

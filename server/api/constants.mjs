@@ -25,6 +25,10 @@ export const IMAGE_KINDS = new Set([
   'bot-banner',
   // A custom emoji a server can use as :name:.
   'emoji',
+  // A server sticker sent on its own as a message.
+  'sticker',
+  // A short audio clip the server soundboard plays into a voice room.
+  'sound',
 ]);
 export const CONTACT_TOPICS = new Set(['privacy', 'terms', 'rules', 'security', 'other']);
 export const MAX_NOTE = 500;

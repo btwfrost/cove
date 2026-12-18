@@ -1,4 +1,4 @@
-import type { GuildEmoji, GuildRole, PermissionName } from '../types';
+import type { GuildEmoji, GuildRole, GuildSticker, PermissionName } from '../types';
 import { json, request } from './core';
 
 export const rolesApi = {
@@ -50,4 +50,14 @@ export const rolesApi = {
     }),
   deleteGuildEmoji: (guildId: string, emojiId: string) =>
     request<{ ok: true }>(`/guilds/${guildId}/emojis/${emojiId}`, { method: 'DELETE' }),
+
+  guildStickers: (guildId: string) =>
+    request<{ stickers: (GuildSticker & { createdAt: number })[] }>(`/guilds/${guildId}/stickers`),
+  addGuildSticker: (guildId: string, body: { name: string; description?: string; mediaId: string }) =>
+    request<{ sticker: GuildSticker }>(`/guilds/${guildId}/stickers`, {
+      method: 'POST',
+      body: json(body),
+    }),
+  deleteGuildSticker: (guildId: string, stickerId: string) =>
+    request<{ ok: true }>(`/guilds/${guildId}/stickers/${stickerId}`, { method: 'DELETE' }),
 };

@@ -14,14 +14,18 @@ test accounts. Never copy production database, R2, mail, TURN or session keys.
    machines, for example
    `http://<machine-a>.vm.cove-staging-voice.internal:8787,http://<machine-b>.vm.cove-staging-voice.internal:8787`.
    These must be distinct staging machines, never production addresses.
-   The app must listen on `[::]:8787` as in `fly.staging.toml`.
+   The app must listen on `[::]:8787` as in `fly.staging.toml`. Staging has
+   machines only in London, and `fly.staging.toml` sets `COVE_REGIONS=lhr`, so
+   the status page lists one region and the region check passes. Set
+   `COVE_REGIONS` to your own machine places if you use another region.
 2. Deploy with `flyctl deploy --config fly.staging.toml --remote-only`. Staging
    keeps two machines awake (`auto_stop_machines = false`,
    `min_machines_running = 2`), so both peers stay healthy and ready for a
    check. Apply the private peer addresses above after the machines exist,
    then verify both machines restarted with the same settings. The staging
    workflow runs `node scripts/checks/peer-guard.mjs --app cove-staging-voice`
-   before every deploy. Run it by hand after a machine change; it fails when
+   before every deploy, then runs the region check against staging after the
+   deploy. Run it by hand after a machine change; it fails when
    `COVE_PEERS` has a stale, missing, duplicate or wrong-app peer address.
 3. Create two dedicated **non-operator** accounts with usernames beginning
    `staging_voice_`. Create a dedicated server named `Staging Voice` and a

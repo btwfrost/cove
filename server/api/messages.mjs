@@ -33,6 +33,8 @@ export function shapeMessage(row, reactions, extra = {}) {
     replyTo: extra.replyTo ?? null,
     replyCount: extra.replyCount ?? 0,
     pinned: Boolean(extra.pinned),
+    // Set when the message is one server sticker. The picture is in attachments.
+    stickerId: row.sticker_id ?? null,
     forumTitle: row.forum_title ?? null,
     forumTags: Array.isArray(row.forum_tags) ? row.forum_tags : [],
     forumLocked: Boolean(row.forum_locked),
@@ -82,7 +84,7 @@ export async function replyInfoFor(rows) {
   const [found, meta] = await Promise.all([
     parentIds.length
       ? all(
-          `SELECT m.id, m.content,
+          `SELECT m.id, m.content, m.sticker_id,
                   COALESCE(NULLIF(gm.nickname, ''), u.display_name) AS display_name
              FROM messages m
              JOIN users u ON u.id = m.author_id
@@ -110,7 +112,7 @@ export async function replyInfoFor(rows) {
     parents.set(parent.id, {
       id: parent.id,
       authorName: parent.display_name,
-      content: String(parent.content).slice(0, 80),
+      content: String(parent.content || (parent.sticker_id ? 'Sticker' : '')).slice(0, 80),
     });
   }
   for (const entry of meta) {

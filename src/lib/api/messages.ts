@@ -29,6 +29,11 @@ export const messagesApi = {
       method: 'POST',
       body: json(body),
     }),
+  sendSticker: (channelId: string, stickerId: string) =>
+    request<{ message: Message }>(`/channels/${channelId}/messages`, {
+      method: 'POST',
+      body: json({ stickerId }),
+    }),
   createPoll: (
     channelId: string,
     body: { question: string; options: string[]; durationHours: number },

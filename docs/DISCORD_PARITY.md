@@ -18,6 +18,8 @@ exist in Cove.
 | Customisation | Avatars, profile banners, custom status, themes, backgrounds, server icons, custom emoji (with use counts, rename and reorder) |
 | **Server banners** | Owner/admin upload a wide banner picture in Server settings → Overview; shown on the server settings card and saved on the guild payload |
 | **Scheduled server events** | Events tab in Server settings and the server menu; title, description, start/end time, channel or external place, interested/going RSVPs with counts, edit and delete; audited (`event_create`, `event_update`, `event_delete`) |
+| **Stickers** | Stickers tab in Server settings: upload static or animated stickers (up to 512 by 512 pixels and 1 MB, 30 per server), name, description, use counts, delete; composer sticker picker sends the sticker as a large picture message; audited (`sticker_create`, `sticker_update`, `sticker_delete`) |
+| **Soundboard** | Soundboard tab in Server settings: upload short audio clips (MP3, OGG, WAV, M4A, WebM, FLAC; up to 10 seconds checked on upload and 1 MB, 20 per server), preview, delete; the Soundboard picker in the voice stage and the call dock plays a clip for everyone in the voice room and shows who played what; audited (`sound_create`, `sound_update`, `sound_delete`) |
 | Bots | Bot accounts, tokens, profiles, public bot directory |
 | Platform | Web app, installable PWA, Windows app, self-hosting docs |
 
@@ -25,33 +27,37 @@ exist in Cove.
 
 These are real gaps. They are listed in the order we plan to add them.
 
-1. **Stickers**: a sticker picker in the composer, sticker packs, static and
-   animated stickers, and sticker rendering in messages. Custom emoji exist,
-   but stickers do not.
-2. **Soundboard**: upload sounds, play them into a voice room, and show who
-   played what. There is no soundboard yet.
-3. **Stage channels and audience controls**: speakers, listeners, request to
+1. **Sticker packs and Nitro extras**: server stickers exist (static and
+   animated pictures, sent as messages, up to 30 per server), but Discord-style
+   global sticker packs, pack browsing and Nitro-only sticker packs do not.
+2. **Stage channels and audience controls**: speakers, listeners, request to
    speak, raise hand and moderator controls. Voice rooms are flat today.
-4. **Onboarding and membership screening**: welcome screen, server rules that
+3. **Onboarding and membership screening**: welcome screen, server rules that
    must be accepted before posting, and join questions. Cove has a welcome
    channel/message only.
-5. **Server levels and boosts**: boost tiers, extra upload limits, vanity URLs
+4. **Server levels and boosts**: boost tiers, extra upload limits, vanity URLs
    and role rewards. Not started; Cove uses paid account plans instead.
-6. **Activities and embedded apps**: watch together, mini-games and the rich
+5. **Activities and embedded apps**: watch together, mini-games and the rich
    presence/activity API. Bots can post messages, but there is no activity SDK.
-7. **Bot marketplace and monetisation**: discovery, reviews, one-click install
+6. **Bot marketplace and monetisation**: discovery, reviews, one-click install
    permissions and paid bots. Cove has a simple public bot directory only.
-8. **Forum and thread extras**: Discord-style thread list, tags on threads,
+7. **Forum and thread extras**: Discord-style thread list, tags on threads,
    forum media galleries and per-thread notification settings.
-9. **Voice and video extras**: video backgrounds, noise suppression beyond the
+8. **Voice and video extras**: video backgrounds, noise suppression beyond the
    current gate, Go Live streaming to many viewers, and native mobile apps.
-10. **Nitro-style extras**: larger uploads (already plan-based), animated
-    avatars/banners, profile effects, custom themes and sticker/emoji packs.
+   The soundboard covers server clips only; there is no per-user soundboard or
+   sound preview in the picker beyond the settings page player.
+9. **Nitro-style extras**: larger uploads (already plan-based), animated
+   avatars/banners, profile effects, custom themes and global sticker/emoji
+   packs.
 
 ## Next feature batch
 
-The next batch should complete stickers and the soundboard end to end: database
-tables and migrations, upload and limits, API endpoints, server settings
-management, composer pickers, message/voice rendering, feature checks and audit
-log entries. After that, stage channels and onboarding are the next largest
-parity gaps. This plan will be updated as each batch lands.
+Stickers and the soundboard are in place end to end (database tables and
+migration, upload limits, API endpoints, server settings tabs, composer and
+in-call pickers, message and voice rendering, feature checks, audit log
+entries and media prune protection). The next batch should add stage channels
+and onboarding/membership screening: speakers, listeners, raise hand, request
+to speak and moderator controls, then a welcome screen, server rules to accept
+before posting and join questions. This plan will be updated as each batch
+lands.

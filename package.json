@@ -40,6 +40,7 @@
     "check:ui:auth": "node scripts/checks/ui-followups.mjs auth",
     "check:ui:reset": "node scripts/checks/ui-followups.mjs reset",
     "check:ui:server-settings": "node scripts/checks/ui-followups.mjs server-settings",
+    "check:ui:server-events": "node scripts/checks/ui-followups.mjs server-events",
     "check:ui:group-settings": "node scripts/checks/ui-followups.mjs group-settings",
     "check:ui:group-chat": "node scripts/checks/ui-followups.mjs group-chat,group-safety",
     "check:ui:phone": "node scripts/checks/ui-followups.mjs phone",

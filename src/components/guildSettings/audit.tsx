@@ -28,6 +28,15 @@ const ACTION_LABEL: Record<string, string> = {
   automod_rule_create: 'Created an AutoMod rule',
   automod_rule_update: 'Changed an AutoMod rule',
   automod_rule_delete: 'Deleted an AutoMod rule',
+  event_create: 'Created an event',
+  event_update: 'Changed an event',
+  event_delete: 'Deleted an event',
+  sticker_create: 'Added a sticker',
+  sticker_update: 'Changed a sticker',
+  sticker_delete: 'Deleted a sticker',
+  sound_create: 'Added a sound',
+  sound_update: 'Changed a sound',
+  sound_delete: 'Deleted a sound',
 };
 
 const NOTE_LABEL: Record<string, string> = {

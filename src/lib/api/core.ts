@@ -70,7 +70,9 @@ export const uploadImage = async (
     | 'background'
     | 'bot-avatar'
     | 'bot-banner'
-    | 'emoji',
+    | 'emoji'
+    | 'sticker'
+    | 'sound',
 ) => {
   const response = await fetch(`/api/media?kind=${kind}`, {
     method: 'POST',

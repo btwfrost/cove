@@ -1,7 +1,9 @@
 // Voice and WebRTC socket events: join, leave, mute/deafen state, and relay.
 
-import { hasSockets, sendToUser } from '../hub.mjs';
+import { one, run } from '../db.mjs';
+import { hasSockets, sendToUser, sendToUsers } from '../hub.mjs';
 import { otherMember } from '../dm.mjs';
+import { take } from '../rate.mjs';
 import { forgetRemoteVoice, postEveryPeer } from '../bus.mjs';
 import {
   joinRoom,
@@ -174,6 +176,54 @@ export function createVoiceHandlers({ user, userId }) {
     await announce(roomId, { type: 'voice:state', channelId: roomId, userId, ...patch }, userId);
   }
 
+  // Plays a server soundboard clip for everyone in this voice room. Only
+  // people in the room hear it, never the whole server.
+  async function soundboard(msg) {
+    const roomId = String(msg.channelId ?? '');
+    const soundId = String(msg.soundId ?? '');
+    if (!roomId || !soundId) return;
+    const context = await roomContext(roomId, userId);
+    if (!context || context.timeout) return;
+    const channel = await one('SELECT id, guild_id, type FROM channels WHERE id = $1', [roomId]);
+    if (!channel || channel.type !== 'voice' || isDmRoom(roomId)) {
+      sendToUser(userId, {
+        type: 'voice:soundboard-error',
+        message: 'The soundboard only works in server voice rooms.',
+      });
+      return;
+    }
+    const members = await roomMembersAll(roomId);
+    if (!members.includes(userId)) {
+      sendToUser(userId, {
+        type: 'voice:soundboard-error',
+        message: 'Join the voice room first.',
+      });
+      return;
+    }
+    const sound = await one(
+      'SELECT id, name, media_id FROM guild_sounds WHERE id = $1 AND guild_id = $2',
+      [soundId, channel.guild_id],
+    );
+    if (!sound) {
+      sendToUser(userId, {
+        type: 'voice:soundboard-error',
+        message: 'That sound was removed.',
+      });
+      return;
+    }
+    if (!take(`soundboard:${userId}`, 1, 1500)) return;
+    void run('UPDATE guild_sounds SET uses = uses + 1 WHERE id = $1', [sound.id]).catch(
+      () => undefined,
+    );
+    sendToUsers(members, {
+      type: 'voice:soundboard',
+      channelId: roomId,
+      userId,
+      userName: user.displayName ?? user.username ?? 'Someone',
+      sound: { id: sound.id, name: sound.name, url: `/api/media/${sound.media_id}` },
+    });
+  }
+
   async function rtc(msg) {
     const to = String(msg.to ?? '');
     const roomId = String(msg.channelId ?? '');
@@ -195,5 +245,5 @@ export function createVoiceHandlers({ user, userId }) {
     });
   }
 
-  return { join, leave, state, rtc };
+  return { join, leave, state, soundboard, rtc };
 }

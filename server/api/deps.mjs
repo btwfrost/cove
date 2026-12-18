@@ -15,7 +15,7 @@ import {
   now,
 } from './constants.mjs';
 import { clean, contactText, fail } from './http.mjs';
-import { imageMime, mediaTypes, ownsMedia, videoMime } from './media.mjs';
+import { audioMime, imageMime, mediaTypes, ownsMedia, videoMime } from './media.mjs';
 import { parsePermissions, roleColor, shapeRole } from './roles.mjs';
 import { reactionsFor, replyInfoFor, shapeMessage } from './messages.mjs';
 import {
@@ -43,6 +43,7 @@ export function createDeps() {
     now,
     imageMime,
     videoMime,
+    audioMime,
     mediaTypes,
     contactText,
     ownsMedia,

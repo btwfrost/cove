@@ -1,5 +1,5 @@
 // Voice room and WebRTC signalling events.
-import { playSound } from '../../sounds';
+import { playSound, playSoundboardSound } from '../../sounds';
 import { store, toast } from '../../store';
 import {
   handleSignal,
@@ -64,6 +64,23 @@ export function handleVoiceState(payload: Record<string, unknown>) {
       ),
     },
   }));
+}
+
+export function handleVoiceSoundboard(payload: Record<string, unknown>) {
+  const mine = store.get();
+  const channelId = String(payload.channelId ?? '');
+  if (!channelId || mine.voice.channelId !== channelId) return;
+  const sound = payload.sound as { name?: unknown; url?: unknown } | undefined;
+  const url = typeof sound?.url === 'string' ? sound.url : '';
+  if (!url) return;
+  const who = String(payload.userName ?? 'Someone');
+  const name = String(sound?.name ?? 'a sound');
+  toast(`${who} played ${name}.`, 'info');
+  if (!mine.voice.deafened) playSoundboardSound(url);
+}
+
+export function handleVoiceSoundboardError(payload: Record<string, unknown>) {
+  toast(String(payload.message ?? 'That sound could not play.'), 'error');
 }
 
 export function handleVoiceJoined(payload: Record<string, unknown>) {

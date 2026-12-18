@@ -266,6 +266,27 @@ export function stopRinging() {
   ringKind = null;
 }
 
+let boardAudio: HTMLAudioElement | null = null;
+
+/** Plays one soundboard clip. A new clip stops the one that is playing. */
+export function playSoundboardSound(url: string) {
+  try {
+    if (boardAudio) {
+      boardAudio.pause();
+      boardAudio = null;
+    }
+    const audio = new Audio(url);
+    audio.volume = 0.8;
+    boardAudio = audio;
+    audio.addEventListener('ended', () => {
+      if (boardAudio === audio) boardAudio = null;
+    });
+    void audio.play().catch(() => undefined);
+  } catch {
+    /* no audio support: the toast still says what played */
+  }
+}
+
 /** Plays a sound only once the browser has been unlocked by a click or a key press. */
 export function primeSounds() {
   const context = audio();

@@ -4,6 +4,8 @@ import { closeModal, useApp } from '../../lib/store';
 import { Overview } from './overview';
 import { Roles } from './roles';
 import { Emojis } from './emojis';
+import { Stickers } from './stickers';
+import { Sounds } from './sounds';
 import { Members } from './members';
 import { Invites } from './invites';
 import { Bans } from './bans';
@@ -16,6 +18,8 @@ type Tab =
   | 'overview'
   | 'roles'
   | 'emoji'
+  | 'stickers'
+  | 'soundboard'
   | 'members'
   | 'events'
   | 'automod'
@@ -28,6 +32,8 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'overview', label: 'Overview' },
   { id: 'roles', label: 'Roles' },
   { id: 'emoji', label: 'Emoji' },
+  { id: 'stickers', label: 'Stickers' },
+  { id: 'soundboard', label: 'Soundboard' },
   { id: 'members', label: 'Members' },
   { id: 'events', label: 'Events' },
   { id: 'automod', label: 'AutoMod' },
@@ -41,6 +47,8 @@ const TAB_SLUGS: Record<Tab, string> = {
   overview: '/settings/server',
   roles: '/settings/server/roles',
   emoji: '/settings/server/emoji',
+  stickers: '/settings/server/stickers',
+  soundboard: '/settings/server/soundboard',
   members: '/settings/server/members',
   events: '/settings/server/events',
   automod: '/settings/server/automod',
@@ -162,6 +170,8 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
             {tab === 'overview' ? <Overview guild={guild} /> : null}
             {tab === 'roles' ? <Roles guild={guild} /> : null}
             {tab === 'emoji' ? <Emojis guild={guild} /> : null}
+            {tab === 'stickers' ? <Stickers guild={guild} /> : null}
+            {tab === 'soundboard' ? <Sounds guild={guild} /> : null}
             {tab === 'members' ? <Members guild={guild} /> : null}
             {tab === 'events' ? <Events guild={guild} /> : null}
             {tab === 'automod' ? <AutoMod guild={guild} /> : null}

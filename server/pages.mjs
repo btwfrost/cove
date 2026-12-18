@@ -523,7 +523,7 @@ const GUIDE = `
         <li>Servers, text channels, voice rooms and folders</li>
         <li>Roles, per-channel permissions, invites and slow mode</li>
         <li>Replies, threads, search, reactions and message editing</li>
-        <li>Server events with RSVPs and custom server banners</li>
+        <li>Server events with RSVPs, custom server banners, stickers and a soundboard</li>
         <li>Up to eight people in a peer-to-peer voice room, with screen share</li>
         <li>Direct messages, calls, friends, blocking and reports</li>
         <li>A Windows app that updates itself, and the same app in a browser</li>

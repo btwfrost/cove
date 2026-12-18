@@ -116,6 +116,25 @@ export type GuildEmoji = {
   position?: number;
 };
 
+/** One server sticker: a picture sent on its own as a message. */
+export type GuildSticker = {
+  id: string;
+  name: string;
+  description?: string;
+  url: string;
+  /** Listed only by the sticker manager, not by the guild payload. */
+  uses?: number;
+  position?: number;
+};
+
+/** One soundboard clip a server can play into its voice rooms. */
+export type GuildSound = {
+  id: string;
+  name: string;
+  url: string;
+  uses?: number;
+};
+
 /** One message a person kept for later. */
 export type SavedMessage = {
   id: string;
@@ -148,6 +167,10 @@ export type Guild = {
   channels: Channel[];
   /** Pictures this server lets people type as :name:. */
   emojis?: GuildEmoji[];
+  /** Stickers members can send on their own. */
+  stickers?: GuildSticker[];
+  /** Soundboard clips members can play into a voice room. */
+  sounds?: GuildSound[];
   /** Folders above the channels, in order. */
   categories?: ChannelCategory[];
   members: GuildMember[];
@@ -255,6 +278,8 @@ export type Message = {
   replyCount?: number;
   /** True when this message is in the channel's pinned list. */
   pinned?: boolean;
+  /** Set when the message is one server sticker. */
+  stickerId?: string | null;
   /** A picture, a clip or a file sent with this message, served from /api/media. */
   mediaUrl?: string | null;
   /** Which element to draw for `mediaUrl`. */

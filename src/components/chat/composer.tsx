@@ -8,6 +8,7 @@ import { useMediaQuery } from '../../lib/useMediaQuery';
 import { PollComposer } from './pollComposer';
 import { MobileToolsMenu, PollTool, ScheduleTool } from './composerTools';
 import { AttachmentChips, DropOverlay, EmojiButton, GifButton } from './composerBits';
+import { StickerButton } from './stickerPicker';
 import { MentionMenu, type MentionPerson } from './mentionMenu';
 import { useAttachments } from './useAttachments';
 import { useMentionBox } from './useMentionBox';
@@ -279,6 +280,7 @@ export function Composer({
           }}
           onPick={(url) => void sendGif(channelId, url)}
         />
+        <StickerButton channelId={channelId} />
         <EmojiButton
           open={emojiOpen}
           setOpen={(open) => {

@@ -38,6 +38,7 @@ import { runVoicePeerChecks } from './features/specs/voicePeers.mjs';
 import { runOperatorVoiceChecks } from './features/specs/operatorVoice.mjs';
 import { runCommunityFeatureChecks } from './features/specs/community.mjs';
 import { runEventAndBannerChecks } from './features/specs/events.mjs';
+import { runStickerAndSoundboardChecks } from './features/specs/stickersSoundboard.mjs';
 
 const STEPS = [
   ['account.mjs — account and billing', runAccountAndBillingChecks],
@@ -66,6 +67,7 @@ const STEPS = [
   ['operatorVoice.mjs — live voice events on operator actions', runOperatorVoiceChecks],
   ['community.mjs — requests, forums, nicknames, AutoMod and link previews', runCommunityFeatureChecks],
   ['events.mjs — server events, RSVPs and server banners', runEventAndBannerChecks],
+  ['stickersSoundboard.mjs — stickers and soundboard', runStickerAndSoundboardChecks],
 ];
 
 function stopAt(step, error) {

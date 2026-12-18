@@ -19,6 +19,9 @@ primary_region = "lhr"
   ALLOW_SIGNUP = "true"
   OPERATOR_NAME = "Cove staging"
   SUPPORT_EMAIL = "support@covevoice.com"
+  # Staging has machines only in London. Without this, the status page lists
+  # the three production regions and shows two of them as missing.
+  COVE_REGIONS = "lhr"
 
 [http_service]
   internal_port = 8787
