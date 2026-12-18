@@ -27,6 +27,16 @@ export const messagesApi = {
     request<ChannelAccess>(`/channels/${channelId}/access`),
   channelCommands: (channelId: string) =>
     request<{ commands: BotCommand[] }>(`/channels/${channelId}/commands`),
+  commandAutocomplete: (channelId: string, name: string, option: string, query: string) =>
+    request<{ choices: { name: string; value: string | number }[] }>(
+      `/channels/${channelId}/commands/${encodeURIComponent(name)}/autocomplete`,
+      { method: 'POST', body: json({ option, query }) },
+    ),
+  messageComponent: (messageId: string, customId: string, values: string[] = []) =>
+    request<{ pending: true; interaction: { id: string } }>(`/messages/${messageId}/interactions`, {
+      method: 'POST',
+      body: json({ customId, values }),
+    }),
   sendMessage: (channelId: string, body: { content: string; id: string; mediaIds?: string[] }) =>
     request<{ message?: Message; pending?: boolean; interaction?: { id: string } }>(
       `/channels/${channelId}/messages`,

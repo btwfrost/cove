@@ -104,8 +104,8 @@ are real.
 - **Bot gateway extras**: the gateway, heartbeats, message dispatches, slash
   commands, webhooks and embeds exist ([`BOT_PLATFORM.md`](BOT_PLATFORM.md));
   sharding, intents, resume/session replay and presence updates are missing.
-- **Slash command extras and context menus**: choices, optional options,
-  autocomplete, modals and user/message context menu commands are missing.
+- **Slash command extras and context menus**: options, choices and
+  autocomplete exist; modals and user/message context menu commands are missing.
 - **Message components and modals API**: buttons, selects, forms and
   autocomplete end to end.
 - **Webhook extras**: incoming webhooks (create, list, rotate, delete, post

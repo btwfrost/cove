@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { WebSocket } from 'ws';
 import { BASE, STAMP, note, skip, visible, hidden, until, api } from '../harness.mjs';
 import { openSettings } from '../settingsTools.mjs';
 
@@ -74,7 +75,31 @@ export async function checkServerReview(ctx) {
       const registered = await owner.context.request.fetch(`${BASE}/api/bot/commands`, {
         method: 'PUT',
         headers: { authorization: `Bearer ${botToken}`, 'content-type': 'application/json' },
-        data: { commands: [{ name: 'ping', description: 'Replies with pong' }] },
+        data: {
+          commands: [
+            {
+              name: 'ping',
+              description: 'Replies with pong',
+              options: [
+                {
+                  name: 'color',
+                  description: 'Colour',
+                  type: 'string',
+                  choices: [
+                    { name: 'Red', value: 'red' },
+                    { name: 'Blue', value: 'blue' },
+                  ],
+                },
+                {
+                  name: 'item',
+                  description: 'Item',
+                  type: 'string',
+                  autocomplete: true,
+                },
+              ],
+            },
+          ],
+        },
         failOnStatusCode: false,
       });
       note(registered.status() === 200, 'the bot registers a slash command');
@@ -148,7 +173,172 @@ export async function checkServerReview(ctx) {
       await option.click();
       const picked = await until(async () => (await editor.inputValue()) === '/ping ', 3000);
       note(picked, 'picking a command fills the composer');
+      const choiceList = page.getByRole('listbox', { name: 'Command choices' });
+      const choiceShown = await visible(choiceList, 4000);
+      note(choiceShown, 'a command option shows its static choices');
+      if (choiceShown) {
+        const blue = choiceList.getByRole('option').filter({ hasText: 'Blue' }).first();
+        note(await visible(blue, 3000), 'the choices list includes Blue');
+        await blue.click();
+        const filled = await until(async () => (await editor.inputValue()) === '/ping blue ', 3000);
+        note(filled, 'picking a choice fills the command text');
+      }
       await editor.fill('');
+    }
+
+    /* ------------------------------------------------- message components */
+
+    let botGateway = null;
+    try {
+      botGateway = new WebSocket(`${BASE.replace('http', 'ws')}/ws`, {
+        headers: { authorization: `Bearer ${botToken}` },
+      });
+      botGateway.on('error', () => undefined);
+      const botReady = new Promise((resolve) => {
+        botGateway.on('message', async (raw) => {
+          let frame;
+          try {
+            frame = JSON.parse(String(raw));
+          } catch {
+            return;
+          }
+          if (frame.type === 'bot:ready') resolve(true);
+          if (
+            frame.type === 'dispatch' &&
+            frame.event === 'INTERACTION_AUTOCOMPLETE'
+          ) {
+            await owner.context.request
+              .fetch(`${BASE}/api/bot/interactions/${frame.data.id}/autocomplete`, {
+                method: 'POST',
+                headers: {
+                  authorization: `Bearer ${botToken}`,
+                  'content-type': 'application/json',
+                },
+                data: { choices: [{ name: 'Alpha item', value: 'alpha' }] },
+                failOnStatusCode: false,
+              })
+              .catch(() => undefined);
+          }
+          if (
+            frame.type === 'dispatch' &&
+            frame.event === 'INTERACTION_CREATE' &&
+            frame.data?.type === 'component'
+          ) {
+            const body =
+              frame.data.customId === 'approve'
+                ? {
+                    content: 'Approved in the browser',
+                    updateMessage: true,
+                    components: [
+                      {
+                        components: [
+                          {
+                            type: 'select',
+                            customId: 'pick',
+                            placeholder: 'Pick a colour',
+                            options: [
+                              { label: 'Red', value: 'red' },
+                              { label: 'Blue', value: 'blue' },
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  }
+                : {
+                    content: `Picked ${frame.data.values.join(', ')}`,
+                    updateMessage: true,
+                  };
+            await owner.context.request
+              .fetch(`${BASE}/api/bot/interactions/${frame.data.id}/respond`, {
+                method: 'POST',
+                headers: {
+                  authorization: `Bearer ${botToken}`,
+                  'content-type': 'application/json',
+                },
+                data: body,
+                failOnStatusCode: false,
+              })
+              .catch(() => undefined);
+          }
+        });
+      });
+      await Promise.race([
+        botReady,
+        new Promise((_, reject) => setTimeout(() => reject(new Error('bot gateway timeout')), 6000)),
+      ]).catch(() => false);
+      const posted = await owner.context.request.post(
+        `${BASE}/api/bot/channels/${general.id}/messages`,
+        {
+          headers: { authorization: `Bearer ${botToken}` },
+          data: {
+            content: `Component card ${STAMP}`,
+            components: [
+              {
+                components: [
+                  { type: 'button', style: 'success', label: 'Approve', customId: 'approve' },
+                ],
+              },
+              {
+                components: [
+                  {
+                    type: 'select',
+                    customId: 'pick',
+                    placeholder: 'Pick a colour',
+                    options: [
+                      { label: 'Red', value: 'red' },
+                      { label: 'Blue', value: 'blue' },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+          failOnStatusCode: false,
+        },
+      );
+      note(posted.status() === 201, 'a bot message with buttons and a select is posted');
+      const approveButton = page.getByRole('button', { name: 'Approve', exact: true });
+      note(await visible(approveButton, 8000), 'the bot message shows an action button');
+      if (await visible(approveButton, 500)) {
+        await approveButton.click();
+        note(
+          await visible(page.getByText('Approved in the browser').first(), 8000),
+          'clicking a button updates the bot message',
+        );
+      }
+      const picker = page.getByRole('combobox', { name: 'Pick a colour' });
+      note(await visible(picker, 5000), 'the bot message shows a select menu');
+      if (await visible(picker, 500)) {
+        await picker.selectOption('blue');
+        note(
+          await visible(page.getByText('Picked blue').first(), 8000),
+          'picking a select option updates the bot message',
+        );
+      }
+      // Live autocomplete for the second option of /ping.
+      await editor.fill('/ping ');
+      const firstChoices = page.getByRole('listbox', { name: 'Command choices' });
+      if (await visible(firstChoices, 4000)) {
+        await firstChoices.getByRole('option').filter({ hasText: 'Red' }).first().click();
+        const liveList = page.getByRole('listbox', { name: 'Command choices' });
+        const liveShown = await visible(
+          liveList.getByRole('option').filter({ hasText: 'Alpha item' }).first(),
+          8000,
+        );
+        note(liveShown, 'typing after the first choice shows live autocomplete suggestions');
+        if (liveShown) {
+          await liveList.getByRole('option').filter({ hasText: 'Alpha item' }).first().click();
+          const autoFilled = await until(
+            async () => (await editor.inputValue()) === '/ping red alpha ',
+            3000,
+          );
+          note(autoFilled, 'picking an autocomplete suggestion fills the command text');
+        }
+      }
+      await editor.fill('');
+    } finally {
+      botGateway?.close();
     }
 
     /* ------------------------------------------------------ member joins */

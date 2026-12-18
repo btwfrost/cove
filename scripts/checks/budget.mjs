@@ -15,7 +15,9 @@ const LIMITS = {
   // and one file from 150 to 155 for the same picker (150.1 KB measured).
   // The webhooks, embeds, welcome screen and stage queue batch measured
   // 274.7 KB total and 151.6 KB for the largest file, under the same limits.
-  totalKb: 275,
+  // Message components, command choices and gateway resume measured 276.1 KB
+  // total and 152.8 KB for the largest file.
+  totalKb: 278,
   fileKb: 155,
 };
 

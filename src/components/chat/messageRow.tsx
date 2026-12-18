@@ -21,6 +21,7 @@ import { PollCard } from './pollCard';
 import { GifInMessage, MessageAttachments } from './messageAttachments';
 import { MessageReactions, ReactionRoleBadges } from './messageReactions';
 import { MessageEmbeds } from './messageEmbeds';
+import { MessageComponents } from './messageComponents';
 import { MessageToolbar } from './messageToolbar';
 import { LinkPreviewCard } from './linkPreview';
 import { firstLink } from '../../lib/linkPreview';
@@ -309,6 +310,9 @@ export function MessageRow({
                 />
               ) : null}
               <MessageEmbeds embeds={message.embeds} />
+              {message.components?.length ? (
+                <MessageComponents messageId={message.id} components={message.components} />
+              ) : null}
               <MessageAttachments message={message} />
               {!(message.attachments?.length ?? 0) && !message.mediaUrl && message.content && !message.poll ? (
                 <GifInMessage content={message.content} />

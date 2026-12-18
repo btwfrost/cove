@@ -23,6 +23,9 @@ export function gatewayFrameFor(payload) {
           isBot: Boolean(author.isBot ?? author.is_bot),
         },
         attachments: message.attachments ?? [],
+        embeds: message.embeds ?? [],
+        webhook: message.webhook ?? null,
+        components: message.components ?? [],
         replyTo: message.replyTo?.id ?? null,
       },
     };
@@ -37,6 +40,8 @@ export function gatewayFrameFor(payload) {
         channelId: message.channelId,
         content: message.content ?? '',
         editedAt: message.editedAt ?? null,
+        embeds: message.embeds ?? [],
+        components: message.components ?? [],
       },
     };
   }
@@ -57,6 +62,8 @@ export function isGatewayFrame(payload) {
     payload?.type === 'ready:regions' ||
     payload?.type === 'heartbeat:ack' ||
     payload?.type === 'bot:ready' ||
+    payload?.type === 'resumed' ||
+    payload?.type === 'resume-failed' ||
     payload?.type === 'dispatch'
   );
 }

@@ -5,8 +5,22 @@ token minting, the welcome screen and the stage speaker queue. It is ordered
 by impact per day of work. Nothing here is a promise; the full map is in
 [`DISCORD_1_1_ROADMAP.md`](DISCORD_1_1_ROADMAP.md).
 
-## Already done in this batch
+## Already done in the recent batches
 
+- **Message components, command choices and gateway resume**: bot messages and
+  interaction responses accept action rows with buttons (primary, secondary,
+  success, danger, link) and select menus; chat renders them and sends
+  `POST /api/messages/:messageId/interactions`, which creates a component
+  interaction and dispatches `INTERACTION_CREATE` with `type: "component"`.
+  `updateMessage: true` on the response edits the original bot message in
+  place. Slash commands accept up to 10 options with types, required flags,
+  static choices or autocomplete; `POST /api/channels/:channelId/commands/:name/autocomplete`
+  returns static choices or asks the bot with `INTERACTION_AUTOCOMPLETE` and
+  `POST /api/bot/interactions/:id/autocomplete`. The composer shows choice and
+  autocomplete menus after `/name `. Bot gateway sessions give `bot:ready` a
+  `sessionId`; dispatches carry `seq` and persist for one hour, and a `resume`
+  frame replays missed events (up to 500) before `resumed`. Invalid sessions
+  get `resume-failed` and close code `4009`. See [`BOT_PLATFORM.md`](BOT_PLATFORM.md).
 - **Incoming webhooks and embeds**: Server settings → Webhooks creates up to
   10 webhooks for a text channel, shows the token URL once, rotates the token
   and deletes it. `POST /api/webhooks/:id/:token` posts content and up to 10

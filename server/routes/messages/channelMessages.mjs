@@ -12,7 +12,12 @@ import { recentChannelPage, shapeChannelPage } from '../../messagePage.mjs';
 import { publicUserFromSession } from '../../public.mjs';
 import { enforceAutoMod } from '../../automod.mjs';
 import { needsScreening } from '../../screening.mjs';
-import { invokeBotCommand, listCommandsForChannel } from '../../botCommands.mjs';
+import {
+  autocompleteBotCommand,
+  createComponentInteraction,
+  invokeBotCommand,
+  listCommandsForChannel,
+} from '../../botCommands.mjs';
 
 /** Channel message pages, replies and sending. */
 export function registerChannelMessages(router, ctx) {
@@ -59,6 +64,47 @@ export function registerChannelMessages(router, ctx) {
     const channel = await channelVisible(req.params.channelId, req.user.id);
     if (!channel) return fail(res, 404, 'Channel not found.');
     res.json({ commands: await listCommandsForChannel(channel) });
+  });
+
+  // Choices or live suggestions for one option of a bot command.
+  router.post('/channels/:channelId/commands/:name/autocomplete', requireAuth, async (req, res) => {
+    const channel = await channelVisible(req.params.channelId, req.user.id);
+    if (!channel) return fail(res, 404, 'Channel not found.');
+    const result = await autocompleteBotCommand({
+      channel,
+      user: req.user,
+      name: req.params.name,
+      option: req.body?.option,
+      query: req.body?.query,
+      now,
+      rateLimit,
+    });
+    if (result.error) return fail(res, result.status, result.error);
+    res.json({ choices: result.choices });
+  });
+
+  // A button click or select pick on a bot message becomes a component interaction.
+  router.post('/messages/:messageId/interactions', requireAuth, async (req, res) => {
+    const message = await one('SELECT * FROM messages WHERE id = $1', [req.params.messageId]);
+    if (!message) return fail(res, 404, 'Message not found.');
+    const channel = await channelVisible(message.channel_id, req.user.id);
+    if (!channel) return fail(res, 404, 'Message not found.');
+    const result = await createComponentInteraction({
+      message,
+      channel,
+      user: req.user,
+      customId: req.body?.customId,
+      values: req.body?.values,
+      now,
+      rateLimit,
+      memberIsTimedOut,
+      needsScreening,
+    });
+    if (result.error) return fail(res, result.status, result.error);
+    res.status(result.status).json({
+      pending: true,
+      interaction: result.interaction,
+    });
   });
 
   // One thread: the parent and its replies, oldest first.

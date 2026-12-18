@@ -7,10 +7,13 @@ import { BITS, channelAccess, viewableChannelIds } from '../../perms.mjs';
 import { saveMedia } from '../../mediaStore.mjs';
 import { sanitizeEmbeds, embedsFromRow } from '../../embeds.mjs';
 import { botFromRequest, botPayload, botScopes } from '../../bots.mjs';
+import { componentsFromRow, sanitizeComponents } from '../../components.mjs';
 import {
   COMMAND_NAME,
   MAX_BOT_COMMANDS,
   respondToInteraction,
+  sanitizeCommandOptions,
+  submitAutocomplete,
 } from '../../botCommands.mjs';
 import {
   BOT_ACTIVITY_MS,
@@ -28,6 +31,19 @@ async function mayViewGuild(guildId, userId) {
     userId,
   ]);
   return Boolean(row);
+}
+
+function parseOptions(raw) {
+  if (!raw) return [];
+  let list = raw;
+  if (typeof raw === 'string') {
+    try {
+      list = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(list) ? list : [];
 }
 
 export function registerTokenRoutes(express, router, deps) {
@@ -77,10 +93,16 @@ export function registerTokenRoutes(express, router, deps) {
   // Gateway slash commands the bot registers for every server it is in.
   router.get('/bot/commands', needs('read'), async (req, res) => {
     const rows = await all(
-      'SELECT name, description FROM bot_commands WHERE bot_id = $1 ORDER BY name ASC',
+      'SELECT name, description, options FROM bot_commands WHERE bot_id = $1 ORDER BY name ASC',
       [req.bot.id],
     );
-    res.json({ commands: rows });
+    res.json({
+      commands: rows.map((row) => ({
+        name: row.name,
+        description: row.description,
+        options: parseOptions(row.options),
+      })),
+    });
   });
 
   router.put('/bot/commands', needs('write'), async (req, res) => {
@@ -101,16 +123,25 @@ export function registerTokenRoutes(express, router, deps) {
       if (names.has(name)) return fail(res, 400, `The command /${name} is listed twice.`);
       const description = text(item?.description, 100);
       if (!description) return fail(res, 400, `Give /${name} a short description.`);
+      const parsedOptions = sanitizeCommandOptions(item?.options);
+      if (parsedOptions.error) return fail(res, 400, parsedOptions.error);
       names.add(name);
-      commands.push({ name, description });
+      commands.push({ name, description, options: parsedOptions.options });
     }
     const stamp = now();
     await tx(async (client) => {
       await client.query('DELETE FROM bot_commands WHERE bot_id = $1', [req.bot.id]);
       for (const command of commands) {
         await client.query(
-          'INSERT INTO bot_commands (id, bot_id, name, description, created_at) VALUES ($1, $2, $3, $4, $5)',
-          [crypto.randomUUID(), req.bot.id, command.name, command.description, stamp],
+          'INSERT INTO bot_commands (id, bot_id, name, description, options, created_at) VALUES ($1, $2, $3, $4, $5::jsonb, $6)',
+          [
+            crypto.randomUUID(),
+            req.bot.id,
+            command.name,
+            command.description,
+            JSON.stringify(command.options),
+            stamp,
+          ],
         );
       }
     });
@@ -124,10 +155,24 @@ export function registerTokenRoutes(express, router, deps) {
       interactionId: req.params.id,
       content: req.body?.content,
       embeds: req.body?.embeds,
+      components: req.body?.components,
+      updateMessage: req.body?.updateMessage === true,
       deps: { now, shapeMessage, rateLimit, MAX_CONTENT },
     });
     if (result.error) return fail(res, result.status, result.error);
     res.status(result.status).json({ message: result.message });
+  });
+
+  // A bot sends autocomplete choices for an open autocomplete interaction.
+  router.post('/bot/interactions/:id/autocomplete', needs('write'), async (req, res) => {
+    const result = await submitAutocomplete({
+      bot: req.bot,
+      interactionId: req.params.id,
+      choices: req.body?.choices,
+      now,
+    });
+    if (result.error) return fail(res, result.status, result.error);
+    res.json({ choices: result.choices });
   });
 
   // A bot token can update the same profile fields as its owner. Display name,
@@ -241,6 +286,7 @@ export function registerTokenRoutes(express, router, deps) {
         authorName: row.display_name,
         content: row.content,
         embeds: embedsFromRow(row),
+        components: componentsFromRow(row),
         createdAt: row.created_at,
       })),
     });
@@ -251,7 +297,12 @@ export function registerTokenRoutes(express, router, deps) {
     const parsed = sanitizeEmbeds(req.body?.embeds);
     if (parsed.error) return fail(res, 400, parsed.error);
     const embeds = parsed.embeds;
-    if (!content && embeds.length === 0) return fail(res, 400, 'Write a message or add an embed.');
+    const parsedComponents = sanitizeComponents(req.body?.components);
+    if (parsedComponents.error) return fail(res, 400, parsedComponents.error);
+    const components = parsedComponents.components;
+    if (!content && embeds.length === 0 && components.length === 0) {
+      return fail(res, 400, 'Write a message, add an embed or add components.');
+    }
     if (!rateLimit(`bot-send:${req.bot.id}`, 30, 10_000)) {
       return fail(res, 429, 'Slow down.');
     }
@@ -275,11 +326,27 @@ export function registerTokenRoutes(express, router, deps) {
     const id = crypto.randomUUID();
     const createdAt = now();
     await run(
-      'INSERT INTO messages (id, channel_id, author_id, content, created_at, embeds) VALUES ($1, $2, $3, $4, $5, $6::jsonb)',
-      [id, channel.id, req.bot.id, content, createdAt, JSON.stringify(embeds)],
+      'INSERT INTO messages (id, channel_id, author_id, content, created_at, embeds, components) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)',
+      [
+        id,
+        channel.id,
+        req.bot.id,
+        content,
+        createdAt,
+        JSON.stringify(embeds),
+        JSON.stringify(components),
+      ],
     );
     const message = shapeMessage(
-      { id, channel_id: channel.id, author_id: req.bot.id, content, created_at: createdAt, embeds },
+      {
+        id,
+        channel_id: channel.id,
+        author_id: req.bot.id,
+        content,
+        created_at: createdAt,
+        embeds,
+        components,
+      },
       [],
       {},
     );

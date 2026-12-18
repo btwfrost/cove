@@ -3,7 +3,7 @@ import { Plus, Reply, Send, X } from 'lucide-react';
 import { api } from '../../lib/api';
 import { useDraft } from '../../lib/drafts';
 import { guildById, useApp } from '../../lib/store';
-import type { BotCommand } from '../../lib/types';
+import type { BotCommand, BotCommandChoice } from '../../lib/types';
 import { sendGif, sendMessage, type ReplyTarget } from '../../lib/chat';
 import { useMediaQuery } from '../../lib/useMediaQuery';
 import { PollComposer } from './pollComposer';
@@ -38,6 +38,7 @@ export function Composer({
   const [gifOpen, setGifOpen] = useState(false);
   const [pollOpen, setPollOpen] = useState(false);
   const [commands, setCommands] = useState<BotCommand[]>([]);
+  const [autoChoices, setAutoChoices] = useState<BotCommandChoice[]>([]);
   const fetchedCommandsFor = useRef<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const typingAt = useRef(0);
@@ -82,6 +83,51 @@ export function Composer({
       ? []
       : commands.filter((command) => command.name.startsWith(commandQuery)).slice(0, 8);
 
+  // After "/name " the next word fills one command option. Static choices show
+  // at once; an autocomplete option asks the bot for suggestions.
+  const slashParts = /^\/([a-z0-9_-]{1,32}) ([\s\S]*)$/.exec(value);
+  const slashName = slashParts?.[1] ?? null;
+  const slashTokens = (slashParts?.[2] ?? '').split(' ');
+  const slashOptionIndex = slashTokens.length - 1;
+  const slashQuery = slashTokens[slashOptionIndex] ?? '';
+  const slashCommand = slashName ? commands.find((command) => command.name === slashName) : undefined;
+  const slashOption = slashCommand?.options?.[slashOptionIndex] ?? null;
+  const choiceSuggestions = !slashOption
+    ? []
+    : slashOption.choices?.length
+      ? slashOption.choices
+          .filter(
+            (choice) =>
+              String(choice.name).toLowerCase().includes(slashQuery.toLowerCase()) ||
+              String(choice.value).toLowerCase().includes(slashQuery.toLowerCase()),
+          )
+          .slice(0, 8)
+      : slashOption.autocomplete
+        ? autoChoices.slice(0, 8)
+        : [];
+
+  useEffect(() => {
+    if (!slashOption?.autocomplete || !slashName) {
+      setAutoChoices([]);
+      return;
+    }
+    let alive = true;
+    const timer = window.setTimeout(() => {
+      api
+        .commandAutocomplete(channelId, slashName, slashOption.name, slashQuery)
+        .then(({ choices }) => {
+          if (alive) setAutoChoices(choices);
+        })
+        .catch(() => {
+          if (alive) setAutoChoices([]);
+        });
+    }, 150);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+    };
+  }, [channelId, slashName, slashOption?.name, slashOption?.autocomplete, slashQuery]);
+
   useEffect(() => {
     if (
       commandQuery === null ||
@@ -106,6 +152,20 @@ export function Composer({
       window.clearTimeout(timer);
     };
   }, [channelId, commandQuery, commandChannel]);
+
+  function pickChoice(choice: BotCommandChoice) {
+    if (!slashName) return;
+    const before = slashTokens.slice(0, slashOptionIndex).filter((token) => token.length > 0);
+    const next = `/${slashName} ${before.length ? `${before.join(' ')} ` : ''}${choice.value} `;
+    setValue(next);
+    requestAnimationFrame(() => {
+      const node = textareaRef.current;
+      if (!node) return;
+      node.focus();
+      node.setSelectionRange(next.length, next.length);
+      autoGrow();
+    });
+  }
 
   function pickCommand(name: string) {
     const next = `/${name} `;
@@ -232,6 +292,27 @@ export function Composer({
       {...dragHandlers}
     >
       <DropOverlay active={dragging} />
+      {slashOption && choiceSuggestions.length > 0 ? (
+        <div
+          role="listbox"
+          aria-label="Command choices"
+          className="absolute bottom-full left-4 z-20 mb-1 w-[min(28rem,calc(100%-2rem))] overflow-hidden rounded-lg border border-ink-700 bg-ink-800 shadow-panel"
+        >
+          {choiceSuggestions.map((choice) => (
+            <button
+              key={`${choice.name}:${choice.value}`}
+              type="button"
+              role="option"
+              aria-selected={false}
+              onClick={() => pickChoice(choice)}
+              className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition hover:bg-ink-700"
+            >
+              <span className="min-w-0 flex-1 truncate text-[#dbdee1]">{choice.name}</span>
+              <span className="shrink-0 text-[10px] text-ink-400">{String(choice.value)}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
       {commandQuery !== null && matchingCommands.length > 0 ? (
         <div
           role="listbox"
@@ -327,6 +408,15 @@ export function Composer({
             ) {
               event.preventDefault();
               pickCommand(matchingCommands[0].name);
+              return;
+            }
+            if (
+              slashOption &&
+              choiceSuggestions.length > 0 &&
+              (event.key === 'Tab' || (event.key === 'Enter' && !event.shiftKey))
+            ) {
+              event.preventDefault();
+              pickChoice(choiceSuggestions[0]);
               return;
             }
             if (mentionKeyDown(event)) return;

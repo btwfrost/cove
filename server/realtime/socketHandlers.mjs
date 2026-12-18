@@ -8,6 +8,8 @@ import { guildIdForChannel, guildIdsForUser } from '../rooms.mjs';
 import { memberTimedOut } from './roomAccess.mjs';
 import { MAX_MESSAGES_PER_WINDOW, MESSAGE_WINDOW_MS, noteSlowDownClose } from './state.mjs';
 import { createVoiceHandlers } from './voiceHandlers.mjs';
+import { resumeBotGateway } from '../botGateway.mjs';
+import { touchBotSession } from '../botDispatch.mjs';
 
 export function createSocketHandler({ ws, user, userId, isBot }) {
   let windowStartedAt = Date.now();
@@ -24,9 +26,18 @@ export function createSocketHandler({ ws, user, userId, isBot }) {
     try {
       switch (msg.type) {
         case 'heartbeat': {
+          if (isBot) {
+            await touchBotSession(ws.coveBotSessionId, Date.now()).catch(() => undefined);
+          }
           if (ws.readyState === 1) {
             ws.send(JSON.stringify({ type: 'heartbeat:ack', now: Date.now() }));
           }
+          return;
+        }
+
+        case 'resume': {
+          if (!isBot) return;
+          await resumeBotGateway(ws, userId, msg);
           return;
         }
 
@@ -112,8 +123,8 @@ export function createSocketHandler({ ws, user, userId, isBot }) {
     }
     if (!msg || typeof msg.type !== 'string') return;
     // Bots listen. They act through the HTTPS API, which checks scopes; the
-    // only frame a bot may send is a gateway heartbeat.
-    if (isBot && msg.type !== 'heartbeat') return;
+    // only frames a bot may send are a gateway heartbeat and session resume.
+    if (isBot && msg.type !== 'heartbeat' && msg.type !== 'resume') return;
 
     const now = Date.now();
     if (msg.type === 'rtc') {

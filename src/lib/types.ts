@@ -189,9 +189,24 @@ export type Webhook = {
 };
 
 /** A slash command registered by a bot in this server. */
+export type BotCommandChoice = {
+  name: string;
+  value: string | number;
+};
+
+export type BotCommandOption = {
+  name: string;
+  description: string;
+  type: 'string' | 'integer' | 'boolean';
+  required: boolean;
+  choices?: { name: string; value: string | number }[];
+  autocomplete?: boolean;
+};
+
 export type BotCommand = {
   name: string;
   description: string;
+  options?: BotCommandOption[];
   botId: string;
   botUsername: string;
   botDisplayName: string;
@@ -367,8 +382,40 @@ export type Message = {
   lastActivityAt?: number | null;
   /** Cards attached to a webhook or bot message. */
   embeds?: MessageEmbed[];
+  /** Buttons and select menus attached to a bot message. */
+  components?: MessageComponentRow[];
   /** Set when a webhook wrote this message. */
   webhook?: { name: string; avatarUrl: string | null } | null;
+};
+
+export type MessageButton = {
+  type: 'button';
+  style: 'primary' | 'secondary' | 'success' | 'danger' | 'link';
+  label: string;
+  customId?: string;
+  url?: string;
+  disabled?: boolean;
+};
+
+export type MessageSelectOption = {
+  label: string;
+  value: string;
+  description?: string;
+  default?: boolean;
+};
+
+export type MessageSelect = {
+  type: 'select';
+  customId: string;
+  placeholder?: string;
+  options: MessageSelectOption[];
+  minValues: number;
+  maxValues: number;
+  disabled?: boolean;
+};
+
+export type MessageComponentRow = {
+  components: (MessageButton | MessageSelect)[];
 };
 
 /** One card on a webhook or bot message. */

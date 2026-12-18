@@ -2,6 +2,7 @@
 import { all } from '../db.mjs';
 import { mediaUrl } from '../public.mjs';
 import { embedsFromRow } from '../embeds.mjs';
+import { componentsFromRow } from '../components.mjs';
 
 export async function reactionsFor(messageIds) {
   const map = new Map();
@@ -70,6 +71,7 @@ export function shapeMessage(row, reactions, extra = {}) {
     mediaName: row.media_name ?? null,
     mediaSize: row.media_size ?? null,
     embeds: embedsFromRow(row),
+    components: componentsFromRow(row),
     webhook: row.webhook_name
       ? { name: row.webhook_name, avatarUrl: row.webhook_avatar_url ?? null }
       : null,

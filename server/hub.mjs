@@ -4,6 +4,7 @@ import { BUS_ON, forwardEvent, remoteOnlineIds } from './bus.mjs';
 import { all } from './db.mjs';
 import { friendIds } from './friends.mjs';
 import { gatewayFrameFor, isGatewayFrame } from './botEvents.mjs';
+import { recordBotDispatch } from './botDispatch.mjs';
 
 /** @type {Map<string, Set<import('ws').WebSocket>>} */
 const sockets = new Map();
@@ -233,8 +234,37 @@ export async function broadcastChannel(channelId, guildId, payload, exceptUserId
     const access = await channelAccess(channelId, guildId, id, 'viewChannel');
     if (access.ok) allowed.push(id);
   }
+  // Bots with an active gateway session get a sequenced copy that survives a
+  // short disconnect, so a resumed socket can replay this event.
+  const frame = gatewayFrameFor(payload);
+  let botIds = [];
+  if (frame) {
+    const bots = await all(
+      'SELECT id FROM users WHERE id = ANY($1::text[]) AND is_bot = TRUE',
+      [allowed],
+    );
+    botIds = bots.map((row) => row.id);
+  }
+  const botSet = new Set(botIds);
+  if (botIds.length) {
+    const key = dedupeKeyFor(frame);
+    const recorded = await recordBotDispatch(botIds, frame.event, frame.data, key).catch(() => []);
+    for (const entry of recorded) sendToUser(entry.botId, entry.frame);
+  }
   // One event for the whole audience, and one bus post, not one per member.
-  sendToUsers(allowed, payload);
+  sendToUsers(
+    allowed.filter((id) => !botSet.has(id)),
+    payload,
+  );
+}
+
+function dedupeKeyFor(frame) {
+  const id = frame?.data?.id ?? null;
+  if (!id) return null;
+  // Message updates carry their own state and must not collapse when two
+  // edits share a timestamp.
+  if (frame.event === 'MESSAGE_UPDATE') return null;
+  return `${frame.event}:${id}`;
 }
 
 export function socketCount() {
