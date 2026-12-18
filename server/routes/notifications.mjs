@@ -17,14 +17,16 @@ export function addNotificationRoutes(router, deps) {
 
   router.get('/notification-prefs', requireAuth, async (req, res) => {
     const rows = await all(
-      'SELECT guild_id, channel_id, level FROM notification_prefs WHERE user_id = $1',
-      [req.user.id],
+      `SELECT guild_id, channel_id, level, expires_at FROM notification_prefs
+        WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > $2)`,
+      [req.user.id, Date.now()],
     );
     res.json({
       levels: rows.map((row) => ({
         guildId: row.guild_id,
         channelId: row.channel_id || null,
         level: row.level,
+        expiresAt: row.expires_at == null ? null : Number(row.expires_at),
       })),
     });
   });
@@ -38,6 +40,14 @@ export function addNotificationRoutes(router, deps) {
     const level = String(req.body?.level ?? '').trim();
     if (!levels.has(level)) return fail(res, 400, 'Pick all, mentions or none.');
     if (!guildId) return fail(res, 400, 'Which server?');
+    let expiresAt = null;
+    if (req.body?.durationMinutes != null && req.body.durationMinutes !== '') {
+      const minutes = Number(req.body.durationMinutes);
+      if (!Number.isInteger(minutes) || minutes < 1 || minutes > 43200) {
+        return fail(res, 400, 'Pick a mute time from 1 minute up to 30 days.');
+      }
+      expiresAt = Date.now() + minutes * 60_000;
+    }
 
     const member = await one(
       'SELECT 1 AS ok FROM guild_members WHERE guild_id = $1 AND user_id = $2',
@@ -56,13 +66,30 @@ export function addNotificationRoutes(router, deps) {
     }
 
     await run(
-      `INSERT INTO notification_prefs (user_id, guild_id, channel_id, level)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (user_id, guild_id, channel_id) DO UPDATE SET level = EXCLUDED.level`,
-      [req.user.id, guildId, channelId, level],
+      `INSERT INTO notification_prefs (user_id, guild_id, channel_id, level, expires_at)
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (user_id, guild_id, channel_id)
+       DO UPDATE SET level = EXCLUDED.level, expires_at = EXCLUDED.expires_at`,
+      [req.user.id, guildId, channelId, level, expiresAt],
     );
     invalidateNotifyPrefs(req.user.id, guildId);
-    res.json({ ok: true, guildId, channelId: channelId || null, level });
+    res.json({ ok: true, guildId, channelId: channelId || null, level, expiresAt });
+  });
+
+  // Drop one channel override (or a server choice) so it follows the default.
+  router.delete('/notification-prefs', requireAuth, async (req, res) => {
+    if (!rateLimit(`notify-prefs:${req.user.id}`, 60, 60_000)) {
+      return fail(res, 429, 'Slow down a moment.');
+    }
+    const guildId = String(req.query?.guildId ?? '').trim();
+    const channelId = String(req.query?.channelId ?? '').trim();
+    if (!guildId) return fail(res, 400, 'Which server?');
+    await run(
+      'DELETE FROM notification_prefs WHERE user_id = $1 AND guild_id = $2 AND channel_id = $3',
+      [req.user.id, guildId, channelId],
+    );
+    invalidateNotifyPrefs(req.user.id, guildId);
+    res.json({ ok: true, guildId, channelId: channelId || null, cleared: true });
   });
 
   router.get('/mentions', requireAuth, async (req, res) => {

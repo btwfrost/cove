@@ -1,6 +1,7 @@
 // Feature checks for incoming webhooks, embeds and bot embeds.
 import assert from 'node:assert/strict';
-import { apiFetch, createUserWithSession } from '../helpers.mjs';
+import crypto from 'node:crypto';
+import { apiFetch, createUserWithSession, upload } from '../helpers.mjs';
 
 export async function runWebhookEmbedChecks(ctx) {
   const { base, owner, ownerId, password, hashPassword } = ctx;
@@ -174,6 +175,69 @@ export async function runWebhookEmbedChecks(ctx) {
   const mention = await postWebhook(created.url, { content: 'Hello @everyone' });
   assert.equal(mention.status, 201, 'the owner-made webhook may ping everyone');
 
+  // The webhook URL can edit and delete only its own messages.
+  const reacted = await apiFetch(base, `/api/messages/${mention.data.message.id}/reactions`, {
+    method: 'POST',
+    cookie: owner,
+    body: { emoji: '👍' },
+  });
+  assert.equal(reacted.status, 200, `react to webhook message: ${JSON.stringify(reacted.data)}`);
+  const pinned = await apiFetch(base, `/api/messages/${mention.data.message.id}/pin`, {
+    method: 'PUT',
+    cookie: owner,
+  });
+  assert.equal(pinned.status, 200, `pin webhook message: ${JSON.stringify(pinned.data)}`);
+  const edited = await apiFetch(
+    base,
+    `${created.url}/messages/${mention.data.message.id}`,
+    {
+      method: 'PATCH',
+      cookie: undefined,
+      body: { content: 'Webhook edited text', embeds: [{ title: 'Edited card' }] },
+    },
+  );
+  assert.equal(edited.status, 200, `webhook edit: ${JSON.stringify(edited.data)}`);
+  assert.equal(edited.data.message.content, 'Webhook edited text');
+  assert.equal(edited.data.message.embeds[0].title, 'Edited card');
+  assert.ok(Number(edited.data.message.editedAt) > 0, 'the edited message has a timestamp');
+  assert.ok(
+    edited.data.message.reactions['👍']?.includes(ownerId),
+    'a webhook edit keeps the reactions on the message',
+  );
+  assert.equal(edited.data.message.pinned, true, 'a webhook edit keeps the pin state');
+  const otherHookRes = await apiFetch(base, `/api/guilds/${guild.id}/webhooks`, {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'Other Hook', channelId: general.id },
+  });
+  assert.equal(otherHookRes.status, 201);
+  const foreignPost = await postWebhook(otherHookRes.data.url, { content: 'Other hook post' });
+  assert.equal(foreignPost.status, 201);
+  const foreignEdit = await apiFetch(
+    base,
+    `${created.url}/messages/${foreignPost.data.message.id}`,
+    { method: 'PATCH', body: { content: 'Hijack' } },
+  );
+  assert.equal(foreignEdit.status, 404, 'a webhook cannot edit another webhook message');
+  const otherRemoved = await apiFetch(
+    base,
+    `/api/guilds/${guild.id}/webhooks/${otherHookRes.data.webhook.id}`,
+    { method: 'DELETE', cookie: owner },
+  );
+  assert.equal(otherRemoved.status, 200);
+  const badEditToken = await apiFetch(
+    base,
+    `${created.url.replace(/[^/]+$/, 'bad-token-value-not-valid-anywhere')}/messages/${mention.data.message.id}`,
+    { method: 'PATCH', body: { content: 'Nope' } },
+  );
+  assert.equal(badEditToken.status, 404, 'a bad webhook token cannot edit');
+  const emptyEdit = await apiFetch(
+    base,
+    `${created.url}/messages/${mention.data.message.id}`,
+    { method: 'PATCH', body: { content: '', embeds: [] } },
+  );
+  assert.equal(emptyEdit.status, 400, 'an edit needs text or an embed');
+
   // A timed-out maker or owner cannot post through a webhook.
   await ctx.db.run(
     'INSERT INTO guild_timeouts (guild_id, user_id, until, moderator_id, created_at) VALUES ($1, $2, $3, $4, $5)',
@@ -199,6 +263,27 @@ export async function runWebhookEmbedChecks(ctx) {
   assert.equal(oldUrl.status, 404, 'the old webhook URL stops working');
   const newUrl = await postWebhook(rotated.data.url, { content: 'new token works' });
   assert.equal(newUrl.status, 201, 'the rotated webhook URL works');
+  const removedMessage = await apiFetch(
+    base,
+    `${rotated.data.url}/messages/${newUrl.data.message.id}`,
+    { method: 'DELETE' },
+  );
+  assert.equal(removedMessage.status, 200, `webhook delete: ${JSON.stringify(removedMessage.data)}`);
+  const secondDelete = await apiFetch(
+    base,
+    `${rotated.data.url}/messages/${newUrl.data.message.id}`,
+    { method: 'DELETE' },
+  );
+  assert.equal(secondDelete.status, 404, 'a deleted webhook message cannot be deleted again');
+  const afterWebhookDeleteHistory = await apiFetch(
+    base,
+    `/api/channels/${general.id}/messages`,
+    { cookie: owner },
+  );
+  assert.ok(
+    !afterWebhookDeleteHistory.data.messages.some((entry) => entry.id === newUrl.data.message.id),
+    'the webhook-deleted message leaves history',
+  );
 
   // Bot token messages accept embeds too.
   const stamp = Date.now().toString(36);
@@ -249,6 +334,113 @@ export async function runWebhookEmbedChecks(ctx) {
   assert.equal(botEmpty.status, 400, 'a bot message still needs content or an embed');
 
   // Delete: the URL stops working and the list empties.
+  // Forwarding copies a message into another text channel and records the
+  // source. It needs access to both channels and send rights in the target.
+  const forwardChannelRes = await apiFetch(base, `/api/guilds/${guild.id}/channels`, {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'Forward Room', type: 'text' },
+  });
+  assert.equal(forwardChannelRes.status, 201);
+  const forwardChannel = forwardChannelRes.data.channel;
+  const source = await apiFetch(base, `/api/channels/${general.id}/messages`, {
+    method: 'POST',
+    cookie: member,
+    body: { content: 'Forward this note', id: crypto.randomUUID() },
+  });
+  assert.equal(source.status, 201);
+  const forwarded = await apiFetch(
+    base,
+    `/api/messages/${source.data.message.id}/forward`,
+    { method: 'POST', cookie: member, body: { channelId: forwardChannel.id } },
+  );
+  assert.equal(forwarded.status, 201, `forward: ${JSON.stringify(forwarded.data)}`);
+  assert.equal(forwarded.data.message.channelId, forwardChannel.id);
+  assert.equal(forwarded.data.message.content, 'Forward this note');
+  assert.equal(forwarded.data.message.forwardedFrom.channelId, general.id);
+  assert.equal(forwarded.data.message.forwardedFrom.channelName, 'general');
+  assert.equal(forwarded.data.message.forwardedFrom.guildId, guild.id);
+  assert.equal(forwarded.data.message.forwardedFrom.guildName, 'Webhook Lab');
+  assert.equal(forwarded.data.message.forwardedFrom.authorId, fresh.id);
+  const forwardHistory = await apiFetch(base, `/api/channels/${forwardChannel.id}/messages`, {
+    cookie: member,
+  });
+  assert.ok(
+    forwardHistory.data.messages.some(
+      (entry) =>
+        entry.id === forwarded.data.message.id && entry.forwardedFrom?.channelId === general.id,
+    ),
+    'history keeps the forward source',
+  );
+  const forwardToVoice = await apiFetch(
+    base,
+    `/api/messages/${source.data.message.id}/forward`,
+    { method: 'POST', cookie: owner, body: { channelId: voiceChannel.id } },
+  );
+  assert.equal(forwardToVoice.status, 400, 'a forward needs a text channel');
+  const noSendChannel = await apiFetch(base, `/api/guilds/${guild.id}/channels`, {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'Read Only', type: 'text' },
+  });
+  assert.equal(noSendChannel.status, 201);
+  await apiFetch(base, `/api/channels/${noSendChannel.data.channel.id}/permissions`, {
+    method: 'PUT',
+    cookie: owner,
+    body: { roleId: 'member', allow: [], deny: ['sendMessages'] },
+  });
+  const blockedForward = await apiFetch(
+    base,
+    `/api/messages/${source.data.message.id}/forward`,
+    { method: 'POST', cookie: member, body: { channelId: noSendChannel.data.channel.id } },
+  );
+  assert.equal(blockedForward.status, 403, 'a member cannot forward into a read-only channel');
+  const hiddenSource = await apiFetch(base, `/api/guilds/${guild.id}/channels`, {
+    method: 'POST',
+    cookie: owner,
+    body: { name: 'Private Notes', type: 'text' },
+  });
+  assert.equal(hiddenSource.status, 201);
+  const fileId = await upload(base, member, {
+    name: 'forward.png',
+    mime: 'image/png',
+    bytes: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  });
+  const secret = await apiFetch(base, `/api/channels/${hiddenSource.data.channel.id}/messages`, {
+    method: 'POST',
+    cookie: member,
+    body: { content: 'Private thing', id: crypto.randomUUID(), mediaIds: [fileId] },
+  });
+  assert.equal(secret.status, 201, `secret file message: ${JSON.stringify(secret.data)}`);
+  await apiFetch(base, `/api/channels/${hiddenSource.data.channel.id}/permissions`, {
+    method: 'PUT',
+    cookie: owner,
+    body: { roleId: 'member', allow: [], deny: ['viewChannel'] },
+  });
+  const blockedSource = await apiFetch(base, `/api/messages/${secret.data.message.id}/forward`, {
+    method: 'POST',
+    cookie: member,
+    body: { channelId: forwardChannel.id },
+  });
+  assert.equal(blockedSource.status, 404, 'a member cannot forward a message from a hidden channel');
+  const forwardedFile = await apiFetch(base, `/api/messages/${secret.data.message.id}/forward`, {
+    method: 'POST',
+    cookie: owner,
+    body: { channelId: forwardChannel.id },
+  });
+  assert.equal(forwardedFile.status, 201, `forward file: ${JSON.stringify(forwardedFile.data)}`);
+  const targetFileRead = await fetch(`${base}/api/media/${fileId}`, {
+    headers: { cookie: member },
+  });
+  assert.equal(
+    targetFileRead.status,
+    200,
+    'a target viewer can open a file in a forwarded message when the source is hidden',
+  );
+
   const removed = await apiFetch(base, `/api/guilds/${guild.id}/webhooks/${created.webhook.id}`, {
     method: 'DELETE',
     cookie: owner,

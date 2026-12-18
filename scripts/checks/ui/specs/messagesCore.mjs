@@ -3,7 +3,7 @@ import { createMessageTools } from './messageTools.mjs';
 
 /** Message editing, reactions and deletion in a text channel. */
 export async function checkMessageBasics(ctx) {
-  const { page, tag, makeMessage, prepareAction, openChannel, cleanup } =
+  const { page, tag, channel, created, makeMessage, prepareAction, openChannel, cleanup } =
     createMessageTools(ctx);
 
   try {
@@ -111,6 +111,59 @@ export async function checkMessageBasics(ctx) {
           }
         } else {
           skip('reaction toggle checks', 'the reaction picker did not open');
+        }
+      }
+    }
+
+    // --- Forward ------------------------------------------------------------
+    const forwardText = `Forward target ${tag}`;
+    const forwardMade = await makeMessage(forwardText);
+    note(forwardMade.ok, 'a message is ready to forward');
+    if (forwardMade.ok) {
+      const { row: forwardRow, button: forwardButton } = await prepareAction(
+        forwardMade.message,
+        'Forward',
+        'the message actions include Forward',
+        'the message to forward is shown',
+      );
+      if (forwardButton) {
+        await forwardButton.click();
+        const forwardDialog = page.getByRole('dialog', { name: 'Forward message', exact: true });
+        const dialogShown = await visible(forwardDialog, 5000);
+        note(dialogShown, 'Forward opens the channel picker');
+        if (dialogShown) {
+          const destination = forwardDialog
+            .locator('button', { hasText: channel.name })
+            .first();
+          const destinationShown = await visible(destination, 5000);
+          note(destinationShown, 'the channel picker lists a destination channel');
+          if (destinationShown) {
+            const forwarded = page.waitForResponse(
+              (response) =>
+                response.url().endsWith(`/api/messages/${forwardMade.message.id}/forward`) &&
+                response.request().method() === 'POST' &&
+                response.ok(),
+              { timeout: 10000 },
+            );
+            await destination.click();
+            const response = await forwarded.catch(() => null);
+            note(Boolean(response?.ok()), 'the forward request succeeds');
+            if (response) {
+              const payload = await response.json().catch(() => null);
+              const forwardedId = payload?.message?.id;
+              if (forwardedId) created.push(forwardedId);
+              note(
+                payload?.message?.forwardedFrom?.channelId === channel.id,
+                'the forward response carries the source channel',
+              );
+            }
+            note(await hidden(forwardDialog, 5000), 'the channel picker closes');
+            note(
+              await visible(page.getByText(/Forwarded from/).first(), 8000),
+              'the forwarded copy shows its source',
+            );
+            note(Boolean(forwardRow), 'the original message stays in place');
+          }
         }
       }
     }

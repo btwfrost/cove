@@ -33,6 +33,9 @@ const ScheduleModal = lazy(() =>
 const UserSettings = lazy(() =>
   import('./userSettings').then((module) => ({ default: module.UserSettings })),
 );
+const ForwardModal = lazy(() =>
+  import('./forwardModal').then((module) => ({ default: module.ForwardModal })),
+);
 
 export function Modals() {
   const modal = useApp((state) => state.modal);
@@ -134,6 +137,12 @@ export function Modals() {
           channelId={modal.channelId}
           label={modal.label}
         />
+      );
+    case 'forward':
+      return (
+        <Suspense fallback={null}>
+          <ForwardModal messageId={modal.messageId} />
+        </Suspense>
       );
     case 'inbox':
       return <InboxModal />;

@@ -51,7 +51,11 @@ export type State = {
   /** Whether the open member may delete other people's messages in each channel. */
   canManageMessages: Record<string, boolean>;
   /** Notice choices: channel wins over server; missing means all. */
-  notificationPrefs: { guilds: Record<string, string>; channels: Record<string, string> };
+  notificationPrefs: {
+    guilds: Record<string, string>;
+    channels: Record<string, string>;
+    expires?: Record<string, number>;
+  };
   /** Channels whose write access changed and must be read again. */
   canSendStale: Record<string, boolean>;
   /** Reaction roles in each channel, by the message they hang on. */
@@ -135,7 +139,7 @@ export const initialState: State = {
   canPin: {},
   canManageMessages: {},
   canSendStale: {},
-  notificationPrefs: { guilds: {}, channels: {} },
+  notificationPrefs: { guilds: {}, channels: {}, expires: {} },
   reactionRoles: {},
   savedIds: {},
   presence: {},

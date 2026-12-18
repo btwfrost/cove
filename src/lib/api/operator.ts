@@ -197,13 +197,33 @@ export const operatorApi = {
 
   notificationPrefs: () =>
     request<{
-      levels: { guildId: string; channelId: string | null; level: string }[];
+      levels: {
+        guildId: string;
+        channelId: string | null;
+        level: string;
+        expiresAt: number | null;
+      }[];
     }>('/notification-prefs'),
-  setNotificationPref: (body: { guildId: string; channelId?: string; level: string }) =>
-    request<{ ok: true; guildId: string; channelId: string | null; level: string }>(
-      '/notification-prefs',
-      { method: 'PUT', body: json(body) },
-    ),
+  setNotificationPref: (body: {
+    guildId: string;
+    channelId?: string;
+    level: string;
+    durationMinutes?: number;
+  }) =>
+    request<{
+      ok: true;
+      guildId: string;
+      channelId: string | null;
+      level: string;
+      expiresAt: number | null;
+    }>('/notification-prefs', { method: 'PUT', body: json(body) }),
+  resetNotificationPref: (body: { guildId: string; channelId?: string }) => {
+    const query = new URLSearchParams({ guildId: body.guildId });
+    if (body.channelId) query.set('channelId', body.channelId);
+    return request<{ ok: true }>(`/notification-prefs?${query.toString()}`, {
+      method: 'DELETE',
+    });
+  },
   mentions: () => request<{ unread: number; mentions: MentionItem[] }>('/mentions'),
   markMentionsRead: (ids?: string[]) =>
     request<{ ok: true }>('/mentions/read', {

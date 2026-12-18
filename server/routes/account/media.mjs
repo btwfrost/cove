@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { one, run } from '../../db.mjs';
+import { all, one, run } from '../../db.mjs';
 import { readToken, userByToken } from '../../auth.mjs';
 import { saveMedia } from '../../mediaStore.mjs';
 import { getObject } from '../../r2.mjs';
@@ -260,8 +260,8 @@ export function registerMediaRoutes(router, express, deps) {
       if (!viewer) return fail(res, 401, 'Sign in first.');
       // Being signed in is not enough: the viewer must be in the channel or the
       // conversation that holds this picture, or know someone who is.
-      const channel = await one(
-        'SELECT c.id, c.guild_id FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.media_id = $1 OR $1 = ANY(m.media_ids) LIMIT 1',
+      const channels = await all(
+        'SELECT DISTINCT c.id, c.guild_id FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.media_id = $1 OR $1 = ANY(m.media_ids)',
         [req.params.id],
       );
       const dm = await one(
@@ -272,10 +272,19 @@ export function registerMediaRoutes(router, express, deps) {
           LIMIT 1`,
         [req.params.id, viewer.id],
       );
-      if (channel) {
-        // Membership is not enough: the channel may be hidden from this member.
-        const seen = await channelAccess(channel.id, channel.guild_id, viewer.id, 'viewChannel');
-        if (!seen.ok) return fail(res, 403, 'Not yours to see.');
+      if (channels.length > 0) {
+        // A forwarded copy gives the same file a new home. Allow any viewer
+        // who can see at least one channel that holds the file, not only the
+        // first row the database returns.
+        let allowed = false;
+        for (const channel of channels) {
+          const seen = await channelAccess(channel.id, channel.guild_id, viewer.id, 'viewChannel');
+          if (seen.ok) {
+            allowed = true;
+            break;
+          }
+        }
+        if (!allowed) return fail(res, 403, 'Not yours to see.');
       } else if (!dm && row.owner_id !== viewer.id) {
         // Not sent in a chat and not the uploader: nobody else may look.
         return fail(res, 403, 'Not yours to see.');

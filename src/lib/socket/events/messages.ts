@@ -27,7 +27,7 @@ export function handleMessageCreate(payload: Record<string, unknown>) {
   }
   // Notify for a channel that was never opened too. The message list is
   // loaded later, but the mention and its sound must not wait for that.
-  if (author && author.id !== state.user?.id) {
+  if (author && author.id !== state.user?.id && !message.forwardedFrom) {
     const handle = state.user?.username.toLowerCase() ?? '';
     const mentioned = handle ? message.content.toLowerCase().includes(`@${handle}`) : false;
     const watching = !document.hidden && state.activeChannelId === message.channelId;

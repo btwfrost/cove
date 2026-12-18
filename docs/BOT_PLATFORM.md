@@ -201,7 +201,7 @@ create webhooks for text channels in Server settings → Webhooks or over HTTP:
   invalidates the old one.
 - `DELETE /api/guilds/:guildId/webhooks/:webhookId` deletes the webhook.
 
-External services post to the URL with no Cove session:
+External services post, edit and delete with no Cove session:
 
 ```sh
 curl -X POST "https://covevoice.com/api/webhooks/<id>/<token>" \
@@ -220,6 +220,13 @@ curl -X POST "https://covevoice.com/api/webhooks/<id>/<token>" \
   with a WEBHOOK badge in chat, and store the sanitized embeds on the message.
 - Webhook create, rotate and delete write audit rows (`webhook_create`,
   `webhook_token`, `webhook_delete`).
+- `PATCH /api/webhooks/:id/:token/messages/:messageId` edits text and/or
+  embeds on a message that webhook posted. `DELETE` on the same path deletes
+  it. Both need the current token, and a message that is not linked to this
+  webhook answers 404. Edits use the same actor, permission, timeout and ping
+  checks as a post; edits are limited to 60 per 10 seconds and broadcast
+  `message:update`; deletes broadcast `message:delete` and are limited to 60
+  per 10 seconds. Deleting the webhook leaves its old messages in history.
 
 ## Gateway example
 
@@ -252,8 +259,7 @@ ws.on('message', async (raw) => {
 
 - Multi-select menus, user/message context menu commands, and component
   messages with files or polls.
-- Editing or deleting messages through a webhook URL, webhook threads/forum
-  posts and webhook follow-ups.
+- Webhook threads/forum posts and webhook follow-ups.
 - Per-server bot command permissions and command scope management.
 - Gateway sharding, presence updates and outbound bot WebSocket connections.
 - Bot marketplace, reviews and paid bots.

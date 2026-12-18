@@ -40,9 +40,11 @@ export function registerBootstrapRoutes(router, deps) {
         list.filter(Boolean),
       ),
       all('SELECT channel_id, last_read_at FROM reads WHERE user_id = $1', [userId]),
-      all('SELECT guild_id, channel_id, level FROM notification_prefs WHERE user_id = $1', [
-        userId,
-      ]),
+      all(
+        `SELECT guild_id, channel_id, level, expires_at FROM notification_prefs
+          WHERE user_id = $1 AND (expires_at IS NULL OR expires_at > $2)`,
+        [userId, Date.now()],
+      ),
       one(
         `SELECT created_at, invite_shared_at, appearance, server_layout,
                 (EXISTS (SELECT 1 FROM messages WHERE author_id = $1)
@@ -110,14 +112,17 @@ export function registerBootstrapRoutes(router, deps) {
     // The browser needs the same notice choices the server uses for a push, so
     // a muted channel is quiet in the tab too. Only current servers and channels
     // travel; a stale row cannot leak a name.
-    const notificationPrefs = { guilds: {}, channels: {} };
+    const notificationPrefs = { guilds: {}, channels: {}, expires: {} };
     for (const row of prefRows) {
       if (!guilds.some((guild) => guild.id === row.guild_id)) continue;
+      const key = row.channel_id || row.guild_id;
       if (row.channel_id) {
-        if (visibleChannels.has(row.channel_id)) notificationPrefs.channels[row.channel_id] = row.level;
+        if (!visibleChannels.has(row.channel_id)) continue;
+        notificationPrefs.channels[row.channel_id] = row.level;
       } else {
         notificationPrefs.guilds[row.guild_id] = row.level;
       }
+      if (row.expires_at != null) notificationPrefs.expires[key] = Number(row.expires_at);
     }
 
     const operatorName = (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();

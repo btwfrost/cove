@@ -386,6 +386,17 @@ export type Message = {
   components?: MessageComponentRow[];
   /** Set when a webhook wrote this message. */
   webhook?: { name: string; avatarUrl: string | null } | null;
+  /** Source details when this message is a forward of another message. */
+  forwardedFrom?: {
+    messageId: string;
+    channelId: string;
+    channelName: string;
+    guildId: string | null;
+    guildName: string | null;
+    authorId: string;
+    authorName: string;
+    createdAt: number;
+  } | null;
 };
 
 export type MessageButton = {
@@ -543,6 +554,7 @@ export type Bootstrap = {
   notificationPrefs?: {
     guilds: Record<string, string>;
     channels: Record<string, string>;
+    expires?: Record<string, number>;
   };
   /** Messages this account saved, so a bookmark reads the right state at once. */
   savedIds?: string[];
@@ -791,6 +803,7 @@ export type ModalState =
   | { kind: 'schedule'; scope: 'channel' | 'dm'; targetId: string; initial: string }
   | { kind: 'hangouts' }
   | { kind: 'notifications'; guildId: string; channelId?: string; label: string }
+  | { kind: 'forward'; messageId: string }
   | { kind: 'inbox' }
   | {
       kind: 'report';

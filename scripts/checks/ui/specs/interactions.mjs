@@ -270,6 +270,61 @@ export async function checkInteractions(ctx) {
           ),
           'the original notice choice is restored',
         );
+        note(
+          (await notificationsDialog
+            .getByRole('button', { name: 'Mentions', exact: true })
+            .count()) > 0,
+          'the Notifications dialog shows the Mentions choice',
+        );
+        const muteButton = notificationsDialog.getByRole('button', {
+          name: 'Mute 1 hour',
+          exact: true,
+        });
+        const muteShown = await visible(muteButton, 4000);
+        note(muteShown, 'the Notifications dialog offers timed mutes');
+        if (muteShown) {
+          const muteSaved = page.waitForResponse(
+            (response) =>
+              response.url().endsWith('/api/notification-prefs') &&
+              response.request().method() === 'PUT' &&
+              response.ok(),
+            { timeout: 10000 },
+          );
+          await muteButton.click();
+          const muteResponse = await muteSaved.catch(() => null);
+          let muteBody = null;
+          try {
+            muteBody = muteResponse?.request().postDataJSON();
+          } catch {
+            muteBody = null;
+          }
+          note(
+            Boolean(muteResponse?.ok()) &&
+              muteBody?.level === 'none' &&
+              muteBody?.durationMinutes === 60,
+            'a timed mute saves its level and duration',
+          );
+          const resetButton = notificationsDialog.getByRole('button', {
+            name: 'Use server default',
+            exact: true,
+          });
+          const resetShown = await visible(resetButton, 5000);
+          note(resetShown, 'a channel override offers Use server default');
+          if (resetShown) {
+            const resetSaved = page.waitForResponse(
+              (response) =>
+                response.url().includes('/api/notification-prefs?') &&
+                response.request().method() === 'DELETE' &&
+                response.ok(),
+              { timeout: 10000 },
+            );
+            await resetButton.click();
+            note(
+              await resetSaved.then((response) => response.ok()).catch(() => false),
+              'the channel override can return to the server default',
+            );
+          }
+        }
         await page.keyboard.press('Escape');
         note(await hidden(notificationsDialog, 5000), 'Escape closes the Notifications dialog');
       }

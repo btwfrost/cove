@@ -71,6 +71,11 @@ export const messagesApi = {
   editMessage: (id: string, content: string) =>
     request<{ message: Message }>(`/messages/${id}`, { method: 'PATCH', body: json({ content }) }),
   deleteMessage: (id: string) => request<{ ok: true }>(`/messages/${id}`, { method: 'DELETE' }),
+  forwardMessage: (id: string, channelId: string) =>
+    request<{ message: Message }>(`/messages/${id}/forward`, {
+      method: 'POST',
+      body: json({ channelId }),
+    }),
   react: (id: string, emoji: string) =>
     request<{ message: Message; role: { id: string; name: string } | null; granted: boolean }>(
       `/messages/${id}/reactions`,

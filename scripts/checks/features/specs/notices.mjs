@@ -120,4 +120,65 @@ export async function runMentionAndNoticeChecks(ctx) {
     body: { guildId: guild.id, level: 'sometimes' },
   });
   assert.equal(badPref.status, 400, 'a made-up level is refused');
+
+  // Mentions-only and a timed mute store an end time. An expired row is
+  // ignored, and the reset call removes a channel override.
+  const timedPref = await apiFetch(base, '/api/notification-prefs', {
+    method: 'PUT',
+    cookie: member,
+    body: { guildId: guild.id, channelId: general.id, level: 'mentions', durationMinutes: 60 },
+  });
+  assert.equal(timedPref.status, 200, `timed pref: ${JSON.stringify(timedPref.data)}`);
+  assert.equal(timedPref.data.level, 'mentions');
+  assert.ok(Number(timedPref.data.expiresAt) > Date.now(), 'a timed mute gets an end time');
+  const beforeExpiry = await apiFetch(base, '/api/notification-prefs', { cookie: member });
+  const activeRow = beforeExpiry.data.levels.find(
+    (row) => row.guildId === guild.id && row.channelId === general.id,
+  );
+  assert.equal(activeRow?.level, 'mentions');
+  assert.equal(activeRow?.expiresAt, timedPref.data.expiresAt, 'the end time is listed');
+  const badDuration = await apiFetch(base, '/api/notification-prefs', {
+    method: 'PUT',
+    cookie: member,
+    body: { guildId: guild.id, channelId: general.id, level: 'none', durationMinutes: 0 },
+  });
+  assert.equal(badDuration.status, 400, 'a bad mute time is refused');
+  await db.run(
+    "UPDATE notification_prefs SET expires_at = $1 WHERE user_id = $2 AND guild_id = $3 AND channel_id = $4",
+    [Date.now() - 1000, memberId, guild.id, general.id],
+  );
+  const expired = await apiFetch(base, '/api/notification-prefs', { cookie: member });
+  assert.ok(
+    !expired.data.levels.some((row) => row.channelId === general.id),
+    'an expired override is not listed',
+  );
+  const resetPref = await apiFetch(
+    base,
+    `/api/notification-prefs?guildId=${guild.id}&channelId=${general.id}`,
+    { method: 'DELETE', cookie: member },
+  );
+  assert.equal(resetPref.status, 200, `reset pref: ${JSON.stringify(resetPref.data)}`);
+  const afterReset = await apiFetch(base, '/api/notification-prefs', { cookie: member });
+  assert.equal(afterReset.data.levels.length, 0, 'the reset removes the saved override');
+
+  // A timed server mute is also carried in bootstrap with its end time so an
+  // open tab can fall back without a reload.
+  const timedServer = await apiFetch(base, '/api/notification-prefs', {
+    method: 'PUT',
+    cookie: member,
+    body: { guildId: guild.id, level: 'none', durationMinutes: 60 },
+  });
+  assert.equal(timedServer.status, 200);
+  const bootTimed = await apiFetch(base, '/api/bootstrap?messages=0', { cookie: member });
+  assert.equal(bootTimed.status, 200);
+  assert.equal(bootTimed.data.notificationPrefs?.guilds?.[guild.id], 'none');
+  assert.equal(
+    bootTimed.data.notificationPrefs?.expires?.[guild.id],
+    timedServer.data.expiresAt,
+    'bootstrap carries the server mute end time',
+  );
+  await apiFetch(base, `/api/notification-prefs?guildId=${guild.id}`, {
+    method: 'DELETE',
+    cookie: member,
+  });
 }

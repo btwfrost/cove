@@ -66,7 +66,7 @@ export function applyBootstrap(data: Bootstrap) {
       ? { ...known.canManageMessages, [initial.channelId]: initial.canManageMessages === true }
       : known.canManageMessages,
     canSendStale,
-    notificationPrefs: data.notificationPrefs ?? { guilds: {}, channels: {} },
+    notificationPrefs: data.notificationPrefs ?? { guilds: {}, channels: {}, expires: {} },
     savedIds: Object.fromEntries((data.savedIds ?? []).map((id) => [id, true] as const)),
     siteOrigin: data.siteOrigin ?? null,
     presence,

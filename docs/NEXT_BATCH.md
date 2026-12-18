@@ -7,6 +7,15 @@ by impact per day of work. Nothing here is a promise; the full map is in
 
 ## Already done in the recent batches
 
+- **Webhook edit/delete, notice expiry and forwarding**: webhook URLs can edit
+  and delete messages that webhook posted, with the same actor checks as a
+  post. Server and channel notice choices support On, Mentions and Off;
+  channel overrides can reset to the server default or mute for 1 hour to 1
+  week, and expired mutes fall back to the server choice. The Forward action
+  on a channel message opens a searchable text-channel picker, copies text,
+  embeds and files with a source snapshot, checks target permissions,
+  timeout, screening and AutoMod, and sends no new mention notices.
+  See [`DISCORD_PARITY.md`](DISCORD_PARITY.md).
 - **Modals, OAuth2 install and gateway intents**: bot slash commands and
   component interactions can answer with a modal (one to five text inputs);
   the app opens the form, submits values and dispatches `INTERACTION_CREATE`
@@ -82,7 +91,8 @@ webhooks, embeds, commands and interactions exist.
 3. **Announcement channels and crossposting**: follow a channel from another
    server and publish messages into it.
 4. **Per-channel notification overrides**: all messages / mentions only /
-   none / mute with expiry, plus per-category defaults.
+   none / mute with expiry are done per server and channel; per-category
+   defaults remain.
 5. **Welcome screen extras**: a recommended channel, per-channel welcome cards
    and a guided setup checklist.
 
@@ -105,28 +115,29 @@ spike should prove media capacity before committing to every region.
 1. **Moderation extras**: timeouts with a reason, scheduled unban, warning
    system, ban appeals inbox.
 2. **Audit log improvements**: filters, search, before/after diffs, export.
-3. **Message forwarding** and richer markdown (`<t:...>` timestamps, lists,
-   code highlighting).
+3. Richer markdown (`<t:...>` timestamps, lists, code highlighting); message
+   forwarding to server text channels is done (direct messages remain).
 4. **Per-user soundboards** with a preview inside the picker and personal
    clips that play through the same server length check.
 5. **Inbox tabs**: unread, mentions and scheduled in one Inbox page.
 
 ## Recommendation for the next batch
 
-Finish the rest of **Batch A** (webhook message edit/delete, context menu
-commands, per-server command permissions) or start **Batch C (SFU browser
-transport on top of the token endpoint)**. The bot platform now has
-components, modals, OAuth2 install, intents and resume; the SFU transport is
-the biggest remaining scale limit and now has a token endpoint to build on.
+Finish the rest of **Batch A** (context menu commands and per-server command
+permissions) or start **Batch C (SFU browser transport on top of the token
+endpoint)**. The bot platform now has components, modals, OAuth2 install,
+intents, resume and webhook message edit/delete; the SFU transport is the
+biggest remaining scale limit and now has a token endpoint to build on.
 
 ## What still blocks a literal 1:1 clone
 
 - SFU voice has token minting only: voice is still a mesh, so rooms cap at 8
   and stages at 16; no browser SFU transport, SFU webhooks or kick API yet.
-- Bot gateway, components, modals, OAuth2 install and intents exist; no bot
-  marketplace, reviews, paid bots, context menu commands or per-server command
-  permissions yet. Webhooks cannot edit or delete messages.
-- No stage text chat, announcement channels, full thread browser or boosts.
+- Bot gateway, components, modals, OAuth2 install, intents and webhook
+  message edit/delete exist; no bot marketplace, reviews, paid bots, context
+  menu commands or per-server command permissions yet.
+- No stage text chat, announcement channels, full thread browser, per-category
+  notification defaults, forwarding to direct messages or boosts.
 - No native mobile apps or macOS/Linux desktop builds yet.
 - Discord's scale, safety operations, localization and monetisation systems
   are much larger than a single batch; the roadmap lists them by phase.

@@ -3,6 +3,7 @@ import {
   BadgeCheck,
   Bookmark,
   Flag,
+  Forward,
   Pencil,
   Pin,
   Reply,
@@ -128,6 +129,14 @@ export function MessageToolbar({
       {!message.dmId && !editing && !message.pending && onReply ? (
         <ToolButton title="Reply" onClick={onReply}>
           <Reply size={14} />
+        </ToolButton>
+      ) : null}
+      {!message.dmId && !editing && !message.pending ? (
+        <ToolButton
+          title="Forward"
+          onClick={() => openModal({ kind: 'forward', messageId: message.id })}
+        >
+          <Forward size={14} />
         </ToolButton>
       ) : null}
       {isOwn && !editing && !message.poll ? (

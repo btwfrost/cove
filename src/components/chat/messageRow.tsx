@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BadgeCheck, Bookmark, Pin, Reply } from 'lucide-react';
+import { BadgeCheck, Bookmark, Forward, Pin, Reply } from 'lucide-react';
 import { api } from '../../lib/api';
 import { setSavedLocal, toast, useApp } from '../../lib/store';
 import {
@@ -292,6 +292,20 @@ export function MessageRow({
                 >
                   <Pin size={11} />
                 </span>
+              ) : null}
+              {message.forwardedFrom ? (
+                <div className="mb-0.5 flex min-w-0 items-center gap-1.5 text-[13px] leading-[18px] text-[#b5bac1]">
+                  <Forward size={12} className="shrink-0" />
+                  <span className="truncate">
+                    Forwarded from{' '}
+                    <span className="font-medium text-[#dbdee1]">
+                      #{message.forwardedFrom.channelName}
+                    </span>
+                    {message.forwardedFrom.guildName
+                      ? ` in ${message.forwardedFrom.guildName}`
+                      : ''}
+                  </span>
+                </div>
               ) : null}
               {message.replyTo ? (
                 <div className="mb-0.5 flex min-w-0 items-center gap-1.5 text-[13px] leading-[18px] text-[#b5bac1]">

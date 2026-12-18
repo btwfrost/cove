@@ -19,7 +19,9 @@ const LIMITS = {
   // total and 152.8 KB for the largest file.
   // Modals, OAuth2 install and intents measured 280.4 KB total; the bots page
   // and install page are now lazy chunks, and the largest file is 148.7 KB.
-  totalKb: 282,
+  // Webhook edits, notice expiry and forwarding measured 282.5 KB total and
+  // 149.5 KB for the largest file; the forward picker is a lazy chunk.
+  totalKb: 284,
   fileKb: 155,
 };
 

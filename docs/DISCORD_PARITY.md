@@ -24,7 +24,9 @@ exist in Cove. For the full gap list and the phased plan to get closer to a
 | **Onboarding and membership screening** | Onboarding tab in Server settings: up to 20 server rules and up to 5 join questions with 2–6 answers. When screening is on, a plain member must accept the rules and answer every question before posting, editing a message, creating or voting in polls, scheduling messages, creating forum posts, typing or joining voice; open tabs update live when the rules change, and a scheduled message due after a reset is dropped. Saving rules or questions clears earlier acceptances. Owner and admin accounts are exempt. Audited (`onboarding_rules`, `onboarding_questions`, `onboarding_settings`) |
 | **Stage channels** | Create a stage from Server settings → Overview ("New stage") or the channel menu. The first person in an open stage is a speaker; later joiners are muted listeners. Listeners raise or lower a hand; raised hands form an ordered speaker queue (`Speaker queue · N`, positions `#1`, `#2`, ...), and anyone who can manage channels can invite a listener to speak (up to 8 speakers) from the queue or audience list, or move a speaker to the audience (muted). A raised hand keeps its place until it is lowered or the listener is moved to the stage. Seats, roles and queue times update live, including across machines. |
 | **Welcome screen** | Server settings → Welcome turns on a member dialog with a description (up to 300 characters) and up to 8 featured channels with short notes (up to 120 characters). Members see channel links and Continue to server; dismissing it is remembered per account and server. Hidden channels are filtered for each member, changes update open tabs live (`guild:welcome`), and saves are audited (`welcome_update`). |
-| **Incoming webhooks and embeds** | Server settings → Webhooks creates up to 10 incoming webhooks for text channels, shows the token URL once, rotates the token and deletes the webhook. `POST /api/webhooks/:id/:token` posts content and up to 10 embeds (title, description, link, colour, author, footer, image, thumbnail, timestamp, up to 25 fields) with optional username/avatar, using the maker's channel permissions or the owner's, rate limited and audited (`webhook_create`, `webhook_token`, `webhook_delete`). Unsafe URLs are dropped. Chat renders embeds as cards; bot message send and interaction responses accept embeds too. |
+| **Incoming webhooks and embeds** | Server settings → Webhooks creates up to 10 incoming webhooks for text channels, shows the token URL once, rotates the token and deletes the webhook. `POST /api/webhooks/:id/:token` posts content and up to 10 embeds (title, description, link, colour, author, footer, image, thumbnail, timestamp, up to 25 fields) with optional username/avatar, using the maker's channel permissions or the owner's, rate limited and audited (`webhook_create`, `webhook_token`, `webhook_delete`). `PATCH` and `DELETE` on `/api/webhooks/:id/:token/messages/:messageId` edit or delete messages that webhook posted, under the same actor checks. Unsafe URLs are dropped. Chat renders embeds as cards; bot message send and interaction responses accept embeds too. |
+| **Message forwarding** | The Forward action on a server channel message opens a searchable text-channel picker. The server checks access to the source, target send rights, timeout, screening and AutoMod, then copies content, embeds and files with a source snapshot (`forwardedFrom`). Chat shows "Forwarded from #channel in Server" above the copy; forwards send no new mention notices. Direct-message forwarding is not built. |
+| **Notice choices and timed mute** | Server and channel notice choices support On, Mentions and Off. Channel overrides can reset to the server default or mute for 1 hour, 8 hours, 1 day or 1 week (`expires_at`). Expired mutes fall back to the server choice for pushes and bootstrap state. Per-category defaults are not built. |
 | **Membership review queue** | With screening on, owners/admins turn on "Review new members before they can post". A member who accepts the rules and answers the join questions waits with a "Waiting for approval" screen, a chat banner and no composer. Server settings → Onboarding lists each pending request with the member's answers and Approve/Deny buttons; approval opens posting and sends a live notice, denial removes the member with a live notice and audit rows (`onboarding_approve`, `onboarding_deny`). Turning review off accepts waiting members; changing rules restarts pending requests. |
 | Bots | Bot accounts, tokens, profiles, public bot directory, **bot gateway** on `/ws` (token auth, `bot:ready` with `sessionId` and `intents`, heartbeat, `resume` with missed-event replay, sequenced `MESSAGE_CREATE`/`UPDATE`/`DELETE` and `INTERACTION_CREATE` dispatches), **gateway intents** (messages `1`, interactions `2`, both `3`, none `0`) filtering dispatches and replay, **slash commands** with options/choices/autocomplete (`/api/bot/commands`), a `/` command picker with choice and autocomplete menus, **message components** (buttons and select menus on bot messages, component interactions, update-in-place responses), **modals** (one to five text inputs, targeted `modal:open`, `modal_submit` interactions, update-in-place answers), **OAuth2 install** (client id/secret, redirect URIs, `/oauth2/authorize` approval page, one-time code exchange for a 30-day Bearer token), one-time interaction responses that post as the bot, and embeds on bot messages and responses; see [`BOT_PLATFORM.md`](BOT_PLATFORM.md) |
 | SFU voice | Plan in [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md) plus **join token minting**: `POST /api/channels/:channelId/voice/sfu-token` returns a two-hour HS256 LiveKit-compatible JWT for voice/stage channels when `SFU_URL`, `SFU_API_KEY` and `SFU_API_SECRET` are set, after access, screening and timeout checks (`canPublish: false` for stage listeners unless the stage is empty or they already speak). Media is still a peer-to-peer mesh; the browser SFU transport, SFU webhooks and kick API are not built. |
@@ -36,10 +38,10 @@ These are real gaps. They are listed in the order we plan to add them. The
 full brainstorm with phases is in
 [`DISCORD_1_1_ROADMAP.md`](DISCORD_1_1_ROADMAP.md).
 
-1. **Bot platform depth**: webhooks, embeds, slash commands, components,
-   modals, command choices/autocomplete, OAuth2 install, gateway resume and
-   intents exist, but user/message context menu commands, per-server command
-   permissions, webhook message edit/delete and marketplace
+1. **Bot platform depth**: webhooks (including message edit/delete), embeds,
+   slash commands, components, modals, command choices/autocomplete, OAuth2
+   install, gateway resume and intents exist, but user/message context menu
+   commands, per-server command permissions and marketplace
    discovery/reviews/paid bots are still missing. See
    [`BOT_PLATFORM.md`](BOT_PLATFORM.md).
 2. **Sticker packs and Nitro extras**: server stickers exist (static and
@@ -69,16 +71,13 @@ full brainstorm with phases is in
 
 ## Next feature batch
 
-This batch landed **bot modals** (text-input forms opened by commands or
-component interactions, with targeted `modal:open` and `modal_submit`
-interactions), **OAuth2 bot install** (client secret, redirect URIs and
-install link in `/bots`, `/oauth2/authorize` approval page, one-time code
-exchange for a 30-day Bearer token) and **gateway intents** (messages and
-interactions bits that filter live dispatches and resume replay). The
-brainstorm for the next batch is in [`NEXT_BATCH.md`](NEXT_BATCH.md): webhook
-edit/delete and per-server command permissions; the SFU phase 1 browser
-transport; thread browser, announcement channels and per-channel
-notifications.
+This batch landed **webhook message edit/delete**, **notice choices with
+timed mute and reset** (On/Mentions/Off, 1 hour to 1 week mute, expired mutes
+fall back) and **server channel message forwarding** with a source snapshot
+and target checks. The brainstorm for the next batch is in
+[`NEXT_BATCH.md`](NEXT_BATCH.md): context menu commands and per-server command
+permissions; the SFU phase 1 browser transport; thread browser and
+announcement channels.
 
 The full list of what is done and what is missing stays in
 [`DISCORD_PARITY.md`](DISCORD_PARITY.md).

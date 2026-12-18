@@ -72,8 +72,12 @@ export function unreadChannelRows(state: State): UnreadChannelRow[] {
 
 export function noticeMuted(guildId: string | null, channelId: string) {
   const prefs = store.get().notificationPrefs;
-  const level = prefs.channels[channelId] ?? (guildId ? prefs.guilds[guildId] : undefined) ?? 'all';
-  return level === 'none';
+  const now = Date.now();
+  const active = (key: string, level: string | undefined) =>
+    level !== undefined && (!prefs.expires?.[key] || prefs.expires[key] > now);
+  if (active(channelId, prefs.channels[channelId])) return prefs.channels[channelId] === 'none';
+  if (guildId && active(guildId, prefs.guilds[guildId])) return prefs.guilds[guildId] === 'none';
+  return false;
 }
 
 export function incomingRequests(state: State) {

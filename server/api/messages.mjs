@@ -75,6 +75,7 @@ export function shapeMessage(row, reactions, extra = {}) {
     webhook: row.webhook_name
       ? { name: row.webhook_name, avatarUrl: row.webhook_avatar_url ?? null }
       : null,
+    forwardedFrom: row.forwarded_from ?? null,
   };
 }
 
