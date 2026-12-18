@@ -7,6 +7,7 @@ import { channelAccess, BITS } from '../../perms.mjs';
 import { bumpOnce } from '../../metrics.mjs';
 import { pollsFor } from '../../messagePage.mjs';
 import { publicUserFromSession } from '../../public.mjs';
+import { needsScreening } from '../../screening.mjs';
 
 /** Poll creation and voting. */
 export function registerPolls(router, ctx) {
@@ -32,6 +33,9 @@ export function registerPolls(router, ctx) {
     if (channel.type !== 'text') return fail(res, 400, 'Polls only work in text channels.');
     if (await memberIsTimedOut(channel, req.user.id)) {
       return fail(res, 403, 'You are timed out in this server.');
+    }
+    if (await needsScreening(channel.guild_id, req.user.id)) {
+      return fail(res, 403, 'Accept the server rules before posting.');
     }
     const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
     if (!access.ok) return fail(res, access.status, access.error);
@@ -138,9 +142,12 @@ export function registerPolls(router, ctx) {
     const channel = await channelVisible(row.channel_id, req.user.id);
     if (!channel) return fail(res, 404, 'Poll not found.');
     // Discord lets anyone who can see the channel vote, even in a read-only
-    // channel. A timeout still stops voting.
+    // channel. A timeout still stops voting, and so does unaccepted screening.
     if (await memberIsTimedOut(channel, req.user.id)) {
       return fail(res, 403, 'You are timed out in this server.');
+    }
+    if (await needsScreening(channel.guild_id, req.user.id)) {
+      return fail(res, 403, 'Accept the server rules before voting.');
     }
     const optionIndex = Number(req.body?.optionIndex);
     const optionCount = Array.isArray(row.options) ? row.options.length : 0;

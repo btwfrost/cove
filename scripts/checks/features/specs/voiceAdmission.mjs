@@ -218,6 +218,74 @@ export async function runVoiceAdmissionChecks(ctx) {
       10000);
     assert.equal((await members(baseA, newRoom)).includes(mover.id), true);
 
+    // A stage on machine A moves the seat of a listener on machine B.
+    const stageMade = await apiFetch(baseA, `/api/guilds/${guild.id}/channels`, {
+      method: 'POST', cookie: moderator.cookie, body: { name: 'Cross stage', type: 'stage' },
+    });
+    assert.equal(stageMade.status, 201, JSON.stringify(stageMade.data));
+    const crossStage = stageMade.data.channel.id;
+    const stageSeat = async (personId) => {
+      const response = await fetch(`${baseB}/internal/voice`, {
+        headers: { 'x-cove-bus': SECRET },
+      });
+      const data = await response.json();
+      return data.members.find(
+        (entry) => entry.channelId === crossStage && entry.userId === personId,
+      );
+    };
+    const modSocket = await open(baseA, moderator);
+    const listener = await user('listener');
+    await joinServer(listener);
+    const listenerB = await open(baseB, listener);
+    modSocket.clear();
+    modSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: crossStage }));
+    const modJoined = await voiceResult(modSocket, crossStage);
+    assert.equal(modJoined.stageRole, 'speaker', 'the first joiner speaks on its machine');
+    listenerB.clear();
+    listenerB.ws.send(JSON.stringify({ type: 'voice:join', channelId: crossStage }));
+    const listenerJoined = await listenerB.next(
+      (event) => event.type === 'voice:joined' && event.channelId === crossStage,
+      10000,
+    );
+    assert.equal(listenerJoined.stageRole, 'listener', 'a later joiner listens across machines');
+    // A listener on B cannot unmute; the server keeps the seat muted.
+    modSocket.clear();
+    listenerB.ws.send(JSON.stringify({ type: 'voice:state', channelId: crossStage, muted: false }));
+    const keptMuted = await modSocket.next(
+      (event) => event.type === 'voice:state' &&
+        event.channelId === crossStage && event.userId === listener.id,
+      6000,
+    );
+    assert.equal(keptMuted.muted, true, 'a listener on another machine stays muted');
+    // A moderator on A invites the listener on B to speak.
+    modSocket.clear();
+    listenerB.clear();
+    modSocket.ws.send(JSON.stringify({
+      type: 'voice:stage', channelId: crossStage, action: 'invite', targetId: listener.id,
+    }));
+    const promoted = await listenerB.next(
+      (event) => event.type === 'voice:stage' &&
+        event.channelId === crossStage && event.userId === listener.id && event.stageRole === 'speaker',
+      6000,
+    );
+    assert.equal(promoted.stageRole, 'speaker', 'invite reaches the other machine');
+    assert.equal((await stageSeat(listener.id))?.stageRole, 'speaker', 'the remote seat becomes a speaker');
+    // Send the speaker back to the audience; the remote seat is muted there.
+    modSocket.clear();
+    listenerB.clear();
+    modSocket.ws.send(JSON.stringify({
+      type: 'voice:stage', channelId: crossStage, action: 'audience', targetId: listener.id,
+    }));
+    const demoted = await listenerB.next(
+      (event) => event.type === 'voice:stage' &&
+        event.channelId === crossStage && event.userId === listener.id && event.stageRole === 'listener',
+      6000,
+    );
+    assert.equal(demoted.muted, true, 'moving to the audience mutes the remote seat');
+    const movedSeat = await stageSeat(listener.id);
+    assert.equal(movedSeat?.stageRole, 'listener');
+    assert.equal(movedSeat?.muted, true, 'the remote machine stores the listener muted');
+
     await stop(peerB);
     peerB = null;
     const offlineChannel = await createVoice('Peer offline');

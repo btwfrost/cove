@@ -35,6 +35,9 @@ const ACTION_LABEL: Record<string, string> = {
   sticker_update: 'Changed a sticker',
   sticker_delete: 'Deleted a sticker',
   sound_create: 'Added a sound',
+  onboarding_rules: 'Changed the server rules',
+  onboarding_questions: 'Changed the join questions',
+  onboarding_settings: 'Changed membership screening',
   sound_update: 'Changed a sound',
   sound_delete: 'Deleted a sound',
 };

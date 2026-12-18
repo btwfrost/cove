@@ -10,6 +10,9 @@ import type {
   GuildEvent,
   GuildEventRsvp,
   GuildMember,
+  GuildOnboarding,
+  GuildOnboardingQuestion,
+  GuildRule,
   GuildSound,
   User,
 } from '../types';
@@ -228,4 +231,29 @@ export const guildsApi = {
     }),
   deleteGuildSound: (guildId: string, soundId: string) =>
     request<{ ok: true }>(`/guilds/${guildId}/sounds/${soundId}`, { method: 'DELETE' }),
+  guildOnboarding: (guildId: string) =>
+    request<GuildOnboarding>(`/guilds/${guildId}/onboarding`),
+  saveOnboardingRules: (guildId: string, rules: { title: string; description: string }[]) =>
+    request<{ rules: GuildRule[] }>(`/guilds/${guildId}/onboarding/rules`, {
+      method: 'PUT',
+      body: json({ rules }),
+    }),
+  saveOnboardingQuestions: (
+    guildId: string,
+    questions: { prompt: string; options: string[] }[],
+  ) =>
+    request<{ questions: GuildOnboardingQuestion[] }>(`/guilds/${guildId}/onboarding/questions`, {
+      method: 'PUT',
+      body: json({ questions }),
+    }),
+  setScreening: (guildId: string, screeningEnabled: boolean) =>
+    request<{ screeningEnabled: boolean }>(`/guilds/${guildId}/onboarding`, {
+      method: 'PATCH',
+      body: json({ screeningEnabled }),
+    }),
+  acceptOnboarding: (guildId: string, answers: { questionId: string; optionIndex: number }[]) =>
+    request<{ ok: true; accepted: boolean }>(`/guilds/${guildId}/onboarding/accept`, {
+      method: 'POST',
+      body: json({ answers }),
+    }),
 };

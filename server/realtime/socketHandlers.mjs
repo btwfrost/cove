@@ -3,6 +3,7 @@
 import { run } from '../db.mjs';
 import { broadcastChannel, sendToPeers, setPresence } from '../hub.mjs';
 import { channelAccess } from '../perms.mjs';
+import { needsScreening } from '../screening.mjs';
 import { guildIdForChannel, guildIdsForUser } from '../rooms.mjs';
 import { memberTimedOut } from './roomAccess.mjs';
 import { MAX_MESSAGES_PER_WINDOW, MESSAGE_WINDOW_MS, noteSlowDownClose } from './state.mjs';
@@ -40,6 +41,7 @@ export function createSocketHandler({ ws, user, userId, isBot }) {
           // second, quieter way around a timeout or a hidden channel.
           if (await memberTimedOut(guildId, userId)) return;
           if (!(await channelAccess(channelId, guildId, userId, 'viewChannel')).ok) return;
+          if (await needsScreening(guildId, userId)) return;
           await broadcastChannel(
             channelId,
             guildId,
@@ -66,6 +68,11 @@ export function createSocketHandler({ ws, user, userId, isBot }) {
 
         case 'voice:soundboard': {
           await voice.soundboard(msg);
+          return;
+        }
+
+        case 'voice:stage': {
+          await voice.stage(msg);
           return;
         }
 

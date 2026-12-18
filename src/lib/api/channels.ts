@@ -4,7 +4,7 @@ import { json, request } from './core';
 export const channelsApi = {
   createChannel: (
     guildId: string,
-    body: { name: string; type: 'text' | 'voice' | 'forum'; forumTags?: string[] },
+    body: { name: string; type: 'text' | 'voice' | 'stage' | 'forum'; forumTags?: string[] },
   ) =>
     request<{ channel: Channel }>(`/guilds/${guildId}/channels`, {
       method: 'POST',

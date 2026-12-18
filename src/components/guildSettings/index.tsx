@@ -6,6 +6,7 @@ import { Roles } from './roles';
 import { Emojis } from './emojis';
 import { Stickers } from './stickers';
 import { Sounds } from './sounds';
+import { OnboardingSettings } from './onboarding';
 import { Members } from './members';
 import { Invites } from './invites';
 import { Bans } from './bans';
@@ -20,6 +21,7 @@ type Tab =
   | 'emoji'
   | 'stickers'
   | 'soundboard'
+  | 'onboarding'
   | 'members'
   | 'events'
   | 'automod'
@@ -34,6 +36,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: 'emoji', label: 'Emoji' },
   { id: 'stickers', label: 'Stickers' },
   { id: 'soundboard', label: 'Soundboard' },
+  { id: 'onboarding', label: 'Onboarding' },
   { id: 'members', label: 'Members' },
   { id: 'events', label: 'Events' },
   { id: 'automod', label: 'AutoMod' },
@@ -49,6 +52,7 @@ const TAB_SLUGS: Record<Tab, string> = {
   emoji: '/settings/server/emoji',
   stickers: '/settings/server/stickers',
   soundboard: '/settings/server/soundboard',
+  onboarding: '/settings/server/onboarding',
   members: '/settings/server/members',
   events: '/settings/server/events',
   automod: '/settings/server/automod',
@@ -172,6 +176,7 @@ export function GuildSettings({ initialTab }: { initialTab?: string }) {
             {tab === 'emoji' ? <Emojis guild={guild} /> : null}
             {tab === 'stickers' ? <Stickers guild={guild} /> : null}
             {tab === 'soundboard' ? <Sounds guild={guild} /> : null}
+            {tab === 'onboarding' ? <OnboardingSettings guild={guild} /> : null}
             {tab === 'members' ? <Members guild={guild} /> : null}
             {tab === 'events' ? <Events guild={guild} /> : null}
             {tab === 'automod' ? <AutoMod guild={guild} /> : null}

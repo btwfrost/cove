@@ -24,11 +24,25 @@ export function handleReady(payload: Record<string, unknown>) {
         Boolean(entry.stale),
       );
   }
+  type Seat = {
+    channelId: string;
+    userId: string;
+    muted: boolean;
+    deafened: boolean;
+    stageRole?: 'speaker' | 'listener' | null;
+    handRaised?: boolean;
+  };
   const rooms: Record<string, VoicePeer[]> = {};
-  for (const entry of (payload.voice as { channelId: string; userId: string; muted: boolean; deafened: boolean }[]) ?? []) {
+  for (const entry of (payload.voice as Seat[]) ?? []) {
     rooms[entry.channelId] = [
       ...(rooms[entry.channelId] ?? []),
-      { userId: entry.userId, muted: entry.muted, deafened: entry.deafened },
+      {
+        userId: entry.userId,
+        muted: entry.muted,
+        deafened: entry.deafened,
+        stageRole: entry.stageRole === 'speaker' || entry.stageRole === 'listener' ? entry.stageRole : null,
+        handRaised: Boolean(entry.handRaised),
+      },
     ];
   }
   store.set({ voiceRooms: rooms });
@@ -53,8 +67,15 @@ export function handleReadyRegions(payload: Record<string, unknown>) {
         Boolean(entry.stale),
       );
   }
-  const entries =
-    (payload.voice as { channelId: string; userId: string; muted: boolean; deafened: boolean }[]) ?? [];
+  type Seat = {
+    channelId: string;
+    userId: string;
+    muted: boolean;
+    deafened: boolean;
+    stageRole?: 'speaker' | 'listener' | null;
+    handRaised?: boolean;
+  };
+  const entries = (payload.voice as Seat[]) ?? [];
   if (entries.length === 0) return;
   store.set((state) => {
     const voiceRooms = { ...state.voiceRooms };
@@ -63,7 +84,13 @@ export function handleReadyRegions(payload: Record<string, unknown>) {
       if (room.some((person) => person.userId === entry.userId)) continue;
       voiceRooms[entry.channelId] = [
         ...room,
-        { userId: entry.userId, muted: entry.muted, deafened: entry.deafened },
+        {
+          userId: entry.userId,
+          muted: entry.muted,
+          deafened: entry.deafened,
+          stageRole: entry.stageRole === 'speaker' || entry.stageRole === 'listener' ? entry.stageRole : null,
+          handRaised: Boolean(entry.handRaised),
+        },
       ];
     }
     return { voiceRooms };

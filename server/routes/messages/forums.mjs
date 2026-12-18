@@ -9,6 +9,7 @@ import { deliverChannelMentions } from '../../channelDelivery.mjs';
 import { take, waitSeconds } from '../../rate.mjs';
 import { enforceAutoMod } from '../../automod.mjs';
 import { cleanPostTags, storedTags } from '../../forums.mjs';
+import { needsScreening } from '../../screening.mjs';
 
 const FORUM_SELECT = `SELECT m.*, u.username, u.display_name, u.avatar_color, u.avatar_media_id,
        u.is_bot AS author_is_bot,
@@ -101,6 +102,9 @@ export function registerForums(router, ctx) {
     if (!channel || channel.type !== 'forum') return fail(res, 404, 'Channel not found.');
     if (await memberIsTimedOut(channel, req.user.id)) {
       return fail(res, 403, 'You are timed out in this server.');
+    }
+    if (await needsScreening(channel.guild_id, req.user.id)) {
+      return fail(res, 403, 'Accept the server rules before posting.');
     }
     const access = await channelAccess(channel.id, channel.guild_id, req.user.id, 'sendMessages');
     if (!access.ok) return fail(res, access.status, access.error);

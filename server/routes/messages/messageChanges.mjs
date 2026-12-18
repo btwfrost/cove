@@ -3,6 +3,7 @@ import { broadcastChannel } from '../../hub.mjs';
 import { messageText } from '../../text.mjs';
 import { channelAccess, needsAdminTwoFactor, BITS } from '../../perms.mjs';
 import { enforceAutoMod } from '../../automod.mjs';
+import { needsScreening } from '../../screening.mjs';
 
 /** The base role and highest made-role position for one member. */
 async function memberRank(guildId, userId) {
@@ -62,6 +63,9 @@ export function registerMessageChanges(router, ctx) {
     if (!canSend.ok) return fail(res, 403, 'You cannot send messages here.');
     if (await memberIsTimedOut(channel, req.user.id)) {
       return fail(res, 403, 'You are timed out in this server.');
+    }
+    if (channel.guild_id && (await needsScreening(channel.guild_id, req.user.id))) {
+      return fail(res, 403, 'Accept the server rules before editing messages.');
     }
     if (channel.type === 'forum' && row.parent_id) {
       const parent = await one('SELECT forum_locked FROM messages WHERE id = $1', [row.parent_id]);

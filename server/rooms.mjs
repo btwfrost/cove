@@ -2,17 +2,25 @@ import { all, one } from './db.mjs';
 import { forgetRemoteVoice, remoteVoiceMembers } from './bus.mjs';
 
 const MAX_PARTICIPANTS = 8;
+const MAX_STAGE_PARTICIPANTS = 16;
+const MAX_STAGE_SPEAKERS = 8;
 
-/** @type {Map<string, Map<string, { muted: boolean, deafened: boolean, joinedAt: number }>>} */
+/** @type {Map<string, Map<string, { muted: boolean, deafened: boolean, joinedAt: number, stageRole: 'speaker'|'listener'|null, handRaised: boolean }>>} */
 export const voiceRooms = new Map();
 
 export function roomSnapshot(includeJoinedAt = false) {
   const out = [];
   for (const [channelId, users] of voiceRooms) {
     for (const [userId, state] of users) {
-      out.push(includeJoinedAt
-        ? { channelId, userId, muted: state.muted, deafened: state.deafened, joinedAt: state.joinedAt }
-        : { channelId, userId, muted: state.muted, deafened: state.deafened });
+      const common = {
+        channelId,
+        userId,
+        muted: state.muted,
+        deafened: state.deafened,
+        stageRole: state.stageRole ?? null,
+        handRaised: Boolean(state.handRaised),
+      };
+      out.push(includeJoinedAt ? { ...common, joinedAt: state.joinedAt } : common);
     }
   }
   return out;
@@ -75,9 +83,10 @@ export async function leaveGuildRoomsAll(guildId) {
  * before deleting channels or the guild, because the lookups read those rows.
  */
 export async function guildVoiceEntries(guildId, userId = null) {
-  const rows = await all("SELECT id FROM channels WHERE guild_id = $1 AND type = 'voice'", [
-    guildId,
-  ]);
+  const rows = await all(
+    "SELECT id FROM channels WHERE guild_id = $1 AND type IN ('voice', 'stage')",
+    [guildId],
+  );
   const channelIds = new Set(rows.map((row) => row.id));
   forgetRemoteVoice();
   const entries = (await roomSnapshotAll()).filter(
@@ -122,6 +131,8 @@ export function joinRoom(channelId, userId, state = {}) {
     muted: Boolean(state.muted),
     deafened: Boolean(state.deafened),
     joinedAt: Date.now(),
+    stageRole: state.stageRole === 'speaker' || state.stageRole === 'listener' ? state.stageRole : null,
+    handRaised: Boolean(state.handRaised),
   });
   return room;
 }
@@ -185,4 +196,4 @@ export async function channelExists(channelId) {
   return Boolean(await one('SELECT 1 AS ok FROM channels WHERE id = $1', [channelId]));
 }
 
-export { MAX_PARTICIPANTS };
+export { MAX_PARTICIPANTS, MAX_STAGE_PARTICIPANTS, MAX_STAGE_SPEAKERS };

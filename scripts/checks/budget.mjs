@@ -9,8 +9,9 @@ import zlib from 'node:zlib';
 
 const DIST = path.join(process.cwd(), 'dist', 'assets');
 const LIMITS = {
-  // Raised from 265 for stickers and the soundboard (264.9 KB measured).
-  totalKb: 270,
+  // Raised from 265 for stickers and the soundboard (264.9 KB measured),
+  // then from 270 for stage channels and onboarding (269.4 KB measured).
+  totalKb: 275,
   fileKb: 150,
 };
 

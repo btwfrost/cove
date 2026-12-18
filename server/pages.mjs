@@ -524,6 +524,8 @@ const GUIDE = `
         <li>Roles, per-channel permissions, invites and slow mode</li>
         <li>Replies, threads, search, reactions and message editing</li>
         <li>Server events with RSVPs, custom server banners, stickers and a soundboard</li>
+        <li>Stage channels with speakers, listeners, raised hands and moderator controls</li>
+        <li>Server onboarding with rules, join questions and membership screening</li>
         <li>Up to eight people in a peer-to-peer voice room, with screen share</li>
         <li>Direct messages, calls, friends, blocking and reports</li>
         <li>A Windows app that updates itself, and the same app in a browser</li>

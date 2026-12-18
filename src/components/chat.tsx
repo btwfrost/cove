@@ -9,6 +9,7 @@ import {
   Lock,
   MessagesSquare,
   Pin,
+  Radio,
   Search,
   UserPlus,
   Users,
@@ -50,6 +51,7 @@ export function mention(name: string) {
 export function ChatView() {
   const channel = useApp((state) => channelById(state, state.activeChannelId)?.channel ?? null);
   const guild = useApp((state) => guildById(state, state.activeGuildId));
+  const activeGuild = guild;
   const guildId = useApp((state) => state.activeGuildId);
   const me = useApp((state) => state.user);
   const now = useNow();
@@ -156,8 +158,12 @@ export function ChatView() {
         >
           <ArrowLeft size={20} />
         </button>
-        {channel.type === 'voice' ? (
-          <Volume2 size={24} className="shrink-0 text-[#80848e]" />
+        {channel.type === 'voice' || channel.type === 'stage' ? (
+          channel.type === 'stage' ? (
+            <Radio size={24} className="shrink-0 text-[#80848e]" />
+          ) : (
+            <Volume2 size={24} className="shrink-0 text-[#80848e]" />
+          )
         ) : channel.type === 'forum' ? (
           <MessagesSquare size={22} className="shrink-0 text-[#80848e]" />
         ) : (
@@ -271,8 +277,13 @@ export function ChatView() {
         </div>
       </header>
 
-      {channel.type === 'voice' ? (
-        <VoiceStage channelId={channel.id} name={channel.name} topic={channel.topic} />
+      {channel.type === 'voice' || channel.type === 'stage' ? (
+        <VoiceStage
+          channelId={channel.id}
+          name={channel.name}
+          topic={channel.topic}
+          stage={channel.type === 'stage'}
+        />
       ) : channel.type === 'forum' ? (
         <ForumView channel={channel} />
       ) : (
@@ -290,7 +301,24 @@ export function ChatView() {
               onReply={setReplyTo}
               onOpenThread={(message) => setThreadId(message.id)}
             />
-            {timedOut ? (
+            {activeGuild?.screeningRequired ? (
+              <div
+                role="status"
+                className="flex items-start gap-2 border-t border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-xs leading-relaxed text-amber-100"
+              >
+                <Lock size={13} className="mt-0.5 shrink-0" />
+                <span className="min-w-0 flex-1">
+                  Accept the server rules to post in this server.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new Event('cove:open-onboarding'))}
+                  className="shrink-0 rounded bg-amber-300 px-2.5 py-1 text-xs font-semibold text-ink-900 transition hover:bg-amber-200"
+                >
+                  Read the rules
+                </button>
+              </div>
+            ) : timedOut ? (
               <div className="border-t border-amber-400/20 bg-amber-400/[0.06] px-4 py-3 text-xs leading-relaxed text-amber-200">
                 You are timed out in this server until {fullStamp(timeoutUntil)}. You can still
                 read, but you cannot post, react or join voice.

@@ -26,6 +26,15 @@ function wavBytes() {
   return data;
 }
 
+function wavOfSeconds(seconds) {
+  const dataBytes = seconds * 8000;
+  const out = Buffer.alloc(44 + dataBytes);
+  wavBytes().copy(out);
+  out.writeUInt32LE(36 + dataBytes, 4);
+  out.writeUInt32LE(dataBytes, 40);
+  return out;
+}
+
 async function uploadKind(base, cookie, kind, bytes, mime) {
   const response = await fetch(`${base}/api/media?kind=${kind}`, {
     method: 'POST',
@@ -101,10 +110,33 @@ export async function runStickerAndSoundboardChecks(ctx) {
   assert.equal(stickerUp.status, 201, `upload sticker picture: ${JSON.stringify(stickerUp.data)}`);
   const stickerMediaId = stickerUp.data.media.id;
 
-  const soundUp = await uploadKind(base, owner, 'sound', wavBytes(), 'audio/wav');
+  const soundUp = await uploadKind(base, owner, 'sound', wavOfSeconds(1), 'audio/wav');
   assert.equal(soundUp.status, 201, `upload sound file: ${JSON.stringify(soundUp.data)}`);
   const soundMediaId = soundUp.data.media.id;
   assert.equal(soundUp.data.media.mime, 'audio/wav');
+
+  // The server reads the length from the container, not from the browser.
+  const longWav = await uploadKind(base, owner, 'sound', wavOfSeconds(12), 'audio/wav');
+  assert.equal(longWav.status, 400, 'a sound over 10 seconds is refused on the server');
+  assert.match(String(longWav.data?.error ?? ''), /10 seconds/);
+  const mp3Frames = Math.round((12 * 44100) / 1152);
+  const longMp3 = Buffer.alloc(mp3Frames * 417);
+  for (let index = 0; index < mp3Frames; index += 1) {
+    longMp3.set([0xff, 0xfb, 0x90, 0x00], index * 417);
+  }
+  const longMp3Up = await uploadKind(base, owner, 'sound', longMp3, 'audio/mpeg');
+  assert.equal(longMp3Up.status, 400, 'a long MP3 is refused by its frame header');
+  assert.match(String(longMp3Up.data?.error ?? ''), /10 seconds/);
+  // A Xing header that claims one frame cannot hide a large junk tail.
+  const fakeMp3 = Buffer.alloc(480_000);
+  fakeMp3.set([0xff, 0xfb, 0x90, 0x00]);
+  fakeMp3.write('Xing', 36, 'latin1');
+  fakeMp3.writeUInt32BE(1, 40);
+  fakeMp3.writeUInt32BE(1, 44);
+  const fakeMp3Up = await uploadKind(base, owner, 'sound', fakeMp3, 'audio/mpeg');
+  assert.equal(fakeMp3Up.status, 400, 'a crafted MP3 header is refused');
+  const shortWavUp = await uploadKind(base, owner, 'sound', wavOfSeconds(3), 'audio/wav');
+  assert.equal(shortWavUp.status, 201, 'a sound under 10 seconds is accepted');
 
   const pngAsSound = await uploadKind(base, owner, 'sound', PNG, 'image/png');
   assert.equal(pngAsSound.status, 415, 'an image is not accepted as a sound');

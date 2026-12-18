@@ -15,6 +15,8 @@ import { checkAuthFlows } from './specs/auth.mjs';
 import { checkResetPage } from './specs/reset.mjs';
 import { checkServerSettings } from './specs/serverSettings.mjs';
 import { checkServerEvents } from './specs/serverEvents.mjs';
+import { checkServerOnboarding } from './specs/serverOnboarding.mjs';
+import { checkServerStage } from './specs/serverStage.mjs';
 import { setupGroupDm } from './specs/groupSetup.mjs';
 import { checkPhoneLayout } from './specs/phone.mjs';
 import { checkGroupSettings } from './specs/groupSettings.mjs';
@@ -100,6 +102,18 @@ const STEPS = [
     id: 'server-events',
     label: 'server events, banners, stickers and soundboard',
     run: checkServerEvents,
+    needs: ['setup'],
+  },
+  {
+    id: 'server-onboarding',
+    label: 'server onboarding and membership screening',
+    run: checkServerOnboarding,
+    needs: ['setup'],
+  },
+  {
+    id: 'server-stage',
+    label: 'stage channels, hands and moderator controls',
+    run: checkServerStage,
     needs: ['setup'],
   },
   {
@@ -201,6 +215,8 @@ const ALIASES = {
   events: ['server-events'],
   stickers: ['server-events'],
   soundboard: ['server-events'],
+  onboarding: ['server-onboarding'],
+  stage: ['server-stage'],
 };
 
 function resolveSteps(requested = []) {

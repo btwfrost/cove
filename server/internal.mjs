@@ -22,6 +22,7 @@ import {
   leaveRoom,
   roomMembers,
   roomSnapshot,
+  updateRoomState,
   voiceRooms,
 } from './rooms.mjs';
 import { ownRegion } from './regions.mjs';
@@ -192,6 +193,46 @@ export function createBusRouter(express) {
     noteVoiceEvictions(left);
     if (left > 0) forgetRemoteVoice();
     return res.json({ left });
+  });
+
+  // A stage moderator on another machine moves a seat here: invite a listener
+  // to speak, send a speaker back to the audience, or raise/lower a hand.
+  router.post('/internal/voice-stage', (req, res) => {
+    const channelId = String(req.body?.channelId ?? '');
+    const userId = String(req.body?.userId ?? '');
+    const patch = req.body?.patch;
+    if (
+      !channelId ||
+      channelId.length > 200 ||
+      !userId ||
+      userId.length > 64 ||
+      !patch ||
+      typeof patch !== 'object'
+    ) {
+      return res.status(400).json({ error: 'bad voice stage update' });
+    }
+    const next = {};
+    if (patch.stageRole === 'speaker' || patch.stageRole === 'listener') {
+      next.stageRole = patch.stageRole;
+    }
+    if (typeof patch.handRaised === 'boolean') next.handRaised = patch.handRaised;
+    if (typeof patch.muted === 'boolean') next.muted = patch.muted;
+    const seat = voiceRooms.get(channelId)?.get(userId);
+    if (!seat) return res.json({ ok: false });
+    // The seat rules hold on this machine too: a listener is always muted and
+    // a speaker never keeps a raised hand.
+    if (next.stageRole === 'listener') {
+      next.muted = true;
+      next.handRaised = false;
+    } else if (next.stageRole === 'speaker') {
+      next.handRaised = false;
+    }
+    if (next.muted === false && (next.stageRole ?? seat.stageRole) === 'listener') {
+      next.muted = true;
+    }
+    updateRoomState(channelId, userId, next);
+    forgetRemoteVoice();
+    return res.json({ ok: true });
   });
 
   // Clear named local seats after a role or permission change, or after an

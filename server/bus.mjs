@@ -474,6 +474,7 @@ export async function postEveryPeer(path, body, { timeout = 2_500, tries = 2 } =
             return {
               peer,
               ok: true,
+              data,
               closed: Number(data?.closed ?? 0) || 0,
               left: Number(data?.left ?? 0) || 0,
               removed: Array.isArray(data?.removed)

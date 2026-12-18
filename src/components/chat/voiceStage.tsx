@@ -1,9 +1,11 @@
 import { useState, useSyncExternalStore } from 'react';
 import {
+  Hand,
   Headphones,
   Mic,
   MicOff,
   PhoneOff,
+  Radio,
   Video,
   VideoOff,
   Volume2,
@@ -21,6 +23,8 @@ import {
   screensVersion,
   setDeafened,
   setMuted,
+  setStageHand,
+  stageSpeakAction,
   startCamera,
   stopCamera,
   subscribeCameras,
@@ -64,10 +68,12 @@ export function VoiceStage({
   channelId,
   name,
   topic,
+  stage = false,
 }: {
   channelId: string;
   name: string;
   topic: string;
+  stage?: boolean;
 }) {
   const occupants = useApp((state) => state.voiceRooms[channelId] ?? NO_OCCUPANTS);
   const members = useApp((state) => guildById(state, state.activeGuildId)?.members ?? NO_MEMBERS);
@@ -91,6 +97,18 @@ export function VoiceStage({
       member: members.find((entry) => entry.id === occupant.userId) ?? null,
     }))
     .filter((entry) => entry.member !== null);
+  const guild = useApp((state) => guildById(state, state.activeGuildId));
+  const myMember = guild?.members.find((member) => member.id === own?.id);
+  const canModerate =
+    guild?.role === 'owner' ||
+    guild?.role === 'admin' ||
+    Boolean(myMember?.permissions?.includes('manageChannels'));
+  const ownOccupant = occupants.find((entry) => entry.userId === own?.id);
+  const ownStageRole: 'speaker' | 'listener' =
+    ownOccupant?.stageRole === 'speaker' ? 'speaker' : 'listener';
+  const handRaised = Boolean(ownOccupant?.handRaised);
+  const speakers = stage ? people.filter((entry) => entry.occupant.stageRole === 'speaker') : people;
+  const audience = stage ? people.filter((entry) => entry.occupant.stageRole !== 'speaker') : [];
 
   async function toggle() {
     if (busy) return;
@@ -108,18 +126,122 @@ export function VoiceStage({
       <div className="w-full max-w-2xl rounded-lg border border-ink-900 bg-ink-850 p-6 sm:p-8">
         <div className="flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-tide-500/15 text-tide-300">
-            <Volume2 size={22} />
+            {stage ? <Radio size={22} /> : <Volume2 size={22} />}
           </div>
           <div className="min-w-0">
             <h2 className="truncate text-[20px] font-bold text-white">{name}</h2>
             <p className="text-[13px] text-ink-400">
-              {topic || 'Peer voice · up to 8 people · no per-minute cost'}
+              {topic ||
+                (stage
+                  ? 'Stage · speakers talk, everyone else listens'
+                  : 'Peer voice · up to 8 people · no per-minute cost')}
             </p>
           </div>
         </div>
 
         <div className="mt-6 min-h-[150px] rounded-lg border border-ink-900 bg-ink-900/40 p-4">
-          {people.length === 0 ? (
+          {stage ? (
+            <div className="space-y-4">
+              <div>
+                <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.02em] text-ink-400">
+                  Speakers
+                </p>
+                {speakers.length === 0 ? (
+                  <p className="text-sm text-ink-400">
+                    No speaker yet. The first person to join speaks.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                    {speakers.map(({ occupant, member }) => (
+                      <div
+                        key={occupant.userId}
+                        className={`flex flex-col items-center gap-2 rounded-lg border p-3 transition ${
+                          voice.speaking[occupant.userId]
+                            ? 'border-tide-400/60 bg-tide-500/[0.12]'
+                            : 'border-ink-700/60 bg-ink-800/60'
+                        }`}
+                      >
+                        <Avatar
+                          name={member!.displayName}
+                          color={member!.avatarColor}
+                          size={48}
+                          src={member!.avatarUrl}
+                          speaking={Boolean(voice.speaking[occupant.userId])}
+                        />
+                        <span className="max-w-full truncate text-[13px] font-medium text-[#dbdee1]">
+                          {member!.displayName}
+                          {occupant.userId === own?.id ? ' (you)' : ''}
+                        </span>
+                        <span className="flex items-center gap-1 text-[11px] text-ink-400">
+                          {occupant.muted ? (
+                            <>
+                              <MicOff size={11} /> muted
+                            </>
+                          ) : voice.speaking[occupant.userId] ? (
+                            'speaking'
+                          ) : (
+                            'speaker'
+                          )}
+                        </span>
+                        {canModerate && connected && occupant.userId !== own?.id ? (
+                          <button
+                            type="button"
+                            onClick={() => stageSpeakAction(channelId, 'audience', occupant.userId)}
+                            className="rounded bg-ink-700 px-2 py-0.5 text-[11px] font-medium text-[#dbdee1] transition hover:bg-ink-650"
+                          >
+                            Move to audience
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div>
+                <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.02em] text-ink-400">
+                  Audience · {audience.length}
+                </p>
+                {audience.length === 0 ? (
+                  <p className="text-sm text-ink-500">No one is in the audience.</p>
+                ) : (
+                  <ul className="space-y-1">
+                    {audience.map(({ occupant, member }) => (
+                      <li
+                        key={occupant.userId}
+                        className="flex items-center gap-2 rounded-md bg-ink-800/60 px-2.5 py-1.5"
+                      >
+                        <Avatar
+                          name={member!.displayName}
+                          color={member!.avatarColor}
+                          size={28}
+                          src={member!.avatarUrl}
+                          speaking={Boolean(voice.speaking[occupant.userId])}
+                        />
+                        <span className="min-w-0 flex-1 truncate text-[13px] text-[#dbdee1]">
+                          {member!.displayName}
+                          {occupant.userId === own?.id ? ' (you)' : ''}
+                        </span>
+                        {occupant.handRaised ? (
+                          <span className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-amber-300">
+                            <Hand size={12} /> Hand raised
+                          </span>
+                        ) : null}
+                        {canModerate && connected && occupant.userId !== own?.id ? (
+                          <button
+                            type="button"
+                            onClick={() => stageSpeakAction(channelId, 'invite', occupant.userId)}
+                            className="shrink-0 rounded bg-tide-500/20 px-2 py-0.5 text-[11px] font-semibold text-tide-200 transition hover:bg-tide-500/30"
+                          >
+                            Invite to speak
+                          </button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          ) : people.length === 0 ? (
             <div className="flex h-[120px] flex-col items-center justify-center gap-2 text-center">
               <Volume2 size={22} className="text-ink-500" />
               <p className="text-sm text-ink-400">
@@ -172,26 +294,41 @@ export function VoiceStage({
         <div className="mt-6 flex flex-wrap items-center justify-center gap-2">
           {connected ? (
             <>
-              <button
-                type="button"
-                onClick={() => setMuted(!voice.muted)}
-                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-semibold transition ${
-                  voice.muted || voice.deafened
-                    ? 'bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
-                    : speakingNow
-                      ? 'bg-tide-500/25 text-tide-100 ring-2 ring-tide-400/70'
+              {!stage || ownStageRole === 'speaker' ? (
+                <button
+                  type="button"
+                  onClick={() => setMuted(!voice.muted)}
+                  className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-semibold transition ${
+                    voice.muted || voice.deafened
+                      ? 'bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                      : speakingNow
+                        ? 'bg-tide-500/25 text-tide-100 ring-2 ring-tide-400/70'
+                        : 'bg-ink-700 text-[#dbdee1] hover:bg-ink-650'
+                  }`}
+                >
+                  {voice.muted || voice.deafened ? (
+                    <MicOff size={16} />
+                  ) : speakingNow ? (
+                    <SpeakingMic size={16} />
+                  ) : (
+                    <Mic size={16} />
+                  )}
+                  {voice.muted ? 'Unmute' : speakingNow ? 'Talking' : 'Mute'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setStageHand(!handRaised)}
+                  className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-semibold transition ${
+                    handRaised
+                      ? 'bg-amber-400/20 text-amber-200 hover:bg-amber-400/30'
                       : 'bg-ink-700 text-[#dbdee1] hover:bg-ink-650'
-                }`}
-              >
-                {voice.muted || voice.deafened ? (
-                  <MicOff size={16} />
-                ) : speakingNow ? (
-                  <SpeakingMic size={16} />
-                ) : (
-                  <Mic size={16} />
-                )}
-                {voice.muted ? 'Unmute' : speakingNow ? 'Talking' : 'Mute'}
-              </button>
+                  }`}
+                >
+                  <Hand size={16} />
+                  {handRaised ? 'Lower hand' : 'Raise hand'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setDeafened(!voice.deafened)}
@@ -204,22 +341,26 @@ export function VoiceStage({
                 {voice.deafened ? <VolumeX size={16} /> : <Headphones size={16} />}
                 {voice.deafened ? 'Undeafen' : 'Deafen'}
               </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (camera) void stopCamera();
-                  else void startCamera();
-                }}
-                className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-semibold transition ${
-                  camera
-                    ? 'bg-tide-500/25 text-tide-100 ring-2 ring-tide-400/70'
-                    : 'bg-ink-700 text-[#dbdee1] hover:bg-ink-650'
-                }`}
-              >
-                {camera ? <VideoOff size={16} /> : <Video size={16} />}
-                {camera ? 'Stop camera' : 'Camera'}
-              </button>
-              <CameraMenu />
+              {!stage ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (camera) void stopCamera();
+                      else void startCamera();
+                    }}
+                    className={`flex items-center gap-2 rounded-lg px-4 py-2 text-[14px] font-semibold transition ${
+                      camera
+                        ? 'bg-tide-500/25 text-tide-100 ring-2 ring-tide-400/70'
+                        : 'bg-ink-700 text-[#dbdee1] hover:bg-ink-650'
+                    }`}
+                  >
+                    {camera ? <VideoOff size={16} /> : <Video size={16} />}
+                    {camera ? 'Stop camera' : 'Camera'}
+                  </button>
+                  <CameraMenu />
+                </>
+              ) : null}
               <SoundboardButton channelId={channelId} />
               <button
                 type="button"
@@ -237,7 +378,7 @@ export function VoiceStage({
               disabled={busy || connecting}
               className="flex items-center gap-2 rounded-lg bg-tide-400 px-5 py-2 text-[14px] font-semibold text-white transition hover:bg-tide-500 disabled:opacity-60"
             >
-              {busy || connecting ? 'Opening mic…' : 'Join voice'}
+              {busy || connecting ? 'Opening mic…' : stage ? 'Join stage' : 'Join voice'}
             </button>
           )}
         </div>

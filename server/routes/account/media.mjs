@@ -6,6 +6,7 @@ import { getObject } from '../../r2.mjs';
 import { planUploadBytes } from '../../billing.mjs';
 import { channelAccess } from '../../perms.mjs';
 import { imageSize } from '../../api/media.mjs';
+import { MAX_SOUND_SECONDS, audioSeconds, soundWithinLimit } from '../../audioDuration.mjs';
 
 const SERVER_ASSET_TABLES = {
   emoji: 'guild_emojis',
@@ -150,7 +151,9 @@ export function registerMediaRoutes(router, express, deps) {
         return;
       }
 
-      // A soundboard sound is a short audio clip. The bytes decide the type.
+      // A soundboard sound is a short audio clip. The bytes decide the type,
+      // and the container header decides the length. The browser check is
+      // only a hint; the server never trusts it.
       if (kind === 'sound') {
         if (body.length > 1024 * 1024) {
           return fail(res, 413, 'Keep a sound under 1 MB.');
@@ -158,6 +161,13 @@ export function registerMediaRoutes(router, express, deps) {
         const mime = audioMime(body);
         if (!mime) {
           return fail(res, 415, 'Use an MP3, OGG, WAV, M4A, WebM or FLAC sound.');
+        }
+        const seconds = audioSeconds(body);
+        if (seconds === null) {
+          return fail(res, 400, 'That sound could not be read. Use a short clip in a common audio format.');
+        }
+        if (!soundWithinLimit(seconds)) {
+          return fail(res, 400, `Keep sounds to ${MAX_SOUND_SECONDS} seconds or less.`);
         }
         const id = crypto.randomUUID();
         await saveMedia({ id, ownerId: req.user.id, kind, mime, bytes: body, createdAt: now() });

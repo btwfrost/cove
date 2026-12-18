@@ -11,6 +11,7 @@ import { deliverChannelMentions } from '../../channelDelivery.mjs';
 import { recentChannelPage, shapeChannelPage } from '../../messagePage.mjs';
 import { publicUserFromSession } from '../../public.mjs';
 import { enforceAutoMod } from '../../automod.mjs';
+import { needsScreening } from '../../screening.mjs';
 
 /** Channel message pages, replies and sending. */
 export function registerChannelMessages(router, ctx) {
@@ -83,6 +84,9 @@ export function registerChannelMessages(router, ctx) {
     }
     if (await memberIsTimedOut(channel, req.user.id)) {
       return fail(res, 403, 'You are timed out in this server.');
+    }
+    if (await needsScreening(channel.guild_id, req.user.id)) {
+      return fail(res, 403, 'Accept the server rules before posting.');
     }
 
     const replyToRequested = String(req.body?.replyTo ?? '').trim();

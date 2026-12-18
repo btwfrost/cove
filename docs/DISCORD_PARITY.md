@@ -3,15 +3,16 @@
 Cove aims to match Discord's core servers, channels, voice and community
 features for small groups. This page lists what is in place and what is still
 missing. Parity is **not complete** yet: several Discord features below do not
-exist in Cove.
+exist in Cove. For the full gap list and the phased plan to get closer to a
+1:1 clone, see [`DISCORD_1_1_ROADMAP.md`](DISCORD_1_1_ROADMAP.md).
 
 ## In place
 
 | Area | What Cove has |
 | --- | --- |
-| Servers and channels | Invite codes, roles, categories, text, voice and forum channels, per-channel permissions, server folders and drag order |
+| Servers and channels | Invite codes, roles, categories, text, voice, stage and forum channels, per-channel permissions, server folders and drag order |
 | Text chat | Edit, delete, reactions, reply threads, pins, search, mentions, markdown, attachments, GIFs, polls, saved messages, scheduled messages, drafts |
-| Voice | Peer-to-peer voice rooms up to 8 people, camera, screen share, noise gate, quality picker, push to talk, DM and group calls |
+| Voice | Peer-to-peer voice rooms up to 8 people, **stage channels** (up to 16 people, up to 8 speakers, listeners muted, raise hand, invite to speak and move to audience), camera, screen share, noise gate, quality picker, push to talk, DM and group calls |
 | Direct messages and friends | One-to-one and group DMs (up to 10), message requests, friend requests, blocking, reporting, calls |
 | Moderation | Kick, ban, ban list, timeouts, audit log, AutoMod (keywords, invites, mass mentions, links; alert/block/timeout), admin two-factor rule |
 | Community | Public server directory, tags, official servers, email invites, Discord import (channels, roles, emoji, messages where possible), server templates |
@@ -19,45 +20,62 @@ exist in Cove.
 | **Server banners** | Owner/admin upload a wide banner picture in Server settings → Overview; shown on the server settings card and saved on the guild payload |
 | **Scheduled server events** | Events tab in Server settings and the server menu; title, description, start/end time, channel or external place, interested/going RSVPs with counts, edit and delete; audited (`event_create`, `event_update`, `event_delete`) |
 | **Stickers** | Stickers tab in Server settings: upload static or animated stickers (up to 512 by 512 pixels and 1 MB, 30 per server), name, description, use counts, delete; composer sticker picker sends the sticker as a large picture message; audited (`sticker_create`, `sticker_update`, `sticker_delete`) |
-| **Soundboard** | Soundboard tab in Server settings: upload short audio clips (MP3, OGG, WAV, M4A, WebM, FLAC; up to 10 seconds checked on upload and 1 MB, 20 per server), preview, delete; the Soundboard picker in the voice stage and the call dock plays a clip for everyone in the voice room and shows who played what; audited (`sound_create`, `sound_update`, `sound_delete`) |
+| **Soundboard** | Soundboard tab in Server settings: upload short audio clips (MP3, OGG, WAV, M4A, WebM, FLAC; up to 10 seconds checked **on the server** from the audio header, 1 MB, 20 per server; headers that do not match the real audio frames, or a length of zero, are refused), preview, delete; the Soundboard picker in the voice stage and the call dock plays a clip for everyone in the voice room and shows who played what; audited (`sound_create`, `sound_update`, `sound_delete`) |
+| **Onboarding and membership screening** | Onboarding tab in Server settings: up to 20 server rules and up to 5 join questions with 2–6 answers. When screening is on, a plain member must accept the rules and answer every question before posting, editing a message, creating or voting in polls, scheduling messages, creating forum posts, typing or joining voice; open tabs update live when the rules change, and a scheduled message due after a reset is dropped. Saving rules or questions clears earlier acceptances. Owner and admin accounts are exempt. Audited (`onboarding_rules`, `onboarding_questions`, `onboarding_settings`) |
+| **Stage channels** | Create a stage from Server settings → Overview ("New stage") or the channel menu. The first person in an open stage is a speaker; later joiners are muted listeners. Listeners raise or lower a hand; anyone who can manage channels can invite a listener to speak (up to 8 speakers) or move a speaker to the audience (muted). Seats and roles update live, including across machines. |
 | Bots | Bot accounts, tokens, profiles, public bot directory |
 | Platform | Web app, installable PWA, Windows app, self-hosting docs |
 
 ## Still missing for a 1:1 Discord clone
 
-These are real gaps. They are listed in the order we plan to add them.
+These are real gaps. They are listed in the order we plan to add them. The
+full brainstorm with phases is in
+[`DISCORD_1_1_ROADMAP.md`](DISCORD_1_1_ROADMAP.md).
 
-1. **Sticker packs and Nitro extras**: server stickers exist (static and
+1. **Membership review queue and welcome screen**: screening answers are saved
+   but owners cannot approve or deny applicants, and there is no welcome
+   screen editor to pick the channels newcomers see first.
+2. **Sticker packs and Nitro extras**: server stickers exist (static and
    animated pictures, sent as messages, up to 30 per server), but Discord-style
    global sticker packs, pack browsing and Nitro-only sticker packs do not.
-2. **Stage channels and audience controls**: speakers, listeners, request to
-   speak, raise hand and moderator controls. Voice rooms are flat today.
-3. **Onboarding and membership screening**: welcome screen, server rules that
-   must be accepted before posting, and join questions. Cove has a welcome
-   channel/message only.
+3. **Threads list and announcement channels**: reply threads exist in a side
+   panel; Discord's thread browser, announcement channels and crossposting do
+   not.
 4. **Server levels and boosts**: boost tiers, extra upload limits, vanity URLs
    and role rewards. Not started; Cove uses paid account plans instead.
 5. **Activities and embedded apps**: watch together, mini-games and the rich
    presence/activity API. Bots can post messages, but there is no activity SDK.
-6. **Bot marketplace and monetisation**: discovery, reviews, one-click install
-   permissions and paid bots. Cove has a simple public bot directory only.
-7. **Forum and thread extras**: Discord-style thread list, tags on threads,
-   forum media galleries and per-thread notification settings.
-8. **Voice and video extras**: video backgrounds, noise suppression beyond the
-   current gate, Go Live streaming to many viewers, and native mobile apps.
-   The soundboard covers server clips only; there is no per-user soundboard or
-   sound preview in the picker beyond the settings page player.
-9. **Nitro-style extras**: larger uploads (already plan-based), animated
-   avatars/banners, profile effects, custom themes and global sticker/emoji
-   packs.
+6. **Bot platform depth and marketplace**: many bots use more than HTTP; a
+   real-time bot gateway, slash commands, message components, webhooks and
+   OAuth2 install are missing, along with marketplace discovery, reviews and
+   paid bots. Cove has a simple public bot directory only.
+7. **Forum and thread extras**: tags on threads, forum media galleries and
+   per-thread notification settings.
+8. **Voice and video extras**: SFU voice for large rooms, receive-only stage
+   listeners (today listeners join muted but still open a microphone sender),
+   video backgrounds, stronger noise suppression, Go Live streaming to many
+   viewers, and native mobile apps. Stages cap at 16 people and 8 speakers
+   because voice is a peer-to-peer mesh. The soundboard covers server clips
+   only; there is no per-user soundboard or preview in the picker beyond the
+   settings page player.
+9. **Nitro-style extras**: animated avatars/banners and profile effects,
+   custom themes and global sticker/emoji packs. Larger uploads are already
+   plan-based.
+10. **Scale and operations**: SFU capacity, search at scale, localization and
+    accessibility, native mobile push and advanced trust-and-safety tooling.
 
 ## Next feature batch
 
-Stickers and the soundboard are in place end to end (database tables and
-migration, upload limits, API endpoints, server settings tabs, composer and
-in-call pickers, message and voice rendering, feature checks, audit log
-entries and media prune protection). The next batch should add stage channels
-and onboarding/membership screening: speakers, listeners, raise hand, request
-to speak and moderator controls, then a welcome screen, server rules to accept
-before posting and join questions. This plan will be updated as each batch
-lands.
+Stickers, the soundboard, server-side 10-second sound checks, stage channels
+and onboarding/membership screening are in place end to end (database tables
+and migration, upload limits, API endpoints, server settings tabs, composer
+and in-call pickers, message and voice rendering, feature checks, audit log
+entries and media prune protection). Stage channels include speaker and
+listener seats, raised hands, moderator invite/audience controls and
+cross-machine seat patches; onboarding includes rules, join questions,
+acceptance tracking and a member gate that blocks posting, forum posts, polls,
+typing and voice joins until the rules are accepted.
+
+The next batch should add the membership review queue, stage talk-ons and
+per-user soundboards, then start the bot platform (gateway, slash commands,
+components, webhooks). This plan will be updated as each batch lands.

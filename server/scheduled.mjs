@@ -12,6 +12,7 @@ import { suspensionActive } from './suspension.mjs';
 import { isBlockedEither } from './friends.mjs';
 import { channelAccess } from './perms.mjs';
 import { broadcastChannel } from './hub.mjs';
+import { needsScreening } from './screening.mjs';
 import { bumpOnce } from './metrics.mjs';
 import { take, waitSeconds } from './rate.mjs';
 import {
@@ -123,6 +124,11 @@ async function deliverChannel(item, user) {
     channelAccess(channel.id, channel.guild_id, user.id, 'sendMessages'),
   ]);
   if (!view.ok || !send.ok) return;
+  // Rules accepted when the message was scheduled may have changed since.
+  if (await needsScreening(channel.guild_id, user.id)) {
+    console.warn(`[scheduled] dropped ${item.id}: member has not accepted the current rules`);
+    return;
+  }
   const verdict = await enforceAutoMod({ channel, user, content: item.content });
   if (verdict) {
     console.warn(`[scheduled] dropped ${item.id}: ${verdict.error}`);

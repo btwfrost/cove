@@ -100,9 +100,10 @@ export async function handleConnection(ws, request) {
 
   const visibleChannels = new Set();
   for (const guildId of await guildIdsForUser(userId)) {
-    const rows = await all("SELECT id FROM channels WHERE guild_id = $1 AND type = 'voice'", [
-      guildId,
-    ]);
+    const rows = await all(
+      "SELECT id FROM channels WHERE guild_id = $1 AND type IN ('voice', 'stage')",
+      [guildId],
+    );
     const seen = await viewableChannelIds(
       rows.map((row) => row.id),
       guildId,

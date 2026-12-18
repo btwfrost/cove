@@ -41,6 +41,7 @@ export {
 export { setNoiseGate } from './voice/microphone';
 
 export {
+  applyStageRole,
   initVoice,
   joinVoice,
   leaveVoice,
@@ -50,6 +51,8 @@ export {
   setHoldToTalk,
   setMuted,
   setPushToTalk,
+  setStageHand,
+  stageSpeakAction,
   switchMicrophone,
   switchOutputDevice,
   voiceChannelId,

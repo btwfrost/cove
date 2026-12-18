@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   CheckCheck,
+  Hand,
   Hash,
   Link2,
   MessagesSquare,
   MicOff,
   Pencil,
+  Radio,
   Settings,
   ShieldCheck,
   Trash2,
@@ -429,11 +431,19 @@ export function VoiceChannelItem({ guildId, channelId }: { guildId: string; chan
 
   const canManage = canManageChannels(guild, me?.id);
 
+  const isStage = channel.type === 'stage';
+  const StageIcon = isStage ? Radio : Volume2;
   const entries: MenuEntry[] = [
     {
       kind: 'item',
-      label: connected ? 'Open room' : 'Join room',
-      icon: <Volume2 size={14} />,
+      label: isStage
+        ? connected
+          ? 'Open stage'
+          : 'Join stage'
+        : connected
+          ? 'Open room'
+          : 'Join room',
+      icon: <StageIcon size={14} />,
       run: () => void handleJoin(),
     },
     {
@@ -487,7 +497,7 @@ export function VoiceChannelItem({ guildId, channelId }: { guildId: string; chan
             : 'font-medium text-[#949ba4] hover:bg-ink-750/60 hover:text-[#dbdee1]'
         }`}
       >
-        <Volume2
+        <StageIcon
           size={20}
           className={`shrink-0 ${connected ? 'text-[#dbdee1]' : 'text-[#80848e]'}`}
         />
@@ -521,6 +531,9 @@ export function VoiceChannelItem({ guildId, channelId }: { guildId: string; chan
                 >
                   {member?.displayName ?? 'Someone'}
                 </span>
+                {occupant.handRaised ? (
+                  <Hand size={12} className="shrink-0 text-amber-300" aria-label="Hand raised" />
+                ) : null}
                 {occupant.deafened ? (
                   <MicOff size={13} className="shrink-0 text-[#f23f43]" />
                 ) : occupant.muted ? (

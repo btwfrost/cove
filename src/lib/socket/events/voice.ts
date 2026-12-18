@@ -1,7 +1,9 @@
 // Voice room and WebRTC signalling events.
 import { playSound, playSoundboardSound } from '../../sounds';
 import { store, toast } from '../../store';
+import type { VoicePeer } from '../../types';
 import {
+  applyStageRole,
   handleSignal,
   leaveVoice,
   onRemoteJoined,
@@ -14,10 +16,19 @@ export function handleVoiceJoin(payload: Record<string, unknown>) {
   const userId = String(payload.userId);
   const muted = Boolean(payload.muted);
   const deafened = Boolean(payload.deafened);
+  const stageRole =
+    payload.stageRole === 'speaker' || payload.stageRole === 'listener' ? payload.stageRole : null;
+  const handRaised = Boolean(payload.handRaised);
   store.set((state) => {
     const room = (state.voiceRooms[channelId] ?? []).filter((p) => p.userId !== userId);
     return {
-      voiceRooms: { ...state.voiceRooms, [channelId]: [...room, { userId, muted, deafened }] },
+      voiceRooms: {
+        ...state.voiceRooms,
+        [channelId]: [
+          ...room,
+          { userId, muted, deafened, stageRole, handRaised },
+        ],
+      },
     };
   });
   if (store.get().voice.channelId === channelId) {
@@ -85,8 +96,52 @@ export function handleVoiceSoundboardError(payload: Record<string, unknown>) {
 
 export function handleVoiceJoined(payload: Record<string, unknown>) {
   const peers = (payload.peers as string[]) ?? [];
-  onServerJoined(peers);
+  const seats = Array.isArray(payload.seats) ? (payload.seats as VoicePeer[]) : undefined;
+  const stageRole =
+    payload.stageRole === 'speaker' || payload.stageRole === 'listener'
+      ? payload.stageRole
+      : null;
+  onServerJoined(peers, seats, stageRole);
+  if (stageRole === 'speaker') applyStageRole('speaker');
   playSound('join');
+}
+
+/** A stage moderator moved someone, or a listener raised or lowered a hand. */
+export function handleVoiceStage(payload: Record<string, unknown>) {
+  const channelId = String(payload.channelId ?? '');
+  const userId = String(payload.userId ?? '');
+  if (!channelId || !userId) return;
+  const mine = store.get();
+  store.set((state) => ({
+    voiceRooms: {
+      ...state.voiceRooms,
+      [channelId]: (state.voiceRooms[channelId] ?? []).map((entry) =>
+        entry.userId === userId
+          ? {
+              ...entry,
+              ...(payload.stageRole === 'speaker' || payload.stageRole === 'listener'
+                ? { stageRole: payload.stageRole }
+                : {}),
+              ...(typeof payload.handRaised === 'boolean'
+                ? { handRaised: payload.handRaised }
+                : {}),
+              ...(typeof payload.muted === 'boolean' ? { muted: payload.muted } : {}),
+            }
+          : entry,
+      ),
+    },
+  }));
+  const role =
+    payload.stageRole === 'speaker' || payload.stageRole === 'listener'
+      ? payload.stageRole
+      : null;
+  if (role && userId === mine.user?.id && mine.voice.channelId === channelId) {
+    applyStageRole(role);
+  }
+}
+
+export function handleVoiceStageError(payload: Record<string, unknown>) {
+  toast(String(payload.message ?? 'That stage action failed.'), 'error');
 }
 
 export function handleVoiceError(payload: Record<string, unknown>) {

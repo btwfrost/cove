@@ -35,6 +35,7 @@ import { MobileTabs } from './components/layout/mobileTabs';
 import { MemberPanel } from './components/layout/memberPanel';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
+import { OnboardingGate } from './components/onboardingGate';
 import { Toasts } from './components/Toasts';
 import { InstallHint } from './components/installHint';
 import { Logo } from './components/ui';
@@ -224,6 +225,7 @@ export default function App() {
       <PushToTalk />
       <DmCallDock />
       <VoicePictures />
+      <OnboardingGate />
       <Modals />
       <InstallHint />
       <Toasts />

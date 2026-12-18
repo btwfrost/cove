@@ -25,6 +25,7 @@ import {
   handleGuildEvents,
   handleGuildLayout,
   handleGuildMembersRemovedDelete,
+  handleGuildScreening,
   handleGuildSounds,
   handleGuildStickers,
   handleGuildUpdateOrJoin,
@@ -52,6 +53,8 @@ import {
   handleVoiceLeave,
   handleVoiceSoundboard,
   handleVoiceSoundboardError,
+  handleVoiceStage,
+  handleVoiceStageError,
   handleVoiceState,
 } from './events/voice';
 
@@ -91,6 +94,9 @@ export function dispatch(payload: Record<string, unknown>) {
     case 'guild:update':
     case 'guild:join':
       handleGuildUpdateOrJoin(payload);
+      return;
+    case 'guild:screening':
+      handleGuildScreening(payload);
       return;
     case 'guild:members':
     case 'guild:removed':
@@ -138,6 +144,12 @@ export function dispatch(payload: Record<string, unknown>) {
       return;
     case 'voice:soundboard-error':
       handleVoiceSoundboardError(payload);
+      return;
+    case 'voice:stage':
+      handleVoiceStage(payload);
+      return;
+    case 'voice:stage-error':
+      handleVoiceStageError(payload);
       return;
     case 'voice:joined':
       handleVoiceJoined(payload);

@@ -3,6 +3,7 @@ import { all, one, run } from '../../db.mjs';
 import { dmForUser, otherMember } from '../../dm.mjs';
 import { isBlockedEither } from '../../friends.mjs';
 import { BITS, channelAccess } from '../../perms.mjs';
+import { needsScreening } from '../../screening.mjs';
 
 /** Scheduled messages. */
 export function registerScheduledRoutes(router, deps) {
@@ -60,6 +61,8 @@ export function registerScheduledRoutes(router, deps) {
       if (!seen.ok || !send.ok) return fail(res, 403, 'You cannot send messages there.');
       if ((await memberTimeout(channel.guild_id, req.user.id)) > at)
         return fail(res, 403, 'You are timed out in this server.');
+      if (await needsScreening(channel.guild_id, req.user.id))
+        return fail(res, 403, 'Accept the server rules before scheduling messages.');
       if (/@(everyone|here)\b/i.test(content) && (send.bits & BITS.mentionEveryone) === 0)
         return fail(res, 403, 'You cannot ping everyone in this server.');
     } else {

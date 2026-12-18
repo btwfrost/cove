@@ -1,6 +1,6 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Headphones, Mic, MicOff, MonitorUp, PhoneOff, Video, VideoOff, VolumeX } from 'lucide-react';
+import { Hand, Headphones, Mic, MicOff, MonitorUp, PhoneOff, Video, VideoOff, VolumeX } from 'lucide-react';
 import { channelById, guildById, useApp } from '../../lib/store';
 import {
   cameraFeeds,
@@ -15,6 +15,7 @@ import {
   setDeafened,
   setMuted,
   setPushToTalk,
+  setStageHand,
   startCamera,
   startScreenShare,
   stopCamera,
@@ -62,6 +63,10 @@ export function VoiceDock() {
       name: guild?.members.find((member) => member.id === person.userId)?.displayName ?? 'Someone',
     }));
   const speakingNow = Boolean(me?.id && voice.speaking[me.id] && !voice.muted && !voice.deafened);
+  const stage = channel?.type === 'stage';
+  const ownSeat = room.find((person) => person.userId === me?.id);
+  const stageListener = stage && ownSeat?.stageRole !== 'speaker';
+  const handRaised = Boolean(ownSeat?.handRaised);
 
   // Wait a full hour with nobody else in the call, then close it for the user.
   const aloneSince = useRef<number | null>(null);
@@ -103,7 +108,7 @@ export function VoiceDock() {
             {voice.connecting
               ? 'Connecting…'
               : channel
-                ? `Voice · ${channel.name}`
+                ? `${channel.type === 'stage' ? 'Stage' : 'Voice'} · ${channel.name}`
                 : voice.channelId?.startsWith('dm:')
                   ? 'Voice call'
                   : 'Voice'}
@@ -131,37 +136,47 @@ export function VoiceDock() {
         </IconButton>
       </div>
       <div className="mt-1.5 flex items-center gap-0.5" role="group" aria-label="Voice controls">
-        <span
-          className={
-            speakingNow ? 'rounded-lg ring-2 ring-tide-400/70 ring-offset-2 ring-offset-ink-850' : ''
-          }
-        >
+        {stageListener ? (
           <IconButton
-            active={voice.muted || voice.deafened || speakingNow}
-            onClick={() => {
-              if (!holdToTalkEnabled()) setMuted(!voice.muted);
-            }}
-            onPointerDown={(event) => {
-              if (!holdToTalkEnabled() || voice.deafened) return;
-              event.preventDefault();
-              event.currentTarget.setPointerCapture?.(event.pointerId);
-              setPushToTalk(true);
-            }}
-            onPointerUp={() => setPushToTalk(false)}
-            onPointerLeave={() => setPushToTalk(false)}
-            title={voice.muted ? 'Unmute' : speakingNow ? 'Talking' : 'Mute'}
+            active={handRaised}
+            onClick={() => setStageHand(!handRaised)}
+            title={handRaised ? 'Lower hand' : 'Raise hand'}
           >
-            {voice.muted || voice.deafened ? (
-              <MicOff size={15} />
-            ) : speakingNow ? (
-              <span className="inline-flex animate-pulse">
-                <SpeakingMic size={15} />
-              </span>
-            ) : (
-              <Mic size={15} />
-            )}
+            <Hand size={15} />
           </IconButton>
-        </span>
+        ) : (
+          <span
+            className={
+              speakingNow ? 'rounded-lg ring-2 ring-tide-400/70 ring-offset-2 ring-offset-ink-850' : ''
+            }
+          >
+            <IconButton
+              active={voice.muted || voice.deafened || speakingNow}
+              onClick={() => {
+                if (!holdToTalkEnabled()) setMuted(!voice.muted);
+              }}
+              onPointerDown={(event) => {
+                if (!holdToTalkEnabled() || voice.deafened) return;
+                event.preventDefault();
+                event.currentTarget.setPointerCapture?.(event.pointerId);
+                setPushToTalk(true);
+              }}
+              onPointerUp={() => setPushToTalk(false)}
+              onPointerLeave={() => setPushToTalk(false)}
+              title={voice.muted ? 'Unmute' : speakingNow ? 'Talking' : 'Mute'}
+            >
+              {voice.muted || voice.deafened ? (
+                <MicOff size={15} />
+              ) : speakingNow ? (
+                <span className="inline-flex animate-pulse">
+                  <SpeakingMic size={15} />
+                </span>
+              ) : (
+                <Mic size={15} />
+              )}
+            </IconButton>
+          </span>
+        )}
         <IconButton
           active={voice.deafened}
           onClick={() => setDeafened(!voice.deafened)}
@@ -169,7 +184,7 @@ export function VoiceDock() {
         >
           {voice.deafened ? <VolumeX size={15} /> : <Headphones size={15} />}
         </IconButton>
-        {voice.channelId ? (
+        {!stage && voice.channelId ? (
           <IconButton
             active={isCameraOn()}
             onClick={() => {
@@ -181,9 +196,9 @@ export function VoiceDock() {
             {isCameraOn() ? <VideoOff size={15} /> : <Video size={15} />}
           </IconButton>
         ) : null}
-        {voice.channelId ? <CameraMenu /> : null}
-        {voice.channelId ? <SoundboardButton channelId={voice.channelId} compact /> : null}
-        {voice.channelId ? (
+        {!stage && voice.channelId ? <CameraMenu /> : null}
+        {!stage && voice.channelId ? <SoundboardButton channelId={voice.channelId} compact /> : null}
+        {!stage && voice.channelId ? (
           <IconButton
             active={isScreenSharing()}
             onClick={() => {

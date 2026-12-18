@@ -4,6 +4,7 @@ import { attachAnalyser, makeAudio, removeRemoteAudio, startSpeakingLoop } from 
 import { clearConnectTimer, connectReason, scheduleConnectCheck, setHealth } from './health';
 import { setVoiceState, state } from './state';
 import type { Signal, VideoRole } from './types';
+import type { VoicePeer } from '../types';
 import {
   announceVideo,
   dropRemoteVideo,
@@ -217,7 +218,11 @@ export function negotiate(remoteId: string, pc: RTCPeerConnection, iceRestart = 
   });
 }
 
-export function onServerJoined(peersInRoom: string[]) {
+export function onServerJoined(
+  peersInRoom: string[],
+  seats?: VoicePeer[],
+  ownStageRole?: 'speaker' | 'listener' | null,
+) {
   if (!state.channelId) return;
   setVoiceState({
     connecting: false,
@@ -227,17 +232,33 @@ export function onServerJoined(peersInRoom: string[]) {
   });
   // The people already in the room do not send a second join event for us, so
   // seed the room list from the server snapshot. A caller who joins second can
-  // then see that the other person is already there.
+  // then see that the other person is already there. Stage seats also carry
+  // the speaker or listener role and any raised hand.
   const room = state.channelId;
   const selfId = store.get().user?.id;
+  const stageSeats = Array.isArray(seats) ? seats : null;
   store.set((snapshot) => {
     const entries = new Map(
       (snapshot.voiceRooms[room] ?? []).map((entry) => [entry.userId, entry] as const),
     );
-    for (const remoteId of peersInRoom) {
-      if (!entries.has(remoteId)) entries.set(remoteId, { userId: remoteId, muted: false, deafened: false });
+    if (stageSeats) {
+      for (const seat of stageSeats) {
+        entries.set(seat.userId, { ...(entries.get(seat.userId) ?? { userId: seat.userId }), ...seat });
+      }
+    } else {
+      for (const remoteId of peersInRoom) {
+        if (!entries.has(remoteId)) entries.set(remoteId, { userId: remoteId, muted: false, deafened: false });
+      }
     }
-    if (selfId) entries.set(selfId, { userId: selfId, muted: state.muted, deafened: state.deafened });
+    if (selfId) {
+      entries.set(selfId, {
+        ...(entries.get(selfId) ?? {}),
+        userId: selfId,
+        muted: state.muted,
+        deafened: state.deafened,
+        ...(ownStageRole !== undefined ? { stageRole: ownStageRole } : {}),
+      });
+    }
     return { voiceRooms: { ...snapshot.voiceRooms, [room]: [...entries.values()] } };
   });
   for (const remoteId of peersInRoom) {

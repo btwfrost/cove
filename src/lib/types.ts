@@ -66,7 +66,7 @@ export type ChannelCategory = {
 export type Channel = {
   id: string;
   name: string;
-  type: 'text' | 'voice' | 'forum';
+  type: 'text' | 'voice' | 'stage' | 'forum';
   topic: string;
   /** The category this channel sits in, or null for the top of the list. */
   categoryId?: string | null;
@@ -135,6 +135,29 @@ export type GuildSound = {
   uses?: number;
 };
 
+/** One rule a server asks new members to read and accept. */
+export type GuildRule = {
+  id: string;
+  title: string;
+  description: string;
+};
+
+/** One join question with a short list of answers to pick from. */
+export type GuildOnboardingQuestion = {
+  id: string;
+  prompt: string;
+  options: string[];
+};
+
+/** What this member sees on the server rules screen, plus their old answers. */
+export type GuildOnboarding = {
+  screeningEnabled: boolean;
+  rules: GuildRule[];
+  questions: GuildOnboardingQuestion[];
+  accepted: boolean;
+  answers: Record<string, number>;
+};
+
 /** One message a person kept for later. */
 export type SavedMessage = {
   id: string;
@@ -164,6 +187,8 @@ export type Guild = {
   bannerUrl?: string | null;
   ownerId: string;
   role: Role;
+  /** True when this member must accept the server rules before posting. */
+  screeningRequired?: boolean;
   channels: Channel[];
   /** Pictures this server lets people type as :name:. */
   emojis?: GuildEmoji[];
@@ -426,6 +451,10 @@ export type VoicePeer = {
   userId: string;
   muted: boolean;
   deafened: boolean;
+  /** Stage seats only: a speaker talks, a listener watches and listens. */
+  stageRole?: 'speaker' | 'listener' | null;
+  /** Stage listeners raise a hand to ask for a speaker spot. */
+  handRaised?: boolean;
 };
 
 export type Toast = {
@@ -607,10 +636,10 @@ export type ModalState =
   | { kind: 'create-guild' }
   | { kind: 'invite' }
   | { kind: 'guild-settings'; tab?: string }
-  | { kind: 'create-channel'; type: 'text' | 'voice' | 'forum' }
+  | { kind: 'create-channel'; type: 'text' | 'voice' | 'stage' | 'forum' }
   | { kind: 'category-name'; guildId: string; categoryId?: string; initial?: string }
   | { kind: 'category-delete'; guildId: string; categoryId: string; name: string }
-  | { kind: 'channel-in-category'; guildId: string; categoryId: string; type: 'text' | 'voice' | 'forum' }
+  | { kind: 'channel-in-category'; guildId: string; categoryId: string; type: 'text' | 'voice' | 'stage' | 'forum' }
   | { kind: 'channel-settings'; channelId: string }
   | { kind: 'channel-permissions'; channelId: string }
   | { kind: 'reaction-role'; messageId: string; channelId: string }

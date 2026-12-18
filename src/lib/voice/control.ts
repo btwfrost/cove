@@ -94,9 +94,18 @@ export function voiceRoomEpoch() {
   return roomEpoch;
 }
 
+function isStageChannel(channelId: string) {
+  for (const guild of store.get().guilds) {
+    const channel = guild.channels.find((entry) => entry.id === channelId);
+    if (channel) return channel.type === 'stage';
+  }
+  return false;
+}
+
 export async function joinVoice(targetChannelId: string) {
   if (state.channelId === targetChannelId) return;
   roomEpoch += 1;
+  const stageJoin = isStageChannel(targetChannelId);
 
   // Stop the ring and its 45-second timer before the mic prompt, not after the
   // server answers. A slow prompt must never hang up the call being joined.
@@ -174,7 +183,9 @@ export async function joinVoice(targetChannelId: string) {
   const micStream = gated ?? stream;
   state.localStream = micStream;
   state.channelId = targetChannelId;
-  state.muted = holdToTalkEnabled() && !pttHeld;
+  // A stage starts with the mic closed. The first joiner is made a speaker by
+  // the server and unmutes in applyStageRole; everyone else starts listening.
+  state.muted = stageJoin ? true : holdToTalkEnabled() && !pttHeld;
   state.deafened = false;
   const track = micStream.getAudioTracks()[0];
   if (track) track.enabled = !state.muted;
@@ -190,20 +201,62 @@ export async function joinVoice(targetChannelId: string) {
   });
 }
 
+/** A stage promotion or move to the audience changes what this client sends. */
+export function applyStageRole(role: 'speaker' | 'listener') {
+  if (!state.channelId) return;
+  if (role === 'speaker') {
+    setMuted(false, true);
+    toast('You are now a speaker.', 'success');
+  } else {
+    if (!state.muted) setMuted(true, true);
+    toast('You moved to the audience.', 'info');
+  }
+}
+
+/** Raise or lower this listener's hand on a stage. */
+export function setStageHand(raise: boolean) {
+  if (!state.channelId) return;
+  const userId = store.get().user?.id;
+  if (!userId) return;
+  const room = state.channelId;
+  store.set((snapshot) => ({
+    voiceRooms: {
+      ...snapshot.voiceRooms,
+      [room]: (snapshot.voiceRooms[room] ?? []).map((entry) =>
+        entry.userId === userId ? { ...entry, handRaised: raise } : entry,
+      ),
+    },
+  }));
+  state.send({ type: 'voice:stage', channelId: room, action: 'hand', raise });
+}
+
+/** Moderator stage control: invite a listener to speak or move a speaker out. */
+export function stageSpeakAction(
+  channelId: string,
+  action: 'invite' | 'audience',
+  targetId: string,
+) {
+  state.send({ type: 'voice:stage', channelId, action, targetId });
+}
+
 function syncOwnEntry(nextMuted: boolean, nextDeafened: boolean) {
   if (!state.channelId) return;
   const room = state.channelId;
   const userId = store.get().user?.id;
   if (!userId) return;
-  store.set((snapshot) => ({
-    voiceRooms: {
-      ...snapshot.voiceRooms,
-      [room]: [
-        ...(snapshot.voiceRooms[room] ?? []).filter((entry) => entry.userId !== userId),
-        { userId, muted: nextMuted, deafened: nextDeafened },
-      ],
-    },
-  }));
+  store.set((snapshot) => {
+    const previous = (snapshot.voiceRooms[room] ?? []).find((entry) => entry.userId === userId);
+    return {
+      voiceRooms: {
+        ...snapshot.voiceRooms,
+        [room]: [
+          ...(snapshot.voiceRooms[room] ?? []).filter((entry) => entry.userId !== userId),
+          // Keep the stage role and raised hand; only mute and deafen change.
+          { ...(previous ?? {}), userId, muted: nextMuted, deafened: nextDeafened },
+        ],
+      },
+    };
+  });
 }
 
 /**

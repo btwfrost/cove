@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Hash, MessagesSquare, Volume2 } from 'lucide-react';
+import { Hash, MessagesSquare, Radio, Volume2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { openModal, store, toast } from '../../lib/store';
 import type { Guild } from '../../lib/types';
@@ -173,6 +173,13 @@ export function Overview({ guild }: { guild: Guild }) {
             onClick={() => openModal({ kind: 'create-channel', type: 'voice' })}
           >
             <Volume2 size={14} /> New voice room
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => openModal({ kind: 'create-channel', type: 'stage' })}
+          >
+            <Radio size={14} /> New stage
           </Button>
           <Button
             type="button"

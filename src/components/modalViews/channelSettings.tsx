@@ -123,13 +123,19 @@ export function ChannelSettings({ channelId }: { channelId: string }) {
             </select>
           </Field>
         ) : null}
-        {channel.type === 'text' || channel.type === 'forum' ? (
+        {channel.type === 'text' || channel.type === 'forum' || channel.type === 'stage' ? (
           <Field label="Topic" hint="optional">
             <input
               className={inputClass}
               value={topic}
               onChange={(event) => setTopic(event.target.value)}
-              placeholder={channel.type === 'forum' ? 'What is this forum for?' : 'What is this channel for?'}
+              placeholder={
+                channel.type === 'forum'
+                  ? 'What is this forum for?'
+                  : channel.type === 'stage'
+                    ? 'What is this stage about?'
+                    : 'What is this channel for?'
+              }
               maxLength={200}
             />
           </Field>

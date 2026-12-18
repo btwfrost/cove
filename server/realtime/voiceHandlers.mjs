@@ -5,12 +5,16 @@ import { hasSockets, sendToUser, sendToUsers } from '../hub.mjs';
 import { otherMember } from '../dm.mjs';
 import { take } from '../rate.mjs';
 import { forgetRemoteVoice, postEveryPeer } from '../bus.mjs';
+import { guildAccess } from '../perms.mjs';
+import { needsScreening } from '../screening.mjs';
 import {
+  MAX_STAGE_SPEAKERS,
   joinRoom,
   leaveRoom,
   roomMembers,
   roomMembersAll,
   roomSnapshot,
+  roomSnapshotAll,
   updateRoomState,
   voiceRooms,
 } from '../rooms.mjs';
@@ -18,6 +22,19 @@ import { MESSAGE_WINDOW_MS } from './state.mjs';
 import { announce, endCallIfEmpty, isDmRoom, roomContext, syncCallActive } from './roomAccess.mjs';
 import { ringCallTargets } from './callRing.mjs';
 import { admitVoice } from './voiceAdmission.mjs';
+
+// Run stage seat changes for one room one at a time on this machine, so two
+// moderators cannot both take the last open speaker seat.
+const stageQueues = new Map();
+function withStageQueue(roomId, task) {
+  const previous = stageQueues.get(roomId) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(task);
+  const cleanup = run.finally(() => {
+    if (stageQueues.get(roomId) === cleanup) stageQueues.delete(roomId);
+  });
+  stageQueues.set(roomId, cleanup);
+  return run;
+}
 
 export function createVoiceHandlers({ user, userId }) {
   let joinWindowAt = Date.now();
@@ -36,6 +53,23 @@ export function createVoiceHandlers({ user, userId }) {
       return;
     }
 
+    // A member who has not accepted the server rules cannot join voice yet.
+    const channelInfo = await one('SELECT guild_id, type FROM channels WHERE id = $1', [roomId]).catch(
+      () => null,
+    );
+    if (channelInfo?.guild_id && (await needsScreening(channelInfo.guild_id, userId))) {
+      sendToUser(userId, {
+        type: 'voice:error',
+        message: 'Accept the server rules before joining voice.',
+      });
+      return;
+    }
+    // The first person in an empty stage speaks. The role is picked inside
+    // the admission lock below, so two quick joins cannot both be speaker.
+    const isStage = channelInfo?.type === 'stage';
+    let stageRole = null;
+    let joinMuted = Boolean(msg.muted);
+
     let previousSeat;
     let installedSeat;
     let admission;
@@ -48,11 +82,17 @@ export function createVoiceHandlers({ user, userId }) {
       admission = await admitVoice(roomId, userId, {
         localMembers: () => roomMembers(roomId),
         isConnected: () => hasSockets(userId),
-        install: () => {
+        install: ({ others }) => {
+          if (isStage) {
+            stageRole = others.length === 0 ? 'speaker' : 'listener';
+            joinMuted = stageRole === 'listener' ? true : Boolean(msg.muted);
+          }
           previousSeat = voiceRooms.get(roomId)?.get(userId);
           joinRoom(roomId, userId, {
-            muted: Boolean(msg.muted),
+            muted: joinMuted,
             deafened: Boolean(msg.deafened),
+            stageRole,
+            handRaised: false,
           });
           installedSeat = voiceRooms.get(roomId)?.get(userId);
           forgetRemoteVoice();
@@ -80,7 +120,9 @@ export function createVoiceHandlers({ user, userId }) {
           : admission.error === 'full'
             ? admission.access?.dm
               ? admission.access.dm.is_group ? 'That call is full.' : 'That call already has two people.'
-              : 'That voice room is full (8 people).'
+              : admission.access?.stage
+                ? 'That stage is full.'
+                : 'That voice room is full (8 people).'
             : isDmRoom(roomId) ? 'That call is not yours to join.' : '';
       if (message) sendToUser(userId, { type: 'voice:error', message });
       return;
@@ -120,10 +162,25 @@ export function createVoiceHandlers({ user, userId }) {
       await syncCallActive(oldRoomId);
     }
     if (!roomMembers(roomId).includes(userId) || !hasSockets(userId)) return;
+    // Seats carry the stage role and hand state, so a late joiner sees who is
+    // speaking and who is in the audience. Other rooms do not need this read.
+    const seatRows = isStage
+      ? (await roomSnapshotAll().catch(() => []))
+          .filter((entry) => entry.channelId === roomId && entry.userId !== userId)
+          .map((entry) => ({
+            userId: entry.userId,
+            muted: Boolean(entry.muted),
+            deafened: Boolean(entry.deafened),
+            stageRole: entry.stageRole ?? null,
+            handRaised: Boolean(entry.handRaised),
+          }))
+      : [];
     sendToUser(userId, {
       type: 'voice:joined',
       channelId: roomId,
       peers: members.filter((id) => id !== userId),
+      stageRole,
+      seats: seatRows,
     });
     await announce(
       roomId,
@@ -131,8 +188,10 @@ export function createVoiceHandlers({ user, userId }) {
         type: 'voice:join',
         channelId: roomId,
         userId,
-        muted: Boolean(msg.muted),
+        muted: joinMuted,
         deafened: Boolean(msg.deafened),
+        stageRole,
+        handRaised: false,
       },
       userId,
     );
@@ -172,6 +231,23 @@ export function createVoiceHandlers({ user, userId }) {
     const patch = {};
     if (typeof msg.muted === 'boolean') patch.muted = msg.muted;
     if (typeof msg.deafened === 'boolean') patch.deafened = msg.deafened;
+    // A stage listener cannot unmute. Only invited speakers send sound. Read
+    // the local seat first, and fail closed if the only answer is a failed
+    // snapshot of another machine.
+    if (patch.muted === false) {
+      const local = voiceRooms.get(roomId)?.get(userId);
+      let role = local?.stageRole ?? null;
+      if (!local) {
+        const seats = await roomSnapshotAll().catch(() => null);
+        if (!seats) {
+          patch.muted = true;
+        } else {
+          const own = seats.find((entry) => entry.channelId === roomId && entry.userId === userId);
+          role = own?.stageRole ?? null;
+        }
+      }
+      if (role === 'listener') patch.muted = true;
+    }
     updateRoomState(roomId, userId, patch);
     await announce(roomId, { type: 'voice:state', channelId: roomId, userId, ...patch }, userId);
   }
@@ -185,10 +261,10 @@ export function createVoiceHandlers({ user, userId }) {
     const context = await roomContext(roomId, userId);
     if (!context || context.timeout) return;
     const channel = await one('SELECT id, guild_id, type FROM channels WHERE id = $1', [roomId]);
-    if (!channel || channel.type !== 'voice' || isDmRoom(roomId)) {
+    if (!channel || (channel.type !== 'voice' && channel.type !== 'stage') || isDmRoom(roomId)) {
       sendToUser(userId, {
         type: 'voice:soundboard-error',
-        message: 'The soundboard only works in server voice rooms.',
+        message: 'The soundboard only works in server voice rooms and stages.',
       });
       return;
     }
@@ -224,6 +300,146 @@ export function createVoiceHandlers({ user, userId }) {
     });
   }
 
+  // Change one seat here or on the machine that holds it. Returns false when
+  // a peer could not be reached or did not hold that seat, so the caller does
+  // not announce a change that never happened.
+  async function patchSeat(roomId, targetId, patch) {
+    if (roomMembers(roomId).includes(targetId)) {
+      updateRoomState(roomId, targetId, patch);
+      forgetRemoteVoice();
+      return true;
+    }
+    const response = await postEveryPeer(
+      '/internal/voice-stage',
+      { channelId: roomId, userId: targetId, patch },
+      { tries: 1, timeout: 1_500 },
+    ).catch(() => null);
+    forgetRemoteVoice();
+    const results = response?.results ?? [];
+    if (!results.length) return true;
+    let applied = false;
+    for (const result of results) {
+      if (!result.ok) return false;
+      if (result.data?.ok === true) applied = true;
+    }
+    return applied;
+  }
+
+  // Stage channels: listeners raise a hand, moderators invite them to speak or
+  // move them back to the audience. The first person in an empty stage speaks.
+  async function stage(msg) {
+    const roomId = String(msg.channelId ?? '');
+    if (!roomId) return;
+    return withStageQueue(roomId, () => stageNow(msg));
+  }
+
+  async function stageNow(msg) {
+    const roomId = String(msg.channelId ?? '');
+    const action = String(msg.action ?? '');
+    if (!roomId) return;
+    const channel = await one('SELECT id, guild_id, type FROM channels WHERE id = $1', [roomId]);
+    if (!channel || channel.type !== 'stage') {
+      sendToUser(userId, {
+        type: 'voice:stage-error',
+        message: 'That action only works in a stage channel.',
+      });
+      return;
+    }
+    // A seat may have changed on another machine a moment ago. Drop the short
+    // peer voice cache so a quick invite sees the listener who just joined.
+    forgetRemoteVoice();
+    const members = await roomMembersAll(roomId);
+    if (!members.includes(userId)) {
+      sendToUser(userId, { type: 'voice:stage-error', message: 'Join the stage first.' });
+      return;
+    }
+    const context = await roomContext(roomId, userId);
+    if (!context || context.timeout) return;
+
+    if (action === 'hand') {
+      const local = voiceRooms.get(roomId)?.get(userId);
+      let own = local;
+      if (!own) {
+        const seats = await roomSnapshotAll().catch(() => null);
+        if (!seats) return;
+        own = seats.find((entry) => entry.channelId === roomId && entry.userId === userId);
+      }
+      if (!own || (own.stageRole ?? 'listener') !== 'listener') return;
+      const raise = msg.raise !== false;
+      if (!(await patchSeat(roomId, userId, { handRaised: raise }))) return;
+      await announce(roomId, {
+        type: 'voice:stage',
+        channelId: roomId,
+        userId,
+        stageRole: 'listener',
+        handRaised: raise,
+      });
+      return;
+    }
+
+    if (action !== 'invite' && action !== 'audience') return;
+    const access = await guildAccess(channel.guild_id, userId, 'manageChannels');
+    if (!access.ok) {
+      sendToUser(userId, {
+        type: 'voice:stage-error',
+        message: 'Only moderators can move people on stage.',
+      });
+      return;
+    }
+    const targetId = String(msg.targetId ?? '');
+    if (!targetId || !members.includes(targetId)) {
+      sendToUser(userId, { type: 'voice:stage-error', message: 'That person is not on stage.' });
+      return;
+    }
+    const seats = await roomSnapshotAll().catch(() => null);
+    if (!seats) {
+      sendToUser(userId, { type: 'voice:stage-error', message: 'Stage seats are busy. Try again.' });
+      return;
+    }
+    const inStage = seats.filter((entry) => entry.channelId === roomId);
+    const target = inStage.find((entry) => entry.userId === targetId);
+    if (!target) {
+      sendToUser(userId, { type: 'voice:stage-error', message: 'That person is not on stage.' });
+      return;
+    }
+    if (action === 'invite') {
+      if ((target.stageRole ?? 'listener') === 'speaker') return;
+      const speakers = inStage.filter((entry) => entry.stageRole === 'speaker').length;
+      if (speakers >= MAX_STAGE_SPEAKERS) {
+        sendToUser(userId, {
+          type: 'voice:stage-error',
+          message: `A stage can have up to ${MAX_STAGE_SPEAKERS} speakers.`,
+        });
+        return;
+      }
+      if (!(await patchSeat(roomId, targetId, { stageRole: 'speaker', handRaised: false }))) {
+        sendToUser(userId, { type: 'voice:stage-error', message: 'That person is no longer on stage.' });
+        return;
+      }
+      await announce(roomId, {
+        type: 'voice:stage',
+        channelId: roomId,
+        userId: targetId,
+        stageRole: 'speaker',
+        handRaised: false,
+      });
+      return;
+    }
+    if ((target.stageRole ?? 'listener') !== 'speaker') return;
+    if (!(await patchSeat(roomId, targetId, { stageRole: 'listener', handRaised: false, muted: true }))) {
+      sendToUser(userId, { type: 'voice:stage-error', message: 'That person is no longer on stage.' });
+      return;
+    }
+    await announce(roomId, {
+      type: 'voice:stage',
+      channelId: roomId,
+      userId: targetId,
+      stageRole: 'listener',
+      handRaised: false,
+      muted: true,
+    });
+  }
+
   async function rtc(msg) {
     const to = String(msg.to ?? '');
     const roomId = String(msg.channelId ?? '');
@@ -245,5 +461,5 @@ export function createVoiceHandlers({ user, userId }) {
     });
   }
 
-  return { join, leave, state, soundboard, rtc };
+  return { join, leave, state, soundboard, stage, rtc };
 }

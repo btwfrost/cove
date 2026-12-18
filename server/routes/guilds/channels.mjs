@@ -17,6 +17,9 @@ import {
 } from '../../perms.mjs';
 import { adminNeedsTwoFactor } from './shared.mjs';
 
+/** Voice rooms and stages share room handling, permissions and eviction. */
+const isVoiceLike = (type) => type === 'voice' || type === 'stage';
+
 export function addGuildChannelRoutes(router, deps) {
   const {
     requireAuth,
@@ -112,9 +115,12 @@ export function addGuildChannelRoutes(router, deps) {
     const needsTwoFactor = await adminNeedsTwoFactor(guildId, access, req.user);
     if (needsTwoFactor) return fail(res, 403, needsTwoFactor);
 
+    const rawType = req.body?.type;
     const type =
-      req.body?.type === 'voice' ? 'voice' : req.body?.type === 'forum' ? 'forum' : 'text';
-    const checkedName = type === 'voice' ? cleanVoiceName(req.body?.name) : cleanChannelName(req.body?.name);
+      rawType === 'voice' || rawType === 'stage' || rawType === 'forum' ? rawType : 'text';
+    const checkedName = isVoiceLike(type)
+      ? cleanVoiceName(req.body?.name)
+      : cleanChannelName(req.body?.name);
     if (!checkedName.ok) return fail(res, 400, checkedName.error);
     const name = checkedName.value;
     let forumTags = [];
@@ -169,8 +175,9 @@ export function addGuildChannelRoutes(router, deps) {
 
     const topic = clean(req.body?.topic, 200);
     if (String(req.body?.name ?? '').trim() !== '') {
-      const checkedName =
-        channel.type === 'voice' ? cleanVoiceName(req.body.name) : cleanChannelName(req.body.name);
+      const checkedName = isVoiceLike(channel.type)
+        ? cleanVoiceName(req.body.name)
+        : cleanChannelName(req.body.name);
       if (!checkedName.ok) return fail(res, 400, checkedName.error);
       await run('UPDATE channels SET name = $1 WHERE id = $2', [checkedName.value, channel.id]);
     }
@@ -298,7 +305,7 @@ export function addGuildChannelRoutes(router, deps) {
       }
     });
 
-    if (channel.type === 'voice') {
+    if (isVoiceLike(channel.type)) {
       await evictDeniedVoice(channel.guild_id, { channelId: channel.id });
     }
     await broadcastGuild(channel.guild_id, {
@@ -324,15 +331,14 @@ export function addGuildChannelRoutes(router, deps) {
       if (texts.n <= 1) return fail(res, 400, 'Keep at least one text channel.');
     }
 
-    const roomEntries =
-      channel.type === 'voice'
-        ? (await guildVoiceEntries(channel.guild_id)).entries.filter(
-            (entry) => entry.channelId === channel.id,
-          )
-        : [];
+    const roomEntries = isVoiceLike(channel.type)
+      ? (await guildVoiceEntries(channel.guild_id)).entries.filter(
+          (entry) => entry.channelId === channel.id,
+        )
+      : [];
     // Capture the voice audience before the channel is gone. A hidden room's
     // seats must not be sent to guild members who cannot view that room.
-    const audience = channel.type === 'voice'
+    const audience = isVoiceLike(channel.type)
       ? (await freshVoiceAudiences(channel.guild_id, [channel.id])).get(channel.id) ?? []
       : [];
     // Events that pointed at this channel keep their place as a plain note.
@@ -367,7 +373,7 @@ export function addGuildChannelRoutes(router, deps) {
         guildId: channel.guild_id,
       });
     }
-    if (channel.type === 'voice') {
+    if (isVoiceLike(channel.type)) {
       void postEveryPeer('/internal/evict-voice', {
         guildId: channel.guild_id,
         channelId: channel.id,

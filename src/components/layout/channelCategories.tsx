@@ -6,6 +6,7 @@ import {
   MessagesSquare,
   Pencil,
   Plus,
+  Radio,
   Trash2,
   Volume2,
 } from 'lucide-react';
@@ -98,6 +99,13 @@ function CategoryBlock({
           icon: <Volume2 size={14} />,
           run: () =>
             openModal({ kind: 'channel-in-category', guildId, categoryId, type: 'voice' }),
+        },
+        {
+          kind: 'item',
+          label: 'New stage channel',
+          icon: <Radio size={14} />,
+          run: () =>
+            openModal({ kind: 'channel-in-category', guildId, categoryId, type: 'stage' }),
         },
         { kind: 'separator' },
         {
@@ -192,6 +200,7 @@ export function ChannelList({ guild, canManage }: { guild: Guild; canManage: boo
   const looseText = loose.filter((channel) => channel.type === 'text');
   const looseForum = loose.filter((channel) => channel.type === 'forum');
   const looseVoice = loose.filter((channel) => channel.type === 'voice');
+  const looseStage = loose.filter((channel) => channel.type === 'stage');
   const showGroups = loose.length > 0 || categories.length === 0;
   const drop = useCategoryDrop(guild.id, null);
 
@@ -242,6 +251,21 @@ export function ChannelList({ guild, canManage }: { guild: Guild; canManage: boo
             empty="No voice channels yet."
           >
             {looseVoice.map((channel) =>
+              draggableChannel(
+                channel,
+                <VoiceChannelItem guildId={guild.id} channelId={channel.id} />,
+              ),
+            )}
+          </ChannelGroup>
+
+          <ChannelGroup
+            label="Stage channels"
+            onAdd={
+              canManage ? () => openModal({ kind: 'create-channel', type: 'stage' }) : undefined
+            }
+            empty="No stage channels yet."
+          >
+            {looseStage.map((channel) =>
               draggableChannel(
                 channel,
                 <VoiceChannelItem guildId={guild.id} channelId={channel.id} />,

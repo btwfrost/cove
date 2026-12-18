@@ -12,6 +12,7 @@ import { addGuildAutoModRoutes } from './guilds/automod.mjs';
 import { addGuildEventRoutes } from './guilds/events.mjs';
 import { addGuildStickerRoutes } from './guilds/stickers.mjs';
 import { addGuildSoundRoutes } from './guilds/sounds.mjs';
+import { addGuildOnboardingRoutes } from './guilds/onboarding.mjs';
 
 /** Routes in this folder receive the shared helpers from `api.mjs`. */
 export function addGuildRoutes(router, deps) {
@@ -48,5 +49,6 @@ export function addGuildRoutes(router, deps) {
   addGuildEventRoutes(router, deps);
   addGuildStickerRoutes(router, deps);
   addGuildSoundRoutes(router, deps);
+  addGuildOnboardingRoutes(router, deps);
   addGuildChannelRoutes(router, deps);
 }

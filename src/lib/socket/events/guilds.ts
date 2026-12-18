@@ -61,6 +61,16 @@ export function handleGuildUpdateOrJoin(payload: Record<string, unknown>) {
   }));
 }
 
+/** The server tells each member when screening starts, stops or resets. */
+export function handleGuildScreening(payload: Record<string, unknown>) {
+  const guildId = String(payload.guildId ?? '');
+  if (!guildId) return;
+  const screeningRequired = payload.screeningRequired === true;
+  store.set((state) => ({
+    guilds: state.guilds.map((g) => (g.id === guildId ? { ...g, screeningRequired } : g)),
+  }));
+}
+
 export function handleGuildMembersRemovedDelete(payload: Record<string, unknown>) {
   const guildId = String(payload.guildId);
   const state = store.get();

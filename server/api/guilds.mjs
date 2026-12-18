@@ -37,6 +37,7 @@ export async function guildPayload(guildId, userId) {
     stickerRows,
     soundRows,
     permissions,
+    acceptedRules,
   ] = await Promise.all([
       all('SELECT * FROM channels WHERE guild_id = $1 ORDER BY position, created_at', [guildId]),
       all(
@@ -73,6 +74,10 @@ export async function guildPayload(guildId, userId) {
       // Load permissions with the other reads. The channel visibility check
       // below reuses this answer instead of asking again.
       permissionsFor(guildId, userId),
+      one('SELECT 1 AS ok FROM guild_rule_acceptances WHERE guild_id = $1 AND user_id = $2', [
+        guildId,
+        userId,
+      ]),
     ]);
 
   const visible = await viewableChannelIds(
@@ -141,6 +146,11 @@ export async function guildPayload(guildId, userId) {
     bannerUrl: guild.banner_media_id ? `/api/media/${guild.banner_media_id}` : null,
     ownerId: guild.owner_id,
     role: mine.role,
+    // True when this member must accept the server rules before posting or
+    // joining voice. Owners and admins never wait on their own rules.
+    screeningRequired: Boolean(
+      guild.screening_enabled && mine.role === ROLE_MEMBER && !acceptedRules,
+    ),
     channels,
     categories,
     members,

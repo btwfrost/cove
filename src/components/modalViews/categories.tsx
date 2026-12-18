@@ -160,7 +160,7 @@ export function ChannelInCategory({
 }: {
   guildId: string;
   categoryId: string;
-  type: 'text' | 'voice' | 'forum';
+  type: 'text' | 'voice' | 'stage' | 'forum';
 }) {
   const categoryName = useApp(
     (state) =>
@@ -200,10 +200,24 @@ export function ChannelInCategory({
     }
   }
 
+  const title =
+    type === 'forum'
+      ? 'New forum'
+      : type === 'text'
+        ? 'New text channel'
+        : type === 'stage'
+          ? 'New stage'
+          : 'New voice room';
   return (
     <Modal
-      title={type === 'forum' ? 'New forum' : type === 'text' ? 'New text channel' : 'New voice room'}
-      subtitle={`It goes inside ${categoryName}.${type === 'forum' ? ' Posts, tags and replies live here.' : ''}`}
+      title={title}
+      subtitle={`It goes inside ${categoryName}.${
+        type === 'forum'
+          ? ' Posts, tags and replies live here.'
+          : type === 'stage'
+            ? ' Speakers talk; everyone else listens.'
+            : ''
+      }`}
       onClose={closeModal}
     >
       <form onSubmit={submit} className="space-y-4">
@@ -212,7 +226,15 @@ export function ChannelInCategory({
             className={inputClass}
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder={type === 'forum' ? 'show-and-tell' : type === 'text' ? 'patch-notes' : 'Late Night'}
+            placeholder={
+              type === 'forum'
+                ? 'show-and-tell'
+                : type === 'text'
+                  ? 'patch-notes'
+                  : type === 'stage'
+                    ? 'Town Hall'
+                    : 'Late Night'
+            }
             maxLength={32}
             required
             autoFocus
@@ -232,7 +254,7 @@ export function ChannelInCategory({
   );
 }
 
-export function CreateChannel({ type }: { type: 'text' | 'voice' | 'forum' }) {
+export function CreateChannel({ type }: { type: 'text' | 'voice' | 'stage' | 'forum' }) {
   const guildId = useApp((state) => state.activeGuildId);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -259,15 +281,25 @@ export function CreateChannel({ type }: { type: 'text' | 'voice' | 'forum' }) {
     }
   }
 
+  const title =
+    type === 'forum'
+      ? 'New forum'
+      : type === 'text'
+        ? 'New text channel'
+        : type === 'stage'
+          ? 'New stage'
+          : 'New voice room';
   return (
     <Modal
-      title={type === 'forum' ? 'New forum' : type === 'text' ? 'New text channel' : 'New voice room'}
+      title={title}
       subtitle={
         type === 'forum'
           ? 'Posts with titles, tags and replies. Add tags in channel settings.'
           : type === 'text'
             ? 'Lowercase words and dashes work best.'
-            : 'Up to 8 people can talk in one room.'
+            : type === 'stage'
+              ? 'Speakers talk; everyone else listens. Up to 8 speakers.'
+              : 'Up to 8 people can talk in one room.'
       }
       onClose={closeModal}
     >
@@ -277,7 +309,15 @@ export function CreateChannel({ type }: { type: 'text' | 'voice' | 'forum' }) {
             className={inputClass}
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder={type === 'forum' ? 'show-and-tell' : type === 'text' ? 'patch-notes' : 'Late Night'}
+            placeholder={
+              type === 'forum'
+                ? 'show-and-tell'
+                : type === 'text'
+                  ? 'patch-notes'
+                  : type === 'stage'
+                    ? 'Town Hall'
+                    : 'Late Night'
+            }
             maxLength={32}
             required
             autoFocus

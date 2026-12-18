@@ -1,0 +1,233 @@
+# Roadmap to a full 1:1 Discord clone
+
+This is a brainstorm and a plan, not a promise. Discord is a large product made
+by a company over many years: a web app, native mobile apps, a desktop app, a
+voice and video network, a bot platform, an app directory, payments and a
+trust-and-safety team. Cove cannot become a 100% copy in one batch. This page
+lists every remaining area and orders the work so each step is useful on its
+own.
+
+The current list of what is done and what is missing is in
+[`DISCORD_PARITY.md`](DISCORD_PARITY.md).
+
+## What "1 for 1" means
+
+A real 1:1 copy needs four kinds of parity at the same time:
+
+1. **Feature parity**: every screen and control has a matching Cove feature.
+2. **Behaviour parity**: the same limits, permissions, edge cases and defaults.
+3. **Scale parity**: rooms with hundreds of listeners, many servers per person
+   and fast search on large accounts.
+4. **Ecosystem parity**: a public bot and app platform that other people build
+   on, plus mobile apps on both stores.
+
+Cove already matches Discord's core for small groups: servers, channels, roles,
+text chat, forums, reactions, polls, voice rooms, DMs, group DMs, friends,
+moderation, AutoMod, server events, banners, stickers, soundboard, stage
+channels and membership screening. The gaps below are real.
+
+## Remaining areas
+
+### 1. Voice, video and streaming
+
+- **SFU voice** (Selective Forwarding Unit): today voice is peer to peer, so a
+  room holds 8 people and a stage holds 16 with 8 speakers. Each browser sends
+  its audio to every other browser. An SFU (for example LiveKit or mediasoup)
+  would let one room hold hundreds and let stage listeners receive audio
+  without opening a microphone. This is the largest single item.
+- **Receive-only stage listeners**: with an SFU, audience members stream
+  nothing at all. Today a listener joins muted but the browser still creates
+  an audio sender.
+- **Go Live / streaming**: one person streams video to a large audience, with
+  one stream out and many viewers.
+- **Noise suppression**: replace the current gate with WebRTC noise
+  suppression or RNNoise, with a strength setting.
+- **Video backgrounds and blur**: background replacement in the browser.
+- **Screen share audio**: share tab or system audio with a shared screen.
+- **Mobile screen share**: screen capture in a native phone app.
+- **Per-user soundboard**: every person can upload their own clips, join
+  multiple soundboard servers, and preview clips inside the picker.
+- **Stage extras**: talk-ons, stage moderator roles, "request to speak" queue,
+  Q&A panel, recording/notifications, stage chat channel tied to the stage.
+- **Voice chat text channel**: a text room attached to each voice or stage
+  channel.
+- **Region selection** for calls and rooms.
+
+### 2. Channels and messages
+
+- **First-class threads**: Discord threads show as a list under a channel,
+  with their own member list, tags, notifications and archive timer. Cove has
+  reply threads in a side panel; a full thread browser is still missing.
+- **Announcement channels and crossposting**: follow a channel from another
+  server and publish messages into it.
+- **Forum extras**: media galleries, per-thread notification settings, tag
+  management from the post view, default sort and layout options.
+- **Message forwarding** to another channel or DM.
+- **Richer embeds**: server-side embed unfurls with fields, author, footer,
+  thumbnails and oEmbed providers; bot embeds with the full embed object.
+- **Timestamps, LaTeX and more markdown**: `<t:...>` timestamps, block math,
+  subtext, headers, lists and code block highlighting.
+- **Channel topics everywhere**, channel descriptions and channel banners.
+- **Voice channel status**: a short text status on a voice channel.
+- **Inbox and mentions tabs**: a dedicated inbox view with unread, mentions
+  and scheduled tabs like Discord's.
+- **Message components**: buttons, select menus, modals and autocomplete
+  rendered from bot messages.
+- **Custom status presets**, quiet hours and scheduled status changes.
+
+### 3. Servers and community
+
+- **Welcome screen**: choose channels new people see, with a short server
+  description (Cove has server onboarding rules and questions, not the
+  Discord welcome screen editor).
+- **Membership review queue**: Discord can send rule answers to a review
+  queue before a person joins. Cove currently accepts answers and lets the
+  person in; an approve/deny queue and applicant DMs are missing.
+- **Server levels and boosts**: boost tiers, extra upload limits, vanity URL,
+  boost-only roles and perks, boost progress bar.
+- **Server subscriptions and store channels**: paid roles and server
+  monetisation (Cove uses account plans instead).
+- **Discovery extras**: categories, featured servers, partner badges and
+  verified server marks beyond the current directory and official list.
+- **Community onboarding checklist** for new servers, "complete setup" tips
+  and suggested channels.
+- **Server templates gallery** and template sharing (Cove has templates; a
+  public gallery is missing).
+- **Guild applications and staff applications** built into a server.
+- **Custom server tags**, pronouns fields and per-server profiles (avatar and
+  bio per server).
+
+### 4. Bots and the developer platform
+
+- **Bot gateway**: a WebSocket gateway with sharding, intents, heartbeats and
+  resume, so bots can react to events in real time (Cove has bot accounts,
+  tokens and an HTTP API only).
+- **Slash commands and context menu commands**: register commands, send
+  choices, handle interactions and respond with messages or modals.
+- **Message components and modals API**: buttons, selects, forms and
+  autocomplete end to end.
+- **Webhooks**: create, execute and edit messages through a webhook URL,
+  including GitHub-style posts.
+- **OAuth2 install flow**: install a bot into a server with chosen
+  permissions, per-server bot permissions and command scopes.
+- **Bot marketplace**: discovery, reviews, verification badges, categories,
+  one-click install and paid bots.
+- **Rich presence and activity SDK**: activities and live status on profiles.
+- **Embedded apps and activity shelf**: watch together, mini-games and
+  third-party activities in voice channels.
+- **Command permissions and audit log filtering** for bot actions.
+
+### 5. Customisation and expression
+
+- **Global emoji and sticker packs**: shared packs, pack browsing, animated
+  packs and Nitro-style packs.
+- **Animated avatars and banners**: Discord gates these behind Nitro; Cove
+  accepts animated GIFs already, so the gap is the pack store and effects.
+- **Profile effects, nameplates and avatar decorations**.
+- **Custom themes and "super themes"**, client themes sharing.
+- **Soundboard packs** and sound sharing across servers.
+- **Personal profile frames and badges**.
+
+### 6. Trust, safety and moderation
+
+- **Improved AutoMod**: smarter spam and raid detection, mention spam limits,
+  per-channel keyword overrides and a rule dry-run mode.
+- **Raid protection and lockdown**: freeze invites, auto-lockdown on join
+  spikes, member verification gates.
+- **Membership screening review** (see above) and age-restricted channels.
+- **Mitigation tools**: server-wide slow mode, new-member chat limits
+  (Cove already limits new public joins for a short time).
+- **Moderation presets and timed roles** (temporary roles and permissions).
+- **Better audit log**: filters, search, before/after diffs for more actions
+  and export.
+- **Timeouts with reasons and scheduled unban**, ban appeals, warning system.
+- **Blocking everywhere**: blocking a person across DMs, friend requests and
+  group invites (Cove has blocking in DMs and groups; a shared block list
+  everywhere is still partial).
+- **Safety center and reports inbox for users** with status updates.
+
+### 7. Notifications, presence and messaging outside the app
+
+- **Per-guild, per-channel and per-category notification overrides**: all
+  messages, mentions only, none, mute with expiry.
+- **Inbox** with unread, mentions and scheduled tabs.
+- **Native mobile push** (APNs and FCM) once native apps exist.
+- **Quiet hours / DND schedules** and custom status with auto-clear.
+- **Notification sounds per server and per channel**.
+- **Desktop overlay**, jump-to-message from notifications and unread badges
+  on the OS taskbar.
+
+### 8. Platforms and clients
+
+- **Native iOS and Android apps**: push, calls, screen share and background
+  voice; the PWA works today.
+- **macOS and Linux desktop builds** with the same auto-update flow as the
+  Windows app; signed Windows installers.
+- **Global push-to-talk / keybinds** while the app is in the background.
+- **Game overlay and rich presence client integration**.
+- **Localization and accessibility**: translated UI strings, right-to-left
+  layouts, screen-reader polish, live captions and transcription, reduced
+  motion.
+- **Better performance on large accounts**: virtualized lists, pagination and
+  a smaller first-load bundle (Cove has a 275 KB gzipped budget).
+
+### 9. Monetisation, accounts and business
+
+- **Server boosts** and paid server perks.
+- **Gift subscriptions** and localized pricing.
+- **Nitro-equivalent bundle**: Cove Plus and Pro exist; a combined
+  subscription with a bigger upload limit, global sticker packs and profile
+  effects would match Nitro's shape.
+- **Nitro-style features**: bigger uploads, HD streaming, custom emoji
+  everywhere, profile themes.
+- **Store and Quests** (Discord's rewards and game store experiments).
+- **Connected accounts and profile connections** (GitHub, Steam, Twitch,
+  etc.), plus an OAuth2 provider for third-party sign-in.
+- **Passkeys** and hardware security keys (Cove has TOTP two-factor).
+- **Teams and owned bot teams** for larger bot developers.
+- **Compliance and safety tooling**: age assurance, legal hold, data-residency
+  choices, DSA-style transparency reporting.
+
+### 10. Infrastructure and operations
+
+- **SFU and TURN capacity planning** across regions, with autoscaling.
+- **Media CDN / object storage migration** for large files and video.
+- **Search at scale** (dedicated index) and message retention policies.
+- **Observability**: tracing, crash reports and real-user monitoring.
+- **Multi-region write consistency** and faster failover.
+- **Abuse scaling**: automated spam heuristics, trust scores and raid
+  response runbooks.
+
+## Suggested phases
+
+| Phase | Focus | Why first |
+| --- | --- | --- |
+| 0 (done) | Stages, onboarding/screening, server-side sound length check | Closes two large community gaps with the current mesh design |
+| 1 | Membership review queue, welcome screen, announcement channels, threads list, per-channel notification overrides, channel topics everywhere, message forwarding | Small, visible parity items that do not need new infrastructure |
+| 2 | Bot platform: gateway, slash commands, components, webhooks, OAuth2 install | Turns bots into real apps and unlocks the ecosystem |
+| 3 | SFU voice: receive-only listeners, rooms over 8, stages over 16, Go Live, noise suppression, larger soundboard limits | Removes the biggest scale limits and makes stages work for large audiences |
+| 4 | Activities, embedded apps, bot marketplace, global emoji/sticker packs, boosts and subscriptions | Community and monetisation features that depend on the bot and voice work |
+| 5 | Native mobile apps, macOS/Linux desktop, localization, accessibility | Wider reach and daily-use parity |
+| 6 | Advanced safety (raid protection, appeals, age assurance), compliance, infrastructure at scale | Long-term trust and growth work |
+
+## Near-term follow-ups after this batch
+
+1. Stage: use an SFU or a receive-only peer path so listeners do not open a
+   microphone sender at all; raise the stage cap above 16 and speakers above 8.
+2. Stage: add a "request to speak" queue visible to moderators, stage
+   moderator roles, and a text room tied to each stage.
+3. Onboarding: add a review queue where owners approve or deny applicants and
+   send them a direct message; add a welcome screen editor.
+4. Onboarding: show a "rules accepted" badge in the member list and let
+   owners see each member's answers in Server settings.
+5. Soundboard: add per-user soundboards and preview playback inside the
+   picker; keep the server length check as the source of truth.
+6. Add the parity test count to CI docs when the next batch lands, and keep
+   this roadmap updated after each release.
+
+## How to read progress
+
+Each batch updates [`DISCORD_PARITY.md`](DISCORD_PARITY.md): done items move to
+the "In place" table, remaining items stay in the ordered gap list, and this
+roadmap records the larger plan. A real 1:1 copy is a multi-year effort, not a
+single change set.

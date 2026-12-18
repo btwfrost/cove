@@ -1,7 +1,7 @@
 // Voice admission must count every machine while one join holds the room lock.
 // A cached or missing peer answer cannot safely decide the last seat.
 import { pool } from '../db.mjs';
-import { MAX_PARTICIPANTS } from '../rooms.mjs';
+import { MAX_PARTICIPANTS, MAX_STAGE_PARTICIPANTS } from '../rooms.mjs';
 import { BITS, baseBits } from '../perms.mjs';
 import { suspensionActive } from '../suspension.mjs';
 
@@ -113,19 +113,21 @@ async function freshRoomAccess(client, roomId, userId) {
   }
 
   const result = await client.query(
-    `SELECT c.guild_id, m.role FROM channels c
+    `SELECT c.guild_id, c.type, m.role FROM channels c
        JOIN guild_members m ON m.guild_id = c.guild_id AND m.user_id = $2
-      WHERE c.id = $1 AND c.type = 'voice' FOR UPDATE OF c FOR SHARE OF m`,
+      WHERE c.id = $1 AND c.type IN ('voice', 'stage') FOR UPDATE OF c FOR SHARE OF m`,
     [roomId, userId],
   );
   const member = result.rows[0];
   if (!member) return null;
+  const stage = member.type === 'stage';
+  const cap = stage ? MAX_STAGE_PARTICIPANTS : MAX_PARTICIPANTS;
   const timed = await client.query(
     'SELECT until FROM guild_timeouts WHERE guild_id = $1 AND user_id = $2 FOR SHARE',
     [member.guild_id, userId],
   );
   if (Number(timed.rows[0]?.until ?? 0) > Date.now()) return { timeout: true };
-  if (member.role === 'owner' || member.role === 'admin') return { cap: MAX_PARTICIPANTS };
+  if (member.role === 'owner' || member.role === 'admin') return { cap, stage };
 
   // Lock assigned roles and all current overrides. The channel's update lock
   // also blocks new override rows until this admission commits.
@@ -149,13 +151,14 @@ async function freshRoomAccess(client, roomId, userId) {
   let bits = baseBits(member.role);
   if (base.rows[0]) bits = (bits | base.rows[0].allow) & ~base.rows[0].deny;
   for (const row of roles.rows) bits = (bits | row.allow) & ~row.deny;
-  return (bits & BITS.viewChannel) ? { cap: MAX_PARTICIPANTS } : null;
+  return (bits & BITS.viewChannel) ? { cap, stage } : null;
 }
 
 /**
  * Serialize joins of the same room across machines. install runs synchronously
  * before COMMIT, so the next lock holder can see the seat in /internal/voice.
- * rollback removes that seat if COMMIT fails.
+ * It receives the people already in the room, so stage roles are picked under
+ * the same lock. rollback removes that seat if COMMIT fails.
  */
 export async function admitVoice(roomId, userId, { localMembers, install, rollback, isConnected }) {
   if (!roomId || roomId.length > 200) return { error: 'access' };
@@ -187,7 +190,7 @@ export async function admitVoice(roomId, userId, { localMembers, install, rollba
       await client.query('ROLLBACK');
       return { error: 'full', access };
     }
-    install();
+    install({ others: [...new Set(members)].filter((id) => id !== userId) });
     installed = true;
     await client.query('COMMIT');
     return {

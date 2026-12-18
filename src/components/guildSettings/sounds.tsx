@@ -115,7 +115,7 @@ export function Sounds({ guild }: { guild: Guild }) {
         </h2>
         <p className="mt-1 text-xs text-slate-500">
           Short clips anyone in a voice room can play for the room. Up to 10 seconds and
-          1 MB each. MP3, OGG, WAV, M4A, WebM and FLAC work.
+          1 MB each, checked by the server. MP3, OGG, WAV, M4A, WebM and FLAC work.
         </p>
       </div>
 
