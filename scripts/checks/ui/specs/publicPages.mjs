@@ -257,6 +257,14 @@ export async function checkPublicPages(ctx) {
       'the status page lists the app and API row',
     );
     note(
+      await visible(page.getByRole('heading', { name: 'Peer health', exact: true }), 5000),
+      'the status page shows peer health',
+    );
+    note(
+      await visible(page.getByText('Single machine', { exact: true }), 5000),
+      'the status page shows the single-machine peer state',
+    );
+    note(
       (await page.locator('a[href="/app"]').count()) > 0,
       'the status page links to the app',
     );

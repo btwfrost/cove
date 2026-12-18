@@ -93,7 +93,12 @@ export function createBusRouter(express) {
 
   // A real answer from this machine, with the place it runs in.
   router.get('/internal/health', (_req, res) => {
-    res.json({ ok: true, region: ownRegion(), uptimeSeconds: Math.round(process.uptime()) });
+    res.json({
+      ok: true,
+      region: ownRegion(),
+      machineId: MACHINE_ID,
+      uptimeSeconds: Math.round(process.uptime()),
+    });
   });
 
   router.post('/internal/forget', (_req, res) => {

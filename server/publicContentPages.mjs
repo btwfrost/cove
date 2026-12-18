@@ -24,6 +24,7 @@ import { PUBLIC_CSS_HREF } from './publicCss.mjs';
 import {
   countsText,
   emailAlertBody,
+  peerView,
   regionSummaryText,
   regionView,
   serviceRows,
@@ -49,7 +50,7 @@ const DESCRIPTIONS = {
   '/contact':
     'Send a data request, a rules question or a security report to the person who runs Cove. Only the operator can read it.',
   '/status':
-    'Live health of Cove: the app, the database, open connections and voice rooms, refreshed every 30 seconds.',
+    'Live health of Cove: the app, the database, open connections, voice rooms and peer machines, refreshed every minute.',
   '/rules':
     'The short rules for Cove: no harassment, no spam, no illegal content, no scraping. How to report a message or a person to the operator.',
   '/terms':
@@ -277,6 +278,7 @@ export function statusPage(status = null) {
   const email = summary.email;
   const regions = status?.servers ?? [];
   const rows = serviceRows(status, false);
+  const peer = peerView(status, false);
   const counts = countsText(status?.countsAt);
   const body = `
       ${status ? `<div id="status-data" hidden data-status="${escapeHtml(JSON.stringify(status))}"></div>` : ''}
@@ -294,6 +296,18 @@ export function statusPage(status = null) {
         <p id="status-region-summary">${escapeHtml(regionSummaryText(status))}</p>
         <ul id="status-regions" class="p-regions">${regions.map(regionRow).join('')}</ul>
         <p class="mt-3" style="color:#80848e;font-size:0.72rem">A check can be a few seconds old. Cove keeps each answer for a few seconds so a far machine is not asked again and again.</p>
+      </section>
+      <section id="status-peers-panel" class="p-panel-dark" aria-labelledby="peers-title">
+        <div class="p-panel-head">
+          <div class="min-w-0">
+            <h2 id="peers-title">Peer health</h2>
+            <p id="status-peer-summary">${escapeHtml(peer.summary)}</p>
+          </div>
+          <span id="status-peer-badge" class="p-peer-badge${peer.tone === 'good' ? ' good' : peer.tone === 'bad' ? ' bad' : ''}">${escapeHtml(peer.label)}</span>
+        </div>
+        <div id="status-peer-rows" class="p-services">
+          ${peer.rows.map((row) => serviceRow(row.id, row.label, row.value, row.tone)).join('\n          ')}
+        </div>
       </section>
       <h2 style="margin:1.5rem 0 0;font-size:0.92rem">Services</h2>
       <div class="p-services">

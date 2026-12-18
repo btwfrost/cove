@@ -2,6 +2,7 @@
 import {
   countsText,
   emailAlertBody,
+  peerView,
   regionSummaryText,
   regionView,
   serviceRows,
@@ -79,6 +80,19 @@ import {
     }
 
     serviceRows(status, failed).forEach(function (row) {
+      setService(row.id, row.value, row.tone);
+    });
+
+    var peer = peerView(status, failed);
+    var peerSummary = document.getElementById('status-peer-summary');
+    if (peerSummary) peerSummary.textContent = peer.summary;
+    var peerBadge = document.getElementById('status-peer-badge');
+    if (peerBadge) {
+      peerBadge.textContent = peer.label;
+      peerBadge.className =
+        'p-peer-badge' + (peer.tone === 'good' ? ' good' : peer.tone === 'bad' ? ' bad' : '');
+    }
+    peer.rows.forEach(function (row) {
       setService(row.id, row.value, row.tone);
     });
 

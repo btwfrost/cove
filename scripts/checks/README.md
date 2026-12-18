@@ -134,6 +134,20 @@ exits non-zero if any region is not up. The **Region alert** workflow runs it
 every ten minutes and opens one GitHub issue when a region stops answering.
 Set `REGION_CHECK_BASE` to check another address.
 
+## `peer-watch.mjs` — alert when a configured peer is stale
+
+```bash
+npm run check:peers
+```
+
+Asks `https://covevoice.com/api/status` three times, five seconds apart, and
+exits non-zero if the peer network is on and fewer configured peers answer
+than `COVE_PEERS` lists. A stale machine address leaves every listed region up,
+so the region alert does not catch it. The **Peer alert** workflow runs it every
+ten minutes, opens one GitHub issue when a peer stops answering, and closes it
+when every configured peer answers again. Set `PEER_CHECK_BASE` to check
+another address.
+
 ## `visual-seed.mjs` — fill an empty install with sample data
 
 ```bash

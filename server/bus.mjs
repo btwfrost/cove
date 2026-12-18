@@ -429,14 +429,19 @@ export async function peerHealth() {
         });
         if (!res.ok) {
           notePeerFailure('health', peer, `status ${res.status}`);
-          return { ok: false, region: '', ms: Date.now() - started };
+          return { ok: false, region: '', machineId: '', ms: Date.now() - started };
         }
         const data = await res.json();
         wakePeer(peer);
-        return { ok: true, region: String(data?.region ?? ''), ms: Date.now() - started };
+        return {
+          ok: true,
+          region: String(data?.region ?? ''),
+          machineId: String(data?.machineId ?? ''),
+          ms: Date.now() - started,
+        };
       } catch (err) {
         notePeerFailure('health', peer, failureReason(err));
-        return { ok: false, region: '', ms: Date.now() - started };
+        return { ok: false, region: '', machineId: '', ms: Date.now() - started };
       }
     }),
   );

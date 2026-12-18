@@ -10,6 +10,7 @@ import {
   freePort,
   sleep,
 } from '../helpers.mjs';
+import { checkPeers } from '../../peer-watch.mjs';
 
 const SECRET = 'resilience-check-secret-0123456789';
 
@@ -152,6 +153,7 @@ export async function runVoiceResilienceChecks(ctx) {
   const proxy = await startFaultProxy(baseB);
   let a;
   let b;
+  let stale;
   let ownerSocket;
   let memberSocket;
   let guildId;
@@ -196,6 +198,10 @@ export async function runVoiceResilienceChecks(ctx) {
     assert.equal(memberSocket.events.filter(state).length, 1, 'repeated event is delivered once');
     const firstHealth = await apiFetch(baseA, '/api/status');
     const peerHealth = await apiFetch(baseB, '/api/status');
+    assert.equal(firstHealth.data?.peerNetwork?.enabled, true, 'the peer network is on');
+    assert.equal(firstHealth.data?.peerNetwork?.configured, 1, 'one peer is configured');
+    assert.equal(firstHealth.data?.peerNetwork?.answered, 1, 'the live peer answered');
+    assert.equal(firstHealth.data?.peerNetwork?.failed, 0, 'no peer failed');
     assert.ok(firstHealth.data?.voice?.peerErrors >= 1, 'the failed acknowledgement is counted');
     assert.ok(peerHealth.data?.voice?.duplicateEvents >= 2, 'both repeated copies are counted');
     const privateSnapshot = await fetch(`${baseB}/internal/voice-health`, {
@@ -243,12 +249,43 @@ export async function runVoiceResilienceChecks(ctx) {
     assert.equal((await fetch(`${baseA}/internal/voice-health`, {
       headers: { 'x-cove-bus': SECRET, 'fly-client-ip': '192.0.2.1' },
     })).status, 404, 'the public proxy cannot read the private snapshot');
+
+    // A real server with a duplicate live entry and a dead COVE_PEERS entry:
+    // the duplicate counts once, the dead entry is a failure, and the peer
+    // check exits non-zero until COVE_PEERS is fixed.
+    const stalePort = await freePort();
+    let deadPort = await freePort();
+    while (deadPort === stalePort) deadPort = await freePort();
+    stale = await startPeer(
+      stalePort,
+      `http://127.0.0.1:${stalePort},http://127.0.0.1:${stalePort},http://127.0.0.1:${deadPort}`,
+    );
+    const staleStatus = await apiFetch(stale.base, '/api/status');
+    assert.equal(staleStatus.status, 200);
+    assert.equal(staleStatus.data.peerNetwork?.enabled, true, 'the stale peer network is on');
+    assert.equal(staleStatus.data.peerNetwork?.configured, 3, 'all configured peer entries are counted');
+    assert.equal(staleStatus.data.peerNetwork?.answered, 1, 'a duplicate live address counts once');
+    assert.equal(staleStatus.data.peerNetwork?.failed, 2, 'the duplicate and dead entries are not answered');
+    assert.equal(
+      JSON.stringify(staleStatus.data.peerNetwork).includes('127.0.0.1'),
+      false,
+      'peer health exposes no addresses',
+    );
+    const staleCheck = await checkPeers({
+      base: stale.base,
+      attempts: 1,
+      delayMs: 0,
+      log: () => {},
+    });
+    assert.equal(staleCheck.ok, false, 'the stale peer check fails');
+    assert.deepEqual(staleCheck.problems, ['2 of 3 configured peers did not answer.']);
   } finally {
     ownerSocket?.ws.close();
     memberSocket?.ws.close();
     if (guildId && a?.child.exitCode === null) {
       await apiFetch(baseA, `/api/guilds/${guildId}`, { method: 'DELETE', cookie: owner.cookie }).catch(() => undefined);
     }
+    await stopPeer(stale).catch(() => undefined);
     await stopPeer(b).catch(() => undefined);
     await stopPeer(a).catch(() => undefined);
     await proxy.close();

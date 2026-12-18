@@ -130,6 +130,11 @@ header.p-top {
 .p-panel-dark { border: 1px solid #2b2d31; border-radius: 10px; padding: 1rem; background: #1e1f22; margin-top: 1rem; }
 .p-panel-dark h2 { font-size: 0.92rem; margin: 0; }
 .p-panel-dark p { margin: 0.35rem 0 0; font-size: 0.78rem; color: #b5bac1; }
+.p-panel-dark .p-services { margin-top: 0.85rem; }
+.p-panel-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+.p-peer-badge { flex: 0 0 auto; border: 1px solid #4e5058; border-radius: 4px; padding: 0.25rem 0.5rem; color: #b5bac1; font-size: 0.68rem; font-weight: 700; }
+.p-peer-badge.good { border-color: rgba(35,165,90,0.3); background: rgba(35,165,90,0.1); color: #57f287; }
+.p-peer-badge.bad { border-color: rgba(242,63,67,0.3); background: rgba(242,63,67,0.1); color: #fa777c; }
 .p-regions { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; gap: 0.5rem; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); }
 .p-region { border: 1px solid #2b2d31; border-radius: 8px; padding: 0.65rem 0.75rem; background: #111214; min-width: 0; }
 .p-region-top { display: flex; align-items: center; gap: 0.5rem; }

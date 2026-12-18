@@ -2,6 +2,10 @@
 
 ## 1.0.22
 
+- Status peer health and stale peer alert: `/status` shows configured and answering peers, voice seat drift, peer errors and double-delivered events (counts only, no addresses). `npm run check:peers` and the ten-minute **Peer alert** workflow open an issue when a configured peer stops answering, catching stale `COVE_PEERS` addresses; the next clean check closes it.
+
+- First-week visit counter: the home page now waits for the daily visit write before it answers, so the first-week metrics feature check no longer races the database and flakes.
+
 - Forums: forum channels hold titled posts with tags, replies, an Active/New sort and tag filters. Authors can edit the title, tags and body; staff can pin and lock a post. Forums have unread badges and live updates.
 
 - Message requests: people in a shared server who are not friends can send one opening message; the recipient can accept, decline, or accept by replying. Pending requests stay quiet and unread-free, and limit the sender to one message until accepted. Declining removes the conversation and records the refusal.

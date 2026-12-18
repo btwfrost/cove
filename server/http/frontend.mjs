@@ -100,14 +100,20 @@ export function installFrontendRoutes(app, { dist }) {
       // stored. The counter can tell a quiet day from a busy one and nothing else.
       if (!publicPageLimit(req, res, 300)) return;
       const address = req.clientIp || req.socket.remoteAddress || '';
+      let digest = '';
       if (address) {
-        const digest = crypto
+        digest = crypto
           .createHash('sha256')
           .update(`${dayKey()}|${address}`)
           .digest('hex')
           .slice(0, 24);
-        void bumpOnce('visit', onceKey(dayKey(), digest));
       }
+      // Start the visit write beside the pinned-server read, then wait for both
+      // before the response. A following request sees the visit at once, and
+      // the home page does not pay for two database round trips in a row.
+      const visitWrite = address
+        ? bumpOnce('visit', onceKey(dayKey(), digest)).catch(() => false)
+        : Promise.resolve(false);
 
       // The home page shows the official servers. A database that cannot answer
       // must not stop the page: it simply has no pinned list today.
@@ -117,6 +123,7 @@ export function installFrontendRoutes(app, { dist }) {
       } catch (error) {
         console.error('[landing]', error.message);
       }
+      await visitWrite;
       res.setHeader('Content-Type', 'text/html; charset=utf-8');
       res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=600');
       res.send(landingPage(pinned));

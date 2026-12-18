@@ -181,6 +181,14 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
     statusPageHtml.includes('id="status-data"'),
     'the status page carries its first snapshot for browser refreshes',
   );
+  assert.ok(statusPageHtml.includes('id="status-peers-panel"'), 'the status page carries peer health');
+  assert.ok(statusPageHtml.includes('Peer health'), 'the status page names peer health');
+  assert.ok(statusPageHtml.includes('id="peer-answered"'), 'the status page carries peer counts');
+  const statusJson = await (await fetch(`${base}/api/status`)).json();
+  assert.equal(typeof statusJson.peerNetwork?.enabled, 'boolean', 'status reports the peer network');
+  assert.ok(Number.isInteger(statusJson.peerNetwork?.configured), 'status reports configured peers');
+  assert.ok(Number.isInteger(statusJson.peerNetwork?.answered), 'status reports answering peers');
+  assert.equal(JSON.stringify(statusJson.peerNetwork).includes('127.0.0.1'), false, 'peer health has no addresses');
 
   // Each interactive public page loads only its own helper module.
   const pageHelpers = {

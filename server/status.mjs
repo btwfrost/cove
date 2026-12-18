@@ -4,7 +4,7 @@ import { one } from './db.mjs';
 import { voiceRooms } from './rooms.mjs';
 import { connectionCount, slowDownCloseCount } from './realtime.mjs';
 import { ownRegion, regionBlurb, regionList, regionName } from './regions.mjs';
-import { peerHealth } from './bus.mjs';
+import { busStats, peerHealth } from './bus.mjs';
 import { mailHealth, mailHealthFallback } from './mail.mjs';
 import { startVoiceMonitor, voiceHealth } from './voiceMonitor.mjs';
 
@@ -95,6 +95,24 @@ export async function statusSnapshot() {
     withTimeout(peerHealth(), 1_800, []),
     withTimeout(mailHealth({ skipShared: true }), 3000, null),
   ]);
+  const bus = busStats();
+  // Count each machine once. A duplicate or stale entry that resolves to a live
+  // machine must not look like a second healthy peer. Old machines during a
+  // rolling deploy may omit machineId, so fall back to their list position.
+  const answeredPeers = bus.on
+    ? new Set(
+        peers
+          .map((peer, index) => (peer?.ok ? peer.machineId || `peer-${index}` : ''))
+          .filter(Boolean),
+      ).size
+    : 0;
+  const configuredPeers = bus.on ? bus.peers : 0;
+  const peerNetwork = {
+    enabled: bus.on,
+    configured: configuredPeers,
+    answered: Math.min(configuredPeers, answeredPeers),
+    failed: Math.max(0, configuredPeers - answeredPeers),
+  };
   const database = lastCounts ? 'up' : 'down';
   const servers = regionList().map((region) => {
     const blurb = regionBlurb(region.code);
@@ -131,6 +149,7 @@ export async function statusSnapshot() {
     socket: { connections: connectionCount(), slowDownCloses: slowDownCloseCount() },
     voiceRooms: voiceRooms.size,
     // Totals only; never expose user ids, room ids or peer addresses.
+    peerNetwork,
     voice: voiceHealth(),
     email: {
       state: mail.state,

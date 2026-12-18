@@ -165,6 +165,24 @@ export const operatorApi = {
       countsAt: number | null;
       socket: { connections: number };
       voiceRooms: number;
+      /** Counts only: never peer addresses or machine ids. */
+      peerNetwork: {
+        enabled: boolean;
+        configured: number;
+        answered: number;
+        failed: number;
+      };
+      voice: {
+        localSeats: number;
+        evictions: number;
+        peerErrors: number;
+        duplicateEvents: number;
+        drift: {
+          state: 'off' | 'unknown' | 'clear' | 'drift';
+          staleSeats: number | null;
+          checkedAt: number | null;
+        };
+      };
       email: {
         state: 'ok' | 'inactive' | 'failed' | 'off' | 'error';
         lastSend: { ok: boolean; at: number; error?: string } | null;

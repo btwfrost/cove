@@ -8,6 +8,7 @@ import {
   Hash,
   Mail,
   MessagesSquare,
+  Network,
   Radio,
   Server,
   Users,
@@ -17,6 +18,7 @@ import { STATUS_COPY } from '../../shared/publicContent.js';
 import {
   countsText,
   emailAlertBody,
+  peerView,
   regionSummaryText,
   regionView,
   serviceRows,
@@ -39,7 +41,15 @@ const SERVICE_ICONS: Record<string, React.ReactNode> = {
   'svc-messages': <MessagesSquare size={16} />,
   'svc-connections': <Radio size={16} />,
   'svc-voice': <Activity size={16} />,
+  'svc-peers': <Network size={16} />,
   'svc-email': <Mail size={16} />,
+};
+
+const PEER_ICONS: Record<string, React.ReactNode> = {
+  'peer-answered': <Network size={16} />,
+  'peer-drift': <Activity size={16} />,
+  'peer-errors': <Radio size={16} />,
+  'peer-duplicates': <MessagesSquare size={16} />,
 };
 
 export function StatusPage() {
@@ -71,6 +81,7 @@ export function StatusPage() {
 
   const summary = statusSummary(status, failed);
   const { email, state, title, detail, regionsDown, allChecked } = summary;
+  const peer = peerView(status, failed);
   const counts = countsText(status?.countsAt);
 
   return (
@@ -176,6 +187,48 @@ export function StatusPage() {
               A check can be a few seconds old. Cove keeps each answer for a few seconds so a far
               machine is not asked again and again.
             </p>
+          </section>
+        ) : null}
+
+        {status ? (
+          <section
+            aria-labelledby="peers-title"
+            className="mt-4 rounded-lg border border-[#2b2d31] bg-[#1e1f22] p-4 sm:p-5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2
+                  id="peers-title"
+                  className="flex items-center gap-2 text-sm font-semibold text-[#f2f3f5]"
+                >
+                  <Network size={15} className="text-[#949ba4]" />
+                  Peer health
+                </h2>
+                <p className="mt-1 text-xs text-[#b5bac1]">{peer.summary}</p>
+              </div>
+              <span
+                className={`shrink-0 rounded-[4px] border px-2 py-1 text-[11px] font-semibold ${
+                  peer.tone === 'good'
+                    ? 'border-[#23a55a]/30 bg-[#23a55a]/10 text-[#57f287]'
+                    : peer.tone === 'bad'
+                      ? 'border-[#f23f43]/30 bg-[#f23f43]/10 text-[#fa777c]'
+                      : 'border-[#4e5058]/40 bg-[#2b2d31] text-[#b5bac1]'
+                }`}
+              >
+                {peer.label}
+              </span>
+            </div>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              {peer.rows.map((row) => (
+                <Row
+                  key={row.id}
+                  icon={PEER_ICONS[row.id]}
+                  label={row.label}
+                  value={row.value}
+                  tone={row.tone}
+                />
+              ))}
+            </div>
           </section>
         ) : null}
 

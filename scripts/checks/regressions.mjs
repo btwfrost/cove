@@ -21,6 +21,7 @@ import { fetchGif } from '../../server/gifFetch.mjs';
 import { cleanCustomStatus, customStatusOf } from '../../server/customStatus.mjs';
 import { customStatusLabel } from '../../src/lib/customStatus.ts';
 import { checkRegions, regionProblems } from './region-watch.mjs';
+import { checkPeers, peerProblems } from './peer-watch.mjs';
 import { splitLink } from '../../src/lib/textRules.ts';
 import { gifLink } from '../../src/lib/gifLink.ts';
 import { paymentUrl } from '../../src/lib/paymentUrl.ts';
@@ -521,6 +522,78 @@ test('the region check fails after every try still shows a lost region', async (
   assert.equal(result.ok, false);
   assert.equal(calls, 3);
   assert.deepEqual(result.problems, ['Tokyo (nrt) is not answering']);
+});
+
+test('a stale configured peer is named in the peer alert check', () => {
+  assert.deepEqual(peerProblems({ peerNetwork: { enabled: true, configured: 6, answered: 6, failed: 0 } }), []);
+  assert.deepEqual(peerProblems({ peerNetwork: { enabled: true, configured: 6, answered: 5, failed: 1 } }), [
+    '1 of 6 configured peers did not answer.',
+  ]);
+  assert.deepEqual(peerProblems({ peerNetwork: { enabled: true, configured: 1, answered: 0, failed: 1 } }), [
+    '1 of 1 configured peer did not answer.',
+  ]);
+  assert.deepEqual(peerProblems({ peerNetwork: { enabled: false, configured: 0, answered: 0, failed: 0 } }), []);
+  assert.equal(peerProblems({}).length, 1);
+  assert.equal(peerProblems({ peerNetwork: { enabled: true, configured: 0, answered: 0, failed: 0 } }).length, 1);
+  assert.equal(peerProblems({ peerNetwork: { enabled: true, configured: 2, answered: 3, failed: 0 } }).length, 1);
+  assert.equal(peerProblems({ peerNetwork: { enabled: true, configured: 2, answered: 2, failed: 1 } }).length, 1);
+});
+
+test('the peer check retries a transient miss and succeeds on a later try', async () => {
+  let calls = 0;
+  const logs = [];
+  const missing = { peerNetwork: { enabled: true, configured: 2, answered: 1, failed: 1 } };
+  const healthy = { peerNetwork: { enabled: true, configured: 2, answered: 2, failed: 0 } };
+  const result = await checkPeers({
+    base: 'https://example.test',
+    attempts: 3,
+    delayMs: 0,
+    fetchImpl: async () => {
+      calls += 1;
+      return { ok: true, status: 200, json: async () => (calls < 3 ? missing : healthy) };
+    },
+    log: (line) => logs.push(line),
+  });
+  assert.equal(result.ok, true);
+  assert.equal(calls, 3);
+  assert.match(logs[0], /lost 1 of 2 configured peers did not answer/);
+  assert.match(logs.at(-1), /ok  every configured peer answered \(2\/2\)/);
+});
+
+test('the peer check fails after every try still shows the stale peer', async () => {
+  let calls = 0;
+  const logs = [];
+  const missing = { peerNetwork: { enabled: true, configured: 6, answered: 5, failed: 1 } };
+  const result = await checkPeers({
+    base: 'https://example.test',
+    attempts: 3,
+    delayMs: 0,
+    fetchImpl: async () => {
+      calls += 1;
+      return { ok: true, status: 200, json: async () => missing };
+    },
+    log: (line) => logs.push(line),
+  });
+  assert.equal(result.ok, false);
+  assert.equal(calls, 3);
+  assert.deepEqual(result.problems, ['1 of 6 configured peers did not answer.']);
+});
+
+test('the peer check skips a status answer from before peer health existed', async () => {
+  const logs = [];
+  const result = await checkPeers({
+    base: 'https://example.test',
+    attempts: 2,
+    delayMs: 0,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, servers: [{ code: 'lhr', state: 'up' }] }),
+    }),
+    log: (line) => logs.push(line),
+  });
+  assert.equal(result.ok, true);
+  assert.match(logs[0], /does not report peer health yet/);
 });
 
 test('a custom status trims, caps and clears cleanly', () => {
