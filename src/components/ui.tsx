@@ -274,7 +274,7 @@ export function Modal({
       );
       if (field) return field;
       return (
-        [...root.querySelectorAll<HTMLElement>('button')].find(
+        [...root.querySelectorAll<HTMLElement>('button:not([disabled])')].find(
           (button) => button.getAttribute('aria-label') !== 'Close',
         ) ?? root
       );

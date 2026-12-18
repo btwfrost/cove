@@ -1,7 +1,6 @@
 import { Suspense, lazy } from 'react';
 import { useApp } from '../lib/store';
 import { NewDmModal } from './direct';
-import { GuildSettings } from './guildSettings';
 import { UserProfileModal } from './userProfile';
 import { ReactionRoleModal } from './reactionRole';
 import { HangoutsModal } from './hangouts';
@@ -18,6 +17,9 @@ import { InviteModal, JoinInvite } from './modalViews/invites';
 import { CustomStatusModal, ReportModal } from './modalViews/reportStatus';
 
 // Group dialogs load on demand, so their controls stay out of the first load.
+const GuildSettings = lazy(() =>
+  import('./guildSettings').then((module) => ({ default: module.GuildSettings })),
+);
 const GroupDmModal = lazy(() =>
   import('./dm/groupDmModal').then((module) => ({ default: module.GroupDmModal })),
 );
@@ -40,7 +42,11 @@ export function Modals() {
     case 'invite':
       return <InviteModal />;
     case 'guild-settings':
-      return <GuildSettings initialTab={modal.tab} />;
+      return (
+        <Suspense fallback={null}>
+          <GuildSettings initialTab={modal.tab} />
+        </Suspense>
+      );
     case 'create-channel':
       return <CreateChannel type={modal.type} />;
     case 'category-name':
