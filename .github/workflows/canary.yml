@@ -2,6 +2,7 @@ name: Live canary
 
 # Every fifteen minutes, check the live site from outside. A failure opens one
 # issue and later failures comment on it, so the inbox does not fill with noise.
+# The next clean check closes it.
 on:
   schedule:
     - cron: '*/15 * * * *'
@@ -48,6 +49,34 @@ jobs:
           else
             gh issue create --title "$TITLE" --body "$BODY"
           fi
+
+      - name: Close the canary issue
+        if: steps.check.outputs.code == '0'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = 'Live canary failed';
+            const open = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 50,
+            });
+            for (const issue of open.data.filter((entry) => entry.title === title)) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                body: `The live canary passed again at ${new Date().toISOString()}.`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                state: 'closed',
+                state_reason: 'completed',
+              });
+            }
 
       - name: Fail the workflow with the canary result
         if: steps.check.outputs.code != '0'
