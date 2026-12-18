@@ -5,6 +5,7 @@ import { broadcastChannel } from '../../hub.mjs';
 import { publicUser } from '../../public.mjs';
 import { BITS, channelAccess, viewableChannelIds } from '../../perms.mjs';
 import { saveMedia } from '../../mediaStore.mjs';
+import { sanitizeEmbeds, embedsFromRow } from '../../embeds.mjs';
 import { botFromRequest, botPayload, botScopes } from '../../bots.mjs';
 import {
   COMMAND_NAME,
@@ -122,6 +123,7 @@ export function registerTokenRoutes(express, router, deps) {
       bot: req.bot,
       interactionId: req.params.id,
       content: req.body?.content,
+      embeds: req.body?.embeds,
       deps: { now, shapeMessage, rateLimit, MAX_CONTENT },
     });
     if (result.error) return fail(res, result.status, result.error);
@@ -238,6 +240,7 @@ export function registerTokenRoutes(express, router, deps) {
         authorId: row.author_id,
         authorName: row.display_name,
         content: row.content,
+        embeds: embedsFromRow(row),
         createdAt: row.created_at,
       })),
     });
@@ -245,7 +248,10 @@ export function registerTokenRoutes(express, router, deps) {
 
   router.post('/bot/channels/:channelId/messages', needs('write'), async (req, res) => {
     const content = text(req.body?.content, MAX_CONTENT);
-    if (!content) return fail(res, 400, 'Write a message.');
+    const parsed = sanitizeEmbeds(req.body?.embeds);
+    if (parsed.error) return fail(res, 400, parsed.error);
+    const embeds = parsed.embeds;
+    if (!content && embeds.length === 0) return fail(res, 400, 'Write a message or add an embed.');
     if (!rateLimit(`bot-send:${req.bot.id}`, 30, 10_000)) {
       return fail(res, 429, 'Slow down.');
     }
@@ -269,11 +275,11 @@ export function registerTokenRoutes(express, router, deps) {
     const id = crypto.randomUUID();
     const createdAt = now();
     await run(
-      'INSERT INTO messages (id, channel_id, author_id, content, created_at) VALUES ($1, $2, $3, $4, $5)',
-      [id, channel.id, req.bot.id, content, createdAt],
+      'INSERT INTO messages (id, channel_id, author_id, content, created_at, embeds) VALUES ($1, $2, $3, $4, $5, $6::jsonb)',
+      [id, channel.id, req.bot.id, content, createdAt, JSON.stringify(embeds)],
     );
     const message = shapeMessage(
-      { id, channel_id: channel.id, author_id: req.bot.id, content, created_at: createdAt },
+      { id, channel_id: channel.id, author_id: req.bot.id, content, created_at: createdAt, embeds },
       [],
       {},
     );

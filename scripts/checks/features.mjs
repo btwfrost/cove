@@ -43,6 +43,10 @@ import { runOnboardingChecks } from './features/specs/onboarding.mjs';
 import { runStageChecks } from './features/specs/stage.mjs';
 import { runReviewQueueChecks } from './features/specs/reviewQueue.mjs';
 import { runBotPlatformChecks } from './features/specs/botPlatform.mjs';
+import { runWebhookEmbedChecks } from './features/specs/webhooksEmbeds.mjs';
+import { runSfuChecks } from './features/specs/sfu.mjs';
+import { runWelcomeChecks } from './features/specs/welcome.mjs';
+import { runStageQueueChecks } from './features/specs/stageQueue.mjs';
 
 const STEPS = [
   ['account.mjs — account and billing', runAccountAndBillingChecks],
@@ -76,6 +80,10 @@ const STEPS = [
   ['stage.mjs — stage channels, hands and moderator controls', runStageChecks],
   ['reviewQueue.mjs — membership review queue', runReviewQueueChecks],
   ['botPlatform.mjs — bot gateway, slash commands and interactions', runBotPlatformChecks],
+  ['webhooksEmbeds.mjs — webhooks and embeds', runWebhookEmbedChecks],
+  ['sfu.mjs — SFU token minting', runSfuChecks],
+  ['welcome.mjs — server welcome screen', runWelcomeChecks],
+  ['stageQueue.mjs — ordered stage speaker queue', runStageQueueChecks],
 ];
 
 function stopAt(step, error) {

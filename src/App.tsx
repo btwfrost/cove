@@ -36,6 +36,7 @@ import { MemberPanel } from './components/layout/memberPanel';
 import { Modals } from './components/modals';
 import { Palette } from './components/Palette';
 import { OnboardingGate } from './components/onboardingGate';
+import { WelcomeScreen } from './components/welcomeScreen';
 import { Toasts } from './components/Toasts';
 import { InstallHint } from './components/installHint';
 import { Logo } from './components/ui';
@@ -225,6 +226,7 @@ export default function App() {
       <PushToTalk />
       <DmCallDock />
       <VoicePictures />
+      <WelcomeScreen />
       <OnboardingGate />
       <Modals />
       <InstallHint />

@@ -56,6 +56,8 @@ export const TABLES = Object.freeze([
   'guild_rule_acceptances',
   'guild_onboarding_answers',
   'guild_review_requests',
+  'webhooks',
+  'guild_welcome_channels',
   'bot_commands',
   'bot_interactions',
   'guild_timeouts',

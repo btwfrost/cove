@@ -19,6 +19,8 @@ export function handleVoiceJoin(payload: Record<string, unknown>) {
   const stageRole =
     payload.stageRole === 'speaker' || payload.stageRole === 'listener' ? payload.stageRole : null;
   const handRaised = Boolean(payload.handRaised);
+  const handRaisedAt =
+    typeof payload.handRaisedAt === 'number' ? payload.handRaisedAt : null;
   store.set((state) => {
     const room = (state.voiceRooms[channelId] ?? []).filter((p) => p.userId !== userId);
     return {
@@ -26,7 +28,7 @@ export function handleVoiceJoin(payload: Record<string, unknown>) {
         ...state.voiceRooms,
         [channelId]: [
           ...room,
-          { userId, muted, deafened, stageRole, handRaised },
+          { userId, muted, deafened, stageRole, handRaised, handRaisedAt },
         ],
       },
     };
@@ -124,6 +126,12 @@ export function handleVoiceStage(payload: Record<string, unknown>) {
                 : {}),
               ...(typeof payload.handRaised === 'boolean'
                 ? { handRaised: payload.handRaised }
+                : {}),
+              ...('handRaisedAt' in payload
+                ? {
+                    handRaisedAt:
+                      typeof payload.handRaisedAt === 'number' ? payload.handRaisedAt : null,
+                  }
                 : {}),
               ...(typeof payload.muted === 'boolean' ? { muted: payload.muted } : {}),
             }

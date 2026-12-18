@@ -171,6 +171,23 @@ export type GuildReviewRequest = {
   answers: { prompt: string; answer: string }[];
 };
 
+/** What a member sees on the welcome screen of a server. */
+export type GuildWelcome = {
+  enabled: boolean;
+  description: string;
+  channels: { id: string; name: string; type: Channel['type']; description: string }[];
+  canEdit?: boolean;
+};
+
+/** One incoming webhook in a server. The token is never listed. */
+export type Webhook = {
+  id: string;
+  name: string;
+  channelId: string;
+  channelName: string | null;
+  createdAt: number;
+};
+
 /** A slash command registered by a bot in this server. */
 export type BotCommand = {
   name: string;
@@ -348,6 +365,24 @@ export type Message = {
   forumPinnedAt?: number | null;
   /** Newest reply time, used to sort active forum posts. */
   lastActivityAt?: number | null;
+  /** Cards attached to a webhook or bot message. */
+  embeds?: MessageEmbed[];
+  /** Set when a webhook wrote this message. */
+  webhook?: { name: string; avatarUrl: string | null } | null;
+};
+
+/** One card on a webhook or bot message. */
+export type MessageEmbed = {
+  title?: string;
+  description?: string;
+  url?: string;
+  color?: string;
+  author?: { name: string; url?: string; iconUrl?: string };
+  footer?: { text: string; iconUrl?: string };
+  image?: string;
+  thumbnail?: string;
+  fields?: { name: string; value: string; inline?: boolean }[];
+  timestamp?: string;
 };
 
 export type ForumAuthor = {
@@ -479,6 +514,8 @@ export type VoicePeer = {
   stageRole?: 'speaker' | 'listener' | null;
   /** Stage listeners raise a hand to ask for a speaker spot. */
   handRaised?: boolean;
+  /** When the hand went up, so the queue keeps its order. */
+  handRaisedAt?: number | null;
 };
 
 export type Toast = {

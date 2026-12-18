@@ -35,6 +35,13 @@ async function refreshGuild(guildId: string) {
   }
 }
 
+/** The Welcome screen settings changed; open tabs read them again. */
+export function handleGuildWelcome(payload: Record<string, unknown>) {
+  const guildId = String(payload.guildId ?? '');
+  if (!guildId) return;
+  window.dispatchEvent(new CustomEvent('cove:welcome-changed', { detail: { guildId } }));
+}
+
 export function handleGuildEvents(payload: Record<string, unknown>) {
   const guildId = String(payload.guildId ?? '');
   if (!guildId) return;

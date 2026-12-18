@@ -18,6 +18,7 @@ import { checkServerEvents } from './specs/serverEvents.mjs';
 import { checkServerOnboarding } from './specs/serverOnboarding.mjs';
 import { checkServerReview } from './specs/serverReview.mjs';
 import { checkServerStage } from './specs/serverStage.mjs';
+import { checkServerExtras } from './specs/serverExtras.mjs';
 import { setupGroupDm } from './specs/groupSetup.mjs';
 import { checkPhoneLayout } from './specs/phone.mjs';
 import { checkGroupSettings } from './specs/groupSettings.mjs';
@@ -124,6 +125,12 @@ const STEPS = [
     needs: ['setup'],
   },
   {
+    id: 'server-extras',
+    label: 'webhooks, embeds and the welcome screen',
+    run: checkServerExtras,
+    needs: ['setup'],
+  },
+  {
     id: 'group-setup',
     label: 'group setup',
     run: setupGroupDm,
@@ -225,6 +232,7 @@ const ALIASES = {
   onboarding: ['server-onboarding'],
   review: ['server-review'],
   stage: ['server-stage'],
+  extras: ['server-extras'],
 };
 
 function resolveSteps(requested = []) {

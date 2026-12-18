@@ -22,10 +22,12 @@ exist in Cove. For the full gap list and the phased plan to get closer to a
 | **Stickers** | Stickers tab in Server settings: upload static or animated stickers (up to 512 by 512 pixels and 1 MB, 30 per server), name, description, use counts, delete; composer sticker picker sends the sticker as a large picture message; audited (`sticker_create`, `sticker_update`, `sticker_delete`) |
 | **Soundboard** | Soundboard tab in Server settings: upload short audio clips (MP3, OGG, WAV, M4A, WebM, FLAC; up to 10 seconds checked **on the server** from the audio header, 1 MB, 20 per server; headers that do not match the real audio frames, or a length of zero, are refused), preview, delete; the Soundboard picker in the voice stage and the call dock plays a clip for everyone in the voice room and shows who played what; audited (`sound_create`, `sound_update`, `sound_delete`) |
 | **Onboarding and membership screening** | Onboarding tab in Server settings: up to 20 server rules and up to 5 join questions with 2–6 answers. When screening is on, a plain member must accept the rules and answer every question before posting, editing a message, creating or voting in polls, scheduling messages, creating forum posts, typing or joining voice; open tabs update live when the rules change, and a scheduled message due after a reset is dropped. Saving rules or questions clears earlier acceptances. Owner and admin accounts are exempt. Audited (`onboarding_rules`, `onboarding_questions`, `onboarding_settings`) |
-| **Stage channels** | Create a stage from Server settings → Overview ("New stage") or the channel menu. The first person in an open stage is a speaker; later joiners are muted listeners. Listeners raise or lower a hand; anyone who can manage channels can invite a listener to speak (up to 8 speakers) or move a speaker to the audience (muted). Seats and roles update live, including across machines. |
+| **Stage channels** | Create a stage from Server settings → Overview ("New stage") or the channel menu. The first person in an open stage is a speaker; later joiners are muted listeners. Listeners raise or lower a hand; raised hands form an ordered speaker queue (`Speaker queue · N`, positions `#1`, `#2`, ...), and anyone who can manage channels can invite a listener to speak (up to 8 speakers) from the queue or audience list, or move a speaker to the audience (muted). A raised hand keeps its place until it is lowered or the listener is moved to the stage. Seats, roles and queue times update live, including across machines. |
+| **Welcome screen** | Server settings → Welcome turns on a member dialog with a description (up to 300 characters) and up to 8 featured channels with short notes (up to 120 characters). Members see channel links and Continue to server; dismissing it is remembered per account and server. Hidden channels are filtered for each member, changes update open tabs live (`guild:welcome`), and saves are audited (`welcome_update`). |
+| **Incoming webhooks and embeds** | Server settings → Webhooks creates up to 10 incoming webhooks for text channels, shows the token URL once, rotates the token and deletes the webhook. `POST /api/webhooks/:id/:token` posts content and up to 10 embeds (title, description, link, colour, author, footer, image, thumbnail, timestamp, up to 25 fields) with optional username/avatar, using the maker's channel permissions or the owner's, rate limited and audited (`webhook_create`, `webhook_token`, `webhook_delete`). Unsafe URLs are dropped. Chat renders embeds as cards; bot message send and interaction responses accept embeds too. |
 | **Membership review queue** | With screening on, owners/admins turn on "Review new members before they can post". A member who accepts the rules and answers the join questions waits with a "Waiting for approval" screen, a chat banner and no composer. Server settings → Onboarding lists each pending request with the member's answers and Approve/Deny buttons; approval opens posting and sends a live notice, denial removes the member with a live notice and audit rows (`onboarding_approve`, `onboarding_deny`). Turning review off accepts waiting members; changing rules restarts pending requests. |
-| Bots | Bot accounts, tokens, profiles, public bot directory, **bot gateway** on `/ws` (token auth, `bot:ready`, heartbeat, `MESSAGE_CREATE`/`UPDATE`/`DELETE` and `INTERACTION_CREATE` dispatches), **slash commands** registered by bots (`/api/bot/commands`), a `/` command picker in the composer, and one-time interaction responses that post as the bot; see [`BOT_PLATFORM.md`](BOT_PLATFORM.md) |
-| SFU voice plan | Architecture, LiveKit recommendation, signaling, security, migration phases, cost and test plan in [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md) (design only; voice is still a mesh) |
+| Bots | Bot accounts, tokens, profiles, public bot directory, **bot gateway** on `/ws` (token auth, `bot:ready`, heartbeat, `MESSAGE_CREATE`/`UPDATE`/`DELETE` and `INTERACTION_CREATE` dispatches), **slash commands** registered by bots (`/api/bot/commands`), a `/` command picker in the composer, one-time interaction responses that post as the bot, and embeds on bot messages and responses; see [`BOT_PLATFORM.md`](BOT_PLATFORM.md) |
+| SFU voice | Plan in [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md) plus **join token minting**: `POST /api/channels/:channelId/voice/sfu-token` returns a two-hour HS256 LiveKit-compatible JWT for voice/stage channels when `SFU_URL`, `SFU_API_KEY` and `SFU_API_SECRET` are set, after access, screening and timeout checks (`canPublish: false` for stage listeners unless the stage is empty or they already speak). Media is still a peer-to-peer mesh; the browser SFU transport, SFU webhooks and kick API are not built. |
 | Platform | Web app, installable PWA, Windows app, self-hosting docs |
 
 ## Still missing for a 1:1 Discord clone
@@ -34,48 +36,50 @@ These are real gaps. They are listed in the order we plan to add them. The
 full brainstorm with phases is in
 [`DISCORD_1_1_ROADMAP.md`](DISCORD_1_1_ROADMAP.md).
 
-1. **Welcome screen**: there is a review queue for applicants and rule
-   answers, but no welcome screen editor to pick the channels newcomers see
-   first.
+1. **Message components and bot platform depth**: webhooks, embeds, slash
+   commands and one-time interaction responses exist, but buttons, select
+   menus, modals, command choices/autocomplete, OAuth2 install, gateway
+   resume/intents and marketplace discovery/reviews/paid bots are still
+   missing. Webhook posts cannot edit or delete their messages yet. See
+   [`BOT_PLATFORM.md`](BOT_PLATFORM.md).
 2. **Sticker packs and Nitro extras**: server stickers exist (static and
    animated pictures, sent as messages, up to 30 per server), but Discord-style
    global sticker packs, pack browsing and Nitro-only sticker packs do not.
 3. **Threads list and announcement channels**: reply threads exist in a side
    panel; Discord's thread browser, announcement channels and crossposting do
-   not.
+   not. Stage text chat is also missing.
 4. **Server levels and boosts**: boost tiers, extra upload limits, vanity URLs
    and role rewards. Not started; Cove uses paid account plans instead.
 5. **Activities and embedded apps**: watch together, mini-games and the rich
    presence/activity API. Bots can post messages, but there is no activity SDK.
-6. **Bot platform depth and marketplace**: the gateway, slash commands and
-   interaction responses exist, but message components, embeds, webhooks,
-   OAuth2 install, gateway resume and marketplace discovery/reviews/paid bots
-   are still missing. See [`BOT_PLATFORM.md`](BOT_PLATFORM.md).
-7. **Forum and thread extras**: tags on threads, forum media galleries and
+6. **Forum and thread extras**: tags on threads, forum media galleries and
    per-thread notification settings.
-8. **Voice and video extras**: SFU voice for large rooms, receive-only stage
-   listeners (today listeners join muted but still open a microphone sender),
-   video backgrounds, stronger noise suppression, Go Live streaming to many
-   viewers, and native mobile apps. Stages cap at 16 people and 8 speakers
-   because voice is a peer-to-peer mesh. The soundboard covers server clips
-   only; there is no per-user soundboard or preview in the picker beyond the
-   settings page player.
-9. **Nitro-style extras**: animated avatars/banners and profile effects,
+7. **Voice and video extras**: SFU token minting exists, but the browser SFU
+   transport, SFU webhooks and kick API, receive-only stage listeners (today
+   listeners join muted but still open a microphone sender), larger rooms and
+   stages (still capped at 8/16 by the mesh), video backgrounds, stronger
+   noise suppression, Go Live streaming and native mobile apps are missing.
+   The soundboard covers server clips only; per-user soundboards and picker
+   preview are not built.
+8. **Nitro-style extras**: animated avatars/banners and profile effects,
    custom themes and global sticker/emoji packs. Larger uploads are already
    plan-based.
-10. **Scale and operations**: SFU capacity, search at scale, localization and
-    accessibility, native mobile push and advanced trust-and-safety tooling.
+9. **Scale and operations**: SFU capacity, search at scale, localization and
+   accessibility, native mobile push and advanced trust-and-safety tooling.
 
 ## Next feature batch
 
-This batch landed the **membership review queue** (review switch, queue with
-answers, approve/deny, waiting gate and live notices), the **first part of the
-bot platform** (gateway, heartbeats, message and interaction dispatches, slash
-commands, composer picker, one-time interaction responses) and the **SFU
-voice plan** ([`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md)). The brainstorm for
-the next batch is in [`NEXT_BATCH.md`](NEXT_BATCH.md): webhooks, embeds and
-message components, command choices, gateway resume; then the welcome screen,
-stage talk-on queue and thread browser; then the SFU phase 1 spike.
+This batch landed **incoming webhooks and embeds** (Server settings →
+Webhooks, token URLs, rotation, execution with content/username/avatar/embeds,
+sanitizer and chat cards, bot message and interaction embeds), **SFU join
+token minting** (`POST /api/channels/:channelId/voice/sfu-token` with a
+LiveKit-compatible HS256 JWT), the **welcome screen** (description plus up to
+8 featured channels with notes and a dismissible member dialog) and the
+**stage speaker queue** (ordered raised hands with positions and moderator
+invite controls). The brainstorm for the next batch is in
+[`NEXT_BATCH.md`](NEXT_BATCH.md): message components and command choices,
+gateway resume and OAuth2; the SFU phase 1 browser transport; thread browser,
+announcement channels and per-channel notifications.
 
 The full list of what is done and what is missing stays in
 [`DISCORD_PARITY.md`](DISCORD_PARITY.md).

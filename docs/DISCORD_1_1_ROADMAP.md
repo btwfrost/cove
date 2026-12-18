@@ -65,8 +65,9 @@ are real.
 - **Forum extras**: media galleries, per-thread notification settings, tag
   management from the post view, default sort and layout options.
 - **Message forwarding** to another channel or DM.
-- **Richer embeds**: server-side embed unfurls with fields, author, footer,
-  thumbnails and oEmbed providers; bot embeds with the full embed object.
+- **Automatic link unfurls and richer embeds**: webhook and bot embed cards
+  (fields, author, footer, image, thumbnail, timestamp) exist; automatic
+  server-side unfurls for plain links with fields/oEmbed providers remain.
 - **Timestamps, LaTeX and more markdown**: `<t:...>` timestamps, block math,
   subtext, headers, lists and code block highlighting.
 - **Channel topics everywhere**, channel descriptions and channel banners.
@@ -79,9 +80,9 @@ are real.
 
 ### 3. Servers and community
 
-- **Welcome screen**: choose channels new people see, with a short server
-  description (Cove has server onboarding rules and questions, not the
-  Discord welcome screen editor).
+- **Community onboarding extras**: the welcome screen editor (description and
+  up to 8 featured channels with notes) is built; a guided setup checklist,
+  suggested channels and per-channel welcome cards remain.
 - **Applicant direct messages**: the review queue approves or denies with a
   live notice, but staff cannot open a DM with an applicant before deciding.
 - **Server levels and boosts**: boost tiers, extra upload limits, vanity URL,
@@ -100,15 +101,16 @@ are real.
 
 ### 4. Bots and the developer platform
 
-- **Bot gateway extras**: the gateway, heartbeats, message dispatches and
-  slash commands exist ([`BOT_PLATFORM.md`](BOT_PLATFORM.md)); sharding,
-  intents, resume/session replay and presence updates are missing.
+- **Bot gateway extras**: the gateway, heartbeats, message dispatches, slash
+  commands, webhooks and embeds exist ([`BOT_PLATFORM.md`](BOT_PLATFORM.md));
+  sharding, intents, resume/session replay and presence updates are missing.
 - **Slash command extras and context menus**: choices, optional options,
   autocomplete, modals and user/message context menu commands are missing.
 - **Message components and modals API**: buttons, selects, forms and
   autocomplete end to end.
-- **Webhooks**: create, execute and edit messages through a webhook URL,
-  including GitHub-style posts.
+- **Webhook extras**: incoming webhooks (create, list, rotate, delete, post
+  with content and embeds, optional name/avatar) are built; editing or deleting
+  webhook messages, threads/forum posts and signed follow-ups remain.
 - **OAuth2 install flow**: install a bot into a server with chosen
   permissions, per-server bot permissions and command scopes.
 - **Bot marketplace**: discovery, reviews, verification badges, categories,
@@ -205,8 +207,9 @@ are real.
 | --- | --- | --- |
 | 0 (done) | Stages, onboarding/screening, server-side sound length check | Closes two large community gaps with the current mesh design |
 | 0.5 (done) | Membership review queue, bot gateway and slash commands, SFU voice plan | Review closes the screening loop; the gateway starts the ecosystem; the SFU plan makes the next voice step concrete |
-| 1 | Welcome screen, announcement channels, threads list, per-channel notification overrides, channel topics everywhere, message forwarding | Small, visible parity items that do not need new infrastructure |
-| 2 | Bot platform: webhooks, embeds, components, command choices, gateway resume, OAuth2 install | Turns bots into real apps and unlocks the ecosystem |
+| 0.6 (done) | Incoming webhooks and embeds, SFU join token minting, welcome screen, ordered stage speaker queue | Completes the webhook/embed basics, starts the SFU path with real tokens, and closes two visible community gaps |
+| 1 | Announcement channels, threads list, per-channel notification overrides, channel topics everywhere, message forwarding, stage text chat | Small, visible parity items that do not need new infrastructure |
+| 2 | Bot platform: message components, command choices/autocomplete, gateway resume, OAuth2 install, webhook edit/delete | Turns bots into real apps and unlocks the ecosystem |
 | 3 | SFU voice: receive-only listeners, rooms over 8, stages over 16, Go Live, noise suppression, larger soundboard limits (see [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md)) | Removes the biggest scale limits and makes stages work for large audiences |
 | 4 | Activities, embedded apps, bot marketplace, global emoji/sticker packs, boosts and subscriptions | Community and monetisation features that depend on the bot and voice work |
 | 5 | Native mobile apps, macOS/Linux desktop, localization, accessibility | Wider reach and daily-use parity |
@@ -214,15 +217,16 @@ are real.
 
 ## Near-term follow-ups after this batch
 
-1. Bot platform: add webhooks, embeds, message components, command choices
-   and gateway resume/session replay (see [`NEXT_BATCH.md`](NEXT_BATCH.md)).
-2. Community: add the welcome screen editor, stage talk-on queue and text
-   room, thread browser and per-channel notification overrides.
+1. Bot platform: add message components, command choices/autocomplete,
+   gateway resume/session replay and OAuth2 install (see
+   [`NEXT_BATCH.md`](NEXT_BATCH.md)).
+2. Community: add a thread browser, announcement channels and crossposting,
+   per-channel notification overrides and stage text chat.
 3. Review queue: let staff open a DM with an applicant before approving or
    denying, and show a "rules accepted" badge in the member list.
-4. Voice: run the SFU phase 0 spike from
-   [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md), then give stage listeners a
-   receive-only path and raise the stage cap above 16.
+4. Voice: build the SFU browser transport from
+   [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md) on top of the token endpoint, then
+   give stage listeners a receive-only path and raise the stage cap above 16.
 5. Soundboard: add per-user soundboards and preview playback inside the
    picker; keep the server length check as the source of truth.
 6. Keep this roadmap and [`NEXT_BATCH.md`](NEXT_BATCH.md) updated after each

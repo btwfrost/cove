@@ -5,7 +5,7 @@ const MAX_PARTICIPANTS = 8;
 const MAX_STAGE_PARTICIPANTS = 16;
 const MAX_STAGE_SPEAKERS = 8;
 
-/** @type {Map<string, Map<string, { muted: boolean, deafened: boolean, joinedAt: number, stageRole: 'speaker'|'listener'|null, handRaised: boolean }>>} */
+/** @type {Map<string, Map<string, { muted: boolean, deafened: boolean, joinedAt: number, stageRole: 'speaker'|'listener'|null, handRaised: boolean, handRaisedAt: number|null }>>} */
 export const voiceRooms = new Map();
 
 export function roomSnapshot(includeJoinedAt = false) {
@@ -19,6 +19,7 @@ export function roomSnapshot(includeJoinedAt = false) {
         deafened: state.deafened,
         stageRole: state.stageRole ?? null,
         handRaised: Boolean(state.handRaised),
+        handRaisedAt: Number.isFinite(state.handRaisedAt) ? state.handRaisedAt : null,
       };
       out.push(includeJoinedAt ? { ...common, joinedAt: state.joinedAt } : common);
     }
@@ -133,6 +134,7 @@ export function joinRoom(channelId, userId, state = {}) {
     joinedAt: Date.now(),
     stageRole: state.stageRole === 'speaker' || state.stageRole === 'listener' ? state.stageRole : null,
     handRaised: Boolean(state.handRaised),
+    handRaisedAt: state.handRaisedAt === null || state.handRaisedAt === undefined ? null : Number(state.handRaisedAt),
   });
   return room;
 }

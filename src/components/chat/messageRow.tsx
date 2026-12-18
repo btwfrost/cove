@@ -20,6 +20,7 @@ import { Avatar } from '../ui';
 import { PollCard } from './pollCard';
 import { GifInMessage, MessageAttachments } from './messageAttachments';
 import { MessageReactions, ReactionRoleBadges } from './messageReactions';
+import { MessageEmbeds } from './messageEmbeds';
 import { MessageToolbar } from './messageToolbar';
 import { LinkPreviewCard } from './linkPreview';
 import { firstLink } from '../../lib/linkPreview';
@@ -71,15 +72,17 @@ export function MessageRow({
     }
   }, [editing, message.content]);
 
-  const name = member?.displayName ?? 'Former member';
-  const color = member?.avatarColor ?? '#64748b';
+  const webhook = message.webhook ?? null;
+  const name = webhook?.name ?? member?.displayName ?? 'Former member';
+  const color = webhook ? '#5865f2' : member?.avatarColor ?? '#64748b';
+  const avatarSrc = webhook ? webhook.avatarUrl : member?.avatarUrl;
   const activeGuild = useApp(
     (state) => state.guilds.find((g) => g.id === state.activeGuildId) ?? null,
   );
   // A direct message has no server context, even when a server is still open
   // behind it. Its menu must not offer server moderation.
   const guild = message.dmId ? null : activeGuild;
-  const roleColor = memberRoleColor(guild, member);
+  const roleColor = webhook ? '#38bdf8' : memberRoleColor(guild, member);
   const previewUrl = message.poll ? null : firstLink(message.content);
   const showPreview = Boolean(previewUrl) && !message.pending && !gifLink(message.content);
 
@@ -184,7 +187,7 @@ export function MessageRow({
             <span className="mt-0.5 hidden select-none whitespace-nowrap text-right text-[11px] font-medium leading-[22px] text-ink-500 group-hover:block">
               {timeOfDay(message.createdAt).replace(/^0/, '')}
             </span>
-          ) : member ? (
+          ) : member && !webhook ? (
             <button
               type="button"
               onClick={showProfile}
@@ -195,14 +198,14 @@ export function MessageRow({
               <Avatar name={name} color={color} size={40} src={member.avatarUrl} />
             </button>
           ) : (
-            <Avatar name={name} color={color} size={40} />
+            <Avatar name={name} color={color} size={40} src={avatarSrc} />
           )}
         </div>
 
         <div className="min-w-0 flex-1 pb-0.5">
           {grouped ? null : (
             <div className="flex flex-wrap items-baseline gap-2">
-              {member ? (
+              {member && !webhook ? (
                 <button
                   type="button"
                   onClick={showProfile}
@@ -220,9 +223,14 @@ export function MessageRow({
                   {name}
                 </span>
               )}
-              {member?.isBot ? (
+              {member?.isBot && !webhook ? (
                 <span className="inline-flex items-center gap-0.5 rounded bg-tide-400 px-1 py-0.5 text-[10px] font-semibold uppercase leading-none text-white">
                   <BadgeCheck size={10} strokeWidth={2.5} /> BOT
+                </span>
+              ) : null}
+              {webhook ? (
+                <span className="rounded bg-ink-600 px-1 py-0.5 text-[10px] font-semibold uppercase leading-none text-[#dbdee1]">
+                  WEBHOOK
                 </span>
               ) : null}
               <span
@@ -300,6 +308,7 @@ export function MessageRow({
                   guildId={guild?.id}
                 />
               ) : null}
+              <MessageEmbeds embeds={message.embeds} />
               <MessageAttachments message={message} />
               {!(message.attachments?.length ?? 0) && !message.mediaUrl && message.content && !message.poll ? (
                 <GifInMessage content={message.content} />

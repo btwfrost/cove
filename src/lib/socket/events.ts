@@ -31,6 +31,7 @@ import {
   handleGuildSounds,
   handleGuildStickers,
   handleGuildUpdateOrJoin,
+  handleGuildWelcome,
 } from './events/guilds';
 import {
   handleMessageCreate,
@@ -105,6 +106,9 @@ export function dispatch(payload: Record<string, unknown>) {
       return;
     case 'guild:review-result':
       handleGuildReviewResult(payload);
+      return;
+    case 'guild:welcome':
+      handleGuildWelcome(payload);
       return;
     case 'guild:members':
     case 'guild:removed':

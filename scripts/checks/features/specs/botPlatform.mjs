@@ -214,10 +214,12 @@ export async function runBotPlatformChecks(ctx) {
 
     const responded = await botFetch(`/api/bot/interactions/${interactionId}/respond`, 'POST', {
       content: 'Pong from the bot',
+      embeds: [{ title: 'Pong card', description: 'Answered with an embed.', color: '#5865f2' }],
     });
     assert.equal(responded.status, 201, `interaction response: ${JSON.stringify(responded.data)}`);
     assert.equal(responded.data.message.authorId, bot.id);
     assert.equal(responded.data.message.content, 'Pong from the bot');
+    assert.equal(responded.data.message.embeds[0].title, 'Pong card');
     const respondedAgain = await botFetch(`/api/bot/interactions/${interactionId}/respond`, 'POST', {
       content: 'Second answer',
     });
@@ -229,7 +231,12 @@ export async function runBotPlatformChecks(ctx) {
     );
     const botHistory = await botFetch(`/api/bot/channels/${general.id}/messages`);
     assert.equal(botHistory.status, 200);
-    assert.ok(botHistory.data.messages.some((message) => message.content === 'Pong from the bot'));
+    assert.ok(
+      botHistory.data.messages.some(
+        (message) =>
+          message.content === 'Pong from the bot' && message.embeds[0]?.title === 'Pong card',
+      ),
+    );
 
     const unknown = await apiFetch(base, `/api/channels/${general.id}/messages`, {
       method: 'POST',

@@ -93,6 +93,7 @@ export function createVoiceHandlers({ user, userId }) {
             deafened: Boolean(msg.deafened),
             stageRole,
             handRaised: false,
+            handRaisedAt: null,
           });
           installedSeat = voiceRooms.get(roomId)?.get(userId);
           forgetRemoteVoice();
@@ -173,6 +174,7 @@ export function createVoiceHandlers({ user, userId }) {
             deafened: Boolean(entry.deafened),
             stageRole: entry.stageRole ?? null,
             handRaised: Boolean(entry.handRaised),
+            handRaisedAt: entry.handRaisedAt ?? null,
           }))
       : [];
     sendToUser(userId, {
@@ -192,6 +194,7 @@ export function createVoiceHandlers({ user, userId }) {
         deafened: Boolean(msg.deafened),
         stageRole,
         handRaised: false,
+        handRaisedAt: null,
       },
       userId,
     );
@@ -366,13 +369,19 @@ export function createVoiceHandlers({ user, userId }) {
       }
       if (!own || (own.stageRole ?? 'listener') !== 'listener') return;
       const raise = msg.raise !== false;
-      if (!(await patchSeat(roomId, userId, { handRaised: raise }))) return;
+      const handRaisedAt = raise
+        ? own.handRaised && Number.isFinite(own.handRaisedAt)
+          ? own.handRaisedAt
+          : Date.now()
+        : null;
+      if (!(await patchSeat(roomId, userId, { handRaised: raise, handRaisedAt }))) return;
       await announce(roomId, {
         type: 'voice:stage',
         channelId: roomId,
         userId,
         stageRole: 'listener',
         handRaised: raise,
+        handRaisedAt,
       });
       return;
     }
@@ -412,7 +421,7 @@ export function createVoiceHandlers({ user, userId }) {
         });
         return;
       }
-      if (!(await patchSeat(roomId, targetId, { stageRole: 'speaker', handRaised: false }))) {
+      if (!(await patchSeat(roomId, targetId, { stageRole: 'speaker', handRaised: false, handRaisedAt: null }))) {
         sendToUser(userId, { type: 'voice:stage-error', message: 'That person is no longer on stage.' });
         return;
       }
@@ -422,11 +431,12 @@ export function createVoiceHandlers({ user, userId }) {
         userId: targetId,
         stageRole: 'speaker',
         handRaised: false,
+        handRaisedAt: null,
       });
       return;
     }
     if ((target.stageRole ?? 'listener') !== 'speaker') return;
-    if (!(await patchSeat(roomId, targetId, { stageRole: 'listener', handRaised: false, muted: true }))) {
+    if (!(await patchSeat(roomId, targetId, { stageRole: 'listener', handRaised: false, handRaisedAt: null, muted: true }))) {
       sendToUser(userId, { type: 'voice:stage-error', message: 'That person is no longer on stage.' });
       return;
     }
@@ -436,6 +446,7 @@ export function createVoiceHandlers({ user, userId }) {
       userId: targetId,
       stageRole: 'listener',
       handRaised: false,
+      handRaisedAt: null,
       muted: true,
     });
   }

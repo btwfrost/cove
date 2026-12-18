@@ -109,6 +109,19 @@ export function VoiceStage({
   const handRaised = Boolean(ownOccupant?.handRaised);
   const speakers = stage ? people.filter((entry) => entry.occupant.stageRole === 'speaker') : people;
   const audience = stage ? people.filter((entry) => entry.occupant.stageRole !== 'speaker') : [];
+  // Raised hands form a first-come, first-served speaker queue.
+  const queue = audience
+    .filter((entry) => entry.occupant.handRaised)
+    .sort((a, b) => {
+      const left = Number.isFinite(a.occupant.handRaisedAt)
+        ? Number(a.occupant.handRaisedAt)
+        : Number.MAX_SAFE_INTEGER;
+      const right = Number.isFinite(b.occupant.handRaisedAt)
+        ? Number(b.occupant.handRaisedAt)
+        : Number.MAX_SAFE_INTEGER;
+      return left - right || a.occupant.userId.localeCompare(b.occupant.userId);
+    });
+  const queuePosition = new Map(queue.map((entry, index) => [entry.occupant.userId, index + 1]));
 
   async function toggle() {
     if (busy) return;
@@ -197,6 +210,38 @@ export function VoiceStage({
                   </div>
                 )}
               </div>
+              {queue.length > 0 ? (
+                <div aria-label="Speaker queue">
+                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.02em] text-amber-300">
+                    Speaker queue · {queue.length}
+                  </p>
+                  <ol className="space-y-1">
+                    {queue.map(({ occupant, member }, index) => (
+                      <li
+                        key={occupant.userId}
+                        className="flex items-center gap-2 rounded-md border border-amber-400/20 bg-amber-400/[0.06] px-2.5 py-1.5"
+                      >
+                        <span className="w-5 shrink-0 text-right text-[12px] font-semibold text-amber-300">
+                          #{index + 1}
+                        </span>
+                        <span className="min-w-0 flex-1 truncate text-[13px] text-[#dbdee1]">
+                          {member!.displayName}
+                          {occupant.userId === own?.id ? ' (you)' : ''}
+                        </span>
+                        {canModerate && connected ? (
+                          <button
+                            type="button"
+                            onClick={() => stageSpeakAction(channelId, 'invite', occupant.userId)}
+                            className="shrink-0 rounded bg-tide-500/20 px-2 py-0.5 text-[11px] font-semibold text-tide-200 transition hover:bg-tide-500/30"
+                          >
+                            Invite to speak
+                          </button>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ) : null}
               <div>
                 <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.02em] text-ink-400">
                   Audience · {audience.length}
@@ -224,6 +269,9 @@ export function VoiceStage({
                         {occupant.handRaised ? (
                           <span className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-amber-300">
                             <Hand size={12} /> Hand raised
+                            {queuePosition.get(occupant.userId)
+                              ? `  - #${queuePosition.get(occupant.userId)}`
+                              : ''}
                           </span>
                         ) : null}
                         {canModerate && connected && occupant.userId !== own?.id ? (

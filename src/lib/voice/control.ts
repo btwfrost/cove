@@ -223,7 +223,9 @@ export function setStageHand(raise: boolean) {
     voiceRooms: {
       ...snapshot.voiceRooms,
       [room]: (snapshot.voiceRooms[room] ?? []).map((entry) =>
-        entry.userId === userId ? { ...entry, handRaised: raise } : entry,
+        entry.userId === userId
+          ? { ...entry, handRaised: raise, handRaisedAt: raise ? Date.now() : null }
+          : entry,
       ),
     },
   }));

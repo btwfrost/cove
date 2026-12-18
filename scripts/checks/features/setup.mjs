@@ -85,6 +85,9 @@ async function createFeatureContext(t) {
       COVE_RING_TIMEOUT_MS: '1500',
       DISCORD_API_BASE: discordMock.url,
       DISCORD_MEDIA_BASE: discordMock.url,
+      SFU_URL: 'https://sfu.test.local',
+      SFU_API_KEY: 'cove-test-key',
+      SFU_API_SECRET: 'cove-test-secret-0123456789abcdef',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

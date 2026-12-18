@@ -13,6 +13,7 @@ import { addGuildEventRoutes } from './guilds/events.mjs';
 import { addGuildStickerRoutes } from './guilds/stickers.mjs';
 import { addGuildSoundRoutes } from './guilds/sounds.mjs';
 import { addGuildOnboardingRoutes } from './guilds/onboarding.mjs';
+import { addGuildWelcomeRoutes } from './guilds/welcome.mjs';
 
 /** Routes in this folder receive the shared helpers from `api.mjs`. */
 export function addGuildRoutes(router, deps) {
@@ -25,7 +26,7 @@ export function addGuildRoutes(router, deps) {
   // cost grows with the server, and a busy chat tipped into seconds per
   // message. Chat and read markers cannot change access, so they are skipped.
   const CHAT_ONLY =
-    /^\/channels\/[^/]+\/(messages|typing|read)(\/|$)|^\/messages\/[^/]+(\/|$)/;
+    /^\/channels\/[^/]+\/(messages|typing|read)(\/|$)|^\/messages\/[^/]+(\/|$)|^\/webhooks\/[^/]+\/[^/]+$|^\/channels\/[^/]+\/voice\/sfu-token$/;
   router.use((req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD') return next();
     if (CHAT_ONLY.test(req.path)) return next();
@@ -50,5 +51,6 @@ export function addGuildRoutes(router, deps) {
   addGuildStickerRoutes(router, deps);
   addGuildSoundRoutes(router, deps);
   addGuildOnboardingRoutes(router, deps);
+  addGuildWelcomeRoutes(router, deps);
   addGuildChannelRoutes(router, deps);
 }

@@ -17,6 +17,8 @@ import { addHangoutRoutes } from './routes/hangouts.mjs';
 import { addNotificationRoutes } from './routes/notifications.mjs';
 import { addInsightsRoutes } from './routes/insights.mjs';
 import { addLinkPreviewRoutes } from './routes/linkPreview.mjs';
+import { addWebhookRoutes } from './routes/webhooks.mjs';
+import { addSfuRoutes } from './routes/sfu.mjs';
 
 export function createApi(express) {
   const router = express.Router();
@@ -29,6 +31,8 @@ export function createApi(express) {
   addNotificationRoutes(router, deps);
   addInsightsRoutes(router, deps);
   addGuildRoutes(router, deps);
+  addWebhookRoutes(router, deps);
+  addSfuRoutes(router, deps);
   addMessageRoutes(router, deps);
   addLinkPreviewRoutes(router, deps);
   addDmRoutes(router, deps);

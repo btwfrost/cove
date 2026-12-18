@@ -15,7 +15,9 @@ import type {
   GuildReviewRequest,
   GuildRule,
   GuildSound,
+  GuildWelcome,
   User,
+  Webhook,
 } from '../types';
 import { json, request } from './core';
 
@@ -258,6 +260,30 @@ export const guildsApi = {
         body: json(changes),
       },
     ),
+  guildWelcome: (guildId: string) => request<GuildWelcome>(`/guilds/${guildId}/welcome`),
+  saveGuildWelcome: (
+    guildId: string,
+    body: {
+      enabled: boolean;
+      description: string;
+      channels: { channelId: string; description: string }[];
+    },
+  ) =>
+    request<GuildWelcome>(`/guilds/${guildId}/welcome`, { method: 'PUT', body: json(body) }),
+  guildWebhooks: (guildId: string) =>
+    request<{ webhooks: Webhook[] }>(`/guilds/${guildId}/webhooks`),
+  createWebhook: (guildId: string, body: { name: string; channelId: string }) =>
+    request<{ webhook: Webhook; url: string }>(`/guilds/${guildId}/webhooks`, {
+      method: 'POST',
+      body: json(body),
+    }),
+  rotateWebhook: (guildId: string, webhookId: string) =>
+    request<{ url: string }>(`/guilds/${guildId}/webhooks/${webhookId}/rotate`, {
+      method: 'POST',
+      body: json({}),
+    }),
+  deleteWebhook: (guildId: string, webhookId: string) =>
+    request<{ ok: true }>(`/guilds/${guildId}/webhooks/${webhookId}`, { method: 'DELETE' }),
   acceptOnboarding: (guildId: string, answers: { questionId: string; optionIndex: number }[]) =>
     request<{ ok: true; accepted: boolean; pending?: boolean }>(
       `/guilds/${guildId}/onboarding/accept`,

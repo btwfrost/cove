@@ -1,6 +1,7 @@
 // Message shaping helpers: reactions, attachments and reply details.
 import { all } from '../db.mjs';
 import { mediaUrl } from '../public.mjs';
+import { embedsFromRow } from '../embeds.mjs';
 
 export async function reactionsFor(messageIds) {
   const map = new Map();
@@ -68,6 +69,10 @@ export function shapeMessage(row, reactions, extra = {}) {
       : null,
     mediaName: row.media_name ?? null,
     mediaSize: row.media_size ?? null,
+    embeds: embedsFromRow(row),
+    webhook: row.webhook_name
+      ? { name: row.webhook_name, avatarUrl: row.webhook_avatar_url ?? null }
+      : null,
   };
 }
 

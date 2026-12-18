@@ -1,77 +1,80 @@
 # Next batch brainstorm
 
-This is the brainstorm for the batch after membership review, bot gateway and
-slash commands, and the SFU plan. It is ordered by impact per day of work.
-Nothing here is a promise; the full map is in
+This is the brainstorm for the batch after webhooks and embeds, SFU join
+token minting, the welcome screen and the stage speaker queue. It is ordered
+by impact per day of work. Nothing here is a promise; the full map is in
 [`DISCORD_1_1_ROADMAP.md`](DISCORD_1_1_ROADMAP.md).
 
 ## Already done in this batch
 
-- **Membership review queue**: owners and admins turn review on after rule
-  acceptance, see pending join requests with answers in Server settings →
-  Onboarding, approve or deny them, and members see a waiting screen and
-  banner until approved. Decisions are audited (`onboarding_approve`,
-  `onboarding_deny`). Turning review off accepts waiting members; changing
-  rules restarts pending requests.
-- **Bot platform start**: bot gateway on `/ws` with `bot:ready`, heartbeat,
-  `MESSAGE_CREATE` / `MESSAGE_UPDATE` / `MESSAGE_DELETE` dispatches,
-  bot-registered slash commands (`/api/bot/commands`), command picker in the
-  composer, `INTERACTION_CREATE` dispatches and a one-time response endpoint
-  that posts as the bot. See [`BOT_PLATFORM.md`](BOT_PLATFORM.md).
-- **SFU voice plan**: architecture, LiveKit recommendation, signaling,
-  security, phases, cost and test plan in [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md).
-- **CI fix**: the UI soundboard test now uploads a real one-second WAV clip,
-  so the server-side length parser accepts it and the full UI job passes.
+- **Incoming webhooks and embeds**: Server settings → Webhooks creates up to
+  10 webhooks for a text channel, shows the token URL once, rotates the token
+  and deletes it. `POST /api/webhooks/:id/:token` posts content and up to 10
+  embeds with optional username/avatar, using the maker's channel permissions
+  (or the owner's), rate limited and audited. Embeds render as cards in chat;
+  bot messages and interaction responses accept embeds; unsafe URLs are
+  dropped. See [`BOT_PLATFORM.md`](BOT_PLATFORM.md).
+- **SFU token minting**: `POST /api/channels/:channelId/voice/sfu-token`
+  returns a two-hour HS256 LiveKit-compatible JWT when `SFU_URL`,
+  `SFU_API_KEY` and `SFU_API_SECRET` are set, after view, screening and timeout
+  checks; only seated stage speakers get `canPublish: true` (up to the
+  8-speaker cap) and listeners get `canPublish: false`. The browser still uses
+  mesh voice. See
+  [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md).
+- **Welcome screen**: Server settings → Welcome turns on a member dialog with
+  a description (up to 300 characters) and up to 8 featured channels with
+  notes; dismissal is remembered per account and server, hidden channels are
+  filtered, and saves are audited (`welcome_update`).
+- **Stage speaker queue**: raised hands sort by `handRaisedAt`, shown as
+  `Speaker queue · N` with positions for everyone in the stage; raising again
+  keeps the place, lowering a hand or moving to the stage leaves the queue,
+  and moderators can invite from the queue.
 
 ## Candidate next batches
 
 ### Batch A: finish the bot platform core (about 2-3 days)
 
-1. **Webhooks**: `webhooks` table, create/list/delete in Server settings →
-   Integrations, `POST /api/webhooks/:id/:token` to post as the webhook name
-   with avatar, token rotation, message edit/delete by webhook token, and
-   audit rows. This unlocks GitHub/Twitter-style feeds without a gateway bot.
-2. **Embeds and message components**: embed object on messages (title,
-   description, colour, fields, footer, image, thumbnail, author) and buttons
-   with interaction callbacks. Add a safe renderer in the chat message list.
-3. **Command choices and autocomplete**: options in the command definition,
+1. **Message components**: buttons, select menus and modals with interaction
+   callbacks, rendered from bot messages and answered through interaction
+   responses.
+2. **Command choices and autocomplete**: options in the command definition,
    required/optional flags, a picker prompt after `/name`, and
    `INTERACTION_AUTOCOMPLETE` dispatch.
-4. **Gateway resume and intents**: session id, `resume` frame with missed
+3. **Gateway resume and intents**: session id, `resume` frame with missed
    event replay from a short Redis/DB buffer, intent bitmask so bots do not
    receive events they do not need.
+4. **Webhook extras and OAuth2 install**: edit/delete messages through the
+   webhook URL, install a bot into a server with chosen permissions and
+   command scopes.
 
-Why first: this is the shortest path to a useful bot ecosystem and builds
-directly on the gateway and interactions that just landed.
+Why first: this is the shortest path to a full bot ecosystem now that
+webhooks, embeds, commands and interactions exist.
 
 ### Batch B: finish the community surface (about 2-3 days)
 
-1. **Welcome screen editor**: choose channels newcomers see first with short
-   descriptions and a recommended channel; show it to new members before the
-   rules gate.
-2. **Stage talk-on queue and stage text chat**: listeners request to speak in
-   a queue visible to moderators; a text channel tied to each stage or voice
-   room.
-3. **First-class thread browser**: a Threads view under a channel with
+1. **Stage text chat**: a text channel tied to each stage or voice room.
+2. **First-class thread browser**: a Threads view under a channel with
    archived threads, thread member list and per-thread notification setting.
-4. **Announcement channels and crossposting**: follow a channel from another
+3. **Announcement channels and crossposting**: follow a channel from another
    server and publish messages into it.
-5. **Per-channel notification overrides**: all messages / mentions only /
+4. **Per-channel notification overrides**: all messages / mentions only /
    none / mute with expiry, plus per-category defaults.
+5. **Welcome screen extras**: a recommended channel, per-channel welcome cards
+   and a guided setup checklist.
 
 Why second: small visible parity items that need no new infrastructure.
 
-### Batch C: SFU phase 1 spike (about 3-5 days)
+### Batch C: SFU phase 1 integration (about 3-5 days)
 
 1. Deploy LiveKit on one Fly region with a test app and run the phase 0
    checks from [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md).
-2. Add SFU join token minting with an `SFU_DM` feature flag for DM and group
-   calls; client transport abstraction with mesh fallback.
+2. Add the browser transport abstraction (`mesh` and `sfu`) with mesh
+   fallback, plus DM/group token routes and the `SFU_DM` flag.
 3. Add SFU webhook verification and kick/ban/timeout eviction calls.
 4. Then stage receive-only listeners and raise stage caps.
 
-Why third: biggest infrastructure item; do the spike before committing to
-self-hosted capacity in every region.
+Why third: biggest infrastructure item; the token endpoint exists, and the
+spike should prove media capacity before committing to every region.
 
 ### Batch D: polish and trust (about 2 days)
 
@@ -86,17 +89,19 @@ self-hosted capacity in every region.
 
 ## Recommendation for the next batch
 
-Take **Batch A (bot platform core)** and **Batch B items 1-2 (welcome screen,
-stage talk-on queue)** together. They build on the code and data model from
-this batch, give visible community progress, and avoid touching the voice
-transport until the SFU spike (Batch C) is measured.
+Take **Batch A items 1-2 (message components, command choices)** with a
+small start on **Batch C (SFU browser transport on top of the token
+endpoint)**. Components and choices make the bot platform useful; the SFU
+transport is the biggest remaining scale limit and now has a token endpoint
+to build on.
 
 ## What still blocks a literal 1:1 clone
 
-- SFU voice is planned, not built: rooms still cap at 8, stages at 16.
-- No webhooks, embeds, components, OAuth2 install, bot marketplace or
-  gateway resume yet.
-- No welcome screen, announcement channels, full thread browser or boosts.
+- SFU voice has token minting only: voice is still a mesh, so rooms cap at 8
+  and stages at 16; no browser SFU transport, SFU webhooks or kick API yet.
+- No message components, command choices/autocomplete, OAuth2 install, bot
+  marketplace or gateway resume yet. Webhooks cannot edit or delete messages.
+- No stage text chat, announcement channels, full thread browser or boosts.
 - No native mobile apps or macOS/Linux desktop builds yet.
 - Discord's scale, safety operations, localization and monetisation systems
   are much larger than a single batch; the roadmap lists them by phase.

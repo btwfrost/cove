@@ -183,6 +183,18 @@ export async function checkServerStage(ctx) {
       await visible(page.getByText('Hand raised', { exact: false }).first(), 6000),
       'the speaker sees the raised hand',
     );
+    note(
+      await visible(page.getByText('Speaker queue', { exact: false }).first(), 6000),
+      'the moderator sees the speaker queue',
+    );
+    note(
+      await visible(page.getByText('#1', { exact: true }).first(), 6000),
+      'the queue shows the first place',
+    );
+    note(
+      await visible(memberPage.getByText('#1', { exact: true }).first(), 6000),
+      'the listener sees their place in the queue',
+    );
     const inviteButton = page.getByRole('button', { name: 'Invite to speak', exact: true }).first();
     const inviteShown = await visible(inviteButton, 6000);
     note(inviteShown, 'the moderator sees Invite to speak');

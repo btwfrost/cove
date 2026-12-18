@@ -13,6 +13,8 @@ const LIMITS = {
   // then from 270 for stage channels and onboarding (269.4 KB measured),
   // then to 275 for review queue and the command picker (271.3 KB measured),
   // and one file from 150 to 155 for the same picker (150.1 KB measured).
+  // The webhooks, embeds, welcome screen and stage queue batch measured
+  // 274.7 KB total and 151.6 KB for the largest file, under the same limits.
   totalKb: 275,
   fileKb: 155,
 };

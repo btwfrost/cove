@@ -32,6 +32,36 @@ SFU, and small calls, continue to work exactly as they do now.
   `src/components/chat/voiceStage.tsx` and the call dock.
 - Rooms are announced over the existing `/ws` socket. Media never touches the
   Cove Node process today.
+- SFU join token minting exists: `server/sfu.mjs` and
+  `POST /api/channels/:channelId/voice/sfu-token` (see "Built so far").
+
+## Built so far: join token minting
+
+- `POST /api/channels/:channelId/voice/sfu-token` (signed in) returns
+  `{ enabled, url, room, token, expiresAt, canPublish }` for voice and stage
+  channels, or `503` when SFU settings are missing.
+- Settings come from `SFU_URL`, `SFU_API_KEY` and `SFU_API_SECRET` (the
+  secret must be at least 16 characters). One SFU URL per deployment is
+  supported today; per-region routing is not built.
+- The token is an HS256 LiveKit-compatible JWT with `iss` = API key,
+  `sub` = user id, `name` = display name, `iat`/`nbf`/`exp` (two hours,
+  clamped between 30 seconds and one day), JSON `metadata`
+  `{ guildId, channelId, role, displayName }` and `video`
+  `{ room: 'channel:<channelId>', roomJoin: true, canPublish, canSubscribe: true, canPublishData: false }`.
+- Before minting, the server checks channel view access, membership screening
+  and timeouts. Voice channels get `canPublish: true`. For stages, only a user
+  already seated as a speaker by the stage controls gets `canPublish: true`,
+  and never when there are more speakers than the 8-speaker cap; every listener
+  gets `canPublish: false`. This shares the stage seat decision with
+  `voiceHandlers.mjs` instead of granting publish to an empty stage, so two
+  people cannot both mint publishing tokens before joining. Minting is limited
+  to 60 tokens per minute per user.
+- The pure minter and verifier live in `server/sfu.mjs` and are covered by
+  `scripts/checks/sfu-token.mjs` and the `sfu.mjs` feature check.
+- Not built yet: browser SFU transport (mesh stays the default), SFU webhook
+  handling, LiveKit server API calls for kicks/permission changes, per-region
+  URLs, DM/group token routes and the `SFU_DM` flag. Room and stage caps are
+  unchanged.
 
 ## Recommended architecture
 
@@ -189,8 +219,8 @@ kick is routed over the internal bus to the owning machine.
 
 ### Phase 1: DM and group calls (3-5 days)
 
-- Add server endpoints to mint SFU tokens for DM/group calls and a feature
-  flag (`SFU_DM=1`) that routes only new calls to the SFU.
+- The channel voice/stage token endpoint is already built; add DM/group token
+  routes and a feature flag (`SFU_DM=1`) that routes only new calls to the SFU.
 - Client voice module gets a transport abstraction (`mesh` and `sfu`);
   shared UI call controls stay unchanged.
 - Keep mesh as the default until one week of staging use passes.
@@ -209,7 +239,8 @@ kick is routed over the internal bus to the owning machine.
 - Stage listeners use `canPublish: false`; remove the muted-sender workaround.
 - Raise the stage cap above 16 with a speaker cap of 8; keep the existing
   raise-hand and speaker controls.
-- Add talk-on queue and stage text chat as separate UI batches.
+- The ordered talk-on queue is already built (raised hands sort by
+  `handRaisedAt`); stage text chat remains a separate UI batch.
 
 ### Phase 4: Go Live, screen share audio, extras (1-2 weeks)
 

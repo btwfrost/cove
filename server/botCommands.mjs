@@ -6,6 +6,7 @@ import { BUS_ON, remoteOnlineIds } from './bus.mjs';
 import { BITS, channelAccess } from './perms.mjs';
 import { publicUser } from './public.mjs';
 import { sendBotEvent } from './botGateway.mjs';
+import { sanitizeEmbeds } from './embeds.mjs';
 
 export const MAX_BOT_COMMANDS = 25;
 export const COMMAND_NAME = /^[a-z0-9_-]{1,32}$/;
@@ -97,10 +98,13 @@ export async function invokeBotCommand({ channel, user, name, options, now, rate
 }
 
 /** A bot answers one interaction by posting a message in its channel. */
-export async function respondToInteraction({ bot, interactionId, content, deps }) {
+export async function respondToInteraction({ bot, interactionId, content, embeds, deps }) {
   const { now, shapeMessage, rateLimit, MAX_CONTENT } = deps;
   const body = String(content ?? '').trim().slice(0, MAX_CONTENT);
-  if (!body) return { status: 400, error: 'Write a message.' };
+  const parsed = sanitizeEmbeds(embeds);
+  if (parsed.error) return { status: 400, error: parsed.error };
+  const cleanEmbeds = parsed.embeds;
+  if (!body && cleanEmbeds.length === 0) return { status: 400, error: 'Write a message or add an embed.' };
   if (!rateLimit(`bot-respond:${bot.id}`, 30, 10_000)) {
     return { status: 429, error: 'Slow down.' };
   }
@@ -150,13 +154,13 @@ export async function respondToInteraction({ bot, interactionId, content, deps }
       return;
     }
     await client.query(
-      'INSERT INTO messages (id, channel_id, author_id, content, created_at) VALUES ($1, $2, $3, $4, $5)',
-      [id, channel.id, bot.id, body, time],
+      'INSERT INTO messages (id, channel_id, author_id, content, created_at, embeds) VALUES ($1, $2, $3, $4, $5, $6::jsonb)',
+      [id, channel.id, bot.id, body, time, JSON.stringify(cleanEmbeds)],
     );
   });
   if (duplicate) return { status: 409, error: 'This interaction already got a response.' };
   const message = shapeMessage(
-    { id, channel_id: channel.id, author_id: bot.id, content: body, created_at: time },
+    { id, channel_id: channel.id, author_id: bot.id, content: body, created_at: time, embeds: cleanEmbeds },
     [],
     {},
   );
