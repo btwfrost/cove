@@ -8,7 +8,8 @@ use cove_protocol::{AccountUser, ApiError, CustomStatus, MeResponse};
 use sqlx::{PgPool, Row};
 
 pub(crate) const COOKIE_NAME: &str = "cove_session";
-const SESSION_MS: i64 = 30 * 24 * 60 * 60 * 1000;
+pub(crate) const SESSION_SECONDS: i64 = 30 * 24 * 60 * 60;
+pub(crate) const SESSION_MS: i64 = SESSION_SECONDS * 1000;
 
 pub(crate) async fn me(
     State(state): State<AppState>,
@@ -55,7 +56,7 @@ fn database_unavailable() -> (StatusCode, Json<ApiError>) {
 
 /// Reads the session cookie with the same shape rules and percent decoding as
 /// the Node server. A broken cookie must read as signed out, never an error.
-fn read_token(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn read_token(headers: &HeaderMap) -> Option<String> {
     for value in headers.get_all(header::COOKIE) {
         let Ok(raw) = value.to_str() else {
             continue;
@@ -111,7 +112,11 @@ fn valid_token(token: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'~' | b'-'))
 }
 
-fn suspension_active(suspended_at: Option<i64>, suspended_until: Option<i64>, now: i64) -> bool {
+pub(crate) fn suspension_active(
+    suspended_at: Option<i64>,
+    suspended_until: Option<i64>,
+    now: i64,
+) -> bool {
     match suspended_at {
         Some(at) if at != 0 => match suspended_until {
             None => true,
@@ -121,12 +126,12 @@ fn suspension_active(suspended_at: Option<i64>, suspended_until: Option<i64>, no
     }
 }
 
-fn media_url(id: Option<String>) -> Option<String> {
+pub(crate) fn media_url(id: Option<String>) -> Option<String> {
     id.filter(|value| !value.is_empty())
         .map(|value| format!("/api/media/{value}"))
 }
 
-fn custom_status(text: Option<String>, emoji: Option<String>) -> Option<CustomStatus> {
+pub(crate) fn custom_status(text: Option<String>, emoji: Option<String>) -> Option<CustomStatus> {
     let text = text.unwrap_or_default();
     let emoji = emoji.unwrap_or_default();
     if text.is_empty() && emoji.is_empty() {

@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use std::path::Path;
 use url::Url;
 
-const DESKTOP_MINIMUM: &str = "1.0.11";
+pub(crate) const DESKTOP_MINIMUM: &str = "1.0.11";
 const DESKTOP_FALLBACK_VERSION: &str = "1.0.20";
 
 pub(crate) async fn config(headers: HeaderMap) -> Json<ConfigResponse> {
@@ -135,7 +135,7 @@ fn config_from(
     }
 }
 
-fn desktop_version_of(user_agent: &str) -> Option<String> {
+pub(crate) fn desktop_version_of(user_agent: &str) -> Option<String> {
     let marker = "CoveDesktop/";
     let start = user_agent.find(marker)? + marker.len();
     let bytes = user_agent.as_bytes();
@@ -181,7 +181,7 @@ fn compare_versions(left: &str, right: &str) -> Ordering {
     Ordering::Equal
 }
 
-fn version_older(given: &str, minimum: &str) -> bool {
+pub(crate) fn version_older(given: &str, minimum: &str) -> bool {
     compare_versions(given, minimum) == Ordering::Less
 }
 

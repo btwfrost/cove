@@ -194,6 +194,31 @@ jobs:
         working-directory: desktop
         run: npm run smoke:tray
 
+  windows-call:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci --no-audit --no-fund
+
+      - name: Windows call smoke
+        working-directory: desktop
+        run: npm run smoke:call
+
   docs:
     runs-on: ubuntu-latest
     steps:

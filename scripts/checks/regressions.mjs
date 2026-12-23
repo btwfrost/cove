@@ -5,6 +5,13 @@ import assert from 'node:assert/strict';
 import { lastSeenLabel, nextLastSeen, nextPresence, shownPresence } from '../../src/lib/presence.ts';
 import { qualityLevel } from '../../src/lib/callQuality.ts';
 import {
+  setSoundsEnabled,
+  soundsEnabled,
+  startRinging,
+  stopRinging,
+  subscribeSounds,
+} from '../../src/lib/sounds.ts';
+import {
   collectBackfill,
   mergeInTimeOrder,
   withOrderedMessage,
@@ -983,6 +990,107 @@ test('link preview metadata decodes text and rejects private pictures', () => {
     imageUrl: null,
   });
   assert.equal(parseMetadata('<meta property="og:image" content="/x.png">', 'https://example.com/'), null);
+});
+
+test('a stopped call ring does not sound when audio resumes later', async () => {
+  const originalWindow = globalThis.window;
+  const started = [];
+  const pendingResumes = [];
+  let disconnects = 0;
+  let intervalCallback = null;
+  const context = {
+    state: 'suspended',
+    currentTime: 0,
+    destination: {},
+    resume() {
+      return new Promise((resolve) => {
+        pendingResumes.push(resolve);
+      });
+    },
+    createOscillator() {
+      return {
+        type: 'sine',
+        frequency: { setValueAtTime() {} },
+        connect(node) {
+          return node;
+        },
+        start() {
+          started.push('osc');
+        },
+        stop() {},
+      };
+    },
+    createGain() {
+      let connected = false;
+      return {
+        gain: {
+          value: 1,
+          setValueAtTime() {},
+          linearRampToValueAtTime() {},
+          exponentialRampToValueAtTime() {},
+        },
+        connect(node) {
+          connected = true;
+          return node;
+        },
+        disconnect() {
+          if (connected) {
+            connected = false;
+            disconnects += 1;
+          }
+        },
+      };
+    },
+  };
+  globalThis.window = {
+    AudioContext: function FakeAudioContext() {
+      return context;
+    },
+    setInterval(callback) {
+      intervalCallback = callback;
+      return 1;
+    },
+    clearInterval() {
+      intervalCallback = null;
+    },
+  };
+  try {
+    startRinging('incoming');
+    stopRinging();
+    for (const resolve of pendingResumes) resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+    assert.equal(started.length, 0, 'queued ring notes do not start after stop');
+    assert.equal(intervalCallback, null, 'the ring timer is cleared');
+    assert.ok(disconnects >= 1, 'the ring output is disconnected');
+
+    context.state = 'running';
+    startRinging('incoming');
+    assert.equal(started.length, 2, 'an active ring plays its pulse');
+    stopRinging();
+    assert.equal(intervalCallback, null, 'stop clears the active ring timer');
+    const before = started.length;
+    if (intervalCallback) intervalCallback();
+    assert.equal(started.length, before, 'no note starts after the ring stops');
+  } finally {
+    stopRinging();
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  }
+});
+
+test('the sound switch tells the call ringer when it changes', () => {
+  const seen = [];
+  const unsubscribe = subscribeSounds(() => seen.push(soundsEnabled()));
+  try {
+    setSoundsEnabled(false);
+    setSoundsEnabled(true);
+    assert.deepEqual(seen, [false, true]);
+    assert.equal(soundsEnabled(), true);
+  } finally {
+    unsubscribe();
+    setSoundsEnabled(true);
+  }
 });
 
 test('the last seen label stays short and honest', () => {

@@ -88,6 +88,52 @@ pub struct AccountUser {
     pub pending_email: Option<String>,
 }
 
+/// Public user shape sent by login and other API answers.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicUser {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+    pub avatar_color: String,
+    pub status: String,
+    pub tag: String,
+    pub accent: Option<String>,
+    pub bio: Option<String>,
+    pub custom_status: Option<CustomStatus>,
+    pub avatar_url: Option<String>,
+    pub banner_url: Option<String>,
+    pub background_url: Option<String>,
+    pub is_bot: bool,
+    pub plan: String,
+}
+
+/// Answer for `POST /api/auth/login`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum LoginResponse {
+    User {
+        user: Box<PublicUser>,
+    },
+    TwoFactor {
+        #[serde(rename = "twoFactor")]
+        two_factor: bool,
+        challenge: String,
+    },
+    VerifyEmail {
+        #[serde(rename = "verifyEmail")]
+        verify_email: bool,
+        username: String,
+        email: String,
+    },
+}
+
+/// Small success body, used by logout and other write routes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OkResponse {
+    pub ok: bool,
+}
+
 /// Error body used by JSON API routes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ApiError {
@@ -219,5 +265,52 @@ mod tests {
         assert!(user.get("two_factor_enabled").is_none());
         let back: MeResponse = serde_json::from_value(json).expect("me reads back");
         assert_eq!(back, response);
+    }
+
+    #[test]
+    fn login_responses_use_the_node_variant_fields() {
+        let user = PublicUser {
+            id: "u1".to_string(),
+            username: "ada".to_string(),
+            display_name: "Ada".to_string(),
+            avatar_color: "#123456".to_string(),
+            status: "online".to_string(),
+            tag: "1234".to_string(),
+            accent: None,
+            bio: None,
+            custom_status: None,
+            avatar_url: None,
+            banner_url: None,
+            background_url: None,
+            is_bot: false,
+            plan: "pro".to_string(),
+        };
+        let success = LoginResponse::User {
+            user: Box::new(user),
+        };
+        let json = serde_json::to_value(&success).expect("login user serializes");
+        assert_eq!(json["user"]["isBot"], false);
+        assert_eq!(json["user"]["plan"], "pro");
+        assert_eq!(
+            serde_json::to_value(LoginResponse::TwoFactor {
+                two_factor: true,
+                challenge: "abc".to_string(),
+            })
+            .expect("2fa serializes"),
+            serde_json::json!({ "twoFactor": true, "challenge": "abc" })
+        );
+        assert_eq!(
+            serde_json::to_value(LoginResponse::VerifyEmail {
+                verify_email: true,
+                username: "ada".to_string(),
+                email: "ada@example.test".to_string(),
+            })
+            .expect("verify email serializes"),
+            serde_json::json!({
+                "verifyEmail": true,
+                "username": "ada",
+                "email": "ada@example.test"
+            })
+        );
     }
 }

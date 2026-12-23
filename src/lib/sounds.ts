@@ -71,18 +71,29 @@ function readPreferences(): Preferences {
 let enabled = read();
 let preferences: Preferences = readPreferences();
 let ctx: AudioContext | null = null;
+const enabledListeners = new Set<() => void>();
 
 export function soundsEnabled(): boolean {
   return enabled;
 }
 
+/** Lets the call ringer start or stop when the sound switch changes. */
+export function subscribeSounds(listener: () => void): () => void {
+  enabledListeners.add(listener);
+  return () => {
+    enabledListeners.delete(listener);
+  };
+}
+
 export function setSoundsEnabled(next: boolean) {
   enabled = next;
+  if (!next) stopRinging();
   try {
     localStorage.setItem(KEY, next ? 'on' : 'off');
   } catch {
     /* private mode: the choice lasts for this visit */
   }
+  for (const listener of enabledListeners) listener();
 }
 
 /** A single cue can be turned off without turning every cue off. */
@@ -116,6 +127,7 @@ function note(
   duration: number,
   gain: number,
   type: OscillatorType = 'sine',
+  destination: AudioNode = context.destination,
 ) {
   const osc = context.createOscillator();
   const amp = context.createGain();
@@ -124,7 +136,7 @@ function note(
   amp.gain.setValueAtTime(0, at);
   amp.gain.linearRampToValueAtTime(gain, at + 0.012);
   amp.gain.exponentialRampToValueAtTime(0.0001, at + duration);
-  osc.connect(amp).connect(context.destination);
+  osc.connect(amp).connect(destination);
   osc.start(at);
   osc.stop(at + duration + 0.03);
 }
@@ -219,34 +231,49 @@ export function testSound(name: SoundName) {
 
 let ringTimer: number | null = null;
 let ringKind: 'incoming' | 'outgoing' | null = null;
+let ringOutput: GainNode | null = null;
+let ringGeneration = 0;
 
 /**
  * Starts a repeating ring. Incoming calls use a bright two-tone ring; an
  * outgoing call uses a softer ringback. Safe to call twice with the same kind.
  */
 export function startRinging(kind: 'incoming' | 'outgoing') {
-  if (!enabled) return;
+  if (!enabled) {
+    stopRinging();
+    return;
+  }
   if (ringKind === kind && ringTimer !== null) return;
   stopRinging();
+  const context = audio();
+  if (!context) return;
   ringKind = kind;
+  const generation = ringGeneration;
+  const output = context.createGain();
+  output.gain.value = 1;
+  output.connect(context.destination);
+  ringOutput = output;
 
   const play = () => {
-    if (!enabled) {
-      stopRinging();
+    if (!enabled || generation !== ringGeneration) {
+      if (generation === ringGeneration) stopRinging();
       return;
     }
-    const context = audio();
-    if (!context) return;
     const start = () => {
+      // The context can resume after the call was already answered. Never
+      // schedule a queued ring note once this ring has stopped or changed.
+      if (!enabled || generation !== ringGeneration || ringKind !== kind) return;
+      const bus = ringOutput;
+      if (!bus) return;
       const t = context.currentTime + 0.01;
       if (kind === 'incoming') {
         // A phone-like pair, repeated every two seconds.
-        note(context, t, 659.25, 0.2, 0.075);
-        note(context, t + 0.24, 523.25, 0.26, 0.065);
+        note(context, t, 659.25, 0.2, 0.075, 'sine', bus);
+        note(context, t + 0.24, 523.25, 0.26, 0.065, 'sine', bus);
       } else {
         // Ringback is quieter and slower, so it does not cover a voice.
-        note(context, t, 440, 0.16, 0.045);
-        note(context, t + 0.2, 480, 0.16, 0.04);
+        note(context, t, 440, 0.16, 0.045, 'sine', bus);
+        note(context, t + 0.2, 480, 0.16, 0.04, 'sine', bus);
       }
     };
     if (context.state === 'suspended') void context.resume().then(start).catch(() => undefined);
@@ -254,16 +281,27 @@ export function startRinging(kind: 'incoming' | 'outgoing') {
   };
 
   play();
-  ringTimer = window.setInterval(play, kind === 'incoming' ? 2000 : 3000);
+  if (generation === ringGeneration && ringKind === kind) {
+    ringTimer = window.setInterval(play, kind === 'incoming' ? 2000 : 3000);
+  }
 }
 
-/** Stops a ring and clears its timer. Safe to call when nothing rings. */
+/** Stops a ring, clears its timer and silences any note already scheduled. */
 export function stopRinging() {
+  ringGeneration += 1;
   if (ringTimer !== null) {
     window.clearInterval(ringTimer);
     ringTimer = null;
   }
   ringKind = null;
+  if (ringOutput) {
+    try {
+      ringOutput.disconnect();
+    } catch {
+      /* the context may already be closed */
+    }
+    ringOutput = null;
+  }
 }
 
 let boardAudio: HTMLAudioElement | null = null;

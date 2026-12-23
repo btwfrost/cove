@@ -2,21 +2,34 @@
 
 Status: **Phase 1 in progress**. A real Rust workspace lives in `rust/` with
 `cove-protocol`, `cove-db` and `cove-server`. `cove-server` answers
-`/api/status`, `/api/health`, `/api/push/key`, `/api/config` and `/api/me`,
-checks PostgreSQL when `DATABASE_URL` is set, and applies the shared SQL
-migrations at startup through `cove-db`. `cove-db` embeds `server/migrations`
+`/api/status`, `/api/health`, `/api/push/key`, `/api/config`, `/api/me`,
+`POST /api/auth/login`, `POST /api/auth/2fa` and `POST /api/auth/logout`,
+checks PostgreSQL when
+`DATABASE_URL` is set, and applies the shared SQL migrations at startup
+through `cove-db`. `cove-db` embeds `server/migrations`
 with Node's exact file filter, writes the same `schema_migrations` rows and
 SHA-256 checksums as Node, and uses the same advisory lock id
 (transaction-scoped), so both services can share one database. `/api/me`
 reads the real `cove_session` cookie, checks the 30-day session window and
 account suspension, touches `last_seen_at`, and returns the same JSON shape as
-Node for the current account. CI runs `cargo fmt`, `cargo clippy` and
-`cargo test` with a Postgres service, then has Node accept the Rust-migrated
-database and compares live Node and Rust `/api/config` and `/api/me` answers
-against one test account. Login, account writes, the rest of the API and the
-later phases below are not built yet. The product still runs on
-TypeScript/React, Node.js and Electron, and no Rust claim is on the site or
-forum.
+Node for the current account. Rust password login, second factor and logout
+now match the Node contract for bcrypt prehash and legacy passwords, address
+rate limiting, desktop minimum version, optional Turnstile, suspension,
+unverified email, 2FA challenge creation, `sessions` and `login_events` rows
+in one transaction and the `cove_session` cookie. The 2FA route checks an
+unexpired challenge and suspension, then accepts a TOTP code or a single-use
+recovery code before it creates the session and cookie. Logout deletes the
+session row and clears the cookie, but does not close open realtime sockets
+because the Rust hub is not ported. The rate limit follows the Node
+Cloudflare and Fly address trust rules and uses the socket peer when no Fly
+header is present. CI runs `cargo fmt`, `cargo clippy` and `cargo test` with a
+Postgres service, then has Node accept the Rust-migrated database and compares
+live Node and Rust `/api/config`, `/api/me`, login, 2FA and logout answers.
+Turnstile form verification is covered by a Rust mock-server unit test, not
+the live Node/Rust comparison. The rest of auth (sign-up, password recovery,
+email changes and account writes), the rest of the API and the later phases
+below are not built yet. The product still runs on TypeScript/React, Node.js
+and Electron, and no Rust claim is on the site or forum.
 
 ## Why it was not done in one pass
 
@@ -86,8 +99,12 @@ Order by user risk:
 1. Auth, sessions, 2FA, recovery, Brevo email, account settings.
    - **Started:** Rust reads the public config and signed-in session
      (`/api/config`, `/api/me`) with the Node cookie, expiry, suspension and
-     JSON contract. Login, session creation, logout, 2FA and account writes
-     are still Node only.
+     JSON contract. Rust also has basic password login and logout
+     (`/api/auth/login`, `/api/auth/2fa`, `/api/auth/logout`) with sessions,
+     login events, cookies, Turnstile, desktop minimum, rate limiting,
+     suspension and email-verification answers, TOTP and recovery-code second
+     factor, and the 2FA challenge start. Sign-up, password recovery, account
+     writes and realtime socket close on logout are still Node only.
 2. Guilds, roles, permissions, channels, messages, reactions, pins, polls,
    threads, forums, search, uploads.
 3. Direct messages, group DMs, requests, invites, blocks, push subscriptions

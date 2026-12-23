@@ -6,9 +6,14 @@
 //! lives in the Node service until the rewrite phases pass their gates.
 
 mod account;
+mod auth;
 mod config;
 
-use axum::{extract::State, routing::get, Json, Router};
+use axum::{
+    extract::State,
+    routing::{get, post},
+    Json, Router,
+};
 use cove_protocol::{HealthResponse, PushKeyResponse, StatusResponse};
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -153,5 +158,8 @@ pub fn app(state: AppState) -> Router {
         .route("/api/push/key", get(push_key))
         .route("/api/config", get(config::config))
         .route("/api/me", get(account::me))
+        .route("/api/auth/login", post(auth::login))
+        .route("/api/auth/2fa", post(auth::twofa))
+        .route("/api/auth/logout", post(auth::logout))
         .with_state(state)
 }

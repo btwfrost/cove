@@ -1,10 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { Phone, PhoneOff } from 'lucide-react';
 import { bumpMissedCalls, dismissDmCall, setActiveDm, store, toast, useApp } from '../../lib/store';
 import { api } from '../../lib/api';
 import { askNotifyPermission } from '../../lib/notify';
 import { joinVoice, leaveVoice } from '../../lib/socket';
-import { startRinging, stopRinging } from '../../lib/sounds';
+import { soundsEnabled, startRinging, stopRinging, subscribeSounds } from '../../lib/sounds';
 import { setCallDialing } from '../../lib/voice';
 import { Avatar } from '../ui';
 import { dmTitle } from './shared';
@@ -45,12 +45,14 @@ export function CallRinger() {
     voice.channelId === dialingRoom &&
     !dialingMembers.some((entry) => entry.userId !== selfId);
 
+  const soundOn = useSyncExternalStore(subscribeSounds, soundsEnabled);
+  const ringMode: 'incoming' | 'outgoing' | null =
+    live.length > 0 ? 'incoming' : outgoing ? 'outgoing' : null;
   useEffect(() => {
-    if (live.length > 0) startRinging('incoming');
-    else if (outgoing) startRinging('outgoing');
+    if (ringMode && soundOn) startRinging(ringMode);
     else stopRinging();
     return () => stopRinging();
-  }, [live.length, outgoing]);
+  }, [ringMode, soundOn]);
 
   // Close the Windows call popup as soon as its call is joined, ignored or
   // ended. A popup must not stay on screen for a call that is already over.

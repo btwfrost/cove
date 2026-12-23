@@ -1,4 +1,5 @@
 use cove_server::{app, AppState};
+use std::net::SocketAddr;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -40,9 +41,12 @@ async fn main() {
         "cove-server listening on http://{address}"
     );
 
-    if let Err(error) = axum::serve(listener, app(state))
-        .with_graceful_shutdown(shutdown_signal())
-        .await
+    if let Err(error) = axum::serve(
+        listener,
+        app(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
     {
         eprintln!("cove-server stopped with an error: {error}");
         std::process::exit(1);
