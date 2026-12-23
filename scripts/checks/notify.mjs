@@ -50,7 +50,12 @@ globalThis.window = {
   addEventListener: addListener,
   removeEventListener: removeListener,
 };
-globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+const storage = new Map();
+globalThis.localStorage = {
+  getItem: (key) => (storage.has(key) ? storage.get(key) : null),
+  setItem: (key, value) => storage.set(key, String(value)),
+  removeItem: (key) => storage.delete(key),
+};
 
 const notify = await import('../../src/lib/notify.ts');
 
@@ -77,7 +82,7 @@ test('the Windows shell sends notices through the main process and returns click
   let opened = false;
   permission = 'denied';
   window.coveDesktop = {
-    version: '1.0.19',
+    version: '1.0.20',
     notify(notice) {
       desktopShown.push(notice);
       return Promise.resolve(desktopResult);
@@ -149,4 +154,46 @@ test('a quiet message stays in the app while the window is focused', () => {
   notify.showNotice('New message', 'Ada: hello');
   assert.equal(desktopShown.length, before);
   globalThis.document = { hidden: true, hasFocus: () => false };
+});
+
+test('closed-app push starts only when in-app notices are on', async () => {
+  delete window.coveDesktop;
+  permission = 'granted';
+  window.PushManager = function PushManager() {};
+  window.atob = (value) => Buffer.from(value, 'base64').toString('binary');
+  Object.defineProperty(globalThis, 'navigator', {
+    value: {
+      serviceWorker: {
+        ready: Promise.resolve({
+          pushManager: {
+            getSubscription: async () => null,
+            subscribe: async () => ({
+              toJSON: () => ({
+                endpoint: 'https://fcm.googleapis.com/fcm/send/test',
+                keys: { p256dh: 'test-key', auth: 'test-auth' },
+              }),
+            }),
+          },
+        }),
+      },
+    },
+    configurable: true,
+  });
+  const requests = [];
+  globalThis.fetch = async (url) => {
+    requests.push(String(url));
+    if (String(url).includes('/push/key')) {
+      return { ok: true, json: async () => ({ publicKey: 'AQAB' }) };
+    }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  notify.setNotifyEnabled(false);
+  notify.askNotifyPermission();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(requests.length, 0, 'notices off must not save a push subscription');
+  notify.setNotifyEnabled(true);
+  notify.askNotifyPermission();
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.ok(requests.includes('/api/push/key'), 'push setup asks for the server key');
+  assert.ok(requests.includes('/api/push/subscribe'), 'push setup saves the subscription');
 });

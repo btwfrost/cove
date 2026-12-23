@@ -10,6 +10,7 @@
  */
 
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
@@ -30,6 +31,8 @@ const {
 const SITE = (process.env.COVE_URL || 'https://covevoice.com').replace(/\/$/, '');
 const SITE_ORIGIN = new URL(SITE).origin;
 const SMOKE = process.argv.includes('--smoke');
+const SMOKE_CALL = process.argv.includes('--smoke-call');
+const START_HIDDEN = process.argv.includes('--hidden');
 const SPLASH_MIN_MS = 600;
 // The release assets are the update feed. electron-builder writes latest.yml
 // and the blockmap next to the installer, and the release workflow attaches
@@ -37,6 +40,21 @@ const SPLASH_MIN_MS = 600;
 const UPDATE_FEED = 'https://github.com/btwfrost/cove/releases/latest/download/';
 const UPDATE_CHECK_MS = 60 * 60 * 1000;
 const COOKIE_NAME = 'cove_session';
+let smokeUserDataDir = '';
+// A smoke run must never collide with the installed Cove app. Give it its own
+// user-data directory when the caller did not already choose one.
+if (SMOKE_CALL && !process.argv.some((arg) => arg.startsWith('--user-data-dir'))) {
+  const ownDir = path.join(os.tmpdir(), 'cove-smoke-call');
+  try {
+    // Use one small test profile and clear an earlier run before it starts.
+    fs.rmSync(ownDir, { recursive: true, force: true });
+    fs.mkdirSync(ownDir, { recursive: true });
+    app.setPath('userData', ownDir);
+    smokeUserDataDir = ownDir;
+  } catch {
+    smokeUserDataDir = '';
+  }
+}
 let mainWindow = null;
 let loginWindow = null;
 let splashWindow = null;
@@ -62,7 +80,78 @@ function logUpdate(message) {
   } catch {
     // A read-only profile is not worth crashing over.
   }
-  if (SMOKE) console.log(`[cove] ${message}`);
+  if (SMOKE || SMOKE_CALL) console.log(`[cove] ${message}`);
+}
+
+/* ----------------------------------------------------- startup and alerts */
+
+const STARTUP_ARGS = ['--hidden'];
+
+function readPrefs() {
+  try {
+    const raw = fs.readFileSync(path.join(app.getPath('userData'), 'desktop-prefs.json'), 'utf8');
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writePrefs(next) {
+  try {
+    fs.mkdirSync(app.getPath('userData'), { recursive: true });
+    fs.writeFileSync(
+      path.join(app.getPath('userData'), 'desktop-prefs.json'),
+      JSON.stringify(next),
+    );
+  } catch {
+    /* a read-only profile keeps the current setting only for this run */
+  }
+}
+
+function loginStartupEnabled() {
+  if (!app.isPackaged || process.platform !== 'win32') return false;
+  try {
+    return Boolean(
+      app.getLoginItemSettings({ path: process.execPath, args: STARTUP_ARGS }).openAtLogin,
+    );
+  } catch {
+    return false;
+  }
+}
+
+function applyLoginStartup(enabled) {
+  if (!app.isPackaged || process.platform !== 'win32') return false;
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: enabled,
+      openAsHidden: false,
+      path: process.execPath,
+      args: STARTUP_ARGS,
+    });
+    return true;
+  } catch (error) {
+    logUpdate(`startup setting failed: ${error.message}`);
+    return false;
+  }
+}
+
+// A closed window or a fresh Windows sign-in still gets call alerts when Cove
+// starts in the notification area. This is the default once, and the menu
+// checkbox can turn it off for good.
+function ensureDefaultStartup() {
+  if (!app.isPackaged || process.platform !== 'win32') return;
+  const prefs = readPrefs();
+  if (prefs.startupChosen) return;
+  // Mark the choice only after Windows accepts it, so a failed write can retry.
+  if (applyLoginStartup(true)) writePrefs({ ...prefs, startupChosen: true });
+}
+
+function setLoginStartup(enabled) {
+  if (!applyLoginStartup(enabled)) return;
+  writePrefs({ ...readPrefs(), startupChosen: true });
+  logUpdate(`startup alerts ${enabled ? 'on' : 'off'}`);
+  refreshMenus();
 }
 
 function isCoveUrl(target) {
@@ -202,22 +291,31 @@ async function storedSessionToken() {
   }
 }
 
-/** A cookie can outlive a session. Ask the server once before skipping login. */
-async function hasLiveSession() {
+/**
+ * A cookie can outlive a session, and the network may be down at Windows
+ * sign-in. Tell apart a live session, a dead cookie and a network failure so
+ * hidden startup can still load the app and reconnect when the line returns.
+ */
+async function sessionState() {
   const token = await storedSessionToken();
-  if (!token) return false;
+  if (!token) return 'missing';
   try {
     const reply = await requestJson('/api/me', { method: 'GET', token, timeout: 8000 });
-    if (reply.status === 200) return true;
+    if (reply.status === 200) return 'live';
     if (reply.status === 401) {
       await session.defaultSession.cookies
         .remove(`${SITE_ORIGIN}/`, COOKIE_NAME)
         .catch(() => undefined);
+      return 'missing';
     }
-    return false;
+    return 'offline';
   } catch {
-    return false;
+    return 'offline';
   }
+}
+
+async function hasLiveSession() {
+  return (await sessionState()) === 'live';
 }
 
 function failureMessage(reply) {
@@ -520,6 +618,74 @@ function showDesktopNotice(payload) {
   return true;
 }
 
+async function waitFor(check, timeoutMs = 10_000, stepMs = 50) {
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    try {
+      if (check()) return true;
+    } catch {
+      /* the window may still be loading or closing */
+    }
+    await new Promise((resolve) => setTimeout(resolve, stepMs));
+  }
+  return false;
+}
+
+/** Real Electron check of the Windows call popup, run with --smoke-call. */
+async function runCallPopupSmoke() {
+  try {
+    setTimeout(() => {
+      console.error('call popup smoke timeout');
+      app.exit(1);
+    }, 20_000).unref?.();
+    registerNotifyBridge();
+    const started = Date.now();
+    const id = 'smoke-call';
+    if (!showCallPopup({ id, title: 'Incoming call', body: 'Cove popup test', tag: 'call:smoke' })) {
+      throw new Error('popup did not start');
+    }
+    const entry = callPopups.get(id);
+    if (!entry || !entry.win) throw new Error('popup window missing');
+    const win = entry.win;
+    const visible = await waitFor(
+      () => !win.isDestroyed() && win.isVisible() && !win.webContents.isLoading(),
+      10_000,
+    );
+    if (!visible) throw new Error('popup did not become visible');
+    const text = await win.webContents.executeJavaScript(
+      "document.getElementById('title').textContent + '|' + document.getElementById('body').textContent",
+    );
+    const onTop = win.isAlwaysOnTop();
+    const bounds = win.getBounds();
+    const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    const onScreen =
+      bounds.x >= workArea.x &&
+      bounds.y >= workArea.y &&
+      bounds.x + bounds.width <= workArea.x + workArea.width &&
+      bounds.y + bounds.height <= workArea.y + workArea.height;
+    console.log(
+      `call popup visible=${visible} onTop=${onTop} onScreen=${onScreen} text=${JSON.stringify(text)}`,
+    );
+    if (!onTop) throw new Error('popup is not always on top');
+    if (!onScreen) throw new Error('popup is outside the screen work area');
+    if (text !== 'Incoming call|Cove popup test') throw new Error(`unexpected popup text: ${text}`);
+    await win.webContents.executeJavaScript("document.getElementById('dismiss').click()");
+    const closed = await waitFor(() => !callPopups.has(id) && win.isDestroyed(), 5000);
+    if (!closed) throw new Error('popup did not close on Dismiss');
+    console.log(`call popup closed=${closed} ms=${Date.now() - started}`);
+    console.log('call popup smoke ok');
+    finishSmoke(0);
+  } catch (error) {
+    console.error(`call popup smoke failed: ${error.message}`);
+    finishSmoke(1);
+  }
+}
+
+function finishSmoke(code) {
+  // Chromium still holds files here, so the next smoke run clears this profile.
+  app.exit(code);
+}
+
 function registerNotifyBridge() {
   ipcMain.handle('cove:notify', (event, payload) => {
     // Only the signed-in app window may ask for a system notice.
@@ -694,7 +860,7 @@ function createSplash() {
   });
 }
 
-function createMainWindow() {
+function createMainWindow(hidden = false) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.focus();
     return;
@@ -752,6 +918,14 @@ function createMainWindow() {
     console.error(`[cove] page failed to load (${code} ${description})`);
     if (SMOKE) {
       app.exit(1);
+      return;
+    }
+    // A hidden sign-in start may run before Wi-Fi is ready. Try again until
+    // the page loads, so calls and alerts come back without user action.
+    if (hidden) {
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed()) void mainWindow.loadURL(`${SITE}/app`);
+      }, 10_000);
     }
   });
 
@@ -763,7 +937,7 @@ function createMainWindow() {
     const wait = Math.max(0, splashOpenedAt ? SPLASH_MIN_MS - (Date.now() - splashOpenedAt) : 0);
     setTimeout(() => {
       if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
-      if (!SMOKE && mainWindow) {
+      if (!SMOKE && !hidden && mainWindow) {
         mainWindow.show();
         mainWindow.focus();
       }
@@ -814,7 +988,7 @@ function createMainWindow() {
   // forever: show the window so the browser error page is visible.
   setTimeout(() => {
     if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
-    if (!SMOKE && mainWindow && !mainWindow.isVisible()) {
+    if (!SMOKE && !hidden && mainWindow && !mainWindow.isVisible()) {
       mainWindow.show();
       mainWindow.focus();
     }
@@ -1000,13 +1174,47 @@ function showMainWindow() {
   void openFirstWindow();
 }
 
+function buildTrayMenu() {
+  return Menu.buildFromTemplate([
+    { label: 'Open Cove', click: showMainWindow },
+    { label: 'Check for updates', click: () => void checkForUpdates(true) },
+    { type: 'separator' },
+    {
+      label: 'Start Cove when Windows starts',
+      type: 'checkbox',
+      checked: loginStartupEnabled(),
+      enabled: app.isPackaged && process.platform === 'win32',
+      click: (item) => setLoginStartup(Boolean(item.checked)),
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit Cove',
+      click: () => {
+        quitting = true;
+        app.quit();
+      },
+    },
+  ]);
+}
+
+function refreshMenus() {
+  if (tray) {
+    try {
+      tray.setContextMenu(buildTrayMenu());
+    } catch {
+      /* the tray may be shutting down */
+    }
+  }
+  buildMenu();
+}
+
 /**
  * Cove keeps running in the Windows notification area when the window closes,
  * so a call or a direct message still reaches the person. Quit from the tray
  * menu (or the Cove menu) really ends the process.
  */
 async function createTray() {
-  if (SMOKE || tray) return;
+  if (SMOKE || SMOKE_CALL || tray) return;
   try {
     const localIcons = [
       path.join(__dirname, 'build', 'icon.ico'),
@@ -1018,20 +1226,7 @@ async function createTray() {
     const image = found ?? (await app.getFileIcon(process.execPath, { size: 'small' }));
     tray = new Tray(image);
     tray.setToolTip('Cove');
-    tray.setContextMenu(
-      Menu.buildFromTemplate([
-        { label: 'Open Cove', click: showMainWindow },
-        { label: 'Check for updates', click: () => void checkForUpdates(true) },
-        { type: 'separator' },
-        {
-          label: 'Quit Cove',
-          click: () => {
-            quitting = true;
-            app.quit();
-          },
-        },
-      ]),
-    );
+    tray.setContextMenu(buildTrayMenu());
     tray.on('click', showMainWindow);
     tray.on('double-click', showMainWindow);
     logUpdate(`tray ready icon=${found ? 'file' : 'app'}`);
@@ -1048,6 +1243,13 @@ function buildMenu() {
         label: 'Cove',
         submenu: [
           { label: 'Check for updates', click: () => void checkForUpdates(true) },
+          {
+            label: 'Start Cove when Windows starts',
+            type: 'checkbox',
+            checked: loginStartupEnabled(),
+            enabled: app.isPackaged && process.platform === 'win32',
+            click: (item) => setLoginStartup(Boolean(item.checked)),
+          },
           { label: `Version ${app.getVersion()}`, enabled: false },
           { type: 'separator' },
           {
@@ -1082,21 +1284,31 @@ function buildMenu() {
  * Signed in already? Then the app. Otherwise the local sign-in page. A fresh
  * build machine has no cookie, so a smoke run still lands on the sign-in page.
  */
-async function openFirstWindow() {
-  const live = await hasLiveSession();
-  if (live) createMainWindow();
-  else createLoginWindow();
+async function openFirstWindow(hidden = false) {
+  const state = await sessionState();
+  if (state === 'live' || (hidden && state === 'offline')) createMainWindow(hidden);
+  else if (!hidden) createLoginWindow();
 }
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
-  app.quit();
+  if (SMOKE || SMOKE_CALL) {
+    console.error('call popup smoke failed: another app instance holds the lock');
+    app.exit(1);
+  } else {
+    app.quit();
+  }
 } else {
   app.on('second-instance', () => {
     showMainWindow();
   });
 
   app.whenReady().then(async () => {
+    if (SMOKE_CALL) {
+      await runCallPopupSmoke();
+      return;
+    }
+    if (!SMOKE) ensureDefaultStartup();
     buildMenu();
     await createTray();
     updater = setupUpdater();
@@ -1104,8 +1316,8 @@ if (!gotLock) {
     registerLoginBridge();
     registerNotifyBridge();
 
-    if (!SMOKE) createSplash();
-    void openFirstWindow();
+    if (!SMOKE && !START_HIDDEN) createSplash();
+    void openFirstWindow(START_HIDDEN);
 
     if (!SMOKE) {
       // Quiet check just after start, then every hour while the app stays open.
@@ -1147,6 +1359,6 @@ if (!gotLock) {
     // The tray keeps the process alive on Windows. A machine without a tray
     // (or a smoke run) still exits, so the app can never become invisible and
     // unstoppable.
-    if (process.platform !== 'darwin' && (!tray || SMOKE)) app.quit();
+    if (process.platform !== 'darwin' && !SMOKE_CALL && (!tray || SMOKE)) app.quit();
   });
 }

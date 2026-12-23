@@ -37,7 +37,7 @@ export function PushToggle() {
           </p>
           <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
             A call, a mention or a direct message arrives as a system notice, even with the
-            window shut.
+            window shut. On the Windows app, alerts stay on in the notification area.
           </p>
         </div>
         {supported ? (

@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.28
+
+- Closed-app alerts now turn on for browser users who allow notices. After the browser permission is granted, Cove saves a push subscription for calls, mentions and direct messages, so a call can alert after the tab or browser is closed. Turning the switch off in Settings → Notices and privacy keeps it off. Production serves web push with VAPID keys.
+
+- Windows app 1.0.20 keeps alerts when the window is closed in the notification area and can start with Windows in the background. The tray menu and Cove menu have a **Start Cove when Windows starts** checkbox; installed builds turn it on once by default, and a hidden start does not flash a window.
+
+- A new `npm --prefix desktop run smoke:call` check opens the real call popup in Electron and checks it is visible, always on top, inside the screen, shows the right text and closes from Dismiss.
+
+- The Windows build got a real popup check, and a closed-tab push check covers the service worker notice and click routing. The bot platform feature check now waits for the 10-second message rate window on HTTP 429, so fast CI machines no longer fail that step.
+
+- Added `docs/RUST_REWRITE_PLAN.md`, a phased plan for a full Rust rewrite. No application code has been rewritten in Rust yet, and the site does not claim it has.
+
 ## 1.0.27
 
 - Incoming calls now show a notice even when the Cove window is in front. On Windows the call notice is its own always-on-top window with Open and Dismiss buttons, so a call cannot be lost to Windows Focus Assist or a disabled toast. Clicking Open brings Cove forward and opens the call. The hidden Windows tray window also runs at full speed so rings and timers are not delayed.

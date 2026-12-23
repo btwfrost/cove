@@ -1,7 +1,23 @@
 // Feature checks for the bot gateway, slash commands and interactions.
 import assert from 'node:assert/strict';
 import { WebSocket } from 'ws';
-import { apiFetch, createUserWithSession } from '../helpers.mjs';
+import { apiFetch, createUserWithSession, sleep } from '../helpers.mjs';
+
+// The message rate limit allows 12 sends in 10 seconds. A fast CI machine can
+// reach it inside this long spec, so wait for the window to clear on 429.
+async function postChannelMessageWithRetry(base, cookie, channelId, body) {
+  let response = null;
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    response = await apiFetch(base, `/api/channels/${channelId}/messages`, {
+      method: 'POST',
+      cookie,
+      body,
+    });
+    if (response.status !== 429) return response;
+    await sleep(1100);
+  }
+  return response;
+}
 
 function openBotGateway(base, token) {
   const ws = new WebSocket(`${base.replace('http', 'ws')}/ws`, {
@@ -167,10 +183,8 @@ export async function runBotPlatformChecks(ctx) {
   assert.equal(ping.botUsername, username);
   assert.equal(ping.description, 'Replies with pong');
 
-  const offline = await apiFetch(base, `/api/channels/${general.id}/messages`, {
-    method: 'POST',
-    cookie: owner,
-    body: { content: '/ping hello' },
+  const offline = await postChannelMessageWithRetry(base, owner, general.id, {
+    content: '/ping hello',
   });
   assert.equal(offline.status, 409, 'a command fails while the bot is offline');
   assert.match(offline.data.error, /offline/i);
@@ -200,10 +214,8 @@ export async function runBotPlatformChecks(ctx) {
       'a heartbeat keeps the resume session alive',
     );
 
-    const ownerMessage = await apiFetch(base, `/api/channels/${general.id}/messages`, {
-      method: 'POST',
-      cookie: owner,
-      body: { content: `Bot message ${stamp}` },
+    const ownerMessage = await postChannelMessageWithRetry(base, owner, general.id, {
+      content: `Bot message ${stamp}`,
     });
     assert.equal(ownerMessage.status, 201);
     const createdEvent = await gateway.next(
@@ -217,10 +229,8 @@ export async function runBotPlatformChecks(ctx) {
     assert.equal(createdEvent.data.author.id, ownerId);
     assert.ok(Number.isInteger(createdEvent.seq), 'gateway dispatches carry a sequence number');
 
-    const invoked = await apiFetch(base, `/api/channels/${general.id}/messages`, {
-      method: 'POST',
-      cookie: owner,
-      body: { content: '/ping hello there' },
+    const invoked = await postChannelMessageWithRetry(base, owner, general.id, {
+      content: '/ping hello there',
     });
     assert.equal(invoked.status, 202, `slash command accepted: ${JSON.stringify(invoked.data)}`);
     assert.equal(invoked.data.pending, true);
@@ -376,23 +386,17 @@ export async function runBotPlatformChecks(ctx) {
     );
     assert.equal(autoAgain.status, 409, 'an autocomplete interaction only gets one answer');
 
-    const missingOption = await apiFetch(base, `/api/channels/${general.id}/messages`, {
-      method: 'POST',
-      cookie: owner,
-      body: { content: '/color' },
+    const missingOption = await postChannelMessageWithRetry(base, owner, general.id, {
+      content: '/color',
     });
     assert.equal(missingOption.status, 400, 'a required command option is enforced');
     assert.match(missingOption.data.error, /needs the choice option/i);
-    const badChoice = await apiFetch(base, `/api/channels/${general.id}/messages`, {
-      method: 'POST',
-      cookie: owner,
-      body: { content: '/color purple' },
+    const badChoice = await postChannelMessageWithRetry(base, owner, general.id, {
+      content: '/color purple',
     });
     assert.equal(badChoice.status, 400, 'a command choice value must be on the list');
-    const goodChoice = await apiFetch(base, `/api/channels/${general.id}/messages`, {
-      method: 'POST',
-      cookie: owner,
-      body: { content: '/color blue' },
+    const goodChoice = await postChannelMessageWithRetry(base, owner, general.id, {
+      content: '/color blue',
     });
     assert.equal(goodChoice.status, 202, `a valid choice is accepted: ${JSON.stringify(goodChoice.data)}`);
     const choiceEvent = await gateway.next(
@@ -728,10 +732,8 @@ export async function runBotPlatformChecks(ctx) {
     gateway.ws.close();
     await oldClosed;
     const missedText = `Missed while away ${stamp}`;
-    const missedSend = await apiFetch(base, `/api/channels/${general.id}/messages`, {
-      method: 'POST',
-      cookie: owner,
-      body: { content: missedText },
+    const missedSend = await postChannelMessageWithRetry(base, owner, general.id, {
+      content: missedText,
     });
     assert.equal(missedSend.status, 201);
     const resumedGateway = openBotGateway(base, token);
@@ -785,10 +787,8 @@ export async function runBotPlatformChecks(ctx) {
       assert.deepEqual(setInteractions.data.names, ['interactions']);
       intentGateway.frames.length = 0;
       const quietText = `Quiet message ${stamp}`;
-      const quietSend = await apiFetch(base, `/api/channels/${general.id}/messages`, {
-        method: 'POST',
-        cookie: owner,
-        body: { content: quietText },
+      const quietSend = await postChannelMessageWithRetry(base, owner, general.id, {
+        content: quietText,
       });
       assert.equal(quietSend.status, 201);
       await new Promise((resolve) => setTimeout(resolve, 300));
@@ -801,10 +801,8 @@ export async function runBotPlatformChecks(ctx) {
         ),
         'turning off the messages intent stops MESSAGE_CREATE',
       );
-      const pingWithIntents = await apiFetch(base, `/api/channels/${general.id}/messages`, {
-        method: 'POST',
-        cookie: owner,
-        body: { content: '/ping intents' },
+      const pingWithIntents = await postChannelMessageWithRetry(base, owner, general.id, {
+        content: '/ping intents',
       });
       assert.equal(pingWithIntents.status, 202, 'a command still invokes with interactions on');
       const interactionWithIntents = pingWithIntents.data.interaction.id;
@@ -820,10 +818,8 @@ export async function runBotPlatformChecks(ctx) {
       const zeroIntents = await botFetch('/api/bot/intents', 'PUT', { intents: 0 });
       assert.equal(zeroIntents.status, 200);
       assert.deepEqual(zeroIntents.data.names, []);
-      const pingQuiet = await apiFetch(base, `/api/channels/${general.id}/messages`, {
-        method: 'POST',
-        cookie: owner,
-        body: { content: '/ping quiet' },
+      const pingQuiet = await postChannelMessageWithRetry(base, owner, general.id, {
+        content: '/ping quiet',
       });
       assert.equal(pingQuiet.status, 202);
       const quietInteraction = pingQuiet.data.interaction.id;
@@ -899,10 +895,8 @@ export async function runBotPlatformChecks(ctx) {
       lateGateway.ws.close();
     }
 
-    const unknown = await apiFetch(base, `/api/channels/${general.id}/messages`, {
-      method: 'POST',
-      cookie: owner,
-      body: { content: '/missing command' },
+    const unknown = await postChannelMessageWithRetry(base, owner, general.id, {
+      content: '/missing command',
     });
     assert.equal(unknown.status, 201, 'an unknown slash name stays a normal message');
     assert.equal(unknown.data.message.content, '/missing command');

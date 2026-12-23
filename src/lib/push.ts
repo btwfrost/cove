@@ -3,13 +3,24 @@
 
 export type PushState = 'unsupported' | 'off' | 'on';
 
+const PUSH_OFF_KEY = 'cove.push.off';
+
 export function pushSupported(): boolean {
   return (
     typeof window !== 'undefined' &&
+    typeof navigator !== 'undefined' &&
     'serviceWorker' in navigator &&
     'PushManager' in window &&
     typeof Notification !== 'undefined'
   );
+}
+
+function pushTurnedOff(): boolean {
+  try {
+    return localStorage.getItem(PUSH_OFF_KEY) === '1';
+  } catch {
+    return false;
+  }
 }
 
 function keyBytes(base64: string): Uint8Array {
@@ -41,11 +52,17 @@ export async function pushState(): Promise<PushState> {
   }
 }
 
-/** Turns notices on. Returns a short message on failure, '' on success. */
-export async function enablePush(): Promise<string> {
+/**
+ * Turns notices on. Returns a short message on failure, '' on success.
+ * Automatic setup runs after the browser notice permission is granted; it
+ * respects an explicit opt-out from the settings switch.
+ */
+export async function enablePush(options: { auto?: boolean } = {}): Promise<string> {
+  if (options.auto && pushTurnedOff()) return '';
   if (!pushSupported()) return 'This browser cannot show notices.';
   let permission: NotificationPermission = Notification.permission;
   if (permission === 'default') {
+    if (options.auto) return '';
     try {
       permission = await Notification.requestPermission();
     } catch {
@@ -86,6 +103,11 @@ export async function enablePush(): Promise<string> {
       const data = (await res.json().catch(() => null)) as { error?: string } | null;
       return data?.error ?? 'Could not save this device.';
     }
+    try {
+      localStorage.removeItem(PUSH_OFF_KEY);
+    } catch {
+      /* private mode: the choice lasts for this visit */
+    }
     return '';
   } catch {
     return 'Could not set up notices on this device.';
@@ -95,6 +117,11 @@ export async function enablePush(): Promise<string> {
 /** Turns notices off. Returns a short message on failure, '' on success. */
 export async function disablePush(): Promise<string> {
   if (!pushSupported()) return '';
+  try {
+    localStorage.setItem(PUSH_OFF_KEY, '1');
+  } catch {
+    /* private mode: the choice lasts for this visit */
+  }
   const ready = await registration();
   if (!ready) return '';
   try {

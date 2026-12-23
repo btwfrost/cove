@@ -1,0 +1,157 @@
+# Rust rewrite plan
+
+Status: **plan only**. No part of Cove has been rewritten in Rust yet. The
+product remains TypeScript/React, Node.js and Electron. This plan exists so a
+real rewrite can start with clear steps, tests and limits instead of a
+half-working copy.
+
+## Why it was not done in one pass
+
+- The current app is about 219,000 lines of JavaScript, TypeScript, HTML and
+  CSS in `server/`, `src/`, `desktop/`, `shared/` and `scripts/`, plus SQL
+  migrations, 35 end-to-end feature steps, over 100 regression checks and a
+  browser call test with real audio and video.
+- This workspace has no Rust toolchain (`rustc` and `cargo` are not installed).
+- A full rewrite touches authentication, payments, email, push, moderation,
+  bots, webhooks, voice/WebRTC, multi-region rooms and the Windows shell. A
+  rushed replacement would break calls, messages and accounts that work today.
+- No Rust claim was added to the site or forum, because no Rust build exists.
+
+## Target architecture
+
+A Cargo workspace in `rust/`:
+
+| Crate | Responsibility |
+| --- | --- |
+| `cove-protocol` | Shared `serde` request, response and WebSocket event types. Used by the server, the WASM web UI and the desktop shell. |
+| `cove-db` | `sqlx` PostgreSQL queries and migrations. Keep the current PostgreSQL schema so data and backups stay valid. |
+| `cove-server` | `axum` HTTP API: auth, sessions, 2FA, recovery, guilds, channels, messages, DMs, uploads, billing webhooks, Brevo email, web push, status and operator routes. |
+| `cove-realtime` | Tokio WebSocket gateway: presence, hubs, rooms, DM/group calls, call ring and missed-call timers, stage and hangout signals, bot gateway, multi-region bus. |
+| `cove-media` | WebRTC signalling policy, TURN credentials and optional SFU using `str0m` or `webrtc-rs`. Browsers keep native WebRTC and media security. |
+| `cove-push` | Web Push (VAPID) delivery for calls, mentions and DMs when no tab or app socket is open. |
+| `cove-web` | Full web UI in Rust with Leptos (or Dioxus), compiled to WebAssembly. Same REST and WebSocket protocol; service worker stays for offline shell and push. |
+| `cove-desktop` | Tauri 2 shell in Rust, using WebView2 on Windows. Tray icon, hidden startup, always-on-top call popup, login window, auto-update and install with Windows. |
+| `xtask` | CI helpers: protocol check, cross-build for Windows, fixture checks. |
+
+Core libraries: `tokio`, `axum`, `tower-http`, `sqlx`, `serde`, `reqwest`,
+`rustls`, `argon2`, `jsonwebtoken` (or PASETO), `tracing`, `image`, `hmac`,
+`web-push` (or VAPID built from `p256` + `jwt`). Use `cargo fmt`, `cargo clippy
+-D warnings` and `cargo test` in CI from day one.
+
+## Migration phases
+
+### Phase 0 — Toolchain and guard rails
+
+- Install the stable Rust toolchain and add Windows MSVC cross-build support.
+- Create the workspace with `cargo fmt`, `clippy`, tests and a Windows installer
+  build in CI.
+- Define one rule: the live Node service stays in place until a phase passes
+  the existing checks against the Rust build.
+
+Exit: an empty Rust service answers `/api/status` and CI builds it.
+
+### Phase 1 — Protocol and database
+
+- Port the PostgreSQL migrations to `sqlx` without schema changes.
+- Write `cove-protocol` types for users, guilds, channels, messages, DMs,
+  calls, notices and WebSocket events.
+- Build a fixture test that sends the same HTTP and WebSocket flows as
+  `scripts/checks/features.mjs` and compares status codes and key fields.
+
+Exit: contract tests pass for auth, bootstrap, DM list, message send and events.
+
+### Phase 2 — Server features
+
+Order by user risk:
+
+1. Auth, sessions, 2FA, recovery, Brevo email, account settings.
+2. Guilds, roles, permissions, channels, messages, reactions, pins, polls,
+   threads, forums, search, uploads.
+3. Direct messages, group DMs, requests, invites, blocks, push subscriptions
+   and missed calls.
+4. Moderation, AutoMod, reports, audit log, operator tools, billing webhooks,
+   status page.
+5. Bots, webhooks, embeds, OAuth installs and the gateway.
+
+Run the Rust server on a canary port and put the existing black-box feature
+checks on it. Keep the Node server as the rollback target.
+
+Exit: the HTTP and WebSocket feature checks pass against Rust with the same
+database.
+
+### Phase 3 — Realtime and voice
+
+- Port WebSocket gateway, presence, sharding/peer bus, DM/group call events,
+  ring timers, missed-call records and snapshots.
+- Keep client WebRTC signalling compatible. Add the SFU only after mesh calls
+  pass the browser test with real audio, video, screen share and reconnect.
+- Run `check:call` (two real browsers, fake camera, moving screen share) and
+  the two-machine voice checks against the Rust server.
+
+Exit: `check:call` and all voice feature checks pass on Rust.
+
+### Phase 4 — Web UI in Rust (WASM)
+
+- Rewrite the web app with Leptos or Dioxus, route by route, behind a feature
+  flag: sign-in, app shell, DMs, calls, servers, channels, settings, forums,
+  bots, admin and public pages.
+- Keep the same service worker secrets: push display, notification clicks and
+  the offline shell.
+- Check keyboard use, screen readers, phones, small screens and the Windows
+  WebView2 browser.
+
+Exit: every UI check passes on the WASM UI; no TypeScript UI is served.
+
+### Phase 5 — Desktop app in Rust (Tauri 2)
+
+- Build the shell with Tauri 2: sign-in window, session cookie, tray, hidden
+  startup with Windows, single instance, deep links, permissions for microphone,
+  camera and screen share, auto-updater.
+- Recreate the always-on-top call popup as a Tauri window (undecorated, skip
+  taskbar, positioned bottom-right, Open/Dismiss, closes when the call ends).
+- Add a `--smoke-call` equivalent that opens the real popup and checks it is
+  visible, always on top, on screen and closes from Dismiss.
+- Keep update metadata and release asset names compatible where practical.
+
+Exit: an installer is built on a clean Windows runner; calls, screen share,
+tray alerts, hidden startup and updates pass the checks.
+
+### Phase 6 — Cutover and cleanup
+
+- Move traffic to the Rust server and desktop build behind a release flag.
+- Keep Node and Electron code available for two clean weeks for rollback.
+- Delete old code, update docs, CI, deploy scripts and the download page.
+- Publish the Rust version only after it is live and the checks pass.
+
+## Test gates for every phase
+
+- Existing API/WebSocket feature suite (35 steps).
+- Regression unit checks (`npm run check:regressions` equivalents in Rust).
+- Browser call test with real WebRTC audio, camera, screen share and reconnect.
+- Windows desktop popup smoke test and installer start test.
+- Two-machine voice/safety checks.
+- Load and soak test for message fan-out, call rings and push fan-out.
+- Security pass: session cookies, rate limits, SSRF blocks, upload limits,
+  permission checks, push endpoint allowlist.
+
+## Effort estimate
+
+Rough engineering estimate for one experienced Rust engineer:
+
+- Server and database: 12–20 weeks.
+- Realtime, voice signalling and SFU: 4–8 weeks.
+- Web UI in Rust/WASM: 15–25 weeks.
+- Tauri desktop shell and release/signing: 3–5 weeks.
+- Migration, test port and cutover: 6–10 weeks.
+
+That is about 6–12 months of full-time work, not a single pass. The estimate
+shrinks if the server and desktop move first and the TypeScript web UI stays
+until the Rust server is stable, but a complete Rust result still needs the
+WASM UI phase.
+
+## Safe first step
+
+When Rust work starts, create only `rust/crates/cove-protocol` and
+`crates/cove-server` with `/api/status`, a database connection and the
+contract test harness. Do not delete or replace the working Node service until
+Phase 2 passes the existing checks.

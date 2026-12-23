@@ -2,6 +2,8 @@
  * Desktop and browser notices for calls and messages that arrive while the tab
  * or the app window is out of sight. The switch lives in User settings.
  */
+import { enablePush, pushSupported } from './push.ts';
+
 const KEY = 'cove.notify';
 
 type NoticeKind = 'call' | 'message';
@@ -50,11 +52,33 @@ function supported(): boolean {
   return typeof window !== 'undefined' && 'Notification' in window;
 }
 
+let closedPushTried = false;
+
+// Once the browser allows notices, also save a push subscription. That is
+// what reaches the device after the tab or browser is closed. An explicit
+// opt-out from the settings switch is respected by enablePush.
+function armClosedPush() {
+  if (closedPushTried || !enabled || desktopBridge() || !supported() || !pushSupported()) return;
+  try {
+    if (Notification.permission !== 'granted') return;
+  } catch {
+    return;
+  }
+  closedPushTried = true;
+  void enablePush({ auto: true }).catch(() => undefined);
+}
+
 /** Asks the browser once, from a click, so no prompt appears without warning. */
 export function askNotifyPermission() {
-  if (!supported() || desktopBridge()) return;
+  if (!enabled || !supported() || desktopBridge()) return;
   try {
-    if (Notification.permission === 'default') void Notification.requestPermission();
+    if (Notification.permission === 'default') {
+      void Notification.requestPermission()
+        .then(() => armClosedPush())
+        .catch(() => undefined);
+    } else if (Notification.permission === 'granted') {
+      armClosedPush();
+    }
   } catch {
     /* some browsers refuse without a gesture; the switch just stays quiet */
   }
@@ -71,7 +95,7 @@ export function armNotifyPrompt() {
   if (promptArmed || typeof window === 'undefined') return;
   if (!enabled || desktopBridge() || !supported()) return;
   try {
-    if (Notification.permission !== 'default') return;
+    if (Notification.permission === 'denied') return;
   } catch {
     return;
   }
@@ -82,6 +106,7 @@ export function armNotifyPrompt() {
     if (!enabled) return;
     try {
       if (Notification.permission === 'default') askNotifyPermission();
+      else if (Notification.permission === 'granted') armClosedPush();
     } catch {
       /* the permission state is not readable in this browser */
     }
