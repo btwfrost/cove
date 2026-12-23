@@ -319,7 +319,7 @@ async fn upload_and_serve_images_with_headers_ranges_and_pruning() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(
         header_str(&headers, "content-type"),
-        Some("application/json")
+        Some("application/json; charset=utf-8")
     );
     assert_eq!(
         serde_json::from_slice::<Value>(&body).unwrap()["error"],
@@ -479,7 +479,7 @@ async fn upload_other_kinds_validate_bytes_and_metadata() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(
         header_str(&headers, "content-type"),
-        Some("application/json")
+        Some("application/json; charset=utf-8")
     );
     assert_eq!(
         serde_json::from_slice::<Value>(&body).unwrap()["error"],

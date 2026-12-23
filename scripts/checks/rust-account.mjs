@@ -10,6 +10,7 @@ import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import pg from 'pg';
 import { codeFor } from '../../server/totp.mjs';
 
@@ -54,6 +55,11 @@ for (const key of [
   'R2_SECRET_ACCESS_KEY',
   'R2_BUCKET',
   'R2_ENDPOINT',
+  'NODE_ENV',
+  'COVE_RATE_LIMIT',
+  'COVE_ANALYTICS',
+  'TRUST_PROXY',
+  'COVE_TRUST_FORWARDED',
 ]) {
   delete baseEnv[key];
 }
@@ -132,6 +138,50 @@ function requestApi(port, pathname, { method = 'GET', headers = {}, body } = {})
 
 function requestJson(port, pathname, headers = {}) {
   return requestApi(port, pathname, { headers });
+}
+
+function rawRequest(port, pathname, { method = 'GET', headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const request = http.request(
+      { host: '127.0.0.1', port, path: pathname, method, headers, timeout: 10_000, agent: false },
+      (response) => {
+        const chunks = [];
+        response.on('data', (chunk) => chunks.push(chunk));
+        response.on('end', () => {
+          resolve({
+            status: response.statusCode,
+            headers: response.headers,
+            body: Buffer.concat(chunks),
+          });
+        });
+      },
+    );
+    request.on('timeout', () => request.destroy(new Error(`${pathname} timed out`)));
+    request.on('error', reject);
+    if (body !== undefined) request.write(body);
+    request.end();
+  });
+}
+
+const API_SECURITY_HEADERS = [
+  'content-type',
+  'cache-control',
+  'x-content-type-options',
+  'x-frame-options',
+  'referrer-policy',
+  'cross-origin-opener-policy',
+  'cross-origin-resource-policy',
+  'x-dns-prefetch-control',
+  'permissions-policy',
+  'content-security-policy',
+];
+
+function pickHeaders(headers, names) {
+  const out = {};
+  for (const name of names) {
+    if (headers[name] !== undefined) out[name] = String(headers[name]);
+  }
+  return out;
 }
 
 function headerValue(headers, name) {
@@ -1762,21 +1812,19 @@ async function compareMediaFlows(nodePort, rustPort, cleanupUsernames, stamp) {
     });
 
   function mediaHeaders(headers) {
-    const wanted = [
+    return pickHeaders(headers, [
       'content-type',
       'cache-control',
       'content-disposition',
       'accept-ranges',
       'content-range',
       'content-length',
-      'x-content-type-options',
-      'cross-origin-resource-policy',
-    ];
-    const out = {};
-    for (const name of wanted) {
-      if (headers[name] !== undefined) out[name] = String(headers[name]);
-    }
-    return out;
+      ...API_SECURITY_HEADERS.slice(2),
+    ]);
+  }
+
+  function apiHeaders(headers) {
+    return pickHeaders(headers, API_SECURITY_HEADERS);
   }
 
   function jsonOf(answer) {
@@ -1810,6 +1858,11 @@ async function compareMediaFlows(nodePort, rustPort, cleanupUsernames, stamp) {
     assert.equal(rustJson, nodeJson, `${label}: JSON content type differs`);
     if (nodeJson) {
       assert.deepEqual(jsonOf(rustAnswer), jsonOf(nodeAnswer), `${label}: Rust JSON differs from Node`);
+      assert.deepEqual(
+        apiHeaders(rustAnswer.headers),
+        apiHeaders(nodeAnswer.headers),
+        `${label}: Rust JSON headers differ from Node`,
+      );
     } else {
       assert.deepEqual(rustAnswer.body, nodeAnswer.body, `${label}: Rust body differs from Node`);
       assert.deepEqual(
@@ -1842,6 +1895,11 @@ async function compareMediaFlows(nodePort, rustPort, cleanupUsernames, stamp) {
       `${label}: Rust status ${rustAnswer.status} does not match Node ${nodeAnswer.status}`,
     );
     assert.deepEqual(jsonOf(rustAnswer), jsonOf(nodeAnswer), `${label}: Rust JSON differs from Node`);
+    assert.deepEqual(
+      apiHeaders(rustAnswer.headers),
+      apiHeaders(nodeAnswer.headers),
+      `${label}: Rust JSON headers differ from Node`,
+    );
     console.log(`ok  media ${label}: Node and Rust match (status ${nodeAnswer.status})`);
     return { node: nodeAnswer, rust: rustAnswer };
   }
@@ -1967,6 +2025,11 @@ async function compareMediaFlows(nodePort, rustPort, cleanupUsernames, stamp) {
     const rustBody = jsonOf(rustAnswer);
     checkMediaResponse(nodeBody, mime, expectedName, expectedName === null ? null : bytes.length);
     checkMediaResponse(rustBody, mime, expectedName, expectedName === null ? null : bytes.length);
+    assert.deepEqual(
+      apiHeaders(rustAnswer.headers),
+      apiHeaders(nodeAnswer.headers),
+      `${label}: upload JSON headers differ`,
+    );
     await checkStoredMedia(nodeBody.media.id, nodeUser.id, kind, mime, bytes, expectedName);
     await checkStoredMedia(rustBody.media.id, rustUser.id, kind, mime, bytes, expectedName);
     console.log(`ok  media ${label} upload shape and database state`);
@@ -2377,6 +2440,564 @@ async function compareMediaFlows(nodePort, rustPort, cleanupUsernames, stamp) {
   await compareServe('r2 row unavailable', `/api/media/${r2Id}`, `/api/media/${r2Id}`);
 }
 
+const s3Objects = new Map();
+
+function sha256Hex(data) {
+  return crypto.createHash('sha256').update(data).digest('hex');
+}
+
+function hmacBuf(key, data) {
+  return crypto.createHmac('sha256', key).update(data).digest();
+}
+
+function verifyS3Request(request, pathname, body) {
+  const method = request.method;
+  const auth = String(request.headers.authorization ?? '');
+  const match = /^AWS4-HMAC-SHA256 Credential=([^/]+)\/(\d{8})\/([^/]+)\/([^/]+)\/aws4_request, SignedHeaders=([^,]+), Signature=([0-9a-f]{64})$/.exec(auth);
+  if (!match) return false;
+  const [, access, dateStamp, region, service, signedHeaders, signature] = match;
+  if (access !== 'test-key' || region !== 'auto' || service !== 's3') return false;
+  const amzDate = String(request.headers['x-amz-date'] ?? '');
+  if (!amzDate.startsWith(dateStamp) || !amzDate.endsWith('Z')) return false;
+  const names = signedHeaders.split(';');
+  if (!names.includes('host')) return false;
+  for (const name of names) {
+    if (request.headers[name] === undefined) return false;
+  }
+  const payloadHash = String(request.headers['x-amz-content-sha256'] ?? sha256Hex(Buffer.alloc(0)));
+  if (method === 'PUT' && payloadHash !== sha256Hex(body)) return false;
+  const canonicalHeaders = names
+    .map((name) => `${name}:${String(request.headers[name]).trim()}\n`)
+    .join('');
+  const canonicalRequest = [method, pathname, '', canonicalHeaders, signedHeaders, payloadHash].join('\n');
+  const scope = `${dateStamp}/${region}/${service}/aws4_request`;
+  const stringToSign = [
+    'AWS4-HMAC-SHA256',
+    amzDate,
+    scope,
+    sha256Hex(Buffer.from(canonicalRequest, 'utf8')),
+  ].join('\n');
+  const signingKey = hmacBuf(
+    hmacBuf(hmacBuf(hmacBuf(Buffer.from('AWS4test-secret', 'utf8'), dateStamp), region), service),
+    'aws4_request',
+  );
+  const expected = crypto.createHmac('sha256', signingKey).update(stringToSign).digest('hex');
+  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature));
+}
+
+const s3Server = http.createServer((request, response) => {
+  const chunks = [];
+  request.on('data', (chunk) => chunks.push(chunk));
+  request.on('end', () => {
+    const pathname = request.url ?? '/';
+    const body = Buffer.concat(chunks);
+    if (!verifyS3Request(request, pathname, body)) {
+      response.writeHead(403, { 'content-type': 'text/plain' });
+      response.end('bad signature');
+      return;
+    }
+    if (request.method === 'PUT') {
+      s3Objects.set(pathname, {
+        body: Buffer.from(body),
+        contentType: String(request.headers['content-type'] ?? 'application/octet-stream'),
+      });
+      response.writeHead(200);
+      response.end();
+      return;
+    }
+    if (request.method === 'GET') {
+      const item = s3Objects.get(pathname);
+      if (!item) {
+        response.writeHead(404, { 'content-type': 'text/plain' });
+        response.end('not found');
+        return;
+      }
+      let piece = item.body;
+      let status = 200;
+      const headers = { 'content-type': item.contentType };
+      const range = /^bytes=(\d*)-(\d*)$/.exec(String(request.headers.range ?? ''));
+      if (range && item.body.length > 0) {
+        let start;
+        let end;
+        if (range[1] === '' && range[2] !== '') {
+          start = Math.max(0, item.body.length - Number(range[2]));
+          end = item.body.length - 1;
+        } else {
+          start = range[1] ? Number(range[1]) : 0;
+          end = range[2] ? Number(range[2]) : item.body.length - 1;
+        }
+        if (start > end || start >= item.body.length) {
+          response.writeHead(416, { 'content-range': `bytes */${item.body.length}` });
+          response.end();
+          return;
+        }
+        end = Math.min(end, item.body.length - 1);
+        status = 206;
+        piece = item.body.subarray(start, end + 1);
+        headers['content-range'] = `bytes ${start}-${end}/${item.body.length}`;
+      }
+      headers['content-length'] = String(piece.length);
+      response.writeHead(status, headers);
+      response.end(piece);
+      return;
+    }
+    if (request.method === 'DELETE') {
+      const existed = s3Objects.delete(pathname);
+      response.writeHead(existed ? 204 : 404);
+      response.end();
+      return;
+    }
+    response.writeHead(405);
+    response.end();
+  });
+});
+await new Promise((resolve) => s3Server.listen(0, '127.0.0.1', resolve));
+const s3Port = s3Server.address().port;
+const r2TestEnv = {
+  R2_ACCOUNT_ID: 'test-account',
+  R2_ACCESS_KEY_ID: 'test-key',
+  R2_SECRET_ACCESS_KEY: 'test-secret',
+  R2_BUCKET: 'cove-test',
+  R2_ENDPOINT: `http://127.0.0.1:${s3Port}`,
+};
+
+async function compareMiddlewareFlows(nodePort, rustPort, auth) {
+  const call = async (label, pathname, options = {}) => {
+    const [nodeAnswer, rustAnswer] = await Promise.all([
+      requestApi(nodePort, pathname, options),
+      requestApi(rustPort, pathname, options),
+    ]);
+    assert.equal(
+      rustAnswer.status,
+      nodeAnswer.status,
+      `middleware ${label}: Rust status ${rustAnswer.status} does not match Node ${nodeAnswer.status} (Node ${JSON.stringify(nodeAnswer.body)}, Rust ${JSON.stringify(rustAnswer.body)})`,
+    );
+    assert.deepEqual(rustAnswer.body, nodeAnswer.body, `middleware ${label}: Rust JSON differs from Node`);
+    const names = [...API_SECURITY_HEADERS, 'x-ratelimit-limit', 'x-ratelimit-remaining'];
+    assert.deepEqual(
+      pickHeaders(rustAnswer.headers, names),
+      pickHeaders(nodeAnswer.headers, names),
+      `middleware ${label}: Rust headers differ from Node`,
+    );
+    console.log(`ok  middleware ${label}: Node and Rust match (status ${nodeAnswer.status})`);
+    return { node: nodeAnswer, rust: rustAnswer };
+  };
+
+  const config = await call('config headers', '/api/config', {
+    headers: { 'user-agent': 'Mozilla/5.0' },
+  });
+  assert.equal(config.node.headers['x-ratelimit-limit'], '300');
+  assert.equal(config.node.headers['x-ratelimit-remaining'], '298');
+  assert.equal(config.node.headers['cache-control'], 'no-store');
+  assert.equal(config.node.headers['content-type'], 'application/json; charset=utf-8');
+  assert.ok(String(config.node.headers['content-security-policy']).includes("default-src 'self'"));
+
+  const blockedOrigin = await call('cross-site Origin blocked', '/api/auth/logout', {
+    method: 'POST',
+    headers: { origin: 'https://evil.example' },
+  });
+  assert.equal(blockedOrigin.node.status, 403);
+  assert.equal(blockedOrigin.node.headers['cache-control'], undefined);
+  const blockedFetch = await call('cross-site Sec-Fetch-Site blocked', '/api/auth/logout', {
+    method: 'POST',
+    headers: { 'sec-fetch-site': 'cross-site' },
+  });
+  assert.equal(blockedFetch.node.status, 403);
+  await call('same-origin allowed', '/api/auth/logout', {
+    method: 'POST',
+    headers: { host: 'chat.example.test', origin: 'http://chat.example.test' },
+  });
+
+  const loginBody = Buffer.from(JSON.stringify({ username: 'no_such_user_mw', password: 'wrong' }));
+  await call('gzip JSON body', '/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'content-encoding': 'gzip' },
+    body: zlib.gzipSync(loginBody),
+  });
+  await call('deflate JSON body', '/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'content-encoding': 'deflate' },
+    body: zlib.deflateSync(loginBody),
+  });
+  await call('unsupported encoding', '/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'content-encoding': 'br' },
+    body: '{}',
+  });
+  await call('malformed JSON', '/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '{bad',
+  });
+  await call('primitive JSON', '/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: '"hello"',
+  });
+  await call('oversize JSON', '/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ username: 'a'.repeat(100 * 1024) }),
+  });
+  await call('non-JSON body', '/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'text/plain' },
+    body: 'hello',
+  });
+  await call('activity+json is not JSON', '/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/activity+json' },
+    body: '{bad',
+  });
+
+  const [nodeApiary, rustApiary] = await Promise.all([
+    rawRequest(nodePort, '/apiary', {
+      method: 'POST',
+      headers: { origin: 'https://evil.example' },
+    }),
+    rawRequest(rustPort, '/apiary', {
+      method: 'POST',
+      headers: { origin: 'https://evil.example' },
+    }),
+  ]);
+  assert.equal(nodeApiary.status, 404, 'Node /apiary should be 404');
+  assert.equal(rustApiary.status, 404, 'Rust /apiary should be 404');
+  for (const answer of [nodeApiary, rustApiary]) {
+    assert.equal(answer.headers['x-ratelimit-limit'], undefined, '/apiary must skip API rate limits');
+    assert.equal(answer.headers['x-ratelimit-remaining'], undefined, '/apiary must skip API rate limits');
+    assert.equal(answer.headers['cache-control'], undefined, '/apiary must skip API no-store');
+    assert.equal(answer.headers['x-content-type-options'], 'nosniff');
+  }
+  const [nodeApiaryJson, rustApiaryJson] = await Promise.all([
+    rawRequest(nodePort, '/apiary', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{bad',
+    }),
+    rawRequest(rustPort, '/apiary', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{bad',
+    }),
+  ]);
+  assert.equal(nodeApiaryJson.status, 400);
+  assert.equal(rustApiaryJson.status, 400);
+  assert.deepEqual(
+    JSON.parse(rustApiaryJson.body.toString('utf8')),
+    JSON.parse(nodeApiaryJson.body.toString('utf8')),
+  );
+  for (const answer of [nodeApiaryJson, rustApiaryJson]) {
+    assert.equal(answer.headers['x-ratelimit-limit'], undefined);
+    assert.equal(answer.headers['cache-control'], undefined);
+    assert.equal(answer.headers['content-type'], 'application/json; charset=utf-8');
+  }
+  console.log('ok  middleware non-API path /apiary matches Node (404, no API headers, JSON body rules)');
+
+  let writeHit = null;
+  for (let i = 0; i < 130; i += 1) {
+    const [nodeAnswer, rustAnswer] = await Promise.all([
+      requestApi(nodePort, '/api/auth/logout', { method: 'POST' }),
+      requestApi(rustPort, '/api/auth/logout', { method: 'POST' }),
+    ]);
+    assert.equal(
+      rustAnswer.status,
+      nodeAnswer.status,
+      `middleware write limit iteration ${i}: Rust ${rustAnswer.status} != Node ${nodeAnswer.status}`,
+    );
+    if (nodeAnswer.status === 429) {
+      assert.deepEqual(rustAnswer.body, nodeAnswer.body);
+      const names = [
+        ...API_SECURITY_HEADERS,
+        'x-ratelimit-limit',
+        'x-ratelimit-remaining',
+        'retry-after',
+      ];
+      const nodeHeaders = pickHeaders(nodeAnswer.headers, names);
+      const rustHeaders = pickHeaders(rustAnswer.headers, names);
+      assert.equal(nodeHeaders['x-ratelimit-limit'], '120');
+      assert.equal(nodeHeaders['x-ratelimit-remaining'], '0');
+      assert.equal(rustHeaders['x-ratelimit-limit'], '120');
+      assert.equal(rustHeaders['x-ratelimit-remaining'], '0');
+      assert.ok(Number(nodeHeaders['retry-after']) >= 1);
+      assert.ok(Number(rustHeaders['retry-after']) >= 1);
+      delete nodeHeaders['retry-after'];
+      delete rustHeaders['retry-after'];
+      assert.equal(nodeHeaders['cache-control'], undefined);
+      assert.deepEqual(rustHeaders, nodeHeaders, 'middleware write limit: headers differ');
+      writeHit = i + 1;
+      break;
+    }
+    assert.equal(nodeAnswer.body?.ok, true);
+  }
+  assert.ok(writeHit, 'write rate limit did not trigger');
+  console.log(`ok  middleware write rate limit: Node and Rust match (iteration ${writeHit})`);
+
+  let readHit = null;
+  for (let i = 0; i < 520; i += 1) {
+    const options = { headers: { cookie: auth.cookie } };
+    const [nodeAnswer, rustAnswer] = await Promise.all([
+      requestApi(nodePort, '/api/names/policy', options),
+      requestApi(rustPort, '/api/names/policy', options),
+    ]);
+    assert.equal(
+      rustAnswer.status,
+      nodeAnswer.status,
+      `middleware read limit iteration ${i}: Rust ${rustAnswer.status} != Node ${nodeAnswer.status}`,
+    );
+    if (nodeAnswer.status === 429) {
+      assert.deepEqual(rustAnswer.body, nodeAnswer.body);
+      const names = [
+        ...API_SECURITY_HEADERS,
+        'x-ratelimit-limit',
+        'x-ratelimit-remaining',
+        'retry-after',
+      ];
+      const nodeHeaders = pickHeaders(nodeAnswer.headers, names);
+      const rustHeaders = pickHeaders(rustAnswer.headers, names);
+      assert.equal(nodeHeaders['x-ratelimit-limit'], '600');
+      assert.equal(nodeHeaders['x-ratelimit-remaining'], '0');
+      assert.equal(rustHeaders['x-ratelimit-limit'], '600');
+      assert.equal(rustHeaders['x-ratelimit-remaining'], '0');
+      assert.ok(Number(nodeHeaders['retry-after']) >= 1);
+      assert.ok(Number(rustHeaders['retry-after']) >= 1);
+      delete nodeHeaders['retry-after'];
+      delete rustHeaders['retry-after'];
+      assert.deepEqual(rustHeaders, nodeHeaders, 'middleware read limit: headers differ');
+      readHit = i + 1;
+      break;
+    }
+    assert.equal(nodeAnswer.status, 200);
+  }
+  assert.ok(readHit, 'read rate limit did not trigger');
+  console.log(`ok  middleware read rate limit: Node and Rust match (iteration ${readHit})`);
+
+  let heavyHit = null;
+  for (let i = 0; i < 305; i += 1) {
+    const [nodeAnswer, rustAnswer] = await Promise.all([
+      requestApi(nodePort, '/api/config'),
+      requestApi(rustPort, '/api/config'),
+    ]);
+    assert.equal(
+      rustAnswer.status,
+      nodeAnswer.status,
+      `middleware heavy limit iteration ${i}: Rust ${rustAnswer.status} != Node ${nodeAnswer.status}`,
+    );
+    if (nodeAnswer.status === 429) {
+      assert.deepEqual(rustAnswer.body, nodeAnswer.body);
+      const names = [
+        ...API_SECURITY_HEADERS,
+        'x-ratelimit-limit',
+        'x-ratelimit-remaining',
+        'retry-after',
+      ];
+      const nodeHeaders = pickHeaders(nodeAnswer.headers, names);
+      const rustHeaders = pickHeaders(rustAnswer.headers, names);
+      assert.equal(nodeHeaders['x-ratelimit-limit'], '300');
+      assert.equal(nodeHeaders['x-ratelimit-remaining'], '0');
+      assert.equal(rustHeaders['x-ratelimit-limit'], '300');
+      assert.equal(rustHeaders['x-ratelimit-remaining'], '0');
+      assert.ok(Number(nodeHeaders['retry-after']) >= 1);
+      assert.ok(Number(rustHeaders['retry-after']) >= 1);
+      delete nodeHeaders['retry-after'];
+      delete rustHeaders['retry-after'];
+      assert.deepEqual(rustHeaders, nodeHeaders, 'middleware heavy limit: headers differ');
+      heavyHit = i + 1;
+      break;
+    }
+    assert.equal(nodeAnswer.status, 200);
+  }
+  assert.ok(heavyHit, 'heavy rate limit did not trigger');
+  console.log(`ok  middleware heavy rate limit: Node and Rust match (iteration ${heavyHit})`);
+
+  const [nodeStatus, rustStatus] = await Promise.all([
+    requestApi(nodePort, '/api/status'),
+    requestApi(rustPort, '/api/status'),
+  ]);
+  assert.equal(nodeStatus.status, 200);
+  assert.equal(rustStatus.status, 200);
+  for (const answer of [nodeStatus, rustStatus]) {
+    assert.equal(answer.headers['x-ratelimit-limit'], undefined);
+    assert.equal(answer.headers['x-ratelimit-remaining'], undefined);
+    assert.equal(answer.headers['cache-control'], 'no-store');
+    assert.equal(answer.headers['content-type'], 'application/json; charset=utf-8');
+  }
+  console.log('ok  middleware status route skips rate limits');
+}
+
+async function compareR2Flows(nodePort, rustPort) {
+  const tag = crypto.randomBytes(3).toString('hex');
+  const createdAt = Date.now();
+  const seedUser = async (label) => {
+    const suffix = crypto.randomBytes(3).toString('hex');
+    const username = `r2${label}${tag}${suffix}`;
+    const id = `rust-r2-${label}-${tag}-${suffix}`;
+    const token = `r2-token-${label}-${tag}-${suffix}`;
+    cleanupUsernames.push(username);
+    await client.query(
+      `INSERT INTO users
+         (id, username, display_name, password_hash, avatar_color, tag, status, created_at,
+          email, email_verified, plan)
+       VALUES ($1, $2, 'R2 User', 'x', '#112233', '1234', 'online', $3, $4, TRUE, 'free')`,
+      [id, username, createdAt, `${username}@example.test`],
+    );
+    await client.query(
+      `INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+       VALUES ($1, $2, $3, 'R2 browser', $4)`,
+      [token, id, createdAt, createdAt + 60_000],
+    );
+    return { id, username, token, cookie: `cove_session=${token}` };
+  };
+  const nodeUser = await seedUser('n');
+  const rustUser = await seedUser('r');
+  const png = (width, height) => {
+    const bytes = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes, 0);
+    bytes.write('IHDR', 12, 'latin1');
+    bytes.writeUInt32BE(width, 16);
+    bytes.writeUInt32BE(height, 20);
+    return bytes;
+  };
+  const upload = async (port, user, kind, bytes) => {
+    const answer = await requestApi(port, `/api/media?kind=${kind}`, {
+      method: 'POST',
+      headers: { cookie: user.cookie, 'content-type': 'application/octet-stream' },
+      body: bytes,
+    });
+    assert.equal(answer.status, 201, `R2 upload ${kind} failed: ${JSON.stringify(answer.body)}`);
+    return answer.body.media;
+  };
+  const uploadedIds = [];
+  const avatarBytes = png(10, 10);
+  const nodeAvatar = await upload(nodePort, nodeUser, 'avatar', avatarBytes);
+  const rustAvatar = await upload(rustPort, rustUser, 'avatar', avatarBytes);
+  for (const [label, media] of [['Node', nodeAvatar], ['Rust', rustAvatar]]) {
+    uploadedIds.push(media.id);
+    const row = await client.query('SELECT bytes, url, size FROM media WHERE id = $1', [media.id]);
+    assert.equal(row.rowCount, 1, `${label} R2 media row missing`);
+    assert.equal(row.rows[0].bytes, null, `${label} R2 media row stores bytes`);
+    assert.equal(row.rows[0].url, `media/${media.id}`, `${label} R2 media row URL differs`);
+    assert.equal(row.rows[0].size, avatarBytes.length);
+    const object = s3Objects.get(`/cove-test/media/${media.id}`);
+    assert.ok(object, `${label} R2 object was not stored with a valid signature`);
+    assert.deepEqual(object.body, avatarBytes, `${label} R2 object bytes differ`);
+    assert.equal(object.contentType, 'image/png');
+  }
+  console.log('ok  R2 upload: Node and Rust sign, store bytes and save the same row shape');
+
+  const [nodeServe, rustServe] = await Promise.all([
+    rawRequest(nodePort, `/api/media/${nodeAvatar.id}`),
+    rawRequest(rustPort, `/api/media/${rustAvatar.id}`),
+  ]);
+  assert.equal(nodeServe.status, 200);
+  assert.equal(rustServe.status, 200);
+  assert.deepEqual(rustServe.body, nodeServe.body);
+  assert.deepEqual(rustServe.body, avatarBytes);
+  const serveNames = ['content-type', 'cache-control', 'content-length', 'content-disposition', 'accept-ranges', ...API_SECURITY_HEADERS.slice(2)];
+  assert.deepEqual(
+    pickHeaders(rustServe.headers, serveNames),
+    pickHeaders(nodeServe.headers, serveNames),
+    'R2 serve headers differ',
+  );
+  const [nodeRange, rustRange] = await Promise.all([
+    rawRequest(nodePort, `/api/media/${nodeAvatar.id}`, { headers: { range: 'bytes=1-4' } }),
+    rawRequest(rustPort, `/api/media/${rustAvatar.id}`, { headers: { range: 'bytes=1-4' } }),
+  ]);
+  assert.equal(nodeRange.status, 206);
+  assert.equal(rustRange.status, 206);
+  assert.deepEqual(rustRange.body, nodeRange.body);
+  assert.deepEqual(rustRange.body, avatarBytes.subarray(1, 5));
+  const rangeNames = ['content-type', 'cache-control', 'content-length', 'content-range', 'accept-ranges', ...API_SECURITY_HEADERS.slice(2)];
+  assert.deepEqual(
+    pickHeaders(rustRange.headers, rangeNames),
+    pickHeaders(nodeRange.headers, rangeNames),
+    'R2 range headers differ',
+  );
+  console.log('ok  R2 serve and range: Node and Rust match');
+
+  const missingId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO media (id, owner_id, kind, mime, bytes, url, size, created_at)
+     VALUES ($1, $2, 'avatar', 'image/png', NULL, $3, 10, $4)`,
+    [missingId, nodeUser.id, `media/${crypto.randomUUID()}`, createdAt],
+  );
+  uploadedIds.push(missingId);
+  const [nodeMissing, rustMissing] = await Promise.all([
+    rawRequest(nodePort, `/api/media/${missingId}`),
+    rawRequest(rustPort, `/api/media/${missingId}`),
+  ]);
+  assert.equal(nodeMissing.status, 404);
+  assert.equal(rustMissing.status, 404);
+  assert.deepEqual(JSON.parse(rustMissing.body.toString('utf8')), JSON.parse(nodeMissing.body.toString('utf8')));
+  assert.deepEqual(
+    pickHeaders(rustMissing.headers, API_SECURITY_HEADERS),
+    pickHeaders(nodeMissing.headers, API_SECURITY_HEADERS),
+    'R2 missing object JSON headers differ',
+  );
+  console.log('ok  R2 missing object: Node and Rust both return 404');
+
+  const bgBytesOne = png(12, 12);
+  const bgBytesTwo = png(14, 14);
+  const nodeBgOne = await upload(nodePort, nodeUser, 'background', bgBytesOne);
+  const nodeBgTwo = await upload(nodePort, nodeUser, 'background', bgBytesTwo);
+  const rustBgOne = await upload(rustPort, rustUser, 'background', bgBytesOne);
+  const rustBgTwo = await upload(rustPort, rustUser, 'background', bgBytesTwo);
+  uploadedIds.push(nodeBgOne.id, nodeBgTwo.id, rustBgOne.id, rustBgTwo.id);
+  const patch = async (port, user, id) => {
+    const answer = await requestApi(port, '/api/me', {
+      method: 'PATCH',
+      headers: { cookie: user.cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ backgroundMediaId: id }),
+    });
+    assert.equal(answer.status, 200, `R2 background patch failed: ${JSON.stringify(answer.body)}`);
+    return answer;
+  };
+  const stableUser = (user) => {
+    const { id, username, avatarUrl, bannerUrl, backgroundUrl, ...rest } = user;
+    return rest;
+  };
+  const [nodeFirst, rustFirst] = await Promise.all([
+    patch(nodePort, nodeUser, nodeBgOne.id),
+    patch(rustPort, rustUser, rustBgOne.id),
+  ]);
+  assert.deepEqual(stableUser(rustFirst.body.user), stableUser(nodeFirst.body.user));
+  assert.equal(nodeFirst.body.user.backgroundUrl, `/api/media/${nodeBgOne.id}`);
+  assert.equal(rustFirst.body.user.backgroundUrl, `/api/media/${rustBgOne.id}`);
+  const [nodePatch, rustPatch] = await Promise.all([
+    patch(nodePort, nodeUser, nodeBgTwo.id),
+    patch(rustPort, rustUser, rustBgTwo.id),
+  ]);
+  assert.deepEqual(stableUser(rustPatch.body.user), stableUser(nodePatch.body.user));
+  assert.equal(nodePatch.body.user.backgroundUrl, `/api/media/${nodeBgTwo.id}`);
+  assert.equal(rustPatch.body.user.backgroundUrl, `/api/media/${rustBgTwo.id}`);
+  assert.deepEqual(
+    pickHeaders(rustPatch.headers, API_SECURITY_HEADERS),
+    pickHeaders(nodePatch.headers, API_SECURITY_HEADERS),
+    'R2 background patch headers differ',
+  );
+  for (const [label, oldMedia, newMedia] of [
+    ['Node', nodeBgOne, nodeBgTwo],
+    ['Rust', rustBgOne, rustBgTwo],
+  ]) {
+    const oldKey = `/cove-test/media/${oldMedia.id}`;
+    const newKey = `/cove-test/media/${newMedia.id}`;
+    assert.ok(s3Objects.has(newKey), `${label} new background object missing`);
+    assert.equal(s3Objects.has(oldKey), false, `${label} old background object was not deleted`);
+    const oldRow = await client.query('SELECT 1 FROM media WHERE id = $1', [oldMedia.id]);
+    assert.equal(oldRow.rowCount, 0, `${label} old background row was not deleted`);
+    const newRow = await client.query('SELECT url FROM media WHERE id = $1', [newMedia.id]);
+    assert.equal(newRow.rowCount, 1);
+    assert.equal(newRow.rows[0].url, `media/${newMedia.id}`);
+  }
+  console.log('ok  R2 background replacement: Node and Rust delete the old object and row');
+
+  await client.query('DELETE FROM media WHERE id = ANY($1::text[])', [uploadedIds]);
+  for (const id of uploadedIds) s3Objects.delete(`/cove-test/media/${id}`);
+  await client.query('UPDATE users SET background_media_id = NULL WHERE id = $1 OR id = $2', [
+    nodeUser.id,
+    rustUser.id,
+  ]);
+}
+
 const scenarios = [
   { label: 'default config', env: {} },
   {
@@ -2397,6 +3018,8 @@ const scenarios = [
       COVE_PERM_CACHE_MS: '0',
     },
   },
+  { label: 'rate limit', env: { COVE_RATE_LIMIT: 'on' } },
+  { label: 'r2 storage', env: r2TestEnv },
 ];
 let client = null;
 let activeServers = [];
@@ -2468,6 +3091,15 @@ try {
         await compareProfileFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareMediaFlows(nodePort, rustPort, cleanupUsernames, stamp);
       }
+      if (scenario.label === 'rate limit') {
+        await compareMiddlewareFlows(nodePort, rustPort, {
+          cookie: `cove_session=${token}`,
+          userId,
+        });
+      }
+      if (scenario.label === 'r2 storage') {
+        await compareR2Flows(nodePort, rustPort);
+      }
     } finally {
       await Promise.all([stopServer(nodeServer), stopServer(rustServer)]);
       activeServers = [];
@@ -2482,6 +3114,7 @@ try {
   }
 } finally {
   await Promise.all(activeServers.map(stopServer));
+  s3Server.close();
   if (client) {
     await client
       .query('DELETE FROM users WHERE id = $1 OR id = $2 OR id = $3', [

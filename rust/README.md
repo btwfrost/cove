@@ -7,9 +7,11 @@ optional email verification, code resend, forgot/reset password,
 recovery-code sign-in, two-factor setup/enable/disable, email change and
 verification, signed-in password change, account recovery codes, device
 sessions, onboarding dismiss, invite-shared marker, usage limits, profile
-field edits, appearance and server-layout writes, and media upload, read and
-range serving with PostgreSQL byte storage. The R2 storage client, stored R2
-object deletion, the media prune job, bootstrap, messages, calls, realtime
+field edits, appearance and server-layout writes, media upload, read and
+range serving, the R2 storage client with signed upload/read/delete, background
+object deletion, the daily media prune job, and the Node base `/api`
+middleware (security headers, cross-site guard, per-IP rate budgets, JSON
+`no-store`/charset and JSON body reader). Bootstrap, messages, calls, realtime
 sockets and the rest of the API still live in Node. The web app and Windows
 `.exe` are still TypeScript/Electron.
 
@@ -37,15 +39,34 @@ sockets and the rest of the API still live in Node. The web app and Windows
   - `PUT /api/account/server-layout` (rate limit, guild membership filter,
     guild/folder item cleaning, duplicate ids, folder name/color rules and
     entry/member caps, JSON store)
+  - Base `/api` middleware (global security headers and CSP with the
+    analytics switch, Origin and `Sec-Fetch-Site` cross-site guard, per-IP
+    API read/write and heavy/media-read budgets with `429`, `Retry-After` and
+    `X-RateLimit-*` headers when `NODE_ENV=production` or
+    `COVE_RATE_LIMIT=on`, `/api/status` skip, `Cache-Control: no-store`
+    unless a route sets one, `application/json; charset=utf-8`
+    normalization, and the JSON body reader with empty/non-JSON rewrite to
+    `{}`, gzip/deflate inflation, 96 KiB cap, strict object/array validation
+    and Node `Bad request.` answers; upload paths keep raw readers)
   - `POST /api/media` (sign-in and hourly per-user limit, all 13 media kinds,
     plan and kind byte caps, byte-based PNG/JPEG/GIF/WebP, MP4/WebM and
     audio checks, sticker dimensions, sound duration reader, file name
-    cleanup, PostgreSQL bytes and old avatar/banner row pruning)
+    cleanup, old avatar/banner row pruning, and R2 upload when configured:
+    row with `bytes` NULL and `url` as `media/{id}`, object rollback if the
+    row insert fails; PostgreSQL bytes otherwise)
   - `GET /api/media/{id}` (UUID lookup, public profile and server images,
     private chat and DM checks with channel role and override permissions,
     guild emoji/sticker/sound membership checks, safe download headers,
-    byte ranges and cache headers; rows that hold an R2 key return the Node
-    502 answer because R2 is not ported)
+    byte ranges and cache headers; R2 rows are read through the app with
+    404/502 answers, and rows that hold an R2 key answer 502 when R2 is not
+    configured)
+  - R2 storage client (`PUT`, `GET` and `DELETE` with the Node SigV4 signer;
+    `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`,
+    optional `R2_ENDPOINT`; old background objects and pruned objects are
+    deleted)
+  - Media prune task started by the binary when a database is set (first run
+    after 60 seconds, then daily; 7-day cutoff, 300-row batch, all Node keep
+    tables)
   - `POST /api/auth/login` (address rate limit through the Cloudflare and Fly
     header trust rules with a socket-peer fallback, desktop minimum, optional
     Turnstile, bcrypt prehash and legacy password check, suspension,
@@ -100,24 +121,27 @@ code is logged and returned in the JSON answer. Sends update the shared
 `mail_health` row. The Node mail health cache, failure alerts and sender list
 check are not ported. Password-changed and email-changed notices are sent in
 the background without realtime socket closure or peer-bus revocation, because
-the Rust hub is not ported. Profile updates store media IDs and delete old
-background rows, but Rust does not delete objects from an R2 bucket yet and
-does not emit `user:update` events. Media uploads always store bytes in
-PostgreSQL: the four `R2_*` variables are ignored, the R2 upload/read/delete
-client and the media prune job are not ported, and rows that already hold an
-R2 key answer 502 as Node does when R2 is not configured. The Node base
-`/api` middleware rules are not ported yet: Rust media routes do not check
-the Origin or `Sec-Fetch-Site` cross-site guard, do not use the Node per-IP
-API read/write/media-read rate budgets, and do not set the global security
-headers or the JSON `no-store` and `application/json; charset=utf-8` headers.
-Node also inflates gzip request bodies before its raw reader; Rust reads the
-request bytes as sent. Duplicate and bracket query values for `kind` and
-`name` follow Node `qs` string coercion. Parity compares chosen binary media
-headers, while JSON answers compare status, JSON shape and content class. The new profile and preference routes use
-the Node JSON body rules: JSON content types only, a 96 KiB cap, objects or
-arrays only, an empty body as an empty object, and a JSON `Bad request.`
-error for malformed input. A length cap that cuts an astral character in the
-middle stores U+FFFD where Node keeps a lone UTF-16 surrogate. The dummy bcrypt hash is built at startup so
+the Rust hub is not ported. Profile updates store media IDs, delete old
+background objects from R2 when configured and then delete old rows, but do
+not emit `user:update` events. R2 upload, read, range and delete use the Node
+SigV4 rules; reads buffer the object before the response instead of streaming
+it like Node, which is a remaining difference for large R2 files. With R2 not
+configured uploads keep bytes in PostgreSQL and rows that already hold an R2
+key answer 502 as Node does. The base `/api`
+middleware matches Node for security headers and CSP, the cross-site guard,
+per-IP read/write/heavy budgets, `no-store`, JSON charset and the JSON body
+rules, including gzip/deflate inflation before route readers. Still Node only:
+the realtime hub and socket closure, `user:update` events, the Node mail health
+cache/alerts/sender list, R2 backup and migrate scripts, the canonical www
+redirect, the public page limiter, the Stripe webhook raw route, and the
+non-API frontend, static and SEO routes. Duplicate and bracket query values
+for `kind` and `name` follow Node `qs` string coercion. Parity compares chosen
+binary media headers and JSON API headers. The new profile and preference
+routes use the Node JSON body rules: JSON content types only, a 96 KiB cap,
+objects or arrays only, an empty body as an empty object, and a JSON `Bad
+request.` error for malformed input. A length cap that cuts an astral
+character in the middle stores U+FFFD where Node keeps a lone UTF-16
+surrogate. The dummy bcrypt hash is built at startup so
 the first unknown-account recovery request does the same one hash as a known
 account.
 
@@ -135,7 +159,12 @@ cargo run -p cove-server
 `VAPID_PUBLIC_KEY`, `SITE_ORIGIN`, `SUPPORT_EMAIL`, `OPERATOR_NAME`,
 `OPERATOR_USERNAME`, `ALLOW_SIGNUP`, `TRUST_PROXY`, `TURNSTILE_SECRET_KEY`,
 `TURNSTILE_SITE_KEY`, `BREVO_API_KEY`, `MAIL_FROM`, `MAIL_FROM_NAME`,
-`COVE_EMAIL_DEBUG` and `FLY_REGION`. A `DATABASE_URL` that cannot be parsed
+`COVE_EMAIL_DEBUG`, `FLY_REGION`, `COVE_RATE_LIMIT`, `COVE_ANALYTICS` and the
+R2 values `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
+`R2_BUCKET` and optional `R2_ENDPOINT`. R2 is used only when all four required
+values are set; an `http://` `R2_ENDPOINT` selects plain HTTP for local mocks.
+API rate limits run when `NODE_ENV=production` or `COVE_RATE_LIMIT=on`. A
+`DATABASE_URL` that cannot be parsed
 reports `database: "down"` and `ok: false` in state tests, and the binary stops
 at startup instead of serving with a bad URL. It defaults to `127.0.0.1:8787`.
 The Node server stays on that port in normal use, so pick another port when
@@ -173,7 +202,12 @@ JSON. The media tests cover image upload, replacement pruning, range and cache
 headers, all upload kinds and validation errors, file metadata and download
 headers, plan caps, the hourly upload limit, channel role and override
 permissions, DM access, guild emoji/sticker/sound membership reads and the
-R2 row fallback. The edge
+R2 row fallback. A media prune database test checks the 7-day cutoff and every
+keep reference (messages, direct messages, user avatar/banner/background,
+guild icon/banner, emoji, sticker and sound) plus R2-off row removal. R2 unit
+tests check the fixed Node SigV4 vectors and a local mock S3 upload/read/range/
+delete round trip. Middleware unit and router tests cover CSP and analytics,
+origin checks, JSON body rules, gzip/deflate, rate budgets and headers. The edge
 tests cover expired and attempt-capped email codes, suspended email verification,
 unverified and limited forgot-password answers, and expired and
 attempt-capped password reset rows. Unit tests cover TOTP RFC vectors,
@@ -207,9 +241,15 @@ From the repo root with the same `DATABASE_URL`:
   dismiss, invite-shared, profile edits (including non-string display names,
   JavaScript number coercion, U+0085, malformed and non-JSON bodies), background
   cleanup, appearance saves, server-layout responses and media uploads, ranges,
-  chosen binary media headers, duplicate query values, file headers,
-  channel/DM/guild permissions and R2 row answers. Sign-up bodies with different generated
-  values are compared after removing
+  chosen binary media headers and JSON API headers, duplicate query values,
+  file headers, channel/DM/guild permissions and R2 row answers. A
+  `COVE_RATE_LIMIT=on` scenario compares security and CSP headers, JSON
+  `no-store`/charset, Origin and `Sec-Fetch-Site` blocks, gzip/deflate bodies,
+  malformed, primitive, oversize and non-JSON bodies, write/read/heavy rate
+  limit hits and `/api/status` skip. An R2 scenario uses a local S3 mock that
+  verifies the real SigV4 signature, then compares R2 upload rows, serve and
+  range answers, missing-object 404 and background replacement object and row
+  deletion. Sign-up bodies with different generated values are compared after removing
   ids, usernames, tags and colors, with database state checked separately.
   CI runs both checks after the Rust tests.
 

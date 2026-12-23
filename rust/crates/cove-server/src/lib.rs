@@ -10,9 +10,12 @@ mod auth;
 mod config;
 mod mail;
 mod media;
+mod media_prune;
+mod middleware;
 mod names;
 mod preferences;
 mod profile;
+mod r2;
 mod recovery;
 mod register;
 mod sessions;
@@ -28,6 +31,8 @@ use axum::{
 use cove_protocol::{HealthResponse, PushKeyResponse, StatusResponse};
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+pub use media_prune::{prune_media_once, spawn_media_prune};
 
 /// Shared state for the HTTP routes.
 #[derive(Clone)]
@@ -214,5 +219,10 @@ pub fn app(state: AppState) -> Router {
             get(sessions::list).delete(sessions::revoke_others),
         )
         .route("/api/account/sessions/{id}", delete(sessions::revoke_one))
+        .layer(axum::middleware::from_fn(middleware::api_json_body))
+        .layer(axum::middleware::from_fn(middleware::no_store))
+        .layer(axum::middleware::from_fn(middleware::origin_guard))
+        .layer(axum::middleware::from_fn(middleware::api_rate_limit))
+        .layer(axum::middleware::from_fn(middleware::security_headers))
         .with_state(state)
 }

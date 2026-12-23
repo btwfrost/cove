@@ -152,7 +152,6 @@ pub(crate) fn json_body(headers: &HeaderMap, bytes: &[u8]) -> Result<Value, Resp
                 .trim()
                 .to_ascii_lowercase();
             mime == "application/json"
-                || (mime.starts_with("application/") && mime.ends_with("+json"))
         });
     if !is_json {
         return Ok(Value::Object(Map::new()));

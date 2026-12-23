@@ -1,12 +1,13 @@
 //! Media upload and read routes, ported from Node.
 //!
-//! Bytes are stored in PostgreSQL. The R2 storage client is not ported yet, so
-//! a row that points at an R2 object returns the same store-unavailable answer
-//! that Node gives when R2 is not configured.
+//! With the four `R2_*` variables set, bytes go to a private R2 bucket and the
+//! row stores the object key in `url`. Without them, bytes stay in PostgreSQL.
 
 use crate::account::read_token;
 use crate::auth::{auth_account, error, take_rate_limit, truncate_utf16};
+use crate::middleware::{decode_body, DecodeError};
 use crate::preferences::is_uuid;
+use crate::r2;
 use crate::util::js_trim;
 use crate::{now_ms, AppState};
 use axum::body::{to_bytes, Body};
@@ -1104,32 +1105,13 @@ fn header_value(value: &str) -> HeaderValue {
     HeaderValue::from_str(value).unwrap_or_else(|_| HeaderValue::from_static(""))
 }
 
-fn serve_bytes(
-    bytes: Vec<u8>,
+fn set_common_media_headers(
+    headers: &mut HeaderMap,
     mime: &str,
     kind: &str,
     name: Option<&str>,
     private_media: bool,
-    range_header: Option<&str>,
-) -> Response {
-    let total = bytes.len();
-    let (status, payload, content_range) = match parse_range(range_header, total) {
-        RangeResult::Full => (StatusCode::OK, bytes, None),
-        RangeResult::Partial(start, end) => {
-            let slice = bytes[start..=end].to_vec();
-            let value = format!("bytes {start}-{end}/{total}");
-            (StatusCode::PARTIAL_CONTENT, slice, Some(value))
-        }
-        RangeResult::Unsatisfiable => (
-            StatusCode::RANGE_NOT_SATISFIABLE,
-            Vec::new(),
-            Some(format!("bytes */{total}")),
-        ),
-    };
-    let length = payload.len();
-    let mut response = Response::new(Body::from(payload));
-    *response.status_mut() = status;
-    let headers = response.headers_mut();
+) {
     headers.insert(header::CONTENT_TYPE, header_value(mime));
     headers.insert(
         header::CACHE_CONTROL,
@@ -1159,9 +1141,63 @@ fn serve_bytes(
         HeaderValue::from_static("same-origin"),
     );
     headers.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+}
+
+fn serve_bytes(
+    bytes: Vec<u8>,
+    mime: &str,
+    kind: &str,
+    name: Option<&str>,
+    private_media: bool,
+    range_header: Option<&str>,
+) -> Response {
+    let total = bytes.len();
+    let (status, payload, content_range) = match parse_range(range_header, total) {
+        RangeResult::Full => (StatusCode::OK, bytes, None),
+        RangeResult::Partial(start, end) => {
+            let slice = bytes[start..=end].to_vec();
+            let value = format!("bytes {start}-{end}/{total}");
+            (StatusCode::PARTIAL_CONTENT, slice, Some(value))
+        }
+        RangeResult::Unsatisfiable => (
+            StatusCode::RANGE_NOT_SATISFIABLE,
+            Vec::new(),
+            Some(format!("bytes */{total}")),
+        ),
+    };
+    let length = payload.len();
+    let mut response = Response::new(Body::from(payload));
+    *response.status_mut() = status;
+    let headers = response.headers_mut();
+    set_common_media_headers(headers, mime, kind, name, private_media);
     headers.insert(header::CONTENT_LENGTH, header_value(&length.to_string()));
     if let Some(value) = content_range {
         headers.insert(header::CONTENT_RANGE, header_value(&value));
+    }
+    response
+}
+
+fn serve_r2(
+    object: r2::RemoteObject,
+    mime: &str,
+    kind: &str,
+    name: Option<&str>,
+    private_media: bool,
+) -> Response {
+    let status = if object.status == 206 {
+        StatusCode::PARTIAL_CONTENT
+    } else {
+        StatusCode::OK
+    };
+    let mut response = Response::new(Body::from(object.body));
+    *response.status_mut() = status;
+    let headers = response.headers_mut();
+    set_common_media_headers(headers, mime, kind, name, private_media);
+    if let Some(length) = object.content_length.filter(|value| !value.is_empty()) {
+        headers.insert(header::CONTENT_LENGTH, header_value(&length));
+    }
+    if let Some(range) = object.content_range.filter(|value| !value.is_empty()) {
+        headers.insert(header::CONTENT_RANGE, header_value(&range));
     }
     response
 }
@@ -1187,7 +1223,34 @@ struct NewMedia<'a> {
     name: Option<&'a str>,
 }
 
-async fn save_media(pool: &PgPool, media: NewMedia<'_>) -> Result<(), sqlx::Error> {
+async fn save_media(pool: &PgPool, media: NewMedia<'_>) -> Result<(), String> {
+    if let Some(config) = r2::R2Config::from_env() {
+        let key = format!("media/{}", media.id);
+        r2::put_object_with(&config, &key, media.bytes, media.mime, 15_000)
+            .await
+            .map_err(|error| error.to_string())?;
+        let result = sqlx::query(
+            "INSERT INTO media (id, owner_id, kind, mime, bytes, url, size, created_at, name)
+             VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8)",
+        )
+        .bind(media.id)
+        .bind(media.owner_id)
+        .bind(media.kind)
+        .bind(media.mime)
+        .bind(&key)
+        .bind(media.bytes.len() as i32)
+        .bind(media.created_at as i64)
+        .bind(media.name)
+        .execute(pool)
+        .await;
+        return match result {
+            Ok(_) => Ok(()),
+            Err(db_error) => {
+                let _ = r2::delete_object_with(&config, &key, 10_000).await;
+                Err(db_error.to_string())
+            }
+        };
+    }
     sqlx::query(
         "INSERT INTO media (id, owner_id, kind, mime, bytes, size, created_at, name)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -1203,6 +1266,7 @@ async fn save_media(pool: &PgPool, media: NewMedia<'_>) -> Result<(), sqlx::Erro
     .execute(pool)
     .await
     .map(|_| ())
+    .map_err(|error| error.to_string())
 }
 
 pub(crate) async fn upload(State(state): State<AppState>, request: Request) -> Response {
@@ -1256,13 +1320,24 @@ pub(crate) async fn upload(State(state): State<AppState>, request: Request) -> R
     if stated.is_finite() && stated > cap as f64 {
         return error(StatusCode::PAYLOAD_TOO_LARGE, &cap_error);
     }
-    let body = match to_bytes(request.into_body(), cap.saturating_add(1)).await {
+    let raw = match to_bytes(request.into_body(), cap.saturating_add(1)).await {
         Ok(bytes) => bytes,
         Err(_) => return error(StatusCode::PAYLOAD_TOO_LARGE, &cap_error),
     };
-    if body.len() > cap {
+    if raw.len() > cap {
         return error(StatusCode::PAYLOAD_TOO_LARGE, &cap_error);
     }
+    if raw.is_empty() {
+        return error(StatusCode::BAD_REQUEST, "Send a file.");
+    }
+    let body = match decode_body(&headers, &raw, cap) {
+        Ok(bytes) => bytes,
+        Err(DecodeError::TooLarge) => return error(StatusCode::PAYLOAD_TOO_LARGE, &cap_error),
+        Err(DecodeError::Unsupported) => {
+            return error(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Bad request.")
+        }
+        Err(DecodeError::Invalid) => return error(StatusCode::BAD_REQUEST, "Bad request."),
+    };
     if body.is_empty() {
         return error(StatusCode::BAD_REQUEST, "Send a file.");
     }
@@ -1644,8 +1719,20 @@ pub(crate) async fn serve(
     }
 
     let private_media = private_one || server_table.is_some();
-    if url.as_deref().is_some_and(|value| !value.is_empty()) {
-        return error(StatusCode::BAD_GATEWAY, "The picture store did not answer.");
+    if let Some(key) = url.as_deref().filter(|value| !value.is_empty()) {
+        let range = headers
+            .get(header::RANGE)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| !value.is_empty());
+        return match r2::get_object_from_env(key, range).await {
+            r2::GetObjectResult::Missing => error(StatusCode::NOT_FOUND, "No such file."),
+            r2::GetObjectResult::Failed => {
+                error(StatusCode::BAD_GATEWAY, "The picture store did not answer.")
+            }
+            r2::GetObjectResult::Found(object) => {
+                serve_r2(object, &mime, &kind, name.as_deref(), private_media)
+            }
+        };
     }
     let Some(bytes) = bytes else {
         return error(StatusCode::NOT_FOUND, "No such file.");

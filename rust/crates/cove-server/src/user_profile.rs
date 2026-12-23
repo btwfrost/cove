@@ -255,16 +255,21 @@ pub(crate) async fn patch_me(
                     .fetch_optional(pool)
                     .await;
                     match old {
-                        Ok(Some((old_media_id, _url))) => {
-                            // Rust does not delete objects from an R2 bucket yet.
-                            // The row is removed here so the account no longer
-                            // points at it and the database matches Node.
-                            if let Err(db_error) = sqlx::query("DELETE FROM media WHERE id = $1")
-                                .bind(&old_media_id)
-                                .execute(pool)
-                                .await
-                            {
-                                tracing::warn!(%db_error, "background media row delete failed");
+                        Ok(Some((old_media_id, url))) => {
+                            match crate::r2::forget_media_object(url.as_deref()).await {
+                                Ok(()) => {
+                                    if let Err(db_error) =
+                                        sqlx::query("DELETE FROM media WHERE id = $1")
+                                            .bind(&old_media_id)
+                                            .execute(pool)
+                                            .await
+                                    {
+                                        tracing::warn!(%db_error, "background media row delete failed");
+                                    }
+                                }
+                                Err(error) => {
+                                    tracing::warn!(%error, "background media object delete failed");
+                                }
                             }
                         }
                         Ok(None) => {}

@@ -519,6 +519,36 @@ pub(crate) fn take_rate_limit(key: &str, max: u32, window_ms: u64, now: u64) -> 
     limit_take(&mut windows, key, max, window_ms, now)
 }
 
+fn window_wait_seconds(windows: &HashMap<String, LimitWindow>, key: &str, now: u64) -> u64 {
+    let Some(entry) = windows.get(key) else {
+        return 0;
+    };
+    let elapsed = now.saturating_sub(entry.started_at);
+    if elapsed >= entry.window_ms {
+        return 0;
+    }
+    ((entry.window_ms - elapsed).div_ceil(1000)).max(1)
+}
+
+fn window_remaining(windows: &HashMap<String, LimitWindow>, key: &str, max: u32) -> u32 {
+    let count = windows.get(key).map(|entry| entry.count).unwrap_or(0);
+    max.saturating_sub(count)
+}
+
+pub(crate) fn rate_wait_seconds(key: &str, now: u64) -> u64 {
+    let windows = RATE_WINDOWS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    window_wait_seconds(&windows, key, now)
+}
+
+pub(crate) fn rate_remaining(key: &str, max: u32) -> u32 {
+    let windows = RATE_WINDOWS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    window_remaining(&windows, key, max)
+}
+
 fn login_allowed(ip: &str, now: u64) -> bool {
     take_rate_limit(&format!("login:{ip}"), LOGIN_LIMIT, LIMIT_WINDOW_MS, now)
 }
@@ -1194,6 +1224,17 @@ mod tests {
             1_000 + LIMIT_WINDOW_MS
         ));
         assert!(limit_take(&mut windows, "other", 2, LIMIT_WINDOW_MS, 1_002));
+        assert_eq!(window_remaining(&windows, "ip", 2), 1);
+        assert_eq!(window_remaining(&windows, "missing", 5), 5);
+        assert_eq!(
+            window_wait_seconds(&windows, "ip", 1_000 + LIMIT_WINDOW_MS + 10_000),
+            (LIMIT_WINDOW_MS - 10_000).div_ceil(1000)
+        );
+        assert_eq!(
+            window_wait_seconds(&windows, "ip", 1_000 + 2 * LIMIT_WINDOW_MS),
+            0
+        );
+        assert_eq!(window_wait_seconds(&windows, "missing", 1_002), 0);
     }
 
     #[test]
