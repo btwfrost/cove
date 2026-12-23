@@ -47,6 +47,7 @@ export {
   leaveVoice,
   retryVoice,
   setBrowserNoiseSuppression,
+  setCallDialing,
   setDeafened,
   setHoldToTalk,
   setMuted,

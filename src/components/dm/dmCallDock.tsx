@@ -45,10 +45,12 @@ export function DmCallDock() {
   const face = dm ? (isGroup ? dmAvatarMember(dm, selfId) : dm.peer) : null;
   const room = useApp((state) => (dmId ? (state.voiceRooms[`dm:${dmId}`] ?? NO_ROOM) : NO_ROOM));
   const inItsThread = view === 'dms' && activeDmId === dmId;
-  // Joined the room but the other person has not: this is still a ringing call.
+  // Only the person who started the call is ringing, and only until the other
+  // side joins. A person left alone in the room is still in the call.
   const ringing =
     Boolean(dmId) &&
-    (voice.connecting || room.every((entry) => entry.userId === selfId));
+    (voice.connecting ||
+      (voice.dialingDmId === dmId && !room.some((entry) => entry.userId !== selfId)));
 
   useEffect(() => {
     if (!dmId || inItsThread) return;

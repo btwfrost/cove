@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Check, MessageSquarePlus, Phone, PhoneMissed, X } from 'lucide-react';
 import {
   dismissDmCall,
@@ -15,6 +15,7 @@ import {
   isCameraOn,
   isScreenSharing,
   screensVersion,
+  setCallDialing,
   setMuted,
   startCamera,
   startScreenShare,
@@ -26,6 +27,7 @@ import {
 import { loadDmMessages, markDmRead } from '../../lib/chat';
 import { shownPresence } from '../../lib/presence';
 import { api } from '../../lib/api';
+import { askNotifyPermission } from '../../lib/notify';
 import type { DirectMessage, Message, MissedCall } from '../../lib/types';
 import { Button } from '../ui';
 import { VoiceMixer } from '../voiceMixer';
@@ -169,9 +171,10 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
   const answered = roomMembers.some((entry) => entry.userId !== selfId);
 
   const [tick, setTick] = useState(Date.now());
-  const [dialing, setDialing] = useState(false);
+  // One shared flag for the whole app: the call thread, the dock and the
+  // ringtone all read it, so they agree on what is still ringing.
+  const dialing = useApp((state) => state.voice.dialingDmId === dmId);
   const [missed, setMissed] = useState<MissedCall[]>([]);
-  const joinedRinging = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -191,48 +194,21 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
 
   useEffect(() => {
     if (!inCall) return;
-    joinedRinging.current = true;
     const timer = window.setInterval(() => setTick(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [inCall]);
 
-  // An ignore or a server-side end takes the call away before an answer. Do
-  // not leave the ringing bar waiting for the 60-second timeout.
-  useEffect(() => {
-    if (dialing && joinedRinging.current && !inCall) {
-      joinedRinging.current = false;
-      setDialing(false);
-    }
-  }, [dialing, inCall]);
-
   // The ringing bar stays until someone joins. Joining the room alone is not
   // an answer, and the ICE wait before `connecting` is not a failure.
   useEffect(() => {
-    if (dialing && answered) setDialing(false);
+    if (dialing && answered) setCallDialing(null);
   }, [dialing, answered]);
 
   // A blocked microphone sets an error. Only that, or the timeout below, ends
   // the ringing state early; a slow ICE lookup must not cancel the call.
   useEffect(() => {
-    if (voice.error) setDialing(false);
-  }, [voice.error]);
-
-  useEffect(() => {
-    if (!dialing) return;
-    const timer = window.setTimeout(() => {
-      const room = store.get().voiceRooms[`dm:${dmId}`] ?? [];
-      const stillRinging = !room.some((entry) => entry.userId !== selfId);
-      if (stillRinging) {
-        setDialing(false);
-        leaveVoice();
-        toast(
-          isGroup ? 'No one answered the group call.' : `${peer?.displayName ?? 'They'} did not answer.`,
-          'info',
-        );
-      }
-    }, isGroup ? 30_000 : 60_000);
-    return () => window.clearTimeout(timer);
-  }, [dialing, dmId, isGroup, peer?.displayName, selfId]);
+    if (voice.error && dialing) setCallDialing(null);
+  }, [voice.error, dialing]);
 
   // The ring card and its 45-second timer belong to a call that is not joined.
   // Clear both the moment this call connects, so a late timer cannot hang up.
@@ -242,12 +218,13 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
 
   function toggleCall() {
     if (dialing || inCall) {
-      setDialing(false);
+      setCallDialing(null);
       leaveVoice();
       return;
     }
-    joinedRinging.current = false;
-    setDialing(true);
+    setCallDialing(dmId);
+    // This click is a good moment to ask for call notices in the browser.
+    askNotifyPermission();
     void joinVoice(`dm:${dmId}`);
   }
 
@@ -332,7 +309,10 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
           call={incomingCall}
           isGroup={isGroup}
           groupTitle={title}
-          onJoin={() => void joinVoice(`dm:${dmId}`)}
+          onJoin={() => {
+            askNotifyPermission();
+            void joinVoice(`dm:${dmId}`);
+          }}
           onIgnore={() => {
             dismissDmCall(dmId);
             if (!isGroup) void api.declineCall(dmId);
@@ -402,7 +382,7 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
           speaking={speaking}
           sharing={sharing}
           camera={camera}
-          connecting={dialing || voice.connecting}
+          connecting={voice.connecting || (dialing && !answered)}
           seconds={callTime(voice.connectedAt ? tick - voice.connectedAt : 0)}
           onMute={() => setMuted(!voice.muted)}
           onShare={() => {
@@ -414,7 +394,7 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
             else void startCamera();
           }}
           onLeave={() => {
-            setDialing(false);
+            setCallDialing(null);
             leaveVoice();
           }}
         />

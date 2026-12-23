@@ -21,6 +21,7 @@ import {
 export function createPeer(remoteId: string, initiator: boolean) {
   const existing = state.peers.get(remoteId);
   if (existing) return existing;
+  const peerRoom = state.channelId;
 
   const pc = new RTCPeerConnection({ iceServers: state.iceServers });
   state.peers.set(remoteId, pc);
@@ -72,6 +73,7 @@ export function createPeer(remoteId: string, initiator: boolean) {
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === 'connected') {
       state.connectedPeers.add(remoteId);
+      markRoomPeer(remoteId, peerRoom);
       clearReconnect(remoteId);
       state.reconnectAttempts.delete(remoteId);
       clearConnectTimer();
@@ -264,7 +266,38 @@ export function onServerJoined(
   for (const remoteId of peersInRoom) {
     if (!state.peers.has(remoteId)) createPeer(remoteId, true);
   }
+  const dialingId = store.get().voice.dialingDmId;
+  if (dialingId && state.channelId === `dm:${dialingId}` && peersInRoom.length > 0) {
+    // The server snapshot already has the other side: the call is answered.
+    setVoiceState({ dialingDmId: null });
+  }
   if (peersInRoom.length) scheduleConnectCheck();
+}
+
+/**
+ * Adds a person to the current room list when the server said they are in the
+ * room but the join event has not arrived. Pass the room that was current when
+ * the peer connection started, so a late event cannot touch a newer call.
+ */
+function markRoomPeer(userId: string, room: string | null = state.channelId) {
+  const snapshot = store.get();
+  const selfId = snapshot.user?.id;
+  if (!room || !userId || userId === selfId || state.channelId !== room) return;
+  if (snapshot.voice.dialingDmId && room === `dm:${snapshot.voice.dialingDmId}`) {
+    setVoiceState({ dialingDmId: null });
+  }
+  const current = snapshot.voiceRooms[room] ?? [];
+  if (current.some((entry) => entry.userId === userId)) return;
+  store.set((snapshot) => {
+    const list = snapshot.voiceRooms[room] ?? [];
+    if (list.some((entry) => entry.userId === userId)) return {};
+    return {
+      voiceRooms: {
+        ...snapshot.voiceRooms,
+        [room]: [...list, { userId, muted: false, deafened: false }],
+      },
+    };
+  });
 }
 
 export function onRemoteJoined(remoteId: string) {
@@ -298,6 +331,12 @@ export function handleSignal(from: string, data: Signal) {
     onRemoteLeft(from);
     return;
   }
+
+  // The server only relays signals between people in the same room. An offer
+  // or an answer from someone is proof that they joined, even when a voice:join
+  // event was late or lost. Without this the caller's bar can stay on "Ringing…"
+  // after the other side answered and the audio is already connected.
+  if (data.kind === 'offer' || data.kind === 'answer') markRoomPeer(from);
 
   if (data.kind === 'screen') {
     if (data.sharing) refreshRemoteVideo(from, 'screen');

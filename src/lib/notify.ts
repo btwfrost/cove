@@ -4,6 +4,21 @@
  */
 const KEY = 'cove.notify';
 
+type DesktopNotice = { id: string; title: string; body: string };
+
+type DesktopBridge = {
+  version?: string;
+  platform?: string;
+  notify?: (notice: DesktopNotice) => Promise<boolean> | boolean;
+  onNoticeClick?: (callback: (id: string) => void) => (() => void) | void;
+};
+
+function desktopBridge(): DesktopBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as Window & { coveDesktop?: DesktopBridge }).coveDesktop;
+  return bridge && typeof bridge.notify === 'function' ? bridge : null;
+}
+
 function read(): boolean {
   try {
     return localStorage.getItem(KEY) !== 'off';
@@ -33,7 +48,7 @@ function supported(): boolean {
 
 /** Asks the browser once, from a click, so no prompt appears without warning. */
 export function askNotifyPermission() {
-  if (!supported()) return;
+  if (!supported() || desktopBridge()) return;
   try {
     if (Notification.permission === 'default') void Notification.requestPermission();
   } catch {
@@ -41,17 +56,100 @@ export function askNotifyPermission() {
   }
 }
 
+/**
+ * Browsers only show the notice prompt from a click or a key press, and only
+ * ask once. Arm that ask for the first gesture after sign-in, so calls and
+ * messages can reach the person when the tab is in the background. The
+ * Windows shell uses its own notification channel and needs no prompt.
+ */
+let promptArmed = false;
+export function armNotifyPrompt() {
+  if (promptArmed || typeof window === 'undefined') return;
+  if (!enabled || desktopBridge() || !supported()) return;
+  try {
+    if (Notification.permission !== 'default') return;
+  } catch {
+    return;
+  }
+  promptArmed = true;
+  const ask = () => {
+    window.removeEventListener('pointerdown', ask, true);
+    window.removeEventListener('keydown', ask, true);
+    if (!enabled) return;
+    try {
+      if (Notification.permission === 'default') askNotifyPermission();
+    } catch {
+      /* the permission state is not readable in this browser */
+    }
+  };
+  window.addEventListener('pointerdown', ask, { capture: true, passive: true });
+  window.addEventListener('keydown', ask, true);
+}
+
 function looking(): boolean {
   if (typeof document === 'undefined') return true;
   return !document.hidden && document.hasFocus();
 }
 
-/**
- * Shows a notice when the window is not looking. A click brings the window
- * forward and runs the given action, for example opening the right chat.
- */
-export function showNotice(title: string, body: string, onClick?: () => void) {
-  if (!enabled || !supported() || looking()) return;
+// Notices sent through the Windows shell keep their click action here until
+// the main process reports a click with the same id.
+const desktopActions = new Map<string, { run?: () => void; timer: number }>();
+let noticeSeq = 0;
+let desktopClicksBound = false;
+
+function bindDesktopClicks(bridge: DesktopBridge) {
+  if (desktopClicksBound || typeof bridge.onNoticeClick !== 'function') return;
+  desktopClicksBound = true;
+  try {
+    bridge.onNoticeClick((id) => {
+      const action = desktopActions.get(String(id));
+      if (!action) return;
+      desktopActions.delete(String(id));
+      window.clearTimeout(action.timer);
+      try {
+        window.focus();
+        action.run?.();
+      } catch {
+        /* the window may be gone */
+      }
+    });
+  } catch {
+    /* an older shell has no click channel */
+  }
+}
+
+function desktopNotice(
+  bridge: DesktopBridge,
+  title: string,
+  body: string,
+  onClick?: () => void,
+): boolean {
+  if (!bridge.notify) return false;
+  const id = `n${Date.now().toString(36)}-${++noticeSeq}`;
+  if (onClick) {
+    bindDesktopClicks(bridge);
+    const timer = window.setTimeout(() => desktopActions.delete(id), 5 * 60_000);
+    desktopActions.set(id, { run: onClick, timer });
+  }
+  try {
+    const result = bridge.notify({ id, title: title.slice(0, 120), body: body.slice(0, 120) });
+    if (result === false) return false;
+    if (result && typeof (result as Promise<boolean>).then === 'function') {
+      // A shell without notice support falls back to the page notice below.
+      void (result as Promise<boolean>)
+        .then((shown) => {
+          if (!shown) webNotice(title, body, onClick);
+        })
+        .catch(() => undefined);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function webNotice(title: string, body: string, onClick?: () => void) {
+  if (!enabled || looking() || !supported()) return;
   try {
     if (Notification.permission !== 'granted') return;
     const notice = new Notification(title, {
@@ -73,6 +171,19 @@ export function showNotice(title: string, body: string, onClick?: () => void) {
   } catch {
     /* notices are a bonus, never a failure */
   }
+}
+
+/**
+ * Shows a notice when the window is not looking. A click brings the window
+ * forward and runs the given action, for example opening the right chat.
+ * The Windows shell uses the main-process notification: current Electron
+ * versions no longer show page notifications on Windows.
+ */
+export function showNotice(title: string, body: string, onClick?: () => void) {
+  if (!enabled || looking()) return;
+  const bridge = desktopBridge();
+  if (bridge && desktopNotice(bridge, title, body, onClick)) return;
+  webNotice(title, body, onClick);
 }
 
 /** Cuts a message for a one-line notice. */

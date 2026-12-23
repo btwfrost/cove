@@ -56,8 +56,34 @@ async function makeAccount(browser, name) {
     window.__wsLog = [];
     window.__callSockets = [];
     window.__callPeers = [];
+    // A fake Notification API records what the app asks and shows, and lets a
+    // test make the page look hidden without a real background window.
+    window.__notices = [];
+    window.__noticeAsks = 0;
+    window.__unfocused = false;
+    window.__hidden = false;
+    let noticePermission = 'default';
+    function FakeNotification(title, options) {
+      window.__notices.push({ title, body: options?.body ?? '' });
+      this.onclick = null;
+      this.close = () => {};
+    }
+    Object.defineProperty(FakeNotification, 'permission', { get: () => noticePermission });
+    FakeNotification.requestPermission = () => {
+      window.__noticeAsks += 1;
+      noticePermission = 'granted';
+      return Promise.resolve('granted');
+    };
+    window.Notification = FakeNotification;
+    const realHasFocus = document.hasFocus.bind(document);
+    document.hasFocus = () => (window.__unfocused ? false : realHasFocus());
+    Object.defineProperty(document, 'hidden', {
+      configurable: true,
+      get: () => Boolean(window.__hidden),
+    });
     // Record the actual connections without changing how the app uses them.
     const Native = window.WebSocket;
+    const messageOn = Object.getOwnPropertyDescriptor(Native.prototype, 'onmessage');
     window.WebSocket = new Proxy(Native, {
       construct(target, args) {
         const socket = new target(...args);
@@ -65,6 +91,35 @@ async function makeAccount(browser, name) {
         socket.addEventListener('close', (event) => {
           window.__wsLog.push({ code: event.code, reason: String(event.reason).slice(0, 60) });
         });
+        // A test can drop the voice:join event of one person to prove the
+        // caller still leaves "Ringing…" when that event goes missing.
+        if (messageOn?.get && messageOn?.set) {
+          Object.defineProperty(socket, 'onmessage', {
+            configurable: true,
+            get() {
+              return messageOn.get.call(this);
+            },
+            set(handler) {
+              if (typeof handler !== 'function') {
+                messageOn.set.call(this, null);
+                return;
+              }
+              messageOn.set.call(this, function (event) {
+                if (window.__dropVoiceJoinFrom && typeof event.data === 'string') {
+                  try {
+                    const data = JSON.parse(event.data);
+                    if (data?.type === 'voice:join' && data.userId === window.__dropVoiceJoinFrom) {
+                      return;
+                    }
+                  } catch {
+                    /* not JSON: pass it through */
+                  }
+                }
+                return handler.call(this, event);
+              });
+            },
+          });
+        }
         return socket;
       },
     });
@@ -277,7 +332,25 @@ try {
   await a.page.locator('[title="Call"]').first().waitFor({ timeout: 20000 });
   note(true, 'both opened the conversation');
 
+  // The first key press after sign-in asks the browser for notice permission.
+  await b.page.keyboard.press('Shift');
+  const asked = await until(
+    async () => (await b.page.evaluate(() => window.__noticeAsks)) > 0,
+    5000,
+  );
+  note(asked, 'the first gesture asks for notice permission');
+  // Make B look hidden, so an incoming call must also show a system notice.
+  await b.page.evaluate(() => {
+    window.__unfocused = true;
+    window.__hidden = true;
+  });
+
   await a.page.locator('[title="Call"]').first().click();
+  const callerRinging = await until(async () => {
+    const text = await a.page.locator('[data-call-bar]').innerText().catch(() => '');
+    return text.includes('Ringing');
+  }, 10000);
+  note(callerRinging, 'the caller sees Ringing before the other side answers');
   const ringing = await until(
     async () => (await b.page.getByRole('button', { name: 'Join', exact: true }).count()) > 0,
     20000,
@@ -286,7 +359,19 @@ try {
   if (!ringing) throw new Error('no ring');
   const ringCardsInThread = await b.page.locator('text=Call A is calling').count();
   note(ringCardsInThread === 1, 'the open conversation shows one ring card', String(ringCardsInThread));
+  const ringNotice = await until(
+    async () =>
+      (await b.page.evaluate(() => window.__notices)).some(
+        (notice) => notice.title === 'Incoming call' && notice.body.includes('Call A'),
+      ),
+    10000,
+  );
+  note(ringNotice, 'the called person gets a notice when the window is not looking');
   await b.page.screenshot({ path: path.join(results, 'incoming-thread.png') }).catch(() => {});
+  await b.page.evaluate(() => {
+    window.__unfocused = false;
+    window.__hidden = false;
+  });
 
   // Step away from the conversation while it rings: the floating ringer must
   // still show the caller and take the call.
@@ -299,6 +384,12 @@ try {
   );
   note(floatingRing, 'the ringer shows on another view');
   await b.page.screenshot({ path: path.join(results, 'incoming-ringer.png') }).catch(() => {});
+  // Drop the answer's voice:join event on the caller, to mimic the join event
+  // going missing on the way. The audio signal still arrives, so the caller
+  // must stop saying Ringing from that proof.
+  await a.page.evaluate((id) => {
+    window.__dropVoiceJoinFrom = id;
+  }, b.user.id);
   await b.page.getByRole('button', { name: 'Join', exact: true }).first().click();
 
   const joined = await until(
@@ -307,6 +398,15 @@ try {
   );
   note(joined, 'the other side joined');
   if (!joined) throw new Error('no call');
+  const callerAnswered = await until(async () => {
+    const text = await a.page.locator('[data-call-bar]').innerText().catch(() => '');
+    return text.includes('In a call with Call B') && !text.includes('Ringing');
+  }, 20000);
+  note(callerAnswered, 'the caller leaves Ringing when the other side answers');
+  if (!callerAnswered) throw new Error('the caller stayed on Ringing after the answer');
+  await a.page.evaluate(() => {
+    window.__dropVoiceJoinFrom = '';
+  });
 
   const quality = await until(
     async () => (await a.page.locator('[title^="Connection:"]').count()) > 0,
@@ -466,6 +566,11 @@ try {
     20000,
   );
   note(offline, 'the other side stops reading online after its socket closes');
+  const quietAfterLeave = await until(async () => {
+    const text = await a.page.locator('[data-call-bar]').innerText().catch(() => '');
+    return text !== '' && !text.includes('Ringing');
+  }, 15000);
+  note(quietAfterLeave, 'the caller left alone after the other person leaves does not ring');
 
   /* --------------------------------------------------------- group call */
 

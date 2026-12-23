@@ -2,10 +2,14 @@ import { useEffect, useRef } from 'react';
 import { Phone, PhoneOff } from 'lucide-react';
 import { dismissDmCall, setActiveDm, store, toast, useApp } from '../../lib/store';
 import { api } from '../../lib/api';
-import { joinVoice } from '../../lib/socket';
+import { askNotifyPermission } from '../../lib/notify';
+import { joinVoice, leaveVoice } from '../../lib/socket';
 import { startRinging, stopRinging } from '../../lib/sounds';
+import { setCallDialing } from '../../lib/voice';
 import { Avatar } from '../ui';
 import { dmTitle } from './shared';
+
+const NO_ROOM: { userId: string }[] = [];
 
 /**
  * Rings for any call, not only the conversation on screen. The timer for a
@@ -23,13 +27,44 @@ export function CallRinger() {
   const timers = useRef(new Map<string, number>());
   const live = Object.entries(calls).filter(([dmId]) => voice.channelId !== `dm:${dmId}`);
   const [currentId, current] = live[0] ?? [];
+  // The ringback belongs to the person who started the call, for the whole
+  // wait until someone answers. A person who stays in the room after others
+  // leave is not calling anyone, so their ring stays quiet.
+  const dialingDmId = useApp((state) => state.voice.dialingDmId);
+  const dialingRoom = dialingDmId ? `dm:${dialingDmId}` : null;
+  const dialingMembers = useApp((state) =>
+    dialingRoom ? (state.voiceRooms[dialingRoom] ?? NO_ROOM) : NO_ROOM,
+  );
+  const outgoing =
+    Boolean(dialingRoom) &&
+    voice.channelId === dialingRoom &&
+    !dialingMembers.some((entry) => entry.userId !== selfId);
 
   useEffect(() => {
     if (live.length > 0) startRinging('incoming');
-    else if (voice.connecting && voice.channelId?.startsWith('dm:')) startRinging('outgoing');
+    else if (outgoing) startRinging('outgoing');
     else stopRinging();
     return () => stopRinging();
-  }, [live.length, voice.channelId, voice.connecting]);
+  }, [live.length, outgoing]);
+
+  // An outgoing call that nobody answers ends on its own, wherever the
+  // caller is in the app. This timer lives here so it survives view changes.
+  useEffect(() => {
+    if (!dialingDmId) return;
+    const entry = store.get().dms.find((item) => item.dm.id === dialingDmId);
+    const isGroup = Boolean(entry?.dm.isGroup);
+    const name = entry?.dm.peer?.displayName ?? 'They';
+    const timer = window.setTimeout(() => {
+      if (store.get().voice.dialingDmId !== dialingDmId) return;
+      const room = store.get().voiceRooms[`dm:${dialingDmId}`] ?? [];
+      const me = store.get().user?.id;
+      if (room.some((member) => member.userId !== me)) return;
+      setCallDialing(null);
+      leaveVoice();
+      toast(isGroup ? 'No one answered the group call.' : `${name} did not answer.`, 'info');
+    }, isGroup ? 30_000 : 60_000);
+    return () => window.clearTimeout(timer);
+  }, [dialingDmId]);
 
   // A joined call is not a missed call. Dismiss it and clear its timer.
   useEffect(() => {
@@ -109,6 +144,7 @@ export function CallRinger() {
         <button
           type="button"
           onClick={() => {
+            askNotifyPermission();
             setActiveDm(currentId);
             void joinVoice(`dm:${currentId}`);
           }}

@@ -9,6 +9,7 @@ import {
   onRemoteJoined,
   onRemoteLeft,
   onServerJoined,
+  setCallDialing,
 } from '../../voice';
 
 export function handleVoiceJoin(payload: Record<string, unknown>) {
@@ -33,9 +34,14 @@ export function handleVoiceJoin(payload: Record<string, unknown>) {
       },
     };
   });
-  if (store.get().voice.channelId === channelId) {
+  const mine = store.get();
+  if (mine.voice.dialingDmId && channelId === `dm:${mine.voice.dialingDmId}` && mine.user?.id !== userId) {
+    // Someone else joined the call we are waiting on: it is answered.
+    setCallDialing(null);
+  }
+  if (mine.voice.channelId === channelId) {
     onRemoteJoined(userId);
-    if (store.get().user?.id !== userId) playSound('join');
+    if (mine.user?.id !== userId) playSound('join');
   }
 }
 

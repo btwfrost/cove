@@ -102,14 +102,31 @@ function isStageChannel(channelId: string) {
   return false;
 }
 
+/** Marks the direct call this person started and is waiting to be answered. */
+export function setCallDialing(dmId: string | null) {
+  setVoiceState({ dialingDmId: dmId });
+}
+
 export async function joinVoice(targetChannelId: string) {
   if (state.channelId === targetChannelId) return;
   roomEpoch += 1;
+  const dialingNow = store.get().voice.dialingDmId;
+  if (dialingNow && targetChannelId !== `dm:${dialingNow}`) {
+    setVoiceState({ dialingDmId: null });
+  }
   const stageJoin = isStageChannel(targetChannelId);
 
   // Stop the ring and its 45-second timer before the mic prompt, not after the
   // server answers. A slow prompt must never hang up the call being joined.
-  if (targetChannelId.startsWith('dm:')) dismissDmCall(targetChannelId.slice(3));
+  if (targetChannelId.startsWith('dm:')) {
+    dismissDmCall(targetChannelId.slice(3));
+    // A room we left earlier can still list its old members. The server sends
+    // the current members in `voice:joined`; start from that truth so a new
+    // call rings until someone really joins.
+    store.set((snapshot) => ({
+      voiceRooms: { ...snapshot.voiceRooms, [targetChannelId]: [] },
+    }));
+  }
 
   await loadIceServers();
 
@@ -142,7 +159,7 @@ export async function joinVoice(targetChannelId: string) {
     timedOut = true;
     const message =
       'Still waiting for microphone permission. Allow the mic in your browser, then join again.';
-    setVoiceState({ connecting: false, error: message });
+    setVoiceState({ connecting: false, dialingDmId: null, error: message });
     toast(message, 'error');
   }, 20_000);
 
@@ -157,7 +174,7 @@ export async function joinVoice(targetChannelId: string) {
         : name === 'NotFoundError'
           ? 'No microphone found. Plug one in, then join again.'
           : 'Could not open your microphone.';
-    setVoiceState({ connecting: false, error: message });
+    setVoiceState({ connecting: false, dialingDmId: null, error: message });
     toast(message, 'error');
     return;
   }
@@ -431,6 +448,7 @@ export function leaveVoice(notifyServer = true, silent = false) {
     channelId: null,
     peers: [],
     connecting: false,
+    dialingDmId: null,
     muted: false,
     deafened: false,
     speaking: {},

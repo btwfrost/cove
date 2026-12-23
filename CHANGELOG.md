@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.25
+
+- Call notices now work on the web and in the Windows app. The browser asks for notice permission on the first click or key press after sign-in and when starting or answering a call, so calls, mentions and direct messages show a system notice when the tab is in the background. The Windows app shows notices through the main-process Windows notification (Electron 42 and later no longer draw page notifications on Windows); clicking a notice opens the app and the right conversation. The Windows app is rebuilt as 1.0.18 with the installer and update files in `desktop/builds/`.
+
+- Calls no longer stay on **Ringing…** after the other person answers. A signal from the other person in the call counts as an answer even if the join event was lost or late, and the caller hears the ringback for the whole wait until someone answers. A new call also starts from the server's member list instead of the stale list from an earlier call.
+
+- New browser check: the call check now covers the Ringing label before and after the answer, a missing join event, the notice permission ask and the incoming-call notice. A new regression check covers browser and Windows notice routing.
+
 ## 1.0.22
 
 - Status peer health and stale peer alert: `/status` shows configured and answering peers, voice seat drift, peer errors and double-delivered events (counts only, no addresses). `npm run check:peers` and the ten-minute **Peer alert** workflow open an issue when a configured peer stops answering, catching stale `COVE_PEERS` addresses; the next clean check closes it.

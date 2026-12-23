@@ -97,6 +97,8 @@ export type State = {
   voice: {
     channelId: string | null;
     connecting: boolean;
+    /** The direct call this person started and is still waiting to be answered. */
+    dialingDmId: string | null;
     muted: boolean;
     deafened: boolean;
     peers: VoicePeer[];
@@ -164,6 +166,7 @@ export const initialState: State = {
   voice: {
     channelId: null,
     connecting: false,
+    dialingDmId: null,
     muted: false,
     deafened: false,
     peers: [],

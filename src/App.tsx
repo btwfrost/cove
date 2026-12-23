@@ -41,6 +41,7 @@ import { InstallHint } from './components/installHint';
 import { Logo } from './components/ui';
 import { useDesktopOutdated } from './lib/desktopVersion';
 import { syncBackgroundFromUser } from './lib/appearanceSync';
+import { armNotifyPrompt } from './lib/notify';
 
 const DmInviteJoin = lazy(() =>
   import('./components/dm/dmInviteJoin').then((module) => ({ default: module.DmInviteJoin })),
@@ -118,6 +119,8 @@ export default function App() {
 
   useEffect(() => {
     if (phase === 'loading') void boot();
+    // Ask for browser notice permission on the first click after sign-in.
+    if (phase === 'ready') armNotifyPrompt();
   }, [phase]);
 
   useEffect(() => () => stopSocket(), []);

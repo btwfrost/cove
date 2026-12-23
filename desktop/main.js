@@ -23,6 +23,7 @@ const {
   shell,
   ipcMain,
   desktopCapturer,
+  Notification: NativeNotification,
 } = require('electron');
 
 const SITE = (process.env.COVE_URL || 'https://covevoice.com').replace(/\/$/, '');
@@ -48,6 +49,9 @@ let quitting = false;
 // True while the login window hands over to the app, so closing it is not
 // mistaken for the user quitting.
 let switchingToApp = false;
+// Windows groups toast notices by this id. It must match the installer's appId
+// and must be set before the app is ready.
+if (process.platform === 'win32') app.setAppUserModelId('com.cove.desktop');
 
 /** A small log next to the app's own data, never in the project folder. */
 function logUpdate(message) {
@@ -372,6 +376,61 @@ function registerLoginBridge() {
     // Sign-up needs the bot check, so it always opens in the normal browser.
     openExternal(which === 'create' ? `${SITE}/app` : SITE);
     return true;
+  });
+}
+
+/**
+ * A system notice for a call or message while Cove is not in front. Electron
+ * 42 and later no longer draw page notifications on Windows, so the main
+ * process builds the native toast itself. A click opens the app and tells the
+ * page which action to run.
+ */
+const liveNotices = new Set();
+
+function showDesktopNotice(payload) {
+  if (typeof NativeNotification?.isSupported === 'function' && !NativeNotification.isSupported()) {
+    return false;
+  }
+  const title = String(payload?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const body = String(payload?.body ?? '').replace(/\s+/g, ' ').trim().slice(0, 180);
+  const id = String(payload?.id ?? '').slice(0, 80);
+  if (!title) return false;
+  const icon = path.join(__dirname, 'build', 'icon.png');
+  const notice = new NativeNotification({
+    title,
+    body,
+    ...(fs.existsSync(icon) ? { icon } : {}),
+  });
+  liveNotices.add(notice);
+  const forget = () => liveNotices.delete(notice);
+  notice.on('click', () => {
+    forget();
+    showMainWindow();
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('cove:notice-click', id);
+    }
+  });
+  notice.on('close', forget);
+  notice.on('failed', (_event, error) => {
+    forget();
+    logUpdate(`notice failed: ${error || 'unknown error'}`);
+  });
+  notice.show();
+  return true;
+}
+
+function registerNotifyBridge() {
+  ipcMain.handle('cove:notify', (event, payload) => {
+    // Only the signed-in app window may ask for a system notice.
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+      return false;
+    }
+    try {
+      return showDesktopNotice(payload);
+    } catch (error) {
+      logUpdate(`notice failed: ${error.message}`);
+      return false;
+    }
   });
 }
 
@@ -898,9 +957,9 @@ if (!gotLock) {
     buildMenu();
     await createTray();
     updater = setupUpdater();
-    app.setAppUserModelId('com.cove.desktop');
     lockPermissions();
     registerLoginBridge();
+    registerNotifyBridge();
 
     if (!SMOKE) createSplash();
     void openFirstWindow();
