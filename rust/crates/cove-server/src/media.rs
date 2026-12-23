@@ -98,7 +98,7 @@ impl QueryPiece {
     }
 }
 
-fn query_value(query: &str, name: &str) -> Option<String> {
+pub(crate) fn query_value(query: &str, name: &str) -> Option<String> {
     let mut pieces: Vec<QueryPiece> = Vec::new();
     let mut indexed: Vec<(usize, QueryPiece)> = Vec::new();
     let mut root_object = false;
@@ -1267,6 +1267,31 @@ async fn save_media(pool: &PgPool, media: NewMedia<'_>) -> Result<(), String> {
     .await
     .map(|_| ())
     .map_err(|error| error.to_string())
+}
+
+/// Saves a fetched GIF as a message picture, through the same storage path
+/// as an upload (R2 when configured, PostgreSQL bytes otherwise).
+pub(crate) async fn save_gif_media(
+    pool: &PgPool,
+    id: &str,
+    owner_id: &str,
+    mime: &str,
+    bytes: &[u8],
+    created_at: u64,
+) -> Result<(), String> {
+    save_media(
+        pool,
+        NewMedia {
+            id,
+            owner_id,
+            kind: "message",
+            mime,
+            bytes,
+            created_at,
+            name: None,
+        },
+    )
+    .await
 }
 
 pub(crate) async fn upload(State(state): State<AppState>, request: Request) -> Response {

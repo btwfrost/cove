@@ -80,6 +80,29 @@ pub(crate) async fn audit_log(
     target_name: Option<&str>,
     note: Option<&str>,
 ) {
+    audit_log_as(
+        pool,
+        guild_id,
+        Some(actor_id),
+        action,
+        target_id,
+        target_name,
+        note,
+    )
+    .await;
+}
+
+/// Node `auditLog` with an optional actor, for AutoMod rows with no actor.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn audit_log_as(
+    pool: &PgPool,
+    guild_id: &str,
+    actor_id: Option<&str>,
+    action: &str,
+    target_id: Option<&str>,
+    target_name: Option<&str>,
+    note: Option<&str>,
+) {
     let target_name = target_name
         .filter(|value| !value.is_empty())
         .map(|value| truncate_utf16(value, 80));

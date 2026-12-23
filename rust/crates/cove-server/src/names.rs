@@ -261,6 +261,26 @@ pub(crate) fn clean_voice_name(value: &str) -> Result<String, String> {
     Ok(text)
 }
 
+/// A server nickname can be one character, and is cleared with an empty value.
+pub(crate) fn clean_nickname(value: &str) -> Result<String, String> {
+    let text = plain(value);
+    if text.is_empty() {
+        return Err("Give a nickname, or clear it to use your name.".to_string());
+    }
+    if js_len(&text) > DISPLAY_MAX {
+        return Err(format!(
+            "Nickname must be {DISPLAY_MAX} characters or fewer."
+        ));
+    }
+    if text.contains(['<', '>', '`']) {
+        return Err("Nickname cannot use <, > or backticks.".to_string());
+    }
+    if let Some(refused) = refusal(&text, "Nickname") {
+        return Err(refused);
+    }
+    Ok(text)
+}
+
 pub(crate) fn clean_role_name(value: &str) -> Result<String, String> {
     let text = crate::auth::truncate_utf16(&plain(value), ROLE_MAX);
     if text.is_empty() {

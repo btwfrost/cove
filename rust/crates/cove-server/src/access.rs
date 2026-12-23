@@ -26,6 +26,7 @@ pub(crate) struct Channel {
     pub id: String,
     pub guild_id: String,
     pub kind: String,
+    pub slowmode_seconds: i32,
 }
 
 #[derive(Debug, Clone)]
@@ -259,8 +260,8 @@ pub(crate) async fn channel_for(
     channel_id: &str,
     user_id: &str,
 ) -> Result<Option<Channel>, sqlx::Error> {
-    let row: Option<(String, String, String)> = sqlx::query_as(
-        "SELECT c.id, c.guild_id, c.type
+    let row: Option<(String, String, String, i32)> = sqlx::query_as(
+        "SELECT c.id, c.guild_id, c.type, c.slowmode_seconds
            FROM channels c
            JOIN guild_members m ON m.guild_id = c.guild_id
           WHERE c.id = $1 AND m.user_id = $2",
@@ -269,15 +270,26 @@ pub(crate) async fn channel_for(
     .bind(user_id)
     .fetch_optional(pool)
     .await?;
-    let Some((id, guild_id, kind)) = row else {
+    let Some((id, guild_id, kind, slowmode_seconds)) = row else {
         return Ok(None);
     };
     let access = channel_access(pool, &id, &guild_id, user_id).await?;
     match access {
-        Some(access) if access.bits & VIEW_CHANNEL_BIT != 0 => {
-            Ok(Some(Channel { id, guild_id, kind }))
-        }
+        Some(access) if access.bits & VIEW_CHANNEL_BIT != 0 => Ok(Some(Channel {
+            id,
+            guild_id,
+            kind,
+            slowmode_seconds,
+        })),
         _ => Ok(None),
+    }
+}
+
+/// True when the channel permission bit is present in this access answer.
+pub(crate) fn channel_allows(access: &Access, permission: &str) -> bool {
+    match perms::permission_bit(permission) {
+        Some(bit) => access.bits & bit != 0,
+        None => perms::role_has_permission(&access.role, permission),
     }
 }
 

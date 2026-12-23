@@ -246,17 +246,26 @@ Order by user risk:
      (`POST /api/guilds`, `PATCH/DELETE /api/guilds/:guildId`, leave and the
      admin two-factor rule), roles, member roles, categories, channels, forum
      tags and channel permission overrides are now ported with HTTP, JSON and
-     database parity, including the guild payload and audit rows. Realtime
-     guild, channel, role and membership broadcasts, voice room evictions,
-     permission-cache invalidation, invites, member moderation routes and the
-     channel/member message routes are still Node only.
+     database parity, including the guild payload and audit rows. Guild
+     invites (share/rotate, limited create, preview, join and welcome
+     message), member moderation (nickname, role, kick, timeout, bans, audit
+     list and ownership transfer) and channel messages (list, access,
+     replies, send with media/sticker/Giphy GIF/AutoMod/mentions/reply
+     alerts, edit, delete with role rank, reactions and reaction roles, pins)
+     are now ported with HTTP, JSON and database parity. Realtime guild,
+     channel, role and membership broadcasts, voice room evictions, the
+     permission-cache invalidation, AutoMod rule management and alerts,
+     bot slash commands, poll creation, thread/forum management and search
+     are still Node only.
 2. Guilds, roles, permissions, channels, messages, reactions, pins, polls,
    threads, forums, search, uploads.
    - **Started:** guild creation and settings, the admin two-factor rule,
      roles, role ordering, member roles, categories, text/voice/forum
-     channels, forum tags, channel permission overrides and the shared
-     permission helpers are ported. Messages, reactions, pins, polls, threads,
-     search, invites, member moderation and uploads beyond media are not.
+     channels, forum tags, channel permission overrides, invites, member
+     moderation, channel message list/send/access/replies/edit/delete,
+     reactions, reaction roles, pins and AutoMod enforcement are ported.
+     AutoMod rule management, poll creation, thread/forum management, search
+     and uploads beyond media are not.
 3. Direct messages, group DMs, requests, invites, blocks, push subscriptions
    and missed calls.
    - **Started:** push subscriptions, RTC ICE config, drafts and

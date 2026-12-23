@@ -165,6 +165,22 @@ pub(crate) fn js_truthy(value: Option<&Value>) -> bool {
     }
 }
 
+/// Node `messageText(value)`: `String(value ?? '')`, CRLF turned into LF,
+/// control bytes removed and JavaScript trim. It does not slice; the route
+/// checks the length after.
+pub(crate) fn message_text(value: Option<&Value>) -> String {
+    let raw = js_string_value(value).replace("\r\n", "\n");
+    let mut out = String::new();
+    for ch in raw.chars() {
+        let code = ch as u32;
+        if matches!(code, 0..=8 | 0x0b | 0x0c | 0x0e..=0x1f | 0x7f) {
+            continue;
+        }
+        out.push(ch);
+    }
+    js_trim(&out).to_string()
+}
+
 /// Node `contactText(value)`: a message body with newlines kept, control bytes
 /// gone, JavaScript trim and a 4000 UTF-16 unit cap.
 pub(crate) fn contact_text(value: Option<&Value>) -> String {

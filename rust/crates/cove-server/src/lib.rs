@@ -8,14 +8,19 @@
 mod access;
 mod account;
 mod auth;
+mod automod;
 mod channels;
 mod config;
 mod drafts;
 mod forums;
+mod gif;
 mod guild;
+mod invites;
 mod mail;
 mod media;
 mod media_prune;
+mod members;
+mod messages;
 mod middleware;
 mod names;
 mod perms;
@@ -242,6 +247,65 @@ pub fn app(state: AppState) -> Router {
         .route(
             "/api/guilds/{guild_id}/members/{user_id}/roles",
             put(roles::set_member_roles),
+        )
+        .route("/api/guilds/{guild_id}/invite", post(invites::share))
+        .route(
+            "/api/guilds/{guild_id}/invites",
+            post(invites::create_limited),
+        )
+        .route(
+            "/api/invites/{code}",
+            get(invites::preview).post(invites::join),
+        )
+        .route(
+            "/api/guilds/{guild_id}/members/{user_id}/nickname",
+            patch(members::set_nickname),
+        )
+        .route(
+            "/api/guilds/{guild_id}/members/{user_id}",
+            patch(members::set_role).delete(members::kick),
+        )
+        .route(
+            "/api/guilds/{guild_id}/members/{user_id}/timeout",
+            patch(members::timeout),
+        )
+        .route("/api/guilds/{guild_id}/bans", get(members::list_bans))
+        .route(
+            "/api/guilds/{guild_id}/bans/{user_id}",
+            put(members::ban).delete(members::unban),
+        )
+        .route("/api/guilds/{guild_id}/audit", get(members::audit))
+        .route("/api/guilds/{guild_id}/transfer", post(members::transfer))
+        .route(
+            "/api/channels/{channel_id}/messages",
+            get(messages::list).post(messages::send),
+        )
+        .route("/api/channels/{channel_id}/access", get(messages::access))
+        .route(
+            "/api/channels/{channel_id}/reaction-roles",
+            get(messages::channel_reaction_roles),
+        )
+        .route("/api/channels/{channel_id}/pins", get(messages::pins))
+        .route(
+            "/api/messages/{message_id}",
+            patch(messages::edit).delete(messages::delete),
+        )
+        .route("/api/messages/{message_id}/replies", get(messages::replies))
+        .route(
+            "/api/messages/{message_id}/reactions",
+            post(messages::react),
+        )
+        .route(
+            "/api/messages/{message_id}/reaction-roles",
+            get(messages::message_reaction_roles).put(messages::set_reaction_role),
+        )
+        .route(
+            "/api/messages/{message_id}/reaction-roles/{emoji}",
+            delete(messages::delete_reaction_role),
+        )
+        .route(
+            "/api/messages/{message_id}/pin",
+            put(messages::pin).delete(messages::unpin),
         )
         .route(
             "/api/guilds/{guild_id}/categories",

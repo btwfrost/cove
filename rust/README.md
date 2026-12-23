@@ -13,12 +13,17 @@ object deletion, the daily media prune job, Web Push subscribe/unsubscribe,
 `GET /api/rtc-config` (Cloudflare TURN with cache, static TURN fallback and
 STUN), drafts, scheduled-message storage, guild creation and settings, guild
 two-factor rule, roles and member roles, categories, channels and channel
-permission overrides, and the Node base `/api` middleware
-(security headers, cross-site guard, per-IP rate budgets, JSON
-`no-store`/charset and JSON body reader). Bootstrap, messages, calls, invites,
-member moderation, push delivery, scheduled-message delivery, realtime
-sockets and the rest of the API still live in Node. The web app and Windows
-`.exe` are still TypeScript/Electron.
+permission overrides, guild invites (share/rotate, limited create, preview,
+join and welcome message), member moderation (nickname, role, kick, timeout,
+bans, audit list and ownership transfer), channel messages (list, access,
+replies, send with media/sticker/Giphy GIF/AutoMod/mentions/reply alerts,
+edit, delete with role rank, reactions and reaction roles, pins), and the
+Node base `/api` middleware (security headers, cross-site guard, per-IP rate
+budgets, JSON `no-store`/charset and JSON body reader). Bootstrap, AutoMod
+rule management, poll creation, thread/forum management, search, calls, push
+delivery, scheduled-message delivery, realtime sockets and the rest of the
+API still live in Node. The web app and Windows `.exe` are still
+TypeScript/Electron.
 
 ## Crates
 
@@ -155,6 +160,37 @@ sockets and the rest of the API still live in Node. The web app and Windows
     voice and forum kinds, forum tags, category moves, last text channel
     guard, role and member overrides, two-factor rule, audit rows; realtime
     broadcasts and voice room evictions are not ported)
+  - `POST /api/guilds/{guildId}/invite` and `POST /api/guilds/{guildId}/invites`
+    (share/rotate, limited max uses and end time, permissions, two-factor rule
+    on rotate, random 16-hex codes), `GET/POST /api/invites/{code}` (preview,
+    join, use limits, ban and member checks, welcome message) and
+    `GET /api/guilds/{guildId}/audit` (newest first, `before` cursor, actor
+    and target shape)
+  - `PATCH /api/guilds/{guildId}/members/{userId}/nickname`,
+    `PATCH/DELETE /api/guilds/{guildId}/members/{userId}`,
+    `PATCH /api/guilds/{guildId}/members/{userId}/timeout`,
+    `GET /api/guilds/{guildId}/bans`,
+    `PUT/DELETE /api/guilds/{guildId}/bans/{userId}` and
+    `POST /api/guilds/{guildId}/transfer` (nickname cleaning, admin and
+    two-factor rules, self and owner guards, bot rules, timeout choices and
+    audit notes, ban upsert and timeout clearing, ownership transfer; voice
+    and room evictions and broadcasts are not sent)
+  - `GET/POST /api/channels/{channelId}/messages` (paging cursor, channel
+    access, poll result shape, send with media, sticker, Giphy GIF download,
+    AutoMod block/alert/timeout, mention inbox rows, reply alerts, emoji and
+    sticker use counts, requested id and 12-per-10-second limit; broadcasts
+    and bot slash commands are not sent)
+  - `GET /api/channels/{channelId}/access`, `GET /api/messages/{messageId}/replies`,
+    `PATCH/DELETE /api/messages/{messageId}` (edit rules, AutoMod and timeout
+    checks, locked forum posts, delete with role rank, protected owner
+    messages) and `POST /api/messages/{messageId}/reactions` (toggle, timed
+    out and screening checks, reaction role grant/remove)
+  - `GET /api/channels/{channelId}/reaction-roles`,
+    `GET/PUT /api/messages/{messageId}/reaction-roles` and
+    `DELETE /api/messages/{messageId}/reaction-roles/{emoji}`
+  - `GET /api/channels/{channelId}/pins` and `PUT/DELETE /api/messages/{messageId}/pin`
+    (text channel check, `pinMessages` permission, reply and forum guards,
+    50-pin channel cap, pin order and shape)
   - PostgreSQL check and startup migrations when `DATABASE_URL` is set.
 
 Brevo email uses the Node API payload and templates. In email debug mode the
@@ -176,13 +212,28 @@ category and channel writes match Node HTTP status, JSON bodies and database
 rows, but they send no socket events (`guild:update`, channel, role or
 membership broadcasts), do not evict voice rooms on channel delete or
 guild leave/delete, and do not write the Node permission-cache invalidation
-keys. Invites, member moderation (kick, ban, timeout), messages, reactions,
-pins, polls, threads and search routes are not ported. Still Node only:
-the realtime hub and socket closure, `user:update` events, Web Push delivery,
-scheduled-message delivery, the Node mail health cache/alerts/sender list, R2
-backup and migrate scripts, the canonical www redirect, the public page
-limiter, the Stripe webhook raw route, and the non-API frontend, static and SEO
-routes. Duplicate and bracket query values
+keys. Invite and member moderation flows match Node HTTP status, JSON bodies
+and database rows, but they send no socket events (`guild:members`,
+`guild:join`, presence), do not evict voice rooms on kick, ban, timeout or
+transfer, and do not write the Node permission-cache keys. Message routes
+match Node HTTP status, JSON bodies and database rows for lists, access,
+replies, sends, edits, deletes, reactions, reaction roles and pins, but they
+send no realtime broadcasts, no push delivery, no metrics counters and no bot
+slash-command replies. AutoMod rule matching and enforcement (block, alert
+audit row, timeout and timeout row) are ported inside message send and edit;
+AutoMod rule management routes are still Node. Giphy GIF messages fetch and
+store the GIF media with the Node rules, counting bytes while streaming and
+stopping at the 10 MiB cap without buffering the whole body; the offline
+parity check does not call the Giphy network. Message list and audit `limit`,
+`before` query values follow Node `qs` coercion for duplicate keys and bracket
+keys. Fractional values are truncated or ignored in Rust; Node passes them to
+PostgreSQL as a non-integer parameter, which the database rejects. Poll result shapes are included in message lists; poll
+creation routes, thread/forum management, search, calls and direct messages are
+not ported. Still Node only: the realtime hub and socket closure, `user:update`
+events, Web Push delivery, scheduled-message delivery, the Node mail health
+cache/alerts/sender list, R2 backup and migrate scripts, the canonical www
+redirect, the public page limiter, the Stripe webhook raw route, and the
+non-API frontend, static and SEO routes. Duplicate and bracket query values
 for `kind` and `name` follow Node `qs` string coercion. Parity compares chosen
 binary media headers and JSON API headers. The new profile and preference
 routes use the Node JSON body rules: JSON content types only, a 96 KiB cap,
@@ -273,14 +324,17 @@ scheduled 30-per-minute limits. The guild tests cover guild create, update,
 delete and leave, plan caps and the admin two-factor rule, roles, role order,
 role limits, member roles and audit rows, plus categories, channels, forum
 tags, last text channel, permission overrides and two-factor
-rules. The Rust account
+rules. The invite and member tests cover invite share/rotate, limited use,
+preview and join with the welcome message, nickname, role changes, kick
+cleanup, timeout audit notes, bans, audit list, transfer and self guards. The
+message tests cover list flags, send with media, emoji uses, replies and
+reply alerts, mentions, AutoMod block and timeout, edit and delete rules,
+reaction toggling, reaction role grant/remove, pins and pin unpin. The Rust
+account
 parity check adds push/RTC scenarios with a mock Cloudflare TURN server,
-runs draft and scheduled-message flows against Node, and compares guild and
-role flows (create, patch, two-factor rule, plan cap, leave, delete, roles,
-ordering, member roles, audit rows, made-role cap) and category, channel and
-override flows (create, patch, forum tags, last text channel, permissions,
-two-factor rule on category, channel and override writes, delete, audit rows)
-against Node on one database. The edge
+runs draft and scheduled-message flows against Node, and compares guild,
+role, category, channel, override, invite, member moderation, message,
+reaction, reaction role and pin flows against Node on one database. The edge
 tests cover expired and attempt-capped email codes, suspended email verification,
 unverified and limited forgot-password answers, and expired and
 attempt-capped password reset rows. Unit tests cover TOTP RFC vectors,
