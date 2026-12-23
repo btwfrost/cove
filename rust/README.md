@@ -11,11 +11,14 @@ field edits, appearance and server-layout writes, media upload, read and
 range serving, the R2 storage client with signed upload/read/delete, background
 object deletion, the daily media prune job, Web Push subscribe/unsubscribe,
 `GET /api/rtc-config` (Cloudflare TURN with cache, static TURN fallback and
-STUN), drafts, scheduled-message storage, and the Node base `/api` middleware
+STUN), drafts, scheduled-message storage, guild creation and settings, guild
+two-factor rule, roles and member roles, categories, channels and channel
+permission overrides, and the Node base `/api` middleware
 (security headers, cross-site guard, per-IP rate budgets, JSON
-`no-store`/charset and JSON body reader). Bootstrap, messages, calls, push
-delivery, scheduled-message delivery, realtime sockets and the rest of the API
-still live in Node. The web app and Windows `.exe` are still TypeScript/Electron.
+`no-store`/charset and JSON body reader). Bootstrap, messages, calls, invites,
+member moderation, push delivery, scheduled-message delivery, realtime
+sockets and the rest of the API still live in Node. The web app and Windows
+`.exe` are still TypeScript/Electron.
 
 ## Crates
 
@@ -133,6 +136,25 @@ still live in Node. The web app and Windows `.exe` are still TypeScript/Electron
     (signed-in devices with hashed ids and login history, revoke others or
     one device; the database changes, but open sockets are not closed)
   - `GET /api/names/policy`
+  - `POST /api/guilds`, `PATCH/DELETE /api/guilds/{guildId}`,
+    `POST /api/guilds/{guildId}/leave` and
+    `GET/PATCH /api/guilds/{guildId}/admin-2fa` (cleaned and reserved names,
+    plan guild caps 5/10/25, color, icon and banner media ownership, welcome
+    and screening fields, the admin two-factor rule with the owner two-factor
+    check, ownership transfer on leave, delete cleanup, and directory, welcome
+    and member fields in the full guild payload)
+  - `GET/POST /api/guilds/{guildId}/roles`,
+    `PUT /api/guilds/{guildId}/roles/order`,
+    `PATCH/DELETE /api/guilds/{guildId}/roles/{roleId}` and
+    `PUT /api/guilds/{guildId}/members/{userId}/roles` (20 made-role cap,
+    custom permission whitelist, color, hoist, ordering, member role limits,
+    audit rows)
+  - `POST /api/guilds/{guildId}/categories`, `PATCH/DELETE /api/categories/{categoryId}`,
+    `POST /api/guilds/{guildId}/channels`, `PATCH/DELETE /api/channels/{channelId}`
+    and `GET/PUT /api/channels/{channelId}/permissions` (name rules, text,
+    voice and forum kinds, forum tags, category moves, last text channel
+    guard, role and member overrides, two-factor rule, audit rows; realtime
+    broadcasts and voice room evictions are not ported)
   - PostgreSQL check and startup migrations when `DATABASE_URL` is set.
 
 Brevo email uses the Node API payload and templates. In email debug mode the
@@ -149,7 +171,13 @@ configured uploads keep bytes in PostgreSQL and rows that already hold an R2
 key answer 502 as Node does. The base `/api`
 middleware matches Node for security headers and CSP, the cross-site guard,
 per-IP read/write/heavy budgets, `no-store`, JSON charset and the JSON body
-rules, including gzip/deflate inflation before route readers. Still Node only:
+rules, including gzip/deflate inflation before route readers. Guild, role,
+category and channel writes match Node HTTP status, JSON bodies and database
+rows, but they send no socket events (`guild:update`, channel, role or
+membership broadcasts), do not evict voice rooms on channel delete or
+guild leave/delete, and do not write the Node permission-cache invalidation
+keys. Invites, member moderation (kick, ban, timeout), messages, reactions,
+pins, polls, threads and search routes are not ported. Still Node only:
 the realtime hub and socket closure, `user:update` events, Web Push delivery,
 scheduled-message delivery, the Node mail health cache/alerts/sender list, R2
 backup and migrate scripts, the canonical www redirect, the public page
@@ -163,6 +191,8 @@ request.` error for malformed input. A length cap that cuts an astral
 character in the middle stores U+FFFD where Node keeps a lone UTF-16
 surrogate. Scheduled messages with a fractional `sendAt` are truncated in Rust;
 Node passes the value to the PostgreSQL BIGINT insert and that insert fails.
+A finite category `position` above the 32-bit integer range is clamped in
+Rust; Node passes the value to an integer column and that write fails.
 `GET /api/rtc-config` strips one trailing slash from `CF_TURN_API_BASE` like
 Node and uses the raw `CF_TURN_KEY_ID` in its cache key, while trimming the key
 for the request. Push is off after `AppState::new` unless
@@ -239,9 +269,18 @@ origin checks, JSON body rules, gzip/deflate, rate budgets and headers. The acco
 disabled and public-only answers, the RTC route, plus draft and
 scheduled-message validation, permissions, screening, timeouts, mentions,
 pending/blocked DMs, delete ownership and the draft 240-per-minute and
-scheduled 30-per-minute limits. The Rust account
-parity check adds push/RTC scenarios with a mock Cloudflare TURN server and
-runs draft and scheduled-message flows against Node. The edge
+scheduled 30-per-minute limits. The guild tests cover guild create, update,
+delete and leave, plan caps and the admin two-factor rule, roles, role order,
+role limits, member roles and audit rows, plus categories, channels, forum
+tags, last text channel, permission overrides and two-factor
+rules. The Rust account
+parity check adds push/RTC scenarios with a mock Cloudflare TURN server,
+runs draft and scheduled-message flows against Node, and compares guild and
+role flows (create, patch, two-factor rule, plan cap, leave, delete, roles,
+ordering, member roles, audit rows, made-role cap) and category, channel and
+override flows (create, patch, forum tags, last text channel, permissions,
+two-factor rule on category, channel and override writes, delete, audit rows)
+against Node on one database. The edge
 tests cover expired and attempt-capped email codes, suspended email verification,
 unverified and limited forgot-password answers, and expired and
 attempt-capped password reset rows. Unit tests cover TOTP RFC vectors,
@@ -283,8 +322,11 @@ From the repo root with the same `DATABASE_URL`:
   limit hits and `/api/status` skip. An R2 scenario uses a local S3 mock that
   verifies the real SigV4 signature, then compares R2 upload rows, serve and
   range answers, missing-object 404 and background replacement object and row
-  deletion. Sign-up bodies with different generated values are compared after removing
-  ids, usernames, tags and colors, with database state checked separately.
+  deletion. It also compares guild, role, category, channel and permission
+  override flows against Node with matching status codes, JSON bodies, audit
+  rows and database state. Sign-up bodies with different generated values are
+  compared after removing ids, usernames, tags and colors, with database state
+  checked separately.
   CI runs both checks after the Rust tests.
 
 See `docs/RUST_REWRITE_PLAN.md` for the full phases and test gates.

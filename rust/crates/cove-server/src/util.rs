@@ -112,9 +112,18 @@ pub(crate) fn js_string_value(value: Option<&Value>) -> String {
     }
 }
 
-/// Node `clean(text, max)`: remove control bytes, collapse whitespace, trim,
-/// then cap to the JavaScript UTF-16 length.
-pub(crate) fn clean_text(value: &str, max: usize) -> String {
+/// JavaScript `String(value)` for one JSON array entry (`null` becomes
+/// `"null"`; `undefined` cannot occur in parsed JSON arrays).
+pub(crate) fn js_string_exact(value: &Value) -> String {
+    if value.is_null() {
+        "null".to_string()
+    } else {
+        js_string_value(Some(value))
+    }
+}
+
+/// Node `plain(value)`: remove control bytes, collapse whitespace and trim.
+pub(crate) fn plain_text(value: &str) -> String {
     let mut out = String::new();
     let mut pending_space = false;
     for ch in value.chars() {
@@ -134,7 +143,26 @@ pub(crate) fn clean_text(value: &str, max: usize) -> String {
         }
         out.push(ch);
     }
-    crate::auth::truncate_utf16(&out, max)
+    out
+}
+
+/// Node `clean(text, max)`: remove control bytes, collapse whitespace, trim,
+/// then cap to the JavaScript UTF-16 length.
+pub(crate) fn clean_text(value: &str, max: usize) -> String {
+    crate::auth::truncate_utf16(&plain_text(value), max)
+}
+
+/// JavaScript truthiness for a JSON value (`Boolean(value)`).
+pub(crate) fn js_truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number
+            .as_f64()
+            .is_some_and(|value| value != 0.0 && !value.is_nan()),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(_)) | Some(Value::Object(_)) => true,
+    }
 }
 
 /// Node `contactText(value)`: a message body with newlines kept, control bytes
@@ -277,5 +305,8 @@ mod tests {
         assert_eq!(js_string_value(Some(&json!({"a": 1}))), "[object Object]");
         assert_eq!(js_string_value(Some(&json!(true))), "true");
         assert_eq!(js_string_value(None), "");
+        assert_eq!(js_string_exact(&json!(null)), "null");
+        assert_eq!(js_string_exact(&json!(true)), "true");
+        assert_eq!(js_string_exact(&json!(5)), "5");
     }
 }

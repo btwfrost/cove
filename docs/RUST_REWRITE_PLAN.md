@@ -242,9 +242,21 @@ Order by user risk:
      gzip/deflate inflation. Profile `user:update` socket events, realtime
      socket close on logout/password/device changes, the Node mail health
      cache/alerts, the Stripe webhook exempt route, the canonical www redirect
-     and the public page limiter are still Node only.
+     and the public page limiter are still Node only. Guild core routes
+     (`POST /api/guilds`, `PATCH/DELETE /api/guilds/:guildId`, leave and the
+     admin two-factor rule), roles, member roles, categories, channels, forum
+     tags and channel permission overrides are now ported with HTTP, JSON and
+     database parity, including the guild payload and audit rows. Realtime
+     guild, channel, role and membership broadcasts, voice room evictions,
+     permission-cache invalidation, invites, member moderation routes and the
+     channel/member message routes are still Node only.
 2. Guilds, roles, permissions, channels, messages, reactions, pins, polls,
    threads, forums, search, uploads.
+   - **Started:** guild creation and settings, the admin two-factor rule,
+     roles, role ordering, member roles, categories, text/voice/forum
+     channels, forum tags, channel permission overrides and the shared
+     permission helpers are ported. Messages, reactions, pins, polls, threads,
+     search, invites, member moderation and uploads beyond media are not.
 3. Direct messages, group DMs, requests, invites, blocks, push subscriptions
    and missed calls.
    - **Started:** push subscriptions, RTC ICE config, drafts and

@@ -4015,6 +4015,1169 @@ async function compareDraftsScheduledFlows(nodePort, rustPort, cleanupUsernames,
   console.log('ok  drafts and scheduled message routes: Node and Rust match');
 }
 
+function normalizerFor(ws) {
+  return (value) => {
+    const known = ws.known;
+    const walk = (entry) => {
+      if (typeof entry === 'string') {
+        if (known[entry] !== undefined) return known[entry];
+        if (UUID_RE.test(entry)) return '<uuid>';
+        return entry;
+      }
+      if (Array.isArray(entry)) return entry.map(walk);
+      if (entry && typeof entry === 'object') {
+        const out = {};
+        for (const [key, val] of Object.entries(entry)) {
+          if (key === 'inviteCode' && typeof val === 'string') out[key] = '<invite>';
+          else out[key] = walk(val);
+        }
+        return out;
+      }
+      return entry;
+    };
+    return walk(value);
+  };
+}
+
+async function compareSides(label, method, nodePath, rustPath, options = {}) {
+  const {
+    nodeHeaders = {},
+    rustHeaders = {},
+    body,
+    nodeBody,
+    rustBody,
+    normalize = (value) => value,
+    headersCheck = true,
+  } = options;
+  const hasBody = body !== undefined || nodeBody !== undefined || rustBody !== undefined;
+  const encode = (value) => (value === undefined ? undefined : JSON.stringify(value));
+  const headersFor = (headers) => ({
+    ...headers,
+    ...(hasBody ? { 'content-type': 'application/json' } : {}),
+  });
+  const [nodeAnswer, rustAnswer] = await Promise.all([
+    requestApi(nodePortGlobal, nodePath, {
+      method,
+      headers: headersFor(nodeHeaders),
+      body: encode(nodeBody !== undefined ? nodeBody : body),
+    }),
+    requestApi(rustPortGlobal, rustPath, {
+      method,
+      headers: headersFor(rustHeaders),
+      body: encode(rustBody !== undefined ? rustBody : body),
+    }),
+  ]);
+  assert.equal(
+    rustAnswer.status,
+    nodeAnswer.status,
+    `${label}: Rust status ${rustAnswer.status} does not match Node ${nodeAnswer.status} (Node ${JSON.stringify(nodeAnswer.body)}, Rust ${JSON.stringify(rustAnswer.body)})`,
+  );
+  if (headersCheck) {
+    assert.deepEqual(
+      pickHeaders(rustAnswer.headers, API_SECURITY_HEADERS),
+      pickHeaders(nodeAnswer.headers, API_SECURITY_HEADERS),
+      `${label}: Rust JSON headers differ from Node`,
+    );
+  }
+  assert.deepEqual(
+    normalize(rustAnswer.body, 'rust'),
+    normalize(nodeAnswer.body, 'node'),
+    `${label}: Rust JSON differs from Node`,
+  );
+  console.log(`ok  ${label}: Node and Rust match (status ${nodeAnswer.status})`);
+  return { node: nodeAnswer, rust: rustAnswer };
+}
+
+async function seedGuildWorkspace(cleanupUsernames, stamp, label) {
+  const tag = crypto.randomBytes(3).toString('hex');
+  const createdAt = Date.now();
+  const makeUser = async (kind, bot = false) => {
+    const suffix = crypto.randomBytes(2).toString('hex');
+    const username = `gf${label}${kind}${tag}${suffix}`;
+    const id = `rust-gf-${label}-${kind}-${stamp}-${tag}-${suffix}`;
+    const token = `gf-token-${label}-${kind}-${stamp}-${tag}-${suffix}`;
+    cleanupUsernames.push(username);
+    await client.query(
+      `INSERT INTO users
+         (id, username, display_name, password_hash, avatar_color, tag, status, created_at,
+          email, email_verified, plan, is_bot)
+       VALUES ($1, $2, $3, 'x', '#334455', '1234', 'online', $4, $5, TRUE, 'free', $6)`,
+      [id, username, `User ${kind}`, createdAt, `${username}@example.test`, bot],
+    );
+    await client.query(
+      `INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+       VALUES ($1, $2, $3, 'Guild browser', $4)`,
+      [token, id, createdAt, createdAt + 60_000],
+    );
+    return { id, username, cookie: `cove_session=${token}` };
+  };
+  const owner = await makeUser('o');
+  const member = await makeUser('m');
+  const admin = await makeUser('a');
+  const bot = await makeUser('b', true);
+  const outsider = await makeUser('x');
+  const guildId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO guilds
+       (id, name, icon_color, owner_id, created_at, screening_enabled, welcome_message)
+     VALUES ($1, 'Guild Workspace', '#445566', $2, $3, TRUE, 'Welcome here')`,
+    [guildId, owner.id, createdAt],
+  );
+  for (const [who, role, offset] of [
+    [owner, 'owner', 0],
+    [member, 'member', 1],
+    [admin, 'admin', 2],
+    [bot, 'member', 3],
+  ]) {
+    await client.query(
+      `INSERT INTO guild_members (guild_id, user_id, role, joined_at)
+       VALUES ($1, $2, $3, $4)`,
+      [guildId, who.id, role, createdAt + offset],
+    );
+  }
+  const categoryTextId = crypto.randomUUID();
+  const categoryOtherId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO channel_categories (id, guild_id, name, position, created_at)
+     VALUES ($1, $2, 'Text', 1, $3), ($4, $5, 'Other', 2, $6)`,
+    [categoryTextId, guildId, createdAt, categoryOtherId, guildId, createdAt],
+  );
+  const channel = async (name, type, position, extras = {}) => {
+    const id = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO channels
+         (id, guild_id, name, type, topic, position, category_id, forum_tags, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+      [
+        id,
+        guildId,
+        name,
+        type,
+        extras.topic ?? '',
+        position,
+        extras.categoryId ?? null,
+        extras.tags ?? [],
+        createdAt,
+      ],
+    );
+    return id;
+  };
+  const welcomeId = await channel('welcome', 'text', 0, {
+    topic: 'New members appear here. Say hello.',
+  });
+  const generalId = await channel('general', 'text', 1, { categoryId: categoryTextId });
+  const voiceId = await channel('voice', 'voice', 2);
+  const forumId = await channel('forum', 'forum', 3, { tags: ['Help', 'News'] });
+  const hiddenId = await channel('hidden', 'text', 4);
+  await client.query('UPDATE guilds SET welcome_channel_id = $1 WHERE id = $2', [
+    welcomeId,
+    guildId,
+  ]);
+  await client.query(
+    `INSERT INTO channel_overrides (channel_id, role_id, allow, deny)
+     VALUES ($1, 'member', 0, 128)`,
+    [hiddenId],
+  );
+  const roleId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO guild_roles
+       (id, guild_id, name, color, permissions, position, hoist, created_at)
+     VALUES ($1, $2, 'Mods', '#abc123', 5, 110, TRUE, $3)`,
+    [roleId, guildId, createdAt],
+  );
+  await client.query(
+    'INSERT INTO guild_member_roles (guild_id, user_id, role_id) VALUES ($1, $2, $3)',
+    [guildId, member.id, roleId],
+  );
+  const inviteCode = crypto.randomBytes(8).toString('hex');
+  await client.query(
+    'INSERT INTO invites (code, guild_id, created_by, created_at) VALUES ($1, $2, $3, $4)',
+    [inviteCode, guildId, owner.id, createdAt],
+  );
+  const media = async (kind) => {
+    const id = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO media (id, owner_id, kind, mime, size, created_at)
+       VALUES ($1, $2, $3, 'image/png', 10, $4)`,
+      [id, owner.id, kind, createdAt],
+    );
+    return id;
+  };
+  const emojiMediaId = await media('emoji');
+  const stickerMediaId = await media('sticker');
+  const soundMediaId = await media('sound');
+  const iconMediaId = await media('icon');
+  const bannerMediaId = await media('server-banner');
+  const wrongBannerMediaId = await media('banner');
+  const otherIconMediaId = await media('icon');
+  const emojiId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO guild_emojis (id, guild_id, name, media_id, created_by, created_at, position)
+     VALUES ($1, $2, 'wave', $3, $4, $5, 0)`,
+    [emojiId, guildId, emojiMediaId, owner.id, createdAt],
+  );
+  const stickerId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO guild_stickers
+       (id, guild_id, name, description, media_id, created_by, created_at, position)
+     VALUES ($1, $2, 'party', 'Confetti', $3, $4, $5, 0)`,
+    [stickerId, guildId, stickerMediaId, owner.id, createdAt],
+  );
+  const soundId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO guild_sounds (id, guild_id, name, media_id, created_by, created_at, position)
+     VALUES ($1, $2, 'ding', $3, $4, $5, 0)`,
+    [soundId, guildId, soundMediaId, owner.id, createdAt],
+  );
+  const eventId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO guild_events
+       (id, guild_id, channel_id, created_by, title, description, location,
+        starts_at, ends_at, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, 'Game night', '', '', 1000, 2000, 1000, 1000)`,
+    [eventId, guildId, voiceId, owner.id],
+  );
+  const known = {};
+  const mark = (id, name) => {
+    if (id) known[id] = name;
+  };
+  mark(guildId, '<guild>');
+  mark(owner.id, '<owner>');
+  mark(member.id, '<member>');
+  mark(admin.id, '<admin>');
+  mark(bot.id, '<bot>');
+  mark(outsider.id, '<outsider>');
+  for (const [name, user] of [
+    ['owner', owner],
+    ['member', member],
+    ['admin', admin],
+    ['bot', bot],
+    ['outsider', outsider],
+  ]) {
+    mark(user.username, `<username-${name}>`);
+  }
+  mark(welcomeId, '<channel-welcome>');
+  mark(generalId, '<channel-general>');
+  mark(voiceId, '<channel-voice>');
+  mark(forumId, '<channel-forum>');
+  mark(hiddenId, '<channel-hidden>');
+  mark(categoryTextId, '<category-text>');
+  mark(categoryOtherId, '<category-other>');
+  mark(roleId, '<role-mods>');
+  mark(emojiId, '<emoji>');
+  mark(stickerId, '<sticker>');
+  mark(soundId, '<sound>');
+  mark(iconMediaId, '<media-icon>');
+  mark(bannerMediaId, '<media-banner>');
+  for (const [id, url] of [
+    [emojiMediaId, '<url-emoji>'],
+    [stickerMediaId, '<url-sticker>'],
+    [soundMediaId, '<url-sound>'],
+    [iconMediaId, '<url-icon>'],
+    [bannerMediaId, '<url-banner>'],
+  ]) {
+    known[`/api/media/${id}`] = url;
+  }
+  const ws = {
+    owner,
+    member,
+    admin,
+    bot,
+    outsider,
+    guildId,
+    welcomeId,
+    generalId,
+    voiceId,
+    forumId,
+    hiddenId,
+    categoryTextId,
+    categoryOtherId,
+    roleId,
+    emojiId,
+    stickerId,
+    soundId,
+    iconMediaId,
+    bannerMediaId,
+    wrongBannerMediaId,
+    otherIconMediaId,
+    eventId,
+    known,
+    newGuildId: null,
+  };
+  ws.normalize = normalizerFor(ws);
+  return ws;
+}
+
+async function guildAuditRows(guildId) {
+  const rows = await client.query(
+    `SELECT action, target_name, note FROM guild_audit WHERE guild_id = $1
+      ORDER BY action, COALESCE(target_name, ''), COALESCE(note, '')`,
+    [guildId],
+  );
+  return rows.rows.map((row) => [row.action, row.target_name, row.note]);
+}
+
+async function compareGuildFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const nodeWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'n');
+  const rustWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'r');
+  const call = (label, method, pathFn, options = {}) => {
+    const { who = 'owner', body, nodeBody, rustBody, signedOut = false } = options;
+    const nodePath = typeof pathFn === 'function' ? pathFn(nodeWs) : pathFn;
+    const rustPath = typeof pathFn === 'function' ? pathFn(rustWs) : pathFn;
+    return compareSides(label, method, nodePath, rustPath, {
+      nodeHeaders: signedOut ? {} : { cookie: nodeWs[who].cookie },
+      rustHeaders: signedOut ? {} : { cookie: rustWs[who].cookie },
+      body,
+      nodeBody,
+      rustBody,
+      normalize: (value, side) => (side === 'node' ? nodeWs : rustWs).normalize(value),
+    });
+  };
+  const markIds = (label, nodeValue, rustValue) => {
+    assert.match(nodeValue, UUID_RE, `${label}: Node id is not a UUID`);
+    assert.match(rustValue, UUID_RE, `${label}: Rust id is not a UUID`);
+    nodeWs.known[nodeValue] = label;
+    rustWs.known[rustValue] = label;
+  };
+  const rolesPath = (ws) => `/api/guilds/${ws.guildId}/roles`;
+  const newGuildCall = (label, method, suffix, options = {}) =>
+    call(
+      label,
+      method,
+      (ws) => `/api/guilds/${ws.newGuildId}${suffix}`,
+      options,
+    );
+
+  await call('roles signed out', 'GET', rolesPath, { signedOut: true });
+  await call('roles owner list', 'GET', rolesPath);
+  await call('roles member list', 'GET', rolesPath, { who: 'member' });
+  await call('roles outsider list', 'GET', rolesPath, { who: 'outsider' });
+
+  await call('guild create signed out', 'POST', '/api/guilds', {
+    signedOut: true,
+    body: { name: 'Test Server' },
+  });
+  await call('guild create short name', 'POST', '/api/guilds', { body: { name: 'a' } });
+  await call('guild create non-string name', 'POST', '/api/guilds', { body: { name: 5 } });
+  await call('guild create reserved name', 'POST', '/api/guilds', { body: { name: 'cove' } });
+  const created = await call('guild create', 'POST', '/api/guilds', {
+    body: { name: '  New   Server ', iconColor: '#AABBCC' },
+  });
+  const newNodeGuildId = created.node.body.guild.id;
+  const rustNewGuildId = created.rust.body.guild.id;
+  markIds('<new-guild>', newNodeGuildId, rustNewGuildId);
+  nodeWs.newGuildId = newNodeGuildId;
+  rustWs.newGuildId = rustNewGuildId;
+  for (const [side, body] of [
+    ['Node', created.node.body.guild],
+    ['Rust', created.rust.body.guild],
+  ]) {
+    assert.equal(body.name, 'New Server', `${side} new guild name`);
+    assert.equal(body.iconColor, '#AABBCC', `${side} new guild color`);
+    assert.equal(body.role, 'owner', `${side} new guild role`);
+    assert.match(body.inviteCode, /^[0-9a-f]{16}$/, `${side} invite code`);
+    assert.deepEqual(
+      body.channels.map((entry) => entry.name),
+      ['welcome', 'general', 'Lounge'],
+      `${side} default channels`,
+    );
+    assert.equal(body.members[0].permissions.length, 13, `${side} owner permissions`);
+  }
+  const defaultColor = await call('guild create default color', 'POST', '/api/guilds', {
+    body: { name: 'Alpha' },
+  });
+  for (const [side, body] of [
+    ['Node', defaultColor.node.body.guild],
+    ['Rust', defaultColor.rust.body.guild],
+  ]) {
+    assert.equal(body.iconColor, '#ffb27d', `${side} default icon colour`);
+  }
+
+  for (const [ws, guildId] of [
+    [nodeWs, nodeWs.newGuildId],
+    [rustWs, rustWs.newGuildId],
+  ]) {
+    for (const [index, [who, role]] of [
+      ['member', 'member'],
+      ['admin', 'admin'],
+      ['bot', 'member'],
+    ].entries()) {
+      await client.query(
+        `INSERT INTO guild_members (guild_id, user_id, role, joined_at)
+         VALUES ($1, $2, $3, $4)`,
+        [guildId, ws[who].id, role, Date.now() + 10 + index],
+      );
+    }
+  }
+
+  await newGuildCall('guild patch outsider', 'PATCH', '', {
+    who: 'outsider',
+    body: { name: 'Nope' },
+  });
+  await newGuildCall('guild patch member', 'PATCH', '', {
+    who: 'member',
+    body: { name: 'Nope' },
+  });
+  await newGuildCall('guild patch admin rename', 'PATCH', '', {
+    who: 'admin',
+    body: { name: 'Admin Rename' },
+  });
+  await newGuildCall('guild patch non-string name', 'PATCH', '', {
+    who: 'owner',
+    body: { name: 5 },
+  });
+  await newGuildCall('guild patch rule and name', 'PATCH', '', {
+    who: 'owner',
+    body: { requireAdmin2fa: true, iconColor: '#112233', welcomeMessage: '  Hi   there ' },
+  });
+  await newGuildCall('guild patch admin blocked by two-factor', 'PATCH', '', {
+    who: 'admin',
+    body: { name: 'Blocked' },
+  });
+  await newGuildCall('guild admin two-factor get', 'GET', '/admin-2fa', { who: 'admin' });
+  await newGuildCall('guild admin two-factor outsider', 'GET', '/admin-2fa', {
+    who: 'outsider',
+  });
+  await newGuildCall('guild admin two-factor set by admin', 'PATCH', '/admin-2fa', {
+    who: 'admin',
+    body: { require: false },
+  });
+  await newGuildCall('guild admin two-factor set by owner', 'PATCH', '/admin-2fa', {
+    who: 'owner',
+    body: { require: false },
+  });
+  await newGuildCall('guild patch bad icon id', 'PATCH', '', {
+    who: 'owner',
+    body: { iconMediaId: 'not-a-uuid' },
+  });
+  await newGuildCall('guild patch unknown icon', 'PATCH', '', {
+    who: 'owner',
+    body: { iconMediaId: crypto.randomUUID() },
+  });
+  await newGuildCall('guild patch wrong icon kind', 'PATCH', '', {
+    who: 'owner',
+    nodeBody: { iconMediaId: nodeWs.wrongBannerMediaId },
+    rustBody: { iconMediaId: rustWs.wrongBannerMediaId },
+  });
+  await newGuildCall('guild patch icon and banner', 'PATCH', '', {
+    who: 'owner',
+    nodeBody: {
+      iconMediaId: nodeWs.iconMediaId,
+      bannerMediaId: nodeWs.bannerMediaId,
+      welcomeChannelId: nodeWs.welcomeId,
+    },
+    rustBody: {
+      iconMediaId: rustWs.iconMediaId,
+      bannerMediaId: rustWs.bannerMediaId,
+      welcomeChannelId: rustWs.welcomeId,
+    },
+  });
+  await newGuildCall('guild patch wrong banner kind', 'PATCH', '', {
+    who: 'owner',
+    nodeBody: { bannerMediaId: nodeWs.otherIconMediaId },
+    rustBody: { bannerMediaId: rustWs.otherIconMediaId },
+  });
+  await newGuildCall('guild patch bad welcome channel', 'PATCH', '', {
+    who: 'owner',
+    body: { welcomeChannelId: crypto.randomUUID() },
+  });
+  await newGuildCall('guild patch non-uuid welcome', 'PATCH', '', {
+    who: 'owner',
+    body: { welcomeChannelId: 5 },
+  });
+  await newGuildCall('guild patch clear images', 'PATCH', '', {
+    who: 'owner',
+    body: { iconMediaId: null, bannerMediaId: '', welcomeChannelId: null, welcomeMessage: 5 },
+  });
+  await newGuildCall('guild patch array body', 'PATCH', '', {
+    who: 'owner',
+    body: [1, 2],
+  });
+
+  const leaveCreated = await call('guild create for leave', 'POST', '/api/guilds', {
+    body: { name: 'Leave Server' },
+  });
+  const nodeLeaveGuildId = leaveCreated.node.body.guild.id;
+  const rustLeaveGuildId = leaveCreated.rust.body.guild.id;
+  markIds('<leave-guild>', nodeLeaveGuildId, rustLeaveGuildId);
+  nodeWs.leaveGuildId = nodeLeaveGuildId;
+  rustWs.leaveGuildId = rustLeaveGuildId;
+  for (const ws of [nodeWs, rustWs]) {
+    await client.query(
+      `INSERT INTO guild_members (guild_id, user_id, role, joined_at)
+       VALUES ($1, $2, 'member', $3), ($1, $4, 'member', $5)`,
+      [ws.leaveGuildId, ws.member.id, Date.now(), ws.bot.id, Date.now() + 1],
+    );
+  }
+  const leavePath = (ws) => `/api/guilds/${ws.leaveGuildId}/leave`;
+  await call('guild leave outsider', 'POST', leavePath, {
+    who: 'outsider',
+    body: {},
+  });
+  await call('guild leave owner', 'POST', leavePath, { body: {} });
+  for (const [side, ws] of [
+    ['Node', nodeWs],
+    ['Rust', rustWs],
+  ]) {
+    const row = await client.query(
+      `SELECT g.owner_id, m.role FROM guilds g
+         JOIN guild_members m ON m.guild_id = g.id AND m.user_id = $2
+        WHERE g.id = $1`,
+      [ws.leaveGuildId, ws.member.id],
+    );
+    assert.equal(row.rowCount, 1, `${side} leave owner transfer`);
+    assert.equal(row.rows[0].owner_id, ws.member.id, `${side} leave new owner`);
+    assert.equal(row.rows[0].role, 'owner', `${side} leave new role`);
+    const old = await client.query(
+      'SELECT user_id FROM guild_members WHERE guild_id = $1 AND user_id = $2',
+      [ws.leaveGuildId, ws.owner.id],
+    );
+    assert.equal(old.rowCount, 0, `${side} leave old membership`);
+  }
+  await call('guild leave last person', 'POST', leavePath, { who: 'member', body: {} });
+  for (const [side, ws] of [
+    ['Node', nodeWs],
+    ['Rust', rustWs],
+  ]) {
+    const gone = await client.query('SELECT id FROM guilds WHERE id = $1', [ws.leaveGuildId]);
+    assert.equal(gone.rowCount, 0, `${side} leave deletes last guild`);
+  }
+
+  // Guild plan cap: the free plan allows 5 owned servers.
+  await call('guild create plan cap one', 'POST', '/api/guilds', {
+    body: { name: 'Cap One' },
+  });
+  await call('guild create plan cap two', 'POST', '/api/guilds', {
+    body: { name: 'Cap Two' },
+  });
+  await call('guild create plan cap hit', 'POST', '/api/guilds', {
+    body: { name: 'Cap Three' },
+  });
+
+  // Roles on the seeded guild.
+  await call('role create signed out', 'POST', rolesPath, {
+    signedOut: true,
+    body: { name: 'Mods' },
+  });
+  await call('role create member forbidden', 'POST', rolesPath, {
+    who: 'member',
+    body: { name: 'Mods' },
+  });
+  await call('role create blank name', 'POST', rolesPath, { body: { name: '   ' } });
+  await call('role create non-array permissions', 'POST', rolesPath, {
+    body: { name: 'Mods', permissions: 'sendMessages' },
+  });
+  await call('role create non-custom permission', 'POST', rolesPath, {
+    body: { name: 'Mods', permissions: ['manageGuild'] },
+  });
+  await call('role create non-string permission', 'POST', rolesPath, {
+    body: { name: 'Mods', permissions: [5] },
+  });
+  await call('role create null permission', 'POST', rolesPath, {
+    body: { name: 'Mods', permissions: [null] },
+  });
+  const roleOne = await call('role create first', 'POST', rolesPath, {
+    body: {
+      name: ' Mods Two ',
+      color: '#ABCDEF',
+      permissions: ['sendMessages', 'manageMessages', 'sendMessages'],
+      hoist: true,
+    },
+  });
+  const nodeRoleNewId = roleOne.node.body.role.id;
+  const rustRoleNewId = roleOne.rust.body.role.id;
+  markIds('<role-new>', nodeRoleNewId, rustRoleNewId);
+  for (const [side, body] of [
+    ['Node', roleOne.node.body.role],
+    ['Rust', roleOne.rust.body.role],
+  ]) {
+    assert.equal(body.name, 'Mods Two', `${side} new role name`);
+    assert.equal(body.color, '#abcdef', `${side} new role color`);
+    assert.deepEqual(
+      body.permissions,
+      ['sendMessages', 'manageMessages'],
+      `${side} new role permissions`,
+    );
+    assert.equal(body.position, 120, `${side} new role position`);
+    assert.equal(body.hoist, true, `${side} new role hoist`);
+    assert.equal(body.memberCount, 0, `${side} new role count`);
+  }
+  const roleTwo = await call('role create second', 'POST', rolesPath, {
+    body: { name: 'Helpers', color: 'blue', hoist: 'yes' },
+  });
+  const nodeRoleHelperId = roleTwo.node.body.role.id;
+  const rustRoleHelperId = roleTwo.rust.body.role.id;
+  markIds('<role-helper>', nodeRoleHelperId, rustRoleHelperId);
+  for (const [side, body] of [
+    ['Node', roleTwo.node.body.role],
+    ['Rust', roleTwo.rust.body.role],
+  ]) {
+    assert.equal(body.color, '#9aa4b2', `${side} fallback role color`);
+    assert.equal(body.position, 130, `${side} second role position`);
+    assert.equal(body.hoist, false, `${side} strict hoist`);
+  }
+  const rolePatchPath = (idKey) => (ws) => `/api/guilds/${ws.guildId}/roles/${ws[idKey]}`;
+  nodeWs.roleNewId = nodeRoleNewId;
+  rustWs.roleNewId = rustRoleNewId;
+  nodeWs.roleHelperId = nodeRoleHelperId;
+  rustWs.roleHelperId = rustRoleHelperId;
+  await call('role patch unknown', 'PATCH', (ws) => `/api/guilds/${ws.guildId}/roles/${crypto.randomUUID()}`, {
+    body: { name: 'Nope' },
+  });
+  await call('role patch null name', 'PATCH', rolePatchPath('roleNewId'), {
+    body: { name: null },
+  });
+  await call('role patch fields', 'PATCH', rolePatchPath('roleNewId'), {
+    body: { name: ' Crew ', color: 'bad', permissions: ['addReactions'] },
+  });
+  await call('role patch keeps permissions', 'PATCH', rolePatchPath('roleNewId'), {
+    body: { hoist: false },
+  });
+  await call('role patch color only', 'PATCH', rolePatchPath('roleHelperId'), {
+    body: { color: '#00FF00' },
+  });
+  await call('role patch non-custom permission', 'PATCH', rolePatchPath('roleHelperId'), {
+    body: { permissions: ['viewChannel'] },
+  });
+  const orderPath = (ws) => `/api/guilds/${ws.guildId}/roles/order`;
+  await call('role order member forbidden', 'PUT', orderPath, {
+    who: 'member',
+    body: { ids: [] },
+  });
+  await call('role order non-array', 'PUT', orderPath, { body: { ids: 'nope' } });
+  await call('role order partial', 'PUT', orderPath, {
+    nodeBody: { ids: [nodeWs.roleNewId] },
+    rustBody: { ids: [rustWs.roleNewId] },
+  });
+  await call('role order full', 'PUT', orderPath, {
+    nodeBody: { ids: [nodeWs.roleNewId, nodeWs.roleId, nodeWs.roleHelperId, nodeWs.roleNewId] },
+    rustBody: { ids: [rustWs.roleNewId, rustWs.roleId, rustWs.roleHelperId, rustWs.roleNewId] },
+  });
+  await call('role list after order', 'GET', rolesPath);
+  for (const [side, ws] of [
+    ['Node', nodeWs],
+    ['Rust', rustWs],
+  ]) {
+    const rows = await client.query(
+      'SELECT id, position FROM guild_roles WHERE guild_id = $1 ORDER BY position DESC',
+      [ws.guildId],
+    );
+    assert.deepEqual(
+      rows.rows.map((row) => row.position),
+      [30, 20, 10],
+      `${side} role order positions`,
+    );
+  }
+  const memberRolesPath = (ws) => `/api/guilds/${ws.guildId}/members/${ws.member.id}/roles`;
+  const botRolesPath = (ws) => `/api/guilds/${ws.guildId}/members/${ws.bot.id}/roles`;
+  const outsiderRolesPath = (ws) =>
+    `/api/guilds/${ws.guildId}/members/${ws.outsider.id}/roles`;
+  await call('member roles member forbidden', 'PUT', memberRolesPath, {
+    who: 'member',
+    body: { roleIds: [] },
+  });
+  await call('member roles outsider target', 'PUT', outsiderRolesPath, {
+    body: { roleIds: [] },
+  });
+  await call('member roles non-array', 'PUT', memberRolesPath, { body: { roleIds: 'x' } });
+  await call('member roles too many', 'PUT', memberRolesPath, {
+    body: { roleIds: Array.from({ length: 21 }, () => crypto.randomUUID()) },
+  });
+  await call('member roles bot target', 'PUT', botRolesPath, {
+    nodeBody: { roleIds: [nodeWs.roleId] },
+    rustBody: { roleIds: [rustWs.roleId] },
+  });
+  await call('member roles unknown role', 'PUT', memberRolesPath, {
+    body: { roleIds: [crypto.randomUUID()] },
+  });
+  await call('member roles assign', 'PUT', memberRolesPath, {
+    nodeBody: { roleIds: [nodeWs.roleId, nodeWs.roleNewId, nodeWs.roleId] },
+    rustBody: { roleIds: [rustWs.roleId, rustWs.roleNewId, rustWs.roleId] },
+  });
+  await call('role list after assign', 'GET', rolesPath);
+  for (const [side, ws] of [
+    ['Node', nodeWs],
+    ['Rust', rustWs],
+  ]) {
+    const rows = await client.query(
+      'SELECT role_id FROM guild_member_roles WHERE guild_id = $1 AND user_id = $2 ORDER BY role_id',
+      [ws.guildId, ws.member.id],
+    );
+    const expected = [ws.roleId, ws.roleNewId].map((roleId) => roleId).sort();
+    assert.deepEqual(
+      rows.rows.map((row) => row.role_id).sort(),
+      expected,
+      `${side} member role rows`,
+    );
+  }
+  await call('role delete unknown', 'DELETE', (ws) =>
+    `/api/guilds/${ws.guildId}/roles/${crypto.randomUUID()}`,
+  );
+  await call('role delete member forbidden', 'DELETE', rolePatchPath('roleNewId'), {
+    who: 'member',
+  });
+  await call('role delete', 'DELETE', rolePatchPath('roleNewId'));
+  for (const [side, ws] of [
+    ['Node', nodeWs],
+    ['Rust', rustWs],
+  ]) {
+    const left = await client.query(
+      'SELECT role_id FROM guild_member_roles WHERE guild_id = $1 AND role_id = $2',
+      [ws.guildId, ws.roleNewId],
+    );
+    assert.equal(left.rowCount, 0, `${side} role delete clears assignments`);
+  }
+  await call('role list after delete', 'GET', rolesPath);
+  assert.deepEqual(
+    await guildAuditRows(nodeWs.guildId),
+    await guildAuditRows(rustWs.guildId),
+    'guild audit rows differ between Node and Rust',
+  );
+
+  // Delete the new guild.
+  await call('guild delete missing', 'DELETE', `/api/guilds/${crypto.randomUUID()}`);
+  await newGuildCall('guild delete member forbidden', 'DELETE', '', { who: 'member' });
+  await newGuildCall('guild delete owner', 'DELETE', '');
+  for (const [side, guildId] of [
+    ['Node', nodeWs.newGuildId],
+    ['Rust', rustWs.newGuildId],
+  ]) {
+    const gone = await client.query('SELECT id FROM guilds WHERE id = $1', [guildId]);
+    assert.equal(gone.rowCount, 0, `${side} guild delete`);
+  }
+  // Made-role cap: a server can hold 20 made roles. Two exist now.
+  for (let i = 1; i <= 18; i += 1) {
+    for (const [side, ws, port] of [
+      ['Node', nodeWs, nodePort],
+      ['Rust', rustWs, rustPort],
+    ]) {
+      const payload = JSON.stringify({ name: `Extra ${i}` });
+      const answer = await requestApi(port, `/api/guilds/${ws.guildId}/roles`, {
+        method: 'POST',
+        headers: {
+          cookie: ws.owner.cookie,
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(payload),
+        },
+        body: payload,
+      });
+      assert.equal(answer.status, 201, `${side} extra role ${i} created`);
+    }
+  }
+  await call('role create cap hit', 'POST', rolesPath, {
+    body: { name: 'Over Cap' },
+  });
+  console.log('ok  guild and role routes: Node and Rust match');
+}
+
+async function compareChannelFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const nodeWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'cn');
+  const rustWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'cr');
+  const wsFor = (side) => (side === 'node' ? nodeWs : rustWs);
+  const call = (label, method, pathFn, options = {}) => {
+    const { who = 'owner', body, nodeBody, rustBody, signedOut = false } = options;
+    return compareSides(
+      label,
+      method,
+      typeof pathFn === 'function' ? pathFn(nodeWs) : pathFn,
+      typeof pathFn === 'function' ? pathFn(rustWs) : pathFn,
+      {
+        nodeHeaders: signedOut ? {} : { cookie: nodeWs[who].cookie },
+        rustHeaders: signedOut ? {} : { cookie: rustWs[who].cookie },
+        body,
+        nodeBody,
+        rustBody,
+        normalize: (value, side) => wsFor(side).normalize(value),
+      },
+    );
+  };
+  const markIds = (label, nodeValue, rustValue) => {
+    assert.match(nodeValue, UUID_RE, `${label}: Node id`);
+    assert.match(rustValue, UUID_RE, `${label}: Rust id`);
+    nodeWs.known[nodeValue] = label;
+    rustWs.known[rustValue] = label;
+  };
+  const categoryNewPath = (ws) => `/api/categories/${ws.newCategoryId}`;
+  const channelNewPath = (ws) => `/api/channels/${ws.chatId}`;
+  const channelSuffix = (key, suffix) => (ws) => `/api/channels/${ws[key]}${suffix}`;
+  const categoriesCreate = (ws) => `/api/guilds/${ws.guildId}/categories`;
+  const channelsCreate = (ws) => `/api/guilds/${ws.guildId}/channels`;
+
+  await call('category create signed out', 'POST', categoriesCreate, {
+    signedOut: true,
+    body: { name: 'Text' },
+  });
+  await call('category create member forbidden', 'POST', categoriesCreate, {
+    who: 'member',
+    body: { name: 'Text' },
+  });
+  await call('category create blank name', 'POST', categoriesCreate, {
+    body: { name: '   ' },
+  });
+  const categoryCreated = await call('category create', 'POST', categoriesCreate, {
+    body: { name: '  Text  ' },
+  });
+  const nodeCategoryId = categoryCreated.node.body.category.id;
+  const rustCategoryId = categoryCreated.rust.body.category.id;
+  markIds('<category-new>', nodeCategoryId, rustCategoryId);
+  nodeWs.newCategoryId = nodeCategoryId;
+  rustWs.newCategoryId = rustCategoryId;
+  for (const [side, body] of [
+    ['Node', categoryCreated.node.body.category],
+    ['Rust', categoryCreated.rust.body.category],
+  ]) {
+    assert.equal(body.name, 'Text', `${side} category name`);
+    assert.equal(body.position, 3, `${side} category position`);
+  }
+  await call('category patch fields', 'PATCH', categoryNewPath, {
+    body: { name: 'Voice', position: 3.9 },
+  });
+  await call('category patch blank name', 'PATCH', categoryNewPath, {
+    body: { name: '  ', position: -1 },
+  });
+  await call('category patch bad position', 'PATCH', categoryNewPath, {
+    body: { position: 'bad' },
+  });
+  await call('category patch negative position', 'PATCH', categoryNewPath, {
+    body: { position: -1 },
+  });
+  await call('category patch null position', 'PATCH', categoryNewPath, {
+    body: { position: null },
+  });
+  await call('category patch unknown', 'PATCH', `/api/categories/${crypto.randomUUID()}`, {
+    body: { name: 'Nope' },
+  });
+
+  await call('channel create signed out', 'POST', channelsCreate, {
+    signedOut: true,
+    body: { name: 'chat' },
+  });
+  await call('channel create member forbidden', 'POST', channelsCreate, {
+    who: 'member',
+    body: { name: 'chat' },
+  });
+  await call('channel create bad name', 'POST', channelsCreate, {
+    body: { name: '!!!' },
+  });
+  const chatCreated = await call('channel create text', 'POST', channelsCreate, {
+    nodeBody: {
+      name: '  Chat  Room! ',
+      categoryId: nodeWs.newCategoryId,
+      forumTags: ['ignored'],
+    },
+    rustBody: {
+      name: '  Chat  Room! ',
+      categoryId: rustWs.newCategoryId,
+      forumTags: ['ignored'],
+    },
+  });
+  const nodeChatId = chatCreated.node.body.channel.id;
+  const rustChatId = chatCreated.rust.body.channel.id;
+  markIds('<channel-new>', nodeChatId, rustChatId);
+  nodeWs.chatId = nodeChatId;
+  rustWs.chatId = rustChatId;
+  for (const [side, body] of [
+    ['Node', chatCreated.node.body.channel],
+    ['Rust', chatCreated.rust.body.channel],
+  ]) {
+    assert.equal(body.name, 'chat-room', `${side} channel name`);
+    assert.equal(body.type, 'text', `${side} channel type`);
+    assert.equal(body.topic, '', `${side} channel topic`);
+    assert.deepEqual(body.forumTags, [], `${side} text channel tags`);
+  }
+  const voiceCreated = await call('channel create voice', 'POST', channelsCreate, {
+    body: { name: '  Gaming  Voice ', type: 'voice' },
+  });
+  const nodeVoiceNewId = voiceCreated.node.body.channel.id;
+  const rustVoiceNewId = voiceCreated.rust.body.channel.id;
+  markIds('<channel-voice2>', nodeVoiceNewId, rustVoiceNewId);
+  nodeWs.voiceNewId = nodeVoiceNewId;
+  rustWs.voiceNewId = rustVoiceNewId;
+  await call('channel create stage', 'POST', channelsCreate, {
+    body: { name: 'Stage One', type: 'stage' },
+  });
+  const forumCreated = await call('channel create forum', 'POST', channelsCreate, {
+    body: { name: 'Help Forum', type: 'forum', forumTags: ['Help', 'help', ' News '] },
+  });
+  const nodeForumNewId = forumCreated.node.body.channel.id;
+  const rustForumNewId = forumCreated.rust.body.channel.id;
+  markIds('<channel-forum2>', nodeForumNewId, rustForumNewId);
+  nodeWs.forumNewId = nodeForumNewId;
+  rustWs.forumNewId = rustForumNewId;
+  for (const [side, body] of [
+    ['Node', forumCreated.node.body.channel],
+    ['Rust', forumCreated.rust.body.channel],
+  ]) {
+    assert.deepEqual(body.forumTags, ['Help', 'News'], `${side} forum tags`);
+  }
+  await call('channel create forum bad tags', 'POST', channelsCreate, {
+    body: { name: 'Bad Forum', type: 'forum', forumTags: 'Help' },
+  });
+  await call('channel create forum long tag', 'POST', channelsCreate, {
+    body: { name: 'Long Tag', type: 'forum', forumTags: ['a'.repeat(25)] },
+  });
+  await call('channel create forum too many tags', 'POST', channelsCreate, {
+    body: {
+      name: 'Many Tags',
+      type: 'forum',
+      forumTags: Array.from({ length: 11 }, (_, index) => `tag${index}`),
+    },
+  });
+  await call('channel create unknown category', 'POST', channelsCreate, {
+    body: { name: 'Bad Category', categoryId: crypto.randomUUID() },
+  });
+  await call('channel create loose category', 'POST', channelsCreate, {
+    body: { name: 'Loose', categoryId: 'not-a-uuid' },
+  });
+
+  await call('channel patch signed out', 'PATCH', channelNewPath, {
+    signedOut: true,
+    body: { name: 'No' },
+  });
+  await call('channel patch member forbidden', 'PATCH', channelNewPath, {
+    who: 'member',
+    body: { name: 'No' },
+  });
+  await call('channel patch unknown', 'PATCH', `/api/channels/${crypto.randomUUID()}`, {
+    body: { name: 'No' },
+  });
+  await call('channel patch non-string name', 'PATCH', channelNewPath, {
+    body: { name: 5 },
+  });
+  await call('channel patch text with forum tags', 'PATCH', channelNewPath, {
+    body: { name: 'New Chat', topic: '  Topic  here  ', forumTags: [] },
+  });
+  for (const [side, ws] of [
+    ['Node', nodeWs],
+    ['Rust', rustWs],
+  ]) {
+    const row = await client.query('SELECT name, topic FROM channels WHERE id = $1', [ws.chatId]);
+    assert.deepEqual(
+      row.rows[0],
+      { name: 'new-chat', topic: 'Topic here' },
+      `${side} partial channel save before tag error`,
+    );
+  }
+  await call('channel patch topic', 'PATCH', channelNewPath, {
+    body: { topic: ' Notes ' },
+  });
+  await call('channel patch forum', 'PATCH', channelSuffix('forumNewId', ''), {
+    body: { name: 'Forum Two', topic: ' Notes ', forumTags: ['A', 'B', 'a'] },
+  });
+  await call('channel patch forum clear tags', 'PATCH', channelSuffix('forumNewId', ''), {
+    body: { forumTags: null },
+  });
+  await call('channel patch bad category', 'PATCH', channelNewPath, {
+    body: { categoryId: 'bad' },
+  });
+  await call('channel patch unknown category', 'PATCH', channelNewPath, {
+    body: { categoryId: crypto.randomUUID() },
+  });
+
+  const permissionsPath = channelSuffix('generalId', '/permissions');
+  await call('channel permissions signed out', 'GET', permissionsPath, { signedOut: true });
+  await call('channel permissions member', 'GET', permissionsPath, { who: 'member' });
+  await call('channel permissions outsider', 'GET', permissionsPath, { who: 'outsider' });
+  await call('channel permissions hidden member', 'GET', channelSuffix('hiddenId', '/permissions'), {
+    who: 'member',
+  });
+  await call('channel permissions unknown', 'GET', `/api/channels/${crypto.randomUUID()}/permissions`);
+  await call('channel permissions put member forbidden', 'PUT', permissionsPath, {
+    who: 'member',
+    body: { roleId: 'member', allow: [] },
+  });
+  await call('channel permissions put admin role', 'PUT', permissionsPath, {
+    body: { roleId: 'admin', allow: [] },
+  });
+  await call('channel permissions put unknown role', 'PUT', permissionsPath, {
+    body: { roleId: 'missing-role', allow: [] },
+  });
+  const overridePut = await call('channel permissions put role', 'PUT', permissionsPath, {
+    nodeBody: {
+      roleId: nodeWs.roleId,
+      allow: ['sendMessages', 'manageGuild', 'sendMessages'],
+      deny: ['viewChannel', 'bogus'],
+    },
+    rustBody: {
+      roleId: rustWs.roleId,
+      allow: ['sendMessages', 'manageGuild', 'sendMessages'],
+      deny: ['viewChannel', 'bogus'],
+    },
+  });
+  for (const [side, body] of [
+    ['Node', overridePut.node.body.override],
+    ['Rust', overridePut.rust.body.override],
+  ]) {
+    assert.deepEqual(body.allow, ['sendMessages', 'sendMessages'], `${side} override allow`);
+    assert.deepEqual(body.deny, ['viewChannel'], `${side} override deny`);
+  }
+  for (const [side, ws] of [
+    ['Node', nodeWs],
+    ['Rust', rustWs],
+  ]) {
+    const row = await client.query(
+      'SELECT allow, deny FROM channel_overrides WHERE channel_id = $1 AND role_id = $2',
+      [ws.generalId, ws.roleId],
+    );
+    assert.deepEqual(row.rows[0], { allow: 1, deny: 128 }, `${side} override row`);
+  }
+  await call('channel permissions after deny', 'GET', permissionsPath, { who: 'member' });
+  await call('channel permissions owner view', 'GET', permissionsPath);
+  await call('channel permissions clear member override', 'PUT', permissionsPath, {
+    body: { roleId: 'member', allow: [], deny: [] },
+  });
+  await call('channel permissions clear role override', 'PUT', permissionsPath, {
+    nodeBody: { roleId: nodeWs.roleId, allow: [], deny: [] },
+    rustBody: { roleId: rustWs.roleId, allow: [], deny: [] },
+  });
+  for (const [side, ws] of [
+    ['Node', nodeWs],
+    ['Rust', rustWs],
+  ]) {
+    const row = await client.query(
+      'SELECT allow, deny FROM channel_overrides WHERE channel_id = $1 AND role_id = $2',
+      [ws.generalId, ws.roleId],
+    );
+    assert.equal(row.rowCount, 0, `${side} cleared override row`);
+  }
+  await call('channel permissions restored', 'GET', permissionsPath, { who: 'member' });
+
+  await call('category delete', 'DELETE', categoryNewPath);
+  for (const [side, ws] of [
+    ['Node', nodeWs],
+    ['Rust', rustWs],
+  ]) {
+    const row = await client.query('SELECT category_id FROM channels WHERE id = $1', [ws.chatId]);
+    assert.equal(row.rows[0].category_id, null, `${side} category delete clears channel link`);
+  }
+  await call('channel patch category after delete', 'PATCH', channelNewPath, {
+    nodeBody: { categoryId: nodeWs.categoryTextId },
+    rustBody: { categoryId: rustWs.categoryTextId },
+  });
+  await call('channel patch clear category', 'PATCH', channelNewPath, {
+    body: { categoryId: null },
+  });
+
+  await call('channel delete member forbidden', 'DELETE', channelSuffix('voiceId', ''), {
+    who: 'member',
+  });
+  await call('channel delete voice', 'DELETE', channelSuffix('voiceId', ''));
+  for (const [side, ws] of [
+    ['Node', nodeWs],
+    ['Rust', rustWs],
+  ]) {
+    const row = await client.query('SELECT channel_id, location FROM guild_events WHERE id = $1', [
+      ws.eventId,
+    ]);
+    assert.deepEqual(
+      row.rows[0],
+      { channel_id: null, location: 'Removed channel' },
+      `${side} event moved after channel delete`,
+    );
+    const gone = await client.query('SELECT id FROM channels WHERE id = $1', [ws.voiceId]);
+    assert.equal(gone.rowCount, 0, `${side} voice channel deleted`);
+  }
+
+  // A fresh guild keeps at least one text channel.
+  const fresh = await call('channel limit guild create', 'POST', '/api/guilds', {
+    body: { name: 'Fresh Server' },
+  });
+  const nodeFreshId = fresh.node.body.guild.id;
+  const rustFreshId = fresh.rust.body.guild.id;
+  nodeWs.known[nodeFreshId] = '<fresh-guild>';
+  rustWs.known[rustFreshId] = '<fresh-guild>';
+  // Delete text channels through the API on each side, then try the last.
+  for (const [side, ws, guildId, guildBody] of [
+    ['Node', nodeWs, nodeFreshId, fresh.node.body.guild],
+    ['Rust', rustWs, rustFreshId, fresh.rust.body.guild],
+  ]) {
+    const textChannels = guildBody.channels.filter((channel) => channel.type === 'text');
+    for (const channel of textChannels.slice(1)) {
+      const response = await requestApi(
+        side === 'Node' ? nodePort : rustPort,
+        `/api/channels/${channel.id}`,
+        { method: 'DELETE', headers: { cookie: ws.owner.cookie } },
+      );
+      assert.equal(response.status, 200, `${side} delete fresh text channel`);
+    }
+    const last = await requestApi(
+      side === 'Node' ? nodePort : rustPort,
+      `/api/channels/${textChannels[0].id}`,
+      { method: 'DELETE', headers: { cookie: ws.owner.cookie } },
+    );
+    assert.equal(last.status, 400, `${side} last text channel kept`);
+    assert.deepEqual(last.body, { error: 'Keep at least one text channel.' });
+  }
+  for (const [side, guildId] of [
+    ['Node', nodeFreshId],
+    ['Rust', rustFreshId],
+  ]) {
+    const remaining = await client.query(
+      "SELECT COUNT(*)::int AS n FROM channels WHERE guild_id = $1 AND type = 'text'",
+      [guildId],
+    );
+    assert.equal(remaining.rows[0].n, 1, `${side} fresh guild keeps one text channel`);
+  }
+
+  // The owner's two-factor rule blocks an admin without two-factor.
+  await call(
+    'channel two-factor enable rule',
+    'PATCH',
+    (ws) => `/api/guilds/${ws.guildId}/admin-2fa`,
+    { body: { require: true } },
+  );
+  await call('channel two-factor admin blocked', 'POST', channelsCreate, {
+    who: 'admin',
+    body: { name: 'blocked' },
+  });
+  await call('category two-factor admin create blocked', 'POST', categoriesCreate, {
+    who: 'admin',
+    body: { name: 'Blocked' },
+  });
+  await call(
+    'category two-factor admin patch blocked',
+    'PATCH',
+    (ws) => `/api/categories/${ws.categoryTextId}`,
+    { who: 'admin', body: { name: 'Blocked' } },
+  );
+  await call(
+    'category two-factor admin delete blocked',
+    'DELETE',
+    (ws) => `/api/categories/${ws.categoryOtherId}`,
+    { who: 'admin' },
+  );
+  await call('channel two-factor admin patch blocked', 'PATCH', channelSuffix('chatId', ''), {
+    who: 'admin',
+    body: { name: 'Blocked' },
+  });
+  await call('channel two-factor admin delete blocked', 'DELETE', channelSuffix('chatId', ''), {
+    who: 'admin',
+  });
+  await call(
+    'override two-factor admin put blocked',
+    'PUT',
+    (ws) => `/api/channels/${ws.generalId}/permissions`,
+    {
+      who: 'admin',
+      nodeBody: { roleId: nodeWs.roleId, allow: ['sendMessages'], deny: [] },
+      rustBody: { roleId: rustWs.roleId, allow: ['sendMessages'], deny: [] },
+    },
+  );
+  for (const ws of [nodeWs, rustWs]) {
+    await client.query('UPDATE users SET totp_enabled = TRUE WHERE id = $1', [ws.admin.id]);
+  }
+  await call('channel two-factor admin allowed', 'POST', channelsCreate, {
+    who: 'admin',
+    body: { name: 'allowed' },
+  });
+  assert.deepEqual(
+    await guildAuditRows(nodeWs.guildId),
+    await guildAuditRows(rustWs.guildId),
+    'channel audit rows differ between Node and Rust',
+  );
+  console.log('ok  category, channel and override routes: Node and Rust match');
+}
+
 const scenarios = [
   { label: 'default config', env: { COVE_PERM_CACHE_MS: '0' } },
   {
@@ -4107,6 +5270,8 @@ try {
         await compareRegisterParity(nodePort, rustPort, cleanupUsernames);
         await comparePushAndRtcDefault(nodePort, rustPort, { headers });
         await compareDraftsScheduledFlows(nodePort, rustPort, cleanupUsernames, stamp);
+        await compareGuildFlows(nodePort, rustPort, cleanupUsernames, stamp);
+        await compareChannelFlows(nodePort, rustPort, cleanupUsernames, stamp);
       }
       if (scenario.label === 'scheme-less origin') {
         await compareEmailFlows(nodePort, rustPort, cleanupUsernames);

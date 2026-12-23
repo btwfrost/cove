@@ -4,16 +4,16 @@
 
 use crate::auth::{auth_account, error};
 use crate::now_ms;
+use crate::perms;
 use crate::AppState;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use sqlx::PgPool;
+use std::collections::{HashMap, HashSet};
 
 pub(crate) const VIEW_CHANNEL_BIT: i64 = 128;
 pub(crate) const SEND_MESSAGES_BIT: i64 = 1;
 pub(crate) const MENTION_EVERYONE_BIT: i64 = 64;
-const BASE_BITS_OWNER_OR_ADMIN: i64 = 8191;
-const BASE_BITS_MEMBER: i64 = 1159;
 
 #[derive(Debug, Clone)]
 pub(crate) struct Access {
@@ -50,7 +50,7 @@ pub(crate) async fn signed_user(
     Ok((pool, account.user_id))
 }
 
-async fn permissions_for(
+pub(crate) async fn permissions_for(
     pool: &PgPool,
     guild_id: &str,
     user_id: &str,
@@ -73,15 +73,142 @@ async fn permissions_for(
     let Some((role, extra)) = row else {
         return Ok(None);
     };
-    let base = if role == "owner" || role == "admin" {
-        BASE_BITS_OWNER_OR_ADMIN
-    } else {
-        BASE_BITS_MEMBER
-    };
     Ok(Some(Access {
+        bits: perms::base_bits(&role) | extra.unwrap_or(0),
         role,
-        bits: base | extra.unwrap_or(0),
     }))
+}
+
+/// Node `guildAccess`: membership plus one permission, or the Node
+/// status and message.
+pub(crate) async fn guild_access(
+    pool: &PgPool,
+    guild_id: &str,
+    user_id: &str,
+    permission: &str,
+) -> Result<Result<Access, (StatusCode, &'static str)>, sqlx::Error> {
+    let Some(mine) = permissions_for(pool, guild_id, user_id).await? else {
+        return Ok(Err((StatusCode::NOT_FOUND, "Server not found.")));
+    };
+    let allowed = match perms::permission_bit(permission) {
+        Some(bit) => mine.bits & bit != 0,
+        None => perms::role_has_permission(&mine.role, permission),
+    };
+    if !allowed {
+        return Ok(Err((
+            StatusCode::FORBIDDEN,
+            perms::denied(permission).unwrap_or("You cannot do that."),
+        )));
+    }
+    Ok(Ok(mine))
+}
+
+/// The Node `adminNeedsTwoFactor` rule: when the owner turns the rule on, an
+/// admin or made-role holder without two-factor sign-in is blocked.
+pub(crate) async fn admin_needs_two_factor(
+    pool: &PgPool,
+    guild_id: &str,
+    access: &Access,
+    totp_enabled: bool,
+) -> Result<Option<&'static str>, sqlx::Error> {
+    if totp_enabled || access.role == perms::ROLE_OWNER {
+        return Ok(None);
+    }
+    let elevated = access.role == perms::ROLE_ADMIN || (access.bits & perms::TWO_FACTOR_BITS) != 0;
+    if !elevated {
+        return Ok(None);
+    }
+    let required: Option<bool> =
+        sqlx::query_scalar("SELECT require_admin_2fa FROM guilds WHERE id = $1")
+            .bind(guild_id)
+            .fetch_optional(pool)
+            .await?;
+    if required.unwrap_or(false) {
+        Ok(Some(
+            "This server asks admins to turn on two-factor sign-in first. Account, then Security.",
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
+pub(crate) async fn account_totp_enabled(
+    pool: &PgPool,
+    user_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let row: Option<bool> = sqlx::query_scalar("SELECT totp_enabled FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.unwrap_or(false))
+}
+
+pub(crate) async fn account_plan(pool: &PgPool, user_id: &str) -> Result<String, sqlx::Error> {
+    let row: Option<String> = sqlx::query_scalar("SELECT plan FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.unwrap_or_else(|| "free".to_string()))
+}
+
+/// Node `viewableChannelIds`: the channels this member can see, in one pass.
+pub(crate) async fn viewable_channel_ids(
+    pool: &PgPool,
+    ids: &[String],
+    guild_id: &str,
+    user_id: &str,
+    known: Option<&Access>,
+) -> Result<HashSet<String>, sqlx::Error> {
+    let mut unique: Vec<String> = Vec::new();
+    let mut seen = HashSet::new();
+    for id in ids {
+        if !id.is_empty() && seen.insert(id.clone()) {
+            unique.push(id.clone());
+        }
+    }
+    if unique.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let owned = match known {
+        Some(access) => Some(access.clone()),
+        None => permissions_for(pool, guild_id, user_id).await?,
+    };
+    let Some(mine) = owned else {
+        return Ok(HashSet::new());
+    };
+    if mine.role == perms::ROLE_OWNER || mine.role == perms::ROLE_ADMIN {
+        return Ok(unique.into_iter().collect());
+    }
+    let rows: Vec<(String, i32, i32)> = sqlx::query_as(
+        "SELECT o.channel_id, o.allow, o.deny
+           FROM channel_overrides o
+           LEFT JOIN guild_roles r ON r.id = o.role_id AND r.guild_id = $3
+          WHERE o.channel_id = ANY($1::text[])
+            AND (o.role_id = $2
+              OR o.role_id IN (
+                SELECT role_id FROM guild_member_roles WHERE guild_id = $3 AND user_id = $4
+              ))
+          ORDER BY o.channel_id,
+            CASE WHEN o.role_id = $2 THEN 0 ELSE 1 END,
+            r.position ASC, r.created_at ASC",
+    )
+    .bind(&unique)
+    .bind(&mine.role)
+    .bind(guild_id)
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    let mut started: HashMap<String, i64> = unique.into_iter().map(|id| (id, mine.bits)).collect();
+    for (channel_id, allow, deny) in rows {
+        if let Some(bits) = started.get_mut(&channel_id) {
+            *bits = (*bits | allow as i64) & !(deny as i64);
+        }
+    }
+    Ok(started
+        .into_iter()
+        .filter(|(_, bits)| bits & VIEW_CHANNEL_BIT != 0)
+        .map(|(id, _)| id)
+        .collect())
 }
 
 /// Channel permission bits after base overrides and made-role overrides.

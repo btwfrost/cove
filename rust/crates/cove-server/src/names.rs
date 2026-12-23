@@ -1,6 +1,6 @@
 //! Name rules for people and the public name policy, ported from Node.
 
-use crate::util::{js_len, js_trim, js_whitespace};
+use crate::util::{js_len, js_trim, plain_text};
 use axum::Json;
 use unicode_normalization::UnicodeNormalization;
 
@@ -115,27 +115,7 @@ fn is_reserved(value: &str) -> bool {
 }
 
 fn plain(value: &str) -> String {
-    let mut out = String::new();
-    let mut last_space = false;
-    for ch in value.chars() {
-        let code = ch as u32;
-        if matches!(code, 0..=8 | 0x0b | 0x0c | 0x0e..=0x1f | 0x7f) {
-            continue;
-        }
-        if js_whitespace(ch) {
-            if !out.is_empty() && !last_space {
-                out.push(' ');
-                last_space = true;
-            }
-        } else {
-            out.push(ch);
-            last_space = false;
-        }
-    }
-    while out.ends_with(' ') {
-        out.pop();
-    }
-    out
+    plain_text(value)
 }
 
 fn refusal(value: &str, kind: &str) -> Option<String> {
@@ -199,6 +179,94 @@ pub(crate) fn clean_display_name(value: &str) -> Result<String, String> {
         return Err("Display name cannot use <, > or backticks.".to_string());
     }
     if let Some(refused) = refusal(&text, "Display name") {
+        return Err(refused);
+    }
+    Ok(text)
+}
+
+pub(crate) fn clean_guild_name(value: &str) -> Result<String, String> {
+    let text = plain(value);
+    let length = js_len(&text);
+    if length < GUILD_MIN {
+        return Err(format!(
+            "Give the server a name ({GUILD_MIN} letters or more)."
+        ));
+    }
+    if length > GUILD_MAX {
+        return Err(format!(
+            "Server name must be {GUILD_MAX} characters or fewer."
+        ));
+    }
+    if let Some(refused) = refusal(&text, "Server name") {
+        return Err(refused);
+    }
+    Ok(text)
+}
+
+/// Channel names keep the existing lowercase-dash look.
+pub(crate) fn clean_channel_name(value: &str) -> Result<String, String> {
+    let plain = plain(value).to_lowercase();
+    let mut filtered = String::new();
+    for ch in plain.chars() {
+        if ch.is_ascii_lowercase() || ch.is_ascii_digit() || matches!(ch, ' ' | '_' | '-') {
+            filtered.push(ch);
+        }
+    }
+    let mut spaced = String::new();
+    let mut in_sep = false;
+    for ch in filtered.chars() {
+        if ch == ' ' || ch == '_' {
+            if !in_sep {
+                spaced.push('-');
+                in_sep = true;
+            }
+        } else {
+            spaced.push(ch);
+            in_sep = false;
+        }
+    }
+    let mut collapsed = String::new();
+    let mut last_dash = false;
+    for ch in spaced.chars() {
+        if ch == '-' {
+            if !last_dash {
+                collapsed.push('-');
+            }
+            last_dash = true;
+        } else {
+            collapsed.push(ch);
+            last_dash = false;
+        }
+    }
+    let trimmed = collapsed.trim_matches('-');
+    let text = crate::auth::truncate_utf16(trimmed, CHANNEL_MAX);
+    if text.is_empty() {
+        return Err("Channel needs a name.".to_string());
+    }
+    if let Some(refused) = refusal(&text, "Channel name") {
+        return Err(refused);
+    }
+    Ok(text)
+}
+
+/// Voice rooms keep their capital letters and spaces.
+pub(crate) fn clean_voice_name(value: &str) -> Result<String, String> {
+    let text = crate::auth::truncate_utf16(&plain(value), CHANNEL_MAX);
+    if text.is_empty() {
+        return Err("Channel needs a name.".to_string());
+    }
+    if let Some(refused) = refusal(&text, "Channel name") {
+        return Err(refused);
+    }
+    Ok(text)
+}
+
+pub(crate) fn clean_role_name(value: &str) -> Result<String, String> {
+    let text = crate::auth::truncate_utf16(&plain(value), ROLE_MAX);
+    if text.is_empty() {
+        return Err("Give the role a name.".to_string());
+    }
+    if let Some(refused) = refusal(&text, "Role name") {
         return Err(refused);
     }
     Ok(text)
@@ -271,5 +339,31 @@ mod tests {
             blocked,
             "That display name is not allowed. Pick another one."
         );
+    }
+
+    #[test]
+    fn server_channel_and_role_names_follow_node() {
+        assert_eq!(
+            clean_guild_name("  My  Server ").as_deref(),
+            Ok("My Server")
+        );
+        assert_eq!(
+            clean_guild_name("a").unwrap_err(),
+            "Give the server a name (2 letters or more)."
+        );
+        assert_eq!(
+            clean_channel_name("  Hello_World!! ").as_deref(),
+            Ok("hello-world")
+        );
+        assert_eq!(
+            clean_channel_name("--").unwrap_err(),
+            "Channel needs a name."
+        );
+        assert_eq!(
+            clean_voice_name("  Lounge   Room ").as_deref(),
+            Ok("Lounge Room")
+        );
+        assert_eq!(clean_role_name("  Mods ").as_deref(), Ok("Mods"));
+        assert_eq!(clean_role_name(" ").unwrap_err(), "Give the role a name.");
     }
 }

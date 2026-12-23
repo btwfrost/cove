@@ -110,7 +110,7 @@ pub(crate) async fn send_email_code(
     })
 }
 
-async fn create_guild_for(
+pub(crate) async fn create_guild_for(
     pool: &PgPool,
     user_id: &str,
     name: &str,

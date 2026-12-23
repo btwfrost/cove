@@ -8,19 +8,24 @@
 mod access;
 mod account;
 mod auth;
+mod channels;
 mod config;
 mod drafts;
+mod forums;
+mod guild;
 mod mail;
 mod media;
 mod media_prune;
 mod middleware;
 mod names;
+mod perms;
 mod preferences;
 mod profile;
 mod push;
 mod r2;
 mod recovery;
 mod register;
+mod roles;
 mod rtc;
 mod scheduled;
 mod sessions;
@@ -30,7 +35,7 @@ mod util;
 
 use axum::{
     extract::State,
-    routing::{delete, get, post, put},
+    routing::{delete, get, patch, post, put},
     Json, Router,
 };
 use cove_protocol::{HealthResponse, PushKeyResponse, StatusResponse};
@@ -215,6 +220,49 @@ pub fn app(state: AppState) -> Router {
             get(scheduled::list).post(scheduled::create),
         )
         .route("/api/scheduled/{id}", delete(scheduled::delete))
+        .route("/api/guilds", post(guild::create))
+        .route(
+            "/api/guilds/{guild_id}",
+            patch(guild::update).delete(guild::delete),
+        )
+        .route(
+            "/api/guilds/{guild_id}/admin-2fa",
+            get(guild::get_admin_2fa).patch(guild::set_admin_2fa),
+        )
+        .route("/api/guilds/{guild_id}/leave", post(guild::leave))
+        .route(
+            "/api/guilds/{guild_id}/roles",
+            get(roles::list).post(roles::create),
+        )
+        .route("/api/guilds/{guild_id}/roles/order", put(roles::order))
+        .route(
+            "/api/guilds/{guild_id}/roles/{role_id}",
+            patch(roles::update).delete(roles::delete),
+        )
+        .route(
+            "/api/guilds/{guild_id}/members/{user_id}/roles",
+            put(roles::set_member_roles),
+        )
+        .route(
+            "/api/guilds/{guild_id}/categories",
+            post(channels::create_category),
+        )
+        .route(
+            "/api/categories/{category_id}",
+            patch(channels::update_category).delete(channels::delete_category),
+        )
+        .route(
+            "/api/guilds/{guild_id}/channels",
+            post(channels::create_channel),
+        )
+        .route(
+            "/api/channels/{channel_id}",
+            patch(channels::update_channel).delete(channels::delete_channel),
+        )
+        .route(
+            "/api/channels/{channel_id}/permissions",
+            get(channels::get_permissions).put(channels::put_permissions),
+        )
         .route("/api/config", get(config::config))
         .route("/api/me", get(account::me).patch(user_profile::patch_me))
         .route("/api/media", post(media::upload))
