@@ -1,7 +1,7 @@
 // Feature checks for group notice choices, invitations, missed calls and group call rings.
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import { apiFetch, login } from '../helpers.mjs';
+import { apiFetch, login, sleep } from '../helpers.mjs';
 
 export async function runGroupNoticeInviteCallChecks(ctx) {
   const { base, db, owner, member, ownerId, memberId, now, password, hashPassword, outsider, outsiderId, late, socketFor } = ctx;
@@ -302,5 +302,76 @@ export async function runGroupNoticeInviteCallChecks(ctx) {
   } finally {
     missedOwnerSocket.ws.close();
     missedMemberSocket.ws.close();
+  }
+
+  // Direct calls: the DM list snapshot restores a waiting ring after a reload
+  // or reconnect, and the server records a missed one to one call on timeout.
+  await db.run("UPDATE users SET status = 'online' WHERE id = $1", [comfortGuestId]);
+  const directOpen = await apiFetch(base, '/api/dms', {
+    method: 'POST',
+    cookie: owner,
+    body: { userId: comfortGuestId },
+  });
+  assert.equal(directOpen.status, 201, `open direct dm: ${JSON.stringify(directOpen.data)}`);
+  const directDmId = directOpen.data.dm.id;
+  const directRoom = `dm:${directDmId}`;
+  const directOwnerSocket = await socketFor(owner);
+  const directGuestSocket = await socketFor(comfortGuest);
+  try {
+    directOwnerSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: directRoom }));
+    await directOwnerSocket.next(
+      (data) => data.type === 'voice:joined' && data.channelId === directRoom,
+    );
+    const directRing = await directGuestSocket.next(
+      (data) => data.type === 'dm:call' && data.dmId === directDmId,
+      2000,
+    );
+    assert.equal(directRing.from.id, ownerId, 'the other person rings for a direct call');
+    const guestList = await apiFetch(base, '/api/dms', { cookie: comfortGuest });
+    const guestEntry = guestList.data.dms.find((entry) => entry.dm.id === directDmId);
+    assert.equal(
+      guestEntry?.activeCall?.ringing,
+      true,
+      'the DM list marks a waiting one to one ring for reloads and reconnects',
+    );
+    const ownerList = await apiFetch(base, '/api/dms', { cookie: owner });
+    const ownerEntry = ownerList.data.dms.find((entry) => entry.dm.id === directDmId);
+    assert.equal(ownerEntry?.activeCall, undefined, 'the caller does not see a waiting ring');
+    const directMissed = await directGuestSocket.next(
+      (data) => data.type === 'dm:missed' && data.dmId === directDmId,
+      4000,
+    );
+    assert.equal(directMissed.group, false, 'the missed event is marked as a direct call');
+    assert.equal(directMissed.missed?.caller?.id, ownerId);
+    const directEnd = await directGuestSocket.next(
+      (data) => data.type === 'dm:call-end' && data.dmId === directDmId,
+      2000,
+    );
+    assert.equal(directEnd.timeout, true, 'the server ends the unanswered direct call for both');
+    const ownerEnd = await directOwnerSocket.next(
+      (data) => data.type === 'dm:call-end' && data.dmId === directDmId,
+      2000,
+    );
+    assert.equal(ownerEnd.timeout, true, 'the caller gets the timeout end event');
+    const directMissedList = await apiFetch(base, `/api/dms/${directDmId}/missed`, {
+      cookie: comfortGuest,
+    });
+    assert.equal(
+      directMissedList.data.missed[0]?.id,
+      directMissed.missed.id,
+      'the server stores a missed one to one call',
+    );
+    directOwnerSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: directRoom }));
+    await sleep(150);
+    const afterTimeoutList = await apiFetch(base, '/api/dms', { cookie: comfortGuest });
+    const afterTimeoutEntry = afterTimeoutList.data.dms.find((entry) => entry.dm.id === directDmId);
+    assert.equal(
+      afterTimeoutEntry?.activeCall?.ringing,
+      undefined,
+      'a finished one to one call does not come back as a ring from the snapshot',
+    );
+  } finally {
+    directOwnerSocket.ws.close();
+    directGuestSocket.ws.close();
   }
 }

@@ -60,6 +60,7 @@ async function makeAccount(browser, name) {
     // test make the page look hidden without a real background window.
     window.__notices = [];
     window.__noticeAsks = 0;
+    window.__focused = false;
     window.__unfocused = false;
     window.__hidden = false;
     let noticePermission = 'default';
@@ -76,7 +77,8 @@ async function makeAccount(browser, name) {
     };
     window.Notification = FakeNotification;
     const realHasFocus = document.hasFocus.bind(document);
-    document.hasFocus = () => (window.__unfocused ? false : realHasFocus());
+    document.hasFocus = () =>
+      window.__focused ? true : window.__unfocused ? false : realHasFocus();
     Object.defineProperty(document, 'hidden', {
       configurable: true,
       get: () => Boolean(window.__hidden),
@@ -339,10 +341,12 @@ try {
     5000,
   );
   note(asked, 'the first gesture asks for notice permission');
-  // Make B look hidden, so an incoming call must also show a system notice.
+  // Make B look like the window in front. A call must still show a notice,
+  // even though quiet messages stay in the app while the window is focused.
   await b.page.evaluate(() => {
-    window.__unfocused = true;
-    window.__hidden = true;
+    window.__focused = true;
+    window.__unfocused = false;
+    window.__hidden = false;
   });
 
   await a.page.locator('[title="Call"]').first().click();
@@ -366,9 +370,10 @@ try {
       ),
     10000,
   );
-  note(ringNotice, 'the called person gets a notice when the window is not looking');
+  note(ringNotice, 'the called person gets a notice even when the window is in front');
   await b.page.screenshot({ path: path.join(results, 'incoming-thread.png') }).catch(() => {});
   await b.page.evaluate(() => {
+    window.__focused = false;
     window.__unfocused = false;
     window.__hidden = false;
   });
@@ -384,6 +389,15 @@ try {
   );
   note(floatingRing, 'the ringer shows on another view');
   await b.page.screenshot({ path: path.join(results, 'incoming-ringer.png') }).catch(() => {});
+  // Reload while the call still rings. The DM list snapshot must restore the
+  // ring card and Join button even though the socket ring event is gone.
+  await b.page.reload({ waitUntil: 'domcontentloaded' });
+  const restoredRing = await until(
+    async () => (await b.page.getByRole('button', { name: 'Join', exact: true }).count()) > 0,
+    20000,
+  );
+  note(restoredRing, 'a reloaded person still gets the ring and can answer');
+  if (!restoredRing) throw new Error('no restored ring');
   // Drop the answer's voice:join event on the caller, to mimic the join event
   // going missing on the way. The audio signal still arrives, so the caller
   // must stop saying Ringing from that proof.

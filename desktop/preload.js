@@ -12,10 +12,9 @@ const versionArg = process.argv.find((value) => value.startsWith('--cove-version
 const version = versionArg ? versionArg.slice('--cove-version='.length) : '';
 
 function clean(value, max) {
-  return String(value ?? '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, max);
+  // Trim and bound text that crosses from the page into the main process.
+  if (value === undefined || value === null) return '';
+  return String(value).replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
 contextBridge.exposeInMainWorld('coveDesktop', {
@@ -23,14 +22,21 @@ contextBridge.exposeInMainWorld('coveDesktop', {
   platform: 'windows',
   notify: (notice) => {
     const payload = notice && typeof notice === 'object' ? notice : {};
+    const kind = clean(payload.kind, 12) === 'call' ? 'call' : 'message';
     return ipcRenderer
       .invoke('cove:notify', {
         id: clean(payload.id, 80),
         title: clean(payload.title, 120),
         body: clean(payload.body, 180),
+        kind,
+        tag: clean(payload.tag, 80),
       })
       .then((shown) => shown === true)
       .catch(() => false);
+  },
+  dismissCallNotice: (tag) => {
+    const cleanTag = clean(tag, 90);
+    if (cleanTag) ipcRenderer.send('cove:dismiss-call-notice', cleanTag);
   },
   onNoticeClick: (callback) => {
     if (typeof callback !== 'function') return () => {};

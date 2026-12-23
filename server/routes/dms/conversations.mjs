@@ -4,6 +4,7 @@ import { areFriends, isBlockedEither } from '../../friends.mjs';
 import { dmList, dmPayload, openDm } from '../../dm.mjs';
 import { publicUserFromSession } from '../../public.mjs';
 import { roomSnapshotAll } from '../../rooms.mjs';
+import { RING_TIMEOUT_MS } from '../../realtime/state.mjs';
 
 /** Opening a direct message, message requests and listing conversations. */
 export function registerConversations(router, ctx) {
@@ -160,23 +161,40 @@ export function registerConversations(router, ctx) {
 
   router.get('/dms', requireAuth, async (req, res) => {
     const list = await dmList(req.user.id);
-    // Active group calls live in the voice rooms. Send a snapshot with the DM
-    // list so a reload, reconnect, or late open still shows the Join card and
-    // the open-call state even when the tab missed socket events.
-    const counts = new Map();
-    for (const entry of await roomSnapshotAll()) {
-      if (!String(entry.channelId).startsWith('dm:')) continue;
-      counts.set(entry.channelId, (counts.get(entry.channelId) ?? 0) + 1);
+    // Calls live in the voice rooms. Send a snapshot with the DM list so a
+    // reload, reconnect, or late open still shows the Join card, the open-call
+    // state, or an incoming one to one ring even when socket events were lost.
+    const rooms = new Map();
+    for (const entry of await roomSnapshotAll(true)) {
+      const channel = String(entry.channelId);
+      if (!channel.startsWith('dm:')) continue;
+      let members = rooms.get(channel);
+      if (!members) rooms.set(channel, (members = new Map()));
+      if (!members.has(entry.userId)) {
+        members.set(entry.userId, Number(entry.joinedAt) || 0);
+      }
     }
     res.json({
-      dms: list.map((entry) =>
-        entry.dm.isGroup
-          ? {
-              ...entry,
-              activeCall: { count: counts.get(`dm:${entry.dm.id}`) ?? 0 },
-            }
-          : entry,
-      ),
+      dms: list.map((entry) => {
+        const members = rooms.get(`dm:${entry.dm.id}`);
+        const count = members?.size ?? 0;
+        if (entry.dm.isGroup) {
+          return { ...entry, activeCall: { count } };
+        }
+        const callerJoinedAt = members ? Number([...members.values()][0]) || 0 : 0;
+        // A quiet name left in the room after a finished call is not a ring.
+        const freshRing =
+          callerJoinedAt <= 0 || Date.now() - callerJoinedAt < RING_TIMEOUT_MS + 1_000;
+        const ringing =
+          count === 1 &&
+          members &&
+          !members.has(req.user.id) &&
+          entry.dm.peer &&
+          entry.dm.requestState !== 'pending' &&
+          req.user.status !== 'dnd' &&
+          freshRing;
+        return ringing ? { ...entry, activeCall: { count, ringing: true } } : entry;
+      }),
     });
   });
 }

@@ -661,8 +661,8 @@ export type DirectMessage = {
 export type DmSummary = {
   dm: DirectMessage;
   unread: number;
-  /** Group calls only: the server's current open-call snapshot. */
-  activeCall?: { count: number } | null;
+  /** The server's current open-call snapshot; ringing marks a one to one call waiting for you. */
+  activeCall?: { count: number; ringing?: boolean } | null;
 };
 
 export type DmNotifyPref = { level: 'all' | 'mentions' | 'none'; sound: boolean };

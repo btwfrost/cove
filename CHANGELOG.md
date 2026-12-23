@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.27
+
+- Incoming calls now show a notice even when the Cove window is in front. On Windows the call notice is its own always-on-top window with Open and Dismiss buttons, so a call cannot be lost to Windows Focus Assist or a disabled toast. Clicking Open brings Cove forward and opens the call. The hidden Windows tray window also runs at full speed so rings and timers are not delayed.
+
+- A one to one call that was missed during a reload, reconnect or short socket drop now comes back from the server. The DM list tells the page when one other person is waiting in a direct call, and the app restores the incoming ring card and notice. Duplicate ring events are ignored.
+
+- Direct calls now get the same server-side missed-call record and `Missed call from ...` notice as group calls. The 30-second server timeout ends an unanswered direct call for both people, sends the caller a `did not answer` notice, and stops the ring card at the same time. The ring timeout no longer depends on a group, a caller who rejoins gets only one missed record, and a finished call cannot come back as a ring from the DM snapshot. Starting a call loads relay details earlier so the first call rings without an extra lookup delay.
+
+- Windows app rebuilt as 1.0.19 with the call popup files. The popup closes as soon as the call is answered, ignored or ends. New checks cover focused-window call notices, a reload during a direct ring, and the direct-call timeout end event.
+
 ## 1.0.26
 
 - Email now sends through Brevo instead of Mailjet. Sign-up codes, password resets, email-change notices, invites and renewal reminders use the Brevo transactional API with one `BREVO_API_KEY` secret. All Mailjet code paths and environment names are removed, so nothing can send through Mailjet.

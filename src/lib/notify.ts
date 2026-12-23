@@ -4,7 +4,11 @@
  */
 const KEY = 'cove.notify';
 
-type DesktopNotice = { id: string; title: string; body: string };
+type NoticeKind = 'call' | 'message';
+
+type NoticeOptions = { force?: boolean; kind?: NoticeKind; tag?: string };
+
+type DesktopNotice = { id: string; title: string; body: string; kind?: NoticeKind; tag?: string };
 
 type DesktopBridge = {
   version?: string;
@@ -122,7 +126,8 @@ function desktopNotice(
   bridge: DesktopBridge,
   title: string,
   body: string,
-  onClick?: () => void,
+  onClick: (() => void) | undefined,
+  options: NoticeOptions,
 ): boolean {
   if (!bridge.notify) return false;
   const id = `n${Date.now().toString(36)}-${++noticeSeq}`;
@@ -132,13 +137,19 @@ function desktopNotice(
     desktopActions.set(id, { run: onClick, timer });
   }
   try {
-    const result = bridge.notify({ id, title: title.slice(0, 120), body: body.slice(0, 120) });
+    const result = bridge.notify({
+      id,
+      title: title.slice(0, 120),
+      body: body.slice(0, 120),
+      ...(options.kind ? { kind: options.kind } : {}),
+      ...(options.tag ? { tag: options.tag.slice(0, 80) } : {}),
+    });
     if (result === false) return false;
     if (result && typeof (result as Promise<boolean>).then === 'function') {
       // A shell without notice support falls back to the page notice below.
       void (result as Promise<boolean>)
         .then((shown) => {
-          if (!shown) webNotice(title, body, onClick);
+          if (!shown) webNotice(title, body, onClick, options.force === true);
         })
         .catch(() => undefined);
     }
@@ -148,8 +159,8 @@ function desktopNotice(
   }
 }
 
-function webNotice(title: string, body: string, onClick?: () => void) {
-  if (!enabled || looking() || !supported()) return;
+function webNotice(title: string, body: string, onClick?: () => void, force = false) {
+  if (!enabled || (!force && looking()) || !supported()) return;
   try {
     if (Notification.permission !== 'granted') return;
     const notice = new Notification(title, {
@@ -179,11 +190,16 @@ function webNotice(title: string, body: string, onClick?: () => void) {
  * The Windows shell uses the main-process notification: current Electron
  * versions no longer show page notifications on Windows.
  */
-export function showNotice(title: string, body: string, onClick?: () => void) {
-  if (!enabled || looking()) return;
+export function showNotice(
+  title: string,
+  body: string,
+  onClick?: () => void,
+  options: NoticeOptions = {},
+) {
+  if (!enabled || (!options.force && looking())) return;
   const bridge = desktopBridge();
-  if (bridge && desktopNotice(bridge, title, body, onClick)) return;
-  webNotice(title, body, onClick);
+  if (bridge && desktopNotice(bridge, title, body, onClick, options)) return;
+  webNotice(title, body, onClick, options.force === true);
 }
 
 /** Cuts a message for a one-line notice. */

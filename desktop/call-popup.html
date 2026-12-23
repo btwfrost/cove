@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
+    />
+    <title>Cove call</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        background: #1e1f22;
+        color: #f2f3f5;
+        font-family: 'Segoe UI', system-ui, sans-serif;
+        overflow: hidden;
+        user-select: none;
+      }
+      body {
+        border: 1px solid #3a3d45;
+      }
+      .card {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        padding: 12px 14px;
+        gap: 2px;
+      }
+      .top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        height: 18px;
+      }
+      .badge {
+        font-size: 10px;
+        letter-spacing: 0.18em;
+        font-weight: 700;
+        color: #8b9bff;
+      }
+      .close {
+        border: 0;
+        background: transparent;
+        color: #949ba4;
+        font-size: 18px;
+        line-height: 1;
+        cursor: pointer;
+        padding: 0 4px;
+        border-radius: 4px;
+      }
+      .close:hover {
+        color: #fff;
+        background: #35373d;
+      }
+      .title {
+        margin: 2px 0 0;
+        font-size: 15px;
+        font-weight: 700;
+      }
+      .body {
+        margin: 0;
+        font-size: 13px;
+        color: #c8ccd2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .actions {
+        margin-top: auto;
+        display: flex;
+        justify-content: flex-end;
+      }
+      .open {
+        border: 0;
+        border-radius: 6px;
+        background: #5865f2;
+        color: #fff;
+        font: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        padding: 6px 16px;
+        cursor: pointer;
+      }
+      .open:hover {
+        background: #4752c4;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="top">
+        <span class="badge">COVE</span>
+        <button id="dismiss" class="close" type="button" aria-label="Dismiss">×</button>
+      </div>
+      <p id="title" class="title">Incoming call</p>
+      <p id="body" class="body"></p>
+      <div class="actions">
+        <button id="open" class="open" type="button">Open</button>
+      </div>
+    </main>
+    <script>
+      const params = new URLSearchParams(location.search);
+      document.getElementById('title').textContent = params.get('title') || 'Incoming call';
+      document.getElementById('body').textContent = params.get('body') || '';
+      document
+        .getElementById('open')
+        .addEventListener('click', () => window.coveCallPopup && window.coveCallPopup.open());
+      document
+        .getElementById('dismiss')
+        .addEventListener('click', () => window.coveCallPopup && window.coveCallPopup.dismiss());
+    </script>
+  </body>
+</html>

@@ -20,6 +20,7 @@ const {
   Tray,
   dialog,
   session,
+  screen,
   shell,
   ipcMain,
   desktopCapturer,
@@ -386,15 +387,115 @@ function registerLoginBridge() {
  * page which action to run.
  */
 const liveNotices = new Set();
+const callPopups = new Map();
+
+/** Open call popups stack above one another at the bottom right of the active screen. */
+function layoutCallPopups() {
+  if (callPopups.size === 0) return;
+  const point = screen.getCursorScreenPoint();
+  const { workArea } = screen.getDisplayNearestPoint(point);
+  const gap = 10;
+  let slot = 0;
+  for (const entry of callPopups.values()) {
+    if (!entry.win || entry.win.isDestroyed()) continue;
+    const [width, height] = entry.win.getSize();
+    const x = workArea.x + workArea.width - width - 16;
+    const y = Math.max(
+      workArea.y + 8,
+      workArea.y + workArea.height - 16 - (height + gap) * (slot + 1),
+    );
+    entry.win.setPosition(x, y, false);
+    slot += 1;
+  }
+}
+
+function closeCallPopup(id) {
+  const key = String(id);
+  const entry = callPopups.get(key);
+  if (!entry) return;
+  callPopups.delete(key);
+  clearTimeout(entry.timer);
+  if (entry.win && !entry.win.isDestroyed()) entry.win.close();
+  layoutCallPopups();
+}
+
+/**
+ * A call notice is its own always-on-top window. Windows can hide or drop a
+ * native toast (Focus Assist, disabled notifications, an unpackaged build),
+ * so a ringing call must not depend on one.
+ */
+function showCallPopup(payload) {
+  const id = String(payload?.id ?? '').slice(0, 80) || `call-${Date.now()}`;
+  const tag = String(payload?.tag ?? '').slice(0, 80);
+  const title = String(payload?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const body = String(payload?.body ?? '').replace(/\s+/g, ' ').trim().slice(0, 180);
+  if (!title) return false;
+  if (!callPopups.has(id) && callPopups.size >= 4) {
+    const oldest = callPopups.keys().next().value;
+    if (oldest !== undefined) closeCallPopup(oldest);
+  }
+  if (callPopups.has(id)) return true;
+  const width = 356;
+  const height = 142;
+  const win = new BrowserWindow({
+    width,
+    height,
+    frame: false,
+    transparent: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    show: false,
+    backgroundColor: '#1e1f22',
+    title: 'Cove call',
+    webPreferences: {
+      preload: path.join(__dirname, 'call-popup-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      devTools: false,
+    },
+  });
+  try {
+    win.setAlwaysOnTop(true, 'screen-saver');
+  } catch {
+    /* older Windows keeps the normal always-on-top level */
+  }
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed()) return;
+    layoutCallPopups();
+    win.showInactive();
+  });
+  win.on('closed', () => {
+    const entry = callPopups.get(id);
+    if (entry && entry.win === win) {
+      callPopups.delete(id);
+      clearTimeout(entry.timer);
+      layoutCallPopups();
+    }
+  });
+  // The page dismisses the popup when the call is answered, ignored or ends.
+  // This longer lifetime is only the fallback for a closed renderer.
+  const timer = setTimeout(() => closeCallPopup(id), 45_000);
+  timer.unref?.();
+  callPopups.set(id, { win, timer, tag });
+  void win.loadFile(path.join(__dirname, 'call-popup.html'), { query: { title, body } });
+  return true;
+}
 
 function showDesktopNotice(payload) {
-  if (typeof NativeNotification?.isSupported === 'function' && !NativeNotification.isSupported()) {
-    return false;
-  }
   const title = String(payload?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
   const body = String(payload?.body ?? '').replace(/\s+/g, ' ').trim().slice(0, 180);
   const id = String(payload?.id ?? '').slice(0, 80);
   if (!title) return false;
+  if (payload?.kind === 'call') return showCallPopup({ id, title, body, tag: payload?.tag });
+  if (typeof NativeNotification?.isSupported === 'function' && !NativeNotification.isSupported()) {
+    return false;
+  }
   const icon = path.join(__dirname, 'build', 'icon.png');
   const notice = new NativeNotification({
     title,
@@ -430,6 +531,45 @@ function registerNotifyBridge() {
     } catch (error) {
       logUpdate(`notice failed: ${error.message}`);
       return false;
+    }
+  });
+
+  // The page closes a call popup when its call is answered, ignored or over.
+  ipcMain.on('cove:dismiss-call-notice', (event, tag) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+      return;
+    }
+    const wanted = String(tag ?? '').slice(0, 90);
+    for (const [id, entry] of callPopups) {
+      if (entry.tag && entry.tag === wanted) closeCallPopup(id);
+    }
+  });
+
+  // The buttons on a call popup run the same action as clicking a notice.
+  ipcMain.on('cove:call-popup-action', (event, action) => {
+    for (const [id, entry] of callPopups) {
+      if (!entry.win || entry.win.isDestroyed() || entry.win.webContents !== event.sender) {
+        continue;
+      }
+      if (action === 'open') {
+        closeCallPopup(id);
+        showMainWindow();
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          const tellPage = () => {
+            if (mainWindow && !mainWindow.isDestroyed()) {
+              mainWindow.webContents.send('cove:notice-click', id);
+            }
+          };
+          if (mainWindow.webContents.isLoading()) {
+            mainWindow.webContents.once('did-finish-load', tellPage);
+          } else {
+            tellPage();
+          }
+        }
+      } else {
+        closeCallPopup(id);
+      }
+      return;
     }
   });
 }
@@ -576,6 +716,9 @@ function createMainWindow() {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: true,
+      // A hidden tray window must still receive call events, rings and
+      // timers at full speed.
+      backgroundThrottling: false,
     },
   });
 
@@ -989,6 +1132,11 @@ if (!gotLock) {
   });
 
   app.on('will-quit', () => {
+    for (const entry of callPopups.values()) {
+      clearTimeout(entry.timer);
+      if (entry.win && !entry.win.isDestroyed()) entry.win.destroy();
+    }
+    callPopups.clear();
     if (tray) {
       tray.destroy();
       tray = null;

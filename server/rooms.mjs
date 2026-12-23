@@ -43,10 +43,10 @@ export async function roomMembersAll(channelId) {
 }
 
 /** Local members plus peer members, one entry per person per room. */
-export async function roomSnapshotAll() {
+export async function roomSnapshotAll(includeJoinedAt = false) {
   const seen = new Set();
   const out = [];
-  for (const entry of [...roomSnapshot(), ...(await remoteVoiceMembers())]) {
+  for (const entry of [...roomSnapshot(includeJoinedAt), ...(await remoteVoiceMembers())]) {
     const key = `${entry.channelId}:${entry.userId}`;
     if (seen.has(key)) continue;
     seen.add(key);

@@ -23,7 +23,7 @@ export function installDownloadRoutes(app) {
     // from becoming a path or a header injection.
     const file = /^Cove-[A-Za-z0-9._-]+\.exe$/.test(latest.file)
       ? latest.file
-      : 'Cove-1.0.18-setup.exe';
+      : 'Cove-1.0.19-setup.exe';
     // Ask for the exact version, not the stable alias. During a release the
     // stable alias can still point at the old installer while latest.yml already
     // names the new one. The raw build is a fallback until the release exists.

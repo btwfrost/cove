@@ -77,7 +77,7 @@ test('the Windows shell sends notices through the main process and returns click
   let opened = false;
   permission = 'denied';
   window.coveDesktop = {
-    version: '1.0.18',
+    version: '1.0.19',
     notify(notice) {
       desktopShown.push(notice);
       return Promise.resolve(desktopResult);
@@ -118,4 +118,35 @@ test('a shell that cannot show a notice falls back to the page notice', async ()
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(webShown.length, before + 1);
   assert.equal(webShown[webShown.length - 1].title, 'New message');
+});
+
+test('a call reaches the desktop shell while the window is focused', () => {
+  desktopResult = true;
+  globalThis.document = { hidden: false, hasFocus: () => true };
+  const before = desktopShown.length;
+  let opened = false;
+  notify.showNotice(
+    'Incoming call',
+    'Ada is calling you',
+    () => {
+      opened = true;
+    },
+    { force: true, kind: 'call', tag: 'call:dm-1' },
+  );
+  assert.equal(desktopShown.length, before + 1);
+  const sent = desktopShown[desktopShown.length - 1];
+  assert.equal(sent.kind, 'call');
+  assert.equal(sent.tag, 'call:dm-1');
+  clickListeners[0](sent.id);
+  assert.equal(opened, true);
+  globalThis.document = { hidden: true, hasFocus: () => false };
+});
+
+test('a quiet message stays in the app while the window is focused', () => {
+  desktopResult = true;
+  globalThis.document = { hidden: false, hasFocus: () => true };
+  const before = desktopShown.length;
+  notify.showNotice('New message', 'Ada: hello');
+  assert.equal(desktopShown.length, before);
+  globalThis.document = { hidden: true, hasFocus: () => false };
 });

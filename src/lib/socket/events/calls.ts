@@ -20,6 +20,9 @@ export function handleDmCall(payload: Record<string, unknown>) {
   if (state.voice.channelId === `dm:${dmId}` || state.user?.id === from.id) return;
   // Do Not Disturb shows the open call card but never rings.
   if (state.user?.status === 'dnd') return;
+  const at = Number(payload.at) || Date.now();
+  const existing = state.dmCalls[dmId];
+  if (existing && existing.at >= at) return;
   store.set((snapshot) => ({
     dmCalls: {
       ...snapshot.dmCalls,
@@ -28,22 +31,33 @@ export function handleDmCall(payload: Record<string, unknown>) {
         displayName: from.displayName,
         avatarUrl: from.avatarUrl ?? null,
         avatarColor: from.avatarColor,
-        at: Number(payload.at) || Date.now(),
+        at,
       },
     },
   }));
   if (state.activeDmId !== dmId) {
     toast(`${from.displayName} is calling.`, 'info');
   }
-  showNotice('Incoming call', `${from.displayName} is calling you`, () => setActiveDm(dmId));
+  // A call must reach the person even when the Cove window is in front.
+  showNotice('Incoming call', `${from.displayName} is calling you`, () => setActiveDm(dmId), {
+    force: true,
+    kind: 'call',
+    tag: `call:${dmId}`,
+  });
   playSound('mention');
 }
 
 export function handleDmMissed(payload: Record<string, unknown>) {
   const missed = payload.missed as { caller?: { displayName?: string } } | undefined;
+  const group = payload.group !== false;
   bumpMissedCalls();
   if (store.get().user?.status !== 'dnd' && missed?.caller?.displayName) {
-    toast(`Missed group call from ${missed.caller.displayName}.`, 'info');
+    toast(
+      group
+        ? `Missed group call from ${missed.caller.displayName}.`
+        : `Missed call from ${missed.caller.displayName}.`,
+      'info',
+    );
   }
 }
 
@@ -75,6 +89,12 @@ export function handleDmInvite(payload: Record<string, unknown>) {
 export function handleDmCallEnd(payload: Record<string, unknown>) {
   const dmId = String(payload.dmId ?? '');
   if (!dmId) return;
+  const state = store.get();
+  if (payload.timeout === true && state.voice.dialingDmId === dmId) {
+    const entry = state.dms.find((item) => item.dm.id === dmId);
+    const name = entry?.dm.peer?.displayName ?? 'They';
+    toast(`${name} did not answer.`, 'info');
+  }
   dismissDmCall(dmId);
   store.set((snapshot) => {
     if (!snapshot.dmActiveCalls[dmId]) return {};

@@ -1,6 +1,7 @@
 import { api } from '../api';
 import { mergeDmList, recentDmIds } from '../dmList';
-import type { DirectMessage } from '../types';
+import { showNotice } from '../notify';
+import type { DirectMessage, User } from '../types';
 import { store } from './core';
 
 export function openDms() {
@@ -40,22 +41,48 @@ export function refreshDms(force = true): Promise<void> {
     try {
       const { dms } = await api.dms();
       dmsAt = Date.now();
+      const discovered: { dmId: string; from: User }[] = [];
       store.set((state) => {
-        // The list carries the server's active group-call snapshot, so a
-        // reload, reconnect or late open still shows the Join card.
+        // The list carries the server's active call snapshot, so a reload,
+        // reconnect or late open still shows a Join card or an incoming ring
+        // even when the socket events were missed.
         const nextCalls = { ...state.dmActiveCalls };
+        const nextDmCalls = { ...state.dmCalls };
         const at = Date.now();
+        const dnd = state.user?.status === 'dnd';
         for (const entry of dms) {
-          if (!entry.dm.isGroup) continue;
-          const count = entry.activeCall?.count ?? 0;
-          if (count > 0) nextCalls[entry.dm.id] = { count, at };
-          else delete nextCalls[entry.dm.id];
+          if (entry.dm.isGroup) {
+            const count = entry.activeCall?.count ?? 0;
+            if (count > 0) nextCalls[entry.dm.id] = { count, at };
+            else delete nextCalls[entry.dm.id];
+            continue;
+          }
+          if (state.dmCalls[entry.dm.id]) continue;
+          const peer = entry.dm.peer;
+          if (dnd || !entry.activeCall?.ringing || !peer) continue;
+          nextDmCalls[entry.dm.id] = {
+            userId: peer.id,
+            displayName: peer.displayName,
+            avatarUrl: peer.avatarUrl ?? null,
+            avatarColor: peer.avatarColor,
+            at,
+          };
+          discovered.push({ dmId: entry.dm.id, from: peer });
         }
         return {
           dms: mergeDmList(state.dms, dms, recentDmIds()),
           dmActiveCalls: nextCalls,
+          dmCalls: nextDmCalls,
         };
       });
+      for (const call of discovered) {
+        showNotice(
+          'Incoming call',
+          `${call.from.displayName} is calling you`,
+          () => setActiveDm(call.dmId),
+          { force: true, kind: 'call', tag: `call:${call.dmId}` },
+        );
+      }
     } catch {
       /* the socket event will retry */
     } finally {

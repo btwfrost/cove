@@ -4,13 +4,14 @@ import crypto from 'node:crypto';
 import { all, run } from '../db.mjs';
 import { hasSockets, sendToUser } from '../hub.mjs';
 import { notifyUser } from '../push.mjs';
-import { roomMembersAll } from '../rooms.mjs';
+import { roomMembersAll, roomSnapshotAll } from '../rooms.mjs';
 import { RING_TIMEOUT_MS } from './state.mjs';
 
 /**
- * Ring the people who can answer this call. In a group call the first caller
- * starts a timer, and the server records a missed call for each member who is
- * still absent when it ends.
+ * Ring the people who can answer this call. The server starts a timer, and
+ * records a missed call for each target who is still absent when it ends.
+ * This covers group calls and one to one calls, so a missed ring is stored
+ * even when the other person has no open socket.
  */
 export async function ringCallTargets({ roomId, dm, targets, user }) {
   const userId = user.id;
@@ -47,13 +48,25 @@ export async function ringCallTargets({ roomId, dm, targets, user }) {
         tag: `call-${dm.id}`,
       });
   }
-  if (dm.is_group && targets.length > 0) {
+  if (targets.length > 0) {
     const dmId = dm.id;
+    const callerSeat = (await roomSnapshotAll(true)).find(
+      (entry) => entry.channelId === roomId && entry.userId === userId,
+    );
+    const ringJoinedAt = Number(callerSeat?.joinedAt) || 0;
     const timer = setTimeout(async () => {
       try {
         const present = await roomMembersAll(roomId);
         // The caller ended the call before the ring ran out.
         if (present.length === 0) return;
+        if (ringJoinedAt > 0) {
+          const callerNow = (await roomSnapshotAll(true)).find(
+            (entry) => entry.channelId === roomId && entry.userId === userId,
+          );
+          // The caller left and joined again. The newer call has its own
+          // timer, so this old timer must not record a second missed call.
+          if (!callerNow || Number(callerNow.joinedAt) !== ringJoinedAt) return;
+        }
         const stillThere = new Set(present);
         const absent = targets.filter((id) => !stillThere.has(id));
         if (absent.length === 0) return;
@@ -77,6 +90,7 @@ export async function ringCallTargets({ roomId, dm, targets, user }) {
           sendToUser(targetId, {
             type: 'dm:missed',
             dmId,
+            group: Boolean(dm.is_group),
             missed: {
               id,
               dmId,
@@ -90,6 +104,20 @@ export async function ringCallTargets({ roomId, dm, targets, user }) {
               },
             },
           });
+        }
+        if (!dm.is_group) {
+          // End the unanswered one to one call for both people, so the caller
+          // stops ringing and a reload cannot restore a dead ring.
+          const recipients = new Set(
+            (
+              await all('SELECT user_id FROM dm_members WHERE dm_id = $1', [dmId])
+            ).map((row) => row.user_id),
+          );
+          if (dm.user_a) recipients.add(dm.user_a);
+          if (dm.user_b) recipients.add(dm.user_b);
+          for (const recipientId of recipients) {
+            sendToUser(recipientId, { type: 'dm:call-end', dmId, timeout: true });
+          }
         }
       } catch (error) {
         console.error('[ring] missed call', error?.message ?? error);

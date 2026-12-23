@@ -1,6 +1,6 @@
 {
   "name": "cove-desktop",
-  "version": "1.0.18",
+  "version": "1.0.19",
   "private": true,
   "description": "Cove for Windows: the chat and voice app in its own window.",
   "author": {
@@ -43,6 +43,8 @@
     "files": [
       "main.js",
       "preload.js",
+      "call-popup.html",
+      "call-popup-preload.js",
       "splash.html",
       "login.html",
       "login.css",

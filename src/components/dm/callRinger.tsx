@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Phone, PhoneOff } from 'lucide-react';
-import { dismissDmCall, setActiveDm, store, toast, useApp } from '../../lib/store';
+import { bumpMissedCalls, dismissDmCall, setActiveDm, store, toast, useApp } from '../../lib/store';
 import { api } from '../../lib/api';
 import { askNotifyPermission } from '../../lib/notify';
 import { joinVoice, leaveVoice } from '../../lib/socket';
@@ -25,7 +25,12 @@ export function CallRinger() {
   const activeDmId = useApp((state) => state.activeDmId);
   const selfId = useApp((state) => state.user?.id ?? null);
   const timers = useRef(new Map<string, number>());
+  const shownPopups = useRef(new Set<string>());
   const live = Object.entries(calls).filter(([dmId]) => voice.channelId !== `dm:${dmId}`);
+  const liveKey = live
+    .map(([dmId]) => dmId)
+    .sort()
+    .join(',');
   const [currentId, current] = live[0] ?? [];
   // The ringback belongs to the person who started the call, for the whole
   // wait until someone answers. A person who stays in the room after others
@@ -47,6 +52,27 @@ export function CallRinger() {
     return () => stopRinging();
   }, [live.length, outgoing]);
 
+  // Close the Windows call popup as soon as its call is joined, ignored or
+  // ended. A popup must not stay on screen for a call that is already over.
+  useEffect(() => {
+    const now = new Set(liveKey ? liveKey.split(',') : []);
+    const bridge = (window as Window & { coveDesktop?: { dismissCallNotice?: (tag: string) => void } })
+      .coveDesktop;
+    for (const dmId of shownPopups.current) {
+      if (!now.has(dmId)) bridge?.dismissCallNotice?.(`call:${dmId}`);
+    }
+    shownPopups.current = now;
+  }, [liveKey]);
+
+  useEffect(
+    () => () => {
+      const bridge = (window as Window & { coveDesktop?: { dismissCallNotice?: (tag: string) => void } })
+        .coveDesktop;
+      for (const dmId of shownPopups.current) bridge?.dismissCallNotice?.(`call:${dmId}`);
+    },
+    [],
+  );
+
   // An outgoing call that nobody answers ends on its own, wherever the
   // caller is in the app. This timer lives here so it survives view changes.
   useEffect(() => {
@@ -54,6 +80,9 @@ export function CallRinger() {
     const entry = store.get().dms.find((item) => item.dm.id === dialingDmId);
     const isGroup = Boolean(entry?.dm.isGroup);
     const name = entry?.dm.peer?.displayName ?? 'They';
+    // The server records the missed call at 30 seconds and ends an unanswered
+    // direct call. These timers are the fallback for a lost event, so they
+    // wait a little longer and never cut the server timer short.
     const timer = window.setTimeout(() => {
       if (store.get().voice.dialingDmId !== dialingDmId) return;
       const room = store.get().voiceRooms[`dm:${dialingDmId}`] ?? [];
@@ -62,7 +91,7 @@ export function CallRinger() {
       setCallDialing(null);
       leaveVoice();
       toast(isGroup ? 'No one answered the group call.' : `${name} did not answer.`, 'info');
-    }, isGroup ? 30_000 : 60_000);
+    }, isGroup ? 32_000 : 35_000);
     return () => window.clearTimeout(timer);
   }, [dialingDmId]);
 
@@ -74,22 +103,23 @@ export function CallRinger() {
   }, [calls, voice.channelId]);
 
   useEffect(() => {
-    for (const [dmId, call] of Object.entries(calls)) {
+    for (const dmId of Object.keys(calls)) {
       if (voice.channelId === `dm:${dmId}` || timers.current.has(dmId)) continue;
       const entry = store.get().dms.find((item) => item.dm.id === dmId);
       const isGroup = Boolean(entry?.dm.isGroup);
-      // A group ring stops after 30 seconds. The server records the missed
-      // call and sends a `dm:missed` event, so a closed tab, an offline
-      // phone, a Do Not Disturb member and a reloaded page still get the
-      // entry. A direct call keeps its 45-second ring.
+      // The server records the missed call and sends `dm:missed` at 30
+      // seconds; for a direct call it also ends the call for both people.
+      // This local timer is the fallback if those events are lost. A group
+      // ring card stops after 30 seconds; a direct ring card waits 35
+      // seconds, then ends the call and refreshes the missed list.
       const timer = window.setTimeout(() => {
         timers.current.delete(dmId);
         dismissDmCall(dmId);
         if (!isGroup) {
           void api.declineCall(dmId);
-          toast(`Missed call from ${call.displayName}.`, 'info');
+          bumpMissedCalls();
         }
-      }, isGroup ? 30_000 : 45_000);
+      }, isGroup ? 30_000 : 35_000);
       timers.current.set(dmId, timer);
     }
     for (const [dmId, timer] of timers.current) {

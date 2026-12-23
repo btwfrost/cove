@@ -67,6 +67,9 @@ export function setBrowserNoiseSuppression(on: boolean) {
 
 export function initVoice(sendFn: Send) {
   state.send = sendFn;
+  // Load relay details before the first call click, so a slow lookup cannot
+  // hold back the ring on the first call of a visit.
+  void loadIceServers();
   // A tab that was hidden can have its audio context and its players paused.
   // Resume both when it comes back, without a new join.
   if (typeof document !== 'undefined' && !playRetryInstalled) {
