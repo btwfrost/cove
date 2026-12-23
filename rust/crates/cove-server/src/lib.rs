@@ -10,13 +10,16 @@ mod auth;
 mod config;
 mod mail;
 mod names;
+mod profile;
 mod recovery;
 mod register;
+mod sessions;
+mod two_factor;
 mod util;
 
 use axum::{
     extract::State,
-    routing::{get, post},
+    routing::{delete, get, post},
     Json, Router,
 };
 use cove_protocol::{HealthResponse, PushKeyResponse, StatusResponse};
@@ -176,5 +179,30 @@ pub fn app(state: AppState) -> Router {
         .route("/api/auth/reset-password", post(recovery::reset_password))
         .route("/api/auth/recovery", post(recovery::recovery))
         .route("/api/names/policy", get(names::policy))
+        .route("/api/2fa/setup", post(two_factor::setup))
+        .route("/api/2fa/enable", post(two_factor::enable))
+        .route("/api/2fa/disable", post(two_factor::disable))
+        .route(
+            "/api/me/onboarding/dismiss",
+            post(profile::onboarding_dismiss),
+        )
+        .route(
+            "/api/me/email",
+            post(profile::change_email).delete(profile::delete_email),
+        )
+        .route("/api/me/email/resend", post(profile::resend_email))
+        .route("/api/me/email/verify", post(profile::verify_email_change))
+        .route("/api/me/password", post(profile::change_password))
+        .route(
+            "/api/me/recovery-codes",
+            get(profile::recovery_codes_status).post(profile::new_recovery_codes),
+        )
+        .route("/api/limits", get(profile::limits))
+        .route("/api/invites/shared", post(profile::mark_invite_shared))
+        .route(
+            "/api/account/sessions",
+            get(sessions::list).delete(sessions::revoke_others),
+        )
+        .route("/api/account/sessions/{id}", delete(sessions::revoke_one))
         .with_state(state)
 }

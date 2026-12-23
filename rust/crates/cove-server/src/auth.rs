@@ -1,7 +1,8 @@
 //! Password login, second factor and logout, ported from the live Node auth routes.
 
 use crate::account::{
-    custom_status, media_url, read_token, suspension_active, COOKIE_NAME, SESSION_SECONDS,
+    custom_status, media_url, read_token, suspension_active, COOKIE_NAME, SESSION_MS,
+    SESSION_SECONDS,
 };
 use crate::config::{desktop_version_of, version_older, DESKTOP_MINIMUM};
 use crate::{now_ms, AppState};
@@ -32,8 +33,8 @@ const BASE32_ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const ACCOUNT_COLUMNS: &str =
     "id, username, display_name, password_hash, avatar_color, status, tag, \
      accent, bio, custom_status_text, custom_status_emoji, totp_enabled, avatar_media_id, \
-     banner_media_id, background_media_id, is_bot, plan, email, email_verified, suspended_at, \
-     suspended_until, suspension_reason, totp_secret, recovery_codes";
+     banner_media_id, background_media_id, is_bot, plan, email, email_verified, pending_email, \
+     suspended_at, suspended_until, suspension_reason, totp_secret, recovery_codes";
 
 #[derive(Debug, Clone, Copy)]
 struct LimitWindow {
@@ -563,7 +564,7 @@ pub(crate) fn truncate_utf16(value: &str, max: usize) -> String {
     String::from_utf16_lossy(&units)
 }
 
-fn truncate_password(value: &str) -> String {
+pub(crate) fn truncate_password(value: &str) -> String {
     truncate_utf16(value, 200)
 }
 
@@ -582,6 +583,19 @@ pub(crate) fn verify_password(plain: &str, hash: &str) -> bool {
         Some(rest) => bcrypt::verify(prepare_password(plain), rest).unwrap_or(false),
         None => bcrypt::verify(plain, hash).unwrap_or(false),
     }
+}
+
+pub(crate) async fn verify_password_async(plain: String, hash: String) -> bool {
+    tokio::task::spawn_blocking(move || verify_password(&plain, &hash))
+        .await
+        .unwrap_or(false)
+}
+
+pub(crate) async fn hash_password_async(plain: String) -> Option<String> {
+    tokio::task::spawn_blocking(move || hash_password(&plain))
+        .await
+        .ok()
+        .and_then(Result::ok)
 }
 
 pub(crate) fn warm_dummy_hash() {
@@ -620,6 +634,78 @@ fn base32_decode(text: &str) -> Vec<u8> {
     bytes
 }
 
+fn base32_encode(bytes: &[u8]) -> String {
+    let mut bits = 0u32;
+    let mut value = 0u32;
+    let mut out = String::new();
+    for byte in bytes {
+        value = (value << 8) | *byte as u32;
+        bits += 8;
+        while bits >= 5 {
+            out.push(BASE32_ALPHABET[((value >> (bits - 5)) & 31) as usize] as char);
+            bits -= 5;
+        }
+    }
+    if bits > 0 {
+        out.push(BASE32_ALPHABET[((value << (5 - bits)) & 31) as usize] as char);
+    }
+    out
+}
+
+fn random_bytes(count: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(count);
+    while bytes.len() < count {
+        let uuid = Uuid::new_v4();
+        let take = (count - bytes.len()).min(16);
+        bytes.extend_from_slice(&uuid.as_bytes()[..take]);
+    }
+    bytes
+}
+
+pub(crate) fn new_totp_secret() -> String {
+    base32_encode(&random_bytes(20))
+}
+
+pub(crate) fn new_recovery_codes() -> Vec<String> {
+    const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let bytes = random_bytes(8 * 10);
+    (0..8)
+        .map(|index| {
+            let chars: Vec<char> = bytes[index * 10..index * 10 + 10]
+                .iter()
+                .map(|byte| ALPHABET[(*byte & 31) as usize] as char)
+                .collect();
+            format!(
+                "{}-{}",
+                chars[..5].iter().collect::<String>(),
+                chars[5..].iter().collect::<String>()
+            )
+        })
+        .collect()
+}
+
+fn encode_uri_component(value: &str) -> String {
+    let mut out = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric()
+            || matches!(
+                byte,
+                b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')'
+            )
+        {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+pub(crate) fn otpauth_url(secret: &str, account: &str) -> String {
+    let label = encode_uri_component(&format!("Cove:{account}"));
+    format!("otpauth://totp/{label}?secret={secret}&issuer=Cove&algorithm=SHA1&digits=6&period=30")
+}
+
 fn totp_at(secret: &str, counter: u64) -> String {
     let key = base32_decode(secret);
     let Ok(mut mac) = Hmac::<Sha1>::new_from_slice(&key) else {
@@ -646,7 +732,7 @@ pub(crate) fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
     diff == 0
 }
 
-fn verify_totp(secret: &str, code: &str, at_ms: i64) -> bool {
+pub(crate) fn verify_totp(secret: &str, code: &str, at_ms: i64) -> bool {
     if secret.is_empty() {
         return false;
     }
@@ -684,7 +770,7 @@ pub(crate) fn hash_recovery(code: &str) -> String {
     sha256_hex(&cleaned)
 }
 
-async fn verify_second_factor(
+pub(crate) async fn verify_second_factor(
     pool: &PgPool,
     row: &PgRow,
     code: &str,
@@ -811,9 +897,67 @@ pub(crate) async fn user_by_username(
     sqlx::query(&sql).bind(username).fetch_optional(pool).await
 }
 
-async fn find_account_by_id(pool: &PgPool, id: &str) -> Result<Option<PgRow>, sqlx::Error> {
+pub(crate) async fn find_account_by_id(
+    pool: &PgPool,
+    id: &str,
+) -> Result<Option<PgRow>, sqlx::Error> {
     let sql = format!("SELECT {ACCOUNT_COLUMNS} FROM users WHERE id = $1");
     sqlx::query(&sql).bind(id).fetch_optional(pool).await
+}
+
+pub(crate) struct AuthedAccount {
+    pub token: String,
+    pub user_id: String,
+}
+
+/// Resolve the signed-in account the same way Node `requireAuth` does.
+pub(crate) async fn auth_account(
+    pool: &PgPool,
+    headers: &HeaderMap,
+    now: u64,
+) -> Result<AuthedAccount, Response> {
+    let Some(token) = read_token(headers) else {
+        return Err(error(StatusCode::UNAUTHORIZED, "You are signed out."));
+    };
+    let now_i64 = now as i64;
+    let sql = format!(
+        "SELECT {ACCOUNT_COLUMNS} FROM sessions s JOIN users u ON u.id = s.user_id
+          WHERE s.token = $1 AND s.created_at > $2"
+    );
+    let row = match sqlx::query(&sql)
+        .bind(&token)
+        .bind(now_i64 - SESSION_MS)
+        .fetch_optional(pool)
+        .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return Err(error(StatusCode::UNAUTHORIZED, "You are signed out.")),
+        Err(db_error) => {
+            // Node `requireAuth` catches a lookup failure and treats it as signed out.
+            tracing::error!(%db_error, "could not load the signed-in account");
+            return Err(error(StatusCode::UNAUTHORIZED, "You are signed out."));
+        }
+    };
+    let suspended_at: Option<i64> = row.try_get("suspended_at").unwrap_or_default();
+    let suspended_until: Option<i64> = row.try_get("suspended_until").unwrap_or_default();
+    if suspension_active(suspended_at, suspended_until, now_i64) {
+        return Err(error(StatusCode::UNAUTHORIZED, "You are signed out."));
+    }
+    let user_id: String = match row.try_get("id") {
+        Ok(value) => value,
+        Err(db_error) => {
+            tracing::error!(%db_error, "signed-in account row has no id");
+            return Err(error(StatusCode::UNAUTHORIZED, "You are signed out."));
+        }
+    };
+    let _ =
+        sqlx::query("UPDATE sessions SET last_seen_at = $1 WHERE token = $2 AND last_seen_at < $3")
+            .bind(now_i64)
+            .bind(&token)
+            .bind(now_i64 - 60_000)
+            .execute(pool)
+            .await;
+    Ok(AuthedAccount { token, user_id })
 }
 
 pub(crate) fn public_user(row: &PgRow) -> Result<PublicUser, sqlx::Error> {
@@ -1011,6 +1155,29 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 mod tests {
     use super::*;
     use axum::routing::post;
+
+    #[test]
+    fn totp_setup_helpers_match_node_shapes() {
+        let secret = new_totp_secret();
+        assert_eq!(secret.len(), 32);
+        assert!(secret
+            .chars()
+            .all(|ch| BASE32_ALPHABET.contains(&(ch as u8))));
+        let codes = new_recovery_codes();
+        assert_eq!(codes.len(), 8);
+        for code in &codes {
+            assert_eq!(code.len(), 11);
+            assert_eq!(code.as_bytes()[5], b'-');
+            assert!(code
+                .chars()
+                .filter(|ch| *ch != '-')
+                .all(|ch| "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".contains(ch)));
+        }
+        assert_eq!(
+            otpauth_url("ABCDEF", "ada"),
+            "otpauth://totp/Cove%3Aada?secret=ABCDEF&issuer=Cove&algorithm=SHA1&digits=6&period=30"
+        );
+    }
     use axum::Router;
 
     #[test]

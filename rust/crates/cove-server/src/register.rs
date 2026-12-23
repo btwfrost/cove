@@ -41,7 +41,7 @@ fn random_tag() -> String {
     format!("{}", 1000 + random_u32() % 9000)
 }
 
-fn valid_email(value: &str) -> bool {
+pub(crate) fn valid_email(value: &str) -> bool {
     if value.chars().any(js_whitespace) {
         return false;
     }
@@ -62,13 +62,13 @@ fn valid_email(value: &str) -> bool {
     })
 }
 
-struct SentCode {
-    ok: bool,
-    code: String,
-    error: Option<String>,
+pub(crate) struct SentCode {
+    pub ok: bool,
+    pub code: String,
+    pub error: Option<String>,
 }
 
-async fn send_email_code(
+pub(crate) async fn send_email_code(
     pool: &PgPool,
     user_id: &str,
     email: &str,

@@ -294,9 +294,60 @@ pub(crate) fn password_changed_email() -> MailBody {
     localize(MailBody { text, html })
 }
 
+fn escape_html(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+pub(crate) fn email_changed_email(old_email: &str, new_email: &str) -> MailBody {
+    let safe_old = escape_html(old_email);
+    let safe_new = escape_html(new_email);
+    let text = [
+        format!("The email on your Cove account was changed from {old_email} to {new_email}."),
+        String::new(),
+        "If you did this, nothing else is needed. If you did not, reset your password at once and contact support@covevoice.com.".to_string(),
+        String::new(),
+        "This is a service message about your Cove account.".to_string(),
+        "Privacy: https://covevoice.com/privacy".to_string(),
+    ]
+    .join("\n");
+    let html = format!(
+        r#"<!doctype html><html><body style="margin:0;background:#111214;color:#f2f3f5;font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:32px">
+    <div style="max-width:420px;margin:0 auto;background:#1e1f22;border:1px solid #2b2d31;border-radius:16px;padding:28px">
+      <p style="margin:0 0 18px;font-size:13px;letter-spacing:.18em;color:#5865f2">COVE</p>
+      <h1 style="margin:0 0 10px;font-size:22px">Your email changed</h1>
+      <p style="margin:0 0 14px;color:#b5bac1;font-size:14px">The address on your account was changed from <strong>{safe_old}</strong> to <strong>{safe_new}</strong>.</p>
+      <p style="margin:0 0 14px;color:#80848e;font-size:12px">If you did not do this, reset your password at once and contact support@covevoice.com.</p>
+      <p style="margin:0;color:#80848e;font-size:12px">This is a service message about your Cove account. <a href="https://covevoice.com/privacy" style="color:#5865f2">Privacy</a></p>
+    </div>
+  </body></html>"#
+    );
+    localize(MailBody { text, html })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn email_changed_notice_escapes_addresses() {
+        let body = email_changed_email("old<tag>@example.com", "new@example.com");
+        assert!(body
+            .text
+            .contains("old<tag>@example.com to new@example.com"));
+        assert!(body.html.contains("&lt;tag&gt;@example.com"));
+        assert!(!body.html.contains("old<tag>@example.com"));
+    }
 
     #[test]
     fn templates_include_the_code_and_localized_links() {

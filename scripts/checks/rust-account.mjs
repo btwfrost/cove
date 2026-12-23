@@ -861,6 +861,435 @@ const twoFactorId = `rust-twofactor-contract-${stamp}`;
 const twoFactorUsername = `rust_twofactor_contract_${stamp}`;
 const twoFactorEmail = `${twoFactorUsername}@example.test`;
 const twoFactorSecret = 'JBSWY3DPEHPK3PXP';
+function passwordMatches(plain, hash) {
+  if (!String(hash).startsWith('sha256$')) return false;
+  const prepared = crypto.createHash('sha256').update(plain, 'utf8').digest('base64');
+  return bcrypt.compareSync(prepared, String(hash).slice('sha256$'.length));
+}
+
+async function compareSettingsFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const tag = crypto.randomBytes(3).toString('hex');
+  const password = 'ParityStage3!234';
+  const nextPassword = 'ParityStage3!567';
+  const secret = 'JBSWY3DPEHPK3PXP';
+  const prepared = crypto.createHash('sha256').update(password, 'utf8').digest('base64');
+  const passwordHash = `sha256$${bcrypt.hashSync(prepared, 4)}`;
+
+  async function seed(label, prefix, options = {}) {
+    const suffix = crypto.randomBytes(3).toString('hex');
+    const username = `st${prefix}${tag}${suffix}`;
+    const id = `rust-settings-${label}-${stamp}-${suffix}`;
+    const email = options.email === undefined ? `${username}@example.test` : options.email;
+    const token = `settings-token-${label}-${stamp}-${suffix}`;
+    cleanupUsernames.push(username);
+    await client.query(
+      `INSERT INTO users
+         (id, username, display_name, password_hash, avatar_color, tag, status, created_at,
+          email, email_verified, totp_enabled, totp_secret, recovery_codes)
+       VALUES ($1, $2, 'Parity Settings', $3, '#334455', '1357', 'online', $4, $5, $6, $7, $8, $9)`,
+      [
+        id,
+        username,
+        passwordHash,
+        Date.now(),
+        email,
+        Boolean(options.verified),
+        Boolean(options.totpEnabled),
+        options.totpEnabled ? secret : null,
+        options.recoveryCodes ? JSON.stringify(options.recoveryCodes.map(recoveryHash)) : null,
+      ],
+    );
+    await client.query(
+      `INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+       VALUES ($1, $2, $3, 'Parity browser', $4)`,
+      [token, id, Date.now(), Date.now() + 60_000],
+    );
+    if (options.extraSession) {
+      await client.query(
+        `INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+         VALUES ($1, $2, $3, 'Parity phone', $4)`,
+        [`${token}-extra`, id, Date.now() - 1000, Date.now() - 1000],
+      );
+    }
+    if (options.loginEvent) {
+      await client.query(
+        'INSERT INTO login_events (id, user_id, device, created_at) VALUES ($1, $2, $3, $4)',
+        [`settings-login-${label}-${stamp}-${suffix}`, id, 'Parity browser', Date.now() - 5000],
+      );
+    }
+    return { id, username, email, token, cookie: `cove_session=${token}` };
+  }
+
+  async function both(label, nodeCall, rustCall) {
+    const [nodeAnswer, rustAnswer] = await Promise.all([nodeCall, rustCall]);
+    assert.equal(
+      rustAnswer.status,
+      nodeAnswer.status,
+      `${label}: Rust status ${rustAnswer.status} does not match Node ${nodeAnswer.status}`,
+    );
+    assert.deepEqual(rustAnswer.body, nodeAnswer.body, `${label}: Rust JSON differs from Node`);
+    console.log(`ok  ${label}: Node and Rust match (status ${nodeAnswer.status})`);
+    return { node: nodeAnswer, rust: rustAnswer };
+  }
+
+  // Signed-out requests for the new routes.
+  await comparePost('settings setup signed out', nodePort, rustPort, '/api/2fa/setup', {
+    password,
+  });
+  await compare('settings recovery codes signed out', nodePort, rustPort, '/api/me/recovery-codes', {});
+  await compare('settings sessions signed out', nodePort, rustPort, '/api/account/sessions', {});
+  await compare('settings limits signed out', nodePort, rustPort, '/api/limits', {});
+
+  const shared = await seed('shared', 's', { email: 'shared@example.test', verified: true });
+  const taken = await seed('taken', 't', { email: 'taken-settings@example.test', verified: true });
+  const loginEventAt = Date.now() - 5000;
+  await client.query(
+    `INSERT INTO login_events (id, user_id, device, created_at) VALUES ($1, $2, 'Parity phone', $3)`,
+    [`settings-login-shared-${stamp}-${tag}`, shared.id, loginEventAt],
+  );
+  await client.query(
+    `INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+     VALUES ($1, $2, $3, 'Parity phone', $4)`,
+    [`${shared.token}-other`, shared.id, Date.now() - 1000, Date.now() - 1000],
+  );
+  await client.query(
+    `INSERT INTO reports (id, reporter_id, reason, created_at) VALUES ($1, $2, 'parity', $3)`,
+    [`settings-report-${stamp}-${tag}`, shared.id, Date.now()],
+  );
+  await client.query(
+    `INSERT INTO media (id, owner_id, kind, mime, size, created_at) VALUES ($1, $2, 'image', 'image/png', 10, $3)`,
+    [`settings-media-${stamp}-${tag}`, shared.id, Date.now()],
+  );
+  await client.query(
+    `INSERT INTO contact_messages (id, user_id, topic, message, created_at)
+     VALUES ($1, $2, 'help', 'Parity', $3)`,
+    [`settings-contact-${stamp}-${tag}`, shared.id, Date.now()],
+  );
+  const sharedHeaders = { cookie: shared.cookie };
+
+  await comparePost('settings setup wrong password', nodePort, rustPort, '/api/2fa/setup', { password: 'wrong' }, undefined, sharedHeaders);
+  await comparePost('settings enable without setup', nodePort, rustPort, '/api/2fa/enable', { code: '000000' }, undefined, sharedHeaders);
+  await comparePost('settings disable wrong password', nodePort, rustPort, '/api/2fa/disable', { password: 'wrong', code: '000000' }, undefined, sharedHeaders);
+  await comparePost('settings email wrong password', nodePort, rustPort, '/api/me/email', { password: 'wrong', email: 'next@example.test' }, undefined, sharedHeaders);
+  await comparePost('settings email invalid address', nodePort, rustPort, '/api/me/email', { password, email: 'bad address' }, undefined, sharedHeaders);
+  await comparePost('settings email same address', nodePort, rustPort, '/api/me/email', { password, email: 'SHARED@example.test' }, undefined, sharedHeaders);
+  await comparePost('settings email taken address', nodePort, rustPort, '/api/me/email', { password, email: taken.email }, undefined, sharedHeaders);
+  await comparePost('settings email resend without pending', nodePort, rustPort, '/api/me/email/resend', {}, undefined, sharedHeaders);
+  await comparePost('settings email verify bad code shape', nodePort, rustPort, '/api/me/email/verify', { code: 'abc' }, undefined, sharedHeaders);
+  await comparePost('settings email verify without pending', nodePort, rustPort, '/api/me/email/verify', { code: '123456' }, undefined, sharedHeaders);
+  await both(
+    'settings clear pending email',
+    requestApi(nodePort, '/api/me/email', { method: 'DELETE', headers: sharedHeaders }),
+    requestApi(rustPort, '/api/me/email', { method: 'DELETE', headers: sharedHeaders }),
+  );
+  await comparePost('settings password wrong current', nodePort, rustPort, '/api/me/password', { currentPassword: 'wrong', newPassword: nextPassword }, undefined, sharedHeaders);
+  await comparePost('settings password short new', nodePort, rustPort, '/api/me/password', { currentPassword: password, newPassword: 'short' }, undefined, sharedHeaders);
+  await comparePost('settings password long new', nodePort, rustPort, '/api/me/password', { currentPassword: password, newPassword: 'a'.repeat(201) }, undefined, sharedHeaders);
+  await comparePost('settings password reused', nodePort, rustPort, '/api/me/password', { currentPassword: password, newPassword: password }, undefined, sharedHeaders);
+  await comparePost('settings recovery codes wrong password', nodePort, rustPort, '/api/me/recovery-codes', { password: 'wrong', code: '000000' }, undefined, sharedHeaders);
+  await compare('settings recovery codes status', nodePort, rustPort, '/api/me/recovery-codes', sharedHeaders);
+  await compare('settings sessions list', nodePort, rustPort, '/api/account/sessions', sharedHeaders);
+  await compare('settings limits', nodePort, rustPort, '/api/limits', sharedHeaders);
+
+  const sharedTwofa = await seed('shared2fa', 'u', { verified: true, totpEnabled: true });
+  const twofaHeaders = { cookie: sharedTwofa.cookie };
+  const wrongCode = codeFor(secret) === '000000' ? '111111' : '000000';
+  await comparePost('settings email needs authenticator', nodePort, rustPort, '/api/me/email', { password, email: 'twofa-next@example.test' }, undefined, twofaHeaders);
+  await comparePost('settings email wrong authenticator', nodePort, rustPort, '/api/me/email', { password, email: 'twofa-next@example.test', code: wrongCode }, undefined, twofaHeaders);
+  await comparePost('settings password needs authenticator', nodePort, rustPort, '/api/me/password', { currentPassword: password, newPassword: nextPassword }, undefined, twofaHeaders);
+  await comparePost('settings password wrong authenticator', nodePort, rustPort, '/api/me/password', { currentPassword: password, newPassword: nextPassword, code: wrongCode }, undefined, twofaHeaders);
+  await comparePost('settings recovery codes need authenticator', nodePort, rustPort, '/api/me/recovery-codes', { password }, undefined, twofaHeaders);
+  await comparePost('settings recovery codes wrong authenticator', nodePort, rustPort, '/api/me/recovery-codes', { password, code: wrongCode }, undefined, twofaHeaders);
+
+  // Successful two-factor setup, enable, disable, and onboarding fields.
+  const nodeTwofa = await seed('ntfa', 'n');
+  const rustTwofa = await seed('rtfa', 'r');
+  const nodeSetup = await postJson(nodePort, '/api/2fa/setup', { password }, { cookie: nodeTwofa.cookie });
+  const rustSetup = await postJson(rustPort, '/api/2fa/setup', { password }, { cookie: rustTwofa.cookie });
+  assert.equal(nodeSetup.status, 200, `Node 2FA setup failed: ${JSON.stringify(nodeSetup.body)}`);
+  assert.equal(rustSetup.status, 200, `Rust 2FA setup failed: ${JSON.stringify(rustSetup.body)}`);
+  for (const [label, setup, user] of [
+    ['Node', nodeSetup, nodeTwofa],
+    ['Rust', rustSetup, rustTwofa],
+  ]) {
+    assert.deepEqual(sortedKeys(setup.body), ['otpauthUrl', 'recoveryCodes', 'secret']);
+    assert.match(setup.body.secret, /^[A-Z2-7]{32}$/);
+    assert.equal(
+      setup.body.otpauthUrl,
+      `otpauth://totp/Cove%3A${user.username}?secret=${setup.body.secret}&issuer=Cove&algorithm=SHA1&digits=6&period=30`,
+    );
+    assert.equal(setup.body.recoveryCodes.length, 8);
+    for (const code of setup.body.recoveryCodes) assert.match(code, /^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/);
+    const row = await client.query(
+      'SELECT totp_secret, totp_enabled, recovery_codes FROM users WHERE id = $1',
+      [user.id],
+    );
+    assert.equal(row.rows[0].totp_secret, setup.body.secret);
+    assert.equal(row.rows[0].totp_enabled, false);
+    assert.deepEqual(
+      JSON.parse(row.rows[0].recovery_codes),
+      setup.body.recoveryCodes.map(recoveryHash),
+    );
+    console.log(`ok  ${label} 2FA setup shape and database state`);
+  }
+  await both(
+    'settings 2FA enable',
+    postJson(nodePort, '/api/2fa/enable', { code: codeFor(nodeSetup.body.secret) }, { cookie: nodeTwofa.cookie }),
+    postJson(rustPort, '/api/2fa/enable', { code: codeFor(rustSetup.body.secret) }, { cookie: rustTwofa.cookie }),
+  );
+  for (const user of [nodeTwofa, rustTwofa]) {
+    const row = await client.query('SELECT totp_enabled FROM users WHERE id = $1', [user.id]);
+    assert.equal(row.rows[0].totp_enabled, true);
+  }
+  await both(
+    'settings 2FA disable',
+    postJson(nodePort, '/api/2fa/disable', { password, code: codeFor(nodeSetup.body.secret) }, { cookie: nodeTwofa.cookie }),
+    postJson(rustPort, '/api/2fa/disable', { password, code: codeFor(rustSetup.body.secret) }, { cookie: rustTwofa.cookie }),
+  );
+  for (const user of [nodeTwofa, rustTwofa]) {
+    const row = await client.query(
+      'SELECT totp_enabled, totp_secret, recovery_codes FROM users WHERE id = $1',
+      [user.id],
+    );
+    assert.equal(row.rows[0].totp_enabled, false);
+    assert.equal(row.rows[0].totp_secret, null);
+    assert.equal(row.rows[0].recovery_codes, null);
+  }
+  await both(
+    'settings onboarding dismiss',
+    postJson(nodePort, '/api/me/onboarding/dismiss', {}, { cookie: nodeTwofa.cookie }),
+    postJson(rustPort, '/api/me/onboarding/dismiss', {}, { cookie: rustTwofa.cookie }),
+  );
+  for (const [label, user] of [
+    ['Node', nodeTwofa],
+    ['Rust', rustTwofa],
+  ]) {
+    const row = await client.query('SELECT onboarding_dismissed_at FROM users WHERE id = $1', [user.id]);
+    assert.notEqual(row.rows[0].onboarding_dismissed_at, null, `${label} onboarding timestamp stored`);
+  }
+  const [nodeInvite, rustInvite] = await Promise.all([
+    postJson(nodePort, '/api/invites/shared', {}, { cookie: nodeTwofa.cookie }),
+    postJson(rustPort, '/api/invites/shared', {}, { cookie: rustTwofa.cookie }),
+  ]);
+  assert.equal(nodeInvite.status, 200);
+  assert.equal(rustInvite.status, nodeInvite.status);
+  assert.equal(nodeInvite.body.ok, true);
+  assert.equal(rustInvite.body.ok, true);
+  assert.equal(typeof rustInvite.body.at, 'number');
+  for (const [label, user, answer] of [
+    ['Node', nodeTwofa, nodeInvite],
+    ['Rust', rustTwofa, rustInvite],
+  ]) {
+    const row = await client.query('SELECT invite_shared_at FROM users WHERE id = $1', [user.id]);
+    assert.equal(Number(row.rows[0].invite_shared_at), answer.body.at, `${label} invite_shared_at stored`);
+  }
+  console.log('ok  settings invite shared shape and database state');
+
+  // Device session revocation through each runtime.
+  const sessionHash = (value) => crypto.createHash('sha256').update(String(value)).digest('hex').slice(0, 16);
+  const nodeSessions = await seed('nses', 'n', { extraSession: true });
+  const rustSessions = await seed('rses', 'r', { extraSession: true });
+  await both(
+    'settings revoke current session refused',
+    requestApi(nodePort, `/api/account/sessions/${sessionHash(nodeSessions.token)}`, {
+      method: 'DELETE',
+      headers: { cookie: nodeSessions.cookie },
+    }),
+    requestApi(rustPort, `/api/account/sessions/${sessionHash(rustSessions.token)}`, {
+      method: 'DELETE',
+      headers: { cookie: rustSessions.cookie },
+    }),
+  );
+  await both(
+    'settings revoke one session',
+    requestApi(nodePort, `/api/account/sessions/${sessionHash(`${nodeSessions.token}-extra`)}`, {
+      method: 'DELETE',
+      headers: { cookie: nodeSessions.cookie },
+    }),
+    requestApi(rustPort, `/api/account/sessions/${sessionHash(`${rustSessions.token}-extra`)}`, {
+      method: 'DELETE',
+      headers: { cookie: rustSessions.cookie },
+    }),
+  );
+  for (const [label, user] of [
+    ['Node', nodeSessions],
+    ['Rust', rustSessions],
+  ]) {
+    const rows = await client.query('SELECT token FROM sessions WHERE user_id = $1', [user.id]);
+    assert.deepEqual(rows.rows.map((entry) => entry.token), [user.token], `${label} one session revoked`);
+  }
+  const nodeSessionsAll = await seed('nsa', 'n', { extraSession: true });
+  const rustSessionsAll = await seed('rsa', 'r', { extraSession: true });
+  await both(
+    'settings revoke other sessions',
+    requestApi(nodePort, '/api/account/sessions', { method: 'DELETE', headers: { cookie: nodeSessionsAll.cookie } }),
+    requestApi(rustPort, '/api/account/sessions', { method: 'DELETE', headers: { cookie: rustSessionsAll.cookie } }),
+  );
+  for (const [label, user] of [
+    ['Node', nodeSessionsAll],
+    ['Rust', rustSessionsAll],
+  ]) {
+    const rows = await client.query('SELECT token FROM sessions WHERE user_id = $1', [user.id]);
+    assert.deepEqual(rows.rows.map((entry) => entry.token), [user.token], `${label} other sessions revoked`);
+  }
+
+  // Successful recovery-code replacement.
+  const nodeRecovery = await seed('nrec', 'n');
+  const rustRecovery = await seed('rrec', 'r');
+  for (const user of [nodeRecovery, rustRecovery]) {
+    await client.query(
+      'INSERT INTO account_recovery_codes (user_id, code_hash, created_at) VALUES ($1, $2, $3)',
+      [user.id, recoveryHash('OLD-CODE-AAAA'), Date.now() - 5000],
+    );
+  }
+  const [nodeRecoveryPost, rustRecoveryPost] = await Promise.all([
+    postJson(nodePort, '/api/me/recovery-codes', { password }, { cookie: nodeRecovery.cookie }),
+    postJson(rustPort, '/api/me/recovery-codes', { password }, { cookie: rustRecovery.cookie }),
+  ]);
+  for (const [label, answer, user] of [
+    ['Node', nodeRecoveryPost, nodeRecovery],
+    ['Rust', rustRecoveryPost, rustRecovery],
+  ]) {
+    assert.equal(answer.status, 200, `${label} recovery codes failed: ${JSON.stringify(answer.body)}`);
+    assert.deepEqual(sortedKeys(answer.body), ['codes', 'createdAt']);
+    assert.equal(answer.body.codes.length, 8);
+    assert.equal(new Set(answer.body.codes).size, 8);
+    for (const code of answer.body.codes) assert.match(code, /^[A-HJ-NP-Z2-9]{5}-[A-HJ-NP-Z2-9]{5}$/);
+    const rows = await client.query(
+      'SELECT code_hash, created_at FROM account_recovery_codes WHERE user_id = $1',
+      [user.id],
+    );
+    assert.equal(rows.rowCount, 8);
+    const stored = rows.rows.map((row) => row.code_hash).sort();
+    assert.deepEqual(stored, answer.body.codes.map(recoveryHash).sort());
+    assert.ok(rows.rows.every((row) => Number(row.created_at) === answer.body.createdAt));
+    const status = await requestJson(
+      label === 'Node' ? nodePort : rustPort,
+      '/api/me/recovery-codes',
+      { cookie: user.cookie },
+    );
+    assert.deepEqual(status.body, { count: 8, createdAt: answer.body.createdAt });
+    console.log(`ok  ${label} recovery codes replace set shape and database state`);
+  }
+
+  // Successful password change keeps this session and clears other auth rows.
+  const nodePassword = await seed('npw', 'n', { verified: true, extraSession: true });
+  const rustPassword = await seed('rpw', 'r', { verified: true, extraSession: true });
+  for (const [label, user] of [
+    ['Node', nodePassword],
+    ['Rust', rustPassword],
+  ]) {
+    await client.query(
+      'INSERT INTO login_challenges (token, user_id, expires_at) VALUES ($1, $2, $3)',
+      [`settings-challenge-${label}-${stamp}-${tag}`, user.id, Date.now() + 60_000],
+    );
+    await client.query(
+      'INSERT INTO password_resets (user_id, code_hash, expires_at, attempts, sent_at) VALUES ($1, $2, $3, 0, $4)',
+      [user.id, 'reset', Date.now() + 60_000, Date.now()],
+    );
+    await client.query(
+      'INSERT INTO account_recovery_codes (user_id, code_hash, created_at) VALUES ($1, $2, $3)',
+      [user.id, recoveryHash('KEEP-CODE-AAAA'), Date.now()],
+    );
+  }
+  await both(
+    'settings password change',
+    postJson(nodePort, '/api/me/password', { currentPassword: password, newPassword: nextPassword }, { cookie: nodePassword.cookie }),
+    postJson(rustPort, '/api/me/password', { currentPassword: password, newPassword: nextPassword }, { cookie: rustPassword.cookie }),
+  );
+  for (const [label, user] of [
+    ['Node', nodePassword],
+    ['Rust', rustPassword],
+  ]) {
+    const row = await client.query(
+      'SELECT password_hash FROM users WHERE id = $1',
+      [user.id],
+    );
+    assert.ok(row.rows[0].password_hash.startsWith('sha256$'));
+    assert.equal(passwordMatches(nextPassword, row.rows[0].password_hash), true);
+    assert.equal(passwordMatches(password, row.rows[0].password_hash), false);
+    const sessions = await client.query('SELECT token FROM sessions WHERE user_id = $1', [user.id]);
+    assert.deepEqual(sessions.rows.map((entry) => entry.token), [user.token]);
+    const challenges = await client.query('SELECT count(*)::int AS count FROM login_challenges WHERE user_id = $1', [user.id]);
+    assert.equal(challenges.rows[0].count, 0);
+    const resets = await client.query('SELECT count(*)::int AS count FROM password_resets WHERE user_id = $1', [user.id]);
+    assert.equal(resets.rows[0].count, 0);
+    const codes = await client.query('SELECT count(*)::int AS count FROM account_recovery_codes WHERE user_id = $1', [user.id]);
+    assert.equal(codes.rows[0].count, 1);
+    const me = await requestJson(label === 'Node' ? nodePort : rustPort, '/api/me', { cookie: user.cookie });
+    assert.equal(me.status, 200);
+    console.log(`ok  ${label} password change database and session state`);
+  }
+
+  // Successful email change with resend and verify.
+  const nodeEmail = await seed('nemail', 'n', { verified: true });
+  const rustEmail = await seed('remail', 'r', { verified: true });
+  const nodeTarget = `settings-new-node-${tag}@example.test`;
+  const rustTarget = `settings-new-rust-${tag}@example.test`;
+  const nodeChange = await postJson(nodePort, '/api/me/email', { password, email: nodeTarget }, { cookie: nodeEmail.cookie });
+  const rustChange = await postJson(rustPort, '/api/me/email', { password, email: rustTarget }, { cookie: rustEmail.cookie });
+  assert.equal(nodeChange.status, 200, `Node email change failed: ${JSON.stringify(nodeChange.body)}`);
+  assert.equal(rustChange.status, 200, `Rust email change failed: ${JSON.stringify(rustChange.body)}`);
+  for (const [label, answer, target] of [
+    ['Node', nodeChange, nodeTarget],
+    ['Rust', rustChange, rustTarget],
+  ]) {
+    assert.deepEqual(sortedKeys(answer.body), ['debugCode', 'ok', 'pendingEmail']);
+    assert.equal(answer.body.ok, true);
+    assert.equal(answer.body.pendingEmail, target);
+    assert.match(answer.body.debugCode, /^\d{6}$/);
+    console.log(`ok  ${label} email change pending shape`);
+  }
+  const nodeResend = await postJson(nodePort, '/api/me/email/resend', {}, { cookie: nodeEmail.cookie });
+  const rustResend = await postJson(rustPort, '/api/me/email/resend', {}, { cookie: rustEmail.cookie });
+  for (const [label, answer, target] of [
+    ['Node', nodeResend, nodeTarget],
+    ['Rust', rustResend, rustTarget],
+  ]) {
+    assert.equal(answer.status, 200);
+    assert.deepEqual(sortedKeys(answer.body), ['debugCode', 'ok', 'pendingEmail']);
+    assert.equal(answer.body.pendingEmail, target);
+    assert.match(answer.body.debugCode, /^\d{6}$/);
+  }
+  for (const user of [nodeEmail, rustEmail]) {
+    await client.query(
+      'INSERT INTO password_resets (user_id, code_hash, expires_at, attempts, sent_at) VALUES ($1, $2, $3, 0, $4)',
+      [user.id, 'reset', Date.now() + 60_000, Date.now()],
+    );
+  }
+  const [nodeVerify, rustVerify] = await Promise.all([
+    postJson(nodePort, '/api/me/email/verify', { code: nodeResend.body.debugCode }, { cookie: nodeEmail.cookie }),
+    postJson(rustPort, '/api/me/email/verify', { code: rustResend.body.debugCode }, { cookie: rustEmail.cookie }),
+  ]);
+  assert.equal(nodeVerify.status, 200, `Node email verify failed: ${JSON.stringify(nodeVerify.body)}`);
+  assert.equal(rustVerify.status, 200, `Rust email verify failed: ${JSON.stringify(rustVerify.body)}`);
+  assert.deepEqual(sortedKeys(rustVerify.body), ['user']);
+  assert.deepEqual(sortedKeys(rustVerify.body.user), sortedKeys(nodeVerify.body.user));
+  for (const [label, answer, target] of [
+    ['Node', nodeVerify, nodeTarget],
+    ['Rust', rustVerify, rustTarget],
+  ]) {
+    assert.equal(answer.body.user.email, target);
+    assert.equal(answer.body.user.emailVerified, true);
+    assert.equal(answer.body.user.pendingEmail, null);
+  }
+  assert.deepEqual(stableUser(rustVerify.body.user), stableUser(nodeVerify.body.user));
+  for (const [label, user, target] of [
+    ['Node', nodeEmail, nodeTarget],
+    ['Rust', rustEmail, rustTarget],
+  ]) {
+    const row = await client.query('SELECT email, email_verified, pending_email FROM users WHERE id = $1', [user.id]);
+    assert.equal(row.rows[0].email, target);
+    assert.equal(row.rows[0].email_verified, true);
+    assert.equal(row.rows[0].pending_email, null);
+    const codes = await client.query('SELECT count(*)::int AS count FROM email_codes WHERE user_id = $1', [user.id]);
+    assert.equal(codes.rows[0].count, 0);
+    const resets = await client.query('SELECT count(*)::int AS count FROM password_resets WHERE user_id = $1', [user.id]);
+    assert.equal(resets.rows[0].count, 0);
+    console.log(`ok  ${label} email change verify shape and database state`);
+  }
+}
+
 const scenarios = [
   { label: 'default config', env: {} },
   {
@@ -944,6 +1373,7 @@ try {
       if (scenario.label === 'scheme-less origin') {
         await compareEmailFlows(nodePort, rustPort, cleanupUsernames);
         await compareRecoveryFlows(nodePort, rustPort, cleanupUsernames, stamp);
+        await compareSettingsFlows(nodePort, rustPort, cleanupUsernames, stamp);
       }
     } finally {
       await Promise.all([stopServer(nodeServer), stopServer(rustServer)]);

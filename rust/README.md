@@ -3,11 +3,13 @@
 Status: **Phase 1 and early Phase 2 in progress**. This workspace is real Rust
 code for Cove, but it does not replace the live Node server yet. The basic
 account flows are ported: password login, second factor, logout, sign-up with
-optional email verification, code resend, forgot/reset password and
-recovery-code sign-in. Account settings, two-factor setup and management,
-profile and email writes, messages, calls, realtime sockets and the rest of
-the API still live in Node. The web app and Windows `.exe` are still
-TypeScript/Electron.
+optional email verification, code resend, forgot/reset password,
+recovery-code sign-in, two-factor setup/enable/disable, email change and
+verification, signed-in password change, account recovery codes, device
+sessions, onboarding dismiss, invite-shared marker and usage limits. Profile
+field edits, appearance and server-layout writes, messages, calls, realtime
+sockets and the rest of the API still live in Node. The web app and Windows
+`.exe` are still TypeScript/Electron.
 
 ## Crates
 
@@ -48,14 +50,37 @@ TypeScript/Electron.
     `POST /api/auth/recovery` (code hashing, limits, password change and
     session/challenge/reset/recovery-code removal in one transaction, TOTP
     left on for recovery-code sign-in, optional password-changed email)
+  - `POST /api/2fa/setup`, `POST /api/2fa/enable` and `POST /api/2fa/disable`
+    (password and authenticator confirmation, base32 secret and otpauth URL,
+    eight hashed authenticator recovery codes, enable/disable with TOTP or a
+    single-use recovery code, limits and conflict/error answers)
+  - `POST /api/me/onboarding/dismiss`
+  - `POST /api/me/email`, `POST /api/me/email/resend`, `DELETE /api/me/email`
+    and `POST /api/me/email/verify` (current password and optional
+    authenticator code, address checks, hashed codes with resend fallback,
+    expiry and attempt caps, conflict recheck, email update with reset-code
+    cleanup, background email-changed notice, debug codes in debug mode)
+  - `POST /api/me/password` (current-password check, length and reuse rules,
+    optional authenticator code, current session kept, other sessions,
+    challenges and resets cleared in one transaction, background notice)
+  - `GET/POST /api/me/recovery-codes` (count and creation time, replacement
+    of eight hashed account recovery codes with password and optional
+    authenticator checks)
+  - `GET /api/limits` (messages, reports, media and operator-message usage
+    counts from the database with the Node windows)
+  - `POST /api/invites/shared` (first-share timestamp with COALESCE)
+  - `GET/DELETE /api/account/sessions` and `DELETE /api/account/sessions/{id}`
+    (signed-in devices with hashed ids and login history, revoke others or
+    one device; the database changes, but open sockets are not closed)
   - `GET /api/names/policy`
   - PostgreSQL check and startup migrations when `DATABASE_URL` is set.
 
 Brevo email uses the Node API payload and templates. In email debug mode the
 code is logged and returned in the JSON answer. Sends update the shared
 `mail_health` row. The Node mail health cache, failure alerts and sender list
-check are not ported, and password-changed notices are sent in the background
-without realtime socket closure. The dummy bcrypt hash is built at startup so
+check are not ported. Password-changed and email-changed notices are sent in
+the background without realtime socket closure or peer-bus revocation, because
+the Rust hub is not ported. The dummy bcrypt hash is built at startup so
 the first unknown-account recovery request does the same one hash as a known
 account.
 
@@ -97,8 +122,14 @@ register tests cover username-only sign-up with its default server, channels,
 invite and session, validation and closed sign-up answers, email sign-up in
 debug mode, wrong and resent codes, old-code fallback, the 2FA verify branch,
 forgot/reset password with session and recovery-code clearing, and
-recovery-code sign-in with single-use codes and TOTP kept on. The edge tests
-cover expired and attempt-capped email codes, suspended email verification,
+recovery-code sign-in with single-use codes and TOTP kept on. The settings
+tests cover two-factor setup/enable/disable and hashed recovery codes, email
+change validation, resend, conflict handling and verification, password
+change keeping the current session and clearing other sessions/challenges/
+resets while keeping account recovery codes, recovery-code replacement with
+two-factor checks, session listing and revocation, onboarding dismiss,
+invite-shared COALESCE behavior and usage-limit windows and counts. The edge
+tests cover expired and attempt-capped email codes, suspended email verification,
 unverified and limited forgot-password answers, and expired and
 attempt-capped password reset rows. Unit tests cover TOTP RFC vectors,
 password truncation, secure-cookie trust, name rules, email and code shape,
@@ -121,7 +152,12 @@ From the repo root with the same `DATABASE_URL`:
   debug mode with wrong-code, resend and old-code verification paths, forgot
   and reset password with session and recovery-code clearing, and
   recovery-code sign-in with a wrong code, single use and TOTP still on.
-  Sign-up bodies with different generated values are compared after removing
+  It also compares the signed-out and signed-in account security routes,
+  two-factor setup/enable/disable shape and database state, email change with
+  resend and verification, password change and session cleanup, account
+  recovery-code replacement, device session listing, usage limits, onboarding
+  dismiss and invite-shared responses. Sign-up bodies with different generated
+  values are compared after removing
   ids, usernames, tags and colors, with database state checked separately.
   CI runs both checks after the Rust tests.
 

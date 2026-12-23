@@ -70,7 +70,7 @@ async fn change_password_and_revoke(
     Ok(())
 }
 
-fn spawn_password_changed_notice(pool: PgPool, email: String) {
+pub(crate) fn spawn_password_changed_notice(pool: PgPool, email: String) {
     tokio::spawn(async move {
         let notice = password_changed_email();
         let sent = send_mail(Some(&pool), &email, "Your Cove password changed", &notice).await;
