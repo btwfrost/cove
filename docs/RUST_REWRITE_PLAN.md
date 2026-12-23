@@ -14,7 +14,8 @@ answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `GET/POST /api/me/recovery-codes`, `GET /api/limits`,
 `POST /api/invites/shared`, `GET/DELETE /api/account/sessions`,
 `DELETE /api/account/sessions/{id}`, `PATCH /api/me`,
-`PUT /api/account/appearance` and `PUT /api/account/server-layout`, checks PostgreSQL when
+`PUT /api/account/appearance`, `PUT /api/account/server-layout`,
+`POST /api/media` and `GET /api/media/{id}`, checks PostgreSQL when
 `DATABASE_URL` is set, and applies the shared SQL migrations at startup
 through `cove-db`. `cove-db` embeds `server/migrations`
 with Node's exact file filter, writes the same `schema_migrations` rows and
@@ -58,19 +59,34 @@ background row does not delete the stored R2 object because the Rust storage
 client is not ported. The new profile routes also follow the Node JSON body
 rules and JavaScript value coercion tested in parity; a length cap that cuts
 an astral character in the middle stores U+FFFD where Node keeps a lone
-UTF-16 surrogate. Password changes and session
+UTF-16 surrogate. Rust media uploads and reads also follow the Node contracts:
+all 13 media kinds, plan and kind byte caps, byte-based image, video and audio
+type checks, sticker dimensions, container sound length with anti-spoof checks,
+file name cleanup, PostgreSQL byte storage, avatar/banner old row pruning,
+private channel and DM checks with role and override permissions, guild emoji,
+sticker and sound membership checks, safe download headers and byte ranges.
+The R2 storage client (upload, read and delete), stored R2 object deletion and
+the media prune job are not ported; Rust stores bytes in PostgreSQL and answers
+502 for a row that holds an R2 key, as Node does when R2 is not configured.
+The Node base `/api` middleware is not ported yet: the cross-site Origin and
+`Sec-Fetch-Site` guard, per-IP API read/write/media-read budgets, global
+security headers, JSON `no-store` and charset headers, and gzip request body
+inflation are missing from Rust. Duplicate and bracket query values for
+`kind` and `name` follow Node `qs` string coercion. Parity compares chosen
+binary media headers; JSON answers compare status, JSON shape and content
+class. Password changes and session
 revocation update the database but do not close open realtime sockets or
 notify peers because the Rust hub is not ported. CI runs `cargo fmt`, `cargo clippy` and
 `cargo test` with a Postgres service, then has Node accept the Rust-migrated
 database and compares live Node and Rust `/api/config`, `/api/me`, login, 2FA,
 logout, names policy, sign-up, verify/resend, forgot/reset, recovery-code,
-account security, sessions, profile edits, appearance and server-layout
-answers and database state. Rust tests cover Turnstile against a mock server,
+account security, sessions, profile edits, appearance, server-layout and media
+answers, chosen binary media headers and database state. Rust tests cover Turnstile against a mock server,
 Brevo payload and success/rejected/unanswered sends against a mock server with
 `mail_health` checks, and expired, capped, suspended, unverified, limited,
 suspended-session and 2FA-protected account edge cases; they do not send a
-live Brevo message. Remaining account work includes media upload, read and
-serve routes, stored R2 object deletion, profile update realtime events,
+live Brevo message. Remaining account work includes the R2 storage client and
+stored R2 object deletion, the media prune job, profile update realtime events,
 realtime socket closure and the Node mail health cache, failure alerts and
 sender list check. The rest of the API and the later phases
 below are not built yet. The product still runs on TypeScript/React, Node.js
@@ -158,10 +174,13 @@ Order by user risk:
      usage limits, profile edits (`PATCH /api/me`), appearance and
      server-layout writes are now ported with HTTP and database parity,
      including media UUID ownership/kind checks and background row cleanup.
-     Profile `user:update` socket events, media upload/read/serve routes,
-     stored R2 object deletion, realtime socket close on logout/password/
-     device changes, and the Node mail health cache/alerts are still Node
-     only.
+     Media upload, read and range serving now run in Rust with PostgreSQL
+     bytes, byte-based type and duration checks, file metadata and private
+     channel/DM/guild access checks. Profile `user:update` socket events, the
+     R2 storage client and stored R2 object deletion, the media prune job,
+     realtime socket close on logout/password/device changes, the Node mail
+     health cache/alerts, and the base `/api` Origin guard, per-IP budgets,
+     security headers and `no-store` middleware are still Node only.
 2. Guilds, roles, permissions, channels, messages, reactions, pins, polls,
    threads, forums, search, uploads.
 3. Direct messages, group DMs, requests, invites, blocks, push subscriptions

@@ -49,6 +49,11 @@ for (const key of [
   'BREVO_API_KEY',
   'MAIL_FROM',
   'COVE_EMAIL_DEBUG',
+  'R2_ACCOUNT_ID',
+  'R2_ACCESS_KEY_ID',
+  'R2_SECRET_ACCESS_KEY',
+  'R2_BUCKET',
+  'R2_ENDPOINT',
 ]) {
   delete baseEnv[key];
 }
@@ -1731,6 +1736,647 @@ async function compareProfileFlows(nodePort, rustPort, cleanupUsernames, stamp) 
   console.log('ok  profile server layout numeric names match');
 }
 
+async function compareMediaFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const tag = crypto.randomBytes(3).toString('hex');
+  const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const binaryRequest = (port, pathname, { method = 'GET', headers = {}, body } = {}) =>
+    new Promise((resolve, reject) => {
+      const request = http.request(
+        { host: '127.0.0.1', port, path: pathname, method, headers, timeout: 10_000, agent: false },
+        (response) => {
+          const chunks = [];
+          response.on('data', (chunk) => chunks.push(chunk));
+          response.on('end', () => {
+            resolve({
+              status: response.statusCode,
+              headers: response.headers,
+              body: Buffer.concat(chunks),
+            });
+          });
+        },
+      );
+      request.on('timeout', () => request.destroy(new Error(`${pathname} timed out`)));
+      request.on('error', reject);
+      if (body !== undefined) request.write(body);
+      request.end();
+    });
+
+  function mediaHeaders(headers) {
+    const wanted = [
+      'content-type',
+      'cache-control',
+      'content-disposition',
+      'accept-ranges',
+      'content-range',
+      'content-length',
+      'x-content-type-options',
+      'cross-origin-resource-policy',
+    ];
+    const out = {};
+    for (const name of wanted) {
+      if (headers[name] !== undefined) out[name] = String(headers[name]);
+    }
+    return out;
+  }
+
+  function jsonOf(answer) {
+    return JSON.parse(answer.body.toString('utf8'));
+  }
+
+  async function compareServe(label, nodePath, rustPath, options = {}) {
+    const base = {
+      ...(options.method ? { method: options.method } : {}),
+      ...(options.body === undefined ? {} : { body: options.body }),
+    };
+    const nodeOptions = {
+      ...base,
+      headers: { ...(options.headers ?? {}), ...(options.nodeHeaders ?? {}) },
+    };
+    const rustOptions = {
+      ...base,
+      headers: { ...(options.headers ?? {}), ...(options.rustHeaders ?? {}) },
+    };
+    const [nodeAnswer, rustAnswer] = await Promise.all([
+      binaryRequest(nodePort, nodePath, nodeOptions),
+      binaryRequest(rustPort, rustPath, rustOptions),
+    ]);
+    assert.equal(
+      rustAnswer.status,
+      nodeAnswer.status,
+      `${label}: Rust status ${rustAnswer.status} does not match Node ${nodeAnswer.status}`,
+    );
+    const nodeJson = String(nodeAnswer.headers['content-type'] ?? '').includes('application/json');
+    const rustJson = String(rustAnswer.headers['content-type'] ?? '').includes('application/json');
+    assert.equal(rustJson, nodeJson, `${label}: JSON content type differs`);
+    if (nodeJson) {
+      assert.deepEqual(jsonOf(rustAnswer), jsonOf(nodeAnswer), `${label}: Rust JSON differs from Node`);
+    } else {
+      assert.deepEqual(rustAnswer.body, nodeAnswer.body, `${label}: Rust body differs from Node`);
+      assert.deepEqual(
+        mediaHeaders(rustAnswer.headers),
+        mediaHeaders(nodeAnswer.headers),
+        `${label}: Rust headers differ from Node`,
+      );
+    }
+    console.log(`ok  media ${label}: Node and Rust match (status ${nodeAnswer.status})`);
+    return { node: nodeAnswer, rust: rustAnswer };
+  }
+
+  async function bothUploadError(label, token, kind, extra, bytes, extraHeaders = {}) {
+    const options = (port) => ({
+      method: 'POST',
+      headers: {
+        'content-type': 'application/octet-stream',
+        ...(token ? { cookie: `cove_session=${token}` } : {}),
+        ...extraHeaders,
+      },
+      ...(bytes === undefined ? {} : { body: bytes }),
+    });
+    const [nodeAnswer, rustAnswer] = await Promise.all([
+      binaryRequest(nodePort, `/api/media?kind=${kind}${extra}`, options(nodePort)),
+      binaryRequest(rustPort, `/api/media?kind=${kind}${extra}`, options(rustPort)),
+    ]);
+    assert.equal(
+      rustAnswer.status,
+      nodeAnswer.status,
+      `${label}: Rust status ${rustAnswer.status} does not match Node ${nodeAnswer.status}`,
+    );
+    assert.deepEqual(jsonOf(rustAnswer), jsonOf(nodeAnswer), `${label}: Rust JSON differs from Node`);
+    console.log(`ok  media ${label}: Node and Rust match (status ${nodeAnswer.status})`);
+    return { node: nodeAnswer, rust: rustAnswer };
+  }
+
+  function png(width, height) {
+    const bytes = Buffer.alloc(33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bytes, 0);
+    bytes.write('IHDR', 12, 'latin1');
+    bytes.writeUInt32BE(width, 16);
+    bytes.writeUInt32BE(height, 20);
+    return bytes;
+  }
+
+  function gif(width, height) {
+    const bytes = Buffer.alloc(16);
+    bytes.write('GIF89a', 0, 'latin1');
+    bytes.writeUInt16LE(width, 6);
+    bytes.writeUInt16LE(height, 8);
+    return bytes;
+  }
+
+  function mp4() {
+    const bytes = Buffer.alloc(16);
+    bytes.writeUInt32BE(12, 0);
+    bytes.write('ftyp', 4, 'latin1');
+    bytes.write('isom', 8, 'latin1');
+    return bytes;
+  }
+
+  function wav(seconds) {
+    const byteRate = 8000;
+    const dataBytes = Math.round(seconds * byteRate);
+    const bytes = Buffer.alloc(44 + dataBytes);
+    bytes.write('RIFF', 0, 'latin1');
+    bytes.writeUInt32LE(36 + dataBytes, 4);
+    bytes.write('WAVE', 8, 'latin1');
+    bytes.write('fmt ', 12, 'latin1');
+    bytes.writeUInt32LE(16, 16);
+    bytes.writeUInt16LE(1, 20);
+    bytes.writeUInt16LE(1, 22);
+    bytes.writeUInt32LE(byteRate, 24);
+    bytes.writeUInt32LE(byteRate, 28);
+    bytes.writeUInt16LE(1, 32);
+    bytes.writeUInt16LE(8, 34);
+    bytes.write('data', 36, 'latin1');
+    bytes.writeUInt32LE(dataBytes, 40);
+    return bytes;
+  }
+
+  async function seedUser(label, prefix, plan = 'free') {
+    const suffix = crypto.randomBytes(3).toString('hex');
+    const username = `md${prefix}${tag}${suffix}`;
+    const id = `rust-media-${label}-${stamp}-${suffix}`;
+    const token = `media-token-${label}-${stamp}-${suffix}`;
+    cleanupUsernames.push(username);
+    await client.query(
+      `INSERT INTO users
+         (id, username, display_name, password_hash, avatar_color, tag, status, created_at,
+          email, email_verified, plan)
+       VALUES ($1, $2, 'Media User', 'x', '#112233', '1234', 'online', $3, $4, TRUE, $5)`,
+      [id, username, Date.now(), `${username}@example.test`, plan],
+    );
+    await client.query(
+      `INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+       VALUES ($1, $2, $3, 'Media browser', $4)`,
+      [token, id, Date.now(), Date.now() + 60_000],
+    );
+    return { id, username, token };
+  }
+
+  function upload(port, token, kind, extra, bytes, extraHeaders = {}) {
+    return binaryRequest(port, `/api/media?kind=${kind}${extra}`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/octet-stream',
+        ...(token ? { cookie: `cove_session=${token}` } : {}),
+        ...extraHeaders,
+      },
+      ...(bytes === undefined ? {} : { body: bytes }),
+    });
+  }
+
+  function checkMediaResponse(body, expectedMime, expectedName = null, expectedSize = null) {
+    assert.deepEqual(Object.keys(body), ['media']);
+    const media = body.media;
+    assert.equal(media.mime, expectedMime);
+    assert.match(media.id, uuidPattern);
+    assert.equal(media.url, `/api/media/${media.id}`);
+    if (expectedName === null) {
+      assert.deepEqual(Object.keys(media).sort(), ['id', 'mime', 'url']);
+    } else {
+      assert.equal(media.name, expectedName);
+      assert.equal(media.size, expectedSize);
+      assert.deepEqual(Object.keys(media).sort(), ['id', 'mime', 'name', 'size', 'url']);
+    }
+  }
+
+  async function checkStoredMedia(id, ownerId, kind, mime, bytes, name = null) {
+    const result = await client.query(
+      'SELECT owner_id, kind, mime, bytes, url, size, name FROM media WHERE id = $1',
+      [id],
+    );
+    assert.equal(result.rows.length, 1, `media row ${id} exists`);
+    const row = result.rows[0];
+    assert.equal(row.owner_id, ownerId);
+    assert.equal(row.kind, kind);
+    assert.equal(row.mime, mime);
+    assert.equal(row.url, null);
+    assert.equal(row.size, bytes.length);
+    assert.equal(row.name, name);
+    assert.ok(Buffer.isBuffer(row.bytes));
+    assert.deepEqual(row.bytes, bytes);
+  }
+
+  async function bothUploadSuccess(label, nodeUser, rustUser, kind, extra, bytes, mime, expectedName = null) {
+    const [nodeAnswer, rustAnswer] = await Promise.all([
+      upload(nodePort, nodeUser.token, kind, extra, bytes),
+      upload(rustPort, rustUser.token, kind, extra, bytes),
+    ]);
+    assert.equal(nodeAnswer.status, 201, `Node ${label}: ${nodeAnswer.body}`);
+    assert.equal(rustAnswer.status, 201, `Rust ${label}: ${rustAnswer.body}`);
+    const nodeBody = jsonOf(nodeAnswer);
+    const rustBody = jsonOf(rustAnswer);
+    checkMediaResponse(nodeBody, mime, expectedName, expectedName === null ? null : bytes.length);
+    checkMediaResponse(rustBody, mime, expectedName, expectedName === null ? null : bytes.length);
+    await checkStoredMedia(nodeBody.media.id, nodeUser.id, kind, mime, bytes, expectedName);
+    await checkStoredMedia(rustBody.media.id, rustUser.id, kind, mime, bytes, expectedName);
+    console.log(`ok  media ${label} upload shape and database state`);
+    return { node: nodeBody.media, rust: rustBody.media };
+  }
+
+  await bothUploadError('signed out upload', null, 'avatar', '', png(1, 1));
+  const shared = await seedUser('shared', 's');
+  const nodeUser = await seedUser('node', 'n');
+  const rustUser = await seedUser('rust', 'r');
+  const outsider = await seedUser('outsider', 'o');
+
+  for (const [label, kind, extra, bytes, headers] of [
+    ['invalid kind', 'wrong', '', png(1, 1), {}],
+    ['empty upload', 'avatar', '', undefined, {}],
+    ['bad avatar bytes', 'avatar', '', Buffer.from('not an image'), {}],
+    ['bad emoji type', 'emoji', '', Buffer.from('no'), {}],
+    [
+      'big emoji',
+      'emoji',
+      '',
+      Buffer.concat([png(1, 1), Buffer.alloc(512 * 1024)]),
+      {},
+    ],
+    ['bad sticker type', 'sticker', '', Buffer.from('no'), {}],
+    [
+      'unreadable sticker',
+      'sticker',
+      '',
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0, 0, 0, 0]),
+      {},
+    ],
+    ['big sticker size', 'sticker', '', png(513, 10), {}],
+    ['bad sound type', 'sound', '', Buffer.from('no'), {}],
+    [
+      'unreadable sound',
+      'sound',
+      '',
+      Buffer.from('RIFF\x00\x00\x00\x00WAVEjunk', 'latin1'),
+      {},
+    ],
+    ['long sound', 'sound', '', wav(11), {}],
+    ['bad video type', 'video', '', Buffer.from('no'), {}],
+    ['duplicate kind', 'avatar&kind=bad', '', png(1, 1), {}],
+    [
+      'file over free cap',
+      'file',
+      '',
+      undefined,
+      { 'content-length': String(10 * 1024 * 1024 + 1) },
+    ],
+    [
+      'video over cap',
+      'video',
+      '',
+      undefined,
+      { 'content-length': String(8 * 1024 * 1024 + 1) },
+    ],
+  ]) {
+    await bothUploadError(label, shared.token, kind, extra, bytes, headers);
+  }
+
+  const avatarBytes = png(10, 10);
+  const firstAvatar = await bothUploadSuccess(
+    'avatar',
+    nodeUser,
+    rustUser,
+    'avatar',
+    '',
+    avatarBytes,
+    'image/png',
+  );
+  await compareServe(
+    'public avatar',
+    `/api/media/${firstAvatar.node.id}`,
+    `/api/media/${firstAvatar.rust.id}`,
+  );
+  await compareServe(
+    'avatar range',
+    `/api/media/${firstAvatar.node.id}`,
+    `/api/media/${firstAvatar.rust.id}`,
+    { headers: { range: 'bytes=4-7' } },
+  );
+  await compareServe(
+    'avatar suffix range',
+    `/api/media/${firstAvatar.node.id}`,
+    `/api/media/${firstAvatar.rust.id}`,
+    { headers: { range: 'bytes=-4' } },
+  );
+  await compareServe(
+    'avatar bad range',
+    `/api/media/${firstAvatar.node.id}`,
+    `/api/media/${firstAvatar.rust.id}`,
+    { headers: { range: 'bytes=99-100' } },
+  );
+  await compareServe(
+    'missing media id',
+    '/api/media/not-a-uuid',
+    '/api/media/not-a-uuid',
+  );
+  await compareServe(
+    'missing media uuid',
+    '/api/media/00000000-0000-4000-8000-000000000000',
+    '/api/media/00000000-0000-4000-8000-000000000000',
+  );
+
+  const secondAvatarBytes = png(12, 12);
+  const secondAvatar = await bothUploadSuccess(
+    'avatar replacement',
+    nodeUser,
+    rustUser,
+    'avatar',
+    '',
+    secondAvatarBytes,
+    'image/png',
+  );
+  for (const [label, oldId] of [
+    ['Node', firstAvatar.node.id],
+    ['Rust', firstAvatar.rust.id],
+  ]) {
+    const count = await client.query('SELECT count(*)::int AS count FROM media WHERE id = $1', [oldId]);
+    assert.equal(count.rows[0].count, 0, `${label} old avatar row removed`);
+  }
+  console.log('ok  media avatar replacement removes old rows');
+  await compareServe(
+    'replacement avatar',
+    `/api/media/${secondAvatar.node.id}`,
+    `/api/media/${secondAvatar.rust.id}`,
+  );
+
+  const fileBytes = Buffer.from([1, 2, 3, 4, 5]);
+  const fileUpload = await bothUploadSuccess(
+    'file',
+    nodeUser,
+    rustUser,
+    'file',
+    '&name=%20%20dir%2Freport.txt%00%20%20',
+    fileBytes,
+    'application/octet-stream',
+    'dir report.txt',
+  );
+  await bothUploadSuccess(
+    'file duplicate name',
+    nodeUser,
+    rustUser,
+    'file',
+    '&name=one.txt&name=two.txt',
+    fileBytes,
+    'application/octet-stream',
+    'one.txt,two.txt',
+  );
+  await bothUploadSuccess(
+    'file object name',
+    nodeUser,
+    rustUser,
+    'file',
+    '&name%5Bx%5D=y',
+    fileBytes,
+    'application/octet-stream',
+    '[object Object]',
+  );
+  await compareServe(
+    'file signed out',
+    `/api/media/${fileUpload.node.id}`,
+    `/api/media/${fileUpload.rust.id}`,
+  );
+  await compareServe(
+    'file owner read',
+    `/api/media/${fileUpload.node.id}`,
+    `/api/media/${fileUpload.rust.id}`,
+    {
+      nodeHeaders: { cookie: `cove_session=${nodeUser.token}` },
+      rustHeaders: { cookie: `cove_session=${rustUser.token}` },
+    },
+  );
+  await compareServe(
+    'file outsider read',
+    `/api/media/${fileUpload.node.id}`,
+    `/api/media/${fileUpload.rust.id}`,
+    { headers: { cookie: `cove_session=${outsider.token}` } },
+  );
+  await compareServe(
+    'file range',
+    `/api/media/${fileUpload.node.id}`,
+    `/api/media/${fileUpload.rust.id}`,
+    {
+      headers: { range: 'bytes=1-2' },
+      nodeHeaders: { cookie: `cove_session=${nodeUser.token}` },
+      rustHeaders: { cookie: `cove_session=${rustUser.token}` },
+    },
+  );
+
+  const videoBytes = mp4();
+  const videoUpload = await bothUploadSuccess(
+    'video',
+    nodeUser,
+    rustUser,
+    'video',
+    '',
+    videoBytes,
+    'video/mp4',
+  );
+  await compareServe(
+    'video signed out',
+    `/api/media/${videoUpload.node.id}`,
+    `/api/media/${videoUpload.rust.id}`,
+  );
+  await compareServe(
+    'video owner read',
+    `/api/media/${videoUpload.node.id}`,
+    `/api/media/${videoUpload.rust.id}`,
+    {
+      nodeHeaders: { cookie: `cove_session=${nodeUser.token}` },
+      rustHeaders: { cookie: `cove_session=${rustUser.token}` },
+    },
+  );
+
+  const stickerBytes = png(512, 512);
+  await bothUploadSuccess('sticker', nodeUser, rustUser, 'sticker', '', stickerBytes, 'image/png');
+  await bothUploadSuccess('sound', nodeUser, rustUser, 'sound', '', wav(1), 'audio/wav');
+
+  const guildId = crypto.randomUUID();
+  const channelId = crypto.randomUUID();
+  const now = Date.now();
+  await client.query(
+    `INSERT INTO guilds (id, name, icon_color, owner_id, created_at)
+     VALUES ($1, 'Media Parity Guild', '#112233', $2, $3)`,
+    [guildId, nodeUser.id, now],
+  );
+  for (const [userId, role] of [
+    [nodeUser.id, 'owner'],
+    [rustUser.id, 'member'],
+  ]) {
+    await client.query(
+      `INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, $3, $4)`,
+      [guildId, userId, role, now],
+    );
+  }
+  await client.query(
+    `INSERT INTO channels (id, guild_id, name, type, position, created_at)
+     VALUES ($1, $2, 'general', 'text', 0, $3)`,
+    [channelId, guildId, now],
+  );
+
+  const emojiBytes = gif(10, 10);
+  const nodeEmoji = await bothUploadSuccess(
+    'emoji',
+    nodeUser,
+    rustUser,
+    'emoji',
+    '',
+    emojiBytes,
+    'image/gif',
+  );
+  await compareServe(
+    'emoji before attach',
+    `/api/media/${nodeEmoji.node.id}`,
+    `/api/media/${nodeEmoji.rust.id}`,
+    { headers: { cookie: `cove_session=${nodeUser.token}` } },
+  );
+  for (const [media, name] of [
+    [nodeEmoji.node, 'node_party'],
+    [nodeEmoji.rust, 'rust_party'],
+  ]) {
+    await client.query(
+      `INSERT INTO guild_emojis (id, guild_id, name, media_id, created_at)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [crypto.randomUUID(), guildId, name, media.id, now],
+    );
+  }
+  await compareServe(
+    'emoji signed out',
+    `/api/media/${nodeEmoji.node.id}`,
+    `/api/media/${nodeEmoji.rust.id}`,
+  );
+  await compareServe(
+    'emoji member read',
+    `/api/media/${nodeEmoji.node.id}`,
+    `/api/media/${nodeEmoji.rust.id}`,
+    { headers: { cookie: `cove_session=${rustUser.token}` } },
+  );
+  await compareServe(
+    'emoji outsider read',
+    `/api/media/${nodeEmoji.node.id}`,
+    `/api/media/${nodeEmoji.rust.id}`,
+    { headers: { cookie: `cove_session=${outsider.token}` } },
+  );
+
+  const channelBytes = png(20, 20);
+  const channelMessage = await bothUploadSuccess(
+    'channel message image',
+    nodeUser,
+    rustUser,
+    'message',
+    '',
+    channelBytes,
+    'image/png',
+  );
+  for (const media of [channelMessage.node, channelMessage.rust]) {
+    await client.query(
+      `INSERT INTO messages (id, channel_id, author_id, content, created_at, media_id)
+       VALUES ($1, $2, $3, '', $4, $5)`,
+      [crypto.randomUUID(), channelId, nodeUser.id, now, media.id],
+    );
+  }
+  await compareServe(
+    'channel media signed out',
+    `/api/media/${channelMessage.node.id}`,
+    `/api/media/${channelMessage.rust.id}`,
+  );
+  await compareServe(
+    'channel media member read',
+    `/api/media/${channelMessage.node.id}`,
+    `/api/media/${channelMessage.rust.id}`,
+    { headers: { cookie: `cove_session=${rustUser.token}` } },
+  );
+  await compareServe(
+    'channel media outsider read',
+    `/api/media/${channelMessage.node.id}`,
+    `/api/media/${channelMessage.rust.id}`,
+    { headers: { cookie: `cove_session=${outsider.token}` } },
+  );
+  await client.query(
+    `INSERT INTO channel_overrides (channel_id, role_id, allow, deny)
+     VALUES ($1, 'member', 0, 128)`,
+    [channelId],
+  );
+  await compareServe(
+    'channel media denied member',
+    `/api/media/${channelMessage.node.id}`,
+    `/api/media/${channelMessage.rust.id}`,
+    { headers: { cookie: `cove_session=${rustUser.token}` } },
+  );
+  await compareServe(
+    'channel media owner bypass',
+    `/api/media/${channelMessage.node.id}`,
+    `/api/media/${channelMessage.rust.id}`,
+    { headers: { cookie: `cove_session=${nodeUser.token}` } },
+  );
+  const roleId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO guild_roles (id, guild_id, name, color, permissions, position, created_at)
+     VALUES ($1, $2, 'Viewer', '#9aa4b2', 0, 1, $3)`,
+    [roleId, guildId, now],
+  );
+  await client.query(
+    `INSERT INTO guild_member_roles (guild_id, user_id, role_id) VALUES ($1, $2, $3)`,
+    [guildId, rustUser.id, roleId],
+  );
+  await client.query(
+    `INSERT INTO channel_overrides (channel_id, role_id, allow, deny)
+     VALUES ($1, $2, 128, 0)`,
+    [channelId, roleId],
+  );
+  await compareServe(
+    'channel media allowed role',
+    `/api/media/${channelMessage.node.id}`,
+    `/api/media/${channelMessage.rust.id}`,
+    { headers: { cookie: `cove_session=${rustUser.token}` } },
+  );
+
+  const dmBytes = png(30, 30);
+  const dmUpload = await bothUploadSuccess(
+    'dm message image',
+    nodeUser,
+    rustUser,
+    'message',
+    '',
+    dmBytes,
+    'image/png',
+  );
+  const dmId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO dms (id, user_a, user_b, created_at) VALUES ($1, $2, $3, $4)`,
+    [dmId, nodeUser.id, rustUser.id, now],
+  );
+  for (const media of [dmUpload.node, dmUpload.rust]) {
+    await client.query(
+      `INSERT INTO dm_messages (id, dm_id, author_id, content, created_at, media_id)
+       VALUES ($1, $2, $3, '', $4, $5)`,
+      [crypto.randomUUID(), dmId, nodeUser.id, now, media.id],
+    );
+  }
+  await compareServe(
+    'dm media signed out',
+    `/api/media/${dmUpload.node.id}`,
+    `/api/media/${dmUpload.rust.id}`,
+  );
+  await compareServe(
+    'dm media member read',
+    `/api/media/${dmUpload.node.id}`,
+    `/api/media/${dmUpload.rust.id}`,
+    { headers: { cookie: `cove_session=${rustUser.token}` } },
+  );
+  await compareServe(
+    'dm media outsider read',
+    `/api/media/${dmUpload.node.id}`,
+    `/api/media/${dmUpload.rust.id}`,
+    { headers: { cookie: `cove_session=${outsider.token}` } },
+  );
+
+  const r2Id = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO media (id, owner_id, kind, mime, bytes, url, size, created_at)
+     VALUES ($1, $2, 'avatar', 'image/png', NULL, 'media/example-object', 10, $3)`,
+    [r2Id, nodeUser.id, now],
+  );
+  await compareServe('r2 row unavailable', `/api/media/${r2Id}`, `/api/media/${r2Id}`);
+}
+
 const scenarios = [
   { label: 'default config', env: {} },
   {
@@ -1745,7 +2391,11 @@ const scenarios = [
   },
   {
     label: 'scheme-less origin',
-    env: { SITE_ORIGIN: 'chat.example.test', COVE_EMAIL_DEBUG: '1' },
+    env: {
+      SITE_ORIGIN: 'chat.example.test',
+      COVE_EMAIL_DEBUG: '1',
+      COVE_PERM_CACHE_MS: '0',
+    },
   },
 ];
 let client = null;
@@ -1816,6 +2466,7 @@ try {
         await compareRecoveryFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareSettingsFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareProfileFlows(nodePort, rustPort, cleanupUsernames, stamp);
+        await compareMediaFlows(nodePort, rustPort, cleanupUsernames, stamp);
       }
     } finally {
       await Promise.all([stopServer(nodeServer), stopServer(rustServer)]);

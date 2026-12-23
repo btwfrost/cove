@@ -9,6 +9,7 @@ mod account;
 mod auth;
 mod config;
 mod mail;
+mod media;
 mod names;
 mod preferences;
 mod profile;
@@ -171,6 +172,8 @@ pub fn app(state: AppState) -> Router {
         .route("/api/push/key", get(push_key))
         .route("/api/config", get(config::config))
         .route("/api/me", get(account::me).patch(user_profile::patch_me))
+        .route("/api/media", post(media::upload))
+        .route("/api/media/{id}", get(media::serve))
         .route("/api/account/appearance", put(preferences::save_appearance))
         .route(
             "/api/account/server-layout",

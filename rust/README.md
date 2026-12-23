@@ -7,8 +7,9 @@ optional email verification, code resend, forgot/reset password,
 recovery-code sign-in, two-factor setup/enable/disable, email change and
 verification, signed-in password change, account recovery codes, device
 sessions, onboarding dismiss, invite-shared marker, usage limits, profile
-field edits, appearance and server-layout writes. Media upload/read/serve
-routes, stored R2 object deletion, bootstrap, messages, calls, realtime
+field edits, appearance and server-layout writes, and media upload, read and
+range serving with PostgreSQL byte storage. The R2 storage client, stored R2
+object deletion, the media prune job, bootstrap, messages, calls, realtime
 sockets and the rest of the API still live in Node. The web app and Windows
 `.exe` are still TypeScript/Electron.
 
@@ -36,6 +37,15 @@ sockets and the rest of the API still live in Node. The web app and Windows
   - `PUT /api/account/server-layout` (rate limit, guild membership filter,
     guild/folder item cleaning, duplicate ids, folder name/color rules and
     entry/member caps, JSON store)
+  - `POST /api/media` (sign-in and hourly per-user limit, all 13 media kinds,
+    plan and kind byte caps, byte-based PNG/JPEG/GIF/WebP, MP4/WebM and
+    audio checks, sticker dimensions, sound duration reader, file name
+    cleanup, PostgreSQL bytes and old avatar/banner row pruning)
+  - `GET /api/media/{id}` (UUID lookup, public profile and server images,
+    private chat and DM checks with channel role and override permissions,
+    guild emoji/sticker/sound membership checks, safe download headers,
+    byte ranges and cache headers; rows that hold an R2 key return the Node
+    502 answer because R2 is not ported)
   - `POST /api/auth/login` (address rate limit through the Cloudflare and Fly
     header trust rules with a socket-peer fallback, desktop minimum, optional
     Turnstile, bcrypt prehash and legacy password check, suspension,
@@ -92,7 +102,18 @@ check are not ported. Password-changed and email-changed notices are sent in
 the background without realtime socket closure or peer-bus revocation, because
 the Rust hub is not ported. Profile updates store media IDs and delete old
 background rows, but Rust does not delete objects from an R2 bucket yet and
-does not emit `user:update` events. The new profile and preference routes use
+does not emit `user:update` events. Media uploads always store bytes in
+PostgreSQL: the four `R2_*` variables are ignored, the R2 upload/read/delete
+client and the media prune job are not ported, and rows that already hold an
+R2 key answer 502 as Node does when R2 is not configured. The Node base
+`/api` middleware rules are not ported yet: Rust media routes do not check
+the Origin or `Sec-Fetch-Site` cross-site guard, do not use the Node per-IP
+API read/write/media-read rate budgets, and do not set the global security
+headers or the JSON `no-store` and `application/json; charset=utf-8` headers.
+Node also inflates gzip request bodies before its raw reader; Rust reads the
+request bytes as sent. Duplicate and bracket query values for `kind` and
+`name` follow Node `qs` string coercion. Parity compares chosen binary media
+headers, while JSON answers compare status, JSON shape and content class. The new profile and preference routes use
 the Node JSON body rules: JSON content types only, a 96 KiB cap, objects or
 arrays only, an empty body as an empty object, and a JSON `Bad request.`
 error for malformed input. A length cap that cuts an astral character in the
@@ -148,13 +169,19 @@ invite-shared COALESCE behavior and usage-limit windows and counts. The
 profile tests cover sequential field updates, custom status cleaning, media
 UUID/ownership/kind checks, background replacement and clearing, appearance
 validation and stored JSON, and server-layout filtering, folders and stored
-JSON. The edge
+JSON. The media tests cover image upload, replacement pruning, range and cache
+headers, all upload kinds and validation errors, file metadata and download
+headers, plan caps, the hourly upload limit, channel role and override
+permissions, DM access, guild emoji/sticker/sound membership reads and the
+R2 row fallback. The edge
 tests cover expired and attempt-capped email codes, suspended email verification,
 unverified and limited forgot-password answers, and expired and
 attempt-capped password reset rows. Unit tests cover TOTP RFC vectors,
 password truncation, secure-cookie trust, name rules, email and code shape,
 JavaScript string coercion and number coercion, text cleaning, appearance and
-layout cleaners, custom status cleaning, mail templates and Turnstile form verification.
+layout cleaners, custom status cleaning, media MIME and image-size readers,
+audio duration and anti-spoof checks, media upload caps and download/range
+headers, mail templates and Turnstile form verification.
 A local mock Brevo server checks the send payload, accepted, rejected and
 unanswered requests, and the `mail_health` row. No live Brevo message is sent
 by the tests.
@@ -179,7 +206,9 @@ From the repo root with the same `DATABASE_URL`:
   recovery-code replacement, device session listing, usage limits, onboarding
   dismiss, invite-shared, profile edits (including non-string display names,
   JavaScript number coercion, U+0085, malformed and non-JSON bodies), background
-  cleanup, appearance saves and server-layout responses. Sign-up bodies with different generated
+  cleanup, appearance saves, server-layout responses and media uploads, ranges,
+  chosen binary media headers, duplicate query values, file headers,
+  channel/DM/guild permissions and R2 row answers. Sign-up bodies with different generated
   values are compared after removing
   ids, usernames, tags and colors, with database state checked separately.
   CI runs both checks after the Rust tests.
