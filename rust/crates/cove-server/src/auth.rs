@@ -39,6 +39,7 @@ const ACCOUNT_COLUMNS: &str =
 struct LimitWindow {
     count: u32,
     started_at: u64,
+    window_ms: u64,
 }
 
 static RATE_WINDOWS: LazyLock<Mutex<HashMap<String, LimitWindow>>> =
@@ -346,7 +347,21 @@ fn ok_json(body: LoginResponse, cookie: Option<String>) -> Response {
     response
 }
 
-fn error(status: StatusCode, message: &str) -> Response {
+pub(crate) fn json_with_cookie(
+    status: StatusCode,
+    body: serde_json::Value,
+    cookie: Option<String>,
+) -> Response {
+    let mut response = (status, Json(body)).into_response();
+    if let Some(cookie) = cookie {
+        if let Ok(value) = HeaderValue::from_str(&cookie) {
+            response.headers_mut().insert(header::SET_COOKIE, value);
+        }
+    }
+    response
+}
+
+pub(crate) fn error(status: StatusCode, message: &str) -> Response {
     (
         status,
         Json(ApiError {
@@ -356,12 +371,26 @@ fn error(status: StatusCode, message: &str) -> Response {
         .into_response()
 }
 
-fn string_field(body: &serde_json::Value, key: &str) -> String {
+fn js_coerce(value: &serde_json::Value, null_as_empty: bool) -> String {
+    match value {
+        serde_json::Value::Null if null_as_empty => String::new(),
+        serde_json::Value::Null => "null".to_string(),
+        serde_json::Value::String(value) => value.clone(),
+        serde_json::Value::Number(value) => value.to_string(),
+        serde_json::Value::Bool(value) => value.to_string(),
+        serde_json::Value::Array(values) => values
+            .iter()
+            .map(|item| js_coerce(item, true))
+            .collect::<Vec<_>>()
+            .join(","),
+        serde_json::Value::Object(_) => "[object Object]".to_string(),
+    }
+}
+
+pub(crate) fn string_field(body: &serde_json::Value, key: &str) -> String {
     match body.get(key) {
-        Some(serde_json::Value::String(value)) => value.clone(),
-        Some(serde_json::Value::Number(value)) => value.to_string(),
-        Some(serde_json::Value::Bool(value)) => value.to_string(),
-        _ => String::new(),
+        None | Some(serde_json::Value::Null) => String::new(),
+        Some(value) => js_coerce(value, false),
     }
 }
 
@@ -438,7 +467,7 @@ fn is_cloudflare(address: &str) -> bool {
     }
 }
 
-fn client_ip(headers: &HeaderMap, socket_address: Option<String>) -> String {
+pub(crate) fn client_ip(headers: &HeaderMap, socket_address: Option<String>) -> String {
     let forwarded = controller_header(headers, "x-forwarded-for");
     let forwarded_first = forwarded
         .split(',')
@@ -479,23 +508,22 @@ fn client_ip(headers: &HeaderMap, socket_address: Option<String>) -> String {
     "unknown".to_string()
 }
 
-fn allow_request(prefix: &str, ip: &str, max: u32, now: u64) -> bool {
-    let key = format!("{prefix}:{ip}");
+pub(crate) fn take_rate_limit(key: &str, max: u32, window_ms: u64, now: u64) -> bool {
     let mut windows = RATE_WINDOWS
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if windows.len() > 5000 {
-        windows.retain(|_, entry| now.saturating_sub(entry.started_at) < LIMIT_WINDOW_MS);
+        windows.retain(|_, entry| now.saturating_sub(entry.started_at) < entry.window_ms);
     }
-    limit_take(&mut windows, &key, max, LIMIT_WINDOW_MS, now)
+    limit_take(&mut windows, key, max, window_ms, now)
 }
 
 fn login_allowed(ip: &str, now: u64) -> bool {
-    allow_request("login", ip, LOGIN_LIMIT, now)
+    take_rate_limit(&format!("login:{ip}"), LOGIN_LIMIT, LIMIT_WINDOW_MS, now)
 }
 
 fn twofa_allowed(ip: &str, now: u64) -> bool {
-    allow_request("twofa", ip, TWOFA_LIMIT, now)
+    take_rate_limit(&format!("twofa:{ip}"), TWOFA_LIMIT, LIMIT_WINDOW_MS, now)
 }
 
 fn limit_take(
@@ -508,26 +536,35 @@ fn limit_take(
     let entry = windows.entry(key.to_string()).or_insert(LimitWindow {
         count: 0,
         started_at: now,
+        window_ms,
     });
-    if now.saturating_sub(entry.started_at) >= window_ms {
+    if now.saturating_sub(entry.started_at) >= entry.window_ms {
         entry.count = 0;
         entry.started_at = now;
+        entry.window_ms = window_ms;
     }
     entry.count += 1;
     entry.count <= max
 }
 
-fn new_uuid() -> String {
+pub(crate) fn new_uuid() -> String {
     Uuid::new_v4().simple().to_string()
 }
 
-fn new_token() -> String {
-    format!("{}{}", new_uuid(), new_uuid())
+pub(crate) fn new_token() -> String {
+    let mut bytes = [0u8; 32];
+    bytes[..16].copy_from_slice(Uuid::new_v4().as_bytes());
+    bytes[16..].copy_from_slice(Uuid::new_v4().as_bytes());
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+pub(crate) fn truncate_utf16(value: &str, max: usize) -> String {
+    let units: Vec<u16> = value.encode_utf16().take(max).collect();
+    String::from_utf16_lossy(&units)
 }
 
 fn truncate_password(value: &str) -> String {
-    let units: Vec<u16> = value.encode_utf16().take(200).collect();
-    String::from_utf16_lossy(&units)
+    truncate_utf16(value, 200)
 }
 
 fn prepare_password(plain: &str) -> String {
@@ -535,14 +572,23 @@ fn prepare_password(plain: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(digest)
 }
 
-fn verify_password(plain: &str, hash: &str) -> bool {
+pub(crate) fn hash_password(plain: &str) -> Result<String, bcrypt::BcryptError> {
+    let prepared = prepare_password(plain);
+    Ok(format!("{PREHASH_PREFIX}{}", bcrypt::hash(prepared, 12)?))
+}
+
+pub(crate) fn verify_password(plain: &str, hash: &str) -> bool {
     match hash.strip_prefix(PREHASH_PREFIX) {
         Some(rest) => bcrypt::verify(prepare_password(plain), rest).unwrap_or(false),
         None => bcrypt::verify(plain, hash).unwrap_or(false),
     }
 }
 
-fn dummy_hash() -> String {
+pub(crate) fn warm_dummy_hash() {
+    let _ = dummy_hash();
+}
+
+pub(crate) fn dummy_hash() -> String {
     static DUMMY: OnceLock<String> = OnceLock::new();
     DUMMY
         .get_or_init(|| {
@@ -589,7 +635,7 @@ fn totp_at(secret: &str, counter: u64) -> String {
     format!("{:06}", binary % 1_000_000)
 }
 
-fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
+pub(crate) fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
     if left.len() != right.len() {
         return false;
     }
@@ -619,14 +665,23 @@ fn verify_totp(secret: &str, code: &str, at_ms: i64) -> bool {
     false
 }
 
-fn hash_recovery(code: &str) -> String {
+pub(crate) fn sha256_hex(text: &str) -> String {
+    let digest = Sha256::digest(text.as_bytes());
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+pub(crate) fn email_code_hash(user_id: &str, email: &str, code: &str) -> String {
+    let address = email.trim().to_lowercase();
+    sha256_hex(&format!("{user_id}:{address}:{code}"))
+}
+
+pub(crate) fn hash_recovery(code: &str) -> String {
     let cleaned: String = code
         .to_uppercase()
         .chars()
         .filter(|ch| ch.is_ascii_alphanumeric())
         .collect();
-    let digest = Sha256::digest(cleaned.as_bytes());
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+    sha256_hex(&cleaned)
 }
 
 async fn verify_second_factor(
@@ -677,7 +732,7 @@ async fn verify_second_factor(
     Ok(true)
 }
 
-async fn verify_turnstile(token: &str, remote_ip: &str) -> bool {
+pub(crate) async fn verify_turnstile(token: &str, remote_ip: &str) -> bool {
     let secret = std::env::var("TURNSTILE_SECRET_KEY")
         .unwrap_or_default()
         .trim()
@@ -735,7 +790,10 @@ async fn verify_turnstile_at(secret: &str, url: &str, token: &str, remote_ip: &s
     }
 }
 
-async fn find_account(pool: &PgPool, username: &str) -> Result<Option<PgRow>, sqlx::Error> {
+pub(crate) async fn find_account(
+    pool: &PgPool,
+    username: &str,
+) -> Result<Option<PgRow>, sqlx::Error> {
     let sql = format!(
         "SELECT {ACCOUNT_COLUMNS} FROM users
           WHERE lower(username) = lower($1)
@@ -745,12 +803,20 @@ async fn find_account(pool: &PgPool, username: &str) -> Result<Option<PgRow>, sq
     sqlx::query(&sql).bind(username).fetch_optional(pool).await
 }
 
+pub(crate) async fn user_by_username(
+    pool: &PgPool,
+    username: &str,
+) -> Result<Option<PgRow>, sqlx::Error> {
+    let sql = format!("SELECT {ACCOUNT_COLUMNS} FROM users WHERE username = $1");
+    sqlx::query(&sql).bind(username).fetch_optional(pool).await
+}
+
 async fn find_account_by_id(pool: &PgPool, id: &str) -> Result<Option<PgRow>, sqlx::Error> {
     let sql = format!("SELECT {ACCOUNT_COLUMNS} FROM users WHERE id = $1");
     sqlx::query(&sql).bind(id).fetch_optional(pool).await
 }
 
-fn public_user(row: &PgRow) -> Result<PublicUser, sqlx::Error> {
+pub(crate) fn public_user(row: &PgRow) -> Result<PublicUser, sqlx::Error> {
     let plan: Option<String> = row.try_get("plan")?;
     let plan = match plan.as_deref() {
         Some("plus") | Some("pro") => plan.unwrap_or_else(|| "free".to_string()),
@@ -779,7 +845,7 @@ fn public_user(row: &PgRow) -> Result<PublicUser, sqlx::Error> {
     })
 }
 
-async fn create_session(
+pub(crate) async fn create_session(
     pool: &PgPool,
     user_id: &str,
     device: &str,
@@ -816,7 +882,7 @@ async fn create_session(
     Ok(token)
 }
 
-fn device_label(headers: &HeaderMap) -> String {
+pub(crate) fn device_label(headers: &HeaderMap) -> String {
     let ua = headers
         .get(header::USER_AGENT)
         .and_then(|value| value.to_str().ok())
@@ -869,12 +935,12 @@ fn secure_from(headers: &HeaderMap, trusted: bool) -> bool {
         .unwrap_or(false)
 }
 
-fn secure_request(headers: &HeaderMap) -> bool {
+pub(crate) fn secure_request(headers: &HeaderMap) -> bool {
     let trusted = std::env::var("TRUST_PROXY").as_deref() == Ok("true");
     secure_from(headers, trusted)
 }
 
-fn session_cookie(token: &str, secure: bool) -> String {
+pub(crate) fn session_cookie(token: &str, secure: bool) -> String {
     let mut cookie =
         format!("{COOKIE_NAME}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={SESSION_SECONDS}");
     if secure {
@@ -890,7 +956,7 @@ fn clear_cookie(secure: bool) -> String {
     )
 }
 
-fn suspension_message(until: Option<i64>, reason: Option<&str>, now: i64) -> String {
+pub(crate) fn suspension_message(until: Option<i64>, reason: Option<&str>, now: i64) -> String {
     let reason = reason.unwrap_or("").trim();
     let when = match until {
         Some(value) if value > now => format!(" until {} UTC", utc_minute(value)),
@@ -904,6 +970,11 @@ fn suspension_message(until: Option<i64>, reason: Option<&str>, now: i64) -> Str
     format!(
         "This account is suspended{when}.{reason_part} Contact the operator if you think this is a mistake."
     )
+}
+
+pub(crate) fn utc_day(ms: i64) -> String {
+    let (year, month, day) = civil_from_days(ms.div_euclid(86_400_000));
+    format!("{year:04}-{month:02}-{day:02}")
 }
 
 fn utc_minute(ms: i64) -> String {
@@ -1122,6 +1193,25 @@ mod tests {
     fn recovery_code_hashing_matches_node() {
         assert_eq!(hash_recovery("abcde-fghij"), hash_recovery(" ABCDE fghij "));
         assert_eq!(hash_recovery("ABCDE-FGHIJ").len(), 64);
+    }
+
+    #[test]
+    fn string_field_matches_javascript_string_rules() {
+        let body = serde_json::json!({
+            "s": "text",
+            "n": 12,
+            "b": true,
+            "a": [1, "x", null, {"k": 2}, [3, 4]],
+            "o": {"k": 1},
+            "z": null
+        });
+        assert_eq!(string_field(&body, "s"), "text");
+        assert_eq!(string_field(&body, "n"), "12");
+        assert_eq!(string_field(&body, "b"), "true");
+        assert_eq!(string_field(&body, "a"), "1,x,,[object Object],3,4");
+        assert_eq!(string_field(&body, "o"), "[object Object]");
+        assert_eq!(string_field(&body, "z"), "");
+        assert_eq!(string_field(&body, "missing"), "");
     }
 
     async fn mock_turnstile(body: String) -> Json<serde_json::Value> {

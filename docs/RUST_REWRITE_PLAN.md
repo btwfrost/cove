@@ -1,10 +1,13 @@
 # Rust rewrite plan
 
-Status: **Phase 1 in progress**. A real Rust workspace lives in `rust/` with
-`cove-protocol`, `cove-db` and `cove-server`. `cove-server` answers
-`/api/status`, `/api/health`, `/api/push/key`, `/api/config`, `/api/me`,
-`POST /api/auth/login`, `POST /api/auth/2fa` and `POST /api/auth/logout`,
-checks PostgreSQL when
+Status: **Phase 1 and early Phase 2 in progress**. A real Rust workspace lives
+in `rust/` with `cove-protocol`, `cove-db` and `cove-server`. `cove-server`
+answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
+`/api/me`, `GET /api/names/policy`, `POST /api/auth/login`,
+`POST /api/auth/2fa`, `POST /api/auth/logout`, `POST /api/auth/register`,
+`POST /api/auth/verify-email`, `POST /api/auth/resend-code`,
+`POST /api/auth/forgot-password`, `POST /api/auth/reset-password` and
+`POST /api/auth/recovery`, checks PostgreSQL when
 `DATABASE_URL` is set, and applies the shared SQL migrations at startup
 through `cove-db`. `cove-db` embeds `server/migrations`
 with Node's exact file filter, writes the same `schema_migrations` rows and
@@ -22,12 +25,25 @@ recovery code before it creates the session and cookie. Logout deletes the
 session row and clears the cookie, but does not close open realtime sockets
 because the Rust hub is not ported. The rate limit follows the Node
 Cloudflare and Fly address trust rules and uses the socket peer when no Fly
-header is present. CI runs `cargo fmt`, `cargo clippy` and `cargo test` with a
-Postgres service, then has Node accept the Rust-migrated database and compares
-live Node and Rust `/api/config`, `/api/me`, login, 2FA and logout answers.
-Turnstile form verification is covered by a Rust mock-server unit test, not
-the live Node/Rust comparison. The rest of auth (sign-up, password recovery,
-email changes and account writes), the rest of the API and the later phases
+header is present. Rust sign-up, email verification, code resend, forgot and
+reset password, and recovery-code sign-in now match the Node contract: name
+and password rules, email code hashes with fallback hashes, expiry and attempt
+caps, hashed reset and recovery codes, default server creation with channels
+and invite, session and cookie creation, transaction-based password changes
+that clear sessions, challenges, resets and recovery codes, and TOTP left on
+for recovery-code sign-in. Brevo email uses the Node payload and templates;
+debug mode logs and returns the code, and sends update `mail_health`. The
+dummy bcrypt hash is built at startup. CI runs `cargo fmt`, `cargo clippy` and
+`cargo test` with a Postgres service, then has Node accept the Rust-migrated
+database and compares live Node and Rust `/api/config`, `/api/me`, login, 2FA,
+logout, names policy, sign-up, verify/resend, forgot/reset and recovery-code
+answers and database state. Rust tests cover Turnstile against a mock server,
+Brevo payload and success/rejected/unanswered sends against a mock server with
+`mail_health` checks, and expired, capped, suspended, unverified and limited
+account edge cases; they do not send a live Brevo message. Remaining auth work
+includes two-factor setup and management, profile/email/password changes,
+account settings, realtime socket closure and the Node mail health cache,
+failure alerts and sender list check. The rest of the API and the later phases
 below are not built yet. The product still runs on TypeScript/React, Node.js
 and Electron, and no Rust claim is on the site or forum.
 
@@ -103,8 +119,13 @@ Order by user risk:
      (`/api/auth/login`, `/api/auth/2fa`, `/api/auth/logout`) with sessions,
      login events, cookies, Turnstile, desktop minimum, rate limiting,
      suspension and email-verification answers, TOTP and recovery-code second
-     factor, and the 2FA challenge start. Sign-up, password recovery, account
-     writes and realtime socket close on logout are still Node only.
+     factor, and the 2FA challenge start. Rust also has sign-up, email
+     verification and resend, forgot/reset password, recovery-code sign-in and
+     `GET /api/names/policy`, with Node-style default server creation, Brevo
+     email/debug codes and transaction-based session revocation. Two-factor
+     setup and management, account/profile/email writes, realtime socket close
+     on logout or password change, and the Node mail health cache/alerts are
+     still Node only.
 2. Guilds, roles, permissions, channels, messages, reactions, pins, polls,
    threads, forums, search, uploads.
 3. Direct messages, group DMs, requests, invites, blocks, push subscriptions

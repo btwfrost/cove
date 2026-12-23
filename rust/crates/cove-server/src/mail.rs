@@ -1,0 +1,544 @@
+//! Brevo transactional email and templates, ported from Node.
+
+use crate::now_ms;
+use crate::util::js_trim;
+use reqwest::header;
+use sqlx::PgPool;
+use std::time::Duration;
+
+const BREVO_API: &str = "https://api.brevo.com/v3/smtp/email";
+
+struct MailConfig {
+    api_key: String,
+    from: String,
+    from_name: String,
+}
+
+impl MailConfig {
+    fn from_env() -> Self {
+        let from = match std::env::var("MAIL_FROM") {
+            Ok(value) => js_trim(&value).to_string(),
+            Err(_) => "no-reply@covevoice.com".to_string(),
+        };
+        let from_name = match std::env::var("MAIL_FROM_NAME") {
+            Ok(value) => js_trim(&value).to_string(),
+            Err(_) => "Cove".to_string(),
+        };
+        Self {
+            api_key: env_trim("BREVO_API_KEY"),
+            from,
+            from_name,
+        }
+    }
+
+    fn configured(&self) -> bool {
+        !self.api_key.is_empty() && !self.from.is_empty()
+    }
+}
+
+pub(crate) struct SendResult {
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+pub(crate) struct MailBody {
+    pub text: String,
+    pub html: String,
+}
+
+fn env_trim(name: &str) -> String {
+    match std::env::var(name) {
+        Ok(value) => js_trim(&value).to_string(),
+        Err(_) => String::new(),
+    }
+}
+
+pub(crate) fn mail_configured() -> bool {
+    MailConfig::from_env().configured()
+}
+
+fn debug_email() -> bool {
+    std::env::var("COVE_EMAIL_DEBUG").as_deref() == Ok("1")
+}
+
+pub(crate) fn email_signup_on() -> bool {
+    mail_configured() || debug_email()
+}
+
+pub(crate) fn debug_mail_enabled() -> bool {
+    debug_email() && !mail_configured()
+}
+
+fn public_origin() -> String {
+    let configured = env_trim("SITE_ORIGIN");
+    let trimmed = configured.trim_end_matches('/');
+    if trimmed.is_empty() {
+        "https://covevoice.com".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn support_email() -> String {
+    let configured = env_trim("SUPPORT_EMAIL");
+    if !configured.is_empty() {
+        return configured;
+    }
+    match url::Url::parse(&public_origin()) {
+        Ok(url) => match url.host_str() {
+            Some(host) if !host.is_empty() => format!("support@{host}"),
+            _ => "support@covevoice.com".to_string(),
+        },
+        Err(_) => "support@covevoice.com".to_string(),
+    }
+}
+
+fn localize(body: MailBody) -> MailBody {
+    let origin = public_origin();
+    let support = support_email();
+    MailBody {
+        text: body
+            .text
+            .replace("https://covevoice.com", &origin)
+            .replace("support@covevoice.com", &support),
+        html: body
+            .html
+            .replace("https://covevoice.com", &origin)
+            .replace("support@covevoice.com", &support),
+    }
+}
+
+async fn record_send(pool: Option<&PgPool>, ok: bool, error: Option<&str>) {
+    let Some(pool) = pool else {
+        return;
+    };
+    let at = now_ms() as i64;
+    let message = if ok {
+        None
+    } else {
+        Some(error.unwrap_or("Send failed."))
+    };
+    let result = sqlx::query(
+        "INSERT INTO mail_health (id, last_ok, last_at, last_error)
+         VALUES (1, $1, $2, $3)
+         ON CONFLICT (id) DO UPDATE
+         SET last_ok = EXCLUDED.last_ok,
+             last_at = EXCLUDED.last_at,
+             last_error = EXCLUDED.last_error",
+    )
+    .bind(ok)
+    .bind(at)
+    .bind(message)
+    .execute(pool)
+    .await;
+    if let Err(error) = result {
+        tracing::warn!(%error, "mail health record failed");
+    }
+}
+
+pub(crate) async fn send_mail(
+    pool: Option<&PgPool>,
+    to: &str,
+    subject: &str,
+    body: &MailBody,
+) -> SendResult {
+    let config = MailConfig::from_env();
+    if !config.configured() {
+        return SendResult {
+            ok: false,
+            error: Some("Email is not set up.".to_string()),
+        };
+    }
+    send_mail_at(pool, &config, BREVO_API, to, subject, body).await
+}
+
+async fn send_mail_at(
+    pool: Option<&PgPool>,
+    config: &MailConfig,
+    endpoint: &str,
+    to: &str,
+    subject: &str,
+    body: &MailBody,
+) -> SendResult {
+    let payload = serde_json::json!({
+        "sender": { "email": config.from, "name": config.from_name },
+        "to": [{ "email": to }],
+        "subject": subject,
+        "htmlContent": body.html,
+        "textContent": body.text,
+    });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .build();
+    let result = match client {
+        Ok(client) => {
+            client
+                .post(endpoint)
+                .header("api-key", &config.api_key)
+                .header(header::ACCEPT, "application/json")
+                .json(&payload)
+                .send()
+                .await
+        }
+        Err(_) => {
+            record_send(pool, false, Some("The mail service did not answer.")).await;
+            return SendResult {
+                ok: false,
+                error: Some("The mail service did not answer.".to_string()),
+            };
+        }
+    };
+    match result {
+        Ok(response) if response.status().is_success() => {
+            record_send(pool, true, None).await;
+            SendResult {
+                ok: true,
+                error: None,
+            }
+        }
+        Ok(response) => {
+            tracing::warn!(status = %response.status(), "Brevo did not accept the message");
+            record_send(
+                pool,
+                false,
+                Some("The mail service did not accept the message."),
+            )
+            .await;
+            SendResult {
+                ok: false,
+                error: Some("The mail service did not accept the message.".to_string()),
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Brevo request failed");
+            record_send(pool, false, Some("The mail service did not answer.")).await;
+            SendResult {
+                ok: false,
+                error: Some("The mail service did not answer.".to_string()),
+            }
+        }
+    }
+}
+
+pub(crate) fn verification_email(code: &str) -> MailBody {
+    let text = [
+        format!("Your Cove code is {code}."),
+        String::new(),
+        "It expires in 10 minutes. If you did not ask for this, ignore this email.".to_string(),
+        String::new(),
+        "This is a service message about your Cove account.".to_string(),
+        "Privacy: https://covevoice.com/privacy".to_string(),
+        "Cove".to_string(),
+    ]
+    .join("\n");
+    let html = format!(
+        r#"<!doctype html><html><body style="margin:0;background:#111214;color:#f2f3f5;font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:32px">
+    <div style="max-width:420px;margin:0 auto;background:#1e1f22;border:1px solid #2b2d31;border-radius:16px;padding:28px">
+      <p style="margin:0 0 18px;font-size:13px;letter-spacing:.18em;color:#5865f2">COVE</p>
+      <h1 style="margin:0 0 10px;font-size:22px">Your sign-in code</h1>
+      <p style="margin:0 0 20px;color:#b5bac1;font-size:14px">Type this code to finish making your account.</p>
+      <p style="margin:0 0 20px;font-size:34px;font-weight:700;letter-spacing:.28em;color:#ffffff">{code}</p>
+      <p style="margin:0 0 14px;color:#80848e;font-size:12px">It expires in 10 minutes. If you did not ask for this, ignore this email.</p>
+      <p style="margin:0;color:#80848e;font-size:12px">This is a service message about your Cove account. <a href="https://covevoice.com/privacy" style="color:#5865f2">Privacy</a></p>
+    </div>
+  </body></html>"#
+    );
+    localize(MailBody { text, html })
+}
+
+pub(crate) fn password_reset_email(code: &str) -> MailBody {
+    let text = [
+        format!("Your Cove password reset code is {code}."),
+        String::new(),
+        "It expires in 15 minutes. If you did not ask for this, ignore this email; your password stays the same.".to_string(),
+        String::new(),
+        "This is a service message about your Cove account.".to_string(),
+        "Privacy: https://covevoice.com/privacy".to_string(),
+    ]
+    .join("\n");
+    let html = format!(
+        r#"<!doctype html><html><body style="margin:0;background:#111214;color:#f2f3f5;font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:32px">
+    <div style="max-width:420px;margin:0 auto;background:#1e1f22;border:1px solid #2b2d31;border-radius:16px;padding:28px">
+      <p style="margin:0 0 18px;font-size:13px;letter-spacing:.18em;color:#5865f2">COVE</p>
+      <h1 style="margin:0 0 10px;font-size:22px">Reset your password</h1>
+      <p style="margin:0 0 20px;color:#b5bac1;font-size:14px">Type this code in Cove, then choose a new password.</p>
+      <p style="margin:0 0 20px;font-size:34px;font-weight:700;letter-spacing:.28em;color:#ffffff">{code}</p>
+      <p style="margin:0 0 14px;color:#80848e;font-size:12px">It expires in 15 minutes. If you did not ask for this, ignore this email; your password stays the same.</p>
+      <p style="margin:0;color:#80848e;font-size:12px">This is a service message about your Cove account. <a href="https://covevoice.com/privacy" style="color:#5865f2">Privacy</a></p>
+    </div>
+  </body></html>"#
+    );
+    localize(MailBody { text, html })
+}
+
+pub(crate) fn password_changed_email() -> MailBody {
+    let text = [
+        "Your Cove password was changed, and every old session was signed out.".to_string(),
+        String::new(),
+        "If you did this, you can sign in with the new password. If you did not, reset it again and contact support@covevoice.com at once.".to_string(),
+        String::new(),
+        "This is a service message about your Cove account.".to_string(),
+        "Privacy: https://covevoice.com/privacy".to_string(),
+    ]
+    .join("\n");
+    let html = r#"<!doctype html><html><body style="margin:0;background:#111214;color:#f2f3f5;font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:32px">
+    <div style="max-width:420px;margin:0 auto;background:#1e1f22;border:1px solid #2b2d31;border-radius:16px;padding:28px">
+      <p style="margin:0 0 18px;font-size:13px;letter-spacing:.18em;color:#5865f2">COVE</p>
+      <h1 style="margin:0 0 10px;font-size:22px">Your password changed</h1>
+      <p style="margin:0 0 14px;color:#b5bac1;font-size:14px">Every old session was signed out. You can sign in with the new password.</p>
+      <p style="margin:0 0 14px;color:#80848e;font-size:12px">If you did not do this, reset your password again and contact support@covevoice.com at once.</p>
+      <p style="margin:0;color:#80848e;font-size:12px">This is a service message about your Cove account. <a href="https://covevoice.com/privacy" style="color:#5865f2">Privacy</a></p>
+    </div>
+  </body></html>"#
+        .to_string();
+    localize(MailBody { text, html })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn templates_include_the_code_and_localized_links() {
+        let body = verification_email("123456");
+        assert!(body.text.contains("123456"));
+        assert!(body.html.contains("123456"));
+        assert!(body.text.contains("https://covevoice.com/privacy"));
+        let reset = password_reset_email("654321");
+        assert!(reset.text.contains("654321"));
+        let changed = password_changed_email();
+        assert!(changed.text.contains("support@covevoice.com"));
+    }
+
+    #[tokio::test]
+    async fn send_mail_reports_when_mail_is_not_configured() {
+        if mail_configured() {
+            return;
+        }
+        let body = verification_email("000000");
+        let result = send_mail(None, "test@example.com", "Test", &body).await;
+        assert!(!result.ok);
+        assert_eq!(result.error.as_deref(), Some("Email is not set up."));
+    }
+
+    use axum::extract::State;
+    use axum::http::{HeaderMap as AxumHeaderMap, StatusCode};
+    use axum::routing::post;
+    use axum::{Json, Router};
+    use std::sync::{Arc, Mutex};
+
+    type Captured = Arc<Mutex<Vec<(String, serde_json::Value)>>>;
+
+    #[derive(Clone)]
+    struct MockState {
+        captured: Captured,
+        status: StatusCode,
+    }
+
+    async fn mock_send(
+        State(state): State<MockState>,
+        headers: AxumHeaderMap,
+        Json(body): Json<serde_json::Value>,
+    ) -> (StatusCode, Json<serde_json::Value>) {
+        let api_key = headers
+            .get("api-key")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        state
+            .captured
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((api_key, body));
+        (
+            state.status,
+            Json(serde_json::json!({ "messageId": "mock" })),
+        )
+    }
+
+    async fn spawn_mock(status: StatusCode) -> (String, Captured) {
+        let captured: Captured = Arc::new(Mutex::new(Vec::new()));
+        let state = MockState {
+            captured: captured.clone(),
+            status,
+        };
+        let router = Router::new()
+            .route("/smtp/email", post(mock_send))
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock Brevo");
+        let address = listener.local_addr().expect("mock address");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        (format!("http://{address}/smtp/email"), captured)
+    }
+
+    fn test_config() -> MailConfig {
+        MailConfig {
+            api_key: "test-key".to_string(),
+            from: "no-reply@covevoice.com".to_string(),
+            from_name: "Cove".to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn brevo_payload_and_failures_follow_the_node_contract() {
+        let body = verification_email("123456");
+        let (success_url, captured) = spawn_mock(StatusCode::CREATED).await;
+        let result = send_mail_at(
+            None,
+            &test_config(),
+            &success_url,
+            "person@example.test",
+            "Your Cove code",
+            &body,
+        )
+        .await;
+        assert!(result.ok, "mock Brevo send should succeed");
+        {
+            let requests = captured
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            assert_eq!(requests.len(), 1);
+            let (api_key, payload) = &requests[0];
+            assert_eq!(api_key, "test-key");
+            assert_eq!(payload["sender"]["email"], "no-reply@covevoice.com");
+            assert_eq!(payload["sender"]["name"], "Cove");
+            assert_eq!(payload["to"][0]["email"], "person@example.test");
+            assert_eq!(payload["subject"], "Your Cove code");
+            assert!(payload["htmlContent"]
+                .as_str()
+                .unwrap_or("")
+                .contains("123456"));
+            assert!(payload["textContent"]
+                .as_str()
+                .unwrap_or("")
+                .contains("123456"));
+        }
+
+        let (fail_url, _) = spawn_mock(StatusCode::BAD_REQUEST).await;
+        let failed = send_mail_at(
+            None,
+            &test_config(),
+            &fail_url,
+            "person@example.test",
+            "Your Cove code",
+            &body,
+        )
+        .await;
+        assert!(!failed.ok);
+        assert_eq!(
+            failed.error.as_deref(),
+            Some("The mail service did not accept the message.")
+        );
+
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind closed port");
+        let closed_address = closed.local_addr().expect("closed address");
+        drop(closed);
+        let network = send_mail_at(
+            None,
+            &test_config(),
+            &format!("http://{closed_address}/smtp/email"),
+            "person@example.test",
+            "Your Cove code",
+            &body,
+        )
+        .await;
+        assert!(!network.ok);
+        assert_eq!(
+            network.error.as_deref(),
+            Some("The mail service did not answer.")
+        );
+    }
+
+    #[tokio::test]
+    async fn brevo_send_records_mail_health_when_database_is_set() {
+        let Ok(url) = std::env::var("DATABASE_URL") else {
+            eprintln!("DATABASE_URL is not set; skipping mail health database test");
+            return;
+        };
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&url)
+            .await
+            .expect("connect to the test database");
+        cove_db::migrate(&pool)
+            .await
+            .expect("migrate the test database");
+        let previous: Option<(bool, i64, Option<String>)> =
+            sqlx::query_as("SELECT last_ok, last_at, last_error FROM mail_health WHERE id = 1")
+                .fetch_optional(&pool)
+                .await
+                .expect("read previous mail health");
+        let body = verification_email("654321");
+        let (success_url, _) = spawn_mock(StatusCode::CREATED).await;
+        let sent = send_mail_at(
+            Some(&pool),
+            &test_config(),
+            &success_url,
+            "person@example.test",
+            "Your Cove code",
+            &body,
+        )
+        .await;
+        assert!(sent.ok);
+        let (ok, at, error): (bool, i64, Option<String>) =
+            sqlx::query_as("SELECT last_ok, last_at, last_error FROM mail_health WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .expect("mail health row after success");
+        assert!(ok);
+        assert!(at > 0);
+        assert_eq!(error, None);
+
+        let (fail_url, _) = spawn_mock(StatusCode::BAD_REQUEST).await;
+        let failed = send_mail_at(
+            Some(&pool),
+            &test_config(),
+            &fail_url,
+            "person@example.test",
+            "Your Cove code",
+            &body,
+        )
+        .await;
+        assert!(!failed.ok);
+        let (ok, _, error): (bool, i64, Option<String>) =
+            sqlx::query_as("SELECT last_ok, last_at, last_error FROM mail_health WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .expect("mail health row after failure");
+        assert!(!ok);
+        assert_eq!(
+            error.as_deref(),
+            Some("The mail service did not accept the message.")
+        );
+        match previous {
+            Some((ok, at, error)) => {
+                sqlx::query(
+                    "INSERT INTO mail_health (id, last_ok, last_at, last_error)
+                     VALUES (1, $1, $2, $3)
+                     ON CONFLICT (id) DO UPDATE
+                     SET last_ok = EXCLUDED.last_ok,
+                         last_at = EXCLUDED.last_at,
+                         last_error = EXCLUDED.last_error",
+                )
+                .bind(ok)
+                .bind(at)
+                .bind(error)
+                .execute(&pool)
+                .await
+                .expect("restore mail health");
+            }
+            None => {
+                sqlx::query("DELETE FROM mail_health WHERE id = 1")
+                    .execute(&pool)
+                    .await
+                    .expect("clear test mail health");
+            }
+        }
+    }
+}

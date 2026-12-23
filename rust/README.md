@@ -1,10 +1,13 @@
 # Cove Rust workspace
 
-Status: **Phase 1 in progress**. This workspace is real Rust code for Cove, but
-it does not replace the live Node server yet. The basic password login, second
-factor and logout routes are ported; sign-up, password recovery, account
-writes, messages, calls, realtime sockets and the rest of the API still live
-in Node. The web app and Windows `.exe` are still TypeScript/Electron.
+Status: **Phase 1 and early Phase 2 in progress**. This workspace is real Rust
+code for Cove, but it does not replace the live Node server yet. The basic
+account flows are ported: password login, second factor, logout, sign-up with
+optional email verification, code resend, forgot/reset password and
+recovery-code sign-in. Account settings, two-factor setup and management,
+profile and email writes, messages, calls, realtime sockets and the rest of
+the API still live in Node. The web app and Windows `.exe` are still
+TypeScript/Electron.
 
 ## Crates
 
@@ -31,7 +34,30 @@ in Node. The web app and Windows `.exe` are still TypeScript/Electron.
     codes, session creation and cookie)
   - `POST /api/auth/logout` (deletes the session row and clears the cookie;
     open realtime sockets are not closed because the Rust hub is not ported)
+  - `POST /api/auth/register` (address limit, closed-signup switch, optional
+    Turnstile, operator name, cleaned username/display name, password rules,
+    optional email code through `COVE_EMAIL_DEBUG` or Brevo, default server
+    with welcome/general/Lounge channels and invite, session and cookie when no
+    email is needed)
+  - `POST /api/auth/verify-email` (six-digit code with resend fallback hashes,
+    expiry and attempt cap, suspension check, email-verified update, 2FA
+    challenge branch, default server creation, session and cookie)
+  - `POST /api/auth/resend-code` (IP and account limits, same public answer
+    for unknown or verified accounts, debug code when mail is in debug mode)
+  - `POST /api/auth/forgot-password`, `POST /api/auth/reset-password` and
+    `POST /api/auth/recovery` (code hashing, limits, password change and
+    session/challenge/reset/recovery-code removal in one transaction, TOTP
+    left on for recovery-code sign-in, optional password-changed email)
+  - `GET /api/names/policy`
   - PostgreSQL check and startup migrations when `DATABASE_URL` is set.
+
+Brevo email uses the Node API payload and templates. In email debug mode the
+code is logged and returned in the JSON answer. Sends update the shared
+`mail_health` row. The Node mail health cache, failure alerts and sender list
+check are not ported, and password-changed notices are sent in the background
+without realtime socket closure. The dummy bcrypt hash is built at startup so
+the first unknown-account recovery request does the same one hash as a known
+account.
 
 ## Run
 
@@ -45,7 +71,8 @@ cargo run -p cove-server
 
 `cove-server` reads `HOST`, `COVE_PORT` (or `PORT`), `DATABASE_URL`,
 `VAPID_PUBLIC_KEY`, `SITE_ORIGIN`, `SUPPORT_EMAIL`, `OPERATOR_NAME`,
-`TURNSTILE_SECRET_KEY`, `TURNSTILE_SITE_KEY`, `BREVO_API_KEY`, `MAIL_FROM`,
+`OPERATOR_USERNAME`, `ALLOW_SIGNUP`, `TRUST_PROXY`, `TURNSTILE_SECRET_KEY`,
+`TURNSTILE_SITE_KEY`, `BREVO_API_KEY`, `MAIL_FROM`, `MAIL_FROM_NAME`,
 `COVE_EMAIL_DEBUG` and `FLY_REGION`. A `DATABASE_URL` that cannot be parsed
 reports `database: "down"` and `ok: false` in state tests, and the binary stops
 at startup instead of serving with a bad URL. It defaults to `127.0.0.1:8787`.
@@ -65,9 +92,20 @@ desktop update flag. The auth tests cover login success, cookie attributes,
 session and login-event writes, wrong password, unknown account, email login,
 unverified email, suspension, 2FA challenge rows, 2FA TOTP and single-use
 recovery codes, expired and suspended challenges, the 429 route limit per
-address, old desktop refusal, logout and missing-database answers. Unit tests
-cover TOTP RFC vectors, password truncation, secure-cookie trust and Turnstile
-form verification against a local mock server.
+address, old desktop refusal, logout and missing-database answers. The
+register tests cover username-only sign-up with its default server, channels,
+invite and session, validation and closed sign-up answers, email sign-up in
+debug mode, wrong and resent codes, old-code fallback, the 2FA verify branch,
+forgot/reset password with session and recovery-code clearing, and
+recovery-code sign-in with single-use codes and TOTP kept on. The edge tests
+cover expired and attempt-capped email codes, suspended email verification,
+unverified and limited forgot-password answers, and expired and
+attempt-capped password reset rows. Unit tests cover TOTP RFC vectors,
+password truncation, secure-cookie trust, name rules, email and code shape,
+JavaScript string coercion, mail templates and Turnstile form verification.
+A local mock Brevo server checks the send payload, accepted, rejected and
+unanswered requests, and the `mail_health` row. No live Brevo message is sent
+by the tests.
 
 From the repo root with the same `DATABASE_URL`:
 
@@ -78,7 +116,13 @@ From the repo root with the same `DATABASE_URL`:
   origin settings, plus `/api/me` for a live session and a signed-out request.
   It also compares login success (JSON, cookie attributes, session `/api/me`),
   wrong password, logout (JSON, cleared cookie, signed-out `/api/me`) and the
-  2FA start, wrong code and TOTP completion flow.
+  2FA start, wrong code and TOTP completion flow. It compares `/api/names/policy`,
+  username-only sign-up with its default server and session, email sign-up in
+  debug mode with wrong-code, resend and old-code verification paths, forgot
+  and reset password with session and recovery-code clearing, and
+  recovery-code sign-in with a wrong code, single use and TOTP still on.
+  Sign-up bodies with different generated values are compared after removing
+  ids, usernames, tags and colors, with database state checked separately.
   CI runs both checks after the Rust tests.
 
 See `docs/RUST_REWRITE_PLAN.md` for the full phases and test gates.

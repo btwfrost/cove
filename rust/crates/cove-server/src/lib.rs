@@ -8,6 +8,11 @@
 mod account;
 mod auth;
 mod config;
+mod mail;
+mod names;
+mod recovery;
+mod register;
+mod util;
 
 use axum::{
     extract::State,
@@ -89,6 +94,9 @@ impl AppState {
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
 
+        // Node builds the dummy bcrypt hash at startup so a first unknown
+        // recovery request spends the same one hash as a known account.
+        crate::auth::warm_dummy_hash();
         Self::with_database_url(version, database_url.as_deref(), vapid_public_key)
     }
 
@@ -161,5 +169,12 @@ pub fn app(state: AppState) -> Router {
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/2fa", post(auth::twofa))
         .route("/api/auth/logout", post(auth::logout))
+        .route("/api/auth/register", post(register::register))
+        .route("/api/auth/verify-email", post(register::verify_email))
+        .route("/api/auth/resend-code", post(register::resend_code))
+        .route("/api/auth/forgot-password", post(recovery::forgot_password))
+        .route("/api/auth/reset-password", post(recovery::reset_password))
+        .route("/api/auth/recovery", post(recovery::recovery))
+        .route("/api/names/policy", get(names::policy))
         .with_state(state)
 }

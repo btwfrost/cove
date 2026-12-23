@@ -338,6 +338,515 @@ async function compareLoginAndLogout(nodePort, rustPort) {
   assert.deepEqual(rustAfter.body, nodeAfter.body, 'signed out /api/me JSON matches Node');
 }
 
+function postJson(port, pathname, payload, headers = {}) {
+  return requestApi(port, pathname, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...headers },
+    body: JSON.stringify(payload),
+  });
+}
+
+async function comparePost(label, nodePort, rustPort, pathname, nodePayload, rustPayload = nodePayload, headers = {}) {
+  const [nodeAnswer, rustAnswer] = await Promise.all([
+    postJson(nodePort, pathname, nodePayload, headers),
+    postJson(rustPort, pathname, rustPayload, headers),
+  ]);
+  assert.equal(
+    rustAnswer.status,
+    nodeAnswer.status,
+    `${label}: Rust status ${rustAnswer.status} does not match Node ${nodeAnswer.status}`,
+  );
+  assert.deepEqual(rustAnswer.body, nodeAnswer.body, `${label}: Rust JSON differs from Node`);
+  console.log(`ok  ${label}: Node and Rust match (status ${nodeAnswer.status})`);
+  return { node: nodeAnswer, rust: rustAnswer };
+}
+
+function sortedKeys(value) {
+  return Object.keys(value).sort();
+}
+
+function stableUser(user) {
+  const { id, username, tag, avatarColor, email, ...rest } = user;
+  return rest;
+}
+
+function cookieShape(response) {
+  const cookie = splitCookie(headerValue(response.headers, 'set-cookie'));
+  return { name: cookie.name, hasValue: cookie.value.length > 20, attrs: cookie.attrs };
+}
+
+async function dbUserInfo(username) {
+  const found = await client.query(
+    'SELECT id, email, email_verified, status FROM users WHERE username = $1',
+    [username],
+  );
+  if (found.rowCount !== 1) throw new Error(`expected one user named ${username}, got ${found.rowCount}`);
+  const row = found.rows[0];
+  const guildRows = await client.query(
+    'SELECT id, name, icon_color, welcome_channel_id FROM guilds WHERE owner_id = $1 ORDER BY created_at',
+    [row.id],
+  );
+  const guilds = [];
+  for (const guild of guildRows.rows) {
+    const channels = await client.query(
+      'SELECT id, name, type, topic, position FROM channels WHERE guild_id = $1 ORDER BY position',
+      [guild.id],
+    );
+    const invites = await client.query('SELECT code FROM invites WHERE guild_id = $1', [guild.id]);
+    assert.match(guild.icon_color, /^#[0-9a-f]{6}$/i);
+    guilds.push({
+      name: guild.name,
+      channels: channels.rows.map((channel) => [channel.name, channel.type, channel.topic, channel.position]),
+      welcomeSet: channels.rows.some((channel) => channel.id === guild.welcome_channel_id),
+      inviteLengths: invites.rows.map((invite) => invite.code.length).sort(),
+    });
+  }
+  const sessions = await client.query('SELECT device FROM sessions WHERE user_id = $1 ORDER BY device', [
+    row.id,
+  ]);
+  const events = await client.query('SELECT count(*)::int AS count FROM login_events WHERE user_id = $1', [
+    row.id,
+  ]);
+  return {
+    hasEmail: Boolean(row.email),
+    emailVerified: row.email_verified,
+    status: row.status,
+    guilds,
+    devices: sessions.rows.map((entry) => entry.device),
+    loginEvents: events.rows[0].count,
+  };
+}
+
+async function pendingInfo(username) {
+  const info = await dbUserInfo(username);
+  const codes = await client.query(
+    'SELECT count(*)::int AS count FROM email_codes WHERE user_id = (SELECT id FROM users WHERE username = $1)',
+    [username],
+  );
+  return { ...info, emailCodes: codes.rows[0].count };
+}
+
+async function compareRegisterParity(nodePort, rustPort, cleanupUsernames) {
+  const tag = crypto.randomBytes(3).toString('hex');
+  const password = 'ParityStage2!234';
+  const headers = { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0) CoveDesktop/1.0.20' };
+
+  await comparePost('register short password', nodePort, rustPort, '/api/auth/register', {
+    username: `rpsh${tag}`,
+    password: 'short',
+  });
+  await comparePost('register bad username', nodePort, rustPort, '/api/auth/register', {
+    username: 'bad name',
+    password,
+  });
+  await comparePost('register reserved username', nodePort, rustPort, '/api/auth/register', {
+    username: 'hunter',
+    password,
+  });
+  await comparePost('register bad display name', nodePort, rustPort, '/api/auth/register', {
+    username: `rpbd${tag}`,
+    displayName: 'bad <name>',
+    password,
+  });
+
+  const nodeUser = `rpn${tag}`;
+  const rustUser = `rpr${tag}`;
+  cleanupUsernames.push(nodeUser, rustUser);
+  const payload = (username) => ({
+    username,
+    displayName: 'Parity New',
+    email: 'ignored@example.test',
+    password,
+  });
+  const [nodeAnswer, rustAnswer] = await Promise.all([
+    postJson(nodePort, '/api/auth/register', payload(nodeUser), headers),
+    postJson(rustPort, '/api/auth/register', payload(rustUser), headers),
+  ]);
+  assert.equal(nodeAnswer.status, 201, `Node register failed: ${JSON.stringify(nodeAnswer.body)}`);
+  assert.equal(rustAnswer.status, 201, `Rust register failed: ${JSON.stringify(rustAnswer.body)}`);
+  assert.equal(rustAnswer.body.user.username, rustUser);
+  assert.deepEqual(sortedKeys(rustAnswer.body), ['user']);
+  assert.deepEqual(sortedKeys(rustAnswer.body.user), [
+    'avatarColor',
+    'displayName',
+    'email',
+    'id',
+    'status',
+    'tag',
+    'username',
+  ]);
+  assert.deepEqual(sortedKeys(nodeAnswer.body.user), sortedKeys(rustAnswer.body.user));
+  for (const answer of [nodeAnswer, rustAnswer]) {
+    assert.equal(answer.body.user.displayName, 'Parity New');
+    assert.equal(answer.body.user.email, null);
+    assert.equal(answer.body.user.status, 'online');
+    assert.match(answer.body.user.id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    assert.match(answer.body.user.avatarColor, /^#[0-9a-f]{6}$/i);
+    assert.match(answer.body.user.tag, /^\d{4}$/);
+  }
+  assert.deepEqual(cookieShape(rustAnswer), cookieShape(nodeAnswer), 'register cookie shape differs');
+  const nodeInfo = await dbUserInfo(nodeUser);
+  const rustInfo = await dbUserInfo(rustUser);
+  assert.deepEqual(rustInfo, nodeInfo, 'register database state differs');
+  assert.equal(nodeInfo.emailVerified, false);
+  assert.equal(nodeInfo.hasEmail, false);
+  assert.equal(nodeInfo.guilds.length, 1);
+  assert.equal(nodeInfo.guilds[0].name, "Parity New's Cove");
+  assert.equal(nodeInfo.loginEvents, 1);
+  console.log('ok  register without email: Node and Rust state match (status 201)');
+
+  await comparePost('register duplicate username', nodePort, rustPort, '/api/auth/register', {
+    username: nodeUser,
+    password,
+  });
+}
+
+async function compareEmailFlows(nodePort, rustPort, cleanupUsernames) {
+  const tag = crypto.randomBytes(3).toString('hex');
+  const password = 'EmailParity!234';
+  const nextPassword = 'EmailParity!567';
+  const headers = { 'user-agent': 'Mozilla/5.0 (Windows NT 10.0) CoveDesktop/1.0.20' };
+  const nodeUser = `emn${tag}`;
+  const rustUser = `emr${tag}`;
+  const nodeEmail = `${nodeUser}@example.test`;
+  const rustEmail = `${rustUser}@example.test`;
+  cleanupUsernames.push(nodeUser, rustUser);
+
+  const [nodeReg, rustReg] = await Promise.all([
+    postJson(nodePort, '/api/auth/register', {
+      username: nodeUser,
+      displayName: 'Parity Mail',
+      email: nodeEmail,
+      password,
+    }),
+    postJson(rustPort, '/api/auth/register', {
+      username: rustUser,
+      displayName: 'Parity Mail',
+      email: rustEmail,
+      password,
+    }),
+  ]);
+  for (const [label, answer] of [
+    ['Node', nodeReg],
+    ['Rust', rustReg],
+  ]) {
+    assert.equal(answer.status, 201, `${label} email register failed: ${JSON.stringify(answer.body)}`);
+    assert.deepEqual(sortedKeys(answer.body), ['debugCode', 'email', 'username', 'verify']);
+    assert.equal(answer.body.verify, true);
+    assert.match(answer.body.debugCode, /^\d{6}$/);
+    assert.equal(headerValue(answer.headers, 'set-cookie'), undefined);
+  }
+  assert.equal(headerValue(rustReg.headers, 'set-cookie'), headerValue(nodeReg.headers, 'set-cookie'));
+  const nodeFirstCode = nodeReg.body.debugCode;
+  const rustFirstCode = rustReg.body.debugCode;
+  const nodePending = await pendingInfo(nodeUser);
+  const rustPending = await pendingInfo(rustUser);
+  assert.deepEqual(rustPending, nodePending, 'pending email signup state differs');
+  assert.equal(nodePending.emailCodes, 1);
+  assert.equal(nodePending.guilds.length, 0);
+  assert.equal(nodePending.devices.length, 0);
+  console.log('ok  register with email: Node and Rust pending state match (status 201)');
+
+  const nodeWrongCode = nodeFirstCode === '000000' ? '111111' : '000000';
+  const rustWrongCode = rustFirstCode === '000000' ? '111111' : '000000';
+  const [nodeBadVerify, rustBadVerify] = await Promise.all([
+    postJson(nodePort, '/api/auth/verify-email', { username: nodeUser, code: nodeWrongCode }),
+    postJson(rustPort, '/api/auth/verify-email', { username: rustUser, code: rustWrongCode }),
+  ]);
+  assert.equal(nodeBadVerify.status, 400);
+  assert.equal(rustBadVerify.status, nodeBadVerify.status);
+  assert.deepEqual(rustBadVerify.body, nodeBadVerify.body);
+
+  const [nodeResend, rustResend] = await Promise.all([
+    postJson(nodePort, '/api/auth/resend-code', { username: nodeUser }),
+    postJson(rustPort, '/api/auth/resend-code', { username: rustUser }),
+  ]);
+  for (const answer of [nodeResend, rustResend]) {
+    assert.equal(answer.status, 200);
+    assert.deepEqual(sortedKeys(answer.body), ['debugCode', 'ok']);
+    assert.equal(answer.body.ok, true);
+    assert.match(answer.body.debugCode, /^\d{6}$/);
+  }
+  await comparePost('resend unknown username', nodePort, rustPort, '/api/auth/resend-code', {
+    username: `nobody_${tag}`,
+  });
+
+  const [nodeVerify, rustVerify] = await Promise.all([
+    postJson(nodePort, '/api/auth/verify-email', {
+      username: nodeUser,
+      code: `${nodeFirstCode.slice(0, 3)} ${nodeFirstCode.slice(3)}`,
+    }),
+    postJson(rustPort, '/api/auth/verify-email', {
+      username: rustUser,
+      code: `${rustFirstCode.slice(0, 3)} ${rustFirstCode.slice(3)}`,
+    }),
+  ]);
+  for (const [label, answer] of [
+    ['Node', nodeVerify],
+    ['Rust', rustVerify],
+  ]) {
+    assert.equal(answer.status, 200, `${label} verify failed: ${JSON.stringify(answer.body)}`);
+    assert.deepEqual(sortedKeys(answer.body), ['user']);
+    assert.equal(answer.body.user.displayName, 'Parity Mail');
+    assert.equal(answer.body.user.emailVerified, true);
+    assert.equal(answer.body.user.plan, 'free');
+    assert.equal(answer.body.user.isBot, false);
+    assert.equal(answer.body.user.status, 'online');
+  }
+  assert.equal(nodeVerify.body.user.email, nodeEmail);
+  assert.equal(rustVerify.body.user.email, rustEmail);
+  assert.deepEqual(rustVerify.body.user && stableUser(rustVerify.body.user), stableUser(nodeVerify.body.user));
+  assert.deepEqual(cookieShape(rustVerify), cookieShape(nodeVerify), 'verify-email cookie differs');
+  const nodeCookie = splitCookie(headerValue(nodeVerify.headers, 'set-cookie'));
+  const rustCookie = splitCookie(headerValue(rustVerify.headers, 'set-cookie'));
+  const [nodeMe, rustMe] = await Promise.all([
+    requestJson(nodePort, '/api/me', { cookie: `cove_session=${nodeCookie.value}` }),
+    requestJson(rustPort, '/api/me', { cookie: `cove_session=${rustCookie.value}` }),
+  ]);
+  assert.equal(nodeMe.status, 200);
+  assert.equal(rustMe.status, nodeMe.status);
+  assert.equal(rustMe.body.user.username, rustUser);
+  assert.deepEqual(stableUser(rustMe.body.user), stableUser(nodeMe.body.user), '/api/me after verify differs');
+  const nodeVerifiedInfo = await dbUserInfo(nodeUser);
+  const rustVerifiedInfo = await dbUserInfo(rustUser);
+  assert.deepEqual(rustVerifiedInfo, nodeVerifiedInfo, 'verified email database state differs');
+  assert.equal(nodeVerifiedInfo.emailVerified, true);
+  assert.equal(nodeVerifiedInfo.guilds.length, 1);
+  assert.equal(nodeVerifiedInfo.guilds[0].name, "Parity Mail's Cove");
+  assert.equal(nodeVerifiedInfo.guilds[0].welcomeSet, true);
+  assert.deepEqual(nodeVerifiedInfo.guilds[0].inviteLengths, [16]);
+  assert.equal(nodeVerifiedInfo.loginEvents, 1);
+  console.log('ok  verify email with old code after resend: Node and Rust match (status 200)');
+
+  // Seed one recovery code for each account so the email reset can clear it.
+  for (const username of [nodeUser, rustUser]) {
+    await client.query(
+      `INSERT INTO account_recovery_codes (user_id, code_hash, created_at)
+       SELECT id, $2, $3 FROM users WHERE username = $1`,
+      [username, crypto.createHash('sha256').update('DUMMYCODE').digest('hex'), Date.now()],
+    );
+  }
+
+  await comparePost('forgot-password unknown account', nodePort, rustPort, '/api/auth/forgot-password', {
+    identifier: `nobody_${tag}`,
+  });
+  const [nodeForgot, rustForgot] = await Promise.all([
+    postJson(nodePort, '/api/auth/forgot-password', { identifier: nodeEmail }),
+    postJson(rustPort, '/api/auth/forgot-password', { identifier: rustEmail }),
+  ]);
+  for (const answer of [nodeForgot, rustForgot]) {
+    assert.equal(answer.status, 200);
+    assert.deepEqual(sortedKeys(answer.body), ['debugCode', 'message', 'ok']);
+    assert.equal(answer.body.ok, true);
+    assert.equal(answer.body.message, 'If that account has a verified email, a reset code is on its way.');
+    assert.match(answer.body.debugCode, /^\d{6}$/);
+  }
+  const nodeResetCode = nodeForgot.body.debugCode;
+  const rustResetCode = rustForgot.body.debugCode;
+  console.log('ok  forgot password: Node and Rust answer match (status 200)');
+
+  const nodeWrongReset = nodeResetCode === '000000' ? '111111' : '000000';
+  const rustWrongReset = rustResetCode === '000000' ? '111111' : '000000';
+  const [nodeWrong, rustWrong] = await Promise.all([
+    postJson(nodePort, '/api/auth/reset-password', {
+      identifier: nodeEmail,
+      code: nodeWrongReset,
+      password: nextPassword,
+    }),
+    postJson(rustPort, '/api/auth/reset-password', {
+      identifier: rustEmail,
+      code: rustWrongReset,
+      password: nextPassword,
+    }),
+  ]);
+  assert.equal(nodeWrong.status, 400);
+  assert.equal(rustWrong.status, nodeWrong.status);
+  assert.deepEqual(rustWrong.body, nodeWrong.body);
+
+  const [nodeReset, rustReset] = await Promise.all([
+    postJson(nodePort, '/api/auth/reset-password', {
+      identifier: nodeEmail,
+      code: nodeResetCode,
+      password: nextPassword,
+    }),
+    postJson(rustPort, '/api/auth/reset-password', {
+      identifier: rustEmail,
+      code: rustResetCode,
+      password: nextPassword,
+    }),
+  ]);
+  for (const answer of [nodeReset, rustReset]) {
+    assert.equal(answer.status, 200, `reset failed: ${JSON.stringify(answer.body)}`);
+    assert.deepEqual(answer.body, {
+      ok: true,
+      message: 'Your password is changed. Sign in with the new one.',
+    });
+  }
+  for (const username of [nodeUser, rustUser]) {
+    const counts = await client.query(
+      `SELECT
+         (SELECT count(*)::int FROM sessions WHERE user_id = u.id) AS sessions,
+         (SELECT count(*)::int FROM password_resets WHERE user_id = u.id) AS resets,
+         (SELECT count(*)::int FROM account_recovery_codes WHERE user_id = u.id) AS recovery
+       FROM users u WHERE u.username = $1`,
+      [username],
+    );
+    assert.deepEqual(counts.rows[0], { sessions: 0, resets: 0, recovery: 0 });
+  }
+  const [nodeNewLogin, rustNewLogin] = await Promise.all([
+    postJson(
+      nodePort,
+      '/api/auth/login',
+      { username: nodeUser, password: nextPassword },
+      headers,
+    ),
+    postJson(
+      rustPort,
+      '/api/auth/login',
+      { username: rustUser, password: nextPassword },
+      headers,
+    ),
+  ]);
+  assert.equal(nodeNewLogin.status, 200, `Node login after reset failed: ${JSON.stringify(nodeNewLogin.body)}`);
+  assert.equal(rustNewLogin.status, nodeNewLogin.status);
+  assert.deepEqual(stableUser(rustNewLogin.body.user), stableUser(nodeNewLogin.body.user));
+  assert.deepEqual(cookieShape(rustNewLogin), cookieShape(nodeNewLogin));
+  const [nodeOldLogin, rustOldLogin] = await Promise.all([
+    postJson(nodePort, '/api/auth/login', { username: nodeUser, password }, headers),
+    postJson(rustPort, '/api/auth/login', { username: rustUser, password }, headers),
+  ]);
+  assert.equal(nodeOldLogin.status, 401);
+  assert.equal(rustOldLogin.status, nodeOldLogin.status);
+  assert.deepEqual(rustOldLogin.body, nodeOldLogin.body);
+  console.log('ok  reset password: Node and Rust sessions, login and cleared codes match (status 200)');
+}
+
+function recoveryHash(code) {
+  const cleaned = String(code).toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return crypto.createHash('sha256').update(cleaned).digest('hex');
+}
+
+async function compareRecoveryFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const tag = crypto.randomBytes(3).toString('hex');
+  const password = 'RecoveryOld!234';
+  const nextPassword = 'RecoveryNew!567';
+  const nodeUser = `rvn${tag}`;
+  const rustUser = `rvr${tag}`;
+  const nodeCode = 'ABCD-EFGH-IJKL';
+  const rustCode = 'MNOP-QRST-UVWX';
+  const prepared = crypto.createHash('sha256').update(password, 'utf8').digest('base64');
+  const hash = `sha256$${bcrypt.hashSync(prepared, 4)}`;
+  cleanupUsernames.push(nodeUser, rustUser);
+  for (const [username, code, label] of [
+    [nodeUser, nodeCode, 'node'],
+    [rustUser, rustCode, 'rust'],
+  ]) {
+    const id = `rust-recovery-${label}-${stamp}`;
+    await client.query(
+      `INSERT INTO users
+         (id, username, display_name, password_hash, avatar_color, tag, status, created_at,
+          email, email_verified, totp_enabled, totp_secret)
+       VALUES ($1, $2, 'Parity Recovery', $3, '#334455', '1357', 'online', $4, $5, TRUE, TRUE, $6)`,
+      [id, username, hash, Date.now(), `${username}@example.test`, 'JBSWY3DPEHPK3PXP'],
+    );
+    await client.query(
+      `INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+       VALUES ($1, $2, $3, 'parity', 0)`,
+      [`recovery-session-${label}-${stamp}`, id, Date.now()],
+    );
+    await client.query(
+      'INSERT INTO account_recovery_codes (user_id, code_hash, created_at) VALUES ($1, $2, $3)',
+      [id, recoveryHash(code), Date.now()],
+    );
+  }
+
+  await comparePost('recovery unknown account', nodePort, rustPort, '/api/auth/recovery', {
+    identifier: `rv_nobody_${tag}`,
+    code: nodeCode,
+    password: nextPassword,
+  });
+
+  const [nodeWrong, rustWrong] = await Promise.all([
+    postJson(nodePort, '/api/auth/recovery', {
+      identifier: nodeUser,
+      code: 'ZZZZ-ZZZZ-ZZZZ',
+      password: nextPassword,
+    }),
+    postJson(rustPort, '/api/auth/recovery', {
+      identifier: rustUser,
+      code: 'ZZZZ-ZZZZ-ZZZZ',
+      password: nextPassword,
+    }),
+  ]);
+  assert.equal(nodeWrong.status, 400);
+  assert.equal(rustWrong.status, nodeWrong.status);
+  assert.deepEqual(rustWrong.body, nodeWrong.body);
+
+  const [nodeGood, rustGood] = await Promise.all([
+    postJson(nodePort, '/api/auth/recovery', {
+      identifier: nodeUser,
+      code: nodeCode.toLowerCase().replaceAll('-', ' '),
+      password: nextPassword,
+    }),
+    postJson(rustPort, '/api/auth/recovery', {
+      identifier: rustUser,
+      code: rustCode.toLowerCase().replaceAll('-', ' '),
+      password: nextPassword,
+    }),
+  ]);
+  for (const answer of [nodeGood, rustGood]) {
+    assert.equal(answer.status, 200, `recovery failed: ${JSON.stringify(answer.body)}`);
+    assert.deepEqual(answer.body, {
+      ok: true,
+      message: 'Your password is changed. Sign in with the new one.',
+      twoFactorRequired: true,
+    });
+  }
+  for (const username of [nodeUser, rustUser]) {
+    const counts = await client.query(
+      `SELECT
+         u.totp_enabled,
+         (SELECT count(*)::int FROM sessions WHERE user_id = u.id) AS sessions,
+         (SELECT count(*)::int FROM account_recovery_codes WHERE user_id = u.id) AS recovery,
+         (SELECT count(*)::int FROM password_resets WHERE user_id = u.id) AS resets
+       FROM users u WHERE u.username = $1`,
+      [username],
+    );
+    assert.deepEqual(counts.rows[0], {
+      totp_enabled: true,
+      sessions: 0,
+      recovery: 0,
+      resets: 0,
+    });
+  }
+  const [nodeLogin, rustLogin] = await Promise.all([
+    postJson(nodePort, '/api/auth/login', { username: nodeUser, password: nextPassword }),
+    postJson(rustPort, '/api/auth/login', { username: rustUser, password: nextPassword }),
+  ]);
+  for (const answer of [nodeLogin, rustLogin]) {
+    assert.equal(answer.status, 200);
+    assert.equal(answer.body.twoFactor, true);
+    assert.ok(answer.body.challenge);
+    assert.equal(headerValue(answer.headers, 'set-cookie'), undefined);
+  }
+  const [nodeReuse, rustReuse] = await Promise.all([
+    postJson(nodePort, '/api/auth/recovery', {
+      identifier: nodeUser,
+      code: nodeCode,
+      password: nextPassword,
+    }),
+    postJson(rustPort, '/api/auth/recovery', {
+      identifier: rustUser,
+      code: rustCode,
+      password: nextPassword,
+    }),
+  ]);
+  assert.equal(nodeReuse.status, 400);
+  assert.equal(rustReuse.status, nodeReuse.status);
+  assert.deepEqual(rustReuse.body, nodeReuse.body);
+  console.log('ok  recovery code sign-in: Node and Rust match and keep 2FA on (status 200)');
+}
+
 const stamp = `${Date.now().toString(36)}_${process.pid}`;
 const userId = `rust-contract-${stamp}`;
 const username = `rust_contract_${stamp}`;
@@ -372,6 +881,7 @@ const scenarios = [
 let client = null;
 let activeServers = [];
 let failed = false;
+const cleanupUsernames = [];
 
 try {
   client = new pg.Client({ connectionString: source, ssl: local ? false : { rejectUnauthorized: true } });
@@ -428,6 +938,12 @@ try {
         await compare('signed out', nodePort, rustPort, '/api/me', {});
         await compareLoginAndLogout(nodePort, rustPort);
         await compareTwoFactorLogin(nodePort, rustPort);
+        await compare('names policy', nodePort, rustPort, '/api/names/policy', headers);
+        await compareRegisterParity(nodePort, rustPort, cleanupUsernames);
+      }
+      if (scenario.label === 'scheme-less origin') {
+        await compareEmailFlows(nodePort, rustPort, cleanupUsernames);
+        await compareRecoveryFlows(nodePort, rustPort, cleanupUsernames, stamp);
       }
     } finally {
       await Promise.all([stopServer(nodeServer), stopServer(rustServer)]);
@@ -451,6 +967,11 @@ try {
         twoFactorId,
       ])
       .catch(() => undefined);
+    if (cleanupUsernames.length > 0) {
+      await client
+        .query('DELETE FROM users WHERE username = ANY($1::text[])', [cleanupUsernames])
+        .catch(() => undefined);
+    }
     await client.end().catch(() => undefined);
   }
 }
