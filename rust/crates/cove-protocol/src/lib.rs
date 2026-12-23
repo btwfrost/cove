@@ -1,8 +1,8 @@
 //! Shared request and response types for the Rust Cove services.
 //!
-//! These are the Phase 0 types. Their camelCase field names match the live
-//! Node API for the routes built so far; they are not the full API contract
-//! yet. Later phases add the remaining fields and event types.
+//! These are the Phase 0 and Phase 1 account types. Their camelCase field
+//! names match the live Node API for the routes built so far; they are not the
+//! full API contract yet. Later phases add the remaining fields and event types.
 
 use serde::{Deserialize, Serialize};
 
@@ -31,6 +31,61 @@ pub struct HealthResponse {
 pub struct PushKeyResponse {
     pub enabled: bool,
     pub public_key: Option<String>,
+}
+
+/// Public configuration for `GET /api/config`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConfigResponse {
+    pub turnstile_site_key: String,
+    pub site_origin: Option<String>,
+    pub support_email: String,
+    pub operator_name: String,
+    pub email_signup: bool,
+    pub desktop_version: String,
+    pub desktop_minimum: String,
+    pub download_url: String,
+    pub desktop_outdated: bool,
+}
+
+/// A Discord-style custom status, or `null` in the account object when unset.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomStatus {
+    pub text: String,
+    pub emoji: Option<String>,
+}
+
+/// Signed-in account answer for `GET /api/me`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MeResponse {
+    pub user: AccountUser,
+}
+
+/// The signed-in account object from the live Node `/api/me` route.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountUser {
+    pub id: String,
+    pub username: String,
+    pub display_name: String,
+    pub avatar_color: String,
+    pub status: String,
+    pub tag: String,
+    pub accent: Option<String>,
+    pub bio: Option<String>,
+    pub custom_status: Option<CustomStatus>,
+    pub avatar_url: Option<String>,
+    pub banner_url: Option<String>,
+    pub background_url: Option<String>,
+    pub two_factor_enabled: bool,
+    pub email: Option<String>,
+    pub plan: String,
+    pub plan_renews_at: Option<i64>,
+    pub stripe_customer_id: Option<String>,
+    pub stripe_subscription_id: Option<String>,
+    pub onboarding_dismissed: bool,
+    pub email_verified: bool,
+    pub pending_email: Option<String>,
 }
 
 /// Error body used by JSON API routes.
@@ -86,5 +141,83 @@ mod tests {
             json,
             serde_json::json!({ "enabled": true, "publicKey": "test-key" })
         );
+    }
+
+    #[test]
+    fn config_uses_the_node_camel_case_fields() {
+        let config = ConfigResponse {
+            turnstile_site_key: String::new(),
+            site_origin: None,
+            support_email: "support@covevoice.com".to_string(),
+            operator_name: "the operator".to_string(),
+            email_signup: false,
+            desktop_version: "1.0.20".to_string(),
+            desktop_minimum: "1.0.11".to_string(),
+            download_url: "/download/windows".to_string(),
+            desktop_outdated: false,
+        };
+        let json = serde_json::to_value(&config).expect("config serializes");
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "turnstileSiteKey": "",
+                "siteOrigin": null,
+                "supportEmail": "support@covevoice.com",
+                "operatorName": "the operator",
+                "emailSignup": false,
+                "desktopVersion": "1.0.20",
+                "desktopMinimum": "1.0.11",
+                "downloadUrl": "/download/windows",
+                "desktopOutdated": false
+            })
+        );
+        let back: ConfigResponse = serde_json::from_value(json).expect("config reads back");
+        assert_eq!(back, config);
+    }
+
+    #[test]
+    fn account_user_uses_the_node_me_fields_and_nulls() {
+        let response = MeResponse {
+            user: AccountUser {
+                id: "u1".to_string(),
+                username: "ada".to_string(),
+                display_name: "Ada".to_string(),
+                avatar_color: "#123456".to_string(),
+                status: "online".to_string(),
+                tag: "1234".to_string(),
+                accent: None,
+                bio: None,
+                custom_status: Some(CustomStatus {
+                    text: "Heads down".to_string(),
+                    emoji: None,
+                }),
+                avatar_url: Some("/api/media/a1".to_string()),
+                banner_url: None,
+                background_url: None,
+                two_factor_enabled: false,
+                email: Some("ada@example.test".to_string()),
+                plan: "free".to_string(),
+                plan_renews_at: None,
+                stripe_customer_id: None,
+                stripe_subscription_id: None,
+                onboarding_dismissed: false,
+                email_verified: true,
+                pending_email: None,
+            },
+        };
+        let json = serde_json::to_value(&response).expect("me serializes");
+        let user = &json["user"];
+        assert_eq!(user["displayName"], "Ada");
+        assert_eq!(
+            user["customStatus"],
+            serde_json::json!({ "text": "Heads down", "emoji": null })
+        );
+        assert_eq!(user["twoFactorEnabled"], false);
+        assert_eq!(user["emailVerified"], true);
+        assert_eq!(user["pendingEmail"], serde_json::Value::Null);
+        assert!(user.get("display_name").is_none());
+        assert!(user.get("two_factor_enabled").is_none());
+        let back: MeResponse = serde_json::from_value(json).expect("me reads back");
+        assert_eq!(back, response);
     }
 }

@@ -1,8 +1,12 @@
-//! First Rust slice of the Cove server.
+//! Rust slice of the Cove server.
 //!
-//! Phase 0 scope: status, health and the Web Push public key, with a real
-//! PostgreSQL check when `DATABASE_URL` is set. The rest of the API still
+//! Phase 0 routes: status, health and the Web Push public key. Phase 1/2
+//! slice: public config and the signed-in `/api/me` account lookup, with a
+//! real PostgreSQL check when `DATABASE_URL` is set. The rest of the API still
 //! lives in the Node service until the rewrite phases pass their gates.
+
+mod account;
+mod config;
 
 use axum::{extract::State, routing::get, Json, Router};
 use cove_protocol::{HealthResponse, PushKeyResponse, StatusResponse};
@@ -108,7 +112,7 @@ impl AppState {
     }
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
@@ -141,11 +145,13 @@ async fn push_key(State(state): State<AppState>) -> Json<PushKeyResponse> {
     })
 }
 
-/// Builds the Phase 0 router.
+/// Builds the Rust router.
 pub fn app(state: AppState) -> Router {
     Router::new()
         .route("/api/status", get(status))
         .route("/api/health", get(health))
         .route("/api/push/key", get(push_key))
+        .route("/api/config", get(config::config))
+        .route("/api/me", get(account::me))
         .with_state(state)
 }

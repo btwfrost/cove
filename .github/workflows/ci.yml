@@ -169,6 +169,31 @@ jobs:
           node --check desktop/test-update/check-real.js
           node --check desktop/test-update/download-local.js
 
+  windows-tray:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci --no-audit --no-fund
+
+      - name: Tray call alert smoke
+        working-directory: desktop
+        run: npm run smoke:tray
+
   docs:
     runs-on: ubuntu-latest
     steps:
@@ -238,3 +263,7 @@ jobs:
         run: |
           npm ci --ignore-scripts
           npm run check:rust-migrations
+
+      - name: Account contract parity
+        working-directory: .
+        run: npm run check:rust-account

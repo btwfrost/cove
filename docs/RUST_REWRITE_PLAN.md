@@ -1,17 +1,21 @@
 # Rust rewrite plan
 
-Status: **Phase 1 started**. A real Rust workspace lives in `rust/` with
+Status: **Phase 1 in progress**. A real Rust workspace lives in `rust/` with
 `cove-protocol`, `cove-db` and `cove-server`. `cove-server` answers
-`/api/status`, `/api/health` and `/api/push/key`, checks PostgreSQL when
-`DATABASE_URL` is set, and applies the shared SQL migrations at startup through
-`cove-db`. `cove-db` embeds `server/migrations` with Node's exact file filter, writes the
-same `schema_migrations` rows and SHA-256 checksums as Node, and uses the same
-advisory lock id (transaction-scoped), so both services can share one database.
-CI runs `cargo fmt`, `cargo clippy` and `cargo test` with a Postgres service,
-then runs Node's migration runner on the Rust-migrated database and checks equal
-checksums and zero new migrations. The product still runs on TypeScript/React, Node.js and Electron. The
-rest of Phase 1 (full protocol types and black-box contract fixtures) and the
-later phases below are not built yet, and no Rust claim is on the site or
+`/api/status`, `/api/health`, `/api/push/key`, `/api/config` and `/api/me`,
+checks PostgreSQL when `DATABASE_URL` is set, and applies the shared SQL
+migrations at startup through `cove-db`. `cove-db` embeds `server/migrations`
+with Node's exact file filter, writes the same `schema_migrations` rows and
+SHA-256 checksums as Node, and uses the same advisory lock id
+(transaction-scoped), so both services can share one database. `/api/me`
+reads the real `cove_session` cookie, checks the 30-day session window and
+account suspension, touches `last_seen_at`, and returns the same JSON shape as
+Node for the current account. CI runs `cargo fmt`, `cargo clippy` and
+`cargo test` with a Postgres service, then has Node accept the Rust-migrated
+database and compares live Node and Rust `/api/config` and `/api/me` answers
+against one test account. Login, account writes, the rest of the API and the
+later phases below are not built yet. The product still runs on
+TypeScript/React, Node.js and Electron, and no Rust claim is on the site or
 forum.
 
 ## Why it was not done in one pass
@@ -80,6 +84,10 @@ Exit: contract tests pass for auth, bootstrap, DM list, message send and events.
 Order by user risk:
 
 1. Auth, sessions, 2FA, recovery, Brevo email, account settings.
+   - **Started:** Rust reads the public config and signed-in session
+     (`/api/config`, `/api/me`) with the Node cookie, expiry, suspension and
+     JSON contract. Login, session creation, logout, 2FA and account writes
+     are still Node only.
 2. Guilds, roles, permissions, channels, messages, reactions, pins, polls,
    threads, forums, search, uploads.
 3. Direct messages, group DMs, requests, invites, blocks, push subscriptions

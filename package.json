@@ -26,6 +26,7 @@
     "check:billing": "node --env-file-if-exists=.env --test scripts/checks/billing.mjs scripts/checks/billing-db.mjs",
     "check:migrations": "node --env-file-if-exists=.env scripts/checks/migrations.mjs",
     "check:rust-migrations": "node --env-file-if-exists=.env scripts/checks/rust-migrations.mjs",
+    "check:rust-account": "node --env-file-if-exists=.env scripts/checks/rust-account.mjs",
     "check:r2-backup": "node --env-file-if-exists=.env scripts/checks/r2-backup.mjs",
     "check:operator-recovery": "node --env-file-if-exists=.env scripts/checks/operator-recovery.mjs",
     "check:health": "node --test scripts/checks/mail-health.mjs scripts/checks/brevo-client.mjs",
