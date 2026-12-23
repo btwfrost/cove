@@ -102,8 +102,7 @@ jobs:
       NODE_ENV: test
       HOST: 127.0.0.1
       ALLOW_SIGNUP: 'true'
-      MAILJET_API_KEY: ''
-      MAILJET_SECRET_KEY: ''
+      BREVO_API_KEY: ''
       COVE_EMAIL_DEBUG: '1'
     steps:
       - uses: actions/checkout@v4

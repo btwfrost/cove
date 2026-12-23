@@ -1,22 +1,21 @@
-// Transactional email through Mailjet.
+// Transactional email through Brevo.
 //
-// Mailjet needs two values: an API key (the username) and a secret key (the
-// password). Both are read from the environment, never from the repo.
-// The Fly secrets are named MAIL_API_KEY and MAIL_SECRET_API. The Mailjet
-// names still work for a self-hosted copy.
+// Brevo needs one API key. It is read from the environment, never from the
+// repo. On Fly the secret is named BREVO_API_KEY. Sending and the sender
+// health check use only the Brevo API; there is no Mailjet path.
 import { one, run } from './db.mjs';
-import { mailState, senderIsActive } from './mail-health.mjs';
+import { brevoApiKey, brevoErrorText, brevoSenderReady, sendBrevoEmail } from './brevo.mjs';
+import { mailState } from './mail-health.mjs';
 import { PUBLIC_ORIGIN, SUPPORT_EMAIL } from './instance.mjs';
 
 export { mailHealthFallback } from './mail-health.mjs';
 
-const API_KEY = String(process.env.MAILJET_API_KEY ?? process.env.MAIL_API_KEY ?? '').trim();
-const SECRET_KEY = String(process.env.MAILJET_SECRET_KEY ?? process.env.MAIL_SECRET_API ?? '').trim();
+const API_KEY = brevoApiKey();
 const FROM = String(process.env.MAIL_FROM ?? 'no-reply@covevoice.com').trim();
 const FROM_NAME = String(process.env.MAIL_FROM_NAME ?? 'Cove').trim();
 
 export function mailConfigured() {
-  return Boolean(API_KEY && SECRET_KEY && FROM);
+  return Boolean(API_KEY && FROM);
 }
 
 /** The last send, cached here and shared through the database. */
@@ -64,19 +63,7 @@ async function sharedLastSend() {
 }
 
 async function checkSender() {
-  const auth = Buffer.from(`${API_KEY}:${SECRET_KEY}`).toString('base64');
-  try {
-    const response = await fetch('https://api.mailjet.com/v3/REST/sender?Limit=100', {
-      headers: { authorization: `Basic ${auth}` },
-      signal: AbortSignal.timeout(SENDER_TIMEOUT_MS),
-    });
-    if (!response.ok) return null;
-    const body = await response.json().catch(() => null);
-    const rows = Array.isArray(body?.Data) ? body.Data : [];
-    return senderIsActive(rows, FROM);
-  } catch {
-    return null;
-  }
+  return brevoSenderReady(API_KEY, FROM, SENDER_TIMEOUT_MS);
 }
 
 async function senderActive() {
@@ -100,9 +87,9 @@ async function senderActive() {
 }
 
 /**
- * Checks the Mailjet sender before trusting a successful HTTP answer. Mailjet
- * accepts a message from an inactive sender, then drops it, which is exactly
- * how a sign-up code can disappear without an error.
+ * Checks the Brevo sender before trusting a successful HTTP answer. A
+ * deactivated sender or an unverified sender domain can stop delivery without
+ * an error at send time, which is how a sign-up code can disappear.
  */
 export async function mailHealth(options = {}) {
   if (!mailConfigured()) {
@@ -133,7 +120,7 @@ async function alertOnFailure(state, last) {
   alertedState = state;
   const text =
     state === 'inactive'
-      ? 'Cove email ALERT: the Mailjet sender is inactive. Sign-up codes are not delivered.'
+      ? 'Cove email ALERT: the Brevo sender is inactive. Sign-up codes are not delivered.'
       : `Cove email ALERT: the last send failed (${last?.error || 'unknown error'}).`;
   console.error(`[mail] ${text}`);
   const hook = String(process.env.MAIL_ALERT_WEBHOOK ?? '').trim();
@@ -155,33 +142,17 @@ export async function sendMail({ to, subject, text, html }) {
   if (!mailConfigured()) {
     return { ok: false, error: 'Email is not set up.' };
   }
-  const auth = Buffer.from(`${API_KEY}:${SECRET_KEY}`).toString('base64');
   try {
-    const response = await fetch('https://api.mailjet.com/v3.1/send', {
-      method: 'POST',
-      headers: {
-        authorization: `Basic ${auth}`,
-        'content-type': 'application/json',
-      },
-      signal: AbortSignal.timeout(12_000),
-      body: JSON.stringify({
-        Messages: [
-          {
-            From: { Email: FROM, Name: FROM_NAME },
-            To: [{ Email: to }],
-            Subject: subject,
-            TextPart: text,
-            HTMLPart: html,
-          },
-        ],
-      }),
+    const result = await sendBrevoEmail(API_KEY, {
+      from: FROM,
+      fromName: FROM_NAME,
+      to,
+      subject,
+      html,
+      text,
     });
-    const body = await response.json().catch(() => null);
-    // Mailjet answers 200 even when a single message fails, so read the
-    // per-message status instead of trusting the HTTP code alone.
-    const status = body?.Messages?.[0]?.Status;
-    if (!response.ok || (status && status !== 'success')) {
-      console.error('[mail] Mailjet said', response.status, JSON.stringify(body).slice(0, 300));
+    if (!result.ok) {
+      console.error('[mail] Brevo said', brevoErrorText(result.error));
       await recordSend(false, 'The mail service did not accept the message.');
       return { ok: false, error: 'The mail service did not accept the message.' };
     }

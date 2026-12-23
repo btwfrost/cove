@@ -2,7 +2,7 @@
 // app fallback. Keep the support email as the official value here; each
 // renderer replaces it for a self-hosted instance.
 
-const UPDATED = '15 December 2026';
+const UPDATED = '23 December 2026';
 
 /** @typedef {{ title: string; intro: string; sections: { heading: string; body: string[] }[] }} LegalDoc */
 
@@ -230,7 +230,7 @@ const PRIVACY = {
     {
       heading: 'Who processes it',
       body: [
-        'Depending on how this instance is run, these services may process data: Cloudflare (DNS, the CDN, the Turnstile bot check and an optional TURN relay), Fly.io or another host (the app server), a PostgreSQL database provider, Mailjet (email), Stripe (payments and invoices), Google Fonts (font files) and Umami analytics (stats.pastesite.com or the operator’s analytics host).',
+        'Depending on how this instance is run, these services may process data: Cloudflare (DNS, the CDN, the Turnstile bot check and an optional TURN relay), Fly.io or another host (the app server), a PostgreSQL database provider, Brevo (email), Stripe (payments and invoices), Google Fonts (font files) and Umami analytics (stats.pastesite.com or the operator’s analytics host).',
         'The operator of this instance can name the exact providers and data locations.',
       ],
     },

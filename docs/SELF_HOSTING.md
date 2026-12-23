@@ -18,7 +18,7 @@ open and a Postgres database.
 - Postgres 15 or newer. The Docker path starts one for you.
 - A domain name for a public instance, with TLS. The app sets `Secure` cookies
   and HSTS only when it sees HTTPS.
-- Optional: a TURN server for voice on strict networks, Mailjet for email
+- Optional: a TURN server for voice on strict networks, Brevo for email
   sign-up and password reset, Cloudflare Turnstile for the sign-up bot check,
   and a Giphy key for GIF search.
 
@@ -301,9 +301,9 @@ fly secrets set -a your-cove \
   COVE_REGIONS=lhr
 ```
 
-Add `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `MAILJET_API_KEY`,
-`MAILJET_SECRET_KEY`, `MAIL_FROM`, `TURN_URLS`, `TURN_USERNAME` and
-`TURN_PASSWORD` only when you use those services.
+Add `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `BREVO_API_KEY`,
+`MAIL_FROM`, `TURN_URLS`, `TURN_USERNAME` and `TURN_PASSWORD` only when you
+use those services.
 
 Deploy:
 
@@ -395,18 +395,18 @@ All of these are optional. The app starts without them.
 
 ### Email
 
-Without Mailjet, sign-up uses a username and password only. There is no email
-reset, but account recovery codes still work. With Mailjet, new accounts must
+Without Brevo, sign-up uses a username and password only. There is no email
+reset, but account recovery codes still work. With Brevo, new accounts must
 verify their email.
 
 ```dotenv
-MAILJET_API_KEY=your-key
-MAILJET_SECRET_KEY=your-secret
+BREVO_API_KEY=your-key
 MAIL_FROM=no-reply@chat.example.org
 MAIL_FROM_NAME=Your Cove
 ```
 
-`MAIL_FROM` must be a verified sender in Mailjet. Do not leave the default
+`MAIL_FROM` must be an active sender in Brevo, or on a domain that is
+authenticated and verified in Brevo. Do not leave the default
 `no-reply@covevoice.com` on your own instance.
 
 For a local test without sending mail:
@@ -578,9 +578,9 @@ and port.
 **Voice connects on one network but not another** — add TURN. Check the relay
 ports and the username and password.
 
-**Email does not arrive** — check `MAIL_FROM` is verified, the Mailjet keys are
-set, and the log has no `[mail]` error. For a local test, set
-`COVE_EMAIL_DEBUG=1`.
+**Email does not arrive** — check `MAIL_FROM` is an active sender or on an
+authenticated domain in Brevo, `BREVO_API_KEY` is set, and the log has no
+`[mail]` error. For a local test, set `COVE_EMAIL_DEBUG=1`.
 
 **The operator cannot open `/admin`** — `OPERATOR_USERNAME` does not match the
 account name. Check it in `.env`, restart, and sign in again.

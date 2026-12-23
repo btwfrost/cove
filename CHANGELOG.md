@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.26
+
+- Email now sends through Brevo instead of Mailjet. Sign-up codes, password resets, email-change notices, invites and renewal reminders use the Brevo transactional API with one `BREVO_API_KEY` secret. All Mailjet code paths and environment names are removed, so nothing can send through Mailjet.
+
+- Email health checks the active Brevo sender or an authenticated and verified sender domain. The status page names Brevo when the sender is not active.
+
+- The manual **Set up Brevo email** workflow copies the GitHub `BREVO_API` secret to Fly as `BREVO_API_KEY`, removes the old Mailjet secrets, and can send one Brevo test message. `npm run check:brevo` runs the same check by hand.
+
 ## 1.0.25
 
 - Call notices now work on the web and in the Windows app. The browser asks for notice permission on the first click or key press after sign-in and when starting or answering a call, so calls, mentions and direct messages show a system notice when the tab is in the background. The Windows app shows notices through the main-process Windows notification (Electron 42 and later no longer draw page notifications on Windows); clicking a notice opens the app and the right conversation. The Windows app is rebuilt as 1.0.18 with the installer and update files in `desktop/builds/`.

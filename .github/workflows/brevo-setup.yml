@@ -1,0 +1,64 @@
+name: Set up Brevo email
+
+# Started by hand. It copies the GitHub Brevo key to Fly as BREVO_API_KEY,
+# removes the old Mailjet secrets, then checks the key and sender. The key is
+# never printed. Set test_to to send one test message through Brevo, or
+# mail_from to change the sender address on Fly.
+
+on:
+  workflow_dispatch:
+    inputs:
+      mail_from:
+        description: Optional MAIL_FROM address to set on Fly
+        required: false
+        type: string
+      test_to:
+        description: Optional email address for one Brevo test message
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  configure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Copy the Brevo key to Fly and remove the Mailjet secrets
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          BREVO_API: ${{ secrets.BREVO_API }}
+          MAIL_FROM_INPUT: ${{ inputs.mail_from }}
+        run: |
+          set -euo pipefail
+          test -n "$BREVO_API" || (echo "Missing BREVO_API secret"; exit 1)
+          args=(BREVO_API_KEY="$BREVO_API")
+          if [ -n "$MAIL_FROM_INPUT" ]; then
+            printf '%s' "$MAIL_FROM_INPUT" | grep -Eq '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$' || { echo "mail_from is not an email address"; exit 1; }
+            args+=("MAIL_FROM=$MAIL_FROM_INPUT")
+          fi
+          flyctl secrets set "${args[@]}" --app covevoice
+          present=$(flyctl secrets list --json --app covevoice | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const r of JSON.parse(s)) if(["MAIL_API_KEY","MAIL_SECRET_API"].includes(r.name)) console.log(r.name)})')
+          for name in $present; do
+            flyctl secrets unset "$name" --app covevoice
+          done
+          flyctl secrets list --json --app covevoice > /tmp/fly-secrets.json
+          node -e 'const rows=JSON.parse(require("fs").readFileSync("/tmp/fly-secrets.json","utf8"));const names=new Set(rows.map(r=>r.name));if(!names.has("BREVO_API_KEY")){console.error("BREVO_API_KEY missing");process.exit(1)}const old=["MAIL_API_KEY","MAIL_SECRET_API"].filter(n=>names.has(n));if(old.length){console.error("Old Mailjet secrets still present:",old.join(", "));process.exit(1)}console.log("Fly secrets: BREVO_API_KEY is set; Mailjet secrets are gone.")'
+          rm -f /tmp/fly-secrets.json
+
+      - name: Check the Brevo key and sender
+        env:
+          BREVO_API_KEY: ${{ secrets.BREVO_API }}
+          BREVO_TEST_TO: ${{ inputs.test_to }}
+          MAIL_FROM: ${{ inputs.mail_from || vars.MAIL_FROM || 'no-reply@covevoice.com' }}
+        run: |
+          set -euo pipefail
+          node scripts/checks/brevo.mjs

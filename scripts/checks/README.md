@@ -123,7 +123,7 @@ npm run check:live:roles
 
 Creates three accounts, makes a server, invites the other two, and checks the permission matrix: promote, demote, admin limits, kick, ownership transfer, and a bad invite code. It leaves accounts behind.
 
-This script does not work on live while email sign-up is on. Point `COVE_LIVE_BASE` at a test deployment (or local server) that has `COVE_EMAIL_DEBUG=1`, no Mailjet keys, and the Turnstile test keys (`TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA`; site key `1x00000000000000000000AA`):
+This script does not work on live while email sign-up is on. Point `COVE_LIVE_BASE` at a test deployment (or local server) that has `COVE_EMAIL_DEBUG=1`, no Brevo key, and the Turnstile test keys (`TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA`; site key `1x00000000000000000000AA`):
 
 ```bash
 COVE_LIVE_BASE=http://127.0.0.1:8787 npm run check:live:roles

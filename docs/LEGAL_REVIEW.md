@@ -37,7 +37,7 @@ The public text is in `src/components/legal.tsx` and is served at `/terms`,
 ## Privacy and data protection
 
 - [ ] Sign or accept the data processing terms for Cloudflare, Fly.io, Neon
-      Postgres, Mailjet, Stripe and any TURN provider.
+      Postgres, Brevo, Stripe and any TURN provider.
 - [ ] Confirm the international transfer mechanism for each provider (for
       example the UK Addendum or the EU Standard Contractual Clauses).
 - [ ] Keep a record of processing, a retention schedule and a breach procedure.

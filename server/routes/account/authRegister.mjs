@@ -42,7 +42,7 @@ export function registerAuthRegisterRoutes(router, deps) {
     const exists = await one('SELECT 1 AS taken FROM users WHERE username = $1', [username]);
     if (exists) return fail(res, 409, 'That username is taken.');
 
-    // With Mailjet set up, a new account must prove it owns its email before
+    // With Brevo set up, a new account must prove it owns its email before
     // it gets a session. Without mail, the old username-only flow still works.
     const wantsEmail = emailSignupOn();
     const email = String(req.body?.email ?? '').trim().toLowerCase();

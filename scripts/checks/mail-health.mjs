@@ -5,23 +5,54 @@ import { FAILURE_WINDOW_MS, mailState, senderIsActive } from '../../server/mail-
 const FROM = 'no-reply@covevoice.com';
 const now = 1_800_000_000_000;
 
-test('active exact sender passes', () => {
-  assert.equal(senderIsActive([{ Email: FROM, Status: 'Active' }], FROM), true);
+test('an active sender with the exact address passes', () => {
+  assert.equal(senderIsActive([{ email: FROM, active: true }], FROM), true);
 });
 
-test('an active domain sender covers every address on that domain', () => {
+test('a deactivated sender with the exact address fails', () => {
+  assert.equal(senderIsActive([{ email: FROM, active: false }], FROM), false);
+});
+
+test('an authenticated and verified domain covers every address on it', () => {
   assert.equal(
-    senderIsActive([{ Email: '*@covevoice.com', Status: 'Active' }], FROM),
+    senderIsActive(
+      [],
+      FROM,
+      [{ domain_name: 'covevoice.com', authenticated: true, verified: true }],
+    ),
     true,
   );
 });
 
-test('inactive sender is a failure, even with a wildcard inactive', () => {
-  assert.equal(senderIsActive([{ Email: FROM, Status: 'Inactive' }], FROM), false);
+test('an unverified or unauthenticated domain does not pass', () => {
   assert.equal(
-    senderIsActive([{ Email: FROM, Status: 'Inactive' }, { Email: '*@covevoice.com', Status: 'Inactive' }], FROM),
+    senderIsActive(
+      [],
+      FROM,
+      [{ domain_name: 'covevoice.com', authenticated: true, verified: false }],
+    ),
     false,
   );
+  assert.equal(
+    senderIsActive(
+      [],
+      FROM,
+      [{ domain_name: 'covevoice.com', authenticated: false, verified: true }],
+    ),
+    false,
+  );
+  assert.equal(
+    senderIsActive(
+      [],
+      FROM,
+      [{ domain_name: 'example.com', authenticated: true, verified: true }],
+    ),
+    false,
+  );
+});
+
+test('an empty sender address is never ready', () => {
+  assert.equal(senderIsActive([{ email: '', active: true }], ''), false);
 });
 
 test('a recent failed send is reported across machines', () => {

@@ -67,7 +67,7 @@ function describeEmail(state) {
         value: 'Sender inactive',
         good: false,
         title: 'Email codes are not being sent',
-        body: 'The Mailjet sender is inactive. A new account cannot verify its email until the sender is active.',
+        body: 'Brevo has not confirmed the sending address. A new account cannot verify its email until the sender is active.',
       };
     case 'failed':
       return {

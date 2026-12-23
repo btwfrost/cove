@@ -202,7 +202,7 @@ Three pages ship with the app and are linked from sign-in, from account settings
 
 - `/rules` — the community rules: what may not be posted, what counts as abuse of the service, voice recording, and how reporting works.
 - `/terms` — age (13+), the account, ownership of your messages, acceptable use, ending your use, limits of responsibility, changes and law.
-- `/privacy` — what is stored (account, messages, reports, appearance and server folders), what is never stored (voice audio, readable passwords), who processes it (Cloudflare, Fly.io, Neon, Mailjet, Stripe, Google Fonts, Umami analytics), how long, your choices, cookies, analytics and where the data sits.
+- `/privacy` — what is stored (account, messages, reports, appearance and server folders), what is never stored (voice audio, readable passwords), who processes it (Cloudflare, Fly.io, Neon, Brevo, Stripe, Google Fonts, Umami analytics), how long, your choices, cookies, analytics and where the data sits.
 
 Reports go to a `reports` table with the reporter, the target, the reason, the note and the time. Nothing is auto-deleted: the operator reads the report and acts. The reported person is never told who reported them.
 
