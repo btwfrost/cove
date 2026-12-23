@@ -5,9 +5,11 @@
 //! real PostgreSQL check when `DATABASE_URL` is set. The rest of the API still
 //! lives in the Node service until the rewrite phases pass their gates.
 
+mod access;
 mod account;
 mod auth;
 mod config;
+mod drafts;
 mod mail;
 mod media;
 mod media_prune;
@@ -15,9 +17,12 @@ mod middleware;
 mod names;
 mod preferences;
 mod profile;
+mod push;
 mod r2;
 mod recovery;
 mod register;
+mod rtc;
+mod scheduled;
 mod sessions;
 mod two_factor;
 mod user_profile;
@@ -42,6 +47,7 @@ pub struct AppState {
     pub db: Option<PgPool>,
     database_configured: bool,
     pub vapid_public_key: Option<String>,
+    push_enabled: bool,
 }
 
 impl AppState {
@@ -57,7 +63,16 @@ impl AppState {
             db,
             database_configured,
             vapid_public_key,
+            push_enabled: false,
         }
+    }
+
+    /// Turns push on only when a public key and a private key are both set,
+    /// like Node `pushEnabled()`.
+    pub fn with_push_private_key(mut self, vapid_private_key: Option<&str>) -> Self {
+        self.push_enabled = self.vapid_public_key.is_some()
+            && vapid_private_key.is_some_and(|value| !value.trim().is_empty());
+        self
     }
 
     /// Builds state from an optional database URL. A URL that cannot be parsed
@@ -104,11 +119,22 @@ impl AppState {
             .ok()
             .map(|value| value.trim().to_string())
             .filter(|value| !value.is_empty());
+        let vapid_private_key = std::env::var("VAPID_PRIVATE_KEY")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
 
         // Node builds the dummy bcrypt hash at startup so a first unknown
         // recovery request spends the same one hash as a known account.
         crate::auth::warm_dummy_hash();
+        // Node only turns push on when both VAPID keys are set.
         Self::with_database_url(version, database_url.as_deref(), vapid_public_key)
+            .with_push_private_key(vapid_private_key.as_deref())
+    }
+
+    /// True when both VAPID keys are configured, like Node `pushEnabled()`.
+    pub fn push_enabled(&self) -> bool {
+        self.push_enabled
     }
 
     /// True when a database URL was provided, even if it could not be parsed.
@@ -163,9 +189,14 @@ async fn health() -> Json<HealthResponse> {
 }
 
 async fn push_key(State(state): State<AppState>) -> Json<PushKeyResponse> {
+    let enabled = state.push_enabled();
     Json(PushKeyResponse {
-        enabled: state.vapid_public_key.is_some(),
-        public_key: state.vapid_public_key.clone(),
+        enabled,
+        public_key: if enabled {
+            state.vapid_public_key.clone()
+        } else {
+            None
+        },
     })
 }
 
@@ -175,6 +206,15 @@ pub fn app(state: AppState) -> Router {
         .route("/api/status", get(status))
         .route("/api/health", get(health))
         .route("/api/push/key", get(push_key))
+        .route("/api/push/subscribe", post(push::subscribe))
+        .route("/api/push/unsubscribe", post(push::unsubscribe))
+        .route("/api/rtc-config", get(rtc::rtc_config))
+        .route("/api/drafts", get(drafts::list).put(drafts::save))
+        .route(
+            "/api/scheduled",
+            get(scheduled::list).post(scheduled::create),
+        )
+        .route("/api/scheduled/{id}", delete(scheduled::delete))
         .route("/api/config", get(config::config))
         .route("/api/me", get(account::me).patch(user_profile::patch_me))
         .route("/api/media", post(media::upload))

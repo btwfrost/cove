@@ -9,11 +9,13 @@ verification, signed-in password change, account recovery codes, device
 sessions, onboarding dismiss, invite-shared marker, usage limits, profile
 field edits, appearance and server-layout writes, media upload, read and
 range serving, the R2 storage client with signed upload/read/delete, background
-object deletion, the daily media prune job, and the Node base `/api`
-middleware (security headers, cross-site guard, per-IP rate budgets, JSON
-`no-store`/charset and JSON body reader). Bootstrap, messages, calls, realtime
-sockets and the rest of the API still live in Node. The web app and Windows
-`.exe` are still TypeScript/Electron.
+object deletion, the daily media prune job, Web Push subscribe/unsubscribe,
+`GET /api/rtc-config` (Cloudflare TURN with cache, static TURN fallback and
+STUN), drafts, scheduled-message storage, and the Node base `/api` middleware
+(security headers, cross-site guard, per-IP rate budgets, JSON
+`no-store`/charset and JSON body reader). Bootstrap, messages, calls, push
+delivery, scheduled-message delivery, realtime sockets and the rest of the API
+still live in Node. The web app and Windows `.exe` are still TypeScript/Electron.
 
 ## Crates
 
@@ -26,7 +28,24 @@ sockets and the rest of the API still live in Node. The web app and Windows
 - `crates/cove-server` — `axum` HTTP service with:
   - `GET /api/status`
   - `GET /api/health`
-  - `GET /api/push/key`
+  - `GET /api/push/key` (enabled only when both `VAPID_PUBLIC_KEY` and
+    `VAPID_PRIVATE_KEY` are set; `publicKey` is null when off)
+  - `POST /api/push/subscribe` (sign-in, enabled switch, per-IP 20-per-hour
+    limit, HTTPS push-host allowlist, UTF-16 text caps, ten-device cap,
+    same-owner endpoint upsert)
+  - `POST /api/push/unsubscribe` (removes the signed-in user's endpoint)
+  - `GET /api/rtc-config` (signed-in ICE servers: `STUN_URLS`, static TURN from
+    `TURN_URLS`/`TURN_USERNAME`/`TURN_PASSWORD`, Cloudflare TURN from
+    `CF_TURN_KEY_ID`, `CF_TURN_KEY_API_TOKEN`, optional `CF_TURN_TTL` and
+    `CF_TURN_API_BASE` with a 6-second timeout, Node cache key/TTL and static
+    fallback on failure)
+  - `GET/PUT /api/drafts` (scope validation, channel view and DM membership
+    checks, 4000-code-unit content cap, blank delete, 240-per-minute limit)
+  - `GET/POST /api/scheduled` and `DELETE /api/scheduled/{id}` (scope/UUID,
+    contact-text and length checks, 1 second to 30 day time bounds, channel
+    view/send bits with made-role overrides, timeout, screening, mention-all,
+    DM pending/blocked/group checks, joined channel/guild/DM names, 30-per-minute
+    create limit, list order and delete ownership; delivery is not ported)
   - `GET /api/config`
   - `GET /api/me` (reads the real `cove_session` cookie, checks session
     expiry and suspension, and returns the Node account shape)
@@ -131,17 +150,23 @@ key answer 502 as Node does. The base `/api`
 middleware matches Node for security headers and CSP, the cross-site guard,
 per-IP read/write/heavy budgets, `no-store`, JSON charset and the JSON body
 rules, including gzip/deflate inflation before route readers. Still Node only:
-the realtime hub and socket closure, `user:update` events, the Node mail health
-cache/alerts/sender list, R2 backup and migrate scripts, the canonical www
-redirect, the public page limiter, the Stripe webhook raw route, and the
-non-API frontend, static and SEO routes. Duplicate and bracket query values
+the realtime hub and socket closure, `user:update` events, Web Push delivery,
+scheduled-message delivery, the Node mail health cache/alerts/sender list, R2
+backup and migrate scripts, the canonical www redirect, the public page
+limiter, the Stripe webhook raw route, and the non-API frontend, static and SEO
+routes. Duplicate and bracket query values
 for `kind` and `name` follow Node `qs` string coercion. Parity compares chosen
 binary media headers and JSON API headers. The new profile and preference
 routes use the Node JSON body rules: JSON content types only, a 96 KiB cap,
 objects or arrays only, an empty body as an empty object, and a JSON `Bad
 request.` error for malformed input. A length cap that cuts an astral
 character in the middle stores U+FFFD where Node keeps a lone UTF-16
-surrogate. The dummy bcrypt hash is built at startup so
+surrogate. Scheduled messages with a fractional `sendAt` are truncated in Rust;
+Node passes the value to the PostgreSQL BIGINT insert and that insert fails.
+`GET /api/rtc-config` strips one trailing slash from `CF_TURN_API_BASE` like
+Node and uses the raw `CF_TURN_KEY_ID` in its cache key, while trimming the key
+for the request. Push is off after `AppState::new` unless
+`with_push_private_key` or both VAPID environment values are set. The dummy bcrypt hash is built at startup so
 the first unknown-account recovery request does the same one hash as a known
 account.
 
@@ -156,13 +181,16 @@ cargo run -p cove-server
 ```
 
 `cove-server` reads `HOST`, `COVE_PORT` (or `PORT`), `DATABASE_URL`,
-`VAPID_PUBLIC_KEY`, `SITE_ORIGIN`, `SUPPORT_EMAIL`, `OPERATOR_NAME`,
+`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `SITE_ORIGIN`, `SUPPORT_EMAIL`, `OPERATOR_NAME`,
 `OPERATOR_USERNAME`, `ALLOW_SIGNUP`, `TRUST_PROXY`, `TURNSTILE_SECRET_KEY`,
 `TURNSTILE_SITE_KEY`, `BREVO_API_KEY`, `MAIL_FROM`, `MAIL_FROM_NAME`,
 `COVE_EMAIL_DEBUG`, `FLY_REGION`, `COVE_RATE_LIMIT`, `COVE_ANALYTICS` and the
 R2 values `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
-`R2_BUCKET` and optional `R2_ENDPOINT`. R2 is used only when all four required
-values are set; an `http://` `R2_ENDPOINT` selects plain HTTP for local mocks.
+`R2_BUCKET` and optional `R2_ENDPOINT`, plus `CF_TURN_KEY_ID`,
+`CF_TURN_KEY_API_TOKEN`, optional `CF_TURN_TTL` and `CF_TURN_API_BASE`,
+`STUN_URLS`, `TURN_URLS`, `TURN_USERNAME` and `TURN_PASSWORD`. R2 is used only
+when all four required values are set; an `http://` `R2_ENDPOINT` selects plain
+HTTP for local mocks. Web Push is enabled only when both VAPID keys are set.
 API rate limits run when `NODE_ENV=production` or `COVE_RATE_LIMIT=on`. A
 `DATABASE_URL` that cannot be parsed
 reports `database: "down"` and `ok: false` in state tests, and the binary stops
@@ -207,7 +235,13 @@ keep reference (messages, direct messages, user avatar/banner/background,
 guild icon/banner, emoji, sticker and sound) plus R2-off row removal. R2 unit
 tests check the fixed Node SigV4 vectors and a local mock S3 upload/read/range/
 delete round trip. Middleware unit and router tests cover CSP and analytics,
-origin checks, JSON body rules, gzip/deflate, rate budgets and headers. The edge
+origin checks, JSON body rules, gzip/deflate, rate budgets and headers. The account-extras tests cover push subscribe/unsubscribe, device caps,
+disabled and public-only answers, the RTC route, plus draft and
+scheduled-message validation, permissions, screening, timeouts, mentions,
+pending/blocked DMs, delete ownership and the draft 240-per-minute and
+scheduled 30-per-minute limits. The Rust account
+parity check adds push/RTC scenarios with a mock Cloudflare TURN server and
+runs draft and scheduled-message flows against Node. The edge
 tests cover expired and attempt-capped email codes, suspended email verification,
 unverified and limited forgot-password answers, and expired and
 attempt-capped password reset rows. Unit tests cover TOTP RFC vectors,

@@ -999,7 +999,7 @@ fn clean_file_name(value: &str) -> String {
     }
 }
 
-fn encode_uri_component(value: &str) -> String {
+pub(crate) fn encode_uri_component(value: &str) -> String {
     let mut out = String::new();
     for byte in value.as_bytes() {
         let ch = *byte as char;

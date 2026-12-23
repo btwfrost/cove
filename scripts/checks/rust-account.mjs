@@ -60,6 +60,17 @@ for (const key of [
   'COVE_ANALYTICS',
   'TRUST_PROXY',
   'COVE_TRUST_FORWARDED',
+  'VAPID_PUBLIC_KEY',
+  'VAPID_PRIVATE_KEY',
+  'VAPID_SUBJECT',
+  'CF_TURN_KEY_ID',
+  'CF_TURN_KEY_API_TOKEN',
+  'CF_TURN_TTL',
+  'CF_TURN_API_BASE',
+  'STUN_URLS',
+  'TURN_URLS',
+  'TURN_USERNAME',
+  'TURN_PASSWORD',
 ]) {
   delete baseEnv[key];
 }
@@ -2561,6 +2572,82 @@ const r2TestEnv = {
   R2_ENDPOINT: `http://127.0.0.1:${s3Port}`,
 };
 
+const rtcRequests = [];
+const rtcServer = http.createServer((request, response) => {
+  const chunks = [];
+  request.on('data', (chunk) => chunks.push(chunk));
+  request.on('end', () => {
+    const raw = Buffer.concat(chunks).toString('utf8');
+    let body = null;
+    try {
+      body = raw ? JSON.parse(raw) : null;
+    } catch {
+      body = null;
+    }
+    const pathname = request.url ?? '';
+    rtcRequests.push({
+      path: pathname,
+      method: request.method,
+      auth: request.headers.authorization ?? '',
+      contentType: request.headers['content-type'] ?? '',
+      body,
+    });
+    if (pathname.includes('fail-key')) {
+      response.writeHead(503, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ error: 'down' }));
+      return;
+    }
+    if (
+      request.method === 'POST' &&
+      pathname === '/v1/turn/keys/key%20one/credentials/generate-ice-servers'
+    ) {
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          iceServers: [
+            { urls: ['stun:cf-edge.test'] },
+            {
+              urls: ['turn:cf.test:3478', 'turns:cf.test:5349'],
+              username: 'cf-user',
+              credential: 'cf-pass',
+            },
+            { urls: 'turn:later.test', username: 'later', credential: 'later' },
+          ],
+        }),
+      );
+      return;
+    }
+    response.writeHead(404, { 'content-type': 'application/json' });
+    response.end(JSON.stringify({ error: 'not found' }));
+  });
+});
+await new Promise((resolve) => rtcServer.listen(0, '127.0.0.1', resolve));
+const rtcPort = rtcServer.address().port;
+const rtcBase = `http://127.0.0.1:${rtcPort}`;
+const vapidPublicKey = 'BKoEwJnz1le3xy1lvE7llukCB1uwMZbhV5jFRWEYZ_ZvoAwRxLFc8z8Gykle41bxE8o8H592tsCZk3u2t6AssoI';
+const vapidPrivateKey = 'aMcExL-CwENdCrctMOyp6VaZqd3YV9qRwWa_ZKPCIOg';
+const rtcTestEnv = {
+  VAPID_PUBLIC_KEY: vapidPublicKey,
+  VAPID_PRIVATE_KEY: vapidPrivateKey,
+  CF_TURN_KEY_ID: 'key one',
+  CF_TURN_KEY_API_TOKEN: 'cf-token',
+  CF_TURN_TTL: '7200',
+  CF_TURN_API_BASE: rtcBase,
+  STUN_URLS: 'stun:edge.test',
+  TURN_URLS: 'turn:fallback.test',
+  TURN_USERNAME: 'fallback-user',
+  TURN_PASSWORD: 'fallback-pass',
+};
+const rtcStaticEnv = {
+  CF_TURN_KEY_ID: 'fail-key',
+  CF_TURN_KEY_API_TOKEN: 'cf-token',
+  CF_TURN_API_BASE: rtcBase,
+  STUN_URLS: 'stun:static.test',
+  TURN_URLS: 'turn:static.test,turns:static.test',
+  TURN_USERNAME: 'static-user',
+  TURN_PASSWORD: 'static-pass',
+};
+
 async function compareMiddlewareFlows(nodePort, rustPort, auth) {
   const call = async (label, pathname, options = {}) => {
     const [nodeAnswer, rustAnswer] = await Promise.all([
@@ -2998,8 +3085,938 @@ async function compareR2Flows(nodePort, rustPort) {
   ]);
 }
 
+async function bothJson(label, pathname, { method = 'GET', nodeHeaders = {}, rustHeaders = {}, body, nodeBody, rustBody, compareHeaders = true } = {}) {
+  const sendNodeBody = nodeBody !== undefined ? nodeBody : body;
+  const sendRustBody = rustBody !== undefined ? rustBody : body;
+  const options = (headers, payload) => ({
+    method,
+    headers,
+    ...(payload === undefined ? {} : { body: payload }),
+  });
+  const [nodeAnswer, rustAnswer] = await Promise.all([
+    requestApi(nodePortGlobal, pathname, options(nodeHeaders, sendNodeBody)),
+    requestApi(rustPortGlobal, pathname, options(rustHeaders, sendRustBody)),
+  ]);
+  assert.equal(
+    rustAnswer.status,
+    nodeAnswer.status,
+    `${label}: Rust status ${rustAnswer.status} does not match Node ${nodeAnswer.status} (Node ${JSON.stringify(nodeAnswer.body)}, Rust ${JSON.stringify(rustAnswer.body)})`,
+  );
+  assert.deepEqual(rustAnswer.body, nodeAnswer.body, `${label}: Rust JSON differs from Node`);
+  if (compareHeaders) {
+    assert.deepEqual(
+      pickHeaders(rustAnswer.headers, API_SECURITY_HEADERS),
+      pickHeaders(nodeAnswer.headers, API_SECURITY_HEADERS),
+      `${label}: Rust JSON headers differ from Node`,
+    );
+  }
+  console.log(`ok  ${label}: Node and Rust match (status ${nodeAnswer.status})`);
+  return { node: nodeAnswer, rust: rustAnswer };
+}
+
+let nodePortGlobal = 0;
+let rustPortGlobal = 0;
+
+async function comparePushAndRtcDefault(nodePort, rustPort, auth) {
+  await bothJson('rtc-config signed out', '/api/rtc-config');
+  await bothJson('rtc-config default STUN', '/api/rtc-config', {
+    nodeHeaders: auth.headers,
+    rustHeaders: auth.headers,
+  });
+  const key = await bothJson('push key disabled', '/api/push/key');
+  assert.deepEqual(key.node.body, { enabled: false, publicKey: null });
+  const headers = {
+    ...auth.headers,
+    'content-type': 'application/json',
+  };
+  const endpoint = 'https://fcm.googleapis.com/fcm/send/disabled-test';
+  const off = await bothJson('push subscribe disabled', '/api/push/subscribe', {
+    method: 'POST',
+    nodeHeaders: headers,
+    rustHeaders: headers,
+    body: JSON.stringify({ endpoint, keys: { p256dh: 'p', auth: 'a' } }),
+  });
+  assert.equal(off.node.status, 503);
+  assert.deepEqual(off.node.body, { error: 'Notices are off on this server.' });
+  await bothJson('push unsubscribe signed out', '/api/push/unsubscribe', {
+    method: 'POST',
+    nodeHeaders: { 'content-type': 'application/json' },
+    rustHeaders: { 'content-type': 'application/json' },
+    body: '{}',
+  });
+}
+
+async function comparePushAndRtcCloudflare(nodePort, rustPort, cleanupUsernames, stamp) {
+  const tag = crypto.randomBytes(3).toString('hex');
+  const createdAt = Date.now();
+  const seed = async (label) => {
+    const suffix = crypto.randomBytes(3).toString('hex');
+    const username = `ps${label}${tag}${suffix}`;
+    const id = `rust-push-${label}-${stamp}-${suffix}`;
+    const token = `push-token-${label}-${stamp}-${suffix}`;
+    cleanupUsernames.push(username);
+    await client.query(
+      `INSERT INTO users
+         (id, username, display_name, password_hash, avatar_color, tag, status, created_at,
+          email, email_verified, plan)
+       VALUES ($1, $2, 'Push User', 'x', '#112233', '1234', 'online', $3, $4, TRUE, 'free')`,
+      [id, username, createdAt, `${username}@example.test`],
+    );
+    await client.query(
+      `INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+       VALUES ($1, $2, $3, 'Push browser', $4)`,
+      [token, id, createdAt, createdAt + 60_000],
+    );
+    return { id, username, token, cookie: `cove_session=${token}` };
+  };
+  const nodeUser = await seed('n');
+  const rustUser = await seed('r');
+  const jsonHeaders = (user) => ({ cookie: user.cookie, 'content-type': 'application/json' });
+  const call = (label, pathname, { method = 'POST', body, signedOut = false } = {}) =>
+    bothJson(label, pathname, {
+      method,
+      nodeHeaders: signedOut ? { 'content-type': 'application/json' } : jsonHeaders(nodeUser),
+      rustHeaders: signedOut ? { 'content-type': 'application/json' } : jsonHeaders(rustUser),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+
+  const key = await bothJson('push key enabled', '/api/push/key');
+  assert.deepEqual(key.node.body, { enabled: true, publicKey: vapidPublicKey });
+  await call('push subscribe signed out', '/api/push/subscribe', { body: {}, signedOut: true });
+  await call('push empty subscription', '/api/push/subscribe', { body: {} });
+  const invalid = [
+    { endpoint: 'http://fcm.googleapis.com/x', keys: { p256dh: 'p', auth: 'a' } },
+    { endpoint: 'https://fcm.googleapis.com.evil.test/x', keys: { p256dh: 'p', auth: 'a' } },
+    { endpoint: 'https://fcm.googleapis.com/x' },
+    { endpoint: 123, keys: { p256dh: 'p', auth: 'a' } },
+    { endpoint: 'https://fcm.googleapis.com/x', keys: { p256dh: 5, auth: 'a' } },
+  ];
+  for (const [index, body] of invalid.entries()) {
+    const answer = await call(`push invalid subscription ${index + 1}`, '/api/push/subscribe', { body });
+    assert.equal(answer.node.status, 400);
+    assert.deepEqual(answer.node.body, { error: 'That subscription is not valid.' });
+  }
+
+  const nodeEndpoint = `https://fcm.googleapis.com/fcm/send/node-${tag}`;
+  const rustEndpoint = `https://fcm.googleapis.com/fcm/send/rust-${tag}`;
+  const valid = await bothJson('push subscribe', '/api/push/subscribe', {
+    method: 'POST',
+    nodeHeaders: jsonHeaders(nodeUser),
+    rustHeaders: jsonHeaders(rustUser),
+    nodeBody: JSON.stringify({ endpoint: nodeEndpoint, keys: { p256dh: 'node-p', auth: 'node-a' } }),
+    rustBody: JSON.stringify({ endpoint: rustEndpoint, keys: { p256dh: 'rust-p', auth: 'rust-a' } }),
+  });
+  assert.deepEqual(valid.node.body, { ok: true });
+  const nodeRows = await client.query('SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1', [nodeUser.id]);
+  const rustRows = await client.query('SELECT id, user_id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1', [rustUser.id]);
+  assert.equal(nodeRows.rowCount, 1);
+  assert.equal(nodeRows.rows[0].endpoint, nodeEndpoint);
+  assert.equal(nodeRows.rows[0].p256dh, 'node-p');
+  assert.equal(nodeRows.rows[0].auth, 'node-a');
+  assert.equal(rustRows.rowCount, 1);
+  assert.equal(rustRows.rows[0].endpoint, rustEndpoint);
+  assert.equal(rustRows.rows[0].p256dh, 'rust-p');
+  assert.equal(rustRows.rows[0].auth, 'rust-a');
+  const nodeRowId = nodeRows.rows[0].id;
+  const rustRowId = rustRows.rows[0].id;
+
+  const resub = await bothJson('push resubscribe', '/api/push/subscribe', {
+    method: 'POST',
+    nodeHeaders: jsonHeaders(nodeUser),
+    rustHeaders: jsonHeaders(rustUser),
+    nodeBody: JSON.stringify({ endpoint: nodeEndpoint, keys: { p256dh: 'node-p2', auth: 'node-a2' } }),
+    rustBody: JSON.stringify({ endpoint: rustEndpoint, keys: { p256dh: 'rust-p2', auth: 'rust-a2' } }),
+  });
+  assert.deepEqual(resub.node.body, { ok: true });
+  const nodeAfter = await client.query('SELECT id, p256dh, auth FROM push_subscriptions WHERE user_id = $1', [nodeUser.id]);
+  const rustAfter = await client.query('SELECT id, p256dh, auth FROM push_subscriptions WHERE user_id = $1', [rustUser.id]);
+  assert.equal(nodeAfter.rowCount, 1);
+  assert.equal(nodeAfter.rows[0].id, nodeRowId);
+  assert.equal(nodeAfter.rows[0].p256dh, 'node-p2');
+  assert.equal(nodeAfter.rows[0].auth, 'node-a2');
+  assert.equal(rustAfter.rowCount, 1);
+  assert.equal(rustAfter.rows[0].id, rustRowId);
+  assert.equal(rustAfter.rows[0].p256dh, 'rust-p2');
+  assert.equal(rustAfter.rows[0].auth, 'rust-a2');
+
+  const ownership = await bothJson('push endpoint owned by another user', '/api/push/subscribe', {
+    method: 'POST',
+    nodeHeaders: jsonHeaders(rustUser),
+    rustHeaders: jsonHeaders(nodeUser),
+    nodeBody: JSON.stringify({ endpoint: nodeEndpoint, keys: { p256dh: 'hijack', auth: 'hijack' } }),
+    rustBody: JSON.stringify({ endpoint: rustEndpoint, keys: { p256dh: 'hijack', auth: 'hijack' } }),
+  });
+  assert.deepEqual(ownership.node.body, { ok: true });
+  const nodeKept = await client.query('SELECT user_id, p256dh, auth FROM push_subscriptions WHERE endpoint = $1', [nodeEndpoint]);
+  const rustKept = await client.query('SELECT user_id, p256dh, auth FROM push_subscriptions WHERE endpoint = $1', [rustEndpoint]);
+  assert.deepEqual(nodeKept.rows[0], { user_id: nodeUser.id, p256dh: 'node-p2', auth: 'node-a2' });
+  assert.deepEqual(rustKept.rows[0], { user_id: rustUser.id, p256dh: 'rust-p2', auth: 'rust-a2' });
+
+  for (const [label, user] of [['node', nodeUser], ['rust', rustUser]]) {
+    for (let i = 0; i < 9; i += 1) {
+      await client.query(
+        `INSERT INTO push_subscriptions (id, user_id, endpoint, p256dh, auth, created_at)
+         VALUES ($1, $2, $3, 'p', 'a', $4)`,
+        [crypto.randomUUID(), user.id, `https://fcm.googleapis.com/extra/${label}-${tag}-${i}`, createdAt],
+      );
+    }
+  }
+  const capAttempt = await call('push device cap', '/api/push/subscribe', {
+    body: {
+      endpoint: `https://fcm.googleapis.com/fcm/send/cap-${tag}`,
+      keys: { p256dh: 'p', auth: 'a' },
+    },
+  });
+  assert.equal(capAttempt.node.status, 400);
+  assert.deepEqual(capAttempt.node.body, { error: 'Ten devices is the limit. Remove one first.' });
+
+  await call('push unsubscribe empty', '/api/push/unsubscribe', { body: {} });
+  await call('push unsubscribe signed out', '/api/push/unsubscribe', { body: {}, signedOut: true });
+  const wrongUnsub = await bothJson('push unsubscribe other user', '/api/push/unsubscribe', {
+    method: 'POST',
+    nodeHeaders: jsonHeaders(rustUser),
+    rustHeaders: jsonHeaders(nodeUser),
+    nodeBody: JSON.stringify({ endpoint: nodeEndpoint }),
+    rustBody: JSON.stringify({ endpoint: rustEndpoint }),
+  });
+  assert.deepEqual(wrongUnsub.node.body, { ok: true });
+  const stillThere = await client.query('SELECT 1 FROM push_subscriptions WHERE endpoint = $1', [nodeEndpoint]);
+  assert.equal(stillThere.rowCount, 1);
+  const unsub = await bothJson('push unsubscribe', '/api/push/unsubscribe', {
+    method: 'POST',
+    nodeHeaders: jsonHeaders(nodeUser),
+    rustHeaders: jsonHeaders(rustUser),
+    nodeBody: JSON.stringify({ endpoint: nodeEndpoint }),
+    rustBody: JSON.stringify({ endpoint: rustEndpoint }),
+  });
+  assert.deepEqual(unsub.node.body, { ok: true });
+  const nodeGone = await client.query('SELECT 1 FROM push_subscriptions WHERE endpoint = $1', [nodeEndpoint]);
+  const rustGone = await client.query('SELECT 1 FROM push_subscriptions WHERE endpoint = $1', [rustEndpoint]);
+  assert.equal(nodeGone.rowCount, 0);
+  assert.equal(rustGone.rowCount, 0);
+
+  // Ten subscribe attempts already counted for this address; the 11th more
+  // reaches the 20-per-hour cap.
+  let hit = null;
+  for (let i = 1; i <= 20; i += 1) {
+    const answer = await call(`push rate ${i}`, '/api/push/subscribe', { body: {} });
+    if (answer.node.status === 429) {
+      assert.deepEqual(answer.node.body, { error: 'Too many tries. Wait an hour.' });
+      hit = i;
+      break;
+    }
+    assert.equal(answer.node.status, 400);
+  }
+  assert.equal(hit, 11, 'push subscribe hourly cap triggers on the 21st attempt');
+  console.log('ok  push subscription routes: Node and Rust match');
+
+  const before = rtcRequests.length;
+  const expectedRtc = {
+    iceServers: [
+      { urls: ['stun:edge.test'] },
+      {
+        urls: ['turn:cf.test:3478', 'turns:cf.test:5349'],
+        username: 'cf-user',
+        credential: 'cf-pass',
+      },
+    ],
+    provider: 'cloudflare',
+  };
+  const rtcFirst = await bothJson('rtc-config Cloudflare TURN', '/api/rtc-config', {
+    nodeHeaders: { cookie: nodeUser.cookie },
+    rustHeaders: { cookie: rustUser.cookie },
+  });
+  assert.deepEqual(rtcFirst.node.body, expectedRtc);
+  await bothJson('rtc-config Cloudflare cache', '/api/rtc-config', {
+    nodeHeaders: { cookie: nodeUser.cookie },
+    rustHeaders: { cookie: rustUser.cookie },
+  });
+  const newRequests = rtcRequests.slice(before);
+  assert.equal(newRequests.length, 2, 'one Cloudflare TURN request per server, then cache hits');
+  for (const entry of newRequests) {
+    assert.equal(entry.method, 'POST');
+    assert.equal(entry.path, '/v1/turn/keys/key%20one/credentials/generate-ice-servers');
+    assert.equal(entry.auth, 'Bearer cf-token');
+    assert.deepEqual(entry.body, { ttl: 7200 });
+    assert.equal(entry.contentType, 'application/json');
+  }
+  console.log('ok  rtc-config Cloudflare TURN and cache: Node and Rust match');
+}
+
+async function compareRtcStatic(nodePort, rustPort, headers) {
+  const before = rtcRequests.length;
+  const expected = {
+    iceServers: [
+      { urls: ['stun:static.test'] },
+      {
+        urls: ['turn:static.test', 'turns:static.test'],
+        username: 'static-user',
+        credential: 'static-pass',
+      },
+    ],
+    provider: 'turn',
+  };
+  const first = await bothJson('rtc-config static TURN fallback', '/api/rtc-config', {
+    nodeHeaders: headers,
+    rustHeaders: headers,
+  });
+  assert.deepEqual(first.node.body, expected);
+  await bothJson('rtc-config static TURN cache', '/api/rtc-config', {
+    nodeHeaders: headers,
+    rustHeaders: headers,
+  });
+  const newRequests = rtcRequests.slice(before);
+  assert.equal(newRequests.length, 2, 'failed Cloudflare TURN tries once per server before the static fallback');
+  for (const entry of newRequests) {
+    assert.equal(entry.path, '/v1/turn/keys/fail-key/credentials/generate-ice-servers');
+    assert.equal(entry.auth, 'Bearer cf-token');
+  }
+  console.log('ok  rtc-config static TURN fallback: Node and Rust match');
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function seedAccountWorkspace(cleanupUsernames, stamp, label) {
+  const tag = crypto.randomBytes(3).toString('hex');
+  const createdAt = Date.now();
+  const makeUser = async (kind) => {
+    const id = `rust-ds-${label}-${kind}-${stamp}-${tag}`;
+    const username = `ds${label}${kind}${tag}${crypto.randomBytes(2).toString('hex')}`;
+    const token = `ds-token-${label}-${kind}-${stamp}-${tag}`;
+    cleanupUsernames.push(username);
+    await client.query(
+      `INSERT INTO users
+         (id, username, display_name, password_hash, avatar_color, tag, status, created_at,
+          email, email_verified, plan)
+       VALUES ($1, $2, $3, 'x', '#334455', '1234', 'online', $4, $5, TRUE, 'free')`,
+      [id, username, `User ${kind}`, createdAt, `${username}@example.test`],
+    );
+    await client.query(
+      `INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+       VALUES ($1, $2, $3, 'Workspace browser', $4)`,
+      [token, id, createdAt, createdAt + 60_000],
+    );
+    return { id, username, cookie: `cove_session=${token}` };
+  };
+  const user = await makeUser('u');
+  const peer = await makeUser('p');
+  const pendingPeer = await makeUser('q');
+  const outsider = await makeUser('o');
+  const guildId = `rust-ds-guild-${label}-${stamp}-${tag}`;
+  const textId = crypto.randomUUID();
+  const voiceId = crypto.randomUUID();
+  const hiddenId = crypto.randomUUID();
+  const dmId = crypto.randomUUID();
+  const groupId = crypto.randomUUID();
+  const pendingDmId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO guilds (id, name, icon_color, owner_id, created_at)
+     VALUES ($1, 'Workspace Guild', '#445566', $2, $3)`,
+    [guildId, user.id, createdAt],
+  );
+  for (const member of [user, peer]) {
+    await client.query(
+      `INSERT INTO guild_members (guild_id, user_id, role, joined_at)
+       VALUES ($1, $2, 'member', $3)`,
+      [guildId, member.id, createdAt],
+    );
+  }
+  for (const [id, name, type, position] of [
+    [textId, 'general', 'text', 0],
+    [voiceId, 'voice', 'voice', 1],
+    [hiddenId, 'secret', 'text', 2],
+  ]) {
+    await client.query(
+      `INSERT INTO channels (id, guild_id, name, type, position, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [id, guildId, name, type, position, createdAt],
+    );
+  }
+  await client.query(
+    `INSERT INTO channel_overrides (channel_id, role_id, allow, deny)
+     VALUES ($1, 'member', 0, 128)`,
+    [hiddenId],
+  );
+  const addDm = async (id, kind, state, name = null, members = [user, peer]) => {
+    if (kind === 'direct') {
+      await client.query(
+        `INSERT INTO dms (id, user_a, user_b, is_group, name, created_at, request_state, requested_by, requested_at)
+         VALUES ($1, $2, $3, FALSE, NULL, $4, $5, $6, $7)`,
+        [id, user.id, members[1].id, createdAt, state, state === 'pending' ? user.id : null, state === 'pending' ? createdAt : null],
+      );
+    } else {
+      await client.query(
+        `INSERT INTO dms (id, user_a, user_b, is_group, name, created_at, request_state)
+         VALUES ($1, NULL, NULL, TRUE, $2, $3, 'accepted')`,
+        [id, name, createdAt],
+      );
+    }
+    for (const member of members) {
+      await client.query(
+        `INSERT INTO dm_members (dm_id, user_id, joined_at) VALUES ($1, $2, $3)`,
+        [id, member.id, createdAt],
+      );
+    }
+  };
+  await addDm(dmId, 'direct', 'accepted', null, [user, peer]);
+  await addDm(pendingDmId, 'direct', 'pending', null, [user, pendingPeer]);
+  await addDm(groupId, 'group', 'accepted', 'Planning', [user, peer]);
+  return { user, peer, pendingPeer, outsider, guildId, textId, voiceId, hiddenId, dmId, groupId, pendingDmId };
+}
+
+async function compareDraftsScheduledFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const node = await seedAccountWorkspace(cleanupUsernames, stamp, 'n');
+  const rust = await seedAccountWorkspace(cleanupUsernames, stamp, 'r');
+  const encodeBody = (value) => {
+    if (value === undefined) return undefined;
+    return typeof value === 'string' ? value : JSON.stringify(value);
+  };
+  const req = async (label, options = {}) => {
+    const {
+      method = 'GET',
+      pathname,
+      nodePath = pathname,
+      rustPath = pathname,
+      nodeBody,
+      rustBody = nodeBody,
+      signedOut = false,
+      nodeCookie = node.user.cookie,
+      rustCookie = rust.user.cookie,
+    } = options;
+    const [n, r] = await Promise.all([
+      requestApi(nodePort, nodePath, {
+        method,
+        headers: {
+          ...(signedOut ? {} : { cookie: nodeCookie }),
+          ...(nodeBody === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(nodeBody === undefined ? {} : { body: encodeBody(nodeBody) }),
+      }),
+      requestApi(rustPort, rustPath, {
+        method,
+        headers: {
+          ...(signedOut ? {} : { cookie: rustCookie }),
+          ...(rustBody === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(rustBody === undefined ? {} : { body: encodeBody(rustBody) }),
+      }),
+    ]);
+    assert.equal(
+      r.status,
+      n.status,
+      `${label}: Rust status ${r.status} does not match Node ${n.status} (Node ${JSON.stringify(n.body)}, Rust ${JSON.stringify(r.body)})`,
+    );
+    assert.deepEqual(
+      pickHeaders(r.headers, API_SECURITY_HEADERS),
+      pickHeaders(n.headers, API_SECURITY_HEADERS),
+      `${label}: Rust JSON headers differ from Node`,
+    );
+    console.log(`ok  ${label}: Node and Rust match (status ${n.status})`);
+    return { node: n, rust: r };
+  };
+  const same = (label, answer, normalize = (body) => body) => {
+    assert.deepEqual(normalize(answer.rust.body), normalize(answer.node.body), `${label}: Rust JSON differs from Node`);
+  };
+  const normDraftSaved = (body) => ({
+    ...body,
+    updatedAt: typeof body.updatedAt === 'number' ? 'number' : body.updatedAt,
+  });
+  const normDrafts = (body) => ({
+    drafts: (body.drafts ?? [])
+      .map((draft) => ({
+        scope: String(draft.scope).split(':')[0],
+        content: draft.content,
+        updatedAt: typeof draft.updatedAt === 'number' ? 'number' : draft.updatedAt,
+      }))
+      .sort((left, right) => left.scope.localeCompare(right.scope)),
+  });
+  const normScheduled = (entry) => ({
+    idIsUuid: typeof entry.id === 'string' && UUID_RE.test(entry.id),
+    targetIdIsUuid: typeof entry.targetId === 'string' && UUID_RE.test(entry.targetId),
+    scope: entry.scope,
+    content: entry.content,
+    sendAt: entry.sendAt,
+    channelName: entry.channelName ?? null,
+    guildName: entry.guildName ?? null,
+    dmName: entry.dmName ?? null,
+    createdAtIsNumber: typeof entry.createdAt === 'number',
+  });
+  const expectScheduled = (label, answer, expected) => {
+    for (const [side, workspace, body] of [
+      ['Node', node, answer.node.body.scheduled],
+      ['Rust', rust, answer.rust.body.scheduled],
+    ]) {
+      assert.ok(body, `${label}: ${side} has no scheduled entry`);
+      assert.match(body.id, UUID_RE, `${label}: ${side} scheduled id`);
+      assert.equal(body.scope, expected.scope, `${label}: ${side} scope`);
+      assert.equal(body.targetId, workspace[expected.targetKey], `${label}: ${side} targetId`);
+      assert.equal(body.content, expected.content, `${label}: ${side} content`);
+      assert.equal(body.sendAt, expected.sendAt, `${label}: ${side} sendAt`);
+      assert.equal(body.channelName ?? null, expected.channelName ?? null, `${label}: ${side} channelName`);
+      assert.equal(body.guildName ?? null, expected.guildName ?? null, `${label}: ${side} guildName`);
+      assert.equal(body.dmName ?? null, expected.dmName ?? null, `${label}: ${side} dmName`);
+      assert.equal(typeof body.createdAt, 'number', `${label}: ${side} createdAt`);
+    }
+    assert.deepEqual(
+      normScheduled(answer.rust.body.scheduled),
+      normScheduled(answer.node.body.scheduled),
+      `${label}: Rust scheduled entry differs from Node`,
+    );
+    return { nodeId: answer.node.body.scheduled.id, rustId: answer.rust.body.scheduled.id };
+  };
+  const channelBody = (scope, extra = {}) => ({
+    scope: `${scope}:${node.textId}`,
+    ...extra,
+  });
+  const rustChannelBody = (scope, extra = {}) => ({
+    scope: `${scope}:${rust.textId}`,
+    ...extra,
+  });
+  const now = Date.now();
+  const sendAt = now + 2 * 60 * 60 * 1000;
+
+  // Drafts: authentication, validation, save, list, blank delete, limits and
+  // database rows.
+  await req('drafts signed out GET', { pathname: '/api/drafts', signedOut: true });
+  await req('drafts signed out PUT', {
+    pathname: '/api/drafts',
+    method: 'PUT',
+    signedOut: true,
+    nodeBody: channelBody('channel', { content: 'x' }),
+    rustBody: rustChannelBody('channel', { content: 'x' }),
+  });
+  const emptyDrafts = await req('drafts initially empty', { pathname: '/api/drafts' });
+  same('drafts initially empty', emptyDrafts);
+  for (const [index, body] of [
+    [{ content: 'x' }, { content: 'x' }],
+    [{ scope: 'channel:short', content: 'x' }, { scope: 'channel:short', content: 'x' }],
+    [{ scope: 'channel:bad_name1', content: 'x' }, { scope: 'channel:bad_name1', content: 'x' }],
+    [{ scope: 'server:12345678', content: 'x' }, { scope: 'server:12345678', content: 'x' }],
+    [{ scope: 12345678, content: 'x' }, { scope: 12345678, content: 'x' }],
+    [[1, 2], [1, 2]],
+  ].entries()) {
+    const answer = await req(`draft invalid scope ${index + 1}`, {
+      pathname: '/api/drafts',
+      method: 'PUT',
+      nodeBody: body[0],
+      rustBody: body[1],
+    });
+    assert.equal(answer.node.status, 400);
+    assert.deepEqual(answer.node.body, { error: 'That draft is not valid.' });
+  }
+  const rawDraft = '  hello\nworld  ';
+  const draftSave = await req('draft save channel', {
+    pathname: '/api/drafts',
+    method: 'PUT',
+    nodeBody: channelBody('channel', { content: rawDraft }),
+    rustBody: rustChannelBody('channel', { content: rawDraft }),
+  });
+  assert.equal(draftSave.node.status, 200);
+  assert.equal(draftSave.node.body.ok, true);
+  assert.equal(draftSave.node.body.saved, true);
+  assert.equal(typeof draftSave.node.body.updatedAt, 'number');
+  same('draft save channel', draftSave, normDraftSaved);
+  for (const [side, workspace, body] of [
+    ['Node', node, draftSave.node.body],
+    ['Rust', rust, draftSave.rust.body],
+  ]) {
+    const rows = await client.query('SELECT scope, content, updated_at FROM message_drafts WHERE user_id = $1', [workspace.user.id]);
+    assert.equal(rows.rowCount, 1, `draft save channel ${side} row count`);
+    assert.equal(rows.rows[0].scope, `channel:${workspace.textId}`);
+    assert.equal(rows.rows[0].content, rawDraft);
+    assert.ok(
+      Math.abs(Number(rows.rows[0].updated_at) - body.updatedAt) < 100,
+      `draft save channel ${side}: row updated_at is close to the returned updatedAt`,
+    );
+  }
+  const dmDraft = await req('draft save DM', {
+    pathname: '/api/drafts',
+    method: 'PUT',
+    nodeBody: { scope: `dm:${node.dmId}`, content: 'Direct draft' },
+    rustBody: { scope: `dm:${rust.dmId}`, content: 'Direct draft' },
+  });
+  assert.equal(dmDraft.node.status, 200);
+  same('draft save DM', dmDraft, normDraftSaved);
+  const pendingDraft = await req('draft save pending DM', {
+    pathname: '/api/drafts',
+    method: 'PUT',
+    nodeBody: { scope: `dm:${node.pendingDmId}`, content: 'Pending draft' },
+    rustBody: { scope: `dm:${rust.pendingDmId}`, content: 'Pending draft' },
+  });
+  assert.equal(pendingDraft.node.status, 200);
+  same('draft save pending DM', pendingDraft, normDraftSaved);
+  const draftList = await req('draft list', { pathname: '/api/drafts' });
+  same('draft list', draftList, normDrafts);
+  assert.equal(draftList.node.body.drafts.length, 3);
+  const clearDraft = await req('draft blank deletes DM', {
+    pathname: '/api/drafts',
+    method: 'PUT',
+    nodeBody: { scope: `dm:${node.dmId}`, content: ' \n\t ' },
+    rustBody: { scope: `dm:${rust.dmId}`, content: ' \n\t ' },
+  });
+  same('draft blank deletes DM', clearDraft);
+  assert.deepEqual(clearDraft.node.body, { ok: true, saved: false });
+  const draftClearPending = await req('draft number content deletes pending DM', {
+    pathname: '/api/drafts',
+    method: 'PUT',
+    nodeBody: { scope: `dm:${node.pendingDmId}`, content: 42 },
+    rustBody: { scope: `dm:${rust.pendingDmId}`, content: 42 },
+  });
+  same('draft number content deletes pending DM', draftClearPending);
+  for (const workspace of [node, rust]) {
+    const rows = await client.query('SELECT scope FROM message_drafts WHERE user_id = $1', [workspace.user.id]);
+    assert.deepEqual(rows.rows.map((row) => row.scope), [`channel:${workspace.textId}`]);
+  }
+  const longDraft = 'x'.repeat(4050);
+  const draftLong = await req('draft long content caps at 4000', {
+    pathname: '/api/drafts',
+    method: 'PUT',
+    nodeBody: channelBody('channel', { content: longDraft }),
+    rustBody: rustChannelBody('channel', { content: longDraft }),
+  });
+  same('draft long content caps at 4000', draftLong, normDraftSaved);
+  for (const workspace of [node, rust]) {
+    const rows = await client.query('SELECT content FROM message_drafts WHERE user_id = $1 AND scope = $2', [
+      workspace.user.id,
+      `channel:${workspace.textId}`,
+    ]);
+    assert.equal(rows.rowCount, 1);
+    assert.equal(rows.rows[0].content.length, 4000);
+    assert.equal(rows.rows[0].content, 'x'.repeat(4000));
+  }
+  for (const [label, nodeBodyValue, rustBodyValue, message] of [
+    ['draft hidden channel', { scope: `channel:${node.hiddenId}`, content: 'x' }, { scope: `channel:${rust.hiddenId}`, content: 'x' }, 'Channel not found.'],
+    ['draft voice channel is viewable', { scope: `channel:${node.voiceId}`, content: 'voice draft' }, { scope: `channel:${rust.voiceId}`, content: 'voice draft' }, null],
+    ['draft missing channel', { scope: `channel:${crypto.randomUUID()}`, content: 'x' }, { scope: `channel:${crypto.randomUUID()}`, content: 'x' }, 'Channel not found.'],
+    ['draft missing DM', { scope: `dm:${crypto.randomUUID()}`, content: 'x' }, { scope: `dm:${crypto.randomUUID()}`, content: 'x' }, 'Conversation not found.'],
+  ]) {
+    const answer = await req(label, {
+      pathname: '/api/drafts',
+      method: 'PUT',
+      nodeBody: nodeBodyValue,
+      rustBody: rustBodyValue,
+    });
+    if (message) {
+      assert.equal(answer.node.status, 404);
+      assert.deepEqual(answer.node.body, { error: message });
+    } else {
+      assert.equal(answer.node.status, 200);
+      same(label, answer, normDraftSaved);
+    }
+  }
+  const draftOutsider = await req('draft outsider user', {
+    pathname: '/api/drafts',
+    method: 'PUT',
+    nodeCookie: node.outsider.cookie,
+    rustCookie: rust.outsider.cookie,
+    nodeBody: channelBody('channel', { content: 'x' }),
+    rustBody: rustChannelBody('channel', { content: 'x' }),
+  });
+  assert.equal(draftOutsider.node.status, 404);
+  assert.deepEqual(draftOutsider.node.body, { error: 'Channel not found.' });
+  const draftOutsiderDm = await req('draft DM outsider user', {
+    pathname: '/api/drafts',
+    method: 'PUT',
+    nodeCookie: node.outsider.cookie,
+    rustCookie: rust.outsider.cookie,
+    nodeBody: { scope: `dm:${node.dmId}`, content: 'x' },
+    rustBody: { scope: `dm:${rust.dmId}`, content: 'x' },
+  });
+  assert.equal(draftOutsiderDm.node.status, 404);
+  assert.deepEqual(draftOutsiderDm.node.body, { error: 'Conversation not found.' });
+
+  // Scheduled messages: validation, channel/DM permissions, timeouts,
+  // screening, mentions, persistence, list order and delete ownership.
+  await req('scheduled signed out GET', { pathname: '/api/scheduled', signedOut: true });
+  await req('scheduled signed out POST', {
+    pathname: '/api/scheduled',
+    method: 'POST',
+    signedOut: true,
+    nodeBody: { scope: 'channel', targetId: node.textId, content: 'x', sendAt },
+    rustBody: { scope: 'channel', targetId: rust.textId, content: 'x', sendAt },
+  });
+  const emptyScheduled = await req('scheduled initially empty', { pathname: '/api/scheduled' });
+  same('scheduled initially empty', emptyScheduled);
+  const invalidScheduled = [
+    [{}, {}, 'Pick a conversation.', 400],
+    [{ scope: 'server', targetId: node.textId, content: 'x', sendAt }, { scope: 'server', targetId: rust.textId, content: 'x', sendAt }, 'Pick a conversation.', 400],
+    [{ scope: 'dm', targetId: 'not-a-uuid', content: 'x', sendAt }, { scope: 'dm', targetId: 'not-a-uuid', content: 'x', sendAt }, 'Pick a conversation.', 400],
+    [{ scope: 123, targetId: node.textId, content: 'x', sendAt }, { scope: 123, targetId: rust.textId, content: 'x', sendAt }, 'Pick a conversation.', 400],
+    [{ scope: 'dm', content: 'x', sendAt }, { scope: 'dm', content: 'x', sendAt }, 'Pick a conversation.', 400],
+    [{ scope: 'dm', targetId: node.dmId, content: '  \n ', sendAt }, { scope: 'dm', targetId: rust.dmId, content: '  \n ', sendAt }, 'Write a message first.', 400],
+    [{ scope: 'dm', targetId: node.dmId, content: 42, sendAt }, { scope: 'dm', targetId: rust.dmId, content: 42, sendAt }, 'Write a message first.', 400],
+    [{ scope: 'dm', targetId: node.dmId, content: 'x' }, { scope: 'dm', targetId: rust.dmId, content: 'x' }, 'Pick a time between 1 second and 30 days from now.', 400],
+    [{ scope: 'dm', targetId: node.dmId, content: 'x', sendAt: 'abc' }, { scope: 'dm', targetId: rust.dmId, content: 'x', sendAt: 'abc' }, 'Pick a time between 1 second and 30 days from now.', 400],
+    [{ scope: 'dm', targetId: node.dmId, content: 'x', sendAt: null }, { scope: 'dm', targetId: rust.dmId, content: 'x', sendAt: null }, 'Pick a time between 1 second and 30 days from now.', 400],
+    [{ scope: 'dm', targetId: node.dmId, content: 'x', sendAt: Date.now() + 100 }, { scope: 'dm', targetId: rust.dmId, content: 'x', sendAt: Date.now() + 100 }, 'Pick a time between 1 second and 30 days from now.', 400],
+    [{ scope: 'dm', targetId: node.dmId, content: 'x', sendAt: Date.now() + 32 * 24 * 60 * 60 * 1000 }, { scope: 'dm', targetId: rust.dmId, content: 'x', sendAt: Date.now() + 32 * 24 * 60 * 60 * 1000 }, 'Pick a time between 1 second and 30 days from now.', 400],
+  ];
+  for (const [index, entry] of invalidScheduled.entries()) {
+    const [nodeBodyValue, rustBodyValue, message, status] = entry;
+    const answer = await req(`scheduled invalid ${index + 1}`, {
+      pathname: '/api/scheduled',
+      method: 'POST',
+      nodeBody: nodeBodyValue,
+      rustBody: rustBodyValue,
+    });
+    assert.equal(answer.node.status, status);
+    assert.deepEqual(answer.node.body, { error: message });
+  }
+  const postScheduled = (label, bodyForNode, bodyForRust, options = {}) =>
+    req(label, {
+      pathname: '/api/scheduled',
+      method: 'POST',
+      nodeBody: bodyForNode,
+      rustBody: bodyForRust,
+      ...options,
+    });
+  const voiceSchedule = await postScheduled(
+    'scheduled voice channel',
+    { scope: 'channel', targetId: node.voiceId, content: 'x', sendAt },
+    { scope: 'channel', targetId: rust.voiceId, content: 'x', sendAt },
+  );
+  assert.deepEqual(voiceSchedule.node.body, { error: 'Channel not found.' });
+  const hiddenSchedule = await postScheduled(
+    'scheduled hidden channel',
+    { scope: 'channel', targetId: node.hiddenId, content: 'x', sendAt },
+    { scope: 'channel', targetId: rust.hiddenId, content: 'x', sendAt },
+  );
+  assert.deepEqual(hiddenSchedule.node.body, { error: 'Channel not found.' });
+  const outsiderSchedule = await postScheduled(
+    'scheduled outsider channel',
+    { scope: 'channel', targetId: node.textId, content: 'x', sendAt },
+    { scope: 'channel', targetId: rust.textId, content: 'x', sendAt },
+    { nodeCookie: node.outsider.cookie, rustCookie: rust.outsider.cookie },
+  );
+  assert.deepEqual(outsiderSchedule.node.body, { error: 'Channel not found.' });
+
+  for (const workspace of [node, rust]) {
+    await client.query(
+      `INSERT INTO channel_overrides (channel_id, role_id, allow, deny) VALUES ($1, 'member', 0, 1)`,
+      [workspace.textId],
+    );
+  }
+  const deniedSend = await postScheduled(
+    'scheduled channel send denied',
+    { scope: 'channel', targetId: node.textId, content: 'x', sendAt },
+    { scope: 'channel', targetId: rust.textId, content: 'x', sendAt },
+  );
+  assert.deepEqual(deniedSend.node.body, { error: 'You cannot send messages there.' });
+  for (const workspace of [node, rust]) {
+    await client.query('DELETE FROM channel_overrides WHERE channel_id = $1', [workspace.textId]);
+    await client.query(
+      `INSERT INTO guild_timeouts (guild_id, user_id, until, moderator_id, created_at)
+       VALUES ($1, $2, $3, NULL, $4)`,
+      [workspace.guildId, workspace.user.id, Date.now() + 10 * 60 * 1000, Date.now()],
+    );
+  }
+  const timedOut = await postScheduled(
+    'scheduled timed out',
+    { scope: 'channel', targetId: node.textId, content: 'x', sendAt },
+    { scope: 'channel', targetId: rust.textId, content: 'x', sendAt },
+  );
+  assert.deepEqual(timedOut.node.body, { error: 'You are timed out in this server.' });
+  for (const workspace of [node, rust]) {
+    await client.query('DELETE FROM guild_timeouts WHERE guild_id = $1 AND user_id = $2', [workspace.guildId, workspace.user.id]);
+    await client.query('UPDATE guilds SET screening_enabled = TRUE WHERE id = $1', [workspace.guildId]);
+  }
+  const screened = await postScheduled(
+    'scheduled screening pending',
+    { scope: 'channel', targetId: node.textId, content: 'x', sendAt },
+    { scope: 'channel', targetId: rust.textId, content: 'x', sendAt },
+  );
+  assert.deepEqual(screened.node.body, { error: 'Accept the server rules before scheduling messages.' });
+  for (const workspace of [node, rust]) {
+    await client.query(
+      'INSERT INTO guild_rule_acceptances (guild_id, user_id, accepted_at) VALUES ($1, $2, $3)',
+      [workspace.guildId, workspace.user.id, Date.now()],
+    );
+  }
+  const accepted = await postScheduled(
+    'scheduled screening accepted',
+    { scope: 'channel', targetId: node.textId, content: 'accepted rule', sendAt },
+    { scope: 'channel', targetId: rust.textId, content: 'accepted rule', sendAt },
+  );
+  assert.equal(accepted.node.status, 201);
+  assert.equal(accepted.rust.status, 201);
+  assert.deepEqual(normScheduled(accepted.rust.body.scheduled), normScheduled(accepted.node.body.scheduled));
+  await req('scheduled delete accepted', {
+    method: 'DELETE',
+    nodePath: `/api/scheduled/${accepted.node.body.scheduled.id}`,
+    rustPath: `/api/scheduled/${accepted.rust.body.scheduled.id}`,
+  });
+  for (const workspace of [node, rust]) {
+    await client.query("UPDATE guild_members SET pending_review = TRUE WHERE guild_id = $1 AND user_id = $2", [workspace.guildId, workspace.user.id]);
+  }
+  const review = await postScheduled(
+    'scheduled review pending',
+    { scope: 'channel', targetId: node.textId, content: 'x', sendAt },
+    { scope: 'channel', targetId: rust.textId, content: 'x', sendAt },
+  );
+  assert.deepEqual(review.node.body, { error: 'Accept the server rules before scheduling messages.' });
+  for (const workspace of [node, rust]) {
+    await client.query('UPDATE guild_members SET pending_review = FALSE WHERE guild_id = $1 AND user_id = $2', [workspace.guildId, workspace.user.id]);
+    await client.query('UPDATE guilds SET screening_enabled = FALSE WHERE id = $1', [workspace.guildId]);
+  }
+  const mentionDenied = await postScheduled(
+    'scheduled mention everyone denied',
+    { scope: 'channel', targetId: node.textId, content: 'Hello @everyone', sendAt },
+    { scope: 'channel', targetId: rust.textId, content: 'Hello @everyone', sendAt },
+  );
+  assert.deepEqual(mentionDenied.node.body, { error: 'You cannot ping everyone in this server.' });
+  for (const workspace of [node, rust]) {
+    await client.query("UPDATE guild_members SET role = 'admin' WHERE guild_id = $1 AND user_id = $2", [workspace.guildId, workspace.user.id]);
+  }
+  const mentionAllowed = await postScheduled(
+    'scheduled mention everyone allowed for admin',
+    { scope: 'channel', targetId: node.textId, content: 'Ping @everyone', sendAt },
+    { scope: 'channel', targetId: rust.textId, content: 'Ping @everyone', sendAt },
+  );
+  assert.equal(mentionAllowed.node.status, 201);
+  assert.deepEqual(normScheduled(mentionAllowed.rust.body.scheduled), normScheduled(mentionAllowed.node.body.scheduled));
+  await req('scheduled delete mention', {
+    method: 'DELETE',
+    nodePath: `/api/scheduled/${mentionAllowed.node.body.scheduled.id}`,
+    rustPath: `/api/scheduled/${mentionAllowed.rust.body.scheduled.id}`,
+  });
+  for (const workspace of [node, rust]) {
+    await client.query("UPDATE guild_members SET role = 'member' WHERE guild_id = $1 AND user_id = $2", [workspace.guildId, workspace.user.id]);
+  }
+
+  const pendingDm = await postScheduled(
+    'scheduled pending DM',
+    { scope: 'dm', targetId: node.pendingDmId, content: 'x', sendAt },
+    { scope: 'dm', targetId: rust.pendingDmId, content: 'x', sendAt },
+  );
+  assert.deepEqual(pendingDm.node.body, { error: 'Wait for them to accept your message request.' });
+  for (const workspace of [node, rust]) {
+    await client.query('INSERT INTO blocks (blocker_id, blocked_id, created_at) VALUES ($1, $2, $3)', [workspace.peer.id, workspace.user.id, Date.now()]);
+  }
+  const blockedDm = await postScheduled(
+    'scheduled blocked DM',
+    { scope: 'dm', targetId: node.dmId, content: 'x', sendAt },
+    { scope: 'dm', targetId: rust.dmId, content: 'x', sendAt },
+  );
+  assert.deepEqual(blockedDm.node.body, { error: 'You cannot message this person.' });
+  for (const workspace of [node, rust]) {
+    await client.query('DELETE FROM blocks WHERE blocker_id = $1 AND blocked_id = $2', [workspace.peer.id, workspace.user.id]);
+  }
+  const dmT1 = now + 3 * 60 * 60 * 1000;
+  const dmSchedule = await postScheduled(
+    'scheduled accepted DM',
+    { scope: 'dm', targetId: node.dmId, content: '  DM note  ', sendAt: dmT1 },
+    { scope: 'dm', targetId: rust.dmId, content: '  DM note  ', sendAt: dmT1 },
+  );
+  assert.equal(dmSchedule.node.status, 201);
+  const dmIds = expectScheduled('scheduled accepted DM', dmSchedule, {
+    scope: 'dm',
+    targetKey: 'dmId',
+    content: 'DM note',
+    sendAt: dmT1,
+    dmName: null,
+  });
+  const groupT2 = now + 4 * 60 * 60 * 1000;
+  const groupSchedule = await postScheduled(
+    'scheduled group DM',
+    { scope: 'dm', targetId: node.groupId, content: 'Group note', sendAt: groupT2 },
+    { scope: 'dm', targetId: rust.groupId, content: 'Group note', sendAt: groupT2 },
+  );
+  assert.equal(groupSchedule.node.status, 201);
+  const groupIds = expectScheduled('scheduled group DM', groupSchedule, {
+    scope: 'dm',
+    targetKey: 'groupId',
+    content: 'Group note',
+    sendAt: groupT2,
+    dmName: 'Planning',
+  });
+  const channelT3 = now + 5 * 60 * 60 * 1000;
+  const channelSchedule = await postScheduled(
+    'scheduled text channel',
+    { scope: 'channel', targetId: node.textId, content: '  Plan\n\tnow\u0000  ', sendAt: channelT3 },
+    { scope: 'channel', targetId: rust.textId, content: '  Plan\n\tnow\u0000  ', sendAt: channelT3 },
+  );
+  assert.equal(channelSchedule.node.status, 201);
+  const channelIds = expectScheduled('scheduled text channel', channelSchedule, {
+    scope: 'channel',
+    targetKey: 'textId',
+    content: 'Plan\n\tnow',
+    sendAt: channelT3,
+    channelName: 'general',
+    guildName: 'Workspace Guild',
+  });
+  for (const [side, workspace, ids] of [
+    ['Node', node, [dmIds.nodeId, groupIds.nodeId, channelIds.nodeId]],
+    ['Rust', rust, [dmIds.rustId, groupIds.rustId, channelIds.rustId]],
+  ]) {
+    const rows = await client.query(
+      'SELECT scope, target_id, content, send_at, created_at FROM scheduled_messages WHERE user_id = $1 ORDER BY send_at ASC',
+      [workspace.user.id],
+    );
+    assert.equal(rows.rowCount, 3, `scheduled rows ${side}`);
+    assert.equal(rows.rows[0].scope, 'dm');
+    assert.equal(rows.rows[0].content, 'DM note');
+    assert.equal(Number(rows.rows[0].send_at), dmT1);
+    assert.equal(rows.rows[1].scope, 'dm');
+    assert.equal(rows.rows[1].content, 'Group note');
+    assert.equal(rows.rows[2].scope, 'channel');
+    assert.equal(rows.rows[2].content, 'Plan\n\tnow');
+    const idsInDb = await client.query('SELECT id FROM scheduled_messages WHERE id = ANY($1::text[])', [ids]);
+    assert.equal(idsInDb.rowCount, 3, `scheduled ids ${side}`);
+  }
+  const scheduledList = await req('scheduled list order', { pathname: '/api/scheduled' });
+  assert.equal(scheduledList.node.status, 200);
+  assert.equal(scheduledList.node.body.scheduled.length, 3);
+  assert.deepEqual(
+    scheduledList.rust.body.scheduled.map(normScheduled),
+    scheduledList.node.body.scheduled.map(normScheduled),
+    'scheduled list: Rust order or shape differs from Node',
+  );
+  assert.deepEqual(
+    scheduledList.node.body.scheduled.map((entry) => entry.sendAt),
+    [dmT1, groupT2, channelT3],
+  );
+  await req('scheduled delete signed out', {
+    method: 'DELETE',
+    nodePath: `/api/scheduled/${channelIds.nodeId}`,
+    rustPath: `/api/scheduled/${channelIds.rustId}`,
+    signedOut: true,
+  });
+  const wrongDelete = await req('scheduled delete other user', {
+    method: 'DELETE',
+    nodePath: `/api/scheduled/${channelIds.nodeId}`,
+    rustPath: `/api/scheduled/${channelIds.rustId}`,
+    nodeCookie: node.outsider.cookie,
+    rustCookie: rust.outsider.cookie,
+  });
+  assert.equal(wrongDelete.node.status, 404);
+  assert.deepEqual(wrongDelete.node.body, { error: 'That scheduled message is gone.' });
+  for (const [nodeId, rustId] of [
+    [dmIds.nodeId, dmIds.rustId],
+    [groupIds.nodeId, groupIds.rustId],
+    [channelIds.nodeId, channelIds.rustId],
+  ]) {
+    const answer = await req('scheduled delete', {
+      method: 'DELETE',
+      nodePath: `/api/scheduled/${nodeId}`,
+      rustPath: `/api/scheduled/${rustId}`,
+    });
+    assert.equal(answer.node.status, 200);
+    assert.deepEqual(answer.node.body, { ok: true });
+    const again = await req('scheduled delete again', {
+      method: 'DELETE',
+      nodePath: `/api/scheduled/${nodeId}`,
+      rustPath: `/api/scheduled/${rustId}`,
+    });
+    assert.equal(again.node.status, 404);
+    assert.deepEqual(again.node.body, { error: 'That scheduled message is gone.' });
+  }
+  const afterDelete = await req('scheduled list empty after delete', { pathname: '/api/scheduled' });
+  same('scheduled list empty after delete', afterDelete);
+  console.log('ok  drafts and scheduled message routes: Node and Rust match');
+}
+
 const scenarios = [
-  { label: 'default config', env: {} },
+  { label: 'default config', env: { COVE_PERM_CACHE_MS: '0' } },
   {
     label: 'custom config',
     env: {
@@ -3020,6 +4037,9 @@ const scenarios = [
   },
   { label: 'rate limit', env: { COVE_RATE_LIMIT: 'on' } },
   { label: 'r2 storage', env: r2TestEnv },
+  { label: 'push rtc', env: rtcTestEnv },
+  { label: 'push public only', env: { VAPID_PUBLIC_KEY: vapidPublicKey } },
+  { label: 'rtc static', env: rtcStaticEnv },
 ];
 let client = null;
 let activeServers = [];
@@ -3070,6 +4090,8 @@ try {
   for (const scenario of scenarios) {
     const nodePort = await freePort();
     const rustPort = await freePort();
+    nodePortGlobal = nodePort;
+    rustPortGlobal = rustPort;
     const nodeServer = startServer('Node', process.execPath, ['server/index.mjs'], nodePort, scenario.env);
     const rustServer = startServer('Rust', rustBinary, [], rustPort, scenario.env);
     activeServers = [nodeServer, rustServer];
@@ -3083,6 +4105,8 @@ try {
         await compareTwoFactorLogin(nodePort, rustPort);
         await compare('names policy', nodePort, rustPort, '/api/names/policy', headers);
         await compareRegisterParity(nodePort, rustPort, cleanupUsernames);
+        await comparePushAndRtcDefault(nodePort, rustPort, { headers });
+        await compareDraftsScheduledFlows(nodePort, rustPort, cleanupUsernames, stamp);
       }
       if (scenario.label === 'scheme-less origin') {
         await compareEmailFlows(nodePort, rustPort, cleanupUsernames);
@@ -3100,6 +4124,16 @@ try {
       if (scenario.label === 'r2 storage') {
         await compareR2Flows(nodePort, rustPort);
       }
+      if (scenario.label === 'push rtc') {
+        await comparePushAndRtcCloudflare(nodePort, rustPort, cleanupUsernames, stamp);
+      }
+      if (scenario.label === 'push public only') {
+        const key = await bothJson('push key public only', '/api/push/key');
+        assert.deepEqual(key.node.body, { enabled: false, publicKey: null });
+      }
+      if (scenario.label === 'rtc static') {
+        await compareRtcStatic(nodePort, rustPort, headers);
+      }
     } finally {
       await Promise.all([stopServer(nodeServer), stopServer(rustServer)]);
       activeServers = [];
@@ -3115,6 +4149,7 @@ try {
 } finally {
   await Promise.all(activeServers.map(stopServer));
   s3Server.close();
+  rtcServer.close();
   if (client) {
     await client
       .query('DELETE FROM users WHERE id = $1 OR id = $2 OR id = $3', [

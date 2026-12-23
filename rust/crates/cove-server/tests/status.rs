@@ -65,7 +65,16 @@ async fn push_key_shows_when_push_is_configured() {
         serde_json::json!({ "enabled": false, "publicKey": null })
     );
 
-    let on = AppState::new("test-version", None, Some("public-test-key".to_string()));
+    let public_only = AppState::new("test-version", None, Some("public-test-key".to_string()));
+    let (status, json) = get_json(public_only, "/api/push/key").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        json,
+        serde_json::json!({ "enabled": false, "publicKey": null })
+    );
+
+    let on = AppState::new("test-version", None, Some("public-test-key".to_string()))
+        .with_push_private_key(Some("private-test-key"));
     let (status, json) = get_json(on, "/api/push/key").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(

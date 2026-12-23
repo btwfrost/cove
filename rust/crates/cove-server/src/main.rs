@@ -40,7 +40,7 @@ async fn main() {
     tracing::info!(
         version = %state.version,
         database = state.db.is_some(),
-        push = state.vapid_public_key.is_some(),
+        push = state.push_enabled(),
         "cove-server listening on http://{address}"
     );
 

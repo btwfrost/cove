@@ -65,7 +65,7 @@ pub(crate) struct FolderItem {
     pub guild_ids: Vec<String>,
 }
 
-fn number_from_string(raw: &str) -> Option<f64> {
+pub(crate) fn number_from_string(raw: &str) -> Option<f64> {
     let text = js_trim(raw);
     if text.is_empty() {
         return Some(0.0);
@@ -123,7 +123,7 @@ fn number_from_string(raw: &str) -> Option<f64> {
     text.parse::<f64>().ok()
 }
 
-fn js_number(value: &Value) -> Option<f64> {
+pub(crate) fn js_number(value: &Value) -> Option<f64> {
     match value {
         Value::Null => Some(0.0),
         Value::Bool(flag) => Some(if *flag { 1.0 } else { 0.0 }),

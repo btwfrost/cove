@@ -137,6 +137,24 @@ pub(crate) fn clean_text(value: &str, max: usize) -> String {
     crate::auth::truncate_utf16(&out, max)
 }
 
+/// Node `contactText(value)`: a message body with newlines kept, control bytes
+/// gone, JavaScript trim and a 4000 UTF-16 unit cap.
+pub(crate) fn contact_text(value: Option<&Value>) -> String {
+    let Some(raw) = value.and_then(Value::as_str) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for ch in raw.chars() {
+        let code = ch as u32;
+        if matches!(code, 0..=8 | 0x0b | 0x0c | 0x0e..=0x1f | 0x7f) {
+            continue;
+        }
+        out.push(ch);
+    }
+    let trimmed = js_trim(&out);
+    crate::auth::truncate_utf16(trimmed, 4000)
+}
+
 /// Mimics the Express JSON middleware used by Node: parse only JSON content
 /// types, cap the body at 96 KiB, and accept only objects or arrays. Other
 /// content types leave an empty body object, as Express does.
@@ -194,6 +212,28 @@ pub(crate) fn random_six_digit_code() -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn contact_text_matches_node_rules() {
+        assert_eq!(contact_text(None), "");
+        assert_eq!(contact_text(Some(&serde_json::json!(5))), "");
+        assert_eq!(
+            contact_text(Some(&serde_json::json!("  a\n\tb \u{0}c\u{7f}  "))),
+            "a\n\tb c"
+        );
+        assert_eq!(
+            contact_text(Some(&serde_json::json!("a\u{85}b"))),
+            "a\u{85}b"
+        );
+        assert_eq!(contact_text(Some(&serde_json::json!("a😀b"))), "a😀b");
+        let long = "😀".repeat(2500);
+        assert_eq!(
+            contact_text(Some(&serde_json::json!(long)))
+                .encode_utf16()
+                .count(),
+            4000
+        );
+    }
 
     #[test]
     fn clean_text_matches_node_rules() {

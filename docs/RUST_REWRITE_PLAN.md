@@ -15,7 +15,9 @@ answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `POST /api/invites/shared`, `GET/DELETE /api/account/sessions`,
 `DELETE /api/account/sessions/{id}`, `PATCH /api/me`,
 `PUT /api/account/appearance`, `PUT /api/account/server-layout`,
-`POST /api/media` and `GET /api/media/{id}`, checks PostgreSQL when
+`POST /api/media`, `GET /api/media/{id}`, `POST /api/push/subscribe`,
+`POST /api/push/unsubscribe`, `GET /api/rtc-config`, `GET/PUT /api/drafts`,
+`GET/POST /api/scheduled` and `DELETE /api/scheduled/{id}`, checks PostgreSQL when
 `DATABASE_URL` is set, and applies the shared SQL migrations at startup
 through `cove-db`. `cove-db` embeds `server/migrations`
 with Node's exact file filter, writes the same `schema_migrations` rows and
@@ -78,7 +80,30 @@ once after 60 seconds and then daily, with the Node 7-day cutoff, 300-row
 batch and keep checks for messages, direct messages, users, guilds, emojis,
 stickers and sounds. With R2 not configured, Rust stores bytes in PostgreSQL
 and answers 502 for a row that holds an R2 key, as Node does when R2 is not
-configured. The Node base `/api` middleware is now ported: global security
+configured. Rust Web Push subscription routes now match Node `POST /api/push/subscribe`
+and `POST /api/push/unsubscribe`, with `GET /api/push/key` reporting enabled
+only when both `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` are set. Subscribe
+checks sign-in, the enabled switch, the per-IP `push:<ip>` 20-per-hour limit,
+the HTTPS endpoint allowlist (allowed push hosts and their subdomains), UTF-16
+text caps, the ten-device account cap, upsert updates for the same endpoint
+and owner, and endpoint deletion for unsubscribe. Rust `GET /api/rtc-config`
+matches the Node ICE server answer: default STUN, `STUN_URLS`, static TURN from
+`TURN_URLS`, `TURN_USERNAME` and `TURN_PASSWORD`, and Cloudflare TURN from
+`CF_TURN_KEY_ID`, `CF_TURN_KEY_API_TOKEN`, optional `CF_TURN_TTL` and optional
+`CF_TURN_API_BASE` with a 6-second timeout and the Node cache key/TTL rules;
+a failed Cloudflare call falls back to static TURN or STUN. Rust draft routes
+now match Node `GET/PUT /api/drafts`: scope validation, channel view and DM
+membership checks, UTF-16 4000 cap, blank content deletion, 240-per-minute
+limit and the same list shape. Rust scheduled-message storage routes match
+Node `GET/POST /api/scheduled` and `DELETE /api/scheduled/{id}`: scope, UUID,
+contact-text, length and 1 second to 30 day time checks; channel view/send
+permissions with made-role overrides; timeout, screening and mention-all
+checks; DM pending, blocked and group rules; joined channel/guild/DM names;
+30-per-minute create limit; list order; and delete ownership. Rust truncates a
+fractional scheduled `sendAt`; Node passes it to the PostgreSQL BIGINT insert
+and that insert fails, which is the one deliberate difference in this route.
+The scheduled delivery worker and realtime notifications remain Node only. The Node base
+`/api` middleware is now ported: global security
 headers and CSP with the analytics switch, the cross-site Origin and
 `Sec-Fetch-Site` guard, per-IP API read/write and heavy/media-read budgets with
 `429`, `Retry-After` and `X-RateLimit-*` headers (enabled by
@@ -98,21 +123,28 @@ notify peers because the Rust hub is not ported. CI runs `cargo fmt`, `cargo cli
 `cargo test` with a Postgres service, then has Node accept the Rust-migrated
 database and compares live Node and Rust `/api/config`, `/api/me`, login, 2FA,
 logout, names policy, sign-up, verify/resend, forgot/reset, recovery-code,
-account security, sessions, profile edits, appearance, server-layout, media and
+account security, sessions, profile edits, appearance, server-layout, media,
+push subscriptions, RTC ICE config, drafts, scheduled-message storage,
 middleware answers, rate-limit flows, R2 storage flows, headers and database
-state. Rust tests cover Turnstile against a mock server,
+state. The parity suite also checks push device caps, hourly limits and a public-key-only
+disabled server, Cloudflare TURN requests and cache hits, static TURN fallback,
+and draft and scheduled-message permission, screening, timeout, mention, DM and
+delete ownership cases. Rust account-extras tests also check the RTC route and
+the draft and scheduled-message rate limits. Rust tests cover Turnstile against a mock server,
 Brevo payload and success/rejected/unanswered sends against a mock server with
 `mail_health` checks, and expired, capped, suspended, unverified, limited,
 suspended-session and 2FA-protected account edge cases; they do not send a
 live Brevo message. Remaining account work includes profile update realtime
 events, realtime socket closure and the Node mail health cache, failure alerts
 and sender list check. Still Node only are the realtime hub and socket close,
-`user:update` events, the Node mail health cache and alerts, R2 backup and
+`user:update` events, scheduled-message delivery and push sending, the Node
+mail health cache and alerts, R2 backup and
 migrate scripts, the canonical www redirect and public page limiter, the Stripe
 webhook exempt route, and the non-API frontend, static and SEO routes. The rest
 of the API and the later phases
-below are not built yet. The product still runs on TypeScript/React, Node.js
-and Electron, and no Rust claim is on the site or forum.
+below are not built yet. The web app is still TypeScript/React, the server
+still runs on Node.js, and the Windows `.exe` is still Electron. No Rust claim
+is on the site or forum.
 
 ## Why it was not done in one pass
 
@@ -200,7 +232,11 @@ Order by user risk:
      bytes, byte-based type and duration checks, file metadata and private
      channel/DM/guild access checks, the R2 storage client with signed
      upload/read/delete, background object deletion and the daily media prune
-     job. The Node base `/api` middleware is ported too: security headers and
+     job. Web Push subscribe/unsubscribe, `GET /api/rtc-config` (Cloudflare
+     TURN with cache, static TURN fallback and STUN), drafts and
+     scheduled-message storage with shared channel/DM permission helpers are
+     now ported too; push delivery, scheduled-message delivery and realtime
+     notifications stay Node only. The Node base `/api` middleware is ported too: security headers and
      CSP, cross-site Origin/`Sec-Fetch-Site` guard, per-IP read/write/heavy
      budgets, `no-store`, JSON charset, and the JSON body reader with
      gzip/deflate inflation. Profile `user:update` socket events, realtime
@@ -211,6 +247,9 @@ Order by user risk:
    threads, forums, search, uploads.
 3. Direct messages, group DMs, requests, invites, blocks, push subscriptions
    and missed calls.
+   - **Started:** push subscriptions, RTC ICE config, drafts and
+     scheduled-message storage are ported; message sending, missed calls,
+     push delivery and scheduled-message delivery are not.
 4. Moderation, AutoMod, reports, audit log, operator tools, billing webhooks,
    status page.
 5. Bots, webhooks, embeds, OAuth installs and the gateway.
