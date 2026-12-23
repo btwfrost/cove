@@ -64,6 +64,7 @@
     "media:r2": "node scripts/migrate-media-r2.mjs",
     "check:seed": "node --env-file-if-exists=.env --test scripts/checks/seed-official.mjs",
     "check:features": "node --env-file-if-exists=.env --test scripts/checks/features.mjs",
+    "check:closed-alerts": "node --env-file-if-exists=.env --test scripts/checks/closed-alerts.mjs",
     "bench:dm": "node --env-file-if-exists=.env scripts/checks/dm-bench.mjs",
     "check:live:roles": "node scripts/checks/live-roles.mjs",
     "desktop:install": "npm --prefix desktop install",

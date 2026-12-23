@@ -1,0 +1,146 @@
+//! First Rust slice of the Cove server.
+//!
+//! Phase 0 scope: status, health and the Web Push public key, with a real
+//! PostgreSQL check when `DATABASE_URL` is set. The rest of the API still
+//! lives in the Node service until the rewrite phases pass their gates.
+
+use axum::{extract::State, routing::get, Json, Router};
+use cove_protocol::{HealthResponse, PushKeyResponse, StatusResponse};
+use sqlx::postgres::{PgPool, PgPoolOptions};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// Shared state for the HTTP routes.
+#[derive(Clone)]
+pub struct AppState {
+    pub version: String,
+    pub started: Instant,
+    pub db: Option<PgPool>,
+    database_configured: bool,
+    pub vapid_public_key: Option<String>,
+}
+
+impl AppState {
+    pub fn new(
+        version: impl Into<String>,
+        db: Option<PgPool>,
+        vapid_public_key: Option<String>,
+    ) -> Self {
+        let database_configured = db.is_some();
+        Self {
+            version: version.into(),
+            started: Instant::now(),
+            db,
+            database_configured,
+            vapid_public_key,
+        }
+    }
+
+    /// Builds state from an optional database URL. A URL that cannot be parsed
+    /// counts as a configured database that is down, never as "not configured".
+    pub fn with_database_url(
+        version: impl Into<String>,
+        database_url: Option<&str>,
+        vapid_public_key: Option<String>,
+    ) -> Self {
+        let url = database_url
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        let Some(url) = url else {
+            return Self::new(version, None, vapid_public_key);
+        };
+        match PgPoolOptions::new()
+            .max_connections(2)
+            .acquire_timeout(Duration::from_secs(2))
+            .connect_lazy(url)
+        {
+            Ok(pool) => Self::new(version, Some(pool), vapid_public_key),
+            Err(error) => {
+                tracing::warn!(%error, "invalid DATABASE_URL; database is marked down");
+                let mut state = Self::new(version, None, vapid_public_key);
+                state.database_configured = true;
+                state
+            }
+        }
+    }
+
+    /// Reads settings from the same environment names the Node service uses.
+    pub fn from_env() -> Self {
+        let version = std::env::var("COVE_RUST_VERSION")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+
+        let database_url = std::env::var("DATABASE_URL")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+
+        let vapid_public_key = std::env::var("VAPID_PUBLIC_KEY")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+
+        Self::with_database_url(version, database_url.as_deref(), vapid_public_key)
+    }
+
+    /// Checks the database for `/api/status`.
+    pub async fn database_state(&self) -> &'static str {
+        if !self.database_configured {
+            return "not_configured";
+        }
+        let Some(pool) = &self.db else {
+            return "down";
+        };
+        match tokio::time::timeout(
+            Duration::from_secs(2),
+            sqlx::query_scalar::<_, i32>("SELECT 1").fetch_one(pool),
+        )
+        .await
+        {
+            Ok(Ok(_)) => "up",
+            _ => "down",
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+async fn status(State(state): State<AppState>) -> Json<StatusResponse> {
+    let database = state.database_state().await;
+    Json(StatusResponse {
+        ok: database != "down",
+        version: state.version.clone(),
+        region: std::env::var("FLY_REGION")
+            .ok()
+            .filter(|value| !value.trim().is_empty()),
+        region_name: None,
+        uptime_seconds: state.started.elapsed().as_secs(),
+        database: database.to_string(),
+        checked_at: now_ms(),
+    })
+}
+
+async fn health() -> Json<HealthResponse> {
+    Json(HealthResponse { ok: true })
+}
+
+async fn push_key(State(state): State<AppState>) -> Json<PushKeyResponse> {
+    Json(PushKeyResponse {
+        enabled: state.vapid_public_key.is_some(),
+        public_key: state.vapid_public_key.clone(),
+    })
+}
+
+/// Builds the Phase 0 router.
+pub fn app(state: AppState) -> Router {
+    Router::new()
+        .route("/api/status", get(status))
+        .route("/api/health", get(health))
+        .route("/api/push/key", get(push_key))
+        .with_state(state)
+}

@@ -1,0 +1,3 @@
+[workspace]
+resolver = "2"
+members = ["crates/cove-protocol", "crates/cove-server"]

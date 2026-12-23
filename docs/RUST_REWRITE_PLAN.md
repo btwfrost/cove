@@ -1,9 +1,11 @@
 # Rust rewrite plan
 
-Status: **plan only**. No part of Cove has been rewritten in Rust yet. The
-product remains TypeScript/React, Node.js and Electron. This plan exists so a
-real rewrite can start with clear steps, tests and limits instead of a
-half-working copy.
+Status: **Phase 0 started**. A real Rust workspace now lives in `rust/` with
+`cove-protocol` and `cove-server`; `cove-server` answers `/api/status`,
+`/api/health` and `/api/push/key` and checks PostgreSQL when `DATABASE_URL` is
+set. CI runs `cargo fmt`, `cargo clippy` and `cargo test` for it. The product
+still runs on TypeScript/React, Node.js and Electron. The other phases below
+are not built yet, and no Rust claim is on the site or forum.
 
 ## Why it was not done in one pass
 
@@ -11,11 +13,12 @@ half-working copy.
   CSS in `server/`, `src/`, `desktop/`, `shared/` and `scripts/`, plus SQL
   migrations, 35 end-to-end feature steps, over 100 regression checks and a
   browser call test with real audio and video.
-- This workspace has no Rust toolchain (`rustc` and `cargo` are not installed).
-- A full rewrite touches authentication, payments, email, push, moderation,
-  bots, webhooks, voice/WebRTC, multi-region rooms and the Windows shell. A
-  rushed replacement would break calls, messages and accounts that work today.
-- No Rust claim was added to the site or forum, because no Rust build exists.
+- The toolchain is now installed and the Phase 0 workspace exists, but a full
+  rewrite touches authentication, payments, email, push, moderation, bots,
+  webhooks, voice/WebRTC, multi-region rooms and the Windows shell. A rushed
+  replacement would break calls, messages and accounts that work today.
+- No Rust claim was added to the site or forum, because the live app is still
+  the Node and Electron build.
 
 ## Target architecture
 
@@ -126,6 +129,7 @@ tray alerts, hidden startup and updates pass the checks.
 ## Test gates for every phase
 
 - Existing API/WebSocket feature suite (35 steps).
+- Closed-app alert check (`npm run check:closed-alerts`): real server, offline member, encrypted VAPID call and DM pushes.
 - Regression unit checks (`npm run check:regressions` equivalents in Rust).
 - Browser call test with real WebRTC audio, camera, screen share and reconnect.
 - Windows desktop popup smoke test and installer start test.
@@ -149,9 +153,18 @@ shrinks if the server and desktop move first and the TypeScript web UI stays
 until the Rust server is stable, but a complete Rust result still needs the
 WASM UI phase.
 
-## Safe first step
+## Phase 0 progress
 
-When Rust work starts, create only `rust/crates/cove-protocol` and
-`crates/cove-server` with `/api/status`, a database connection and the
-contract test harness. Do not delete or replace the working Node service until
-Phase 2 passes the existing checks.
+Done:
+
+- Rust stable toolchain installed for this workspace.
+- `rust/` Cargo workspace with `cove-protocol` and `cove-server`.
+- `cove-server` routes: `/api/status`, `/api/health`, `/api/push/key`.
+- PostgreSQL status check through `sqlx` when `DATABASE_URL` is set.
+- Rust tests plus a `rust` job in `.github/workflows/ci.yml` that runs
+  `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
+  `cargo test`.
+
+Next: contract tests for auth, bootstrap, DM list, message send and events
+(Phase 1). Do not delete or replace the working Node service until Phase 2
+passes the existing checks.

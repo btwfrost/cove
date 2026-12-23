@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Closed-app alerts now have an integration check (`npm run check:closed-alerts`, also in CI): the real server builds call ring and direct message pushes for an offline member with real `web-push` VAPID signing and `aes128gcm` encryption, and stops after unsubscribe. The test captures the request instead of sending it to a real push service.
+
+- `npm --prefix desktop run smoke:call` now runs through a small wrapper that removes its temporary Electron profile after the app exits, so no test profile stays in Temp. A direct `--smoke-call` run still clears its old profile at the next start.
+
+- The Rust rewrite started Phase 0 in `rust/`: `cove-protocol` types and a `cove-server` (`axum` + `sqlx`) with `/api/status`, `/api/health` and `/api/push/key`, tested in CI. The live app is still Node and Electron; no full rewrite or site claim yet.
+
 ## 1.0.28
 
 - Closed-app alerts now turn on for browser users who allow notices. After the browser permission is granted, Cove saves a push subscription for calls, mentions and direct messages, so a call can alert after the tab or browser is closed. Turning the switch off in Settings → Notices and privacy keeps it off. Production serves web push with VAPID keys.

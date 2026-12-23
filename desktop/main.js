@@ -40,20 +40,30 @@ const SPLASH_MIN_MS = 600;
 const UPDATE_FEED = 'https://github.com/btwfrost/cove/releases/latest/download/';
 const UPDATE_CHECK_MS = 60 * 60 * 1000;
 const COOKIE_NAME = 'cove_session';
-let smokeUserDataDir = '';
-// A smoke run must never collide with the installed Cove app. Give it its own
-// user-data directory when the caller did not already choose one.
-if (SMOKE_CALL && !process.argv.some((arg) => arg.startsWith('--user-data-dir'))) {
+// A direct smoke run must never collide with the installed Cove app. Give it
+// its own user-data directory when the caller did not already choose one.
+// The npm smoke wrapper passes its own profile and removes it after exit.
+const externalSmokeProfile = Boolean(process.env.COVE_SMOKE_CALL_PROFILE);
+let smokeProfileReady = true;
+function prepareSmokeProfile() {
   const ownDir = path.join(os.tmpdir(), 'cove-smoke-call');
   try {
-    // Use one small test profile and clear an earlier run before it starts.
+    // Use one small test profile and clear an earlier direct run first.
     fs.rmSync(ownDir, { recursive: true, force: true });
     fs.mkdirSync(ownDir, { recursive: true });
     app.setPath('userData', ownDir);
-    smokeUserDataDir = ownDir;
-  } catch {
-    smokeUserDataDir = '';
+    return true;
+  } catch (error) {
+    console.error(`call popup smoke failed: could not prepare the profile: ${error.message}`);
+    return false;
   }
+}
+if (
+  SMOKE_CALL &&
+  !externalSmokeProfile &&
+  !process.argv.some((arg) => arg.startsWith('--user-data-dir'))
+) {
+  smokeProfileReady = prepareSmokeProfile();
 }
 let mainWindow = null;
 let loginWindow = null;
@@ -682,7 +692,9 @@ async function runCallPopupSmoke() {
 }
 
 function finishSmoke(code) {
-  // Chromium still holds files here, so the next smoke run clears this profile.
+  // Chromium holds profile files until this process exits. The npm smoke
+  // wrapper removes its profile after exit. A direct run clears its old test
+  // profile at the next start; a caller-supplied --user-data-dir is left alone.
   app.exit(code);
 }
 
@@ -1305,6 +1317,10 @@ if (!gotLock) {
 
   app.whenReady().then(async () => {
     if (SMOKE_CALL) {
+      if (!smokeProfileReady) {
+        app.exit(1);
+        return;
+      }
       await runCallPopupSmoke();
       return;
     }

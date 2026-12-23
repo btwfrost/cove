@@ -64,6 +64,9 @@ jobs:
       - name: Feature checks
         run: npm run check:features
 
+      - name: Closed-app alert check
+        run: npm run check:closed-alerts
+
       - name: Seed checks
         run: npm run check:seed
 
@@ -183,3 +186,26 @@ jobs:
           }
           console.log(`Checked ${links.length} local links.`);
           EOF
+
+  rust:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Format
+        run: cargo fmt --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test
