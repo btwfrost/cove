@@ -1,11 +1,18 @@
 # Rust rewrite plan
 
-Status: **Phase 0 started**. A real Rust workspace now lives in `rust/` with
-`cove-protocol` and `cove-server`; `cove-server` answers `/api/status`,
-`/api/health` and `/api/push/key` and checks PostgreSQL when `DATABASE_URL` is
-set. CI runs `cargo fmt`, `cargo clippy` and `cargo test` for it. The product
-still runs on TypeScript/React, Node.js and Electron. The other phases below
-are not built yet, and no Rust claim is on the site or forum.
+Status: **Phase 1 started**. A real Rust workspace lives in `rust/` with
+`cove-protocol`, `cove-db` and `cove-server`. `cove-server` answers
+`/api/status`, `/api/health` and `/api/push/key`, checks PostgreSQL when
+`DATABASE_URL` is set, and applies the shared SQL migrations at startup through
+`cove-db`. `cove-db` embeds `server/migrations` with Node's exact file filter, writes the
+same `schema_migrations` rows and SHA-256 checksums as Node, and uses the same
+advisory lock id (transaction-scoped), so both services can share one database.
+CI runs `cargo fmt`, `cargo clippy` and `cargo test` with a Postgres service,
+then runs Node's migration runner on the Rust-migrated database and checks equal
+checksums and zero new migrations. The product still runs on TypeScript/React, Node.js and Electron. The
+rest of Phase 1 (full protocol types and black-box contract fixtures) and the
+later phases below are not built yet, and no Rust claim is on the site or
+forum.
 
 ## Why it was not done in one pass
 
@@ -55,6 +62,11 @@ Exit: an empty Rust service answers `/api/status` and CI builds it.
 
 ### Phase 1 — Protocol and database
 
+- **Started:** `cove-db` applies the shared `server/migrations` files with
+  `sqlx`, keeping the schema and Node migration tracking unchanged. The server
+  runs migrations at startup. CI tests a fresh database, a second no-op run,
+  checksum parity with Node, changed-migration rejection, `NULL` checksum
+  backfill, and Node applying zero new migrations to the Rust-migrated database.
 - Port the PostgreSQL migrations to `sqlx` without schema changes.
 - Write `cove-protocol` types for users, guilds, channels, messages, DMs,
   calls, notices and WebSocket events.

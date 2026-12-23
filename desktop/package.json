@@ -12,7 +12,8 @@
     "start": "electron .",
     "dist": "electron-builder --win --publish never",
     "smoke": "electron . --smoke",
-    "smoke:call": "node scripts/smoke-call.mjs"
+    "smoke:call": "node scripts/smoke-call.mjs",
+    "smoke:tray": "node scripts/smoke-call.mjs --tray"
   },
   "dependencies": {
     "electron-updater": "^6.8.11"

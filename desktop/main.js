@@ -14,6 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const https = require('node:https');
+const { spawn } = require('node:child_process');
 const {
   app,
   BrowserWindow,
@@ -32,6 +33,8 @@ const SITE = (process.env.COVE_URL || 'https://covevoice.com').replace(/\/$/, ''
 const SITE_ORIGIN = new URL(SITE).origin;
 const SMOKE = process.argv.includes('--smoke');
 const SMOKE_CALL = process.argv.includes('--smoke-call');
+const SMOKE_TRAY = process.argv.includes('--smoke-tray');
+const SMOKE_ALERT = SMOKE_CALL || SMOKE_TRAY;
 const START_HIDDEN = process.argv.includes('--hidden');
 const SPLASH_MIN_MS = 600;
 // The release assets are the update feed. electron-builder writes latest.yml
@@ -43,23 +46,32 @@ const COOKIE_NAME = 'cove_session';
 // A direct smoke run must never collide with the installed Cove app. Give it
 // its own user-data directory when the caller did not already choose one.
 // The npm smoke wrapper passes its own profile and removes it after exit.
-const externalSmokeProfile = Boolean(process.env.COVE_SMOKE_CALL_PROFILE);
+const externalSmokeProfile = Boolean(
+  process.env.COVE_SMOKE_PROFILE || process.env.COVE_SMOKE_CALL_PROFILE,
+);
 let smokeProfileReady = true;
+let smokeOwnProfile = '';
+let smokeFinishing = false;
+let smokeTimer = null;
+// A direct run gets its own fresh profile. It never deletes a profile that an
+// already running smoke or wrapper owns, and a second direct run cannot touch
+// the first one's files.
+const smokeProfileName = `${SMOKE_TRAY ? 'cove-smoke-tray' : 'cove-smoke-call'}-${process.pid}-${Date.now().toString(36)}`;
 function prepareSmokeProfile() {
-  const ownDir = path.join(os.tmpdir(), 'cove-smoke-call');
+  const ownDir = path.join(os.tmpdir(), smokeProfileName);
   try {
-    // Use one small test profile and clear an earlier direct run first.
-    fs.rmSync(ownDir, { recursive: true, force: true });
     fs.mkdirSync(ownDir, { recursive: true });
     app.setPath('userData', ownDir);
+    smokeOwnProfile = ownDir;
+    if (SMOKE_ALERT) console.log(`[cove] alert smoke profile=${ownDir}`);
     return true;
   } catch (error) {
-    console.error(`call popup smoke failed: could not prepare the profile: ${error.message}`);
+    console.error(`alert smoke failed: could not prepare the profile: ${error.message}`);
     return false;
   }
 }
 if (
-  SMOKE_CALL &&
+  SMOKE_ALERT &&
   !externalSmokeProfile &&
   !process.argv.some((arg) => arg.startsWith('--user-data-dir'))
 ) {
@@ -90,7 +102,7 @@ function logUpdate(message) {
   } catch {
     // A read-only profile is not worth crashing over.
   }
-  if (SMOKE || SMOKE_CALL) console.log(`[cove] ${message}`);
+  if (SMOKE || SMOKE_ALERT) console.log(`[cove] ${message}`);
 }
 
 /* ----------------------------------------------------- startup and alerts */
@@ -632,7 +644,7 @@ async function waitFor(check, timeoutMs = 10_000, stepMs = 50) {
   const end = Date.now() + timeoutMs;
   while (Date.now() < end) {
     try {
-      if (check()) return true;
+      if (await check()) return true;
     } catch {
       /* the window may still be loading or closing */
     }
@@ -641,13 +653,46 @@ async function waitFor(check, timeoutMs = 10_000, stepMs = 50) {
   return false;
 }
 
+/** Checks the real call popup window and returns its measured state. */
+async function checkCallPopupWindow(win, expectedText, label) {
+  const visible = await waitFor(
+    () => !win.isDestroyed() && win.isVisible() && !win.webContents.isLoading(),
+    10_000,
+  );
+  if (!visible) throw new Error(`${label} did not become visible`);
+  const text = await win.webContents.executeJavaScript(
+    "document.getElementById('title').textContent + '|' + document.getElementById('body').textContent",
+  );
+  const onTop = win.isAlwaysOnTop();
+  const bounds = win.getBounds();
+  const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const onScreen =
+    bounds.x >= workArea.x &&
+    bounds.y >= workArea.y &&
+    bounds.x + bounds.width <= workArea.x + workArea.width &&
+    bounds.y + bounds.height <= workArea.y + workArea.height;
+  if (!onTop) throw new Error(`${label} is not always on top`);
+  if (!onScreen) throw new Error(`${label} is outside the screen work area`);
+  if (text !== expectedText) throw new Error(`unexpected popup text: ${text}`);
+  return { visible, onTop, onScreen, text };
+}
+
+/** Clicks Dismiss in the popup and waits for the window to go away. */
+async function closeCallPopupOnDismiss(win, id, label) {
+  await win.webContents.executeJavaScript("document.getElementById('dismiss').click()");
+  const closed = await waitFor(() => !callPopups.has(id) && win.isDestroyed(), 5000);
+  if (!closed) throw new Error(`${label} did not close on Dismiss`);
+  return closed;
+}
+
 /** Real Electron check of the Windows call popup, run with --smoke-call. */
 async function runCallPopupSmoke() {
   try {
-    setTimeout(() => {
+    smokeTimer = setTimeout(() => {
       console.error('call popup smoke timeout');
-      app.exit(1);
-    }, 20_000).unref?.();
+      finishSmoke(1);
+    }, 20_000);
+    smokeTimer.unref?.();
     registerNotifyBridge();
     const started = Date.now();
     const id = 'smoke-call';
@@ -657,31 +702,11 @@ async function runCallPopupSmoke() {
     const entry = callPopups.get(id);
     if (!entry || !entry.win) throw new Error('popup window missing');
     const win = entry.win;
-    const visible = await waitFor(
-      () => !win.isDestroyed() && win.isVisible() && !win.webContents.isLoading(),
-      10_000,
-    );
-    if (!visible) throw new Error('popup did not become visible');
-    const text = await win.webContents.executeJavaScript(
-      "document.getElementById('title').textContent + '|' + document.getElementById('body').textContent",
-    );
-    const onTop = win.isAlwaysOnTop();
-    const bounds = win.getBounds();
-    const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
-    const onScreen =
-      bounds.x >= workArea.x &&
-      bounds.y >= workArea.y &&
-      bounds.x + bounds.width <= workArea.x + workArea.width &&
-      bounds.y + bounds.height <= workArea.y + workArea.height;
+    const metrics = await checkCallPopupWindow(win, 'Incoming call|Cove popup test', 'call popup');
     console.log(
-      `call popup visible=${visible} onTop=${onTop} onScreen=${onScreen} text=${JSON.stringify(text)}`,
+      `call popup visible=${metrics.visible} onTop=${metrics.onTop} onScreen=${metrics.onScreen} text=${JSON.stringify(metrics.text)}`,
     );
-    if (!onTop) throw new Error('popup is not always on top');
-    if (!onScreen) throw new Error('popup is outside the screen work area');
-    if (text !== 'Incoming call|Cove popup test') throw new Error(`unexpected popup text: ${text}`);
-    await win.webContents.executeJavaScript("document.getElementById('dismiss').click()");
-    const closed = await waitFor(() => !callPopups.has(id) && win.isDestroyed(), 5000);
-    if (!closed) throw new Error('popup did not close on Dismiss');
+    const closed = await closeCallPopupOnDismiss(win, id, 'call popup');
     console.log(`call popup closed=${closed} ms=${Date.now() - started}`);
     console.log('call popup smoke ok');
     finishSmoke(0);
@@ -692,10 +717,119 @@ async function runCallPopupSmoke() {
 }
 
 function finishSmoke(code) {
-  // Chromium holds profile files until this process exits. The npm smoke
-  // wrapper removes its profile after exit. A direct run clears its old test
-  // profile at the next start; a caller-supplied --user-data-dir is left alone.
+  if (smokeFinishing) return;
+  smokeFinishing = true;
+  if (smokeTimer) {
+    clearTimeout(smokeTimer);
+    smokeTimer = null;
+  }
+  // Chromium holds profile files until this process exits. For a direct run,
+  // start a detached Node-mode helper with this app's own executable. It waits
+  // for the exit, then removes the profile. The npm wrapper owns its profile
+  // and cleans it from the parent; a caller's --user-data-dir is left alone.
+  const dir = smokeOwnProfile;
+  if (dir) {
+    smokeOwnProfile = '';
+    const script = `const fs = require('node:fs');
+const dir = ${JSON.stringify(dir)};
+let tries = 0;
+function clean() {
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+  if (!fs.existsSync(dir) || tries >= 40) process.exit(0);
+  tries += 1;
+  setTimeout(clean, 200);
+}
+setTimeout(clean, 400);`;
+    try {
+      const child = spawn(process.execPath, ['-e', script], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: true,
+        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+      });
+      child.unref();
+    } catch (error) {
+      console.error(`alert smoke cleanup failed to start: ${error.message}`);
+    }
+  }
   app.exit(code);
+}
+
+/** Real Electron check of a call alert while Cove sits hidden in the tray. */
+async function runTrayAlertSmoke() {
+  try {
+    smokeTimer = setTimeout(() => {
+      console.error('tray call alert smoke timeout');
+      finishSmoke(1);
+    }, 25_000);
+    smokeTimer.unref?.();
+    buildMenu();
+    await createTray();
+    if (!tray) throw new Error('tray icon did not start');
+    lockPermissions();
+    registerNotifyBridge();
+    createMainWindow(true);
+    const loaded = await waitFor(
+      () =>
+        mainWindow &&
+        !mainWindow.isDestroyed() &&
+        mainWindow.webContents.getURL().startsWith(SITE_ORIGIN) &&
+        !mainWindow.webContents.isLoading(),
+      10_000,
+    );
+    if (!loaded) throw new Error('hidden app page did not load');
+    const bridge = await waitFor(async () => {
+      try {
+        return await mainWindow.webContents.executeJavaScript(
+          "typeof window.coveDesktop?.notify === 'function'",
+        );
+      } catch {
+        return false;
+      }
+    }, 5000);
+    if (!bridge) throw new Error('preload notice bridge is missing');
+
+    // Close the window: the tray handler hides it and keeps the app running.
+    mainWindow.close();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    if (!mainWindow || mainWindow.isDestroyed() || mainWindow.isVisible()) {
+      throw new Error('close did not hide the window to the tray');
+    }
+    if (!tray || tray.isDestroyed()) throw new Error('tray icon is gone after close');
+
+    const started = Date.now();
+    const id = 'smoke-tray-call';
+    const accepted = await mainWindow.webContents.executeJavaScript(
+      `window.coveDesktop.notify(${JSON.stringify({
+        id,
+        kind: 'call',
+        title: 'Incoming call',
+        body: 'Tray alert test',
+        tag: 'call:smoke-tray',
+      })})`,
+    );
+    if (accepted !== true) throw new Error('the hidden page could not send the call notice');
+    const entry = callPopups.get(id);
+    if (!entry || !entry.win) throw new Error('tray call popup missing');
+    const win = entry.win;
+    const metrics = await checkCallPopupWindow(
+      win,
+      'Incoming call|Tray alert test',
+      'tray call alert',
+    );
+    const hidden = Boolean(mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible());
+    console.log(
+      `tray call alert hidden=${hidden} tray=${Boolean(tray && !tray.isDestroyed())} visible=${metrics.visible} onTop=${metrics.onTop} onScreen=${metrics.onScreen} text=${JSON.stringify(metrics.text)}`,
+    );
+    if (!hidden) throw new Error('app window is not hidden');
+    const closed = await closeCallPopupOnDismiss(win, id, 'tray call alert');
+    console.log(`tray call alert closed=${closed} ms=${Date.now() - started}`);
+    console.log('tray call alert smoke ok');
+    finishSmoke(0);
+  } catch (error) {
+    console.error(`tray call alert smoke failed: ${error.message}`);
+    finishSmoke(1);
+  }
 }
 
 function registerNotifyBridge() {
@@ -1226,6 +1360,7 @@ function refreshMenus() {
  * menu (or the Cove menu) really ends the process.
  */
 async function createTray() {
+  // SMOKE_TRAY needs the real tray icon; plain smoke and call smoke skip it.
   if (SMOKE || SMOKE_CALL || tray) return;
   try {
     const localIcons = [
@@ -1304,9 +1439,10 @@ async function openFirstWindow(hidden = false) {
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) {
-  if (SMOKE || SMOKE_CALL) {
-    console.error('call popup smoke failed: another app instance holds the lock');
-    app.exit(1);
+  if (SMOKE || SMOKE_ALERT) {
+    console.error(`${SMOKE_TRAY ? 'tray call alert' : 'call popup'} smoke failed: another app instance holds the lock`);
+    if (SMOKE_ALERT) finishSmoke(1);
+    else app.exit(1);
   } else {
     app.quit();
   }
@@ -1316,12 +1452,13 @@ if (!gotLock) {
   });
 
   app.whenReady().then(async () => {
-    if (SMOKE_CALL) {
+    if (SMOKE_ALERT) {
       if (!smokeProfileReady) {
-        app.exit(1);
+        finishSmoke(1);
         return;
       }
-      await runCallPopupSmoke();
+      if (SMOKE_TRAY) await runTrayAlertSmoke();
+      else await runCallPopupSmoke();
       return;
     }
     if (!SMOKE) ensureDefaultStartup();
@@ -1375,6 +1512,6 @@ if (!gotLock) {
     // The tray keeps the process alive on Windows. A machine without a tray
     // (or a smoke run) still exits, so the app can never become invisible and
     // unstoppable.
-    if (process.platform !== 'darwin' && !SMOKE_CALL && (!tray || SMOKE)) app.quit();
+    if (process.platform !== 'darwin' && !SMOKE_ALERT && (!tray || SMOKE)) app.quit();
   });
 }

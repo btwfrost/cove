@@ -2,11 +2,17 @@
 
 ## Unreleased
 
+- A real closed-tab push notice check (`npm run check:push-notice`, also in CI) runs Chromium with the production service worker, closes the app tab, delivers a push through the browser protocol, and confirms the worker calls `showNotification` with the **Incoming call** title. It does not check a visible OS notification or send through a real push service (FCM or Mozilla).
+
+- A real tray call alert check (`npm --prefix desktop run smoke:call -- --tray`) opens Electron with a real tray icon, hides the window in the tray, sends a call through the desktop bridge, and checks that the alert window is visible, on top, inside the screen, has the right text, and closes from Dismiss. The temporary tray profile is removed. The smoke sends the call through the desktop bridge, not from a server socket.
+
+- A direct `--smoke-call` run now uses and removes its own temporary profile with a detached Node-mode helper after the app exits, including timeout and lock-failure paths. It no longer deletes the profile of a smoke run that is still open. The npm smoke wrapper still removes its own profile.
+
 - Closed-app alerts now have an integration check (`npm run check:closed-alerts`, also in CI): the real server builds call ring and direct message pushes for an offline member with real `web-push` VAPID signing and `aes128gcm` encryption, and stops after unsubscribe. The test captures the request instead of sending it to a real push service.
 
 - `npm --prefix desktop run smoke:call` now runs through a small wrapper that removes its temporary Electron profile after the app exits, so no test profile stays in Temp. A direct `--smoke-call` run still clears its old profile at the next start.
 
-- The Rust rewrite started Phase 0 in `rust/`: `cove-protocol` types and a `cove-server` (`axum` + `sqlx`) with `/api/status`, `/api/health` and `/api/push/key`, tested in CI. The live app is still Node and Electron; no full rewrite or site claim yet.
+- The Rust rewrite continued into Phase 1: a new `cove-db` crate embeds the shared SQL migrations and applies them with the same `schema_migrations` checksums and advisory lock id as Node, and `cove-server` runs migrations at startup. CI runs the migration test against PostgreSQL and then checks that Node accepts the Rust-migrated database with equal checksums and applies nothing new. The live app is still Node and Electron; no full rewrite or site claim yet.
 
 ## 1.0.28
 

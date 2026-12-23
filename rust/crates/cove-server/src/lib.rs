@@ -83,6 +83,11 @@ impl AppState {
         Self::with_database_url(version, database_url.as_deref(), vapid_public_key)
     }
 
+    /// True when a database URL was provided, even if it could not be parsed.
+    pub fn database_configured(&self) -> bool {
+        self.database_configured
+    }
+
     /// Checks the database for `/api/status`.
     pub async fn database_state(&self) -> &'static str {
         if !self.database_configured {

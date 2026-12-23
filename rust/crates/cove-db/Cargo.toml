@@ -1,0 +1,11 @@
+[package]
+name = "cove-db"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+hex = "0.4"
+sha2 = "0.10"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio-rustls", "postgres"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "time"] }

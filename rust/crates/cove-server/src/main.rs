@@ -15,6 +15,19 @@ async fn main() {
         .unwrap_or(8787);
 
     let state = AppState::from_env();
+    if state.database_configured() {
+        let Some(pool) = state.db.as_ref() else {
+            eprintln!("cove-server stopped: DATABASE_URL is not a valid PostgreSQL URL");
+            std::process::exit(1);
+        };
+        match cove_db::migrate(pool).await {
+            Ok(applied) => tracing::info!(applied, "database migrations checked"),
+            Err(error) => {
+                eprintln!("cove-server stopped: database migration failed: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
     let address = format!("{host}:{port}");
     let listener = TcpListener::bind(&address)
         .await
