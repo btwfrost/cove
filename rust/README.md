@@ -6,8 +6,9 @@ account flows are ported: password login, second factor, logout, sign-up with
 optional email verification, code resend, forgot/reset password,
 recovery-code sign-in, two-factor setup/enable/disable, email change and
 verification, signed-in password change, account recovery codes, device
-sessions, onboarding dismiss, invite-shared marker and usage limits. Profile
-field edits, appearance and server-layout writes, messages, calls, realtime
+sessions, onboarding dismiss, invite-shared marker, usage limits, profile
+field edits, appearance and server-layout writes. Media upload/read/serve
+routes, stored R2 object deletion, bootstrap, messages, calls, realtime
 sockets and the rest of the API still live in Node. The web app and Windows
 `.exe` are still TypeScript/Electron.
 
@@ -26,6 +27,15 @@ sockets and the rest of the API still live in Node. The web app and Windows
   - `GET /api/config`
   - `GET /api/me` (reads the real `cove_session` cookie, checks session
     expiry and suspension, and returns the Node account shape)
+  - `PATCH /api/me` (sequential Node-order updates for display name, status,
+    accent, bio and custom status, plus avatar/banner/background media UUID
+    ownership and kind checks, clear/replace behavior and old background row
+    removal; no `user:update` socket event is sent)
+  - `PUT /api/account/appearance` (theme whitelist and default, background
+    URL cleaning and media path support, dimension coercion/clamp, JSON store)
+  - `PUT /api/account/server-layout` (rate limit, guild membership filter,
+    guild/folder item cleaning, duplicate ids, folder name/color rules and
+    entry/member caps, JSON store)
   - `POST /api/auth/login` (address rate limit through the Cloudflare and Fly
     header trust rules with a socket-peer fallback, desktop minimum, optional
     Turnstile, bcrypt prehash and legacy password check, suspension,
@@ -80,7 +90,13 @@ code is logged and returned in the JSON answer. Sends update the shared
 `mail_health` row. The Node mail health cache, failure alerts and sender list
 check are not ported. Password-changed and email-changed notices are sent in
 the background without realtime socket closure or peer-bus revocation, because
-the Rust hub is not ported. The dummy bcrypt hash is built at startup so
+the Rust hub is not ported. Profile updates store media IDs and delete old
+background rows, but Rust does not delete objects from an R2 bucket yet and
+does not emit `user:update` events. The new profile and preference routes use
+the Node JSON body rules: JSON content types only, a 96 KiB cap, objects or
+arrays only, an empty body as an empty object, and a JSON `Bad request.`
+error for malformed input. A length cap that cuts an astral character in the
+middle stores U+FFFD where Node keeps a lone UTF-16 surrogate. The dummy bcrypt hash is built at startup so
 the first unknown-account recovery request does the same one hash as a known
 account.
 
@@ -128,12 +144,17 @@ change validation, resend, conflict handling and verification, password
 change keeping the current session and clearing other sessions/challenges/
 resets while keeping account recovery codes, recovery-code replacement with
 two-factor checks, session listing and revocation, onboarding dismiss,
-invite-shared COALESCE behavior and usage-limit windows and counts. The edge
+invite-shared COALESCE behavior and usage-limit windows and counts. The
+profile tests cover sequential field updates, custom status cleaning, media
+UUID/ownership/kind checks, background replacement and clearing, appearance
+validation and stored JSON, and server-layout filtering, folders and stored
+JSON. The edge
 tests cover expired and attempt-capped email codes, suspended email verification,
 unverified and limited forgot-password answers, and expired and
 attempt-capped password reset rows. Unit tests cover TOTP RFC vectors,
 password truncation, secure-cookie trust, name rules, email and code shape,
-JavaScript string coercion, mail templates and Turnstile form verification.
+JavaScript string coercion and number coercion, text cleaning, appearance and
+layout cleaners, custom status cleaning, mail templates and Turnstile form verification.
 A local mock Brevo server checks the send payload, accepted, rejected and
 unanswered requests, and the `mail_health` row. No live Brevo message is sent
 by the tests.
@@ -156,7 +177,9 @@ From the repo root with the same `DATABASE_URL`:
   two-factor setup/enable/disable shape and database state, email change with
   resend and verification, password change and session cleanup, account
   recovery-code replacement, device session listing, usage limits, onboarding
-  dismiss and invite-shared responses. Sign-up bodies with different generated
+  dismiss, invite-shared, profile edits (including non-string display names,
+  JavaScript number coercion, U+0085, malformed and non-JSON bodies), background
+  cleanup, appearance saves and server-layout responses. Sign-up bodies with different generated
   values are compared after removing
   ids, usernames, tags and colors, with database state checked separately.
   CI runs both checks after the Rust tests.

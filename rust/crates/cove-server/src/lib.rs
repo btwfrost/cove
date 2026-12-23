@@ -10,16 +10,18 @@ mod auth;
 mod config;
 mod mail;
 mod names;
+mod preferences;
 mod profile;
 mod recovery;
 mod register;
 mod sessions;
 mod two_factor;
+mod user_profile;
 mod util;
 
 use axum::{
     extract::State,
-    routing::{delete, get, post},
+    routing::{delete, get, post, put},
     Json, Router,
 };
 use cove_protocol::{HealthResponse, PushKeyResponse, StatusResponse};
@@ -168,7 +170,12 @@ pub fn app(state: AppState) -> Router {
         .route("/api/health", get(health))
         .route("/api/push/key", get(push_key))
         .route("/api/config", get(config::config))
-        .route("/api/me", get(account::me))
+        .route("/api/me", get(account::me).patch(user_profile::patch_me))
+        .route("/api/account/appearance", put(preferences::save_appearance))
+        .route(
+            "/api/account/server-layout",
+            put(preferences::save_server_layout),
+        )
         .route("/api/auth/login", post(auth::login))
         .route("/api/auth/2fa", post(auth::twofa))
         .route("/api/auth/logout", post(auth::logout))

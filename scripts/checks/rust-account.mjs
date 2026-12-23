@@ -1290,6 +1290,447 @@ async function compareSettingsFlows(nodePort, rustPort, cleanupUsernames, stamp)
   }
 }
 
+async function compareProfileFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const tag = crypto.randomBytes(3).toString('hex');
+  const request = (port, pathname, method, cookie, payload) =>
+    requestApi(port, pathname, {
+      method,
+      headers: {
+        ...(payload === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(cookie ? { cookie } : {}),
+      },
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    });
+
+  async function both(label, nodeCall, rustCall) {
+    const [nodeAnswer, rustAnswer] = await Promise.all([nodeCall, rustCall]);
+    assert.equal(
+      rustAnswer.status,
+      nodeAnswer.status,
+      `${label}: Rust status ${rustAnswer.status} does not match Node ${nodeAnswer.status}`,
+    );
+    assert.deepEqual(rustAnswer.body, nodeAnswer.body, `${label}: Rust JSON differs from Node`);
+    console.log(`ok  ${label}: Node and Rust match (status ${nodeAnswer.status})`);
+    return { node: nodeAnswer, rust: rustAnswer };
+  }
+
+  async function seed(label, prefix) {
+    const suffix = crypto.randomBytes(3).toString('hex');
+    const username = `pf${prefix}${tag}${suffix}`;
+    const id = `rust-profile-${label}-${stamp}-${suffix}`;
+    const token = `profile-token-${label}-${stamp}-${suffix}`;
+    cleanupUsernames.push(username);
+    await client.query(
+      `INSERT INTO users
+         (id, username, display_name, password_hash, avatar_color, tag, status, created_at,
+          email, email_verified)
+       VALUES ($1, $2, 'Parity Profile', 'x', '#112233', '4321', 'online', $3, $4, TRUE)`,
+      [id, username, Date.now(), `${username}@example.test`],
+    );
+    await client.query(
+      `INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+       VALUES ($1, $2, $3, 'Parity browser', $4)`,
+      [token, id, Date.now(), Date.now() + 60_000],
+    );
+    return { id, username, token, cookie: `cove_session=${token}` };
+  }
+
+  async function seedMedia(ownerId, kind) {
+    const id = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO media (id, owner_id, kind, mime, bytes, url, size, created_at)
+       VALUES ($1, $2, $3, 'image/png', NULL, NULL, 10, $4)`,
+      [id, ownerId, kind, Date.now()],
+    );
+    return id;
+  }
+
+  await both(
+    'profile patch signed out',
+    request(nodePort, '/api/me', 'PATCH', null, { status: 'dnd' }),
+    request(rustPort, '/api/me', 'PATCH', null, { status: 'dnd' }),
+  );
+  await both(
+    'profile appearance signed out',
+    request(nodePort, '/api/account/appearance', 'PUT', null, { appearance: {} }),
+    request(rustPort, '/api/account/appearance', 'PUT', null, { appearance: {} }),
+  );
+  await both(
+    'profile server layout signed out',
+    request(nodePort, '/api/account/server-layout', 'PUT', null, { serverLayout: { items: [] } }),
+    request(rustPort, '/api/account/server-layout', 'PUT', null, { serverLayout: { items: [] } }),
+  );
+
+  const shared = await seed('shared', 's');
+  const other = await seed('other', 'o');
+  const sharedCookie = shared.cookie;
+  const wrongKind = await seedMedia(shared.id, 'banner');
+  const otherAvatar = await seedMedia(other.id, 'avatar');
+  for (const [label, payload] of [
+    ['profile invalid display name', { displayName: 'a' }],
+    ['profile blocked display name', { displayName: 'nazi' }],
+    ['profile non-string display name number', { displayName: 42 }],
+    ['profile non-string display name short number', { displayName: 1 }],
+    ['profile non-string display name object', { displayName: {} }],
+    ['profile non-string display name array', { displayName: ['Alice'] }],
+    ['profile non-string display name bool', { displayName: true }],
+    ['profile non-string display name numbers array', { displayName: [1, 2] }],
+    ['profile invalid media id', { avatarMediaId: 'bad' }],
+    ['profile not owned media', { avatarMediaId: otherAvatar }],
+    ['profile wrong media kind', { avatarMediaId: wrongKind }],
+  ]) {
+    await both(
+      label,
+      request(nodePort, '/api/me', 'PATCH', sharedCookie, payload),
+      request(rustPort, '/api/me', 'PATCH', sharedCookie, payload),
+    );
+  }
+  for (const [label, payload] of [
+    ['profile appearance missing', {}],
+    ['profile appearance array', { appearance: [] }],
+    ['profile appearance bad string', { appearance: 'bad json' }],
+  ]) {
+    await both(
+      label,
+      request(nodePort, '/api/account/appearance', 'PUT', sharedCookie, payload),
+      request(rustPort, '/api/account/appearance', 'PUT', sharedCookie, payload),
+    );
+  }
+  for (const [label, payload] of [
+    ['profile layout missing', {}],
+    ['profile layout null', { serverLayout: null }],
+    ['profile layout array', { serverLayout: [] }],
+    ['profile layout empty object', { serverLayout: {} }],
+    ['profile layout string', { serverLayout: 'text' }],
+  ]) {
+    await both(
+      label,
+      request(nodePort, '/api/account/server-layout', 'PUT', sharedCookie, payload),
+      request(rustPort, '/api/account/server-layout', 'PUT', sharedCookie, payload),
+    );
+  }
+
+  const raw = (port, pathname, method, cookie, body, contentType = 'application/json') =>
+    requestApi(port, pathname, {
+      method,
+      headers: {
+        ...(contentType ? { 'content-type': contentType } : {}),
+        ...(cookie ? { cookie } : {}),
+      },
+      ...(body === undefined ? {} : { body }),
+    });
+  await both(
+    'profile patch no body',
+    request(nodePort, '/api/me', 'PATCH', sharedCookie, undefined),
+    request(rustPort, '/api/me', 'PATCH', sharedCookie, undefined),
+  );
+  await both(
+    'profile patch array body',
+    request(nodePort, '/api/me', 'PATCH', sharedCookie, []),
+    request(rustPort, '/api/me', 'PATCH', sharedCookie, []),
+  );
+  await both(
+    'profile patch null display name array',
+    request(nodePort, '/api/me', 'PATCH', sharedCookie, { displayName: [null] }),
+    request(rustPort, '/api/me', 'PATCH', sharedCookie, { displayName: [null] }),
+  );
+  for (const [label, pathname, payload] of [
+    ['profile patch malformed json', '/api/me', '{'],
+    ['profile patch primitive json', '/api/me', '42'],
+    ['profile appearance malformed json', '/api/account/appearance', '{'],
+    ['profile layout malformed json', '/api/account/server-layout', '{'],
+  ]) {
+    await both(
+      label,
+      raw(nodePort, pathname, pathname === '/api/me' ? 'PATCH' : 'PUT', sharedCookie, payload),
+      raw(rustPort, pathname, pathname === '/api/me' ? 'PATCH' : 'PUT', sharedCookie, payload),
+    );
+  }
+  await both(
+    'profile appearance text plain',
+    raw(
+      nodePort,
+      '/api/account/appearance',
+      'PUT',
+      sharedCookie,
+      '{"appearance":{}}',
+      'text/plain',
+    ),
+    raw(
+      rustPort,
+      '/api/account/appearance',
+      'PUT',
+      sharedCookie,
+      '{"appearance":{}}',
+      'text/plain',
+    ),
+  );
+  await both(
+    'profile layout text plain',
+    raw(
+      nodePort,
+      '/api/account/server-layout',
+      'PUT',
+      sharedCookie,
+      '{"serverLayout":{"items":[]}}',
+      'text/plain',
+    ),
+    raw(
+      rustPort,
+      '/api/account/server-layout',
+      'PUT',
+      sharedCookie,
+      '{"serverLayout":{"items":[]}}',
+      'text/plain',
+    ),
+  );
+
+  const nodeUser = await seed('node', 'n');
+  const rustUser = await seed('rust', 'r');
+  const media = {};
+  for (const [label, user] of [
+    ['node', nodeUser],
+    ['rust', rustUser],
+  ]) {
+    media[label] = {
+      avatar: await seedMedia(user.id, 'avatar'),
+      banner: await seedMedia(user.id, 'banner'),
+      backgroundOne: await seedMedia(user.id, 'background'),
+      backgroundTwo: await seedMedia(user.id, 'background'),
+    };
+  }
+  const profileBody = (label) => ({
+    displayName: '  Parity   Profile  ',
+    status: 'dnd',
+    accent: '#7c9cff',
+    bio: '  Line one\n line two\u0085end  ',
+    customStatusText: '  Focus\n mode\u0085end  ',
+    customStatusEmoji: ' 🎧 ',
+    avatarMediaId: media[label].avatar,
+    bannerMediaId: media[label].banner,
+    backgroundMediaId: media[label].backgroundOne,
+  });
+  const stableProfile = (user) => {
+    const { id, username, avatarUrl, bannerUrl, backgroundUrl, ...rest } = user;
+    return rest;
+  };
+  const [nodeProfile, rustProfile] = await Promise.all([
+    request(nodePort, '/api/me', 'PATCH', nodeUser.cookie, profileBody('node')),
+    request(rustPort, '/api/me', 'PATCH', rustUser.cookie, profileBody('rust')),
+  ]);
+  assert.equal(nodeProfile.status, 200, `Node profile patch failed: ${JSON.stringify(nodeProfile.body)}`);
+  assert.equal(rustProfile.status, 200, `Rust profile patch failed: ${JSON.stringify(rustProfile.body)}`);
+  assert.deepEqual(sortedKeys(rustProfile.body), ['user']);
+  assert.deepEqual(sortedKeys(rustProfile.body.user), sortedKeys(nodeProfile.body.user));
+  assert.deepEqual(stableProfile(rustProfile.body.user), stableProfile(nodeProfile.body.user));
+  for (const [label, answer, user, ids] of [
+    ['Node', nodeProfile, nodeUser, media.node],
+    ['Rust', rustProfile, rustUser, media.rust],
+  ]) {
+    assert.equal(answer.body.user.displayName, 'Parity Profile');
+    assert.equal(answer.body.user.status, 'dnd');
+    assert.equal(answer.body.user.accent, '#7c9cff');
+    assert.equal(answer.body.user.bio, 'Line one line two\u0085end');
+    assert.deepEqual(answer.body.user.customStatus, {
+      text: 'Focus mode\u0085end',
+      emoji: '🎧',
+    });
+    assert.equal(answer.body.user.avatarUrl, `/api/media/${ids.avatar}`);
+    assert.equal(answer.body.user.bannerUrl, `/api/media/${ids.banner}`);
+    assert.equal(answer.body.user.backgroundUrl, `/api/media/${ids.backgroundOne}`);
+    const row = await client.query(
+      `SELECT display_name, status, accent, bio, custom_status_text, custom_status_emoji,
+              avatar_media_id, banner_media_id, background_media_id
+         FROM users WHERE id = $1`,
+      [user.id],
+    );
+    assert.equal(row.rows[0].display_name, 'Parity Profile');
+    assert.equal(row.rows[0].status, 'dnd');
+    assert.equal(row.rows[0].accent, '#7c9cff');
+    assert.equal(row.rows[0].bio, 'Line one line two\u0085end');
+    assert.equal(row.rows[0].custom_status_text, 'Focus mode\u0085end');
+    assert.equal(row.rows[0].custom_status_emoji, '🎧');
+    assert.equal(row.rows[0].avatar_media_id, ids.avatar);
+    assert.equal(row.rows[0].banner_media_id, ids.banner);
+    assert.equal(row.rows[0].background_media_id, ids.backgroundOne);
+    console.log(`ok  ${label} profile patch shape and database state`);
+  }
+
+  const [nodeBackground, rustBackground] = await Promise.all([
+    request(nodePort, '/api/me', 'PATCH', nodeUser.cookie, {
+      backgroundMediaId: media.node.backgroundTwo,
+    }),
+    request(rustPort, '/api/me', 'PATCH', rustUser.cookie, {
+      backgroundMediaId: media.rust.backgroundTwo,
+    }),
+  ]);
+  assert.equal(nodeBackground.status, 200);
+  assert.equal(rustBackground.status, 200);
+  assert.deepEqual(
+    stableProfile(rustBackground.body.user),
+    stableProfile(nodeBackground.body.user),
+  );
+  for (const [label, user, ids] of [
+    ['Node', nodeUser, media.node],
+    ['Rust', rustUser, media.rust],
+  ]) {
+    const oldRow = await client.query('SELECT count(*)::int AS count FROM media WHERE id = $1', [ids.backgroundOne]);
+    assert.equal(oldRow.rows[0].count, 0, `${label} old background removed`);
+    const bg = await client.query('SELECT background_media_id FROM users WHERE id = $1', [user.id]);
+    assert.equal(bg.rows[0].background_media_id, ids.backgroundTwo);
+    console.log(`ok  ${label} background replacement removes old row`);
+  }
+  const [nodeClearAvatar, rustClearAvatar] = await Promise.all([
+    request(nodePort, '/api/me', 'PATCH', nodeUser.cookie, { avatarMediaId: null }),
+    request(rustPort, '/api/me', 'PATCH', rustUser.cookie, { avatarMediaId: null }),
+  ]);
+  assert.equal(nodeClearAvatar.status, 200);
+  assert.equal(rustClearAvatar.status, 200);
+  assert.equal(nodeClearAvatar.body.user.avatarUrl, null);
+  assert.equal(rustClearAvatar.body.user.avatarUrl, null);
+  assert.deepEqual(
+    stableProfile(rustClearAvatar.body.user),
+    stableProfile(nodeClearAvatar.body.user),
+  );
+  console.log('ok  profile clear avatar matches');
+
+  const appearanceBody = {
+    appearance: {
+      theme: 'ocean',
+      customUrl: 'https://Example.COM/Backdrop?x=1',
+      dim: 42.4,
+    },
+  };
+  const appearance = await both(
+    'profile appearance save',
+    request(nodePort, '/api/account/appearance', 'PUT', nodeUser.cookie, appearanceBody),
+    request(rustPort, '/api/account/appearance', 'PUT', rustUser.cookie, appearanceBody),
+  );
+  assert.deepEqual(appearance.rust.body, {
+    appearance: {
+      theme: 'ocean',
+      customUrl: 'https://example.com/Backdrop?x=1',
+      dim: 42,
+    },
+  });
+  const nodeAppearance = await client.query('SELECT appearance FROM users WHERE id = $1', [nodeUser.id]);
+  const rustAppearance = await client.query('SELECT appearance FROM users WHERE id = $1', [rustUser.id]);
+  assert.equal(rustAppearance.rows[0].appearance, nodeAppearance.rows[0].appearance);
+  assert.deepEqual(JSON.parse(rustAppearance.rows[0].appearance), appearance.rust.body.appearance);
+  await both(
+    'profile appearance defaults',
+    request(nodePort, '/api/account/appearance', 'PUT', nodeUser.cookie, {
+      appearance: { theme: 'nope', customUrl: 'http://bad.test', dim: 'bad' },
+    }),
+    request(rustPort, '/api/account/appearance', 'PUT', rustUser.cookie, {
+      appearance: { theme: 'nope', customUrl: 'http://bad.test', dim: 'bad' },
+    }),
+  );
+
+  const guilds = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  for (const guildId of guilds) {
+    await client.query(
+      `INSERT INTO guilds (id, name, icon_color, owner_id, created_at)
+       VALUES ($1, 'Profile Guild', '#112233', $2, $3)`,
+      [guildId, nodeUser.id, Date.now()],
+    );
+  }
+  for (const guildId of [guilds[0], guilds[1], guilds[3]]) {
+    for (const user of [nodeUser, rustUser]) {
+      await client.query(
+        `INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3)`,
+        [guildId, user.id, Date.now()],
+      );
+    }
+  }
+  const folderId = crypto.randomUUID();
+  const layoutBody = {
+    serverLayout: {
+      items: [
+        { type: 'guild', id: guilds[0] },
+        { type: 'guild', id: guilds[0] },
+        { type: 'guild', id: guilds[2] },
+        { type: 'guild', id: 'bad' },
+        {
+          type: 'folder',
+          id: folderId,
+          name: '  Team\n Folder\u0085X  ',
+          color: '#ABCDEF',
+          guildIds: [guilds[1], guilds[0], guilds[2]],
+        },
+        { type: 'folder', id: folderId, name: '', color: 'blue', guildIds: [guilds[3]] },
+        { type: 'folder', id: crypto.randomUUID(), name: 'Empty', guildIds: [] },
+        null,
+        'text',
+      ],
+    },
+  };
+  const [nodeLayout, rustLayout] = await Promise.all([
+    request(nodePort, '/api/account/server-layout', 'PUT', nodeUser.cookie, layoutBody),
+    request(rustPort, '/api/account/server-layout', 'PUT', rustUser.cookie, layoutBody),
+  ]);
+  assert.equal(nodeLayout.status, 200, `Node layout failed: ${JSON.stringify(nodeLayout.body)}`);
+  assert.equal(rustLayout.status, 200, `Rust layout failed: ${JSON.stringify(rustLayout.body)}`);
+  for (const [label, answer, user] of [
+    ['Node', nodeLayout, nodeUser],
+    ['Rust', rustLayout, rustUser],
+  ]) {
+    const items = answer.body.serverLayout.items;
+    assert.equal(items.length, 3);
+    assert.deepEqual(items[0], { type: 'guild', id: guilds[0] });
+    assert.deepEqual(items[1], {
+      type: 'folder',
+      id: folderId,
+      name: 'Team Folder\u0085X',
+      color: '#abcdef',
+      guildIds: [guilds[1]],
+    });
+    assert.equal(items[2].type, 'folder');
+    assert.notEqual(items[2].id, folderId);
+    assert.match(items[2].id, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    assert.equal(items[2].name, 'Folder');
+    assert.equal(items[2].color, '#5865f2');
+    assert.deepEqual(items[2].guildIds, [guilds[3]]);
+    const row = await client.query('SELECT server_layout FROM users WHERE id = $1', [user.id]);
+    assert.deepEqual(JSON.parse(row.rows[0].server_layout), answer.body.serverLayout);
+    console.log(`ok  ${label} server layout shape and database state`);
+  }
+  assert.deepEqual(nodeLayout.body.serverLayout.items[0], rustLayout.body.serverLayout.items[0]);
+  assert.deepEqual(nodeLayout.body.serverLayout.items[1], rustLayout.body.serverLayout.items[1]);
+  for (const key of ['type', 'name', 'color', 'guildIds']) {
+    assert.deepEqual(rustLayout.body.serverLayout.items[2][key], nodeLayout.body.serverLayout.items[2][key]);
+  }
+  console.log('ok  profile server layout normalized items match');
+
+  const folderIds = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const numericLayout = (ids) =>
+    `{"serverLayout":{"items":[` +
+    `{"type":"folder","id":"${ids[0]}","name":1.0,"guildIds":["${guilds[0]}"]},` +
+    `{"type":"folder","id":"${ids[1]}","name":-0,"guildIds":["${guilds[1]}"]},` +
+    `{"type":"folder","id":"${ids[2]}","name":12345678901234567890,"guildIds":["${guilds[3]}"]}` +
+    `]}}`;
+  const [nodeNumericLayout, rustNumericLayout] = await Promise.all([
+    raw(nodePort, '/api/account/server-layout', 'PUT', nodeUser.cookie, numericLayout(folderIds)),
+    raw(rustPort, '/api/account/server-layout', 'PUT', rustUser.cookie, numericLayout(folderIds)),
+  ]);
+  assert.equal(
+    nodeNumericLayout.status,
+    200,
+    `Node numeric layout failed: ${JSON.stringify(nodeNumericLayout.body)}`,
+  );
+  assert.equal(
+    rustNumericLayout.status,
+    200,
+    `Rust numeric layout failed: ${JSON.stringify(rustNumericLayout.body)}`,
+  );
+  assert.deepEqual(rustNumericLayout.body, nodeNumericLayout.body);
+  assert.deepEqual(
+    rustNumericLayout.body.serverLayout.items.map((item) => item.name),
+    ['1', '0', '12345678901234567000'],
+  );
+  console.log('ok  profile server layout numeric names match');
+}
+
 const scenarios = [
   { label: 'default config', env: {} },
   {
@@ -1374,6 +1815,7 @@ try {
         await compareEmailFlows(nodePort, rustPort, cleanupUsernames);
         await compareRecoveryFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareSettingsFlows(nodePort, rustPort, cleanupUsernames, stamp);
+        await compareProfileFlows(nodePort, rustPort, cleanupUsernames, stamp);
       }
     } finally {
       await Promise.all([stopServer(nodeServer), stopServer(rustServer)]);

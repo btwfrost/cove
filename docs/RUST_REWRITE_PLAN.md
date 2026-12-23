@@ -12,8 +12,9 @@ answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `POST /api/me/email`, `POST /api/me/email/resend`, `DELETE /api/me/email`,
 `POST /api/me/email/verify`, `POST /api/me/password`,
 `GET/POST /api/me/recovery-codes`, `GET /api/limits`,
-`POST /api/invites/shared`, `GET/DELETE /api/account/sessions` and
-`DELETE /api/account/sessions/{id}`, checks PostgreSQL when
+`POST /api/invites/shared`, `GET/DELETE /api/account/sessions`,
+`DELETE /api/account/sessions/{id}`, `PATCH /api/me`,
+`PUT /api/account/appearance` and `PUT /api/account/server-layout`, checks PostgreSQL when
 `DATABASE_URL` is set, and applies the shared SQL migrations at startup
 through `cove-db`. `cove-db` embeds `server/migrations`
 with Node's exact file filter, writes the same `schema_migrations` rows and
@@ -47,20 +48,31 @@ verification with conflict recheck, background email-changed notice and
 password-reset cleanup, signed-in password change that keeps the current
 session and clears other sessions/challenges/resets, account recovery-code
 listing and replacement, signed-in device list and revocation, onboarding
-dismiss, invite-shared marker and usage limits. Password changes and session
+dismiss, invite-shared marker and usage limits. Rust profile edits now match
+Node sequential field updates for display name, status, accent, bio and
+custom status, media UUID ownership and kind checks for avatar, banner and
+background, old background row removal, appearance theme/background/dim
+cleaning, and server-layout guild filtering, folder cleaning and stored JSON.
+Profile updates do not emit `user:update` socket events, and removing a
+background row does not delete the stored R2 object because the Rust storage
+client is not ported. The new profile routes also follow the Node JSON body
+rules and JavaScript value coercion tested in parity; a length cap that cuts
+an astral character in the middle stores U+FFFD where Node keeps a lone
+UTF-16 surrogate. Password changes and session
 revocation update the database but do not close open realtime sockets or
 notify peers because the Rust hub is not ported. CI runs `cargo fmt`, `cargo clippy` and
 `cargo test` with a Postgres service, then has Node accept the Rust-migrated
 database and compares live Node and Rust `/api/config`, `/api/me`, login, 2FA,
 logout, names policy, sign-up, verify/resend, forgot/reset, recovery-code,
-account security and sessions answers and database state. Rust tests cover Turnstile against a mock server,
+account security, sessions, profile edits, appearance and server-layout
+answers and database state. Rust tests cover Turnstile against a mock server,
 Brevo payload and success/rejected/unanswered sends against a mock server with
 `mail_health` checks, and expired, capped, suspended, unverified, limited,
 suspended-session and 2FA-protected account edge cases; they do not send a
-live Brevo message. Remaining auth/account work includes profile edits,
-appearance and server-layout writes with media ownership, realtime socket
-closure and the Node mail health cache,
-failure alerts and sender list check. The rest of the API and the later phases
+live Brevo message. Remaining account work includes media upload, read and
+serve routes, stored R2 object deletion, profile update realtime events,
+realtime socket closure and the Node mail health cache, failure alerts and
+sender list check. The rest of the API and the later phases
 below are not built yet. The product still runs on TypeScript/React, Node.js
 and Electron, and no Rust claim is on the site or forum.
 
@@ -142,11 +154,14 @@ Order by user risk:
      email/debug codes and transaction-based session revocation. Two-factor
      setup/enable/disable, email change with verification and notice,
      signed-in password change, recovery-code status/replacement, device
-     session list/revocation, onboarding dismiss, invite-shared marker and
-     usage limits are now ported with HTTP and database parity. Profile
-     edits (`PATCH /api/me`), appearance/server-layout writes and media
-     ownership, realtime socket close on logout/password/device changes, and
-     the Node mail health cache/alerts are still Node only.
+     session list/revocation, onboarding dismiss, invite-shared marker,
+     usage limits, profile edits (`PATCH /api/me`), appearance and
+     server-layout writes are now ported with HTTP and database parity,
+     including media UUID ownership/kind checks and background row cleanup.
+     Profile `user:update` socket events, media upload/read/serve routes,
+     stored R2 object deletion, realtime socket close on logout/password/
+     device changes, and the Node mail health cache/alerts are still Node
+     only.
 2. Guilds, roles, permissions, channels, messages, reactions, pins, polls,
    threads, forums, search, uploads.
 3. Direct messages, group DMs, requests, invites, blocks, push subscriptions
