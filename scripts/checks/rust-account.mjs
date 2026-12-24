@@ -4094,7 +4094,7 @@ async function seedGuildWorkspace(cleanupUsernames, stamp, label) {
   const makeUser = async (kind, bot = false) => {
     const suffix = crypto.randomBytes(2).toString('hex');
     const username = `gf${label}${kind}${tag}${suffix}`;
-    const id = `rust-gf-${label}-${kind}-${stamp}-${tag}-${suffix}`;
+    const id = crypto.randomUUID();
     const token = `gf-token-${label}-${kind}-${stamp}-${tag}-${suffix}`;
     cleanupUsernames.push(username);
     await client.query(
@@ -4326,6 +4326,11 @@ const FLOW_TIMESTAMP_KEYS = new Set([
   'forumPinnedAt',
   'timeoutUntil',
   'lastSeenAt',
+  'savedAt',
+  'lastReadAt',
+  'requestedAt',
+  'lastActivityAt',
+  'at',
 ]);
 
 function flowLabel(ws, id) {
@@ -5058,6 +5063,496 @@ function messageNormalizeValue(ws, value) {
     return typeof entry === 'string' ? replaceText(entry) : entry;
   };
   return withFlowValues(ws, replaceWalk(value));
+}
+
+function dmNormalizeValue(ws, value) {
+  const replace = (entry, key) => {
+    if (Array.isArray(entry)) return entry.map((item) => replace(item, ''));
+    if (entry && typeof entry === 'object') {
+      const out = {};
+      for (const [entryKey, entryValue] of Object.entries(entry)) {
+        if (
+          entryKey === 'code' &&
+          typeof entryValue === 'string' &&
+          /^[A-Za-z0-9_-]{12}$/.test(entryValue)
+        ) {
+          out[entryKey] = '<dm-link>';
+        } else if (
+          entryKey === 'path' &&
+          typeof entryValue === 'string' &&
+          /^\/dm-invite\/[A-Za-z0-9_-]{12}$/.test(entryValue)
+        ) {
+          out[entryKey] = '/dm-invite/<dm-link>';
+        } else {
+          out[entryKey] = replace(entryValue, entryKey);
+        }
+      }
+      return out;
+    }
+    if (
+      typeof entry === 'string' &&
+      key === 'path' &&
+      /^\/dm-invite\/[A-Za-z0-9_-]{12}$/.test(entry)
+    ) {
+      return '/dm-invite/<dm-link>';
+    }
+    return entry;
+  };
+  return messageNormalizeValue(ws, replace(value, ''));
+}
+
+async function compareExtraMessageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const nodeWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'exn');
+  const rustWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'exr');
+  const wsFor = (side) => (side === 'node' ? nodeWs : rustWs);
+  const pause = (ms = 12) => new Promise((resolve) => setTimeout(resolve, ms));
+  const call = (label, method, pathFn, options = {}) => {
+    const { who = 'owner', body, nodeBody, rustBody, signedOut = false, normalize: custom } =
+      options;
+    return compareSides(
+      label,
+      method,
+      typeof pathFn === 'function' ? pathFn(nodeWs) : pathFn,
+      typeof pathFn === 'function' ? pathFn(rustWs) : pathFn,
+      {
+        nodeHeaders: signedOut ? {} : { cookie: nodeWs[who].cookie },
+        rustHeaders: signedOut ? {} : { cookie: rustWs[who].cookie },
+        body,
+        nodeBody,
+        rustBody,
+        normalize: custom ?? ((value, side) => messageNormalizeValue(wsFor(side), value)),
+      },
+    );
+  };
+  const markIds = (label, nodeValue, rustValue) => {
+    assert.match(nodeValue, UUID_RE, `${label}: Node id`);
+    assert.match(rustValue, UUID_RE, `${label}: Rust id`);
+    nodeWs.known[nodeValue] = label;
+    rustWs.known[rustValue] = label;
+    nodeWs[label] = nodeValue;
+    rustWs[label] = rustValue;
+  };
+  const channelPath = (key, suffix = '') => (ws) => `/api/channels/${ws[key]}${suffix}`;
+  const messagePath = (key, suffix = '') => (ws) => `/api/messages/${ws[key]}${suffix}`;
+  const seedAt = Date.now() - 200_000;
+  for (const ws of [nodeWs, rustWs]) {
+    await client.query(
+      'INSERT INTO guild_rule_acceptances (guild_id, user_id, accepted_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+      [ws.guildId, ws.member.id, seedAt],
+    );
+    const pair = [ws.owner.id, ws.member.id].sort();
+    ws.dmId = crypto.randomUUID();
+    ws.dmMsg = crypto.randomUUID();
+    await client.query(
+      'INSERT INTO dms (id, user_a, user_b, is_group, created_at) VALUES ($1, $2, $3, FALSE, $4)',
+      [ws.dmId, pair[0], pair[1], seedAt],
+    );
+    await client.query(
+      'INSERT INTO dm_members (dm_id, user_id, joined_at) VALUES ($1, $2, $3), ($1, $4, $5)',
+      [ws.dmId, pair[0], seedAt, pair[1], seedAt + 1],
+    );
+    await client.query(
+      "INSERT INTO dm_messages (id, dm_id, author_id, content, created_at) VALUES ($1, $2, $3, 'Saved dm body', $4)",
+      [ws.dmMsg, ws.dmId, ws.member.id, seedAt + 10],
+    );
+    ws.dmSearchMsg = crypto.randomUUID();
+    await client.query(
+      "INSERT INTO dm_messages (id, dm_id, author_id, content, created_at) VALUES ($1, $2, $3, 'Needle in a private chat', $4)",
+      [ws.dmSearchMsg, ws.dmId, ws.member.id, seedAt + 11],
+    );
+    ws.searchMsg1 = crypto.randomUUID();
+    ws.searchMsg2 = crypto.randomUUID();
+    ws.hiddenMsg = crypto.randomUUID();
+    ws.normalMsg = crypto.randomUUID();
+    ws.oldSearchMsg = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO messages (id, channel_id, author_id, content, created_at) VALUES
+         ($1, $2, $3, 'Needle in the first haystack https://example.com/one', $4),
+         ($5, $2, $6, 'Second needle from owner', $7),
+         ($8, $9, $6, 'Hidden needle nobody sees', $10),
+         ($11, $2, $6, 'Saved channel body', $12),
+         ($13, $2, $6, 'Relic from long ago', $14)`,
+      [
+        ws.searchMsg1,
+        ws.generalId,
+        ws.member.id,
+        seedAt + 20,
+        ws.searchMsg2,
+        ws.owner.id,
+        seedAt + 21,
+        ws.hiddenMsg,
+        ws.hiddenId,
+        seedAt + 22,
+        ws.normalMsg,
+        seedAt + 23,
+        ws.oldSearchMsg,
+        Date.now() - 400 * 24 * 60 * 60 * 1000,
+      ],
+    );
+  }
+  for (const key of [
+    'dmId',
+    'dmMsg',
+    'dmSearchMsg',
+    'searchMsg1',
+    'searchMsg2',
+    'hiddenMsg',
+    'normalMsg',
+    'oldSearchMsg',
+  ]) {
+    markIds(`<extra-${key}>`, nodeWs[key], rustWs[key]);
+  }
+
+  /* polls */
+  await call('poll create signed out', 'POST', channelPath('generalId', '/polls'), {
+    signedOut: true,
+    body: { question: 'Q', options: ['A', 'B'] },
+  });
+  const pollCreated = await call('poll create', 'POST', channelPath('generalId', '/polls'), {
+    who: 'owner',
+    body: {
+      question: '  Best  snack? ',
+      options: ['  Chips ', { text: 'Fruit' }],
+      durationHours: 1,
+    },
+  });
+  markIds('<poll-msg>', pollCreated.node.body.message.id, pollCreated.rust.body.message.id);
+  nodeWs.pollMsg = pollCreated.node.body.message.id;
+  rustWs.pollMsg = pollCreated.rust.body.message.id;
+  for (const [side, body] of [
+    ['Node', pollCreated.node.body],
+    ['Rust', pollCreated.rust.body],
+  ]) {
+    assert.equal(body.message.content, 'Best  snack?', `${side} poll content`);
+    assert.deepEqual(
+      body.message.poll.options.map((option) => option.text),
+      ['Chips', 'Fruit'],
+      `${side} poll options`,
+    );
+    assert.equal(body.message.poll.totalVotes, 0, `${side} poll votes`);
+    assert.equal(body.message.poll.closed, false, `${side} poll closed`);
+  }
+  const pollErrors = [
+    ['poll create no question', { question: '  ', options: ['A', 'B'] }],
+    ['poll create one option', { question: 'Q', options: ['A'] }],
+    [
+      'poll create eleven options',
+      { question: 'Q', options: Array.from({ length: 11 }, (_, index) => `o${index}`) },
+    ],
+    ['poll create empty option', { question: 'Q', options: ['A', '  '] }],
+    ['poll create long option', { question: 'Q', options: ['A', 'b'.repeat(56)] }],
+    ['poll create duplicate options', { question: 'Q', options: ['Tea', ' tea '] }],
+    ['poll create long question', { question: 'q'.repeat(301), options: ['A', 'B'] }],
+    ['poll create bad duration', { question: 'Q', options: ['A', 'B'], durationHours: 2 }],
+    ['poll create fraction duration', { question: 'Q', options: ['A', 'B'], durationHours: 1.5 }],
+    ['poll create null options', { question: 'Q', options: null }],
+  ];
+  for (const [label, body] of pollErrors) {
+    await call(label, 'POST', channelPath('generalId', '/polls'), { who: 'owner', body });
+  }
+  await call('poll create voice channel', 'POST', channelPath('voiceId', '/polls'), {
+    who: 'owner',
+    body: { question: 'Q', options: ['A', 'B'] },
+  });
+  await call('poll create forum channel', 'POST', channelPath('forumId', '/polls'), {
+    who: 'owner',
+    body: { question: 'Q', options: ['A', 'B'] },
+  });
+  await call('poll create hidden member', 'POST', channelPath('hiddenId', '/polls'), {
+    who: 'member',
+    body: { question: 'Q', options: ['A', 'B'] },
+  });
+  await call('poll create outsider', 'POST', channelPath('generalId', '/polls'), {
+    who: 'outsider',
+    body: { question: 'Q', options: ['A', 'B'] },
+  });
+  const votePath = messagePath('pollMsg', '/poll/vote');
+  await call('poll vote signed out', 'POST', votePath, {
+    signedOut: true,
+    body: { optionIndex: 0 },
+  });
+  const voteOne = await call('poll vote owner', 'POST', votePath, {
+    who: 'owner',
+    body: { optionIndex: 0 },
+  });
+  assert.equal(voteOne.rust.body.message.poll.myVote, 0, 'poll vote myVote');
+  assert.equal(voteOne.rust.body.message.poll.totalVotes, 1, 'poll vote total');
+  await call('poll vote move', 'POST', votePath, { who: 'owner', body: { optionIndex: 1 } });
+  await call('poll vote member', 'POST', votePath, { who: 'member', body: { optionIndex: 1 } });
+  await call('poll vote string index', 'POST', votePath, {
+    who: 'member',
+    body: { optionIndex: '0' },
+  });
+  await call('poll vote out of range', 'POST', votePath, {
+    who: 'owner',
+    body: { optionIndex: 2 },
+  });
+  await call('poll vote fractional', 'POST', votePath, {
+    who: 'owner',
+    body: { optionIndex: 0.5 },
+  });
+  await call('poll vote remove', 'POST', votePath, {
+    who: 'owner',
+    body: { optionIndex: 0, remove: true },
+  });
+  await call('poll vote remove non-true', 'POST', votePath, {
+    who: 'owner',
+    body: { optionIndex: 0, remove: 'true' },
+  });
+  await call('poll vote not a poll', 'POST', messagePath('normalMsg', '/poll/vote'), {
+    who: 'owner',
+    body: { optionIndex: 0 },
+  });
+  await call('poll vote outsider', 'POST', votePath, {
+    who: 'outsider',
+    body: { optionIndex: 0 },
+  });
+  await call('poll message page', 'GET', channelPath('generalId', '/messages'));
+
+  /* forums */
+  await call('forum posts signed out', 'GET', channelPath('forumId', '/forum-posts'), {
+    signedOut: true,
+  });
+  const forumEmpty = await call('forum posts empty', 'GET', channelPath('forumId', '/forum-posts'));
+  for (const [side, body] of [
+    ['Node', forumEmpty.node.body],
+    ['Rust', forumEmpty.rust.body],
+  ]) {
+    assert.deepEqual(body.posts, [], `${side} forum empty`);
+    assert.deepEqual(body.tags, ['Help', 'News'], `${side} forum tags`);
+    assert.equal(body.sort, 'active', `${side} forum sort`);
+    assert.equal(body.tag, null, `${side} forum tag`);
+  }
+  const forumCreated = await call('forum post create', 'POST', channelPath('forumId', '/forum-posts'), {
+    who: 'owner',
+    body: { title: '  First   post ', content: ' Body here ', tags: ['help'] },
+  });
+  markIds('<forum-post>', forumCreated.node.body.post.id, forumCreated.rust.body.post.id);
+  nodeWs.forumPost = forumCreated.node.body.post.id;
+  rustWs.forumPost = forumCreated.rust.body.post.id;
+  for (const [side, body] of [
+    ['Node', forumCreated.node.body],
+    ['Rust', forumCreated.rust.body],
+  ]) {
+    assert.deepEqual(body.post, body.message, `${side} forum post mirrors message`);
+    assert.equal(body.post.forumTitle, 'First post', `${side} forum title`);
+    assert.deepEqual(body.post.forumTags, ['Help'], `${side} forum post tags`);
+  }
+  const forumErrors = [
+    ['forum post signed out', 'POST', channelPath('forumId', '/forum-posts'), { signedOut: true, body: { title: 'No', content: 'x' } }],
+    ['forum post outsider', 'POST', channelPath('forumId', '/forum-posts'), { who: 'outsider', body: { title: 'No', content: 'x' } }],
+    ['forum post on text channel', 'POST', channelPath('generalId', '/forum-posts'), { body: { title: 'No', content: 'x' } }],
+    ['forum post short title', 'POST', channelPath('forumId', '/forum-posts'), { body: { title: 'x', content: 'Body' } }],
+    ['forum post angle title', 'POST', channelPath('forumId', '/forum-posts'), { body: { title: 'Bad <title>', content: 'Body' } }],
+    ['forum post empty body', 'POST', channelPath('forumId', '/forum-posts'), { body: { title: 'Good title', content: '  ' } }],
+    ['forum post unknown tag', 'POST', channelPath('forumId', '/forum-posts'), { body: { title: 'Good title', content: 'Body', tags: ['nope'] } }],
+    ['forum post string tags', 'POST', channelPath('forumId', '/forum-posts'), { body: { title: 'Good title', content: 'Body', tags: 'Help' } }],
+    ['forum meta unknown post', 'PATCH', `/api/messages/${crypto.randomUUID()}/forum-meta`, { body: { title: 'Nope' } }],
+    ['forum meta non-forum', 'PATCH', messagePath('normalMsg', '/forum-meta'), { body: { title: 'Nope' } }],
+    ['forum meta empty body', 'PATCH', messagePath('forumPost', '/forum-meta'), { body: {} }],
+    ['forum meta short title', 'PATCH', messagePath('forumPost', '/forum-meta'), { body: { title: 'x' } }],
+    ['forum meta member rename other', 'PATCH', messagePath('forumPost', '/forum-meta'), { who: 'member', body: { title: 'Not mine' } }],
+    ['forum meta member lock', 'PATCH', messagePath('forumPost', '/forum-meta'), { who: 'member', body: { locked: true } }],
+    ['forum meta member pin', 'PATCH', messagePath('forumPost', '/forum-meta'), { who: 'member', body: { pinned: true } }],
+  ];
+  for (const [label, method, pathFn, options] of forumErrors) {
+    await call(label, method, pathFn, options);
+  }
+  const memberPost = await call('forum post member create', 'POST', channelPath('forumId', '/forum-posts'), {
+    who: 'member',
+    body: { title: 'Member post', content: 'Member body', tags: [] },
+  });
+  markIds('<forum-member-post>', memberPost.node.body.post.id, memberPost.rust.body.post.id);
+  nodeWs.memberPost = memberPost.node.body.post.id;
+  rustWs.memberPost = memberPost.rust.body.post.id;
+  await call('forum meta owner title', 'PATCH', messagePath('forumPost', '/forum-meta'), {
+    body: { title: 'Renamed post' },
+  });
+  await call('forum meta owner tags', 'PATCH', messagePath('forumPost', '/forum-meta'), {
+    body: { tags: ['Help', 'News', 'help'] },
+  });
+  await call('forum meta owner lock', 'PATCH', messagePath('forumPost', '/forum-meta'), {
+    body: { locked: true },
+  });
+  await call('forum meta owner unlock', 'PATCH', messagePath('forumPost', '/forum-meta'), {
+    body: { locked: false },
+  });
+  await call('forum meta owner pin', 'PATCH', messagePath('forumPost', '/forum-meta'), {
+    body: { pinned: true },
+  });
+  await call('forum meta owner pin again', 'PATCH', messagePath('forumPost', '/forum-meta'), {
+    body: { pinned: true },
+  });
+  await call('forum meta owner unpin', 'PATCH', messagePath('forumPost', '/forum-meta'), {
+    body: { pinned: false },
+  });
+  await call('forum meta member own title', 'PATCH', messagePath('memberPost', '/forum-meta'), {
+    who: 'member',
+    body: { title: 'Member renamed' },
+  });
+  await call('forum meta owner rename member post', 'PATCH', messagePath('memberPost', '/forum-meta'), {
+    body: { title: 'Owner renamed' },
+  });
+  for (const [label, suffix] of [
+    ['forum list default', ''],
+    ['forum list new', '?sort=new'],
+    ['forum list active', '?sort=active'],
+    ['forum list weird sort', '?sort=old'],
+    ['forum list tag', '?tag=help'],
+    ['forum list tag upper', '?tag=HELP&sort=new'],
+    ['forum list unknown tag', '?tag=missing'],
+  ]) {
+    await call(label, 'GET', channelPath('forumId', `/forum-posts${suffix}`));
+  }
+  await call('forum posts hidden member', 'GET', channelPath('hiddenId', '/forum-posts'), {
+    who: 'member',
+  });
+
+  /* channel read and typing */
+  await call('channel read signed out', 'POST', channelPath('generalId', '/read'), {
+    signedOut: true,
+    body: { at: 12345 },
+  });
+  await call('channel read owner explicit', 'POST', channelPath('generalId', '/read'), {
+    body: { at: seedAt + 999 },
+  });
+  await call('channel read owner empty', 'POST', channelPath('generalId', '/read'), {
+    body: {},
+  });
+  await call('channel read member string', 'POST', channelPath('generalId', '/read'), {
+    who: 'member',
+    body: { at: '123456789' },
+  });
+  await call('channel read member null', 'POST', channelPath('generalId', '/read'), {
+    who: 'member',
+    body: { at: null },
+  });
+  await call('channel read hidden member', 'POST', channelPath('hiddenId', '/read'), {
+    who: 'member',
+    body: { at: 1 },
+  });
+  await call('channel read unknown', 'POST', `/api/channels/${crypto.randomUUID()}/read`, {
+    body: { at: 1 },
+  });
+  await call('channel typing signed out', 'POST', channelPath('generalId', '/typing'), {
+    signedOut: true,
+  });
+  await call('channel typing owner', 'POST', channelPath('generalId', '/typing'));
+  await call('channel typing member', 'POST', channelPath('generalId', '/typing'), {
+    who: 'member',
+  });
+  await call('channel typing hidden member', 'POST', channelPath('hiddenId', '/typing'), {
+    who: 'member',
+  });
+  await call('channel typing unknown', 'POST', `/api/channels/${crypto.randomUUID()}/typing`);
+
+  /* message search */
+  await call('search signed out', 'GET', '/api/search/messages?q=needle', { signedOut: true });
+  const searchCalls = [
+    ['search short query', '/api/search/messages?q=n'],
+    ['search empty query', '/api/search/messages?q='],
+    ['search no query', '/api/search/messages'],
+    ['search text', '/api/search/messages?q=needle'],
+    ['search case', '/api/search/messages?q=NEEDLE'],
+    ['search zero results', '/api/search/messages?q=zzzznotfound'],
+    ['search from member', `/api/search/messages?q=${encodeURIComponent('needle from:member')}`],
+    ['search from me', `/api/search/messages?q=${encodeURIComponent('needle from:me')}`],
+    ['search in general', `/api/search/messages?q=${encodeURIComponent('needle in:general')}`],
+    ['search has link', `/api/search/messages?q=${encodeURIComponent('has:link')}`],
+    ['search before old', `/api/search/messages?q=${encodeURIComponent('needle before:2020-01-01')}`],
+    ['search after old', `/api/search/messages?q=${encodeURIComponent('needle after:2020-01-01')}`],
+    ['search bad has', `/api/search/messages?q=${encodeURIComponent('has:gif')}`],
+    ['search empty from', `/api/search/messages?q=${encodeURIComponent('from:')}`],
+    ['search empty in', `/api/search/messages?q=${encodeURIComponent('in:')}`],
+    ['search bad date', `/api/search/messages?q=${encodeURIComponent('before:2026-13-01')}`],
+    ['search reversed dates', `/api/search/messages?q=${encodeURIComponent('after:2026-02-01 before:2026-01-01')}`],
+  ];
+  for (const [label, pathname] of searchCalls) {
+    await call(label, 'GET', pathname);
+  }
+  const searchDm = await call('search dm hit', 'GET', '/api/search/messages?q=needle');
+  for (const [side, ws, body] of [
+    ['Node', nodeWs, searchDm.node.body],
+    ['Rust', rustWs, searchDm.rust.body],
+  ]) {
+    assert.equal(
+      body.results.filter((row) => row.dmId === ws.dmId).length,
+      1,
+      `${side} search returns the DM hit`,
+    );
+    assert.equal(
+      body.results.find((row) => row.dmId === ws.dmId)?.id,
+      ws.dmSearchMsg,
+      `${side} search returns the DM hit id`,
+    );
+  }
+  const updatePlan = (plan) =>
+    client.query('UPDATE users SET plan = $1 WHERE id = ANY($2::text[])', [
+      plan,
+      [nodeWs.owner.id, rustWs.owner.id],
+    ]);
+  await call('search old outside free window', 'GET', '/api/search/messages?q=relic');
+  await updatePlan('plus');
+  const searchPlus = await call(
+    'search old inside plus window',
+    'GET',
+    '/api/search/messages?q=relic',
+  );
+  for (const [side, body] of [
+    ['Node', searchPlus.node.body],
+    ['Rust', searchPlus.rust.body],
+  ]) {
+    assert.equal(body.results.length, 1, `${side} plus window finds the old message`);
+  }
+  await updatePlan('pro');
+  const searchPro = await call('search old inside pro window', 'GET', '/api/search/messages?q=relic');
+  for (const [side, body] of [
+    ['Node', searchPro.node.body],
+    ['Rust', searchPro.rust.body],
+  ]) {
+    assert.equal(body.results.length, 1, `${side} pro window finds the old message`);
+  }
+  await updatePlan('free');
+  const searchFreeAgain = await call('search old free again', 'GET', '/api/search/messages?q=relic');
+  for (const [side, body] of [
+    ['Node', searchFreeAgain.node.body],
+    ['Rust', searchFreeAgain.rust.body],
+  ]) {
+    assert.equal(body.results.length, 0, `${side} free window hides the old message again`);
+  }
+  await call('search member text', 'GET', '/api/search/messages?q=needle', { who: 'member' });
+  await call('search in one channel', 'GET', (ws) => `/api/search/messages?q=needle&channelId=${ws.generalId}`);
+  await call('search in one channel with in', 'GET', (ws) => `/api/search/messages?q=${encodeURIComponent('needle in:general')}&channelId=${ws.generalId}`);
+  await call('search in one channel mismatch', 'GET', (ws) => `/api/search/messages?q=${encodeURIComponent('needle in:welcome')}&channelId=${ws.generalId}`);
+  await call('search in general skips dms', 'GET', (ws) => `/api/search/messages?q=${encodeURIComponent('needle in:general')}`);
+  await call('search channelId hidden member', 'GET', (ws) => `/api/search/messages?q=needle&channelId=${ws.hiddenId}`, { who: 'member' });
+  await call('search channelId unknown', 'GET', `/api/search/messages?q=needle&channelId=${crypto.randomUUID()}`);
+
+  /* saved messages */
+  await call('saved signed out', 'GET', '/api/saved', { signedOut: true });
+  await call('save signed out', 'PUT', messagePath('normalMsg', '/save'), { signedOut: true });
+  await call('saved empty', 'GET', '/api/saved');
+  await call('save unknown message', 'PUT', `/api/messages/${crypto.randomUUID()}/save`);
+  await call('save hidden member', 'PUT', messagePath('hiddenMsg', '/save'), { who: 'member' });
+  await call('save dm message outsider', 'PUT', `/api/dm-messages/${crypto.randomUUID()}/save`, { who: 'outsider' });
+  const savedChannel = await call('save channel message', 'PUT', messagePath('normalMsg', '/save'));
+  assert.equal(savedChannel.rust.body.alreadySaved, false, 'save channel alreadySaved');
+  const savedChannelAgain = await call('save channel message again', 'PUT', messagePath('normalMsg', '/save'));
+  assert.equal(savedChannelAgain.rust.body.alreadySaved, true, 'save channel repeat');
+  await pause(5);
+  const savedDm = await call('save dm message', 'PUT', (ws) => `/api/dm-messages/${ws.dmMsg}/save`);
+  assert.equal(savedDm.rust.body.alreadySaved, false, 'save dm alreadySaved');
+  await pause(5);
+  await call('saved list both', 'GET', '/api/saved');
+  await call('saved list member', 'GET', '/api/saved', { who: 'member' });
+  await call('unsave channel message', 'DELETE', messagePath('normalMsg', '/save'));
+  await call('unsave channel message again', 'DELETE', messagePath('normalMsg', '/save'));
+  await call('unsave dm message', 'DELETE', (ws) => `/api/dm-messages/${ws.dmMsg}/save`);
+  await call('unsave dm outsider', 'DELETE', `/api/dm-messages/${crypto.randomUUID()}/save`, {
+    who: 'outsider',
+  });
+  await call('saved list empty', 'GET', '/api/saved');
+  console.log('ok  polls, forums, activity, search and saved routes: Node and Rust match');
 }
 
 async function compareMessageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
@@ -6568,6 +7063,391 @@ async function compareGuildFlows(nodePort, rustPort, cleanupUsernames, stamp) {
   console.log('ok  guild and role routes: Node and Rust match');
 }
 
+async function compareAssetAutoModFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const nodeWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'asn');
+  const rustWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'asr');
+  const wsFor = (side) => (side === 'node' ? nodeWs : rustWs);
+  const call = (label, method, pathFn, options = {}) => {
+    const { who = 'owner', body, nodeBody, rustBody, signedOut = false } = options;
+    return compareSides(
+      label,
+      method,
+      typeof pathFn === 'function' ? pathFn(nodeWs) : pathFn,
+      typeof pathFn === 'function' ? pathFn(rustWs) : pathFn,
+      {
+        nodeHeaders: signedOut ? {} : { cookie: nodeWs[who].cookie },
+        rustHeaders: signedOut ? {} : { cookie: rustWs[who].cookie },
+        body,
+        nodeBody,
+        rustBody,
+        normalize: (value, side) => messageNormalizeValue(wsFor(side), value),
+      },
+    );
+  };
+  const markIds = (label, nodeValue, rustValue) => {
+    assert.match(nodeValue, UUID_RE, `${label}: Node id`);
+    assert.match(rustValue, UUID_RE, `${label}: Rust id`);
+    nodeWs.known[nodeValue] = label;
+    rustWs.known[rustValue] = label;
+  };
+  const automodPath = (ws) => `/api/guilds/${ws.guildId}/automod`;
+  const rulePath = (key) => (ws) => `/api/guilds/${ws.guildId}/automod/${ws[key]}`;
+  const emojiPath = (ws) => `/api/guilds/${ws.guildId}/emojis`;
+  const emojiItemPath = (key) => (ws) => `/api/guilds/${ws.guildId}/emojis/${ws[key]}`;
+  const stickerPath = (ws) => `/api/guilds/${ws.guildId}/stickers`;
+  const stickerItemPath = (key) => (ws) => `/api/guilds/${ws.guildId}/stickers/${ws[key]}`;
+  const soundPath = (ws) => `/api/guilds/${ws.guildId}/sounds`;
+  const soundItemPath = (key) => (ws) => `/api/guilds/${ws.guildId}/sounds/${ws[key]}`;
+  const addMedia = async (ws, owner, kind, mime, size, label) => {
+    const id = crypto.randomUUID();
+    await client.query(
+      'INSERT INTO media (id, owner_id, kind, mime, size, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+      [id, owner.id, kind, mime, size, Date.now()],
+    );
+    ws.known[`/api/media/${id}`] = label;
+    return id;
+  };
+  const mediaCount = async (id) => {
+    const result = await client.query('SELECT count(*)::int AS n FROM media WHERE id = $1', [id]);
+    return result.rows[0].n;
+  };
+  for (const ws of [nodeWs, rustWs]) {
+    ws.emojiNewMedia = await addMedia(ws, ws.owner, 'emoji', 'image/png', 20, '<url-emoji-new>');
+    ws.emojiWrongKind = await addMedia(ws, ws.owner, 'message', 'image/png', 20, '<url-emoji-kind>');
+    ws.emojiAudio = await addMedia(ws, ws.owner, 'emoji', 'audio/mpeg', 20, '<url-emoji-audio>');
+    ws.memberEmojiMedia = await addMedia(ws, ws.member, 'emoji', 'image/png', 20, '<url-emoji-member>');
+    ws.stickerNewMedia = await addMedia(ws, ws.owner, 'sticker', 'image/png', 20, '<url-sticker-new>');
+    ws.stickerWrongKind = await addMedia(ws, ws.owner, 'emoji', 'image/png', 20, '<url-sticker-kind>');
+    ws.stickerAudio = await addMedia(ws, ws.owner, 'sticker', 'audio/mpeg', 20, '<url-sticker-audio>');
+    ws.soundNewMedia = await addMedia(ws, ws.owner, 'sound', 'audio/mpeg', 20, '<url-sound-new>');
+    ws.soundWrongKind = await addMedia(ws, ws.owner, 'emoji', 'audio/mpeg', 20, '<url-sound-kind>');
+    ws.soundImage = await addMedia(ws, ws.owner, 'sound', 'image/png', 20, '<url-sound-image>');
+  }
+
+  /* automod */
+  await call('automod signed out', 'GET', automodPath, { signedOut: true });
+  await call('automod outsider', 'GET', automodPath, { who: 'outsider' });
+  const automodEmpty = await call('automod empty', 'GET', automodPath);
+  assert.deepEqual(automodEmpty.rust.body, { rules: [] }, 'automod empty list');
+  const ruleKeyword = await call('automod create keyword', 'POST', automodPath, {
+    body: { name: 'Bad words', kind: 'keyword', words: ['bad', 'Bad', ' worse '], action: 'block' },
+  });
+  nodeWs.ruleKeyword = ruleKeyword.node.body.rule.id;
+  rustWs.ruleKeyword = ruleKeyword.rust.body.rule.id;
+  markIds('<automod-keyword>', nodeWs.ruleKeyword, rustWs.ruleKeyword);
+  assert.deepEqual(ruleKeyword.rust.body.rule.words, ['bad', 'worse'], 'automod words');
+  assert.equal(ruleKeyword.rust.body.rule.enabled, true, 'automod default enabled');
+  const ruleMentions = await call('automod create mentions', 'POST', automodPath, {
+    body: { name: 'Pings', kind: 'mentions', threshold: '4', action: 'timeout', timeoutMinutes: 300 },
+  });
+  nodeWs.ruleMentions = ruleMentions.node.body.rule.id;
+  rustWs.ruleMentions = ruleMentions.rust.body.rule.id;
+  markIds('<automod-mentions>', nodeWs.ruleMentions, rustWs.ruleMentions);
+  const ruleLink = await call('automod create link', 'POST', automodPath, {
+    body: { name: 'Links', kind: 'link', action: 'alert', enabled: false },
+  });
+  nodeWs.ruleLink = ruleLink.node.body.rule.id;
+  rustWs.ruleLink = ruleLink.rust.body.rule.id;
+  markIds('<automod-link>', nodeWs.ruleLink, rustWs.ruleLink);
+  assert.equal(ruleLink.rust.body.rule.enabled, false, 'automod link disabled');
+  assert.equal(ruleLink.rust.body.rule.timeoutMinutes, null, 'automod no timeout');
+  const automodErrors = [
+    ['automod create signed out', 'POST', automodPath, { signedOut: true, body: { name: 'X', kind: 'link', action: 'block' } }],
+    ['automod create member', 'POST', automodPath, { who: 'member', body: { name: 'X', kind: 'link', action: 'block' } }],
+    ['automod create outsider', 'POST', automodPath, { who: 'outsider', body: { name: 'X', kind: 'link', action: 'block' } }],
+    ['automod create no name', 'POST', automodPath, { body: { kind: 'link', action: 'block' } }],
+    ['automod create bad name', 'POST', automodPath, { body: { name: 'Bad <name>', kind: 'link', action: 'block' } }],
+    ['automod create bad kind', 'POST', automodPath, { body: { name: 'X', kind: 'nope', action: 'block' } }],
+    ['automod create bad action', 'POST', automodPath, { body: { name: 'X', kind: 'link', action: 'nope' } }],
+    ['automod create empty words', 'POST', automodPath, { body: { name: 'X', kind: 'keyword', words: ' , ', action: 'block' } }],
+    ['automod create bad threshold low', 'POST', automodPath, { body: { name: 'X', kind: 'mentions', threshold: 1, action: 'block' } }],
+    ['automod create bad threshold high', 'POST', automodPath, { body: { name: 'X', kind: 'mentions', threshold: 26, action: 'block' } }],
+    ['automod create bad threshold fraction', 'POST', automodPath, { body: { name: 'X', kind: 'mentions', threshold: 2.5, action: 'block' } }],
+    ['automod create bad timeout', 'POST', automodPath, { body: { name: 'X', kind: 'link', action: 'timeout', timeoutMinutes: 5 } }],
+    ['automod patch member', 'PATCH', rulePath('ruleKeyword'), { who: 'member', body: { name: 'X' } }],
+    ['automod patch outsider', 'PATCH', rulePath('ruleKeyword'), { who: 'outsider', body: { name: 'X' } }],
+    ['automod patch unknown', 'PATCH', `/api/guilds/${crypto.randomUUID()}/automod/${crypto.randomUUID()}`, { body: { name: 'X' } }],
+    ['automod delete member', 'DELETE', rulePath('ruleKeyword'), { who: 'member' }],
+    ['automod delete unknown', 'DELETE', `/api/guilds/${crypto.randomUUID()}/automod/${crypto.randomUUID()}`],
+  ];
+  for (const [label, method, pathFn, options] of automodErrors) {
+    await call(label, method, pathFn, options);
+  }
+  // The outsider error is checked against the real guild for non-members.
+  await call('automod patch outsider real', 'PATCH', rulePath('ruleKeyword'), {
+    who: 'outsider',
+    body: { name: 'X' },
+  });
+  await call('automod patch keyword fields', 'PATCH', rulePath('ruleKeyword'), {
+    body: { name: 'Bad phrases', words: ['bad', 'worse', 'worst'], action: 'timeout', timeoutMinutes: 1440 },
+  });
+  await call('automod patch mentions fields', 'PATCH', rulePath('ruleMentions'), {
+    body: { threshold: 8, enabled: false },
+  });
+  await call('automod patch kind without words', 'PATCH', rulePath('ruleLink'), {
+    body: { kind: 'keyword' },
+  });
+  await call('automod patch enabled', 'PATCH', rulePath('ruleLink'), {
+    body: { enabled: true, timeoutMinutes: null },
+  });
+  await call('automod list after edits', 'GET', automodPath);
+  await call('automod delete rule', 'DELETE', rulePath('ruleLink'));
+  await call('automod delete rule again', 'DELETE', rulePath('ruleLink'));
+  await call('automod list after delete', 'GET', automodPath);
+  for (const ws of [nodeWs, rustWs]) {
+    const base = Date.now() + 10;
+    for (let index = 0; index < 23; index += 1) {
+      await client.query(
+        'INSERT INTO guild_automod_rules (id, guild_id, name, kind, words, threshold, action, timeout_minutes, enabled, created_by, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, TRUE, $9, $10)',
+        [crypto.randomUUID(), ws.guildId, `Seed ${index}`, 'link', '', 5, 'alert', null, ws.owner.id, base + index],
+      );
+    }
+  }
+  await call('automod rule limit', 'POST', automodPath, {
+    body: { name: 'One too many', kind: 'link', action: 'block' },
+  });
+
+  /* emojis */
+  await call('emojis signed out', 'GET', emojiPath, { signedOut: true });
+  await call('emojis outsider', 'GET', emojiPath, { who: 'outsider' });
+  await call('emojis member list', 'GET', emojiPath, { who: 'member' });
+  const emojiList = await call('emojis list', 'GET', emojiPath);
+  assert.equal(emojiList.rust.body.emojis.length, 1, 'emoji seed count');
+  await call('emoji create member', 'POST', emojiPath, {
+    who: 'member',
+    nodeBody: { name: 'Party_Time', mediaId: nodeWs.emojiNewMedia },
+    rustBody: { name: 'Party_Time', mediaId: rustWs.emojiNewMedia },
+  });
+  const emojiErrors = [
+    ['emoji create short name', { name: 'x' }],
+    ['emoji create bad name', { name: 'bad-name' }],
+    ['emoji create long name', { name: 'a'.repeat(25) }],
+    ['emoji create missing name', {}],
+    ['emoji create bad media', { name: 'party_time', mediaId: 'nope' }],
+  ];
+  for (const [label, body] of emojiErrors) {
+    await call(label, 'POST', emojiPath, {
+      nodeBody: { ...body, mediaId: body.mediaId ?? nodeWs.emojiNewMedia },
+      rustBody: { ...body, mediaId: body.mediaId ?? rustWs.emojiNewMedia },
+    });
+  }
+  await call('emoji create not own media', 'POST', emojiPath, {
+    nodeBody: { name: 'party_time', mediaId: nodeWs.memberEmojiMedia },
+    rustBody: { name: 'party_time', mediaId: rustWs.memberEmojiMedia },
+  });
+  await call('emoji create wrong kind media', 'POST', emojiPath, {
+    nodeBody: { name: 'party_time', mediaId: nodeWs.emojiWrongKind },
+    rustBody: { name: 'party_time', mediaId: rustWs.emojiWrongKind },
+  });
+  await call('emoji create audio media', 'POST', emojiPath, {
+    nodeBody: { name: 'party_time', mediaId: nodeWs.emojiAudio },
+    rustBody: { name: 'party_time', mediaId: rustWs.emojiAudio },
+  });
+  const emojiCreated = await call('emoji create', 'POST', emojiPath, {
+    nodeBody: { name: 'Party_Time', mediaId: nodeWs.emojiNewMedia },
+    rustBody: { name: 'Party_Time', mediaId: rustWs.emojiNewMedia },
+  });
+  nodeWs.emojiNewId = emojiCreated.node.body.emoji.id;
+  rustWs.emojiNewId = emojiCreated.rust.body.emoji.id;
+  markIds('<emoji-new>', nodeWs.emojiNewId, rustWs.emojiNewId);
+  await call('emoji create duplicate', 'POST', emojiPath, {
+    nodeBody: { name: 'wave', mediaId: nodeWs.emojiNewMedia },
+    rustBody: { name: 'wave', mediaId: rustWs.emojiNewMedia },
+  });
+  await call('emoji patch member', 'PATCH', emojiItemPath('emojiNewId'), {
+    who: 'member',
+    body: { name: 'Wave_2' },
+  });
+  await call('emoji patch bad name', 'PATCH', emojiItemPath('emojiNewId'), { body: { name: 'x' } });
+  await call('emoji patch unknown', 'PATCH', `/api/guilds/${crypto.randomUUID()}/emojis/${crypto.randomUUID()}`, {
+    body: { name: 'Wave_2' },
+  });
+  await call('emoji patch unknown real guild', 'PATCH', (ws) => `/api/guilds/${ws.guildId}/emojis/${crypto.randomUUID()}`, {
+    body: { name: 'Wave_2' },
+  });
+  await call('emoji rename', 'PATCH', emojiItemPath('emojiNewId'), { body: { name: 'Wave_2' } });
+  await call('emoji rename duplicate', 'PATCH', emojiItemPath('emojiNewId'), {
+    body: { name: 'wave' },
+  });
+  await call('emoji order member', 'PUT', (ws) => `/api/guilds/${ws.guildId}/emojis/order`, {
+    who: 'member',
+    nodeBody: { ids: [nodeWs.emojiId, nodeWs.emojiNewId] },
+    rustBody: { ids: [rustWs.emojiId, rustWs.emojiNewId] },
+  });
+  await call('emoji order missing', 'PUT', (ws) => `/api/guilds/${ws.guildId}/emojis/order`, {
+    nodeBody: { ids: [nodeWs.emojiId] },
+    rustBody: { ids: [rustWs.emojiId] },
+  });
+  await call('emoji order extra', 'PUT', (ws) => `/api/guilds/${ws.guildId}/emojis/order`, {
+    nodeBody: { ids: [nodeWs.emojiId, nodeWs.emojiNewId, crypto.randomUUID()] },
+    rustBody: { ids: [rustWs.emojiId, rustWs.emojiNewId, crypto.randomUUID()] },
+  });
+  await call('emoji order duplicate', 'PUT', (ws) => `/api/guilds/${ws.guildId}/emojis/order`, {
+    nodeBody: { ids: [nodeWs.emojiId, nodeWs.emojiId] },
+    rustBody: { ids: [rustWs.emojiId, rustWs.emojiId] },
+  });
+  await call('emoji order string', 'PUT', (ws) => `/api/guilds/${ws.guildId}/emojis/order`, {
+    body: { ids: 'nope' },
+  });
+  await call('emoji order valid', 'PUT', (ws) => `/api/guilds/${ws.guildId}/emojis/order`, {
+    nodeBody: { ids: [nodeWs.emojiNewId, nodeWs.emojiId] },
+    rustBody: { ids: [rustWs.emojiNewId, rustWs.emojiId] },
+  });
+  await call('emoji list after order', 'GET', emojiPath);
+  await call('emoji order back', 'PUT', (ws) => `/api/guilds/${ws.guildId}/emojis/order`, {
+    nodeBody: { ids: [nodeWs.emojiId, nodeWs.emojiNewId] },
+    rustBody: { ids: [rustWs.emojiId, rustWs.emojiNewId] },
+  });
+  await call('emoji delete member', 'DELETE', emojiItemPath('emojiNewId'), { who: 'member' });
+  await call('emoji delete unknown', 'DELETE', (ws) => `/api/guilds/${ws.guildId}/emojis/${crypto.randomUUID()}`);
+  await call('emoji delete created', 'DELETE', emojiItemPath('emojiNewId'));
+  assert.equal(await mediaCount(nodeWs.emojiNewMedia), 0, 'Node emoji media released');
+  assert.equal(await mediaCount(rustWs.emojiNewMedia), 0, 'Rust emoji media released');
+  await call('emoji delete created again', 'DELETE', emojiItemPath('emojiNewId'));
+  await call('emoji list after delete', 'GET', emojiPath);
+
+  /* stickers */
+  await call('stickers signed out', 'GET', stickerPath, { signedOut: true });
+  await call('stickers outsider', 'GET', stickerPath, { who: 'outsider' });
+  await call('stickers member list', 'GET', stickerPath, { who: 'member' });
+  await call('sticker create member', 'POST', stickerPath, {
+    who: 'member',
+    nodeBody: { name: 'game_night', mediaId: nodeWs.stickerNewMedia },
+    rustBody: { name: 'game_night', mediaId: rustWs.stickerNewMedia },
+  });
+  for (const [label, body] of [
+    ['sticker create short name', { name: 'x' }],
+    ['sticker create bad name', { name: 'bad-name' }],
+    ['sticker create missing name', {}],
+    ['sticker create bad media', { name: 'game_night', mediaId: 'nope' }],
+  ]) {
+    await call(label, 'POST', stickerPath, {
+      nodeBody: { ...body, mediaId: body.mediaId ?? nodeWs.stickerNewMedia },
+      rustBody: { ...body, mediaId: body.mediaId ?? rustWs.stickerNewMedia },
+    });
+  }
+  await call('sticker create not own media', 'POST', stickerPath, {
+    nodeBody: { name: 'game_night', mediaId: nodeWs.memberEmojiMedia },
+    rustBody: { name: 'game_night', mediaId: rustWs.memberEmojiMedia },
+  });
+  await call('sticker create wrong kind media', 'POST', stickerPath, {
+    nodeBody: { name: 'game_night', mediaId: nodeWs.stickerWrongKind },
+    rustBody: { name: 'game_night', mediaId: rustWs.stickerWrongKind },
+  });
+  await call('sticker create audio media', 'POST', stickerPath, {
+    nodeBody: { name: 'game_night', mediaId: nodeWs.stickerAudio },
+    rustBody: { name: 'game_night', mediaId: rustWs.stickerAudio },
+  });
+  const stickerCreated = await call('sticker create', 'POST', stickerPath, {
+    nodeBody: { name: 'Game_Night', description: '  Game   night\nfun ', mediaId: nodeWs.stickerNewMedia },
+    rustBody: { name: 'Game_Night', description: '  Game   night\nfun ', mediaId: rustWs.stickerNewMedia },
+  });
+  nodeWs.stickerNewId = stickerCreated.node.body.sticker.id;
+  rustWs.stickerNewId = stickerCreated.rust.body.sticker.id;
+  markIds('<sticker-new>', nodeWs.stickerNewId, rustWs.stickerNewId);
+  assert.equal(stickerCreated.rust.body.sticker.description, 'Game night fun', 'sticker description');
+  await call('sticker create duplicate', 'POST', stickerPath, {
+    nodeBody: { name: 'party', mediaId: nodeWs.stickerNewMedia },
+    rustBody: { name: 'party', mediaId: rustWs.stickerNewMedia },
+  });
+  await call('sticker patch member', 'PATCH', stickerItemPath('stickerNewId'), {
+    who: 'member',
+    body: { name: 'game_time' },
+  });
+  await call('sticker patch bad name', 'PATCH', stickerItemPath('stickerNewId'), { body: { name: 'x' } });
+  await call('sticker patch unknown', 'PATCH', (ws) => `/api/guilds/${ws.guildId}/stickers/${crypto.randomUUID()}`, {
+    body: { name: 'game_time' },
+  });
+  await call('sticker patch name', 'PATCH', stickerItemPath('stickerNewId'), {
+    body: { name: 'game_time' },
+  });
+  await call('sticker patch description', 'PATCH', stickerItemPath('stickerNewId'), {
+    body: { description: '  New   desc ' },
+  });
+  await call('sticker patch duplicate', 'PATCH', stickerItemPath('stickerNewId'), {
+    body: { name: 'party' },
+  });
+  await call('sticker delete member', 'DELETE', stickerItemPath('stickerNewId'), { who: 'member' });
+  await call('sticker delete unknown', 'DELETE', (ws) => `/api/guilds/${ws.guildId}/stickers/${crypto.randomUUID()}`);
+  await call('sticker delete created', 'DELETE', stickerItemPath('stickerNewId'));
+  assert.equal(await mediaCount(nodeWs.stickerNewMedia), 0, 'Node sticker media released');
+  assert.equal(await mediaCount(rustWs.stickerNewMedia), 0, 'Rust sticker media released');
+  await call('sticker delete created again', 'DELETE', stickerItemPath('stickerNewId'));
+  await call('stickers list after delete', 'GET', stickerPath);
+
+  /* sounds */
+  await call('sounds signed out', 'GET', soundPath, { signedOut: true });
+  await call('sounds outsider', 'GET', soundPath, { who: 'outsider' });
+  await call('sounds member list', 'GET', soundPath, { who: 'member' });
+  await call('sound create member', 'POST', soundPath, {
+    who: 'member',
+    nodeBody: { name: 'air horn', mediaId: nodeWs.soundNewMedia },
+    rustBody: { name: 'air horn', mediaId: rustWs.soundNewMedia },
+  });
+  for (const [label, body] of [
+    ['sound create bad name', { name: '!' }],
+    ['sound create short name', { name: ' a ' }],
+    ['sound create missing name', {}],
+    ['sound create bad media', { name: 'air horn', mediaId: 'nope' }],
+  ]) {
+    await call(label, 'POST', soundPath, {
+      nodeBody: { ...body, mediaId: body.mediaId ?? nodeWs.soundNewMedia },
+      rustBody: { ...body, mediaId: body.mediaId ?? rustWs.soundNewMedia },
+    });
+  }
+  await call('sound create not own media', 'POST', soundPath, {
+    nodeBody: { name: 'air horn', mediaId: nodeWs.memberEmojiMedia },
+    rustBody: { name: 'air horn', mediaId: rustWs.memberEmojiMedia },
+  });
+  await call('sound create wrong kind media', 'POST', soundPath, {
+    nodeBody: { name: 'air horn', mediaId: nodeWs.soundWrongKind },
+    rustBody: { name: 'air horn', mediaId: rustWs.soundWrongKind },
+  });
+  await call('sound create image media', 'POST', soundPath, {
+    nodeBody: { name: 'air horn', mediaId: nodeWs.soundImage },
+    rustBody: { name: 'air horn', mediaId: rustWs.soundImage },
+  });
+  const soundCreated = await call('sound create', 'POST', soundPath, {
+    nodeBody: { name: '  Air   Horn ', mediaId: nodeWs.soundNewMedia },
+    rustBody: { name: '  Air   Horn ', mediaId: rustWs.soundNewMedia },
+  });
+  nodeWs.soundNewId = soundCreated.node.body.sound.id;
+  rustWs.soundNewId = soundCreated.rust.body.sound.id;
+  markIds('<sound-new>', nodeWs.soundNewId, rustWs.soundNewId);
+  assert.equal(soundCreated.rust.body.sound.name, 'air horn', 'sound name');
+  await call('sound create duplicate', 'POST', soundPath, {
+    nodeBody: { name: 'ding', mediaId: nodeWs.soundNewMedia },
+    rustBody: { name: 'ding', mediaId: rustWs.soundNewMedia },
+  });
+  await call('sound patch member', 'PATCH', soundItemPath('soundNewId'), {
+    who: 'member',
+    body: { name: 'air_horn-2' },
+  });
+  await call('sound patch bad name', 'PATCH', soundItemPath('soundNewId'), { body: { name: '!' } });
+  await call('sound patch unknown', 'PATCH', (ws) => `/api/guilds/${ws.guildId}/sounds/${crypto.randomUUID()}`, {
+    body: { name: 'air_horn-2' },
+  });
+  await call('sound patch name', 'PATCH', soundItemPath('soundNewId'), {
+    body: { name: 'Air_Horn-2' },
+  });
+  await call('sound patch duplicate', 'PATCH', soundItemPath('soundNewId'), {
+    body: { name: 'ding' },
+  });
+  await call('sound delete member', 'DELETE', soundItemPath('soundNewId'), { who: 'member' });
+  await call('sound delete unknown', 'DELETE', (ws) => `/api/guilds/${ws.guildId}/sounds/${crypto.randomUUID()}`);
+  await call('sound delete created', 'DELETE', soundItemPath('soundNewId'));
+  assert.equal(await mediaCount(nodeWs.soundNewMedia), 0, 'Node sound media released');
+  assert.equal(await mediaCount(rustWs.soundNewMedia), 0, 'Rust sound media released');
+  await call('sound delete created again', 'DELETE', soundItemPath('soundNewId'));
+  await call('sounds list after delete', 'GET', soundPath);
+  assert.deepEqual(
+    await guildAuditRows(nodeWs.guildId),
+    await guildAuditRows(rustWs.guildId),
+    'asset and automod audit rows',
+  );
+  console.log('ok  automod, emoji, sticker and sound routes: Node and Rust match');
+}
+
 async function compareChannelFlows(nodePort, rustPort, cleanupUsernames, stamp) {
   const nodeWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'cn');
   const rustWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'cr');
@@ -6976,6 +7856,773 @@ async function compareChannelFlows(nodePort, rustPort, cleanupUsernames, stamp) 
   console.log('ok  category, channel and override routes: Node and Rust match');
 }
 
+async function compareDmFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const nodeWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'dmn');
+  const rustWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'dmr');
+  const wsFor = (side) => (side === 'node' ? nodeWs : rustWs);
+  const pause = (ms = 15) => new Promise((resolve) => setTimeout(resolve, ms));
+  const call = (label, method, pathFn, options = {}) => {
+    const { who = 'owner', body, nodeBody, rustBody, signedOut = false } = options;
+    return compareSides(
+      label,
+      method,
+      typeof pathFn === 'function' ? pathFn(nodeWs) : pathFn,
+      typeof pathFn === 'function' ? pathFn(rustWs) : pathFn,
+      {
+        nodeHeaders: signedOut ? {} : { cookie: nodeWs[who].cookie },
+        rustHeaders: signedOut ? {} : { cookie: rustWs[who].cookie },
+        body,
+        nodeBody,
+        rustBody,
+        normalize: (value, side) => dmNormalizeValue(wsFor(side), value),
+      },
+    );
+  };
+  const markIds = (label, nodeValue, rustValue) => {
+    assert.match(nodeValue, UUID_RE, `${label}: Node id`);
+    assert.match(rustValue, UUID_RE, `${label}: Rust id`);
+    nodeWs.known[nodeValue] = label;
+    rustWs.known[rustValue] = label;
+    nodeWs[label] = nodeValue;
+    rustWs[label] = rustValue;
+  };
+  const idsBody = (key) => ({
+    nodeBody: { userId: nodeWs[key].id },
+    rustBody: { userId: rustWs[key].id },
+  });
+  const ensureFriend = async (ws, a, b) => {
+    await client.query(
+      'DELETE FROM friendships WHERE (requester_id = $1 AND addressee_id = $2) OR (requester_id = $2 AND addressee_id = $1)',
+      [a.id, b.id],
+    );
+    await client.query(
+      "INSERT INTO friendships (id, requester_id, addressee_id, status, created_at) VALUES ($1, $2, $3, 'accepted', $4)",
+      [crypto.randomUUID(), a.id, b.id, Date.now()],
+    );
+  };
+  const addMedia = async (ws, owner, kind, mime, size, label) => {
+    const id = crypto.randomUUID();
+    await client.query(
+      'INSERT INTO media (id, owner_id, kind, mime, size, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+      [id, owner.id, kind, mime, size, Date.now()],
+    );
+    ws.known[`/api/media/${id}`] = label;
+    return id;
+  };
+  for (const ws of [nodeWs, rustWs]) {
+    ws.ownerImg = await addMedia(ws, ws.owner, 'message', 'image/png', 20, '<url-dm-img>');
+    ws.memberImg = await addMedia(ws, ws.member, 'message', 'image/png', 20, '<url-dm-member-img>');
+    ws.ownerFile = await addMedia(ws, ws.owner, 'file', 'application/pdf', 30, '<url-dm-file>');
+    ws.badUpload = await addMedia(ws, ws.owner, 'message', 'application/pdf', 30, '<url-dm-pdf>');
+  }
+
+  /* social */
+  await call('friends signed out', 'GET', '/api/friends', { signedOut: true });
+  await call('friends blocks signed out', 'GET', '/api/blocks', { signedOut: true });
+  const friendsEmpty = await call('friends empty', 'GET', '/api/friends');
+  assert.deepEqual(friendsEmpty.rust.body, { friends: [], incoming: [], outgoing: [] });
+  await call('blocks empty', 'GET', '/api/blocks');
+  await call('users search signed out', 'GET', '/api/users/search?q=ab', { signedOut: true });
+  await call('users search short', 'GET', '/api/users/search?q=a');
+  await call('users search empty', 'GET', '/api/users/search?q=');
+  await call('users search missing', 'GET', '/api/users/search');
+  await call('users search self', 'GET', (ws) => `/api/users/search?q=${encodeURIComponent(ws.owner.username)}`);
+  await call('users search member none', 'GET', (ws) => `/api/users/search?q=${encodeURIComponent(ws.member.username)}`);
+  await call('users search admin', 'GET', (ws) => `/api/users/search?q=${encodeURIComponent(ws.admin.username)}`);
+  await call('users search no match', 'GET', `/api/users/search?q=zzzz${stamp}`);
+  await call('friend request signed out', 'POST', '/api/friends/request', {
+    signedOut: true,
+    body: { username: 'someone' },
+  });
+  await call('friend request missing username', 'POST', '/api/friends/request', { body: {} });
+  await call('friend request self', 'POST', '/api/friends/request', {
+    nodeBody: { username: nodeWs.owner.username },
+    rustBody: { username: rustWs.owner.username },
+  });
+  await call('friend request unknown', 'POST', '/api/friends/request', {
+    body: { username: `nobody${stamp}`.toLowerCase() },
+  });
+  const friendRequested = await call('friend request to member', 'POST', '/api/friends/request', {
+    nodeBody: { username: `  ${nodeWs.member.username} ` },
+    rustBody: { username: `  ${rustWs.member.username} ` },
+  });
+  await call('friend request duplicate', 'POST', '/api/friends/request', {
+    nodeBody: { username: nodeWs.member.username },
+    rustBody: { username: rustWs.member.username },
+  });
+  await call('friend request reverse duplicate', 'POST', '/api/friends/request', {
+    who: 'member',
+    nodeBody: { username: nodeWs.owner.username },
+    rustBody: { username: rustWs.owner.username },
+  });
+  await call('friends owner outgoing', 'GET', '/api/friends');
+  await call('friends member incoming', 'GET', '/api/friends', { who: 'member' });
+  await call('users search pending', 'GET', (ws) => `/api/users/search?q=${encodeURIComponent(ws.member.username)}`);
+  await call('friend accept wrong user', 'POST', '/api/friends/accept', idsBody('member'));
+  await call('friend decline wrong user', 'POST', '/api/friends/decline', idsBody('member'));
+  await call('friend accept missing user', 'POST', '/api/friends/accept', { body: {} });
+  const accepted = await call('friend accept', 'POST', '/api/friends/accept', {
+    who: 'member',
+    nodeBody: { userId: nodeWs.owner.id },
+    rustBody: { userId: rustWs.owner.id },
+  });
+  assert.equal(accepted.rust.body.ok, true, 'friend accept ok');
+  await call('friend accept again', 'POST', '/api/friends/accept', {
+    who: 'member',
+    nodeBody: { userId: nodeWs.owner.id },
+    rustBody: { userId: rustWs.owner.id },
+  });
+  await call('friends owner accepted', 'GET', '/api/friends');
+  await call('friends member accepted', 'GET', '/api/friends', { who: 'member' });
+  await call('users search friend', 'GET', (ws) => `/api/users/search?q=${encodeURIComponent(ws.member.username)}`);
+  await call('friend request existing friend', 'POST', '/api/friends/request', {
+    nodeBody: { username: nodeWs.member.username },
+    rustBody: { username: rustWs.member.username },
+  });
+  await call('friend request to admin', 'POST', '/api/friends/request', {
+    nodeBody: { username: nodeWs.admin.username },
+    rustBody: { username: rustWs.admin.username },
+  });
+  await call('friends admin incoming', 'GET', '/api/friends', { who: 'admin' });
+  await call('friend decline', 'POST', '/api/friends/decline', {
+    who: 'admin',
+    nodeBody: { userId: nodeWs.owner.id },
+    rustBody: { userId: rustWs.owner.id },
+  });
+  await call('friend decline again', 'POST', '/api/friends/decline', {
+    who: 'admin',
+    nodeBody: { userId: nodeWs.owner.id },
+    rustBody: { userId: rustWs.owner.id },
+  });
+  await call('friend request to bot', 'POST', '/api/friends/request', {
+    nodeBody: { username: nodeWs.bot.username },
+    rustBody: { username: rustWs.bot.username },
+  });
+  await call('friend accept bot', 'POST', '/api/friends/accept', {
+    who: 'bot',
+    nodeBody: { userId: nodeWs.owner.id },
+    rustBody: { userId: rustWs.owner.id },
+  });
+  await call('friend delete not friend', 'DELETE', (ws) => `/api/friends/${ws.outsider.id}`);
+  await call('friend delete', 'DELETE', (ws) => `/api/friends/${ws.bot.id}`);
+  await call('friend delete again', 'DELETE', (ws) => `/api/friends/${ws.bot.id}`);
+  await call('block self', 'POST', (ws) => `/api/blocks/${ws.owner.id}`);
+  await call('block unknown', 'POST', `/api/blocks/${crypto.randomUUID()}`);
+  await call('block friend member', 'POST', (ws) => `/api/blocks/${ws.member.id}`);
+  await call('blocks after block', 'GET', '/api/blocks');
+  await call('friends after block', 'GET', '/api/friends');
+  await call('dialog blocked dm', 'POST', '/api/dms', idsBody('member'));
+  await call('unblock member', 'DELETE', (ws) => `/api/blocks/${ws.member.id}`);
+  await call('unblock member again', 'DELETE', (ws) => `/api/blocks/${ws.member.id}`);
+  await call('blocks after unblock', 'GET', '/api/blocks');
+  await call('block admin', 'POST', (ws) => `/api/blocks/${ws.admin.id}`);
+  await call('blocked friend request', 'POST', '/api/friends/request', {
+    nodeBody: { username: nodeWs.admin.username },
+    rustBody: { username: rustWs.admin.username },
+  });
+  await call('blocked reverse friend request', 'POST', '/api/friends/request', {
+    who: 'admin',
+    nodeBody: { username: nodeWs.owner.username },
+    rustBody: { username: rustWs.owner.username },
+  });
+  await call('unblock admin', 'DELETE', (ws) => `/api/blocks/${ws.admin.id}`);
+
+  /* pending request: owner to member */
+  await call('dm create signed out', 'POST', '/api/dms', { signedOut: true, ...idsBody('member') });
+  await call('dm create missing user', 'POST', '/api/dms', { body: {} });
+  await call('dm create self', 'POST', '/api/dms', idsBody('owner'));
+  await call('dm create unknown user', 'POST', '/api/dms', { body: { userId: crypto.randomUUID() } });
+  await call('dm create outsider no shared guild', 'POST', '/api/dms', idsBody('outsider'));
+  const dmRequested = await call('dm create pending request', 'POST', '/api/dms', idsBody('member'));
+  markIds('<dm-req>', dmRequested.node.body.dm.id, dmRequested.rust.body.dm.id);
+  nodeWs.dmReq = dmRequested.node.body.dm.id;
+  rustWs.dmReq = dmRequested.rust.body.dm.id;
+  for (const [side, body] of [
+    ['Node', dmRequested.node.body],
+    ['Rust', dmRequested.rust.body],
+  ]) {
+    assert.equal(body.dm.requestState, 'pending', `${side} request pending`);
+    assert.equal(body.dm.requestedBy, side === 'Node' ? nodeWs.owner.id : rustWs.owner.id, `${side} requestedBy`);
+    assert.equal(body.dm.lastMessage, null, `${side} no last message yet`);
+    assert.equal(body.unread, 0, `${side} pending unread`);
+  }
+  await call('dms list owner pending empty', 'GET', '/api/dms');
+  await call('dms list member pending empty', 'GET', '/api/dms', { who: 'member' });
+  await call('dm send to unknown', 'POST', `/api/dms/${crypto.randomUUID()}/messages`, {
+    body: { content: 'Hi' },
+  });
+  await call('dm send outsider into pair', 'POST', (ws) => `/api/dms/${ws.dmReq}/messages`, {
+    who: 'outsider',
+    body: { content: 'Hi' },
+  });
+  await call('dm first message signed out', 'POST', (ws) => `/api/dms/${ws.dmReq}/messages`, {
+    signedOut: true,
+    body: { content: 'Hi' },
+  });
+  const firstDm = await call('dm first message pending', 'POST', (ws) => `/api/dms/${ws.dmReq}/messages`, {
+    body: { content: '  Hello   there ' },
+  });
+  markIds('<dm-req-msg>', firstDm.node.body.message.id, firstDm.rust.body.message.id);
+  nodeWs.dmReqMsg = firstDm.node.body.message.id;
+  rustWs.dmReqMsg = firstDm.rust.body.message.id;
+  assert.equal(firstDm.rust.body.message.content, 'Hello   there', 'dm message text');
+  assert.equal(firstDm.rust.body.message.author.id, rustWs.owner.id, 'dm author');
+  await call('dm second message pending blocked', 'POST', (ws) => `/api/dms/${ws.dmReq}/messages`, {
+    body: { content: 'Again' },
+  });
+  await call('dm typing owner pending', 'POST', (ws) => `/api/dms/${ws.dmReq}/typing`);
+  await call('dm typing member pending', 'POST', (ws) => `/api/dms/${ws.dmReq}/typing`, { who: 'member' });
+  await call('dms list owner pending with message', 'GET', '/api/dms');
+  await call('dms list member pending with message', 'GET', '/api/dms', { who: 'member' });
+  await call('dm messages member pending', 'GET', (ws) => `/api/dms/${ws.dmReq}/messages`, { who: 'member' });
+  await call('dm message edit pending', 'PATCH', (ws) => `/api/dms/${ws.dmReq}/messages/${ws.dmReqMsg}`, {
+    body: { content: '  Edited hello ' },
+  });
+  await call('dm message delete pending', 'DELETE', (ws) => `/api/dms/${ws.dmReq}/messages/${ws.dmReqMsg}`);
+  await call('dm read pending', 'POST', (ws) => `/api/dms/${ws.dmReq}/read`, {
+    who: 'member',
+    body: { at: Date.now() + 5000 },
+  });
+  await call('dms list member after read', 'GET', '/api/dms', { who: 'member' });
+  await call('dm decline own request', 'POST', (ws) => `/api/dms/${ws.dmReq}/decline`);
+  await call('dm decline', 'POST', (ws) => `/api/dms/${ws.dmReq}/decline`, { who: 'member' });
+  await call('dm decline again', 'POST', (ws) => `/api/dms/${ws.dmReq}/decline`, { who: 'member' });
+  await call('dms list owner after decline', 'GET', '/api/dms');
+  await call('dms list member after decline', 'GET', '/api/dms', { who: 'member' });
+  await call('dm request again after denial', 'POST', '/api/dms', idsBody('member'));
+
+  /* accepted pair: owner and admin */
+  const dmAdmin = await call('dm create owner admin', 'POST', '/api/dms', idsBody('admin'));
+  markIds('<dm-accept>', dmAdmin.node.body.dm.id, dmAdmin.rust.body.dm.id);
+  nodeWs.dmAccept = dmAdmin.node.body.dm.id;
+  rustWs.dmAccept = dmAdmin.rust.body.dm.id;
+  const adminFirst = await call('dm owner first message to admin', 'POST', (ws) => `/api/dms/${ws.dmAccept}/messages`, {
+    body: { content: 'Hi admin' },
+  });
+  markIds('<dm-admin-first>', adminFirst.node.body.message.id, adminFirst.rust.body.message.id);
+  nodeWs.dmAdminFirst = adminFirst.node.body.message.id;
+  rustWs.dmAdminFirst = adminFirst.rust.body.message.id;
+  await call('dms list admin pending', 'GET', '/api/dms', { who: 'admin' });
+  await call('dm accept own request', 'POST', (ws) => `/api/dms/${ws.dmAccept}/accept`);
+  const acceptedDm = await call('dm accept', 'POST', (ws) => `/api/dms/${ws.dmAccept}/accept`, {
+    who: 'admin',
+  });
+  for (const [side, body] of [
+    ['Node', acceptedDm.node.body],
+    ['Rust', acceptedDm.rust.body],
+  ]) {
+    assert.equal(body.dm.requestState, 'accepted', `${side} accepted`);
+    assert.equal(body.dm.requestedBy, null, `${side} accepted clear requester`);
+    assert.equal(body.dm.requestedAt, null, `${side} accepted clear time`);
+  }
+  await call('dm accept again', 'POST', (ws) => `/api/dms/${ws.dmAccept}/accept`, { who: 'admin' });
+  await call('dm accept unknown', 'POST', `/api/dms/${crypto.randomUUID()}/accept`, { who: 'admin' });
+  await call('dm open existing accepted', 'POST', '/api/dms', idsBody('admin'));
+  await pause();
+  const adminReply = await call('dm admin reply', 'POST', (ws) => `/api/dms/${ws.dmAccept}/messages`, {
+    who: 'admin',
+    body: { content: 'Reply from admin' },
+  });
+  markIds('<dm-admin-reply>', adminReply.node.body.message.id, adminReply.rust.body.message.id);
+  nodeWs.dmAdminReply = adminReply.node.body.message.id;
+  rustWs.dmAdminReply = adminReply.rust.body.message.id;
+  await call('dm typing admin', 'POST', (ws) => `/api/dms/${ws.dmAccept}/typing`, { who: 'admin' });
+  await call('dm typing owner accepted', 'POST', (ws) => `/api/dms/${ws.dmAccept}/typing`);
+  await call('dm typing outsider', 'POST', (ws) => `/api/dms/${ws.dmAccept}/typing`, { who: 'outsider' });
+  await call('dm read owner', 'POST', (ws) => `/api/dms/${ws.dmAccept}/read`, { body: { at: Date.now() } });
+  await call('dm read admin empty', 'POST', (ws) => `/api/dms/${ws.dmAccept}/read`, { who: 'admin', body: {} });
+  await call('dm read unknown', 'POST', `/api/dms/${crypto.randomUUID()}/read`, { body: {} });
+  await call('dm edit admin reply', 'PATCH', (ws) => `/api/dms/${ws.dmAccept}/messages/${ws.dmAdminReply}`, {
+    who: 'admin',
+    body: { content: '  Edited reply ' },
+  });
+  await call('dm edit other author', 'PATCH', (ws) => `/api/dms/${ws.dmAccept}/messages/${ws.dmAdminReply}`, {
+    body: { content: 'Nope' },
+  });
+  await call('dm edit empty', 'PATCH', (ws) => `/api/dms/${ws.dmAccept}/messages/${ws.dmAdminReply}`, {
+    who: 'admin',
+    body: { content: '  ' },
+  });
+  await call('dm edit too long', 'PATCH', (ws) => `/api/dms/${ws.dmAccept}/messages/${ws.dmAdminReply}`, {
+    who: 'admin',
+    body: { content: 'a'.repeat(4001) },
+  });
+  await call('dm edit unknown message', 'PATCH', (ws) => `/api/dms/${ws.dmAccept}/messages/${crypto.randomUUID()}`, {
+    who: 'admin',
+    body: { content: 'Hi' },
+  });
+  await call('dm edit unknown dm', 'PATCH', `/api/dms/${crypto.randomUUID()}/messages/${crypto.randomUUID()}`, {
+    body: { content: 'Hi' },
+  });
+  await call('dm delete other author', 'DELETE', (ws) => `/api/dms/${ws.dmAccept}/messages/${ws.dmAdminFirst}`);
+  await call('dm delete unknown message', 'DELETE', (ws) => `/api/dms/${ws.dmAccept}/messages/${crypto.randomUUID()}`);
+  await call('dm send empty', 'POST', (ws) => `/api/dms/${ws.dmAccept}/messages`, { body: { content: '  ' } });
+  await call('dm send too long', 'POST', (ws) => `/api/dms/${ws.dmAccept}/messages`, {
+    body: { content: 'a'.repeat(4001) },
+  });
+  await call('dm send too many media', 'POST', (ws) => `/api/dms/${ws.dmAccept}/messages`, {
+    body: { content: 'files', mediaIds: [1, 2, 3, 4, 5, 6] },
+  });
+  await call('dm send bad media', 'POST', (ws) => `/api/dms/${ws.dmAccept}/messages`, {
+    body: { mediaId: 'nope' },
+  });
+  await call('dm send not own media', 'POST', (ws) => `/api/dms/${ws.dmAccept}/messages`, {
+    who: 'admin',
+    nodeBody: { mediaId: nodeWs.ownerImg },
+    rustBody: { mediaId: rustWs.ownerImg },
+  });
+  await call('dm send pdf as message kind', 'POST', (ws) => `/api/dms/${ws.dmAccept}/messages`, {
+    nodeBody: { mediaId: nodeWs.badUpload },
+    rustBody: { mediaId: rustWs.badUpload },
+  });
+  await call('dm send bad gif', 'POST', (ws) => `/api/dms/${ws.dmAccept}/messages`, {
+    body: { gif: 'https://evil.test/x.gif' },
+  });
+  const dmFileMsg = await call('dm send file', 'POST', (ws) => `/api/dms/${ws.dmAccept}/messages`, {
+    nodeBody: { content: 'File here', mediaIds: [nodeWs.ownerFile, nodeWs.ownerImg] },
+    rustBody: { content: 'File here', mediaIds: [rustWs.ownerFile, rustWs.ownerImg] },
+  });
+  markIds('<dm-file-msg>', dmFileMsg.node.body.message.id, dmFileMsg.rust.body.message.id);
+  assert.equal(dmFileMsg.rust.body.message.attachments.length, 2, 'dm file attachments');
+  const reqIdNode = crypto.randomUUID();
+  const reqIdRust = crypto.randomUUID();
+  const requestedDm = await call('dm send requested id', 'POST', (ws) => `/api/dms/${ws.dmAccept}/messages`, {
+    nodeBody: { content: 'Requested', id: reqIdNode },
+    rustBody: { content: 'Requested', id: reqIdRust },
+  });
+  assert.equal(requestedDm.node.body.message.id, reqIdNode, 'Node keeps requested id');
+  assert.equal(requestedDm.rust.body.message.id, reqIdRust, 'Rust keeps requested id');
+  nodeWs.requestedDm = reqIdNode;
+  rustWs.requestedDm = reqIdRust;
+  nodeWs.known[reqIdNode] = '<dm-requested>';
+  rustWs.known[reqIdRust] = '<dm-requested>';
+  await call('dm send duplicate requested id', 'POST', (ws) => `/api/dms/${ws.dmAccept}/messages`, {
+    nodeBody: { content: 'Requested again', id: reqIdNode },
+    rustBody: { content: 'Requested again', id: reqIdRust },
+  });
+  const dmAll = await call('dm messages list all', 'GET', (ws) => `/api/dms/${ws.dmAccept}/messages`);
+  for (const [side, ws] of [['Node', nodeWs], ['Rust', rustWs]]) {
+    const body = dmAll[side === 'Node' ? 'node' : 'rust'].body;
+    assert.equal(body.hasMore, false, `${side} all messages hasMore`);
+    assert.ok(body.messages.length >= 3, `${side} all messages count`);
+    ws.dmNewestAt = body.messages[body.messages.length - 1].createdAt;
+  }
+  await call('dm messages limit one', 'GET', (ws) => `/api/dms/${ws.dmAccept}/messages?limit=1`);
+  await call('dm messages bad limit', 'GET', (ws) => `/api/dms/${ws.dmAccept}/messages?limit=abc`);
+  await call('dm messages before newest', 'GET', (ws) => `/api/dms/${ws.dmAccept}/messages?before=${ws.dmNewestAt}`);
+  await call('dm messages before zero', 'GET', (ws) => `/api/dms/${ws.dmAccept}/messages?before=0`);
+  await call('dm messages outsider', 'GET', (ws) => `/api/dms/${ws.dmAccept}/messages`, { who: 'outsider' });
+
+  /* friends turn a pending request into an accepted chat */
+  const dmBot = await call('dm create owner bot pending', 'POST', '/api/dms', idsBody('bot'));
+  markIds('<dm-bot>', dmBot.node.body.dm.id, dmBot.rust.body.dm.id);
+  nodeWs.dmBot = dmBot.node.body.dm.id;
+  rustWs.dmBot = dmBot.rust.body.dm.id;
+  assert.equal(dmBot.rust.body.dm.requestState, 'pending', 'bot dm pending first');
+  await call('dm bot first message', 'POST', (ws) => `/api/dms/${ws.dmBot}/messages`, {
+    body: { content: 'Bot hello' },
+  });
+  await call('bot friend request from owner', 'POST', '/api/friends/request', {
+    nodeBody: { username: nodeWs.bot.username },
+    rustBody: { username: rustWs.bot.username },
+  });
+  await call('bot accepts owner', 'POST', '/api/friends/accept', {
+    who: 'bot',
+    nodeBody: { userId: nodeWs.owner.id },
+    rustBody: { userId: rustWs.owner.id },
+  });
+  const dmBotOpen = await call('dm open accepts pending friend', 'POST', '/api/dms', idsBody('bot'));
+  assert.equal(dmBotOpen.rust.body.dm.requestState, 'accepted', 'pending accepted after friend');
+
+  /* groups */
+  for (const ws of [nodeWs, rustWs]) {
+    await ensureFriend(ws, ws.owner, ws.member);
+    await ensureFriend(ws, ws.owner, ws.admin);
+    await ensureFriend(ws, ws.owner, ws.bot);
+    await ensureFriend(ws, ws.member, ws.admin);
+    await ensureFriend(ws, ws.member, ws.bot);
+  }
+  await call('group create signed out', 'POST', '/api/dms/group', {
+    signedOut: true,
+    nodeBody: { userIds: [nodeWs.member.id, nodeWs.admin.id] },
+    rustBody: { userIds: [rustWs.member.id, rustWs.admin.id] },
+  });
+  const groupErrors = [
+    ['group create missing ids', {}],
+    ['group create string ids', { userIds: 'nope' }],
+    ['group create one friend', { pick: ['member'] }],
+    ['group create with self', { pick: ['owner', 'member'] }],
+    ['group create long name', { pick: ['member', 'admin'], name: 'g'.repeat(101) }],
+  ];
+  for (const [label, body] of groupErrors) {
+    const nodeBody = { ...body };
+    const rustBody = { ...body };
+    delete nodeBody.pick;
+    delete rustBody.pick;
+    if (body.pick) {
+      nodeBody.userIds = body.pick.map((key) => nodeWs[key].id);
+      rustBody.userIds = body.pick.map((key) => rustWs[key].id);
+    }
+    await call(label, 'POST', '/api/dms/group', { nodeBody, rustBody });
+  }
+  await call('group create too many', 'POST', '/api/dms/group', {
+    nodeBody: { userIds: Array.from({ length: 10 }, () => crypto.randomUUID()) },
+    rustBody: { userIds: Array.from({ length: 10 }, () => crypto.randomUUID()) },
+  });
+  await call('group create non-friend', 'POST', '/api/dms/group', {
+    nodeBody: { userIds: [nodeWs.member.id, nodeWs.outsider.id] },
+    rustBody: { userIds: [rustWs.member.id, rustWs.outsider.id] },
+  });
+  await call('group create unknown user', 'POST', '/api/dms/group', {
+    nodeBody: { userIds: [nodeWs.member.id, crypto.randomUUID()] },
+    rustBody: { userIds: [rustWs.member.id, crypto.randomUUID()] },
+  });
+  const group = await call('group create', 'POST', '/api/dms/group', {
+    nodeBody: { userIds: [nodeWs.member.id, nodeWs.admin.id], name: '  Game   night ' },
+    rustBody: { userIds: [rustWs.member.id, rustWs.admin.id], name: '  Game   night ' },
+  });
+  markIds('<group>', group.node.body.dm.id, group.rust.body.dm.id);
+  nodeWs.groupId = group.node.body.dm.id;
+  rustWs.groupId = group.rust.body.dm.id;
+  assert.equal(group.rust.body.dm.isGroup, true, 'group is group');
+  assert.equal(group.rust.body.dm.name, 'Game night', 'group name');
+  assert.equal(group.rust.body.dm.members.length, 3, 'group member count');
+  assert.ok(!('requestedBy' in group.rust.body.dm) || group.rust.body.dm.requestedBy === null);
+  await call('group list in dms', 'GET', '/api/dms');
+  await call('group list member dms', 'GET', '/api/dms', { who: 'member' });
+  await pause(10_200);
+  const groupMsg = await call('group message owner', 'POST', (ws) => `/api/dms/${ws.groupId}/messages`, {
+    body: { content: 'Hello group' },
+  });
+  markIds('<group-msg>', groupMsg.node.body.message.id, groupMsg.rust.body.message.id);
+  await call('group message member', 'POST', (ws) => `/api/dms/${ws.groupId}/messages`, {
+    who: 'member',
+    body: { content: 'Hi all' },
+  });
+  await call('group message bot not member', 'POST', (ws) => `/api/dms/${ws.groupId}/messages`, {
+    who: 'bot',
+    body: { content: 'Let me in' },
+  });
+  await call('group typing member', 'POST', (ws) => `/api/dms/${ws.groupId}/typing`, { who: 'member' });
+  await call('group rename member', 'PATCH', (ws) => `/api/dms/${ws.groupId}`, {
+    who: 'member',
+    body: { name: '  New   Name ' },
+  });
+  await call('group rename empty', 'PATCH', (ws) => `/api/dms/${ws.groupId}`, { body: { name: '  ' } });
+  await call('group rename long', 'PATCH', (ws) => `/api/dms/${ws.groupId}`, { body: { name: 'n'.repeat(101) } });
+  await call('group rename pair', 'PATCH', (ws) => `/api/dms/${ws.dmAccept}`, { body: { name: 'Nope' } });
+  await call('group rename outsider', 'PATCH', (ws) => `/api/dms/${ws.groupId}`, {
+    who: 'outsider',
+    body: { name: 'Nope' },
+  });
+  await call('group rename unknown', 'PATCH', `/api/dms/${crypto.randomUUID()}`, { body: { name: 'Nope' } });
+  await call('group add member', 'POST', (ws) => `/api/dms/${ws.groupId}/members`, {
+    ...idsBody('bot'),
+  });
+  await call('group add member duplicate', 'POST', (ws) => `/api/dms/${ws.groupId}/members`, {
+    ...idsBody('bot'),
+  });
+  await call('group add member self only', 'POST', (ws) => `/api/dms/${ws.groupId}/members`, {
+    ...idsBody('owner'),
+  });
+  await call('group add member no ids', 'POST', (ws) => `/api/dms/${ws.groupId}/members`, { body: {} });
+  await call('group add member unknown', 'POST', (ws) => `/api/dms/${ws.groupId}/members`, {
+    body: { userId: crypto.randomUUID() },
+  });
+  await call('group add member non-friend', 'POST', (ws) => `/api/dms/${ws.groupId}/members`, {
+    ...idsBody('outsider'),
+  });
+  await call('group add member outsider caller', 'POST', (ws) => `/api/dms/${ws.groupId}/members`, {
+    who: 'outsider',
+    ...idsBody('bot'),
+  });
+  await call('group messages after members', 'GET', (ws) => `/api/dms/${ws.groupId}/messages`);
+  await call('group remove member outsider caller', 'DELETE', (ws) => `/api/dms/${ws.groupId}/members/${ws.bot.id}`, {
+    who: 'outsider',
+  });
+  await call('group remove not member', 'DELETE', (ws) => `/api/dms/${ws.groupId}/members/${ws.outsider.id}`);
+  await call('group remove on pair', 'DELETE', (ws) => `/api/dms/${ws.dmAccept}/members/${ws.member.id}`);
+  await call('group remove member', 'DELETE', (ws) => `/api/dms/${ws.groupId}/members/${ws.member.id}`);
+  await call('group leave self', 'DELETE', (ws) => `/api/dms/${ws.groupId}/members/${ws.owner.id}`);
+  await call('group list owner after leave', 'GET', '/api/dms');
+  await call('group remove to one left', 'DELETE', (ws) => `/api/dms/${ws.groupId}/members/${ws.bot.id}`, {
+    who: 'admin',
+  });
+  await call('group list admin after group gone', 'GET', '/api/dms', { who: 'admin' });
+  await call('group messages gone', 'GET', (ws) => `/api/dms/${ws.groupId}/messages`, { who: 'admin' });
+
+  /* pair converted to a group keeps its history */
+  for (const ws of [nodeWs, rustWs]) {
+    ws.pairDm = crypto.randomUUID();
+    ws.pairMsg = crypto.randomUUID();
+    await client.query(
+      'INSERT INTO dms (id, user_a, user_b, is_group, created_at) VALUES ($1, $2, $3, FALSE, $4)',
+      [ws.pairDm, ws.admin.id, ws.member.id, Date.now() - 1000],
+    );
+    await client.query(
+      'INSERT INTO dm_members (dm_id, user_id, joined_at) VALUES ($1, $2, $3), ($1, $4, $5)',
+      [ws.pairDm, ws.admin.id, 100, ws.member.id, 101],
+    );
+    await client.query(
+      "INSERT INTO dm_messages (id, dm_id, author_id, content, created_at) VALUES ($1, $2, $3, 'Old pair message', $4)",
+      [ws.pairMsg, ws.pairDm, ws.member.id, Date.now() - 900],
+    );
+  }
+  markIds('<pair-dm>', nodeWs.pairDm, rustWs.pairDm);
+  markIds('<pair-msg>', nodeWs.pairMsg, rustWs.pairMsg);
+  await call('pair add member converts to group', 'POST', (ws) => `/api/dms/${ws.pairDm}/members`, {
+    who: 'admin',
+    ...idsBody('owner'),
+  });
+  await call('pair history kept', 'GET', (ws) => `/api/dms/${ws.pairDm}/messages`);
+  await call('pair add duplicate', 'POST', (ws) => `/api/dms/${ws.pairDm}/members`, {
+    who: 'admin',
+    ...idsBody('owner'),
+  });
+  await call('pair decline call', 'POST', (ws) => `/api/dms/${ws.dmAccept}/decline-call`);
+  await call('pair decline call unknown', 'POST', `/api/dms/${crypto.randomUUID()}/decline-call`);
+  await call('pair decline call signed out', 'POST', (ws) => `/api/dms/${ws.dmAccept}/decline-call`, {
+    signedOut: true,
+  });
+
+  /* blocking removes a member from their groups */
+  const groupBlock = await call('group create for block', 'POST', '/api/dms/group', {
+    nodeBody: { userIds: [nodeWs.member.id, nodeWs.admin.id], name: 'Block group' },
+    rustBody: { userIds: [rustWs.member.id, rustWs.admin.id], name: 'Block group' },
+  });
+  markIds('<group-block>', groupBlock.node.body.dm.id, groupBlock.rust.body.dm.id);
+  nodeWs.groupBlock = groupBlock.node.body.dm.id;
+  rustWs.groupBlock = groupBlock.rust.body.dm.id;
+  await call('block admin in shared group', 'POST', (ws) => `/api/blocks/${ws.admin.id}`);
+  await call('group list admin after block', 'GET', '/api/dms', { who: 'admin' });
+  await call('group list owner after block', 'GET', '/api/dms');
+  await call('group messages owner after block', 'GET', (ws) => `/api/dms/${ws.groupBlock}/messages`);
+  await call('unblock admin again', 'DELETE', (ws) => `/api/blocks/${ws.admin.id}`);
+  for (const ws of [nodeWs, rustWs]) {
+    await ensureFriend(ws, ws.owner, ws.admin);
+  }
+
+  /* group invites, notification prefs and links */
+  const inviteGroup = await call('group create for invites', 'POST', '/api/dms/group', {
+    nodeBody: { userIds: [nodeWs.member.id, nodeWs.admin.id], name: 'Invite group' },
+    rustBody: { userIds: [rustWs.member.id, rustWs.admin.id], name: 'Invite group' },
+  });
+  markIds('<invite-group>', inviteGroup.node.body.dm.id, inviteGroup.rust.body.dm.id);
+  nodeWs.inviteGroup = inviteGroup.node.body.dm.id;
+  rustWs.inviteGroup = inviteGroup.rust.body.dm.id;
+  const secondGroup = await call('group create second', 'POST', '/api/dms/group', {
+    nodeBody: { userIds: [nodeWs.member.id, nodeWs.admin.id], name: 'Second' },
+    rustBody: { userIds: [rustWs.member.id, rustWs.admin.id], name: 'Second' },
+  });
+  markIds('<second-group>', secondGroup.node.body.dm.id, secondGroup.rust.body.dm.id);
+  nodeWs.secondGroup = secondGroup.node.body.dm.id;
+  rustWs.secondGroup = secondGroup.rust.body.dm.id;
+  const linkGroup = await call('group create link group', 'POST', '/api/dms/group', {
+    nodeBody: { userIds: [nodeWs.member.id, nodeWs.admin.id], name: 'Link group' },
+    rustBody: { userIds: [rustWs.member.id, rustWs.admin.id], name: 'Link group' },
+  });
+  markIds('<link-group>', linkGroup.node.body.dm.id, linkGroup.rust.body.dm.id);
+  nodeWs.linkGroup = linkGroup.node.body.dm.id;
+  rustWs.linkGroup = linkGroup.rust.body.dm.id;
+  await call('group notify signed out', 'GET', (ws) => `/api/dms/${ws.inviteGroup}/notify`, {
+    signedOut: true,
+  });
+  await call('group notify default', 'GET', (ws) => `/api/dms/${ws.inviteGroup}/notify`);
+  await call('group notify pair not found', 'GET', (ws) => `/api/dms/${ws.dmAccept}/notify`);
+  await call('group notify pair put', 'PUT', (ws) => `/api/dms/${ws.dmAccept}/notify`, {
+    body: { level: 'all' },
+  });
+  await call('group notify member put', 'PUT', (ws) => `/api/dms/${ws.inviteGroup}/notify`, {
+    who: 'member',
+    body: { level: 'mentions', sound: false },
+  });
+  await call('group notify member get', 'GET', (ws) => `/api/dms/${ws.inviteGroup}/notify`, {
+    who: 'member',
+  });
+  await call('group notify bad level', 'PUT', (ws) => `/api/dms/${ws.inviteGroup}/notify`, {
+    body: { level: 'bogus' },
+  });
+  await call('group notify mentions default sound', 'PUT', (ws) => `/api/dms/${ws.inviteGroup}/notify`, {
+    body: { level: 'mentions' },
+  });
+  await call('group notify none', 'PUT', (ws) => `/api/dms/${ws.inviteGroup}/notify`, {
+    body: { level: 'none', sound: 'no' },
+  });
+  await call('group notify outsider', 'PUT', (ws) => `/api/dms/${ws.inviteGroup}/notify`, {
+    who: 'outsider',
+    body: { level: 'all' },
+  });
+  await call('invites list signed out', 'GET', '/api/dm-invites', { signedOut: true });
+  await call('invites list empty', 'GET', '/api/dm-invites', { who: 'bot' });
+  await call('invite create signed out', 'POST', (ws) => `/api/dms/${ws.inviteGroup}/invites`, {
+    signedOut: true,
+    ...idsBody('bot'),
+  });
+  await call('invite create missing user', 'POST', (ws) => `/api/dms/${ws.inviteGroup}/invites`, {
+    body: {},
+  });
+  await call('invite create bad user', 'POST', (ws) => `/api/dms/${ws.inviteGroup}/invites`, {
+    body: { userId: 'nope' },
+  });
+  await call('invite create self', 'POST', (ws) => `/api/dms/${ws.inviteGroup}/invites`, {
+    ...idsBody('owner'),
+  });
+  await call('invite create unknown user', 'POST', (ws) => `/api/dms/${ws.inviteGroup}/invites`, {
+    body: { userId: crypto.randomUUID() },
+  });
+  await call('invite create existing member', 'POST', (ws) => `/api/dms/${ws.inviteGroup}/invites`, {
+    ...idsBody('member'),
+  });
+  await call('invite create non-friend', 'POST', (ws) => `/api/dms/${ws.inviteGroup}/invites`, {
+    ...idsBody('outsider'),
+  });
+  await call('invite create on pair', 'POST', (ws) => `/api/dms/${ws.dmAccept}/invites`, {
+    ...idsBody('bot'),
+  });
+  await call('invite create outsider caller', 'POST', (ws) => `/api/dms/${ws.inviteGroup}/invites`, {
+    who: 'outsider',
+    ...idsBody('bot'),
+  });
+  const invite = await call('invite create', 'POST', (ws) => `/api/dms/${ws.inviteGroup}/invites`, {
+    ...idsBody('bot'),
+  });
+  nodeWs.inviteId = invite.node.body.inviteId;
+  rustWs.inviteId = invite.rust.body.inviteId;
+  markIds('<dm-invite>', nodeWs.inviteId, rustWs.inviteId);
+  assert.equal(invite.rust.body.invite.dmId, rustWs.inviteGroup, 'invite dm id');
+  await call('invites list bot', 'GET', '/api/dm-invites', { who: 'bot' });
+  await call('invites list member none', 'GET', '/api/dm-invites', { who: 'member' });
+  await call('invite accept wrong user', 'POST', (ws) => `/api/dm-invites/${ws.inviteId}/accept`, {
+    who: 'member',
+  });
+  await call('invite accept owner', 'POST', (ws) => `/api/dm-invites/${ws.inviteId}/accept`);
+  await call('invite accept outsider', 'POST', (ws) => `/api/dm-invites/${ws.inviteId}/accept`, {
+    who: 'outsider',
+  });
+  await call('invite accept', 'POST', (ws) => `/api/dm-invites/${ws.inviteId}/accept`, {
+    who: 'bot',
+  });
+  await call('invite accept again', 'POST', (ws) => `/api/dm-invites/${ws.inviteId}/accept`, {
+    who: 'bot',
+  });
+  await call('group messages after invite', 'GET', (ws) => `/api/dms/${ws.inviteGroup}/messages`, {
+    who: 'bot',
+  });
+  await call('invite create as member to bot member', 'POST', (ws) => `/api/dms/${ws.secondGroup}/invites`, {
+    who: 'member',
+    ...idsBody('bot'),
+  });
+  const secondInvite = await call('invite second create', 'POST', (ws) => `/api/dms/${ws.secondGroup}/invites`, {
+    ...idsBody('bot'),
+  });
+  markIds('<dm-invite-2>', secondInvite.node.body.inviteId, secondInvite.rust.body.inviteId);
+  nodeWs.secondInvite = secondInvite.node.body.inviteId;
+  rustWs.secondInvite = secondInvite.rust.body.inviteId;
+  await call('invite decline', 'POST', (ws) => `/api/dm-invites/${ws.secondInvite}/decline`, {
+    who: 'bot',
+  });
+  await call('invite decline again', 'POST', (ws) => `/api/dm-invites/${ws.secondInvite}/decline`, {
+    who: 'bot',
+  });
+  await call('invite decline wrong user', 'POST', (ws) => `/api/dm-invites/${ws.inviteId}/decline`, {
+    who: 'member',
+  });
+  await call('invite link signed out', 'GET', (ws) => `/api/dms/${ws.linkGroup}/invite-link`, {
+    signedOut: true,
+  });
+  await call('invite link no link', 'GET', (ws) => `/api/dms/${ws.linkGroup}/invite-link`);
+  await call('invite link on pair', 'GET', (ws) => `/api/dms/${ws.dmAccept}/invite-link`);
+  await call('invite link outsider', 'GET', (ws) => `/api/dms/${ws.linkGroup}/invite-link`, {
+    who: 'outsider',
+  });
+  const linkCreated = await call('invite link create', 'POST', (ws) => `/api/dms/${ws.linkGroup}/invite-link`);
+  nodeWs.linkCode = linkCreated.node.body.link.code;
+  rustWs.linkCode = linkCreated.rust.body.link.code;
+  assert.match(rustWs.linkCode, /^[A-Za-z0-9_-]{12}$/, 'Rust link code shape');
+  await call('invite link get', 'GET', (ws) => `/api/dms/${ws.linkGroup}/invite-link`);
+  await call('invite link outsider create', 'POST', (ws) => `/api/dms/${ws.linkGroup}/invite-link`, {
+    who: 'outsider',
+  });
+  await call('invite link join bad code', 'POST', '/api/dm-invite-links/not-a-real-code/join', {
+    who: 'bot',
+  });
+  await call('invite link join owner already in', 'POST', (ws) => `/api/dm-invite-links/${ws.linkCode}/join`);
+  await call('invite link join bot', 'POST', (ws) => `/api/dm-invite-links/${ws.linkCode}/join`, {
+    who: 'bot',
+  });
+  await call('invite link join bot again', 'POST', (ws) => `/api/dm-invite-links/${ws.linkCode}/join`, {
+    who: 'bot',
+  });
+  await call('invite link revoke outsider', 'DELETE', (ws) => `/api/dms/${ws.linkGroup}/invite-link`, {
+    who: 'outsider',
+  });
+  await call('invite link revoke', 'DELETE', (ws) => `/api/dms/${ws.linkGroup}/invite-link`);
+  await call('invite link after revoke', 'GET', (ws) => `/api/dms/${ws.linkGroup}/invite-link`);
+  await call('invite link join revoked', 'POST', (ws) => `/api/dm-invite-links/${ws.linkCode}/join`, {
+    who: 'member',
+  });
+  await call('invite link create by member', 'POST', (ws) => `/api/dms/${ws.linkGroup}/invite-link`, {
+    who: 'member',
+  });
+  await call('invite link revoke member link', 'DELETE', (ws) => `/api/dms/${ws.linkGroup}/invite-link`);
+
+  /* missed calls */
+  await call('missed list signed out', 'GET', (ws) => `/api/dms/${ws.dmAccept}/missed`, {
+    signedOut: true,
+  });
+  const missedEmpty = await call('missed list empty', 'GET', (ws) => `/api/dms/${ws.dmAccept}/missed`);
+  assert.deepEqual(missedEmpty.rust.body, { missed: [] }, 'missed empty');
+  await call('missed list outsider', 'GET', (ws) => `/api/dms/${ws.dmAccept}/missed`, {
+    who: 'outsider',
+  });
+  const callerBody = (key) => ({
+    nodeBody: { callerId: nodeWs[key].id },
+    rustBody: { callerId: rustWs[key].id },
+  });
+  await call('missed add signed out', 'POST', (ws) => `/api/dms/${ws.dmAccept}/missed`, {
+    signedOut: true,
+    ...callerBody('admin'),
+  });
+  await call('missed add missing caller', 'POST', (ws) => `/api/dms/${ws.dmAccept}/missed`, {
+    body: {},
+  });
+  await call('missed add unknown caller', 'POST', (ws) => `/api/dms/${ws.dmAccept}/missed`, {
+    body: { callerId: crypto.randomUUID() },
+  });
+  await call('missed add self', 'POST', (ws) => `/api/dms/${ws.dmAccept}/missed`, {
+    ...callerBody('owner'),
+  });
+  await call('missed add outsider caller', 'POST', (ws) => `/api/dms/${ws.dmAccept}/missed`, {
+    ...callerBody('outsider'),
+  });
+  const missedOne = await call('missed add', 'POST', (ws) => `/api/dms/${ws.dmAccept}/missed`, {
+    ...callerBody('admin'),
+  });
+  markIds('<dm-missed-1>', missedOne.node.body.missed.id, missedOne.rust.body.missed.id);
+  nodeWs.missedOne = missedOne.node.body.missed.id;
+  rustWs.missedOne = missedOne.rust.body.missed.id;
+  await pause(20);
+  const missedTwo = await call('missed add second', 'POST', (ws) => `/api/dms/${ws.dmAccept}/missed`, {
+    ...callerBody('admin'),
+  });
+  markIds('<dm-missed-2>', missedTwo.node.body.missed.id, missedTwo.rust.body.missed.id);
+  nodeWs.missedTwo = missedTwo.node.body.missed.id;
+  rustWs.missedTwo = missedTwo.rust.body.missed.id;
+  await call('missed list two', 'GET', (ws) => `/api/dms/${ws.dmAccept}/missed`);
+  await call('missed admin cannot see owner missed', 'GET', (ws) => `/api/dms/${ws.dmAccept}/missed`, {
+    who: 'admin',
+  });
+  await call('missed delete', 'DELETE', (ws) => `/api/dms/${ws.dmAccept}/missed/${ws.missedTwo}`);
+  await call('missed delete again', 'DELETE', (ws) => `/api/dms/${ws.dmAccept}/missed/${ws.missedTwo}`);
+  await call('missed list one', 'GET', (ws) => `/api/dms/${ws.dmAccept}/missed`);
+  await call('missed delete unknown', 'DELETE', (ws) => `/api/dms/${ws.dmAccept}/missed/${crypto.randomUUID()}`);
+  await call('missed delete as admin', 'DELETE', (ws) => `/api/dms/${ws.dmAccept}/missed/${ws.missedOne}`, {
+    who: 'admin',
+  });
+  await call('missed list empty again', 'GET', (ws) => `/api/dms/${ws.dmAccept}/missed`);
+  console.log('ok  friends, blocks, direct messages, groups, invites and missed calls: Node and Rust match');
+}
+
 const scenarios = [
   { label: 'default config', env: { COVE_PERM_CACHE_MS: '0' } },
   {
@@ -7073,6 +8720,9 @@ try {
         await compareInviteFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareMemberFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareMessageFlows(nodePort, rustPort, cleanupUsernames, stamp);
+        await compareExtraMessageFlows(nodePort, rustPort, cleanupUsernames, stamp);
+        await compareAssetAutoModFlows(nodePort, rustPort, cleanupUsernames, stamp);
+        await compareDmFlows(nodePort, rustPort, cleanupUsernames, stamp);
       }
       if (scenario.label === 'scheme-less origin') {
         await compareEmailFlows(nodePort, rustPort, cleanupUsernames);

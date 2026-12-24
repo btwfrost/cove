@@ -17,7 +17,28 @@ answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `PUT /api/account/appearance`, `PUT /api/account/server-layout`,
 `POST /api/media`, `GET /api/media/{id}`, `POST /api/push/subscribe`,
 `POST /api/push/unsubscribe`, `GET /api/rtc-config`, `GET/PUT /api/drafts`,
-`GET/POST /api/scheduled` and `DELETE /api/scheduled/{id}`, checks PostgreSQL when
+`GET/POST /api/scheduled` and `DELETE /api/scheduled/{id}`,
+`GET/POST /api/guilds/{guildId}/automod`,
+`PATCH/DELETE /api/guilds/{guildId}/automod/{ruleId}`,
+`GET/POST /api/guilds/{guildId}/emojis`,
+`PATCH/DELETE /api/guilds/{guildId}/emojis/{emojiId}`,
+`PUT /api/guilds/{guildId}/emojis/order`,
+`GET/POST /api/guilds/{guildId}/stickers`,
+`PATCH/DELETE /api/guilds/{guildId}/stickers/{stickerId}`,
+`GET/POST /api/guilds/{guildId}/sounds`,
+`PATCH/DELETE /api/guilds/{guildId}/sounds/{soundId}`,
+`POST /api/channels/{channelId}/polls`,
+`POST /api/messages/{messageId}/poll/vote`,
+`GET/POST /api/channels/{channelId}/forum-posts`,
+`PATCH /api/messages/{messageId}/forum-meta`,
+`POST /api/channels/{channelId}/read`,
+`POST /api/channels/{channelId}/typing`,
+`GET /api/search/messages`, `GET /api/saved`,
+`PUT/DELETE /api/messages/{messageId}/save`,
+`PUT/DELETE /api/dm-messages/{messageId}/save`, the friend, block, user search,
+DM, group, DM invite, invite-link and missed-call routes under `/api/friends`,
+`/api/blocks`, `/api/users/search`, `/api/dms`, `/api/dm-invites`,
+`/api/dm-invite-links` and `/api/dms/{dmId}/missed`, checks PostgreSQL when
 `DATABASE_URL` is set, and applies the shared SQL migrations at startup
 through `cove-db`. `cove-db` embeds `server/migrations`
 with Node's exact file filter, writes the same `schema_migrations` rows and
@@ -136,8 +157,22 @@ Brevo payload and success/rejected/unanswered sends against a mock server with
 suspended-session and 2FA-protected account edge cases; they do not send a
 live Brevo message. Remaining account work includes profile update realtime
 events, realtime socket closure and the Node mail health cache, failure alerts
-and sender list check. Still Node only are the realtime hub and socket close,
-`user:update` events, scheduled-message delivery and push sending, the Node
+and sender list check. Rust poll, forum, read, typing, search and saved routes
+match Node status codes, JSON bodies and database state; poll, forum, saved
+and DM routes send no realtime broadcasts, push delivery or voice events. Rust
+AutoMod rule management and emoji, sticker and sound management match Node
+for validation, caps, audit rows (stickers and sounds only) and media row
+deletion with reference checks; emoji, sticker and sound routes send no
+realtime events. Message search matches Node filters, direct-message hits and
+plan windows. Rust direct messages
+cover friends, requests, blocks, user search relation, DM open, accept,
+decline, message list, send, edit, delete, read, typing, group create, rename,
+add, remove, decline-call, notify settings, DM invites, invite links and missed
+calls, with matching Node status codes, JSON bodies and database state, but
+without realtime broadcasts, push delivery, call timers or voice rooms. Still
+Node only are the realtime hub and socket close, `user:update` events,
+bootstrap, scheduled-message delivery and push sending, voice rooms and calls,
+metrics counters, bot slash commands, the Node
 mail health cache and alerts, R2 backup and
 migrate scripts, the canonical www redirect and public page limiter, the Stripe
 webhook exempt route, and the non-API frontend, static and SEO routes. The rest

@@ -152,6 +152,23 @@ pub(crate) fn clean_text(value: &str, max: usize) -> String {
     crate::auth::truncate_utf16(&plain_text(value), max)
 }
 
+/// Node `cleanLine(value, max)`: control bytes become spaces, whitespace is
+/// collapsed and trimmed, then the text is capped to the UTF-16 length.
+pub(crate) fn clean_line(value: &str, max: usize) -> String {
+    let spaced: String = value
+        .chars()
+        .map(|ch| {
+            let code = ch as u32;
+            if code <= 0x1f || code == 0x7f {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
+    crate::auth::truncate_utf16(&plain_text(&spaced), max)
+}
+
 /// JavaScript truthiness for a JSON value (`Boolean(value)`).
 pub(crate) fn js_truthy(value: Option<&Value>) -> bool {
     match value {
@@ -288,6 +305,14 @@ mod tests {
         assert_eq!(clean_text("a\u{1c}b", 40), "ab");
         assert_eq!(clean_text(" a\u{a0}\u{2028}b ", 40), "a b");
         assert_eq!(clean_text("a😀b", 2), "a\u{fffd}");
+    }
+
+    #[test]
+    fn clean_line_matches_node_rules() {
+        assert_eq!(clean_line("  Bad\t\nWord  ", 80), "Bad Word");
+        assert_eq!(clean_line("a\u{0}b", 80), "a b");
+        assert_eq!(clean_line(&"ab ".repeat(30), 5), "ab ab");
+        assert_eq!(clean_line("  ", 10), "");
     }
 
     #[test]

@@ -17,12 +17,16 @@ permission overrides, guild invites (share/rotate, limited create, preview,
 join and welcome message), member moderation (nickname, role, kick, timeout,
 bans, audit list and ownership transfer), channel messages (list, access,
 replies, send with media/sticker/Giphy GIF/AutoMod/mentions/reply alerts,
-edit, delete with role rank, reactions and reaction roles, pins), and the
+edit, delete with role rank, reactions and reaction roles, pins), polls,
+forum posts and metadata, channel read and typing, message search, saved
+messages, AutoMod rule management, emoji, sticker and sound management,
+direct messages (friends, blocks, requests, messages, groups, invites,
+invite links, notify settings, missed calls), and the
 Node base `/api` middleware (security headers, cross-site guard, per-IP rate
-budgets, JSON `no-store`/charset and JSON body reader). Bootstrap, AutoMod
-rule management, poll creation, thread/forum management, search, calls, push
-delivery, scheduled-message delivery, realtime sockets and the rest of the
-API still live in Node. The web app and Windows `.exe` are still
+budgets, JSON `no-store`/charset and JSON body reader). Bootstrap, realtime
+broadcasts and socket events, push delivery, scheduled-message delivery,
+voice rooms and calls, metrics counters, bot slash commands and the rest of
+the API still live in Node. The web app and Windows `.exe` are still
 TypeScript/Electron.
 
 ## Crates
@@ -191,6 +195,45 @@ TypeScript/Electron.
   - `GET /api/channels/{channelId}/pins` and `PUT/DELETE /api/messages/{messageId}/pin`
     (text channel check, `pinMessages` permission, reply and forum guards,
     50-pin channel cap, pin order and shape)
+  - `POST /api/channels/{channelId}/polls` and
+    `POST /api/messages/{messageId}/poll/vote` (question and answer cleaning,
+    2 to 10 answers, duration choices 0, 1, 24, 72 or 168 hours, single-choice
+    vote add/remove, channel permissions and poll result shape; no realtime
+    broadcasts)
+  - `GET/POST /api/channels/{channelId}/forum-posts` and
+    `PATCH /api/messages/{messageId}/forum-meta` (title, content, tag, locked
+    and pinned rules, forum tag lists, sort and tag filters,
+    manage-messages permission)
+  - `POST /api/channels/{channelId}/read` and
+    `POST /api/channels/{channelId}/typing` (timestamp and view-permission
+    rules; no realtime typing event)
+  - `GET /api/search/messages` (text, `from:`, `in:`, `has:` link/file/image/
+    video filters, before/after dates, hidden-channel and content-match rules,
+    direct-message hits with `dmId` and plan windows Free 365 days, Plus 1095
+    days and Pro no limit)
+  - `GET /api/saved`, `PUT/DELETE /api/messages/{messageId}/save` and
+    `PUT/DELETE /api/dm-messages/{messageId}/save` (channel and DM saves,
+    duplicate and access answers)
+  - `GET/POST /api/guilds/{guildId}/automod` and
+    `PATCH/DELETE /api/guilds/{guildId}/automod/{ruleId}` (25-rule cap,
+    keyword, invite, mentions and link kinds, thresholds, actions, timeout
+    lengths and audit rows)
+  - `GET/POST /api/guilds/{guildId}/emojis`,
+    `PATCH/DELETE /api/guilds/{guildId}/emojis/{emojiId}`,
+    `PUT /api/guilds/{guildId}/emojis/order`, `GET/POST /api/guilds/{guildId}/stickers`,
+    `PATCH/DELETE /api/guilds/{guildId}/stickers/{stickerId}`,
+    `GET/POST /api/guilds/{guildId}/sounds` and
+    `PATCH/DELETE /api/guilds/{guildId}/sounds/{soundId}` (name, description
+    and media kind checks, caps and duplicate names; stickers and sounds write
+    audit rows, and all three release the media row after reference checks; no
+    realtime events)
+  - Friend, block, user search, DM, group, DM invite, invite-link and missed
+    call routes under `/api/friends`, `/api/blocks`, `/api/users/search`,
+    `/api/dms`, `/api/dm-invites`, `/api/dm-invite-links` and
+    `/api/dms/{dmId}/missed` (pending message requests, blocked and
+    shared-server rules, group friendship checks, pair-to-group history,
+    12-character invite codes, notify settings and missed-call rows; no
+    realtime broadcasts, push delivery, call timers or voice rooms)
   - PostgreSQL check and startup migrations when `DATABASE_URL` is set.
 
 Brevo email uses the Node API payload and templates. In email debug mode the
@@ -220,16 +263,18 @@ match Node HTTP status, JSON bodies and database rows for lists, access,
 replies, sends, edits, deletes, reactions, reaction roles and pins, but they
 send no realtime broadcasts, no push delivery, no metrics counters and no bot
 slash-command replies. AutoMod rule matching and enforcement (block, alert
-audit row, timeout and timeout row) are ported inside message send and edit;
-AutoMod rule management routes are still Node. Giphy GIF messages fetch and
+audit row, timeout and timeout row) are ported inside message send and edit,
+and the AutoMod rule management routes match Node for validation, caps, audit
+rows and database state. Poll, forum, read, typing, search, saved, emoji,
+sticker, sound and direct-message routes match Node status codes, JSON bodies,
+audit rows and database state, but send no realtime broadcasts, push
+delivery, call timers or voice events. Giphy GIF messages fetch and
 store the GIF media with the Node rules, counting bytes while streaming and
 stopping at the 10 MiB cap without buffering the whole body; the offline
 parity check does not call the Giphy network. Message list and audit `limit`,
 `before` query values follow Node `qs` coercion for duplicate keys and bracket
 keys. Fractional values are truncated or ignored in Rust; Node passes them to
-PostgreSQL as a non-integer parameter, which the database rejects. Poll result shapes are included in message lists; poll
-creation routes, thread/forum management, search, calls and direct messages are
-not ported. Still Node only: the realtime hub and socket closure, `user:update`
+PostgreSQL as a non-integer parameter, which the database rejects. Poll result shapes are included in message lists. Still Node only: the realtime hub and socket closure, `user:update`
 events, Web Push delivery, scheduled-message delivery, the Node mail health
 cache/alerts/sender list, R2 backup and migrate scripts, the canonical www
 redirect, the public page limiter, the Stripe webhook raw route, and the
@@ -334,7 +379,12 @@ account
 parity check adds push/RTC scenarios with a mock Cloudflare TURN server,
 runs draft and scheduled-message flows against Node, and compares guild,
 role, category, channel, override, invite, member moderation, message,
-reaction, reaction role and pin flows against Node on one database. The edge
+reaction, reaction role, pin, poll, forum, activity, search, saved, AutoMod,
+emoji, sticker, sound, friend, block, DM, group, invite and missed-call flows
+against Node on one database. The message extras tests cover polls, forums,
+read, typing, search and saved messages; the asset tests cover AutoMod and
+emoji, sticker and sound management; the DM tests cover friends, requests,
+messages, blocks, groups, invite links and missed calls. The edge
 tests cover expired and attempt-capped email codes, suspended email verification,
 unverified and limited forgot-password answers, and expired and
 attempt-capped password reset rows. Unit tests cover TOTP RFC vectors,

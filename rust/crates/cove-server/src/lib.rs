@@ -7,10 +7,13 @@
 
 mod access;
 mod account;
+mod activity;
+mod assets;
 mod auth;
 mod automod;
 mod channels;
 mod config;
+mod dm;
 mod drafts;
 mod forums;
 mod gif;
@@ -24,6 +27,7 @@ mod messages;
 mod middleware;
 mod names;
 mod perms;
+mod polls;
 mod preferences;
 mod profile;
 mod push;
@@ -32,6 +36,7 @@ mod recovery;
 mod register;
 mod roles;
 mod rtc;
+mod saved;
 mod scheduled;
 mod sessions;
 mod two_factor;
@@ -276,6 +281,128 @@ pub fn app(state: AppState) -> Router {
         )
         .route("/api/guilds/{guild_id}/audit", get(members::audit))
         .route("/api/guilds/{guild_id}/transfer", post(members::transfer))
+        .route("/api/messages/{message_id}/poll/vote", post(polls::vote))
+        .route("/api/channels/{channel_id}/polls", post(polls::create))
+        .route(
+            "/api/channels/{channel_id}/forum-posts",
+            get(forums::list_posts).post(forums::create_post),
+        )
+        .route(
+            "/api/messages/{message_id}/forum-meta",
+            patch(forums::update_meta),
+        )
+        .route("/api/channels/{channel_id}/read", post(activity::read))
+        .route("/api/channels/{channel_id}/typing", post(activity::typing))
+        .route("/api/search/messages", get(activity::search_messages))
+        .route("/api/saved", get(saved::list))
+        .route(
+            "/api/messages/{message_id}/save",
+            put(saved::save_channel).delete(saved::unsave_channel),
+        )
+        .route(
+            "/api/dm-messages/{message_id}/save",
+            put(saved::save_dm).delete(saved::unsave_dm),
+        )
+        .route(
+            "/api/guilds/{guild_id}/automod",
+            get(automod::list_rules).post(automod::create_rule),
+        )
+        .route(
+            "/api/guilds/{guild_id}/automod/{rule_id}",
+            patch(automod::update_rule).delete(automod::delete_rule),
+        )
+        .route(
+            "/api/guilds/{guild_id}/emojis",
+            get(assets::list_emojis).post(assets::create_emoji),
+        )
+        .route(
+            "/api/guilds/{guild_id}/emojis/order",
+            put(assets::order_emojis),
+        )
+        .route(
+            "/api/guilds/{guild_id}/emojis/{emoji_id}",
+            patch(assets::update_emoji).delete(assets::delete_emoji),
+        )
+        .route(
+            "/api/guilds/{guild_id}/stickers",
+            get(assets::list_stickers).post(assets::create_sticker),
+        )
+        .route(
+            "/api/guilds/{guild_id}/stickers/{sticker_id}",
+            patch(assets::update_sticker).delete(assets::delete_sticker),
+        )
+        .route(
+            "/api/guilds/{guild_id}/sounds",
+            get(assets::list_sounds).post(assets::create_sound),
+        )
+        .route(
+            "/api/guilds/{guild_id}/sounds/{sound_id}",
+            patch(assets::update_sound).delete(assets::delete_sound),
+        )
+        .route("/api/friends", get(dm::friends))
+        .route("/api/friends/request", post(dm::friend_request))
+        .route("/api/friends/accept", post(dm::friend_accept))
+        .route("/api/friends/decline", post(dm::friend_decline))
+        .route("/api/friends/{user_id}", delete(dm::friend_delete))
+        .route("/api/blocks", get(dm::blocks))
+        .route(
+            "/api/blocks/{user_id}",
+            post(dm::block_user).delete(dm::unblock_user),
+        )
+        .route("/api/users/search", get(dm::user_search))
+        .route("/api/dms", get(dm::list_dms).post(dm::open_conversation))
+        .route("/api/dms/group", post(dm::create_group))
+        .route("/api/dms/{dm_id}", patch(dm::rename_group))
+        .route("/api/dms/{dm_id}/accept", post(dm::accept_request))
+        .route("/api/dms/{dm_id}/decline", post(dm::decline_request))
+        .route(
+            "/api/dms/{dm_id}/messages",
+            get(dm::list_messages).post(dm::send_message),
+        )
+        .route(
+            "/api/dms/{dm_id}/messages/{message_id}",
+            patch(dm::edit_message).delete(dm::delete_message),
+        )
+        .route("/api/dms/{dm_id}/read", post(dm::read_dm))
+        .route("/api/dms/{dm_id}/typing", post(dm::typing_dm))
+        .route("/api/dms/{dm_id}/members", post(dm::add_group_members))
+        .route(
+            "/api/dms/{dm_id}/members/{user_id}",
+            delete(dm::remove_member),
+        )
+        .route("/api/dms/{dm_id}/invites", post(dm::create_invite))
+        .route("/api/dm-invites", get(dm::list_invites))
+        .route(
+            "/api/dm-invites/{invite_id}/accept",
+            post(dm::accept_invite),
+        )
+        .route(
+            "/api/dm-invites/{invite_id}/decline",
+            post(dm::decline_invite),
+        )
+        .route(
+            "/api/dms/{dm_id}/notify",
+            get(dm::get_notify).put(dm::set_notify),
+        )
+        .route(
+            "/api/dms/{dm_id}/invite-link",
+            get(dm::get_invite_link)
+                .post(dm::create_invite_link)
+                .delete(dm::revoke_invite_link),
+        )
+        .route(
+            "/api/dm-invite-links/{code}/join",
+            post(dm::join_invite_link),
+        )
+        .route("/api/dms/{dm_id}/decline-call", post(dm::decline_call))
+        .route(
+            "/api/dms/{dm_id}/missed",
+            get(dm::list_missed).post(dm::add_missed),
+        )
+        .route(
+            "/api/dms/{dm_id}/missed/{missed_id}",
+            delete(dm::delete_missed),
+        )
         .route(
             "/api/channels/{channel_id}/messages",
             get(messages::list).post(messages::send),

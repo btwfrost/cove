@@ -35,26 +35,26 @@ sticker_id, embeds::text AS embeds_text, components::text AS components_text, we
 webhook_avatar_url, forwarded_from::text AS forwarded_text";
 
 #[derive(Debug, Clone)]
-struct MessageRow {
-    id: String,
-    channel_id: String,
-    author_id: String,
-    content: String,
-    created_at: i64,
-    edited_at: Option<i64>,
-    media_id: Option<String>,
-    media_ids: Option<Vec<String>>,
-    parent_id: Option<String>,
-    forum_title: Option<String>,
-    forum_tags: Option<Vec<String>>,
-    forum_locked: bool,
-    forum_pinned_at: Option<i64>,
-    sticker_id: Option<String>,
-    embeds_text: Option<String>,
-    components_text: Option<String>,
-    webhook_name: Option<String>,
-    webhook_avatar_url: Option<String>,
-    forwarded_text: Option<String>,
+pub(crate) struct MessageRow {
+    pub(crate) id: String,
+    pub(crate) channel_id: String,
+    pub(crate) author_id: String,
+    pub(crate) content: String,
+    pub(crate) created_at: i64,
+    pub(crate) edited_at: Option<i64>,
+    pub(crate) media_id: Option<String>,
+    pub(crate) media_ids: Option<Vec<String>>,
+    pub(crate) parent_id: Option<String>,
+    pub(crate) forum_title: Option<String>,
+    pub(crate) forum_tags: Option<Vec<String>>,
+    pub(crate) forum_locked: bool,
+    pub(crate) forum_pinned_at: Option<i64>,
+    pub(crate) sticker_id: Option<String>,
+    pub(crate) embeds_text: Option<String>,
+    pub(crate) components_text: Option<String>,
+    pub(crate) webhook_name: Option<String>,
+    pub(crate) webhook_avatar_url: Option<String>,
+    pub(crate) forwarded_text: Option<String>,
 }
 
 fn message_row(row: &sqlx::postgres::PgRow) -> Result<MessageRow, sqlx::Error> {
@@ -81,7 +81,10 @@ fn message_row(row: &sqlx::postgres::PgRow) -> Result<MessageRow, sqlx::Error> {
     })
 }
 
-async fn load_message(pool: &PgPool, id: &str) -> Result<Option<MessageRow>, sqlx::Error> {
+pub(crate) async fn load_message(
+    pool: &PgPool,
+    id: &str,
+) -> Result<Option<MessageRow>, sqlx::Error> {
     let sql = format!("SELECT {MESSAGE_COLUMNS} FROM messages WHERE id = $1");
     let row = sqlx::query(&sql).bind(id).fetch_optional(pool).await?;
     row.as_ref().map(message_row).transpose()
@@ -386,7 +389,7 @@ async fn reply_info_for(pool: &PgPool, rows: &[MessageRow]) -> Result<ReplyInfo,
     })
 }
 
-async fn polls_for(
+pub(crate) async fn polls_for(
     pool: &PgPool,
     ids: &[String],
     viewer_id: &str,
@@ -470,7 +473,7 @@ async fn polls_for(
     Ok(map)
 }
 
-async fn shape_single(
+pub(crate) async fn shape_single(
     pool: &PgPool,
     row: &MessageRow,
     pinned_override: Option<bool>,
@@ -492,7 +495,7 @@ async fn shape_single(
     ))
 }
 
-async fn shape_page(
+pub(crate) async fn shape_page(
     pool: &PgPool,
     rows: &[MessageRow],
     viewer_id: &str,
@@ -567,7 +570,7 @@ async fn require_channel_permission(
     }
 }
 
-fn mentions_everyone(content: &str) -> bool {
+pub(crate) fn mentions_everyone(content: &str) -> bool {
     let lower = content.to_ascii_lowercase();
     for token in ["@everyone", "@here"] {
         let mut from = 0;
@@ -641,14 +644,14 @@ fn mention_handles(content: &str) -> Vec<String> {
     handles
 }
 
-fn valid_requested_id(value: &str) -> bool {
+pub(crate) fn valid_requested_id(value: &str) -> bool {
     (8..=64).contains(&value.len())
         && value
             .chars()
             .all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
 }
 
-async fn is_bot_account(pool: &PgPool, user_id: &str) -> Result<bool, sqlx::Error> {
+pub(crate) async fn is_bot_account(pool: &PgPool, user_id: &str) -> Result<bool, sqlx::Error> {
     let row: Option<bool> = sqlx::query_scalar("SELECT is_bot FROM users WHERE id = $1")
         .bind(user_id)
         .fetch_optional(pool)
@@ -657,7 +660,7 @@ async fn is_bot_account(pool: &PgPool, user_id: &str) -> Result<bool, sqlx::Erro
 }
 
 /// Node `newMemberPause`: new members of a public server wait five seconds.
-async fn new_member_pause(
+pub(crate) async fn new_member_pause(
     pool: &PgPool,
     channel: &crate::access::Channel,
     user_id: &str,
@@ -1241,7 +1244,7 @@ pub(crate) async fn send(
 
 /// Node `deliverChannelMentions`: writes inbox mention rows. Push delivery
 /// stays in the Node worker.
-async fn deliver_mentions(
+pub(crate) async fn deliver_mentions(
     pool: &PgPool,
     channel: &crate::access::Channel,
     author_id: &str,
