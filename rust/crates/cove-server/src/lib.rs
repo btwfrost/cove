@@ -26,6 +26,7 @@ mod members;
 mod messages;
 mod middleware;
 mod names;
+mod notifications;
 mod perms;
 mod polls;
 mod preferences;
@@ -339,6 +340,16 @@ pub fn app(state: AppState) -> Router {
             "/api/guilds/{guild_id}/sounds/{sound_id}",
             patch(assets::update_sound).delete(assets::delete_sound),
         )
+        .route(
+            "/api/notification-prefs",
+            get(notifications::list_prefs)
+                .put(notifications::set_pref)
+                .delete(notifications::delete_pref),
+        )
+        .route("/api/mentions", get(notifications::list_mentions))
+        .route("/api/mentions/read", post(notifications::read_mentions))
+        .route("/api/replies", get(notifications::list_replies))
+        .route("/api/replies/read", post(notifications::read_replies))
         .route("/api/friends", get(dm::friends))
         .route("/api/friends/request", post(dm::friend_request))
         .route("/api/friends/accept", post(dm::friend_accept))

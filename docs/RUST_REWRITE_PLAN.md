@@ -34,6 +34,8 @@ answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `POST /api/channels/{channelId}/read`,
 `POST /api/channels/{channelId}/typing`,
 `GET /api/search/messages`, `GET /api/saved`,
+`GET/PUT/DELETE /api/notification-prefs`, `GET /api/mentions`, `GET /api/replies`,
+`POST /api/mentions/read`, `POST /api/replies/read`,
 `PUT/DELETE /api/messages/{messageId}/save`,
 `PUT/DELETE /api/dm-messages/{messageId}/save`, the friend, block, user search,
 DM, group, DM invite, invite-link and missed-call routes under `/api/friends`,
@@ -169,7 +171,10 @@ cover friends, requests, blocks, user search relation, DM open, accept,
 decline, message list, send, edit, delete, read, typing, group create, rename,
 add, remove, decline-call, notify settings, DM invites, invite links and missed
 calls, with matching Node status codes, JSON bodies and database state, but
-without realtime broadcasts, push delivery, call timers or voice rooms. Still
+without realtime broadcasts, push delivery, call timers or voice rooms. Rust
+notification preferences and the mention and reply inboxes match Node for
+levels, mute times, membership and view checks, unread counts, hidden-channel
+filtering and read markers, without realtime events. Still
 Node only are the realtime hub and socket close, `user:update` events,
 bootstrap, scheduled-message delivery and push sending, voice rooms and calls,
 metrics counters, bot slash commands, the Node

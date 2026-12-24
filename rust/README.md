@@ -19,7 +19,9 @@ bans, audit list and ownership transfer), channel messages (list, access,
 replies, send with media/sticker/Giphy GIF/AutoMod/mentions/reply alerts,
 edit, delete with role rank, reactions and reaction roles, pins), polls,
 forum posts and metadata, channel read and typing, message search, saved
-messages, AutoMod rule management, emoji, sticker and sound management,
+messages, notification preferences (server and channel levels plus temporary
+mutes), the mention and reply inboxes, AutoMod rule management, emoji,
+sticker and sound management,
 direct messages (friends, blocks, requests, messages, groups, invites,
 invite links, notify settings, missed calls), and the
 Node base `/api` middleware (security headers, cross-site guard, per-IP rate
@@ -214,6 +216,12 @@ TypeScript/Electron.
   - `GET /api/saved`, `PUT/DELETE /api/messages/{messageId}/save` and
     `PUT/DELETE /api/dm-messages/{messageId}/save` (channel and DM saves,
     duplicate and access answers)
+  - `GET/PUT/DELETE /api/notification-prefs` (all, mentions and none levels,
+    guild membership and channel view checks, 1 minute to 30 day mute time,
+    upsert and clear), `GET /api/mentions`, `GET /api/replies` (unread counts,
+    hidden-channel filtering, 240 and 120 unit content limits) and
+    `POST /api/mentions/read`, `POST /api/replies/read` (UUID-only id list or
+    mark all; no realtime events)
   - `GET/POST /api/guilds/{guildId}/automod` and
     `PATCH/DELETE /api/guilds/{guildId}/automod/{ruleId}` (25-rule cap,
     keyword, invite, mentions and link kinds, thresholds, actions, timeout
@@ -380,8 +388,8 @@ parity check adds push/RTC scenarios with a mock Cloudflare TURN server,
 runs draft and scheduled-message flows against Node, and compares guild,
 role, category, channel, override, invite, member moderation, message,
 reaction, reaction role, pin, poll, forum, activity, search, saved, AutoMod,
-emoji, sticker, sound, friend, block, DM, group, invite and missed-call flows
-against Node on one database. The message extras tests cover polls, forums,
+emoji, sticker, sound, friend, block, DM, group, invite, missed-call, notification
+preference, mention and reply flows against Node on one database. The message extras tests cover polls, forums,
 read, typing, search and saved messages; the asset tests cover AutoMod and
 emoji, sticker and sound management; the DM tests cover friends, requests,
 messages, blocks, groups, invite links and missed calls. The edge

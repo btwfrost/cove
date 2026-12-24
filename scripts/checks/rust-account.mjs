@@ -4331,6 +4331,7 @@ const FLOW_TIMESTAMP_KEYS = new Set([
   'requestedAt',
   'lastActivityAt',
   'at',
+  'readAt',
 ]);
 
 function flowLabel(ws, id) {
@@ -5553,6 +5554,244 @@ async function compareExtraMessageFlows(nodePort, rustPort, cleanupUsernames, st
   });
   await call('saved list empty', 'GET', '/api/saved');
   console.log('ok  polls, forums, activity, search and saved routes: Node and Rust match');
+}
+
+async function compareNotificationFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const nodeWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'ntn');
+  const rustWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'ntr');
+  const wsFor = (side) => (side === 'node' ? nodeWs : rustWs);
+  const call = (label, method, pathFn, options = {}) => {
+    const { who = 'owner', body, nodeBody, rustBody, signedOut = false } = options;
+    return compareSides(
+      label,
+      method,
+      typeof pathFn === 'function' ? pathFn(nodeWs) : pathFn,
+      typeof pathFn === 'function' ? pathFn(rustWs) : pathFn,
+      {
+        nodeHeaders: signedOut ? {} : { cookie: nodeWs[who].cookie },
+        rustHeaders: signedOut ? {} : { cookie: rustWs[who].cookie },
+        body,
+        nodeBody,
+        rustBody,
+        normalize: (value, side) => withFlowValues(wsFor(side), value),
+      },
+    );
+  };
+  const markIds = (label, nodeValue, rustValue) => {
+    assert.match(nodeValue, UUID_RE, `${label}: Node id`);
+    assert.match(rustValue, UUID_RE, `${label}: Rust id`);
+    nodeWs.known[nodeValue] = label;
+    rustWs.known[rustValue] = label;
+  };
+  const seedAt = Date.now() - 120_000;
+  for (const ws of [nodeWs, rustWs]) {
+    const msgMention = crypto.randomUUID();
+    const msgMentionHidden = crypto.randomUUID();
+    const msgParent = crypto.randomUUID();
+    const msgReply = crypto.randomUUID();
+    const msgHiddenParent = crypto.randomUUID();
+    const msgHiddenReply = crypto.randomUUID();
+    ws.noteMentionMsg = msgMention;
+    ws.noteReplyMsg = msgReply;
+    ws.noteMentionRow = crypto.randomUUID();
+    ws.noteHiddenMentionRow = crypto.randomUUID();
+    ws.noteReplyRow = crypto.randomUUID();
+    ws.noteHiddenReplyRow = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO messages (id, channel_id, author_id, content, created_at) VALUES
+         ($1, $2, $3, 'Please read this general mention', $4),
+         ($5, $6, $7, 'Hidden mention text', $8),
+         ($9, $2, $3, 'Parent text for a reply', $10),
+         ($11, $2, $3, 'Reply content in general', $12),
+         ($13, $6, $7, 'Hidden parent', $14),
+         ($15, $6, $7, 'Hidden reply', $16)`,
+      [
+        msgMention,
+        ws.generalId,
+        ws.member.id,
+        seedAt + 10,
+        msgMentionHidden,
+        ws.hiddenId,
+        ws.owner.id,
+        seedAt + 11,
+        msgParent,
+        seedAt + 12,
+        msgReply,
+        seedAt + 13,
+        msgHiddenParent,
+        seedAt + 14,
+        msgHiddenReply,
+        seedAt + 15,
+      ],
+    );
+    await client.query(
+      `INSERT INTO mentions (id, user_id, message_id, channel_id, guild_id, author_id, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7), ($8, $9, $10, $11, $5, $12, $13)`,
+      [
+        ws.noteMentionRow,
+        ws.owner.id,
+        msgMention,
+        ws.generalId,
+        ws.guildId,
+        ws.member.id,
+        seedAt + 20,
+        ws.noteHiddenMentionRow,
+        ws.member.id,
+        msgMentionHidden,
+        ws.hiddenId,
+        ws.owner.id,
+        seedAt + 21,
+      ],
+    );
+    await client.query(
+      `INSERT INTO reply_alerts
+         (id, user_id, message_id, parent_id, channel_id, guild_id, author_id, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8), ($9, $10, $11, $12, $13, $6, $14, $15)`,
+      [
+        ws.noteReplyRow,
+        ws.owner.id,
+        msgReply,
+        msgParent,
+        ws.generalId,
+        ws.guildId,
+        ws.member.id,
+        seedAt + 30,
+        ws.noteHiddenReplyRow,
+        ws.member.id,
+        msgHiddenReply,
+        msgHiddenParent,
+        ws.hiddenId,
+        ws.owner.id,
+        seedAt + 31,
+      ],
+    );
+  }
+  for (const key of [
+    'noteMentionMsg',
+    'noteReplyMsg',
+    'noteMentionRow',
+    'noteHiddenMentionRow',
+    'noteReplyRow',
+    'noteHiddenReplyRow',
+  ]) {
+    markIds(`<note-${key}>`, nodeWs[key], rustWs[key]);
+    assert.match(nodeWs[key], UUID_RE, `<note-${key}> Node`);
+  }
+
+  await call('notification prefs signed out', 'GET', '/api/notification-prefs', {
+    signedOut: true,
+  });
+  await call('notification prefs empty', 'GET', '/api/notification-prefs');
+  await call('notification pref bad level', 'PUT', '/api/notification-prefs', {
+    body: { guildId: nodeWs.guildId, level: 'loud' },
+    nodeBody: { guildId: nodeWs.guildId, level: 'loud' },
+    rustBody: { guildId: rustWs.guildId, level: 'loud' },
+  });
+  await call('notification pref missing server', 'PUT', '/api/notification-prefs', {
+    body: { level: 'all' },
+  });
+  for (const [label, minutes] of [
+    ['zero minutes', 0],
+    ['too many minutes', 43201],
+    ['fractional minutes', 1.5],
+    ['text minutes', 'abc'],
+  ]) {
+    await call(`notification pref ${label}`, 'PUT', '/api/notification-prefs', {
+      body: { guildId: 'placeholder', level: 'all', durationMinutes: minutes },
+      nodeBody: { guildId: nodeWs.guildId, level: 'all', durationMinutes: minutes },
+      rustBody: { guildId: rustWs.guildId, level: 'all', durationMinutes: minutes },
+    });
+  }
+  await call('notification pref outsider', 'PUT', '/api/notification-prefs', {
+    who: 'outsider',
+    body: { guildId: 'placeholder', level: 'all' },
+    nodeBody: { guildId: nodeWs.guildId, level: 'all' },
+    rustBody: { guildId: rustWs.guildId, level: 'all' },
+  });
+  await call('notification pref unknown channel', 'PUT', '/api/notification-prefs', {
+    body: { guildId: 'placeholder', channelId: crypto.randomUUID(), level: 'all' },
+    nodeBody: {
+      guildId: nodeWs.guildId,
+      channelId: crypto.randomUUID(),
+      level: 'all',
+    },
+    rustBody: {
+      guildId: rustWs.guildId,
+      channelId: crypto.randomUUID(),
+      level: 'all',
+    },
+  });
+  await call('notification pref member hidden channel', 'PUT', '/api/notification-prefs', {
+    who: 'member',
+    body: { guildId: 'placeholder', channelId: 'placeholder', level: 'all' },
+    nodeBody: { guildId: nodeWs.guildId, channelId: nodeWs.hiddenId, level: 'all' },
+    rustBody: { guildId: rustWs.guildId, channelId: rustWs.hiddenId, level: 'all' },
+  });
+  const prefGuild = await call('notification pref set server', 'PUT', '/api/notification-prefs', {
+    body: { guildId: 'placeholder', level: 'mentions', durationMinutes: 30 },
+    nodeBody: { guildId: nodeWs.guildId, level: 'mentions', durationMinutes: 30 },
+    rustBody: { guildId: rustWs.guildId, level: 'mentions', durationMinutes: 30 },
+  });
+  assert.equal(prefGuild.node.body.level, 'mentions');
+  assert.equal(prefGuild.rust.body.level, 'mentions');
+  await call('notification pref set channel', 'PUT', '/api/notification-prefs', {
+    body: { guildId: 'placeholder', channelId: 'placeholder', level: 'none' },
+    nodeBody: { guildId: nodeWs.guildId, channelId: nodeWs.generalId, level: 'none' },
+    rustBody: { guildId: rustWs.guildId, channelId: rustWs.generalId, level: 'none' },
+  });
+  await call('notification prefs list both', 'GET', '/api/notification-prefs');
+  await call('notification prefs list member', 'GET', '/api/notification-prefs', {
+    who: 'member',
+  });
+  await call('notification pref delete missing server', 'DELETE', '/api/notification-prefs');
+  await call('notification pref delete channel', 'DELETE', (ws) =>
+    `/api/notification-prefs?guildId=${ws.guildId}&channelId=${ws.generalId}`,
+  );
+  await call('notification pref delete server', 'DELETE', (ws) =>
+    `/api/notification-prefs?guildId=${ws.guildId}`,
+  );
+  await call('notification prefs empty again', 'GET', '/api/notification-prefs');
+
+  for (const label of ['mentions', 'replies']) {
+    await call(`${label} signed out`, 'GET', `/api/${label}`, { signedOut: true });
+    await call(`${label} read signed out`, 'POST', `/api/${label}/read`, {
+      signedOut: true,
+      body: {},
+    });
+  }
+  const mentionsOwner = await call('mentions owner', 'GET', '/api/mentions');
+  assert.equal(mentionsOwner.node.body.unread, 1, 'Node mention unread');
+  assert.equal(mentionsOwner.rust.body.unread, 1, 'Rust mention unread');
+  assert.equal(mentionsOwner.rust.body.mentions.length, 1, 'Rust mention count');
+  assert.equal(mentionsOwner.rust.body.mentions[0].content, 'Please read this general mention');
+  await call('mentions member hidden filtered', 'GET', '/api/mentions', { who: 'member' });
+  await call('mentions read selected', 'POST', '/api/mentions/read', {
+    body: { ids: ['not-a-uuid', 'placeholder'] },
+    nodeBody: { ids: ['not-a-uuid', nodeWs.noteMentionRow, nodeWs.noteMentionRow] },
+    rustBody: { ids: ['not-a-uuid', rustWs.noteMentionRow, rustWs.noteMentionRow] },
+  });
+  await call('mentions owner after selected read', 'GET', '/api/mentions');
+  await call('mentions read all member', 'POST', '/api/mentions/read', {
+    who: 'member',
+    body: { ids: 'not-an-array' },
+  });
+  const repliesOwner = await call('replies owner', 'GET', '/api/replies');
+  assert.equal(repliesOwner.node.body.unread, 1, 'Node reply unread');
+  assert.equal(repliesOwner.rust.body.unread, 1, 'Rust reply unread');
+  assert.equal(repliesOwner.rust.body.replies.length, 1, 'Rust reply count');
+  assert.equal(repliesOwner.rust.body.replies[0].parentContent, 'Parent text for a reply');
+  await call('replies member hidden filtered', 'GET', '/api/replies', { who: 'member' });
+  await call('replies read selected', 'POST', '/api/replies/read', {
+    body: { ids: ['placeholder'] },
+    nodeBody: { ids: [nodeWs.noteReplyRow] },
+    rustBody: { ids: [rustWs.noteReplyRow] },
+  });
+  await call('replies owner after read', 'GET', '/api/replies');
+  await call('replies read all member', 'POST', '/api/replies/read', {
+    who: 'member',
+    body: { ids: [] },
+  });
+  console.log('ok  notification prefs, mentions and replies: Node and Rust match');
 }
 
 async function compareMessageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
@@ -8721,6 +8960,7 @@ try {
         await compareMemberFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareMessageFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareExtraMessageFlows(nodePort, rustPort, cleanupUsernames, stamp);
+        await compareNotificationFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareAssetAutoModFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareDmFlows(nodePort, rustPort, cleanupUsernames, stamp);
       }
