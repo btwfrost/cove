@@ -63,10 +63,13 @@ voter's `myVote`, and a private `message:update` to the voter's sockets;
 against PostgreSQL. The committed Playwright check
 `scripts/checks/rust-web-chat.mjs` covers the live multi-user and older-history
 flows against the built Rust server and a throwaway database. It opens server
-management (create, rename, invite link, join, leave, create channels) and
-copied invite links work for a signed-out recipient through login. Not covered
-there: DM search, DM saved-message panel, forum poll restrictions, poll expiry
-and mobile layout.
+management (create, rename, invite link, join, leave, create channels), copied
+invite links work for a signed-out recipient through login, and a new account
+keeps the invite through register and verify-email to the join dialog. Rename,
+channel-creation and invite controls are hidden unless the member holds
+`manageGuild`, `manageChannels` or `createInvites`. Not covered there: DM
+search, DM saved-message panel, forum poll restrictions, poll expiry and mobile
+layout.
 `cove-desktop` now ports the Electron shell's main
 behaviors behind a `gui` feature: local login window with 2FA/forgot/reset,
 Turnstile embed support, cookie session check, splash, native call popups,
@@ -181,16 +184,21 @@ are the Rust replacements in progress.
   with jump-to-message, poll cards with voting and a poll composer, and sidebar
   tool buttons. Server management adds create/join/rename/leave server, invite
   links, and text/voice/stage/forum channel creation through the server dialog
-  (rail add button and sidebar server menu). Copied `/invite/<code>` and
-  `/i/<code>` links open the app join dialog, with a login round trip for a
-  signed-out recipient. The committed Playwright check
+  (rail add button and sidebar server menu). Rename, channel creation and
+  invite controls show only with `manageGuild`, `manageChannels` and
+  `createInvites`. Copied `/invite/<code>` and `/i/<code>` links open the app
+  join dialog, with a login round trip for a signed-out recipient; a new
+  account keeps the invite through register and verify-email back to the join
+  dialog. The committed Playwright check
   `scripts/checks/rust-web-chat.mjs` (`npm run check:rust-web`) runs the built
-  Rust server against a throwaway database and passed 21 checks locally with
-  two browsers: server create/rename/invite/join/leave, text and voice channel
-  creation, a signed-out invite link opened through login, live messages and
-  reactions, inline replies, threads with draft preservation, pins, saved
-  messages, search with older-history jump, polls with public counts and
-  private votes, vote removal, and no browser errors.
+  Rust server against a throwaway database and passed 23 checks locally with
+  browser sessions: server create/rename/invite/join/leave, text and voice
+  channel creation, a signed-out invite link opened through login, the new-
+  account register/verify-email flow, hidden management controls for members
+  without permission, live messages and reactions, inline replies, threads with
+  draft preservation, pins, saved messages, search with older-history jump,
+  polls with public counts and private votes, vote removal, and no browser
+  errors.
   CI's `rust` job runs this browser check. Poll merge clears `myVote` on an
   explicit null while keeping the local vote when a public update omits it.
   Live Chromium checks earlier passed message edit, voice join, hangout

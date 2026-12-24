@@ -72,14 +72,18 @@ client keeping its own vote on merge; `tests/polls.rs` passed against
 PostgreSQL. The web client also now has server management: create, rename,
 invite, join and leave a server, create channels and copy an invite link.
 Copied `/invite/<code>` and `/i/<code>` links open the app join dialog, and a
-signed-out recipient signs in and returns to it. The committed Playwright
+signed-out recipient signs in and returns to it; a new account keeps the
+invite through register and verify-email back to the join dialog. Rename,
+channel-creation and invite controls show only when the member has
+`manageGuild`, `manageChannels` and `createInvites`. The committed Playwright
 check `scripts/checks/rust-web-chat.mjs` starts the built Rust server on a
-throwaway database and passed 21 checks locally with two browsers: server
+throwaway database and passed 23 checks locally with browser sessions: server
 create/rename/invite/join/leave, text and voice channel creation, a signed-out
-invite link through login, live messages and reactions, inline replies,
-threads with draft preservation, pins, saved messages, search with
-older-history jump, poll creation, public counts, private votes, vote removal
-and no browser errors. That check caught
+invite link through login, the new-account register/verify-email flow, hidden
+management controls for members without permission, live messages and
+reactions, inline replies, threads with draft preservation, pins, saved
+messages, search with older-history jump, poll creation, public counts, private
+votes, vote removal and no browser errors. That check caught
 and fixed poll merge clearing a removed vote when the server sends an explicit
 `myVote: null`. CI's `rust` job installs Chromium and runs this check. Not
 covered there: server settings/roles/moderation, DM search, poll expiry,
@@ -346,9 +350,10 @@ attachments, message edit/delete, group DM management, voice/call/hangout
 controls, soundboard, speaking indicators and SFU-only client mode with the
 LiveKit SDK bundled locally, plus reactions, replies/threads, pins, saved
 messages, message search, polls, and server create/join/rename/leave, channel
-creation and invite links with the committed Playwright check
-`scripts/checks/rust-web-chat.mjs` (21 checks locally, run in CI's `rust`
-job). Against a real local LiveKit 1.14.1 server, two
+creation and invite links, the new-account invite flow through register and
+verify-email, and permission-gated management controls with the committed
+Playwright check `scripts/checks/rust-web-chat.mjs` (23 checks locally, run in
+CI's `rust` job). Against a real local LiveKit 1.14.1 server, two
 browsers both reached SFU connected, published audio, and showed local and
 remote speaking dots toggling with real speech audio. The `cove-desktop` crate
 (version `1.0.20`) builds a Tauri app shell with login/splash/call popups,

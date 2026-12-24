@@ -850,18 +850,18 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         <button class="button" type="submit">Join server</button>
       </form>
       <div data-guild-manage hidden>
-        <form class="settings-form" data-guild-rename>
+        <form class="settings-form" data-guild-rename hidden>
           <h3>Current server</h3>
           <div class="field"><label for="guild-rename-name">Server name</label><input id="guild-rename-name" name="name" type="text" maxlength="100" required></div>
           <button class="button" type="submit">Save name</button>
         </form>
-        <form class="settings-form" data-guild-channel-create>
+        <form class="settings-form" data-guild-channel-create hidden>
           <h3>Create a channel</h3>
           <div class="field"><label for="guild-channel-type">Channel type</label><select id="guild-channel-type" name="type"><option value="text">Text</option><option value="voice">Voice</option><option value="stage">Stage</option><option value="forum">Forum</option></select></div>
           <div class="field"><label for="guild-channel-name">Channel name</label><input id="guild-channel-name" name="name" type="text" maxlength="100" required></div>
           <button class="button" type="submit">Create channel</button>
         </form>
-        <div class="settings-form" data-guild-invite-section>
+        <div class="settings-form" data-guild-invite-section hidden>
           <h3>Invite people</h3>
           <button class="button ghost" type="button" data-guild-share-invite>Create invite link</button>
           <div data-guild-invite-result hidden>

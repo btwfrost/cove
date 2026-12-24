@@ -139,22 +139,56 @@
     alertBox.hidden = false;
   }
 
-  function nextTarget() {
-    var next = new URLSearchParams(window.location.search).get('next');
+  function safeNext(value) {
+    var next = typeof value === 'string' ? value : '';
     if (
       !next ||
       next.charAt(0) !== '/' ||
       next.charAt(1) === '/' ||
       next.indexOf('\\') !== -1
     ) {
-      return '/app';
+      return '';
     }
     return next;
+  }
+
+  function currentNext() {
+    return safeNext(new URLSearchParams(window.location.search).get('next'));
+  }
+
+  function nextTarget() {
+    return currentNext() || '/app';
+  }
+
+  function keepNextOnAuthLinks() {
+    var next = currentNext();
+    if (!next) return;
+    $all('a[href]').forEach(function (link) {
+      var href = link.getAttribute('href');
+      if (
+        !href ||
+        href.charAt(0) !== '/' ||
+        href.charAt(1) === '/' ||
+        href.indexOf('\\') !== -1
+      ) {
+        return;
+      }
+      var url;
+      try {
+        url = new URL(href, window.location.origin);
+      } catch (error) {
+        return;
+      }
+      if (url.origin !== window.location.origin) return;
+      if (!url.searchParams.get('next')) url.searchParams.set('next', next);
+      link.setAttribute('href', url.pathname + url.search + url.hash);
+    });
   }
 
   function initAuth(mode) {
     var form = $('[data-auth-form]');
     if (!form) return;
+    keepNextOnAuthLinks();
     var alertBox = $('[data-auth-alert]');
     if (!alertBox) {
       alertBox = el('div', 'auth-alert error');
@@ -288,7 +322,7 @@
           if (codeInput) codeInput.focus();
           return;
         }
-        var authNext = new URLSearchParams(window.location.search).get('next');
+        var authNext = currentNext();
         if (result && result.verifyEmail) {
           var verifyName = encodeURIComponent(result.username || values.username || '');
           var verifyEmailUrl = '/verify-email?username=' + verifyName;
@@ -421,6 +455,18 @@
         if (state.guilds[i].id === state.activeGuildId) return state.guilds[i];
       }
       return null;
+    }
+
+    function memberHasPermission(guild, permission) {
+      if (!guild || !state.user || !state.user.id) return false;
+      var members = guild.members || [];
+      for (var i = 0; i < members.length; i += 1) {
+        var member = members[i];
+        if (member && member.id === state.user.id) {
+          return Array.isArray(member.permissions) && member.permissions.indexOf(permission) !== -1;
+        }
+      }
+      return false;
     }
 
     function findChannel(channelId) {
@@ -2524,6 +2570,17 @@
       var guild = activeGuild();
       var manage = $('[data-guild-manage]', modal);
       if (manage) manage.hidden = !guild;
+      var renameForm = $('[data-guild-rename]', modal);
+      if (renameForm) {
+        renameForm.hidden = !guild || !memberHasPermission(guild, 'manageGuild');
+      }
+      if (channelForm) {
+        channelForm.hidden = !guild || !memberHasPermission(guild, 'manageChannels');
+      }
+      var inviteSection = $('[data-guild-invite-section]', modal);
+      if (inviteSection) {
+        inviteSection.hidden = !guild || !memberHasPermission(guild, 'createInvites');
+      }
       if (guild) {
         var renameName = $('[data-guild-rename] input[name="name"]', modal);
         if (renameName) renameName.value = guild.name || '';

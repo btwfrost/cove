@@ -1,8 +1,10 @@
 // Committed Playwright check for the Rust web client's chat and server flows.
 //
 // Creates a throwaway Postgres database, starts the built Rust server, opens
-// two real browser sessions, and checks:
+// real browser sessions, and checks:
 // - creating, renaming, inviting to, joining, and leaving a server;
+// - a new account keeping the invite through register and verify-email;
+// - hiding rename, channel and invite controls from members without permission;
 // - creating a channel and sending messages between two users;
 // - reactions, inline replies, threads with draft preservation, pins, saved
 //   messages, search and jump, and older-history backfill;
@@ -266,6 +268,8 @@ async function main() {
   let browser = null;
   let owner = null;
   let member = null;
+  let restricted = null;
+  let newcomer = null;
   try {
     server = await startRustServer(database.testUrl);
     const base = server.base;
@@ -617,6 +621,90 @@ async function main() {
     assert.match(await ownerPoll.locator('.poll-option').nth(1).getAttribute('class'), /mine/);
     note('second click removes a vote and leaves the other user vote in place');
 
+    // Permission-aware controls: a plain member can invite (the server grants
+    // createInvites) but cannot rename or create channels. A member payload
+    // without any of those permissions sees none of the three controls.
+    const joinedGuildId = await memberPage
+      .locator('[data-guild-rail] .guild-pill.active')
+      .getAttribute('data-guild-id');
+    assert.ok(joinedGuildId, 'joined server guild id');
+    await memberPage.locator('.guild-header [data-open-guild-modal]').click();
+    const memberCheckModal = memberPage.locator('[data-guild-modal]');
+    await memberCheckModal.waitFor({ state: 'visible', timeout: 10000 });
+    assert.ok(
+      await memberCheckModal.locator('[data-guild-rename]').isHidden(),
+      'plain member cannot see rename controls',
+    );
+    assert.ok(
+      await memberCheckModal.locator('[data-guild-channel-create]').isHidden(),
+      'plain member cannot see channel creation controls',
+    );
+    assert.ok(
+      await memberCheckModal.locator('[data-guild-invite-section]').isVisible(),
+      'plain member with createInvites can still create an invite link',
+    );
+    await memberPage.keyboard.press('Escape');
+    await memberCheckModal.waitFor({ state: 'hidden', timeout: 10000 });
+
+    restricted = await attachPage(browser, base, memberUser, 'restricted');
+    await restricted.context.route('**/api/bootstrap*', async (route) => {
+      const response = await route.fetch();
+      if (!response.ok()) {
+        await route.fulfill({ response });
+        return;
+      }
+      const data = await response.json();
+      const myId = data.user && data.user.id;
+      for (const guild of data.guilds || []) {
+        for (const entry of guild.members || []) {
+          if (entry.id !== myId) continue;
+          entry.permissions = (entry.permissions || []).filter(
+            (name) =>
+              name !== 'manageGuild' && name !== 'manageChannels' && name !== 'createInvites',
+          );
+        }
+      }
+      await route.fulfill({
+        status: response.status(),
+        contentType: 'application/json',
+        body: JSON.stringify(data),
+      });
+    });
+    await restricted.page.goto('/app');
+    await restricted.page.locator('[data-cove-app]').waitFor({ state: 'visible', timeout: 20000 });
+    await restricted.page.locator('[data-guild-name]').waitFor({ state: 'visible', timeout: 20000 });
+    await restricted.page
+      .locator(`[data-guild-rail] .guild-pill[data-guild-id="${joinedGuildId}"]`)
+      .click();
+    await waitGuildName(restricted.page, renamedServer);
+    await restricted.page.locator('.guild-header [data-open-guild-modal]').click();
+    const restrictedModal = restricted.page.locator('[data-guild-modal]');
+    await restrictedModal.waitFor({ state: 'visible', timeout: 10000 });
+    assert.ok(
+      await restrictedModal.locator('[data-guild-rename]').isHidden(),
+      'restricted member cannot see rename controls',
+    );
+    assert.ok(
+      await restrictedModal.locator('[data-guild-channel-create]').isHidden(),
+      'restricted member cannot see channel creation controls',
+    );
+    assert.ok(
+      await restrictedModal.locator('[data-guild-invite-section]').isHidden(),
+      'restricted member cannot see invite controls',
+    );
+    assert.ok(
+      await restrictedModal.locator('[data-guild-leave]').isVisible(),
+      'restricted member can still leave the server',
+    );
+    assert.deepEqual(
+      restricted.errors,
+      [],
+      `restricted browser errors: ${restricted.errors.join('; ')}`,
+    );
+    await restricted.context.close();
+    restricted = null;
+    note('members without permission do not see rename, channel or invite controls');
+
     // Leaving the server.
     await memberPage.locator('.guild-header [data-open-guild-modal]').click();
     const leaveModal = memberPage.locator('[data-guild-modal]');
@@ -639,13 +727,97 @@ async function main() {
     );
     note('member left the server through the server dialog');
 
+    // A brand-new account keeps the invite from login through register and
+    // email verification, then lands on the prefilled join dialog.
+    const newUsername = `new_${suffix}`;
+    newcomer = await attachPage(browser, base, null, 'newcomer');
+    const newcomerPage = newcomer.page;
+    await newcomerPage.goto(inviteLink);
+    await newcomerPage
+      .locator('[data-auth-form][data-auth-mode="login"]')
+      .waitFor({ state: 'visible', timeout: 15000 });
+    const registerLink = newcomerPage.locator('.auth-switch a[href*="/register"]');
+    assert.ok(
+      await until(async () => {
+        const href = await registerLink.getAttribute('href');
+        return Boolean(
+          href &&
+            new URL(href, base).searchParams.get('next') === `/app?invite=${inviteMatch[1]}`,
+        );
+      }),
+      'register link keeps the invite next target',
+    );
+    await registerLink.click();
+    await newcomerPage.waitForURL(
+      (url) =>
+        url.pathname === '/register' && url.searchParams.get('next') === `/app?invite=${inviteMatch[1]}`,
+      { timeout: 15000 },
+    );
+    await newcomerPage
+      .locator('[data-auth-form][data-auth-mode="register"]')
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await newcomerPage.locator('[data-auth-form] input[name="username"]').fill(newUsername);
+    await newcomerPage.locator('[data-auth-form] input[name="displayName"]').fill('Newcomer Check');
+    await newcomerPage.locator('[data-auth-form] input[name="email"]').fill(`${newUsername}@example.test`);
+    await newcomerPage.locator('[data-auth-form] input[name="password"]').fill(PASSWORD);
+    await newcomerPage.locator('[data-auth-form] button[type="submit"]').click();
+    await newcomerPage.waitForURL(
+      (url) =>
+        url.pathname === '/verify-email' &&
+        url.searchParams.get('next') === `/app?invite=${inviteMatch[1]}`,
+      { timeout: 15000 },
+    );
+    assert.equal(
+      await newcomerPage.locator('[data-auth-form] input[name="username"]').inputValue(),
+      newUsername,
+      'verify-email page keeps the new username',
+    );
+    const verificationCode = await newcomerPage
+      .locator('[data-auth-form] input[name="code"]')
+      .inputValue();
+    assert.match(verificationCode, /^\d{6}$/, 'verification code prefilled from sign-up');
+    const loginBackLink = newcomerPage.locator('.auth-switch a[href*="/login"]').first();
+    assert.ok(
+      await until(async () => {
+        const href = await loginBackLink.getAttribute('href');
+        return Boolean(
+          href &&
+            new URL(href, base).searchParams.get('next') === `/app?invite=${inviteMatch[1]}`,
+        );
+      }),
+      'verify-email link keeps the invite next target',
+    );
+    await newcomerPage.locator('[data-auth-form] button[type="submit"]').click();
+    await newcomerPage.waitForURL(
+      (url) => url.pathname === '/app' && url.searchParams.get('invite') === inviteMatch[1],
+      { timeout: 15000 },
+    );
+    await newcomerPage.locator('[data-cove-app]').waitFor({ state: 'visible', timeout: 20000 });
+    await newcomerPage.locator('[data-guild-name]').waitFor({ state: 'visible', timeout: 20000 });
+    const newcomerModal = newcomerPage.locator('[data-guild-modal]');
+    await newcomerModal.waitFor({ state: 'visible', timeout: 15000 });
+    assert.equal(
+      await newcomerModal.locator('[data-guild-join] input[name="invite"]').inputValue(),
+      inviteMatch[1],
+      'new account lands on the prefilled join dialog',
+    );
+    await newcomerModal.locator('[data-guild-join] button[type="submit"]').click();
+    await newcomerModal.waitFor({ state: 'hidden', timeout: 15000 });
+    await waitGuildName(newcomerPage, renamedServer);
+    assert.deepEqual(newcomer.errors, [], `newcomer browser errors: ${newcomer.errors.join('; ')}`);
+    await newcomer.context.close();
+    newcomer = null;
+    note('new account kept the invite through register and verify-email to the join dialog');
+
     assert.deepEqual(owner.errors, [], `owner browser errors: ${owner.errors.join('; ')}`);
     assert.deepEqual(member.errors, [], `member browser errors: ${member.errors.join('; ')}`);
-    note('no browser page errors in either session');
+    note('no browser page errors in any session');
     console.log(`rust web chat check passed (${checks} checks)`);
   } finally {
     if (owner?.context) await owner.context.close().catch(() => undefined);
     if (member?.context) await member.context.close().catch(() => undefined);
+    if (restricted?.context) await restricted.context.close().catch(() => undefined);
+    if (newcomer?.context) await newcomer.context.close().catch(() => undefined);
     if (browser) await browser.close().catch(() => undefined);
     await stopAll(server, database);
   }
