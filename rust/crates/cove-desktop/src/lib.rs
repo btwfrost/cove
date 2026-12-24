@@ -556,6 +556,16 @@ mod tests {
             assert_eq!(args[1], "start");
             assert_eq!(args[3], "https://example.test/x");
         }
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(program, "open");
+            assert_eq!(args, vec!["https://example.test/x"]);
+        }
+        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+        {
+            assert_eq!(program, "xdg-open");
+            assert_eq!(args, vec!["https://example.test/x"]);
+        }
         assert!(external_open_command("mailto:user@example.test").is_none());
     }
 
