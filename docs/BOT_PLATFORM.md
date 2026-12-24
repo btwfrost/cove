@@ -255,6 +255,22 @@ ws.on('message', async (raw) => {
 });
 ```
 
+## Rust port
+
+The Rust server now implements this bot platform contract: developer, token,
+directory and OAuth HTTP routes; the bot gateway on `/ws` with `bot:ready`,
+heartbeat, resume/replay, intents and invalid-session close 4009; command
+registration and listing; slash-command invocation from channel messages;
+static and live autocomplete; message components (buttons and single select
+menus); modal open and submit; interaction responses that post or update
+messages; and bot replies and modal opens delivered over the realtime hub and
+multi-region bus. Bot online checks include bots connected on another machine.
+`crates/cove-server/tests/bot_commands.rs` covers the command, component and
+modal flow end to end against PostgreSQL. The gateway is in
+`crates/cove-realtime/src/bot.rs`; commands, components and modals are in
+`crates/cove-server/src/bots/commands.rs` and `bots/token.rs`. The Rust server
+is not the live production server yet; the live server is still Node.js.
+
 ## Not built yet
 
 - Multi-select menus, user/message context menu commands, and component

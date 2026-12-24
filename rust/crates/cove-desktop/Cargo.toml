@@ -27,7 +27,7 @@ url = "2"
 [target.'cfg(windows)'.dependencies]
 cookie = { version = "0.18", optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "blocking"], optional = true }
-tauri = { version = "2", features = ["tray-icon", "image-png"], optional = true }
+tauri = { version = "2", features = ["tray-icon", "image-png", "devtools"], optional = true }
 tauri-plugin-dialog = { version = "2", optional = true }
 tauri-plugin-notification = { version = "2", optional = true }
 tauri-plugin-single-instance = { version = "2", optional = true }

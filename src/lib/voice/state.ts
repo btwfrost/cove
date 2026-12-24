@@ -36,6 +36,8 @@ export const state = {
   channelId: null as string | null,
   muted: false,
   deafened: false,
+  /** True while the LiveKit SFU carries call audio; mesh lines stay for video. */
+  sfuActive: false,
   peers: new Map<string, RTCPeerConnection>(),
   pendingIce: new Map<string, RTCIceCandidateInit[]>(),
   reconnectTimers: new Map<string, number>(),

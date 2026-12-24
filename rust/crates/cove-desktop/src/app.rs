@@ -355,8 +355,9 @@ fn navigate_main(app: &tauri::AppHandle, url: &str) {
 fn show_main_window_only(app: &tauri::AppHandle) {
     let config = app.state::<DesktopState>().config.clone();
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
+        // Node `showMainWindow`: restore a minimized window before showing it.
         let _ = window.unminimize();
+        let _ = window.show();
         let _ = window.set_focus();
         return;
     }
@@ -372,8 +373,8 @@ fn create_main_window(
 ) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("main") {
         if show {
-            let _ = window.show();
             let _ = window.unminimize();
+            let _ = window.show();
             let _ = window.set_focus();
         }
         return Ok(());
@@ -398,6 +399,9 @@ fn create_main_window(
         .background_color((0x1e, 0x1f, 0x22, 0xff).into())
         // A hidden tray window must still receive call events and timers.
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
+        // Node leaves the main window's DevTools enabled; the login, splash
+        // and call popup windows match Node's explicit flags below.
+        .devtools(true)
         .additional_browser_args(BROWSER_ARGS)
         .initialization_script(script)
         .on_navigation(move |url| {
@@ -430,7 +434,7 @@ fn create_main_window(
             let handle = window.app_handle();
             let state = handle.state::<DesktopState>();
             let config = state.config.clone();
-            let external = payload.url().as_str().starts_with(&config.origin);
+            let external = config.is_cove_url(payload.url().as_str());
             if config.options.smoke && !external {
                 return;
             }
@@ -441,19 +445,16 @@ fn create_main_window(
                 schedule_smoke_exit(handle, 0, 200);
                 return;
             }
-            if state.switching_to_app.swap(false, Ordering::SeqCst) {
-                let _ = window.show();
-                let _ = window.set_focus();
-                state.allow_login_close.store(true, Ordering::SeqCst);
-                if let Some(login) = handle.get_webview_window("login") {
-                    let _ = login.close();
+            // Node's main `ready-to-show` closes the sign-in window, waits out
+            // the splash minimum, then shows the app. Keep both flags so a
+            // page load before or after the session check reveals exactly once.
+            let switching = state.switching_to_app.swap(false, Ordering::SeqCst);
+            let pending = state.main_show_pending.swap(false, Ordering::SeqCst);
+            if switching || pending {
+                if switching {
+                    state.allow_login_close.store(true, Ordering::SeqCst);
                 }
-                schedule_splash_close(handle);
-            }
-            if state.main_show_pending.swap(false, Ordering::SeqCst) {
-                let _ = window.show();
-                let _ = window.set_focus();
-                schedule_splash_close(handle);
+                reveal_main_after_splash(handle, switching);
             }
         })
         .build()
@@ -462,6 +463,7 @@ fn create_main_window(
         let _ = window.set_menu(menu);
     }
     if show {
+        let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
     }
@@ -485,6 +487,18 @@ fn schedule_smoke_exit(app: &tauri::AppHandle, code: i32, delay_ms: u64) {
     });
 }
 
+fn splash_remaining(app: &tauri::AppHandle) -> Duration {
+    let opened = app
+        .state::<DesktopState>()
+        .splash_opened
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .to_owned();
+    opened
+        .map(|opened| Duration::from_millis(SPLASH_MIN_MS).saturating_sub(opened.elapsed()))
+        .unwrap_or(Duration::ZERO)
+}
+
 fn reveal_login_after_splash(app: &tauri::AppHandle) {
     let state = app.state::<DesktopState>();
     if state.config.options.smoke {
@@ -493,14 +507,7 @@ fn reveal_login_after_splash(app: &tauri::AppHandle) {
     if state.login_show_pending.swap(true, Ordering::SeqCst) {
         return;
     }
-    let opened = state
-        .splash_opened
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .to_owned();
-    let remaining = opened
-        .map(|opened| Duration::from_millis(SPLASH_MIN_MS).saturating_sub(opened.elapsed()))
-        .unwrap_or(Duration::ZERO);
+    let remaining = splash_remaining(app);
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(remaining).await;
@@ -513,6 +520,59 @@ fn reveal_login_after_splash(app: &tauri::AppHandle) {
         if let Some(login) = handle.get_webview_window("login") {
             let _ = login.show();
             let _ = login.set_focus();
+        }
+    });
+}
+
+/// Electron waits for the splash minimum and the main window's ready-to-show
+/// before it shows the app and closes the sign-in window. Do the same wait here
+/// so a fast page load cannot flash the main window over the splash.
+fn reveal_main_after_splash(app: &tauri::AppHandle, close_login: bool) {
+    if app.state::<DesktopState>().config.options.smoke {
+        return;
+    }
+    let remaining = splash_remaining(app);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(remaining).await;
+        close_splash(&handle);
+        if let Some(main) = handle.get_webview_window("main") {
+            let _ = main.unminimize();
+            let _ = main.show();
+            let _ = main.set_focus();
+        }
+        if close_login {
+            let state = handle.state::<DesktopState>();
+            state.allow_login_close.store(true, Ordering::SeqCst);
+            if let Some(login) = handle.get_webview_window("login") {
+                let _ = login.close();
+            }
+        }
+    });
+}
+
+/// Electron's 20 s fallback: if the app page is slow or never finishes, close
+/// the splash and show the window so the browser error page is visible.
+fn spawn_main_fallback(app: &tauri::AppHandle) {
+    let state = app.state::<DesktopState>();
+    if state.config.options.smoke {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(20_000)).await;
+        let state = handle.state::<DesktopState>();
+        state.main_show_pending.store(false, Ordering::SeqCst);
+        if state.quitting.load(Ordering::SeqCst) || state.config.options.smoke {
+            return;
+        }
+        close_splash(&handle);
+        if let Some(main) = handle.get_webview_window("main") {
+            if !main.is_visible().unwrap_or(false) {
+                let _ = main.unminimize();
+                let _ = main.show();
+                let _ = main.set_focus();
+            }
         }
     });
 }
@@ -613,6 +673,7 @@ fn create_splash(app: &tauri::AppHandle) -> Result<(), String> {
             .skip_taskbar(true)
             .center()
             .visible(false)
+            .devtools(false)
             .additional_browser_args(BROWSER_ARGS)
             .on_page_load(|window, payload| {
                 if payload.event() != PageLoadEvent::Finished {
@@ -634,15 +695,7 @@ fn create_splash(app: &tauri::AppHandle) -> Result<(), String> {
 }
 
 fn schedule_splash_close(app: &tauri::AppHandle) {
-    let opened = app
-        .state::<DesktopState>()
-        .splash_opened
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .to_owned();
-    let remaining = opened
-        .map(|opened| Duration::from_millis(SPLASH_MIN_MS).saturating_sub(opened.elapsed()))
-        .unwrap_or(Duration::ZERO);
+    let remaining = splash_remaining(app);
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(remaining).await;
@@ -992,9 +1045,14 @@ fn finish_sign_in(app: &tauri::AppHandle) {
             return;
         }
     }
+    // Node's ready-to-show waits for the splash minimum before revealing the
+    // main window; keep the pending flag until the app page finishes loading.
+    state.main_show_pending.store(true, Ordering::SeqCst);
     navigate_main(app, &config.app_url());
     tauri::async_runtime::spawn(async move {
         // If the app page never finishes loading, release the sign-in window.
+        // It does not show the main window: ready-to-show or the 20 s fallback
+        // does that, matching Electron's finishSignIn + createMainWindow.
         tokio::time::sleep(Duration::from_millis(12_000)).await;
         let state = handle.state::<DesktopState>();
         if state.switching_to_app.swap(false, Ordering::SeqCst) {
@@ -1002,19 +1060,17 @@ fn finish_sign_in(app: &tauri::AppHandle) {
             if let Some(login) = handle.get_webview_window("login") {
                 let _ = login.close();
             }
-            if let Some(main) = handle.get_webview_window("main") {
-                let _ = main.show();
-                let _ = main.set_focus();
-                schedule_splash_close(&handle);
-            }
         }
     });
+    spawn_main_fallback(app);
 }
 
 fn spawn_hidden_retry(app: tauri::AppHandle) {
     let config = app.state::<DesktopState>().config.clone();
     tauri::async_runtime::spawn(async move {
-        for _ in 0..360 {
+        // Node retries a failed hidden start every 10 s without a limit, so a
+        // machine that wakes from sleep offline still reconnects later.
+        loop {
             tokio::time::sleep(Duration::from_millis(10_000)).await;
             let state = app.state::<DesktopState>();
             if state.quitting.load(Ordering::SeqCst) || state.main_loaded.load(Ordering::SeqCst) {
@@ -1064,32 +1120,12 @@ async fn startup_window_flow(app: tauri::AppHandle, hidden: bool) {
             state.main_ready.store(true, Ordering::SeqCst);
             if !hidden {
                 state.main_show_pending.store(true, Ordering::SeqCst);
-                let mut shown = false;
                 if state.main_loaded.load(Ordering::SeqCst)
                     && state.main_show_pending.swap(false, Ordering::SeqCst)
                 {
-                    if let Some(main) = app.get_webview_window("main") {
-                        let _ = main.show();
-                        let _ = main.unminimize();
-                        let _ = main.set_focus();
-                    }
-                    schedule_splash_close(&app);
-                    shown = true;
+                    reveal_main_after_splash(&app, false);
                 }
-                if !shown {
-                    let handle = app.clone();
-                    tauri::async_runtime::spawn(async move {
-                        tokio::time::sleep(Duration::from_millis(20_000)).await;
-                        let state = handle.state::<DesktopState>();
-                        if state.main_show_pending.swap(false, Ordering::SeqCst) {
-                            if let Some(main) = handle.get_webview_window("main") {
-                                let _ = main.show();
-                                let _ = main.set_focus();
-                            }
-                            schedule_splash_close(&handle);
-                        }
-                    });
-                }
+                spawn_main_fallback(&app);
             } else {
                 spawn_hidden_retry(app.clone());
             }
@@ -1258,7 +1294,14 @@ async fn cove_two_factor(
 }
 
 #[tauri::command]
-async fn cove_forgot_password(app: tauri::AppHandle, identifier: String) -> Value {
+async fn cove_forgot_password(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    identifier: String,
+) -> Value {
+    if window.label() != "login" {
+        return json!({ "error": "Not allowed." });
+    }
     let config = app.state::<DesktopState>().config.clone();
     let name = match prepare_forgot(&identifier) {
         Ok(name) => name,
@@ -1302,7 +1345,14 @@ async fn cove_forgot_password(app: tauri::AppHandle, identifier: String) -> Valu
 }
 
 #[tauri::command]
-async fn cove_reset_password(app: tauri::AppHandle, payload: Option<Value>) -> Value {
+async fn cove_reset_password(
+    app: tauri::AppHandle,
+    window: WebviewWindow,
+    payload: Option<Value>,
+) -> Value {
+    if window.label() != "login" {
+        return json!({ "error": "Not allowed." });
+    }
     let config = app.state::<DesktopState>().config.clone();
     let identifier = field_text(payload.as_ref(), "identifier");
     let code = field_text(payload.as_ref(), "code");
@@ -1354,7 +1404,10 @@ async fn cove_reset_password(app: tauri::AppHandle, payload: Option<Value>) -> V
 }
 
 #[tauri::command]
-async fn cove_open(app: tauri::AppHandle, which: String) -> bool {
+async fn cove_open(app: tauri::AppHandle, window: WebviewWindow, which: String) -> bool {
+    if window.label() != "login" {
+        return false;
+    }
     let config = app.state::<DesktopState>().config.clone();
     if which == "create" {
         open_external(&format!("{}/app", config.site));
@@ -1544,6 +1597,7 @@ fn show_call_popup(app: &tauri::AppHandle, id: &str, tag: &str, title: &str, bod
             .skip_taskbar(true)
             .visible(true)
             .focused(false)
+            .devtools(false)
             .background_color((0x1e, 0x1f, 0x22, 0xff).into())
             .additional_browser_args(BROWSER_ARGS)
             .initialization_script(script)
@@ -1583,8 +1637,7 @@ fn register_notification_actions(app: &tauri::AppHandle) {
                     .notices
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .get(&numeric)
-                    .cloned()
+                    .remove(&numeric)
             });
         show_main(&handle);
         if let Some(notice_id) = notice_id {
@@ -1621,6 +1674,11 @@ async fn cove_notify(app: tauri::AppHandle, window: WebviewWindow, payload: Opti
     {
         Ok(()) => true,
         Err(error) => {
+            state
+                .notices
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .remove(&numeric);
             log_failure(&app, "notice failed", &error.to_string());
             false
         }
@@ -1950,6 +2008,23 @@ fn restart_to_update(app: &tauri::AppHandle) {
     }
 }
 
+fn update_error_dialog(app: &tauri::AppHandle) {
+    show_dialog(
+        app,
+        MessageDialogKind::Warning,
+        "Cove update",
+        "Could not check for updates. The app still works. It tries again the next time you open it or in an hour.",
+        MessageDialogButtons::Ok,
+    );
+}
+
+fn log_update_error(app: &tauri::AppHandle, user_data: &Path, manual: bool, message: &str) {
+    log_update(user_data, &format!("error: {message}"));
+    if manual {
+        update_error_dialog(app);
+    }
+}
+
 fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
     let user_data = user_data_dir(app);
     let config = app.state::<DesktopState>().config.clone();
@@ -1963,16 +2038,7 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
     {
         Ok(client) => client,
         Err(error) => {
-            log_update(&user_data, &format!("error: {error}"));
-            if manual {
-                show_dialog(
-                    app,
-                    MessageDialogKind::Warning,
-                    "Cove update",
-                    "Could not check for updates. The app still works. It tries again the next time you open it or in an hour.",
-                    MessageDialogButtons::Ok,
-                );
-            }
+            log_update_error(app, &user_data, manual, &error.to_string());
             return;
         }
     };
@@ -1985,30 +2051,12 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
     {
         Ok(text) => text,
         Err(error) => {
-            log_update(&user_data, &format!("error: {error}"));
-            if manual {
-                show_dialog(
-                    app,
-                    MessageDialogKind::Warning,
-                    "Cove update",
-                    "Could not check for updates. The app still works. It tries again the next time you open it or in an hour.",
-                    MessageDialogButtons::Ok,
-                );
-            }
+            log_update_error(app, &user_data, manual, &error.to_string());
             return;
         }
     };
     let Some(feed) = parse_update_feed(&text) else {
-        log_update(&user_data, "error: update feed has no version");
-        if manual {
-            show_dialog(
-                app,
-                MessageDialogKind::Warning,
-                "Cove update",
-                "Could not check for updates. The app still works. It tries again the next time you open it or in an hour.",
-                MessageDialogButtons::Ok,
-            );
-        }
+        log_update_error(app, &user_data, manual, "update feed has no version");
         return;
     };
     let current = config.version();
@@ -2039,43 +2087,51 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
         );
     }
     let Some(file) = update_installer_file(&feed).cloned() else {
-        log_update(&user_data, "error: update feed has no installer");
+        log_update_error(app, &user_data, manual, "update feed has no installer");
         return;
     };
     let url = update_download_url(UPDATE_FEED, &file.url);
     let name = installer_file_name(&url);
     let dir = user_data.join("updates");
     if let Err(error) = std::fs::create_dir_all(&dir) {
-        log_update(&user_data, &format!("error: {error}"));
+        log_update_error(app, &user_data, manual, &error.to_string());
         return;
     }
     let target = dir.join(&name);
     log_update(&user_data, "downloading 0%");
-    let download_client = reqwest::blocking::Client::builder()
+    let download_client = match reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(600))
-        .build();
+        .build()
+    {
+        Ok(client) => client,
+        Err(error) => {
+            log_update_error(app, &user_data, manual, &error.to_string());
+            return;
+        }
+    };
     let bytes = match download_client
-        .and_then(|client| client.get(&url).send())
+        .get(&url)
+        .send()
         .and_then(|reply| reply.error_for_status())
         .and_then(|reply| reply.bytes())
     {
         Ok(bytes) => bytes,
         Err(error) => {
-            log_update(&user_data, &format!("error: {error}"));
+            log_update_error(app, &user_data, manual, &error.to_string());
             return;
         }
     };
     log_update(&user_data, "downloading 100%");
     if let Some(expected) = file.sha512.as_deref() {
         if !verify_sha512_base64(&bytes, expected) {
-            log_update(&user_data, "error: update checksum did not match");
+            log_update_error(app, &user_data, manual, "update checksum did not match");
             return;
         }
     }
     let part = target.with_extension("exe.part");
     if let Err(error) = std::fs::write(&part, &bytes).and_then(|_| std::fs::rename(&part, &target))
     {
-        log_update(&user_data, &format!("error: {error}"));
+        log_update_error(app, &user_data, manual, &error.to_string());
         return;
     }
     log_update(&user_data, &format!("downloaded {}", feed.version));
@@ -2233,7 +2289,10 @@ pub fn run() {
                 tauri::WindowEvent::CloseRequested { .. } if label == "login" => {
                     let state = app.state::<DesktopState>();
                     let allowed = state.allow_login_close.swap(false, Ordering::SeqCst);
+                    // Node's sign-in `closed` handler also keeps the app alive
+                    // while the sign-in window hands over to the main window.
                     if !allowed
+                        && !state.switching_to_app.load(Ordering::SeqCst)
                         && !state.quitting.load(Ordering::SeqCst)
                         && !state.config.options.smoke
                     {

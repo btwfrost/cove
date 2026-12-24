@@ -58,21 +58,36 @@ SFU, and small calls, continue to work exactly as they do now.
   to 60 tokens per minute per user.
 - The pure minter and verifier live in `server/sfu.mjs` and are covered by
   `scripts/checks/sfu-token.mjs` and the `sfu.mjs` feature check.
-- Rust web UI (not Node React yet): browser SFU transport in
-  `rust/crates/cove-web/static/app.js`, with the LiveKit browser SDK bundled at
-  `/assets/livekit-client.js` (Apache-2.0), loaded only when
-  `/api/channels/:id/voice/sfu-token` returns enabled, and the configured
-  `SFU_URL` origin added to the page `connect-src` CSP. The client joins the
-  SFU first; while the SFU is connected it does not open mesh peer connections,
+- Both web clients now have browser SFU transport for server `voice` and
+  `stage` rooms, using the LiveKit browser SDK bundled at `/livekit-client.js`
+  (Rust `cove-web` serves its copy at `/assets/livekit-client.js`; Apache-2.0),
+  loaded only when `/api/channels/:id/voice/sfu-token` returns enabled, with
+  the configured `SFU_URL` origin and its ws/wss form added to the browser-page
+  `connect-src` CSP (`/api/*` CSP is unchanged). The Rust `cove-web` client
+  joins the SFU first; while connected it does not open mesh peer connections,
   and mesh is used only when SFU is disabled, SDK load or connect fails, or the
-  SFU disconnect event fires.
+  SFU disconnect event fires. The Node React client (`src/lib/voice/sfu.ts`)
+  joins the SFU for server voice/stage, publishes the microphone for speakers,
+  keeps mesh connections for camera and screen share with their audio senders
+  cleared while SFU audio is active, restores mesh audio on fallback or
+  disconnect, reconnects a promoted stage speaker, unpublishes on demotion,
+  keeps DM/group/hangout calls on mesh and shows an `SFU` chip in the voice
+  dock while connected. Transport is chosen per client: if one client falls
+  back to mesh while others stay on SFU, the two sides do not exchange audio
+  (a mixed SFU/mesh call does not bridge the transports).
 - Live test against a real local LiveKit server 1.14.1 (Docker, one node,
   `127.0.0.1:7880`) passed: two browser tabs both showed `SFU` and `Connected`,
   each opened one WebRTC connection, LiveKit logged both `starting RTC session`
   and `mediaTrack published` entries, and local and remote speaking chips
-  toggled on and off with real speech audio. This covers one local SFU only;
-  production SFU capacity, per-region routing and mesh fallback after the
-  SFU-only change were not retested live.
+  toggled on and off with real speech audio. The Node React client passed a
+  separate live check (`scripts/checks/voice-sfu-client.mjs`) against a real
+  local LiveKit 1.14.1 server: two browsers exchanged a 440 Hz SFU audio tone,
+  both showed the `SFU` chip, mesh camera and screen video still flowed while
+  SFU audio was active, a disabled-SFU 503 fell back to mesh audio, and a stage
+  listener was promoted and demoted correctly. This covers one local SFU only;
+  mic device switch while SFU is active, a mid-call SFU network drop, remote TLS
+  LiveKit, a mixed SFU/mesh call, production SFU capacity and per-region
+  routing were not live-tested.
 - SFU webhooks are built in Node and Rust at `POST /api/sfu/webhook`.
   LiveKit signs the raw body with an HS256 JWT in `Authorization` (bare or
   `Bearer`), `iss` = `SFU_API_KEY`, required `exp` with 10 s tolerance and
@@ -88,10 +103,9 @@ SFU, and small calls, continue to work exactly as they do now.
   and Rust tests in `tests/sfu_webhook.rs`. Only `participant_left` and
   `room_finished` are handled; join/track events and LiveKit server API
   reconciliation are not built.
-- Not built yet: SFU transport in the Node React web client (mesh stays the
-  default), LiveKit server API calls for kicks/permission changes, per-region
-  URLs, DM/group token routes and the `SFU_DM` flag. Room and stage caps are
-  unchanged.
+- Not built yet: LiveKit server API calls for kicks/permission changes,
+  per-region URLs, DM/group token routes and the `SFU_DM` flag. Room and stage
+  caps are unchanged; DM, group and hangout calls stay on mesh.
 
 ## Recommended architecture
 

@@ -32,6 +32,22 @@ const RATE_ENABLED =
 const jsonReader = express.json({ limit: '96kb', strict: true });
 const UPLOAD_PATH = /^\/api\/(?:media|bot\/media)\/?$/;
 
+// Browser pages need the configured SFU origin (and its WebSocket form) in
+// connect-src to reach LiveKit. API answers keep the base CSP so they stay
+// identical to the Rust server's API headers.
+function sfuConnectSources(raw) {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  try {
+    const url = new URL(text);
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.host) return '';
+    const websocket = url.protocol === 'https:' ? `wss://${url.host}` : `ws://${url.host}`;
+    return ` ${url.origin} ${websocket}`;
+  } catch {
+    return '';
+  }
+}
+
 export function installBaseMiddleware(app) {
   // Cloudflare sends the visitor address first in X-Forwarded-For, and Fly adds
   // its own hop after it. Trusting only one hop made req.ip the Cloudflare edge
@@ -60,21 +76,25 @@ export function installBaseMiddleware(app) {
   // in index.html is removed later when analytics is off for this instance.
   const ANALYTICS_ON = analyticsEnabled();
   const ANALYTICS_CSP = ANALYTICS_ON ? ` ${ANALYTICS_HOST}` : '';
+  const SFU_CSP = sfuConnectSources(process.env.SFU_URL);
 
-  const CSP = [
-    "default-src 'self'",
-    `script-src 'self' https://challenges.cloudflare.com https://static.cloudflareinsights.com${ANALYTICS_CSP}`,
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-    "font-src 'self' data: https://fonts.gstatic.com",
-    "img-src 'self' data: blob: https:",
-    "media-src 'self' blob:",
-    `connect-src 'self' ws: wss: https://challenges.cloudflare.com https://cloudflareinsights.com${ANALYTICS_CSP}`,
-    'frame-src https://challenges.cloudflare.com',
-    "object-src 'none'",
-    "base-uri 'self'",
-    "form-action 'self'",
-    "frame-ancestors 'none'",
-  ].join('; ');
+  const cspFor = (withSfu) =>
+    [
+      "default-src 'self'",
+      `script-src 'self' https://challenges.cloudflare.com https://static.cloudflareinsights.com${ANALYTICS_CSP}`,
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+      "font-src 'self' data: https://fonts.gstatic.com",
+      "img-src 'self' data: blob: https:",
+      "media-src 'self' blob:",
+      `connect-src 'self' ws: wss: https://challenges.cloudflare.com https://cloudflareinsights.com${ANALYTICS_CSP}${withSfu ? SFU_CSP : ''}`,
+      'frame-src https://challenges.cloudflare.com',
+      "object-src 'none'",
+      "base-uri 'self'",
+      "form-action 'self'",
+      "frame-ancestors 'none'",
+    ].join('; ');
+  const CSP = cspFor(false);
+  const PAGE_CSP = cspFor(true);
 
   app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -90,11 +110,12 @@ export function installBaseMiddleware(app) {
     // req.secure already follows X-Forwarded-Proto when trust proxy is on.
     // Never trust the env flag alone: plain http must stay usable for local runs.
     const secure = req.secure;
+    const responseCsp = String(req.path ?? '').startsWith('/api/') ? CSP : PAGE_CSP;
     res.setHeader(
       'Content-Security-Policy',
       // Only ask for secure subresources when this response is already secure.
       // On plain http (local runs) that directive would block the bundle.
-      secure ? `${CSP}; upgrade-insecure-requests` : CSP,
+      secure ? `${responseCsp}; upgrade-insecure-requests` : responseCsp,
     );
     if (secure) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');

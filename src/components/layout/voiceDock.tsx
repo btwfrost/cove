@@ -127,6 +127,14 @@ export function VoiceDock() {
                 <span className="truncate" title="Round trip to the Cove server">
                   {ping ?? '—'} ms
                 </span>
+                {voice.sfu === 'connected' ? (
+                  <span
+                    className="rounded bg-tide-500/20 px-1 text-[9px] font-semibold uppercase tracking-wide text-tide-200"
+                    title="Call audio goes through the server SFU"
+                  >
+                    SFU
+                  </span>
+                ) : null}
               </>
             )}
           </p>

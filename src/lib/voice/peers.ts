@@ -57,6 +57,9 @@ export function createPeer(remoteId: string, initiator: boolean) {
       show();
       return;
     }
+    // While the SFU carries call audio, the mesh audio line stays for
+    // fallback but must not play a second copy of anyone's voice.
+    if (state.sfuActive) return;
     // The browser defaults to a large jitter buffer: smooth on a bad network,
     // but it adds a quarter of a second or more to every reply. Ask for a
     // shorter one; the browser still grows it when packets arrive late.
@@ -131,10 +134,13 @@ function setupPeerMedia(pc: RTCPeerConnection, remoteId: string) {
   for (const line of lines) line.direction = 'sendrecv';
   setVideoLines(pc, screenLine, cameraLine);
 
-  const audioTrack = state.localStream?.getAudioTracks()[0];
+  const audioTrack = state.sfuActive ? null : state.localStream?.getAudioTracks()[0];
   if (audioTrack && state.localStream) {
     void audioLine.sender.replaceTrack(audioTrack).catch(() => undefined);
     audioLine.sender.setStreams(state.localStream);
+  } else if (state.sfuActive) {
+    // The SFU sends our microphone; this line waits for a mesh fallback.
+    void audioLine.sender.replaceTrack(null).catch(() => undefined);
   }
   for (const role of ['screen', 'camera'] as const) {
     const stream = localVideo(role);
@@ -231,6 +237,7 @@ export function onServerJoined(
     channelId: state.channelId,
     peers: peersInRoom.map((userId) => ({ userId, muted: false, deafened: false })),
     connectedAt: Date.now(),
+    sfu: 'mesh',
   });
   // The people already in the room do not send a second join event for us, so
   // seed the room list from the server snapshot. A caller who joins second can

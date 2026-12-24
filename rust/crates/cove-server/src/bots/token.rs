@@ -7,7 +7,7 @@ use super::shared::{
     sanitize_intents, servers_for, BotRow, MAX_CONTENT, MAX_IMAGE,
 };
 use crate::access::{channel_access, channel_allows, viewable_channel_ids, MENTION_EVERYONE_BIT};
-use crate::auth::{error, take_rate_limit, truncate_utf16};
+use crate::auth::{error, public_user, take_rate_limit, truncate_utf16};
 use crate::guild::db_fail;
 use crate::media::{image_mime, query_value};
 use crate::messages::{load_message, shape_single, MessageRow};
@@ -25,7 +25,7 @@ use std::collections::HashSet;
 use url::Url;
 use uuid::Uuid;
 
-const INTERACTION_TTL_MS: i64 = 15 * 60_000;
+pub(super) const INTERACTION_TTL_MS: i64 = 15 * 60_000;
 const MAX_BOT_COMMANDS: usize = 25;
 const MAX_COMMAND_OPTIONS: usize = 10;
 
@@ -72,7 +72,7 @@ fn controls_to_space(value: &str) -> String {
         .collect()
 }
 
-fn command_clean(value: Option<&Value>, max: usize) -> String {
+pub(super) fn command_clean(value: Option<&Value>, max: usize) -> String {
     let raw = js_string_value(value);
     truncate_utf16(js_trim(&controls_to_space(&raw)), max)
 }
@@ -430,7 +430,7 @@ fn sanitize_select(input: &Value, seen: &mut HashSet<String>) -> Result<Value, S
     Ok(select)
 }
 
-fn sanitize_components(input: Option<&Value>) -> Result<Vec<Value>, String> {
+pub(super) fn sanitize_components(input: Option<&Value>) -> Result<Vec<Value>, String> {
     let Some(input) = input else {
         return Ok(Vec::new());
     };
@@ -504,7 +504,7 @@ fn modal_int(value: Option<&Value>, fallback: i64, max: i64) -> Option<i64> {
     Some(number as i64)
 }
 
-fn sanitize_modal(input: &Value) -> Result<Value, String> {
+pub(super) fn sanitize_modal(input: &Value) -> Result<Value, String> {
     let Some(obj) = input.as_object() else {
         return Err("A modal must be an object with a customId, title and components.".to_string());
     };
@@ -734,7 +734,7 @@ fn sanitize_command_options(input: Option<&Value>) -> Result<Vec<Value>, String>
     Ok(options)
 }
 
-fn sanitize_autocomplete_choices(input: Option<&Value>) -> Result<Vec<Value>, String> {
+pub(super) fn sanitize_autocomplete_choices(input: Option<&Value>) -> Result<Vec<Value>, String> {
     let Some(Value::Array(items)) = input else {
         return Err("Send a list of choices.".to_string());
     };
@@ -1444,7 +1444,7 @@ pub(crate) async fn respond(
     }
     let done = async {
         let row = sqlx::query(
-            "SELECT id, kind, channel_id, message_id, user_id, created_at, responded_at
+            "SELECT id, kind, channel_id, message_id, user_id, created_at, responded_at, guild_id
                FROM bot_interactions WHERE id = $1 AND bot_id = $2",
         )
         .bind(&interaction_id)
@@ -1490,6 +1490,24 @@ pub(crate) async fn respond(
                     "This interaction already got a response.",
                 )));
             }
+            let target_user: String = row.try_get("user_id")?;
+            let row_channel: Option<String> = row.try_get("channel_id")?;
+            let row_guild: Option<String> = row.try_get("guild_id")?;
+            let row_message: Option<String> = row.try_get("message_id")?;
+            crate::realtime_bridge::send_to_user(
+                &state,
+                &target_user,
+                &json!({
+                    "type": "modal:open",
+                    "interactionId": interaction_id,
+                    "customId": modal["customId"],
+                    "title": modal["title"],
+                    "components": modal["components"],
+                    "channelId": row_channel,
+                    "guildId": row_guild,
+                    "messageId": row_message,
+                }),
+            );
             return Ok(Ok((
                 StatusCode::OK,
                 json!({ "modal": { "customId": modal["customId"], "title": modal["title"] } }),
@@ -1588,6 +1606,14 @@ pub(crate) async fn respond(
                 Err(db_error) => return Err(db_error),
             };
             let message = shape_single(&pool, &row, None).await?;
+            crate::realtime_bridge::broadcast_channel(
+                &state,
+                &channel_id,
+                &guild_id,
+                json!({ "type": "message:update", "message": message.clone() }),
+                None,
+            )
+            .await;
             return Ok(Ok((StatusCode::OK, json!({ "message": message }))));
         }
         let id = Uuid::new_v4().to_string();
@@ -1634,6 +1660,25 @@ pub(crate) async fn respond(
             &components_text,
         );
         let message = shape_single(&pool, &row, None).await?;
+        let author = match sqlx::query("SELECT * FROM users WHERE id = $1")
+            .bind(&bot.id)
+            .fetch_optional(&pool)
+            .await?
+        {
+            Some(user_row) => public_user(&user_row)
+                .ok()
+                .and_then(|user| serde_json::to_value(user).ok())
+                .unwrap_or(Value::Null),
+            None => Value::Null,
+        };
+        crate::realtime_bridge::broadcast_channel(
+            &state,
+            &channel_id,
+            &guild_id,
+            json!({ "type": "message:create", "message": message.clone(), "author": author }),
+            None,
+        )
+        .await;
         Ok(Ok((StatusCode::CREATED, json!({ "message": message }))))
     }
     .await;

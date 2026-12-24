@@ -1072,7 +1072,34 @@ pub(crate) async fn send(
     if !take_rate_limit(&format!("msg:{user_id}"), 12, 10_000, at) {
         return error(StatusCode::TOO_MANY_REQUESTS, "Slow down a moment.");
     }
-    // Bot slash commands stay in Node: parity flows do not seed bot commands.
+    // A slash command goes to the bot that registered it, not into chat. A
+    // command with files, a sticker or a reply stays a normal message.
+    if let Some((command_name, command_options)) = crate::bots::commands::parse_slash(&content) {
+        if reply_to_requested.is_empty()
+            && media_ids.is_empty()
+            && gif_in.is_empty()
+            && sticker_id.is_none()
+        {
+            match crate::bots::commands::invoke_for_message(
+                &state,
+                &pool,
+                &channel,
+                &user_id,
+                &command_name,
+                &command_options,
+                at,
+            )
+            .await
+            {
+                Ok(Ok(None)) => {}
+                Ok(Ok(Some(payload))) => {
+                    return (StatusCode::ACCEPTED, Json(payload)).into_response()
+                }
+                Ok(Err((status, message))) => return error(status, &message),
+                Err(db_error) => return db_fail(db_error, "bot slash command"),
+            }
+        }
+    }
 
     let requested = js_string_value(body.get("id"));
     let id = if valid_requested_id(&requested) {

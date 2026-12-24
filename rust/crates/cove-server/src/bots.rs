@@ -1,9 +1,9 @@
 //! Bot developer, token, directory and OAuth HTTP routes.
 //!
 //! Ported from Node `server/routes/bots.mjs`, `botDirectory.mjs`,
-//! `botOAuth.mjs` and the HTTP parts of `bots/token.mjs`. The gateway
-//! WebSocket, slash-command dispatch, socket broadcasts and push stay in Node.
+//! `botOAuth.mjs`, `bots/token.mjs`, `botCommands.mjs` and `components.mjs`.
 
+pub(crate) mod commands;
 mod developer;
 mod directory;
 mod oauth;
@@ -61,5 +61,18 @@ pub(crate) fn routes() -> Router<AppState> {
         .route(
             "/api/bot/channels/{channel_id}/messages",
             get(token::list_messages).post(token::send_message),
+        )
+        .route("/api/channels/{channel_id}/commands", get(commands::list))
+        .route(
+            "/api/channels/{channel_id}/commands/{name}/autocomplete",
+            post(commands::autocomplete),
+        )
+        .route(
+            "/api/messages/{message_id}/interactions",
+            post(commands::component),
+        )
+        .route(
+            "/api/interactions/{interaction_id}/modal",
+            post(commands::modal),
         )
 }

@@ -11,6 +11,7 @@ import {
   onServerJoined,
   setCallDialing,
 } from '../../voice';
+import { startSfuForCurrentRoom } from '../../voice/sfu';
 
 export function handleVoiceJoin(payload: Record<string, unknown>) {
   const channelId = String(payload.channelId);
@@ -112,6 +113,8 @@ export function handleVoiceJoined(payload: Record<string, unknown>) {
   onServerJoined(peers, seats, stageRole);
   if (stageRole === 'speaker') applyStageRole('speaker');
   playSound('join');
+  // Server voice and stage rooms try the SFU; DM and hangout rooms skip it.
+  void startSfuForCurrentRoom();
 }
 
 /** A stage moderator moved someone, or a listener raised or lowered a hand. */

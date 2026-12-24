@@ -27,6 +27,98 @@ fn sender_cache_slot() -> &'static Mutex<SenderCache> {
     SENDER_CACHE.get_or_init(|| Mutex::new(None))
 }
 
+fn alerted_state_slot() -> &'static Mutex<String> {
+    static ALERTED_STATE: OnceLock<Mutex<String>> = OnceLock::new();
+    ALERTED_STATE.get_or_init(|| Mutex::new("ok".to_string()))
+}
+
+fn alert_text(state: &str, last: Option<&Value>) -> String {
+    if state == "inactive" {
+        "Cove email ALERT: the Brevo sender is inactive. Sign-up codes are not delivered."
+            .to_string()
+    } else {
+        let detail = last
+            .and_then(|value| value.get("error"))
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("unknown error");
+        format!("Cove email ALERT: the last send failed ({detail}).")
+    }
+}
+
+/// Node `alertedState`: one alert when the state enters a different failed
+/// state; a healthy state resets the tracker without a message.
+fn alert_transition(
+    alerted_state: &mut String,
+    state: &str,
+    last: Option<&Value>,
+) -> Option<String> {
+    if state != "inactive" && state != "failed" {
+        *alerted_state = state.to_string();
+        return None;
+    }
+    if alerted_state == state {
+        return None;
+    }
+    *alerted_state = state.to_string();
+    Some(alert_text(state, last))
+}
+
+async fn post_alert_webhook(hook: &str, text: &str, state: &str) {
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+    {
+        Ok(client) => client,
+        Err(error) => {
+            tracing::error!("[mail] alert webhook failed: {error}");
+            return;
+        }
+    };
+    let payload = json!({
+        "text": text,
+        "content": text,
+        "state": state,
+        "at": now_ms(),
+    });
+    match client.post(hook).json(&payload).send().await {
+        Ok(_) => {}
+        Err(error) => tracing::error!("[mail] alert webhook failed: {error}"),
+    }
+}
+
+fn take_alert(
+    alerted_state: &mut String,
+    state: &'static str,
+    last: Option<&Value>,
+) -> Option<String> {
+    let text = alert_transition(alerted_state, state, last)?;
+    tracing::error!("[mail] {text}");
+    Some(text)
+}
+
+/// Node's `alertOnFailure` changes state and logs before its first await. Do
+/// that synchronously so a later success cannot be overwritten by a late
+/// spawned task, and spawn only the optional webhook POST.
+fn queue_alert(state: &'static str, last: Option<Value>) {
+    let text = {
+        let mut slot = alerted_state_slot()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        take_alert(&mut slot, state, last.as_ref())
+    };
+    let Some(text) = text else {
+        return;
+    };
+    let hook = env_trim("MAIL_ALERT_WEBHOOK");
+    if hook.is_empty() {
+        return;
+    }
+    tokio::spawn(async move {
+        post_alert_webhook(&hook, &text, state).await;
+    });
+}
+
 /// Node module-level `lastSend`, used by status even when no database is set.
 pub(crate) fn last_send_memory() -> Option<Value> {
     last_send_slot()
@@ -206,6 +298,7 @@ pub(crate) async fn mail_health(skip_shared: bool, pool: Option<&PgPool>) -> Val
     let last = shared.or_else(last_send_memory);
     let (active, checked_at) = cached_sender_active(&config).await;
     let state = mail_state(active, last.as_ref(), now_ms());
+    queue_alert(state, last.clone());
     json!({ "state": state, "lastSend": last, "checkedAt": checked_at })
 }
 
@@ -341,7 +434,14 @@ async fn record_send(pool: Option<&PgPool>, ok: bool, error: Option<&str>) {
     }
     *last_send_slot()
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(last);
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(last.clone());
+    if ok {
+        *alerted_state_slot()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = "ok".to_string();
+    } else {
+        queue_alert("failed", Some(last.clone()));
+    }
     let Some(pool) = pool else {
         return;
     };
@@ -818,5 +918,103 @@ mod tests {
                     .expect("clear test mail health");
             }
         }
+    }
+
+    #[test]
+    fn mail_alert_state_machine_matches_node() {
+        let mut state = "ok".to_string();
+        assert_eq!(
+            alert_transition(&mut state, "inactive", None).as_deref(),
+            Some(
+                "Cove email ALERT: the Brevo sender is inactive. Sign-up codes are not delivered."
+            )
+        );
+        assert_eq!(alert_transition(&mut state, "inactive", None), None);
+        let failed = json!({
+            "ok": false,
+            "at": 1,
+            "error": "The mail service did not accept the message."
+        });
+        assert_eq!(
+            alert_transition(&mut state, "failed", Some(&failed)).as_deref(),
+            Some("Cove email ALERT: the last send failed (The mail service did not accept the message.).")
+        );
+        assert_eq!(alert_transition(&mut state, "failed", Some(&failed)), None);
+        assert_eq!(alert_transition(&mut state, "ok", Some(&failed)), None);
+        let unknown = json!({ "ok": false, "at": 2 });
+        assert_eq!(
+            alert_transition(&mut state, "failed", Some(&unknown)).as_deref(),
+            Some("Cove email ALERT: the last send failed (unknown error).")
+        );
+        assert_eq!(alert_transition(&mut state, "error", None), None);
+        assert!(alert_transition(&mut state, "failed", Some(&failed)).is_some());
+        // A success resets the tracker synchronously; a later failure alerts
+        // again. take_alert owns the transition and the log before any await.
+        let mut local = "ok".to_string();
+        assert!(take_alert(&mut local, "failed", Some(&failed)).is_some());
+        assert_eq!(local, "failed");
+        assert_eq!(take_alert(&mut local, "failed", Some(&failed)), None);
+        assert_eq!(take_alert(&mut local, "ok", Some(&failed)), None);
+        assert_eq!(local, "ok");
+        assert!(take_alert(&mut local, "failed", Some(&failed)).is_some());
+        assert_eq!(local, "failed");
+    }
+
+    #[derive(Clone)]
+    struct HookState {
+        captured: Captured,
+    }
+
+    async fn hook_capture(
+        State(state): State<HookState>,
+        Json(body): Json<serde_json::Value>,
+    ) -> StatusCode {
+        state
+            .captured
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(("hook".to_string(), body));
+        StatusCode::NO_CONTENT
+    }
+
+    #[tokio::test]
+    async fn alert_webhook_posts_node_payload() {
+        let captured: Captured = Arc::new(Mutex::new(Vec::new()));
+        let router = Router::new()
+            .route("/hook", post(hook_capture))
+            .with_state(HookState {
+                captured: captured.clone(),
+            });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock alert hook");
+        let address = listener.local_addr().expect("mock hook address");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        let url = format!("http://{address}/hook");
+        post_alert_webhook(&url, "Cove email ALERT: test", "inactive").await;
+        {
+            let requests = captured
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            assert_eq!(requests.len(), 1);
+            let payload = &requests[0].1;
+            assert_eq!(payload["text"], "Cove email ALERT: test");
+            assert_eq!(payload["content"], "Cove email ALERT: test");
+            assert_eq!(payload["state"], "inactive");
+            assert!(payload["at"].as_u64().unwrap_or(0) > 0);
+        }
+        let closed = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind closed hook port");
+        let closed_address = closed.local_addr().expect("closed hook address");
+        drop(closed);
+        post_alert_webhook(
+            &format!("http://{closed_address}/hook"),
+            "Cove email ALERT: down",
+            "failed",
+        )
+        .await;
     }
 }

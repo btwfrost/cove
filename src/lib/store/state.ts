@@ -106,6 +106,8 @@ export type State = {
     error: string | null;
     /** When the server put this client in the room, for the call timer. */
     connectedAt: number | null;
+    /** Voice transport: mesh peer connections or the LiveKit SFU. */
+    sfu: 'mesh' | 'checking' | 'connected';
   };
   toasts: Toast[];
   modal: ModalState;
@@ -173,6 +175,7 @@ export const initialState: State = {
     speaking: {},
     error: null,
     connectedAt: null,
+    sfu: 'mesh',
   },
   toasts: [],
   modal: { kind: 'none' },

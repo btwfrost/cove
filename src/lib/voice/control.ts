@@ -16,6 +16,11 @@ import { clearConnectTimer, loadIceServers, scheduleConnectCheck, setHealth } fr
 import { buildGatedStream, stopGate } from './microphone';
 import { negotiate, onRemoteLeft } from './peers';
 import {
+  cleanupSfu,
+  handleSfuStageRole,
+  replaceSfuMicrophoneTrack,
+} from './sfu';
+import {
   browserNoiseSuppressionEnabled,
   HOLD_TO_TALK_KEY,
   holdToTalkEnabled,
@@ -231,6 +236,7 @@ export function applyStageRole(role: 'speaker' | 'listener') {
     if (!state.muted) setMuted(true, true);
     toast('You moved to the audience.', 'info');
   }
+  void handleSfuStageRole(role);
 }
 
 /** Raise or lower this listener's hand on a stage. */
@@ -393,6 +399,7 @@ export async function switchMicrophone(deviceId: string) {
     state.localStream = next;
     attachAnalyser('self', next);
     startSpeakingLoop();
+    void replaceSfuMicrophoneTrack(track);
     toast('Microphone changed.', 'info');
   } catch {
     toast('Could not open that microphone. Rejoin the call and try again.', 'error');
@@ -407,6 +414,7 @@ export async function switchOutputDevice(deviceId: string) {
 
 export function leaveVoice(notifyServer = true, silent = false) {
   clearConnectTimer();
+  cleanupSfu();
   state.connectedPeers.clear();
   setHealth({ failed: false, reason: null, retrying: false });
   // Also bump while a microphone prompt is pending (channelId is still null).
@@ -456,5 +464,6 @@ export function leaveVoice(notifyServer = true, silent = false) {
     deafened: false,
     speaking: {},
     connectedAt: null,
+    sfu: 'mesh',
   });
 }

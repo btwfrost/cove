@@ -14,17 +14,31 @@ forwarding, voice seats, eviction, session/user revoke and the voice drift
 monitor are ported to the Rust bus and private `/internal/*` routes, verified
 on two live Rust servers (`iad` and `sjc`) sharing one database. Bot gateway
 sessions, resume/replay, intents and message channel dispatch are ported and
-passed a live test; slash-command invocation, component interaction creation
-and remote-online bot presence stay unported. SFU server webhooks are ported
-in Node and Rust and passed live LiveKit delivery, and `/api/status` returns
-the Node field set. `cove-web` is a server-rendered Rust web UI served by
+passed a live test; slash-command listing, invocation, autocomplete, component
+interactions, modal submit, reply broadcasts and remote-online bot presence
+are ported. `tests/bot_commands.rs` covers commands, autocomplete, components
+and modals on one server; remote-machine bot presence uses the bus and is not
+exercised by that test. Mail failure alert logging and `MAIL_ALERT_WEBHOOK`
+are ported too. SFU server webhooks are ported in
+Node and Rust and passed live LiveKit delivery, and `/api/status` returns the
+Node field set. `cove-web` is a server-rendered Rust web UI served by
 `cove-server` on the same origin; it includes auth, attachments, DMs/friends,
 message edit/delete, group DM management, voice/stage controls, DM/group calls
 and hangout calls with WebRTC, Hangouts chat, a soundboard button, speaking
 indicators, and an optional LiveKit SFU client with the browser SDK bundled
 locally (`/assets/livekit-client.js`) that runs SFU-only while connected and
-falls back to mesh otherwise. The React app is still the
-production web client. `cove-desktop` now ports the Electron shell's main
+falls back to mesh otherwise. The React app, still the production web client,
+now also uses the SFU for server voice and stage rooms through
+`/api/channels/:id/voice/sfu-token` and the bundled `/livekit-client.js`; mesh
+connections stay for camera and screen share, mesh audio returns on fallback or
+disconnect, and the server voice dock shows an `SFU` chip. Live-testing passed
+two browsers with a 440 Hz SFU tone, mesh camera/screen video, a 503 mesh
+fallback and stage promotion/demotion; a mic switch while SFU is active, a
+mid-call SFU network drop and remote TLS LiveKit were not live-tested.
+SFU and mesh are chosen per client: if one participant falls back to mesh
+while others stay on SFU, those participants hear no audio from each other;
+a mixed SFU/mesh call was not live-tested.
+`cove-desktop` now ports the Electron shell's main
 behaviors behind a `gui` feature: local login window with 2FA/forgot/reset,
 Turnstile embed support, cookie session check, splash, native call popups,
 notification bridge, menus/tray, permission handler, update-feed
@@ -38,12 +52,21 @@ live monitor track (Entire Screen, Screen 1, Share), and microphone and camera
 opened live hardware tracks. The picker fix leaves `msWebOOUI` enabled and
 excludes the main window from capture while a `getDisplayMedia()` request is
 pending (WebView2Feedback #5763). Splash runtime and notification clicks were
-not rechecked this round. The desktop differs from Electron in screen capture
-(WebView2 picker), popup topmost level (normal topmost, not screen-saver),
-tray notice (native toast, not balloon) and updater transport (custom feed
-downloader, not electron-updater). The Electron app remains the production
-Windows client. Slash-command invocation, component interaction creation and
-remote-online bot presence stay Node/not ported.
+not rechecked this round. The latest parity pass added sign-in handover with
+login close, splash timing and a 20 s main reveal fallback, unlimited 10 s
+hidden retry, auth commands limited to the login window, UTF-16 length limits
+for username/password/2FA/forgot/Turnstile, warning dialogs for manual updater
+errors, notice map cleanup, `devtools` window flags, unminimize on restore and
+the full Cove-origin check; format, clippy, the 16 `cargo test -p cove-desktop
+--features gui` tests and `cargo build -p cove-desktop --features gui` passed,
+with no live GUI run this round. The desktop differs from Electron in screen
+capture (WebView2 picker), popup topmost level (boolean always-on-top, not
+screen-saver), tray notice (native toast, not `displayBalloon`), menus (always
+visible, no auto-hide or login menu) and updater (custom feed downloader
+without electron-updater progress/message-detail dialogs), and lacks a
+load-failure logging hook, a spellcheck setter, call popup
+movable/fullscreenable flags and smoke profile isolation/`--user-data-dir`.
+The Electron app remains the production Windows client.
 The basic account flows are ported: password login, second factor, logout, sign-up with
 optional email verification, code resend, forgot/reset password,
 recovery-code sign-in, two-factor setup/enable/disable, email change and
@@ -71,9 +94,11 @@ contact and operator tools, bot developer/token/directory/OAuth HTTP routes,
 privacy delete/export, operator metrics, link preview, forwarding, SFU tokens,
 webhooks, email invites, billing, hangouts, Discord import, and the Node base
 `/api` middleware (security headers, cross-site guard, per-IP rate budgets,
-JSON `no-store`/charset and JSON body reader). Still Node only: slash-command
-invocation and component interaction creation, remote-online bot presence, mail
-failure alert logging/`MAIL_ALERT_WEBHOOK`, and the public pages. `/api/status`
+JSON `no-store`/charset and JSON body reader). Bot commands, autocomplete,
+components, modals and remote-online bot presence, plus mail failure alert
+logging/`MAIL_ALERT_WEBHOOK`, are now ported. Still Node only: R2 backup and
+migrate scripts, the canonical www redirect, the public page limiter and the
+non-API public/SEO frontend. `/api/status`
 now returns the Node fields (including `data`, `email`, `servers`, `socket`,
 `peerNetwork` and `voice`), and Node coerces some internal route body fields
 while Rust requires strings. Session revoke and logout now close realtime sockets with
@@ -108,7 +133,9 @@ are the Rust replacements in progress.
   heartbeat, durable sessions with a 15-minute TTL, filtered replay/resume
   (bad resume closes with 4009), intent-filtered `MESSAGE_CREATE`/`UPDATE`/
   `DELETE` frames and `send_bot_event` for `INTERACTION_CREATE`; slash-command
-  invocation and component interaction creation are not ported.
+  invocation, components, modals and remote-online bot presence are handled in
+  `cove-server` and `cove-realtime`. `tests/bot_commands.rs` covers the
+  local-hub command, component and modal flows, not peer-machine presence.
 - `crates/cove-web` — Rust web UI served by `cove-server` at `/`, `/app`,
   `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`
   and `/assets/*`: auth, bootstrap, channel messages, typing/read, DMs/friends
@@ -150,8 +177,15 @@ audio. Mesh paths were not retested live after the SFU-only change. No WASM
   Electron: screen capture uses WebView2's picker,
   popup topmost is normal topmost (not screen-saver level), the first-hide
   tray notice is a native toast (not a balloon), and updates use the custom
-  feed downloader (not electron-updater). The Electron app remains the
-  production desktop client.
+  feed downloader (not electron-updater). A later parity pass added UTF-16
+  auth limits, sign-in handover/login close, hidden retry, manual updater
+  warning dialogs, notice cleanup, `devtools` flags, unminimize on restore and
+  full Cove-origin checks; clippy, the 16 `cargo test -p cove-desktop
+  --features gui` tests and `cargo build -p cove-desktop --features gui` passed
+  without a live GUI run. Remaining differences also include no menu auto-hide
+  or login menu, no load-failure hook, no spellcheck setter, call popup
+  movable/fullscreenable flags and smoke profile isolation. The Electron app
+  remains the production desktop client.
 - `crates/cove-server` — `axum` HTTP service (merges the realtime `/ws` route)
   with:
   - `GET /api/status`
@@ -298,8 +332,9 @@ audio. Mesh paths were not retested live after the SFU-only change. No WASM
   - `GET/POST /api/channels/{channelId}/messages` (paging cursor, channel
     access, poll result shape, send with media, sticker, Giphy GIF download,
     AutoMod block/alert/timeout, mention inbox rows, reply alerts, emoji and
-    sticker use counts, requested id and 12-per-10-second limit; broadcasts
-    and bot slash commands are not sent)
+    sticker use counts, requested id and 12-per-10-second limit; bot slash
+    commands and bot reply broadcasts are handled in `bots/commands.rs` and
+    `bots/token.rs`)
   - `GET /api/channels/{channelId}/access`, `GET /api/messages/{messageId}/replies`,
     `PATCH/DELETE /api/messages/{messageId}` (edit rules, AutoMod and timeout
     checks, locked forum posts, delete with role rank, protected owner
@@ -357,8 +392,8 @@ audio. Mesh paths were not retested live after the SFU-only change. No WASM
     and removes seats on `participant_left`/`room_finished`, broadcasting
     `voice:leave`. Middleware skips JSON parsing, the cross-site guard and the
     API rate limit for the raw webhooks, like Node. Link-preview byte caps are
-    enforced while streaming. Stage SFU tokens still stay listener-only until
-    the voice room seat engine is ported.
+    enforced while streaming. Stage SFU tokens use the live voice seats;
+    stage listeners stay receive-only.
   - Realtime broadcasts from HTTP writes live in `realtime_bridge.rs` and call
     the shared hub (`AppState::realtime_hub()`): channel message
     create/update/delete, reactions, pins, reaction-role member updates, DM
@@ -366,16 +401,16 @@ audio. Mesh paths were not retested live after the SFU-only change. No WASM
     `user:update`, forwarding, webhook message create/update/delete, email
     invite joins, hangout messages, guild directory/welcome/event/onboarding
     events, and moderation socket close, message/DM delete, server delete and
-    directory update events. Multi-region bus, bot gateway message dispatch
-    and push delivery are wired; slash-command invocation and component
-    interaction creation are not ported.
+    directory update events. Multi-region bus, bot gateway message dispatch,
+    push delivery, slash-command invocation, component interactions, modal
+    flows and bot reply broadcasts are wired.
   - Bots: developer bot list/create/edit/delete, token/oauth/secret/intents and
     server routes, public directory and listing, OAuth2 authorize and token
     exchange, and bot token routes for profile, commands, intents, interactions,
     media upload, guilds, channels and channel messages (gateway sessions,
-    resume/replay and message dispatch are ported in `bot.rs`; slash-command
-    invocation, component interaction creation and remote-online presence are
-    not ported)
+    resume/replay and message dispatch are ported in `bot.rs`; slash commands,
+    autocomplete, components, modals, reply broadcasts and remote-online bot
+    presence are ported in `bots/commands.rs` and `bots/token.rs`)
   - `GET/PUT/DELETE /api/notification-prefs` (all, mentions and none levels,
     guild membership and channel view checks, 1 minute to 30 day mute time,
     upsert and clear), `GET /api/mentions`, `GET /api/replies` (unread counts,
@@ -408,7 +443,8 @@ Brevo email uses the Node API payload and templates. In email debug mode the
 code is logged and returned in the JSON answer. Sends update the shared
 `mail_health` row. `/api/status` ported the Node mail health cache, sender list
 readiness check and `mail_health` fallback; failure alert logging and
-`MAIL_ALERT_WEBHOOK` are still Node-only. Password-changed and email-changed notices are sent in
+`MAIL_ALERT_WEBHOOK` are ported in `mail.rs`, with one alert per failed state
+and a 3 s webhook timeout. Password-changed and email-changed notices are sent in
 the background without realtime socket closure or peer-bus revocation, because
 the Rust hub is not ported. Profile updates store media IDs, delete old
 background objects from R2 when configured and then delete old rows, but do
@@ -430,24 +466,25 @@ and database rows, but they send no socket events (`guild:members`,
 transfer, and do not write the Node permission-cache keys. Message routes
 match Node HTTP status, JSON bodies and database rows for lists, access,
 replies, sends, edits, deletes, reactions, reaction roles and pins, but they
-send no realtime broadcasts, no push delivery, no metrics counters and no bot
-slash-command replies. AutoMod rule matching and enforcement (block, alert
+do not cover every broadcast, push or metrics side effect; bot slash commands
+and bot command replies are now handled in `bots/commands.rs`. AutoMod rule
+matching and enforcement (block, alert
 audit row, timeout and timeout row) are ported inside message send and edit,
 and the AutoMod rule management routes match Node for validation, caps, audit
 rows and database state. Poll, forum, read, typing, search, saved, emoji,
 sticker, sound and direct-message routes match Node status codes, JSON bodies,
-audit rows and database state, but send no realtime broadcasts, push
-delivery, call timers or voice events. Giphy GIF messages fetch and
+audit rows and database state; they do not cover every realtime broadcast,
+push delivery, call timer or voice event. Giphy GIF messages fetch and
 store the GIF media with the Node rules, counting bytes while streaming and
 stopping at the 10 MiB cap without buffering the whole body; the offline
 parity check does not call the Giphy network. Message list and audit `limit`,
 `before` query values follow Node `qs` coercion for duplicate keys and bracket
 keys. Fractional values are truncated or ignored in Rust; Node passes them to
-PostgreSQL as a non-integer parameter, which the database rejects. Poll result shapes are included in message lists. Still Node only: mail failure
-alert logging and `MAIL_ALERT_WEBHOOK`, R2 backup and migrate scripts, the
-canonical www redirect, the public page limiter, and the non-API frontend,
-static and SEO routes. Slash-command invocation and component interaction
-creation remain unported in bots. Duplicate and bracket query values
+PostgreSQL as a non-integer parameter, which the database rejects. Poll result shapes are included in message lists. Still Node only: R2 backup and
+migrate scripts, the canonical www redirect, the public page limiter, and the
+non-API frontend, static and SEO routes. Slash commands, components, modals,
+remote-online bot presence and mail alert webhooks are ported; the dedicated
+Rust bot flow test is `tests/bot_commands.rs`. Duplicate and bracket query values
 for `kind` and `name` follow Node `qs` string coercion. Parity compares chosen
 binary media headers and JSON API headers. The new profile and preference
 routes use the Node JSON body rules: JSON content types only, a 96 KiB cap,
@@ -576,8 +613,13 @@ layout cleaners, custom status cleaning, media MIME and image-size readers,
 audio duration and anti-spoof checks, media upload caps and download/range
 headers, mail templates and Turnstile form verification.
 A local mock Brevo server checks the send payload, accepted, rejected and
-unanswered requests, and the `mail_health` row. No live Brevo message is sent
-by the tests.
+unanswered requests, and the `mail_health` row. Mail tests also cover the
+failure alert state machine and a mock alert webhook. No live Brevo or alert
+webhook message is sent by the tests. `tests/bot_commands.rs` covers command
+registration and listing, slash dispatch with required and listed-choice
+validation, bot replies with broadcasts, static and live autocomplete,
+button/select checks, in-place component updates, modal open and submit checks,
+reply updates and the 409/404 guards.
 
 From the repo root with the same `DATABASE_URL`:
 
@@ -615,6 +657,8 @@ From the repo root with the same `DATABASE_URL`:
   checked separately.
   The account check also compares the `/api/status` key set, types and shared
   values against Node. `scripts/checks/sfu-webhook.mjs` tests Node SFU webhook
-  verification and seat cleanup. CI runs both checks after the Rust tests.
+  verification and seat cleanup; `scripts/checks/voice-sfu-client.mjs` tests the
+  Node React client's SFU transport (including mesh fallback) against a local
+  LiveKit server. CI runs the account check after the Rust tests.
 
 See `docs/RUST_REWRITE_PLAN.md` for the full phases and test gates.

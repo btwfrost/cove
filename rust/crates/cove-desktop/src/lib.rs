@@ -445,13 +445,13 @@ pub fn prepare_sign_in(
     if password.is_empty() {
         return Err("Type your password.");
     }
-    if username.chars().count() > 254 || password.chars().count() > 200 {
+    if username.encode_utf16().count() > 254 || password.encode_utf16().count() > 200 {
         return Err("That is too long.");
     }
     Ok(SignInRequest {
         username: username.to_string(),
         password: password.to_string(),
-        turnstile_token: turnstile_token.chars().take(4096).collect(),
+        turnstile_token: slice_utf16(turnstile_token, 4096),
     })
 }
 
@@ -493,10 +493,9 @@ pub struct SessionCookie {
     pub same_site: String,
 }
 
-/// Parses the `Set-Cookie` reply for the session cookie. The `Max-Age`
-/// attribute is copied; an `Expires`-only cookie gets the same 30-day fallback
-/// as Electron when no later date can be parsed, which is noted as a gap in
-/// the ported helper.
+/// Parses the `Set-Cookie` reply for the session cookie. The `Max-Age` and
+/// `Expires` attributes are copied, and a cookie without a usable expiry gets
+/// the same 30-day fallback as Electron.
 pub fn parse_session_cookie(raw: &str, now_ms: i64) -> Option<SessionCookie> {
     let mut parts = raw.split(';');
     let pair = parts.next()?.trim();
@@ -701,10 +700,11 @@ pub fn prepare_two_factor(challenge: &str, code: &str) -> Result<TwoFactorReques
         return Err("That sign-in expired. Sign in again.");
     }
     let code = code.trim();
-    if code.chars().count() < 6 {
+    let length = code.encode_utf16().count();
+    if length < 6 {
         return Err("Type the 6-digit code, or a recovery code.");
     }
-    if code.chars().count() > 40 {
+    if length > 40 {
         return Err("That code is too long.");
     }
     Ok(TwoFactorRequest {
@@ -718,7 +718,7 @@ pub fn prepare_forgot(identifier: &str) -> Result<String, &'static str> {
     if name.is_empty() {
         return Err("Type your username or email.");
     }
-    if name.chars().count() > 254 {
+    if name.encode_utf16().count() > 254 {
         return Err("That is too long.");
     }
     Ok(name.to_string())
@@ -1062,6 +1062,21 @@ mod tests {
         assert_eq!(request.username, "ada");
         assert_eq!(request.password, "secret");
         assert_eq!(request.turnstile_token.len(), 4096);
+        // JavaScript `.length` counts UTF-16 units; an emoji is two units.
+        let emoji = "😀".repeat(128);
+        assert_eq!(
+            prepare_sign_in(&emoji, "secret", ""),
+            Err("That is too long.")
+        );
+        assert!(prepare_sign_in(&"😀".repeat(127), "secret", "").is_ok());
+        assert_eq!(
+            prepare_sign_in("ada", &"😀".repeat(101), ""),
+            Err("That is too long.")
+        );
+        assert!(prepare_sign_in("ada", &"😀".repeat(100), "").is_ok());
+        let emoji_token = prepare_sign_in("ada", "secret", &"😀".repeat(3000)).expect("token");
+        assert_eq!(emoji_token.turnstile_token.encode_utf16().count(), 4096);
+        assert!(emoji_token.turnstile_token.chars().all(|ch| ch == '😀'));
     }
 
     #[test]
@@ -1229,10 +1244,25 @@ mod tests {
         assert_eq!(two.challenge, "challenge");
         assert_eq!(two.code, "123456");
         assert_eq!(
+            prepare_two_factor("c", &"😀".repeat(2)).unwrap_err(),
+            "Type the 6-digit code, or a recovery code."
+        );
+        assert!(prepare_two_factor("c", &"😀".repeat(3)).is_ok());
+        assert_eq!(
+            prepare_two_factor("c", &"😀".repeat(21)).unwrap_err(),
+            "That code is too long."
+        );
+        assert!(prepare_two_factor("c", &"😀".repeat(20)).is_ok());
+        assert_eq!(
             prepare_forgot("  ").unwrap_err(),
             "Type your username or email."
         );
         assert_eq!(prepare_forgot(" ada ").unwrap(), "ada");
+        assert!(prepare_forgot(&"😀".repeat(127)).is_ok());
+        assert_eq!(
+            prepare_forgot(&"😀".repeat(128)).unwrap_err(),
+            "That is too long."
+        );
         assert_eq!(
             prepare_reset("ada", "12345", "password1").unwrap_err(),
             "Type the 6-digit reset code."
