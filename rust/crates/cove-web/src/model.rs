@@ -234,6 +234,35 @@ pub struct AppShell {
 }
 
 impl AppShell {
+    /// An empty shell shown before the browser loads `/api/bootstrap`.
+    ///
+    /// The static JavaScript in `static/app.js` replaces the shell contents
+    /// with the signed-in account, servers, channels and messages.
+    pub fn loading() -> Self {
+        let placeholder = User {
+            id: String::new(),
+            username: "loading".into(),
+            display_name: "Loading".into(),
+            accent: "#8b7cf6".into(),
+            avatar_url: None,
+            status: Presence::Offline,
+            custom_status: None,
+            bot: false,
+        };
+        Self {
+            site_name: "Cove".into(),
+            user: placeholder,
+            connection: Connection::Connecting,
+            guilds: Vec::new(),
+            active_guild: None,
+            channels: Vec::new(),
+            messages: Vec::new(),
+            members: Vec::new(),
+            empty_notice: Some("Loading your servers…".into()),
+            error_notice: None,
+        }
+    }
+
     /// A deterministic sample used by the standalone Rust preview and tests.
     pub fn preview() -> Self {
         let owner = User {

@@ -586,6 +586,7 @@ async fn accept_invite(
         Ok(value) => value,
         Err(db_error) => return db_fail(db_error, "email invite membership"),
     };
+    let mut joined = false;
     if !still_member {
         let inserted = sqlx::query(
             "INSERT INTO guild_members (guild_id, user_id, role, joined_at)
@@ -602,12 +603,39 @@ async fn accept_invite(
         if let Err(db_error) = announce_join(&pool, &guild_id, &user_id).await {
             tracing::warn!(%db_error, "welcome message write failed");
         }
+        joined = true;
+    }
+    if joined {
+        crate::realtime_bridge::broadcast_guild(
+            &state,
+            &guild_id,
+            json!({"type": "guild:members", "guildId": &guild_id}),
+            None,
+        )
+        .await;
+        let status = state.realtime_hub().get_presence(&user_id);
+        crate::realtime_bridge::send_to_peers(
+            &state,
+            &user_id,
+            &json!({
+                "type": "presence",
+                "userId": &user_id,
+                "status": status,
+                "at": now_ms(),
+            }),
+        )
+        .await;
     }
     let payload = match guild_payload(&pool, &guild_id, &user_id).await {
         Ok(Some(payload)) => payload,
         Ok(None) => return error(StatusCode::NOT_FOUND, "That server is gone."),
         Err(db_error) => return db_fail(db_error, "guild payload"),
     };
+    crate::realtime_bridge::send_to_user(
+        &state,
+        &user_id,
+        &json!({"type": "guild:join", "guild": &payload}),
+    );
     Json(json!({ "guild": payload })).into_response()
 }
 

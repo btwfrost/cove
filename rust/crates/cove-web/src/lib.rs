@@ -1,11 +1,12 @@
 //! Start of the Rust web UI for Cove.
 //!
 //! This crate server-renders the Cove login, registration and app shell in
-//! Rust with `axum`. It is the first slice of the Rust web client: the live
-//! production web app is still the React app in `src/`, and this shell does
-//! not send live messages yet. Data is passed in through typed view models
-//! ([`model::AppShell`]) so the routes can later be fed by the Rust API and
-//! realtime service.
+//! Rust with `axum`. When served by `cove-server`, the page shares the origin
+//! with the Rust API and `/ws` gateway: `static/app.js` loads `/api/bootstrap`,
+//! renders servers, channels, messages and members, posts messages, signs in
+//! and out, and follows realtime message and presence events. The standalone
+//! preview binary still serves the empty shell without an API. The production
+//! web app is still the React app in `src/`; this crate has no WASM build yet.
 
 pub mod assets;
 pub mod model;
@@ -24,18 +25,19 @@ use render::{render_app_shell, render_login_page, render_register_page};
 /// Builds the standalone Rust web UI router.
 ///
 /// Routes:
-/// - `GET /` and `GET /app` render the app shell preview.
+/// - `GET /` and `GET /app` render the loading app shell that `app.js` fills
+///   from the Rust API (`AppShell::preview` remains for tests and previews).
 /// - `GET /login` and `GET /register` render the auth screens.
 /// - `GET /assets/app.css` and `GET /assets/app.js` serve the static assets.
 pub fn router() -> Router {
     Router::new()
         .route(
             "/",
-            get(|| async { Html(render_app_shell(&AppShell::preview())) }),
+            get(|| async { Html(render_app_shell(&AppShell::loading())) }),
         )
         .route(
             "/app",
-            get(|| async { Html(render_app_shell(&AppShell::preview())) }),
+            get(|| async { Html(render_app_shell(&AppShell::loading())) }),
         )
         .route(
             "/login",
@@ -346,5 +348,54 @@ mod tests {
     #[test]
     fn router_is_constructible() {
         let _ = router();
+    }
+
+    #[test]
+    fn loading_shell_has_client_hooks_and_no_sample_data() {
+        let html = render_app_shell(&AppShell::loading());
+        for marker in [
+            "data-cove-app",
+            "data-guild-rail",
+            "data-channel-list",
+            "data-chat-header",
+            "data-user-panel",
+            "data-member-sidebar",
+            "data-server-notice",
+            "data-app-notice",
+            "data-composer-input",
+            "Loading your servers…",
+            "/assets/app.js",
+        ] {
+            assert!(html.contains(marker), "missing marker: {marker}");
+        }
+        assert!(!html.contains("Cove Lounge"));
+        assert!(!html.contains("data-channel-id=\"c-1\""));
+    }
+
+    #[test]
+    fn auth_pages_include_script_and_client_hooks() {
+        let login = render_login_page("Cove", "", None, None);
+        for marker in [
+            "data-auth-page=\"login\"",
+            "data-auth-form",
+            "data-auth-mode=\"login\"",
+            "data-twofa",
+            "/assets/app.js",
+        ] {
+            assert!(login.contains(marker), "missing login marker: {marker}");
+        }
+        let register = render_register_page("Cove", "", "", "", None);
+        for marker in [
+            "data-auth-page=\"register\"",
+            "data-auth-form",
+            "data-auth-mode=\"register\"",
+            "data-twofa",
+            "/assets/app.js",
+        ] {
+            assert!(
+                register.contains(marker),
+                "missing register marker: {marker}"
+            );
+        }
     }
 }

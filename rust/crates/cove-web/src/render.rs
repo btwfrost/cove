@@ -5,8 +5,8 @@
 //! with `white-space: pre-wrap`; no user HTML is trusted.
 
 use crate::model::{
-    group_members, AppShell, Attachment, AttachmentKind, Channel, Guild, Member, Message, Presence,
-    Reaction, User,
+    group_members, AppShell, Attachment, AttachmentKind, Channel, ChannelKind, Guild, Member,
+    Message, Presence, Reaction, User,
 };
 
 /// Escapes text for HTML element content and quoted attribute values.
@@ -53,11 +53,11 @@ pub fn render_login_page(
     let user = escape_html(username);
     let alert = match (error, notice) {
         (Some(message), _) => format!(
-            "<div class=\"auth-alert error\" role=\"alert\">{}</div>",
+            "<div class=\"auth-alert error\" role=\"alert\" data-auth-alert>{}</div>",
             escape_html(message)
         ),
         (None, Some(message)) => format!(
-            "<div class=\"auth-alert notice\" role=\"status\">{}</div>",
+            "<div class=\"auth-alert notice\" role=\"status\" data-auth-alert>{}</div>",
             escape_html(message)
         ),
         (None, None) => String::new(),
@@ -68,7 +68,7 @@ pub fn render_login_page(
 <head>
 {}
 </head>
-<body class=\"auth-body\">
+<body class=\"auth-body\" data-auth-page=\"login\">
 <main class=\"auth-card\">
   <div class=\"auth-brand\">
     <div class=\"auth-mark\" aria-hidden=\"true\">C</div>
@@ -80,7 +80,7 @@ pub fn render_login_page(
   <h2>Welcome back</h2>
   <p class=\"auth-sub\">Sign in to continue to {site}.</p>
   {alert}
-  <form class=\"auth-form\" method=\"post\" action=\"/api/auth/login\">
+  <form class=\"auth-form\" data-auth-form data-auth-mode=\"login\" method=\"post\" action=\"/api/auth/login\">
     <div class=\"field\">
       <label for=\"username\">Username or email</label>
       <input id=\"username\" name=\"username\" type=\"text\" autocomplete=\"username\" required value=\"{user}\" autofocus>
@@ -89,11 +89,17 @@ pub fn render_login_page(
       <label for=\"password\">Password</label>
       <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required>
     </div>
+    <div class=\"field\" data-twofa hidden>
+      <label for=\"code\">Two-factor code</label>
+      <input id=\"code\" name=\"code\" type=\"text\" inputmode=\"numeric\" autocomplete=\"one-time-code\">
+      <span class=\"hint\">Enter the 6-digit code or a recovery code.</span>
+    </div>
     <button class=\"button block\" type=\"submit\">Sign in</button>
   </form>
   <p class=\"auth-switch\">New to {site}? <a href=\"/register\">Create an account</a></p>
   <p class=\"auth-foot\">Rendered by the Rust web UI.</p>
 </main>
+<script src=\"/assets/app.js\" defer></script>
 </body>
 </html>",
         page_head(&format!("Sign in · {site_name}"))
@@ -110,7 +116,7 @@ pub fn render_register_page(
     let site = escape_html(site_name);
     let alert = match error {
         Some(message) => format!(
-            "<div class=\"auth-alert error\" role=\"alert\">{}</div>",
+            "<div class=\"auth-alert error\" role=\"alert\" data-auth-alert>{}</div>",
             escape_html(message)
         ),
         None => String::new(),
@@ -121,7 +127,7 @@ pub fn render_register_page(
 <head>
 {}
 </head>
-<body class=\"auth-body\">
+<body class=\"auth-body\" data-auth-page=\"register\">
 <main class=\"auth-card\">
   <div class=\"auth-brand\">
     <div class=\"auth-mark\" aria-hidden=\"true\">C</div>
@@ -133,7 +139,7 @@ pub fn render_register_page(
   <h2>Create your account</h2>
   <p class=\"auth-sub\">Pick a name. You can change it later.</p>
   {alert}
-  <form class=\"auth-form\" method=\"post\" action=\"/api/auth/register\">
+  <form class=\"auth-form\" data-auth-form data-auth-mode=\"register\" method=\"post\" action=\"/api/auth/register\">
     <div class=\"field\">
       <label for=\"username\">Username</label>
       <input id=\"username\" name=\"username\" type=\"text\" autocomplete=\"username\" required minlength=\"2\" maxlength=\"32\" value=\"{}\">
@@ -152,11 +158,16 @@ pub fn render_register_page(
       <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"new-password\" required minlength=\"8\">
       <span class=\"hint\">Use at least 8 characters.</span>
     </div>
+    <div class=\"field\" data-twofa hidden>
+      <label for=\"code\">Two-factor code</label>
+      <input id=\"code\" name=\"code\" type=\"text\" inputmode=\"numeric\" autocomplete=\"one-time-code\">
+    </div>
     <button class=\"button block\" type=\"submit\">Create account</button>
   </form>
   <p class=\"auth-switch\">Already have an account? <a href=\"/login\">Sign in</a></p>
   <p class=\"auth-foot\">Rendered by the Rust web UI.</p>
 </main>
+<script src=\"/assets/app.js\" defer></script>
 </body>
 </html>",
         page_head(&format!("Create account · {site_name}")),
@@ -188,7 +199,7 @@ fn render_avatar(user: &User, size: &str) -> String {
 
 fn render_guild_rail(shell: &AppShell) -> String {
     let mut out = String::from(
-        "<nav class=\"guild-rail\" aria-label=\"Servers\">\n  <a class=\"rail-home\" href=\"/app\" title=\"Home\" aria-label=\"Home\">C</a>\n  <div class=\"rail-divider\"></div>\n",
+        "<nav class=\"guild-rail\" aria-label=\"Servers\" data-guild-rail>\n  <a class=\"rail-home\" href=\"/app\" title=\"Home\" aria-label=\"Home\">C</a>\n  <div class=\"rail-divider\"></div>\n",
     );
     let active_id = shell.active_guild.as_ref().map(|guild| guild.id.as_str());
     for guild in &shell.guilds {
@@ -236,7 +247,8 @@ fn render_guild_pill(guild: &Guild, active: bool) -> String {
         String::new()
     };
     format!(
-        "<a class=\"{classes}\" href=\"/app?guild={}\" title=\"{}\" aria-label=\"{}\">{face}{badge}</a>\n",
+        "<a class=\"{classes}\" data-guild-id=\"{}\" href=\"/app?guild={}\" title=\"{}\" aria-label=\"{}\">{face}{badge}</a>\n",
+        escape_html(&guild.id),
         escape_html(&guild.id),
         escape_html(&guild.name),
         escape_html(&guild.name)
@@ -267,25 +279,25 @@ fn render_channel_sidebar(shell: &AppShell) -> String {
         _ => shell.user.status.label().to_string(),
     };
     format!(
-        "<aside class=\"channel-sidebar\">
+        "<aside class=\"channel-sidebar\" data-channel-sidebar>
   <div class=\"guild-header\">
     <div style=\"min-width:0\">
-      <h1>{}</h1>
-      <div class=\"guild-meta\">{} member{}</div>
+      <h1 data-guild-name>{}</h1>
+      <div class=\"guild-meta\" data-guild-meta>{} member{}</div>
     </div>
   </div>
   <div class=\"channel-scroll\">
     <div class=\"channel-section-title\"><span>Channels</span></div>
-    {}
+    <div class=\"channel-list\" data-channel-list>{}</div>
   </div>
-  <div class=\"user-panel\">
+  <div class=\"user-panel\" data-user-panel>
     {}
     <div class=\"user-meta\">
-      <div class=\"user-name\">{}</div>
-      <div class=\"user-status\">{}</div>
+      <div class=\"user-name\" data-user-name>{}</div>
+      <div class=\"user-status\" data-user-status>{}</div>
     </div>
     <a class=\"icon-button\" href=\"/app\" title=\"Settings\" aria-label=\"Settings\">⚙</a>
-    <a class=\"icon-button\" href=\"/login\" title=\"Sign out\" aria-label=\"Sign out\">⏻</a>
+    <a class=\"icon-button\" href=\"/login\" title=\"Sign out\" aria-label=\"Sign out\" data-logout>⏻</a>
   </div>
 </aside>",
         escape_html(guild_name),
@@ -296,6 +308,16 @@ fn render_channel_sidebar(shell: &AppShell) -> String {
         escape_html(shell.user.label()),
         escape_html(&status_line)
     )
+}
+
+fn channel_kind_name(kind: ChannelKind) -> &'static str {
+    match kind {
+        ChannelKind::Text => "text",
+        ChannelKind::Voice => "voice",
+        ChannelKind::Forum => "forum",
+        ChannelKind::Stage => "stage",
+        ChannelKind::Category => "category",
+    }
 }
 
 fn render_channel_row(channel: &Channel) -> String {
@@ -326,11 +348,13 @@ fn render_channel_row(channel: &Channel) -> String {
         String::new()
     };
     format!(
-        "<a class=\"{classes}\" href=\"/app?channel={}\" title=\"{}\">
+        "<a class=\"{classes}\" data-channel-id=\"{}\" data-channel-type=\"{}\" href=\"/app?channel={}\" title=\"{}\">
   <span class=\"channel-icon\" aria-hidden=\"true\">{}</span>
   <span class=\"channel-name\">{}</span>
   {occupied}{badge}
 </a>\n",
+        escape_html(&channel.id),
+        channel_kind_name(channel.kind),
         escape_html(&channel.id),
         escape_html(&channel.name),
         channel.kind.icon(),
@@ -340,7 +364,7 @@ fn render_channel_row(channel: &Channel) -> String {
 
 fn render_chat_header(shell: &AppShell) -> String {
     let Some(channel) = shell.channels.iter().find(|channel| channel.active) else {
-        return "<header class=\"chat-header\"><div class=\"chat-title\"><h2>No channel selected</h2></div><div class=\"chat-spacer\"></div><button class=\"chat-toggle-members\" type=\"button\" data-members-toggle>Members</button></header>".to_string();
+        return "<header class=\"chat-header\" data-chat-header><div class=\"chat-title\"><h2>No channel selected</h2></div><div class=\"chat-spacer\"></div><button class=\"chat-toggle-members\" type=\"button\" data-members-toggle>Members</button></header>".to_string();
     };
     let topic = match &channel.topic {
         Some(topic) if !topic.trim().is_empty() => {
@@ -352,14 +376,14 @@ fn render_chat_header(shell: &AppShell) -> String {
         _ => String::new(),
     };
     format!(
-        "<header class=\"chat-header\">
+        "<header class=\"chat-header\" data-chat-header>
   <div class=\"chat-title\">
-    <span class=\"channel-icon\" aria-hidden=\"true\">{}</span>
-    <h2>{}</h2>
+    <span class=\"channel-icon\" aria-hidden=\"true\" data-chat-channel-icon>{}</span>
+    <h2 data-chat-channel-name>{}</h2>
     {topic}
   </div>
   <div class=\"chat-spacer\"></div>
-  <span class=\"connection-badge {}\" title=\"Gateway connection\">{}</span>
+  <span class=\"connection-badge {}\" title=\"Gateway connection\" data-connection>{}</span>
   <button class=\"chat-toggle-members\" type=\"button\" data-members-toggle aria-label=\"Toggle members\">Members</button>
 </header>",
         channel.kind.icon(),
@@ -514,11 +538,11 @@ fn render_composer(channel_name: Option<&str>) -> String {
         "<div class=\"composer-wrap\">
   <form class=\"composer\" data-composer>
     <button class=\"composer-button\" type=\"button\" title=\"Attach a file\" aria-label=\"Attach a file\">＋</button>
-    <textarea rows=\"1\" maxlength=\"4000\" placeholder=\"{}\" aria-label=\"{}\"></textarea>
+    <textarea rows=\"1\" maxlength=\"4000\" placeholder=\"{}\" aria-label=\"{}\" data-composer-input></textarea>
     <button class=\"composer-button\" type=\"button\" title=\"Add an emoji\" aria-label=\"Add an emoji\">😊</button>
-    <button class=\"composer-button send-button\" type=\"submit\" title=\"Send\" aria-label=\"Send\">➤</button>
+    <button class=\"composer-button send-button\" type=\"submit\" title=\"Send\" aria-label=\"Send\" data-send-button>➤</button>
   </form>
-  <div class=\"composer-hint\" data-composer-hint></div>
+  <div class=\"composer-hint\" data-composer-hint aria-live=\"polite\"></div>
 </div>",
         escape_html(&placeholder),
         escape_html(&placeholder)
@@ -563,7 +587,7 @@ fn render_member_row(member: &Member) -> String {
 
 fn render_member_sidebar(shell: &AppShell) -> String {
     let mut out = String::from(
-        "<aside class=\"member-sidebar\" id=\"member-sidebar\" aria-label=\"Members\">\n",
+        "<aside class=\"member-sidebar\" id=\"member-sidebar\" aria-label=\"Members\" data-member-sidebar>\n",
     );
     let groups = group_members(&shell.members);
     if groups.is_empty() {
@@ -594,7 +618,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         .as_deref()
         .map(|message| {
             format!(
-                "<div class=\"notice error\" role=\"alert\">{}</div>",
+                "<div class=\"notice error\" role=\"alert\" data-server-notice>{}</div>",
                 escape_html(message)
             )
         })
@@ -604,7 +628,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         .as_deref()
         .map(|message| {
             format!(
-                "<div class=\"notice\" role=\"status\">{}</div>",
+                "<div class=\"notice\" role=\"status\" data-server-notice>{}</div>",
                 escape_html(message)
             )
         })
@@ -626,13 +650,14 @@ pub fn render_app_shell(shell: &AppShell) -> String {
 <head>
 {}
 </head>
-<body class=\"cove-body\">
+<body class=\"cove-body\" data-cove-app data-site-name=\"{site}\">
 <div class=\"app-shell\">
   {}
   {}
-  <main class=\"chat-pane\">
+  <main class=\"chat-pane\" data-chat-pane>
     {}
     {error}{empty_notice}
+    <div class=\"notice error\" role=\"alert\" data-app-notice hidden></div>
     <div class=\"message-scroll\" id=\"message-scroll\">
       {messages}
     </div>
@@ -656,6 +681,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         render_channel_sidebar(shell),
         render_chat_header(shell),
         render_composer(channel_name),
-        render_member_sidebar(shell)
+        render_member_sidebar(shell),
+        site = escape_html(&shell.site_name)
     )
 }

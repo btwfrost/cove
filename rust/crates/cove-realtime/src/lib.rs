@@ -234,15 +234,11 @@ async fn send_json(sink: &mut SplitSink<WebSocket, Message>, payload: &Value) ->
         .is_ok()
 }
 
-async fn send_socket_close(
-    sink: &mut SplitSink<WebSocket, Message>,
-    code: u16,
-    reason: &'static str,
-) {
+async fn send_socket_close(sink: &mut SplitSink<WebSocket, Message>, code: u16, reason: &str) {
     let _ = sink
         .send(Message::Close(Some(CloseFrame {
             code,
-            reason: reason.into(),
+            reason: reason.to_string().into(),
         })))
         .await;
 }
@@ -525,7 +521,9 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
     let opened_at = now_ms();
     state.limits.register_socket(&user_id, &ip);
     let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
-    let (connection_id, first) = state.hub.register(&user_id, tx);
+    let (connection_id, first) = state
+        .hub
+        .register_with_token(&user_id, tx, auth.token.clone());
     if first {
         state
             .hub
@@ -593,6 +591,18 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
                     }
                 }
                 Some(outbound) = rx.recv() => {
+                    if let Some(control) = outbound.get(hub::CLOSE_CONTROL) {
+                        let code = control
+                            .get("code")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(4401) as u16;
+                        let reason = control
+                            .get("reason")
+                            .and_then(Value::as_str)
+                            .unwrap_or("session revoked");
+                        send_socket_close(&mut sink, code, reason).await;
+                        break;
+                    }
                     if !send_json(&mut sink, &outbound).await {
                         break;
                     }

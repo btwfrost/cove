@@ -4,11 +4,7 @@
 //! The URL and every redirect hop are validated before a connection opens:
 //! only http/https, standard ports, no credentials, no local names or private
 //! addresses. DNS answers are checked and pinned for the request. Bodies are
-//! capped and requests time out.
-//!
-//! The HTTP client reads the body after checking Content-Length, then enforces
-//! the byte cap; Node enforces the cap while streaming. A chunked response
-//! larger than the cap is still rejected, but only after it is buffered.
+//! capped while streaming, as Node does, and requests time out.
 
 use crate::access::signed_user;
 use crate::auth::{error, sha256_hex, take_rate_limit, truncate_utf16};
@@ -212,7 +208,7 @@ async fn request_once(
     let client = builder
         .build()
         .map_err(|error| format!("client: {error}"))?;
-    let response = client
+    let mut response = client
         .get(url.as_str())
         .header("Accept", "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5")
         .header("Accept-Encoding", "identity")
@@ -247,13 +243,16 @@ async fn request_once(
             return Err("body too large".to_string());
         }
     }
-    let buffer = response
-        .bytes()
+    let mut buffer: Vec<u8> = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
         .map_err(|error| format!("body: {error}"))?
-        .to_vec();
-    if buffer.len() > max_bytes {
-        return Err("body too large".to_string());
+    {
+        if buffer.len().saturating_add(chunk.len()) > max_bytes {
+            return Err("body too large".to_string());
+        }
+        buffer.extend_from_slice(&chunk);
     }
     Ok(OnceResult::Body {
         buffer,
@@ -1203,5 +1202,45 @@ mod tests {
         assert!(!content_type_matches("image/svg+xml", ContentKind::Image));
         assert!(!content_type_matches("image/pngx", ContentKind::Image));
         assert!(!content_type_matches("text/html", ContentKind::Image));
+    }
+
+    #[tokio::test]
+    async fn streaming_body_cap_matches_node() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        async fn serve(response: &'static [u8]) -> (Url, SocketAddr) {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+                .await
+                .expect("listener");
+            let addr = listener.local_addr().expect("addr");
+            tokio::spawn(async move {
+                if let Ok((mut socket, _)) = listener.accept().await {
+                    let mut buf = [0u8; 1024];
+                    let _ = socket.read(&mut buf).await;
+                    let _ = socket.write_all(response).await;
+                }
+            });
+            (Url::parse("http://example.test/").expect("url"), addr)
+        }
+        let (url, addr) = serve(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\ntest\r\n8\r\n12345678\r\n8\r\nabcdefgh\r\n0\r\n\r\n",
+        )
+        .await;
+        let result = request_once(&url, addr, 8, 2000).await;
+        assert!(matches!(result, Err(ref message) if message == "body too large"));
+        let (url, addr) = serve(
+            b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n4\r\ntest\r\n1\r\n!\r\n0\r\n\r\n",
+        )
+        .await;
+        let fetched = request_once(&url, addr, 8, 2000).await.expect("body");
+        match fetched {
+            OnceResult::Body {
+                buffer,
+                content_type,
+            } => {
+                assert_eq!(buffer, b"test!");
+                assert_eq!(content_type, "text/html");
+            }
+            OnceResult::Redirect(_) => panic!("unexpected redirect"),
+        }
     }
 }

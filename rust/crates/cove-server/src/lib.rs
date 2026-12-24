@@ -54,6 +54,7 @@ mod saved;
 mod scheduled;
 mod sessions;
 mod sfu;
+mod stripe_webhook;
 mod two_factor;
 mod user_profile;
 mod util;
@@ -547,6 +548,7 @@ pub fn app(state: AppState) -> Router {
         .merge(billing::routes())
         .merge(hangouts::routes())
         .merge(discord_import::routes())
+        .merge(stripe_webhook::routes())
         .with_state(state);
     let trust_forwarded = std::env::var("COVE_TRUST_FORWARDED").ok().as_deref() == Some("on");
     let realtime_state =
@@ -555,6 +557,7 @@ pub fn app(state: AppState) -> Router {
             .with_trust_forwarded(trust_forwarded);
     let realtime = cove_realtime::router(realtime_state);
     api.merge(realtime)
+        .merge(cove_web::router())
         .layer(axum::middleware::from_fn(middleware::api_json_body))
         .layer(axum::middleware::from_fn(middleware::no_store))
         .layer(axum::middleware::from_fn(middleware::origin_guard))

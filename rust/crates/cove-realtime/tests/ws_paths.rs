@@ -312,3 +312,84 @@ async fn session_socket_paths_and_shared_hub_delivery() {
     let mut invalid = connect(address, &[("cookie", "cove_session=ws-invalid-token")]).await;
     expect_close(&mut invalid, 4401).await;
 }
+
+async fn expect_close_with_reason(ws: &mut Ws, code: u16, reason: &str) {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(
+            !left.is_zero(),
+            "timed out waiting for close {code} {reason}"
+        );
+        let Some(message) = recv_message(ws, left).await else {
+            panic!("connection ended without close frame {code}");
+        };
+        match message {
+            Message::Close(Some(frame)) => {
+                assert_eq!(u16::from(frame.code), code);
+                assert_eq!(frame.reason.as_str(), reason);
+                return;
+            }
+            Message::Close(None) => panic!("close frame without code, wanted {code}"),
+            Message::Ping(_) | Message::Pong(_) => {}
+            other => panic!("unexpected frame before close {code}: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn hub_close_session_and_close_user_end_sockets_with_4401() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let suffix = Uuid::new_v4().simple().to_string();
+    let short = &suffix[..12];
+    let user_id = Uuid::new_v4().to_string();
+    let token_a = format!("ws-close-a-{short}");
+    let token_b = format!("ws-close-b-{short}");
+    let now = now_ms();
+    sqlx::query(
+        "INSERT INTO users
+           (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
+         VALUES ($1, $2, 'Close User', 'x', '#334455', '1234', 'online', $3)",
+    )
+    .bind(&user_id)
+    .bind(format!("wc{short}"))
+    .bind(now)
+    .execute(&pool)
+    .await
+    .expect("insert close user");
+    for token in [&token_a, &token_b] {
+        sqlx::query(
+            "INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+             VALUES ($1, $2, $3, 'WS close test', $3)",
+        )
+        .bind(token)
+        .bind(&user_id)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("insert close session");
+    }
+    let hub = Arc::new(Hub::new());
+    let state = RealtimeState::new(Some(pool), None).with_hub(hub.clone());
+    let address = serve(state).await;
+    let cookie_a = format!("cove_session={token_a}");
+    let cookie_b = format!("cove_session={token_b}");
+    let mut socket_a = connect(address, &[("cookie", cookie_a.as_str())]).await;
+    assert_eq!(next_json(&mut socket_a).await["type"], "ready");
+    let mut socket_b = connect(address, &[("cookie", cookie_b.as_str())]).await;
+    assert_eq!(next_json(&mut socket_b).await["type"], "ready");
+
+    assert_eq!(hub.close_session(&token_a, "account suspended"), 1);
+    expect_close_with_reason(&mut socket_a, 4401, "account suspended").await;
+    assert!(
+        recv_message(&mut socket_b, Duration::from_millis(150))
+            .await
+            .is_none(),
+        "another session stays open"
+    );
+
+    assert_eq!(hub.close_user(&user_id, "account deleted"), 1);
+    expect_close_with_reason(&mut socket_b, 4401, "account deleted").await;
+}

@@ -291,5 +291,8 @@ pub(crate) async fn patch_me(
         Ok(user) => user,
         Err(db_error) => return update_failed(db_error, "public user"),
     };
+    let payload = json!({"type": "user:update", "user": &user});
+    crate::realtime_bridge::send_to_peers(&state, &authed.user_id, &payload).await;
+    crate::realtime_bridge::send_to_user(&state, &authed.user_id, &payload);
     (StatusCode::OK, Json(json!({"user": user}))).into_response()
 }

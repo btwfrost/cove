@@ -6,11 +6,23 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use tokio::sync::mpsc::UnboundedSender;
 
+struct SocketEntry {
+    sender: UnboundedSender<Value>,
+    token: Option<String>,
+}
+
 #[derive(Default)]
 struct HubInner {
-    sockets: HashMap<String, HashMap<u64, UnboundedSender<Value>>>,
+    sockets: HashMap<String, HashMap<u64, SocketEntry>>,
     presence: HashMap<String, String>,
     next_id: u64,
+}
+
+/// Control value understood by the socket task before it reaches the wire.
+pub(crate) const CLOSE_CONTROL: &str = "__cove_close__";
+
+pub(crate) fn close_control(code: u16, reason: &str) -> Value {
+    json!({ CLOSE_CONTROL: { "code": code, "reason": reason } })
 }
 
 /// Tracks open sockets per account, their presence and local delivery.
@@ -32,13 +44,56 @@ impl Hub {
 
     /// Adds one socket. The bool is true when it is the account's first one.
     pub fn register(&self, user_id: &str, sender: UnboundedSender<Value>) -> (u64, bool) {
+        self.register_with_token(user_id, sender, None)
+    }
+
+    /// Adds one socket and remembers which session token opened it.
+    pub fn register_with_token(
+        &self,
+        user_id: &str,
+        sender: UnboundedSender<Value>,
+        token: Option<String>,
+    ) -> (u64, bool) {
         let mut inner = self.lock();
         inner.next_id += 1;
         let id = inner.next_id;
         let set = inner.sockets.entry(user_id.to_string()).or_default();
         let first = set.is_empty();
-        set.insert(id, sender);
+        set.insert(id, SocketEntry { sender, token });
         (id, first)
+    }
+
+    /// Node `closeUserSockets`: asks every socket of one account to close with
+    /// code 4401 and the given reason. Returns how many sockets were signalled.
+    pub fn close_user(&self, user_id: &str, reason: &str) -> usize {
+        let inner = self.lock();
+        let Some(set) = inner.sockets.get(user_id) else {
+            return 0;
+        };
+        let control = close_control(4401, reason);
+        set.values()
+            .filter(|entry| entry.sender.send(control.clone()).is_ok())
+            .count()
+    }
+
+    /// Node `closeSessionSockets`: closes only sockets opened by one session.
+    pub fn close_session(&self, token: &str, reason: &str) -> usize {
+        if token.is_empty() {
+            return 0;
+        }
+        let inner = self.lock();
+        let control = close_control(4401, reason);
+        let mut closed = 0;
+        for set in inner.sockets.values() {
+            for entry in set.values() {
+                if entry.token.as_deref() == Some(token)
+                    && entry.sender.send(control.clone()).is_ok()
+                {
+                    closed += 1;
+                }
+            }
+        }
+        closed
     }
 
     /// Removes one socket. The bool is true when it was the account's last one.
@@ -113,11 +168,11 @@ impl Hub {
             let Some(set) = inner.sockets.get(id) else {
                 continue;
             };
-            for (connection_id, sender) in set {
+            for (connection_id, entry) in set {
                 if Some(*connection_id) == skip {
                     continue;
                 }
-                if sender.send(payload.clone()).is_ok() {
+                if entry.sender.send(payload.clone()).is_ok() {
                     sent += 1;
                 }
             }
@@ -198,5 +253,31 @@ mod tests {
         assert_eq!(snapshot[0]["status"], "online");
         assert_eq!(snapshot[0]["at"], 500);
         assert_eq!(snapshot[0]["stale"], false);
+    }
+
+    #[test]
+    fn close_user_signals_every_socket_and_close_session_limits_by_token() {
+        let hub = Hub::new();
+        let (tx1, mut rx1) = mpsc::unbounded_channel();
+        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        let (tx3, mut rx3) = mpsc::unbounded_channel();
+        hub.register_with_token("u1", tx1, Some("token-a".to_string()));
+        hub.register_with_token("u1", tx2, Some("token-b".to_string()));
+        hub.register_with_token("u2", tx3, Some("token-a".to_string()));
+        assert_eq!(hub.close_user("u1", "account deleted"), 2);
+        for rx in [&mut rx1, &mut rx2] {
+            let value = rx.try_recv().expect("close control");
+            assert_eq!(value[CLOSE_CONTROL]["code"], 4401);
+            assert_eq!(value[CLOSE_CONTROL]["reason"], "account deleted");
+        }
+        assert!(rx3.try_recv().is_err());
+        assert_eq!(hub.close_session("token-a", "account suspended"), 2);
+        assert_eq!(
+            rx3.try_recv().expect("session close")[CLOSE_CONTROL]["reason"],
+            "account suspended"
+        );
+        assert!(rx1.try_recv().is_ok());
+        assert_eq!(hub.close_session("", "x"), 0);
+        assert_eq!(hub.close_user("missing", "x"), 0);
     }
 }

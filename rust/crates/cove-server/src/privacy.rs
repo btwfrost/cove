@@ -351,7 +351,7 @@ pub(crate) async fn delete_account(
     }
 
     let owned: i64 =
-        match sqlx::query_scalar("SELECT count(*)::int FROM guilds WHERE owner_id = $1")
+        match sqlx::query_scalar("SELECT count(*)::bigint FROM guilds WHERE owner_id = $1")
             .bind(&user_id)
             .fetch_one(&pool)
             .await
@@ -412,7 +412,8 @@ pub(crate) async fn delete_account(
     if removed == 0 {
         return error(StatusCode::UNAUTHORIZED, "Sign in again.");
     }
-    tracing::info!(user_id, "account deleted");
+    let closed = state.realtime_hub().close_user(&user_id, "account deleted");
+    tracing::info!(user_id, closed, "account deleted");
     let secure = secure_request(&headers);
     let cookie = format!(
         "{COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{}",

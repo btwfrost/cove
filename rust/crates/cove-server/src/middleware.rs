@@ -166,6 +166,10 @@ fn set_rate_headers(response: &mut Response, limit: u32, remaining: u32) {
 }
 
 pub(crate) async fn api_rate_limit(request: Request, next: Next) -> Response {
+    // Node registers the raw Stripe webhook before the API rate limiter.
+    if request.uri().path() == "/api/stripe/webhook" {
+        return next.run(request).await;
+    }
     if !rate_limit_enabled() {
         return next.run(request).await;
     }
@@ -262,6 +266,11 @@ fn origin_allowed(origin: &str, host: &str, site_origin: &str) -> bool {
 pub(crate) async fn origin_guard(request: Request, next: Next) -> Response {
     let path = request.uri().path();
     if !is_api_path(path) {
+        return next.run(request).await;
+    }
+    // Stripe signs raw bytes and sends no browser Origin header; Node mounts
+    // this raw route before the cross-site guard.
+    if path == "/api/stripe/webhook" {
         return next.run(request).await;
     }
     let method = request.method();
@@ -402,7 +411,7 @@ pub(crate) async fn api_json_body(request: Request, next: Next) -> Response {
     let path = request.uri().path().to_string();
     // Node mounts jsonReader on the whole app except the upload route, so
     // keep the same global scope (unknown paths still get the same answer).
-    if upload_path(&path) || path == "/ws" {
+    if upload_path(&path) || path == "/ws" || path == "/api/stripe/webhook" {
         return next.run(request).await;
     }
     // Node mounts express.urlencoded on this one route, before the JSON
@@ -743,5 +752,34 @@ mod tests {
         assert_eq!(value["grant_type"], "authorization_code");
         assert_eq!(value["scope"], serde_json::json!(["read", "write"]));
         assert_eq!(value["empty"], "");
+    }
+
+    #[tokio::test]
+    async fn stripe_webhook_keeps_raw_body_and_skips_origin_guard() {
+        let app = Router::new()
+            .route("/api/stripe/webhook", post(echo))
+            .layer(axum::middleware::from_fn(api_json_body))
+            .layer(axum::middleware::from_fn(origin_guard));
+        let raw = b"{not json raw stripe bytes";
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/stripe/webhook")
+                    .header("content-type", "application/json")
+                    .header("origin", "https://evil.example")
+                    .body(Body::from(raw.to_vec()))
+                    .unwrap(),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes();
+        assert_eq!(bytes.as_ref(), raw);
     }
 }

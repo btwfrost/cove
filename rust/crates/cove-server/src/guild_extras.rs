@@ -390,6 +390,7 @@ pub(crate) async fn directory_join(
         Ok(value) => value,
         Err(db_error) => return db_fail(db_error, "directory membership lookup"),
     };
+    let mut joined_now = false;
     if mine.is_none() {
         let join_ip = crate::auth::client_ip(&headers, Some(peer.ip().to_string()));
         if !take_rate_limit(&format!("join-guild:{guild_id}"), 60, 60_000, now)
@@ -420,6 +421,7 @@ pub(crate) async fn directory_join(
                 if let Err(db_error) = announce_join(&pool, &guild_id, &user_id).await {
                     tracing::error!(%db_error, "directory join welcome message failed");
                 }
+                joined_now = true;
             }
             Ok(None) => {}
             Err(db_error) => return db_fail(db_error, "directory join"),
@@ -435,6 +437,32 @@ pub(crate) async fn directory_join(
         }
         Err(db_error) => return db_fail(db_error, "directory guild payload"),
     };
+    if joined_now {
+        crate::realtime_bridge::broadcast_guild(
+            &state,
+            &guild_id,
+            json!({"type": "guild:members", "guildId": &guild_id}),
+            None,
+        )
+        .await;
+        crate::realtime_bridge::send_to_user(
+            &state,
+            &user_id,
+            &json!({"type": "guild:join", "guild": &payload}),
+        );
+        let status = state.realtime_hub().get_presence(&user_id);
+        crate::realtime_bridge::send_to_peers(
+            &state,
+            &user_id,
+            &json!({
+                "type": "presence",
+                "userId": &user_id,
+                "status": status,
+                "at": now_ms(),
+            }),
+        )
+        .await;
+    }
     ok_json(json!({ "guild": payload }))
 }
 
@@ -514,6 +542,13 @@ pub(crate) async fn update_directory(
         } else {
             "Removed from the public directory"
         }),
+    )
+    .await;
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({"type": "guild:update", "guildId": &guild_id}),
+        None,
     )
     .await;
     ok_json(result)
@@ -1270,6 +1305,13 @@ pub(crate) async fn set_welcome(
         Some(&count_note),
     )
     .await;
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({"type": "guild:welcome", "guildId": &guild_id}),
+        None,
+    )
+    .await;
     let channels: Vec<Value> = picked
         .iter()
         .map(|entry| {
@@ -1698,6 +1740,13 @@ pub(crate) async fn create_event(
                 None,
             )
             .await;
+            crate::realtime_bridge::broadcast_guild(
+                &state,
+                &guild_id,
+                json!({"type": "guild:events", "guildId": &guild_id}),
+                None,
+            )
+            .await;
             created_json(value)
         }
         Ok(Err(response)) => response,
@@ -1778,6 +1827,13 @@ pub(crate) async fn update_event(
                 None,
             )
             .await;
+            crate::realtime_bridge::broadcast_guild(
+                &state,
+                &guild_id,
+                json!({"type": "guild:events", "guildId": &guild_id}),
+                None,
+            )
+            .await;
             ok_json(value)
         }
         Ok(Err(response)) => response,
@@ -1825,6 +1881,13 @@ pub(crate) async fn delete_event(
                 "event_delete",
                 Some(&id),
                 Some(&title),
+                None,
+            )
+            .await;
+            crate::realtime_bridge::broadcast_guild(
+                &state,
+                &guild_id,
+                json!({"type": "guild:events", "guildId": &guild_id}),
                 None,
             )
             .await;
@@ -1896,7 +1959,16 @@ pub(crate) async fn set_rsvp(
     }
     .await;
     match done {
-        Ok(Ok(value)) => ok_json(value),
+        Ok(Ok(value)) => {
+            crate::realtime_bridge::broadcast_guild(
+                &state,
+                &guild_id,
+                json!({"type": "guild:events", "guildId": &guild_id}),
+                None,
+            )
+            .await;
+            ok_json(value)
+        }
         Ok(Err(response)) => response,
         Err(db_error) => db_fail(db_error, "rsvp save"),
     }
@@ -1945,7 +2017,16 @@ pub(crate) async fn clear_rsvp(
     }
     .await;
     match done {
-        Ok(Ok(value)) => ok_json(value),
+        Ok(Ok(value)) => {
+            crate::realtime_bridge::broadcast_guild(
+                &state,
+                &guild_id,
+                json!({"type": "guild:events", "guildId": &guild_id}),
+                None,
+            )
+            .await;
+            ok_json(value)
+        }
         Ok(Err(response)) => response,
         Err(db_error) => db_fail(db_error, "rsvp delete"),
     }
@@ -1963,6 +2044,70 @@ struct Question {
     id: String,
     prompt: String,
     options: Vec<String>,
+}
+
+/// Node `notifyScreening`: tells every plain member whether they must accept
+/// rules or wait for review after onboarding changes.
+async fn notify_screening(state: &AppState, pool: &PgPool, guild_id: &str) {
+    let rows: Vec<(String, bool, bool)> = match sqlx::query_as(
+        "SELECT m.user_id, m.pending_review,
+                (m.pending_review OR (g.screening_enabled AND NOT EXISTS (
+                  SELECT 1 FROM guild_rule_acceptances a
+                   WHERE a.guild_id = g.id AND a.user_id = m.user_id
+                ))) AS required
+           FROM guild_members m
+           JOIN guilds g ON g.id = m.guild_id
+          WHERE m.guild_id = $1 AND m.role = 'member'",
+    )
+    .bind(guild_id)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(error) => {
+            tracing::warn!(%error, "onboarding screening broadcast lookup failed");
+            return;
+        }
+    };
+    let mut free: Vec<String> = Vec::new();
+    for (user_id, pending, required) in rows {
+        if required {
+            crate::realtime_bridge::send_to_user(
+                state,
+                &user_id,
+                &json!({
+                    "type": "guild:screening",
+                    "guildId": guild_id,
+                    "screeningRequired": true,
+                    "reviewPending": pending,
+                }),
+            );
+        } else {
+            free.push(user_id);
+        }
+    }
+    if !free.is_empty() {
+        crate::realtime_bridge::send_to_users(
+            state,
+            &free,
+            &json!({
+                "type": "guild:screening",
+                "guildId": guild_id,
+                "screeningRequired": false,
+                "reviewPending": false,
+            }),
+        );
+    }
+}
+
+async fn guild_name(pool: &PgPool, guild_id: &str) -> String {
+    sqlx::query_scalar("SELECT name FROM guilds WHERE id = $1")
+        .bind(guild_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| "the server".to_string())
 }
 
 fn parse_options_value(value: &Value) -> Vec<String> {
@@ -2285,6 +2430,7 @@ pub(crate) async fn set_onboarding_rules(
         None,
     )
     .await;
+    notify_screening(&state, &pool, &guild_id).await;
     ok_json(json!({ "rules": rules_json(&rules) }))
 }
 
@@ -2417,6 +2563,7 @@ pub(crate) async fn set_onboarding_questions(
         None,
     )
     .await;
+    notify_screening(&state, &pool, &guild_id).await;
     ok_json(json!({ "questions": questions_json(&questions) }))
 }
 
@@ -2559,6 +2706,16 @@ pub(crate) async fn set_onboarding(
         Some(&note),
     )
     .await;
+    notify_screening(&state, &pool, &guild_id).await;
+    if releasing {
+        crate::realtime_bridge::broadcast_guild(
+            &state,
+            &guild_id,
+            json!({"type": "guild:review", "guildId": &guild_id}),
+            None,
+        )
+        .await;
+    }
     ok_json(json!({ "screeningEnabled": screening, "reviewEnabled": review }))
 }
 
@@ -2677,6 +2834,25 @@ pub(crate) async fn approve_review(
         None,
     )
     .await;
+    notify_screening(&state, &pool, &guild_id).await;
+    let name = guild_name(&pool, &guild_id).await;
+    crate::realtime_bridge::send_to_user(
+        &state,
+        &target_id,
+        &json!({
+            "type": "guild:review-result",
+            "guildId": &guild_id,
+            "guildName": name,
+            "approved": true,
+        }),
+    );
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({"type": "guild:review", "guildId": &guild_id}),
+        None,
+    )
+    .await;
     ok_json(json!({ "ok": true, "approved": true, "userId": target_id }))
 }
 
@@ -2779,6 +2955,24 @@ pub(crate) async fn deny_review(
         .bind(&target_id)
         .execute(&pool)
         .await;
+    let name = guild_name(&pool, &guild_id).await;
+    crate::realtime_bridge::send_to_user(
+        &state,
+        &target_id,
+        &json!({
+            "type": "guild:review-result",
+            "guildId": &guild_id,
+            "guildName": name,
+            "approved": false,
+        }),
+    );
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({"type": "guild:review", "guildId": &guild_id}),
+        None,
+    )
+    .await;
     ok_json(json!({ "ok": true, "denied": true, "userId": target_id }))
 }
 
@@ -2987,7 +3181,23 @@ pub(crate) async fn accept_onboarding(
     }
     .await;
     match done {
-        Ok(Ok(value)) => ok_json(value),
+        Ok(Ok(value)) => {
+            let pending = value
+                .get("pending")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            notify_screening(&state, &pool, &guild_id).await;
+            if pending {
+                crate::realtime_bridge::broadcast_guild(
+                    &state,
+                    &guild_id,
+                    json!({"type": "guild:review", "guildId": &guild_id}),
+                    None,
+                )
+                .await;
+            }
+            ok_json(value)
+        }
         Ok(Err(response)) => response,
         Err(db_error) => db_fail(db_error, "onboarding accept"),
     }

@@ -1,8 +1,10 @@
 //! SFU join tokens, ported from Node `routes/sfu.mjs` and `sfu.mjs`.
 //!
-//! Voice room state (seats, stage roles) lives in the Node rooms module and is
-//! not ported yet. Stage tokens therefore start as listeners (`canPublish`
-//! false) until a seat is known; voice channels always publish.
+//! Voice room state (seats, stage roles) lives in the Node rooms module
+//! (`roomSnapshotAll`, local rooms plus peer voice members) and is not ported
+//! yet: Rust has no voice/room state or multi-region voice presence. Stage
+//! tokens therefore start as listeners (`canPublish` false) until that room
+//! engine exists; voice channels always publish.
 
 use crate::access::{
     channel_access, member_timeout, needs_screening, signed_user, VIEW_CHANNEL_BIT,

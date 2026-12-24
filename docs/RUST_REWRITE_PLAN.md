@@ -5,16 +5,21 @@ in `rust/` with `cove-protocol`, `cove-db`, `cove-realtime`, `cove-server` and
 `cove-web`. `cove-realtime` runs the WebSocket gateway: `/ws` handshake, Origin
 check, per-IP handshake budget, session cookie and bot token auth, socket caps,
 ping heartbeat with session revalidation, local hub presence, `ready`,
-`heartbeat:ack`, `pong`, `status` and `typing` frames and close cleanup. HTTP
-routes share its hub and broadcast channel message create/update/delete,
-reactions, pins, reaction-role member updates, DM create/change/update/delete/
-read/typing and channel typing; profile edits, forwarding, webhooks, email
-invites, hangouts, guild extras and moderation broadcasts are not wired yet.
-Voice/RTC frames, call rings, bot gateway and multi-region bus are not ported.
-`cove-web` begins the Rust web UI as an escaped server-rendered app shell with
-sample data, preview routes and static CSS/JS; it is not connected to the API
-or `/ws`, has no WASM build (target not installed), and the React app remains
-the production client. `cove-server` merges the `/ws` route and
+`heartbeat:ack`, `pong`, `status` and `typing` frames, close cleanup and
+account/session close with 4401. HTTP routes share its hub and broadcast
+channel message create/update/delete, reactions, pins, reaction-role member
+updates, DM create/change/update/delete/read/typing, channel typing, profile
+updates, forwarding, webhook messages, email-invite joins, hangout messages,
+guild directory/welcome/event/onboarding events and moderation socket close,
+message/DM delete, server delete and directory update events. Voice/RTC frames,
+call rings, bot gateway, multi-region bus and push delivery are not ported.
+`cove-web` is served by `cove-server` on the same origin as the API and `/ws`:
+login, registration, 2FA and logout call the Rust auth API; `/app` loads
+bootstrap and channel messages, sends messages, typing and read calls, and
+handles core `/ws` events. It still lacks DM/friends UI, voice controls,
+attachment upload and email verification pages, was not reviewed in a browser,
+and has no WASM build (target not installed); the React app remains the
+production client. `cove-server` merges the `/ws` route, the web UI and
 answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `/api/me`, `GET /api/names/policy`, `POST /api/auth/login`,
 `POST /api/auth/2fa`, `POST /api/auth/logout`, `POST /api/auth/register`,
@@ -34,7 +39,8 @@ answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `DELETE /api/account`, `GET /api/account/export`, `GET /api/admin/metrics`,
 `GET /api/link-preview` and `/link-preview/image`, `POST /api/messages/{id}/forward`,
 `POST /api/channels/{id}/voice/sfu-token`, guild webhooks and public webhook
-messages, email invitations, `/api/billing` routes, hangouts and Discord import,
+messages, email invitations, `/api/billing` routes, hangouts, Discord import and
+raw `POST /api/stripe/webhook` (signature verification, idempotent event dedupe),
 `GET /api/bootstrap`, `GET/POST /api/contact`, `GET /api/reports`, `POST /api/reports`,
 `GET /api/reports/mine`, the operator `/api/admin` routes, `GET /api/directory`,
 `POST /api/directory/{guildId}/join`, `PATCH /api/guilds/{guildId}/directory`,
@@ -205,9 +211,16 @@ routes match Node for the expanded stage parity flows; socket broadcasts from
 those routes, permission-cache clears, push/email delivery, voice evictions,
 bot gateway/slash dispatch and R2 bot-media storage are not ported. Privacy,
 metrics, link preview, forwarding, SFU, webhooks, email invites, billing,
-hangouts and Discord import routes are ported with unit tests but do not have
-live Node comparison flows yet; the raw Stripe webhook route and several side
-effects remain in Node. The Rust web UI crate is a preview shell only. Still
+hangouts, Discord import, privacy, operator metrics, SFU disabled/configured
+tokens, email invites, billing Stripe-unset errors and the raw Stripe webhook
+route now match Node in live parity flows, as do forwarding, link-preview
+validation and webhook CRUD. Real external network calls (link preview fetch,
+Stripe API, Discord API) and the email invite mail-send success path are not
+compared live. Stage SFU tokens still stay listener-only until the voice room
+seat engine is ported, and multi-region bus, bot gateway, voice/RTC, call
+rings and push delivery stay in Node. The Rust web UI now connects to the Rust
+API and `/ws` for login, registration, 2FA, bootstrap, channel messages,
+typing and core socket events, but was not reviewed in a browser. Still
 Node only are the realtime hub and socket close, `user:update` events,
 bootstrap, scheduled-message delivery and push sending, voice rooms and calls,
 metrics counters, bot slash commands, the Node

@@ -1143,6 +1143,7 @@ pub(crate) async fn suspend_user(
     if let Some(response) = require_operator(&caller, "change") {
         return response;
     }
+    let mut removed_tokens: Vec<String> = Vec::new();
     let done = async {
         let mut tx = caller.pool.begin().await?;
         let found = sqlx::query(
@@ -1153,10 +1154,7 @@ pub(crate) async fn suspend_user(
         .fetch_optional(&mut *tx)
         .await?;
         let Some(target) = found else {
-            return Ok::<Result<Value, Response>, sqlx::Error>(Err(error(
-                StatusCode::NOT_FOUND,
-                "Person not found.",
-            )));
+            return Ok(Err(error(StatusCode::NOT_FOUND, "Person not found.")));
         };
         let target_id: String = target.try_get("id")?;
         let username: String = target.try_get("username")?;
@@ -1224,7 +1222,7 @@ pub(crate) async fn suspend_user(
         .bind(&target_id)
         .execute(&mut *tx)
         .await?;
-        let _: Vec<String> =
+        removed_tokens =
             sqlx::query_scalar("DELETE FROM sessions WHERE user_id = $1 RETURNING token")
                 .bind(&target_id)
                 .fetch_all(&mut *tx)
@@ -1267,7 +1265,14 @@ pub(crate) async fn suspend_user(
     }
     .await;
     match done {
-        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Ok(value)) => {
+            for token in &removed_tokens {
+                state
+                    .realtime_hub()
+                    .close_session(token, "account suspended");
+            }
+            Json(value).into_response()
+        }
         Ok(Err(response)) => response,
         Err(db_error) => db_fail(db_error, "suspend user"),
     }
@@ -1400,6 +1405,8 @@ pub(crate) async fn admin_delete_message(
         return error(StatusCode::NOT_FOUND, "Message not found.");
     };
     let id: String = db!(row.try_get("id"), "admin message row");
+    let channel_id: String = db!(row.try_get("channel_id"), "admin message row");
+    let guild_id: String = db!(row.try_get("guild_id"), "admin message row");
     let content: String = db!(row.try_get("content"), "admin message row");
     let channel_name: String = db!(row.try_get("channel_name"), "admin message row");
     let guild_name: String = db!(row.try_get("guild_name"), "admin message row");
@@ -1434,6 +1441,26 @@ pub(crate) async fn admin_delete_message(
     if let Err(db_error) = done {
         return db_fail(db_error, "admin message delete");
     }
+    let newest: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(max(created_at), 0)::bigint FROM messages WHERE channel_id = $1",
+    )
+    .bind(&channel_id)
+    .fetch_one(&caller.pool)
+    .await
+    .unwrap_or(0);
+    crate::realtime_bridge::broadcast_channel(
+        &state,
+        &channel_id,
+        &guild_id,
+        json!({
+            "type": "message:delete",
+            "messageId": &id,
+            "channelId": &channel_id,
+            "latestAt": newest,
+        }),
+        None,
+    )
+    .await;
     Json(json!({ "ok": true, "messageId": id })).into_response()
 }
 
@@ -1453,7 +1480,7 @@ pub(crate) async fn admin_delete_dm_message(
     }
     let row = db!(
         sqlx::query(
-            "SELECT m.id, m.dm_id, m.content, u.username AS author_username
+            "SELECT m.id, m.dm_id, m.author_id, m.content, u.username AS author_username
                FROM dm_messages m JOIN users u ON u.id = m.author_id
               WHERE m.id = $1",
         )
@@ -1467,10 +1494,11 @@ pub(crate) async fn admin_delete_dm_message(
     };
     let id: String = db!(row.try_get("id"), "admin dm message row");
     let dm_id: String = db!(row.try_get("dm_id"), "admin dm message row");
+    let author_id: String = db!(row.try_get("author_id"), "admin dm message row");
     let content: String = db!(row.try_get("content"), "admin dm message row");
     let author_username: String = db!(row.try_get("author_username"), "admin dm message row");
     let dm = db!(
-        sqlx::query("SELECT is_group, name FROM dms WHERE id = $1")
+        sqlx::query("SELECT is_group, name, user_a, user_b, request_state FROM dms WHERE id = $1")
             .bind(&dm_id)
             .fetch_optional(&caller.pool)
             .await,
@@ -1481,6 +1509,9 @@ pub(crate) async fn admin_delete_dm_message(
     };
     let is_group: bool = db!(dm.try_get("is_group"), "admin dm row");
     let dm_name: Option<String> = db!(dm.try_get("name"), "admin dm row");
+    let user_a: Option<String> = db!(dm.try_get("user_a"), "admin dm row");
+    let user_b: Option<String> = db!(dm.try_get("user_b"), "admin dm row");
+    let request_state: String = db!(dm.try_get("request_state"), "admin dm row");
     let target_name = delete_target_name(&content);
     let reason = optional_reason(&body);
     let where_text = if is_group {
@@ -1516,6 +1547,69 @@ pub(crate) async fn admin_delete_dm_message(
     .await;
     if let Err(db_error) = done {
         return db_fail(db_error, "admin dm message delete");
+    }
+    let member_ids: Vec<String> = if is_group {
+        sqlx::query_scalar("SELECT user_id FROM dm_members WHERE dm_id = $1")
+            .bind(&dm_id)
+            .fetch_all(&caller.pool)
+            .await
+            .unwrap_or_default()
+    } else {
+        [user_a.clone(), user_b.clone()]
+            .into_iter()
+            .flatten()
+            .collect()
+    };
+    let blocked = if is_group {
+        false
+    } else if let (Some(a), Some(b)) = (&user_a, &user_b) {
+        sqlx::query_scalar::<_, i32>(
+            "SELECT 1 FROM blocks
+              WHERE (blocker_id = $1 AND blocked_id = $2)
+                 OR (blocker_id = $2 AND blocked_id = $1) LIMIT 1",
+        )
+        .bind(a)
+        .bind(b)
+        .fetch_optional(&caller.pool)
+        .await
+        .ok()
+        .flatten()
+        .is_some()
+    } else {
+        false
+    };
+    let pending = !is_group && request_state == "pending";
+    for member_id in &member_ids {
+        if blocked && member_id != &author_id {
+            continue;
+        }
+        let unread: i64 = if pending {
+            0
+        } else {
+            sqlx::query_scalar::<_, i32>(
+                "SELECT COUNT(*)::int FROM dm_messages
+                  WHERE dm_id = $1 AND author_id <> $2
+                    AND created_at > COALESCE(
+                      (SELECT last_read_at FROM dm_reads WHERE dm_id = $1 AND user_id = $2), 0)",
+            )
+            .bind(&dm_id)
+            .bind(member_id)
+            .fetch_one(&caller.pool)
+            .await
+            .map(i64::from)
+            .unwrap_or(0)
+        };
+        crate::realtime_bridge::send_to_user(
+            &state,
+            member_id,
+            &json!({
+                "type": "dm:delete",
+                "dmId": &dm_id,
+                "messageId": &id,
+                "authorId": &author_id,
+                "unread": unread,
+            }),
+        );
     }
     Json(json!({ "ok": true, "messageId": id })).into_response()
 }
@@ -1635,6 +1729,7 @@ pub(crate) async fn admin_delete_server(
         "admin server member count"
     );
     let detail = format!("Owner @{owner_username}, {members} member(s)");
+    let member_ids = crate::realtime_bridge::guild_members(&state, &id).await;
     let at = now_ms() as i64;
     let done = async {
         let mut tx = caller.pool.begin().await?;
@@ -1662,6 +1757,11 @@ pub(crate) async fn admin_delete_server(
     if let Err(db_error) = done {
         return db_fail(db_error, "admin server delete");
     }
+    crate::realtime_bridge::send_to_users(
+        &state,
+        &member_ids,
+        &json!({"type": "guild:delete", "guildId": &id}),
+    );
     Json(json!({ "ok": true, "guildId": id })).into_response()
 }
 
@@ -1830,6 +1930,13 @@ pub(crate) async fn admin_directory_remove(
         None,
     )
     .await;
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &id,
+        json!({"type": "guild:update", "guildId": &id}),
+        None,
+    )
+    .await;
     Json(json!({ "ok": true, "guildId": id })).into_response()
 }
 
@@ -1896,6 +2003,13 @@ pub(crate) async fn admin_directory_restore(
         "directory_restore",
         None,
         None,
+        None,
+    )
+    .await;
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &id,
+        json!({"type": "guild:update", "guildId": &id}),
         None,
     )
     .await;

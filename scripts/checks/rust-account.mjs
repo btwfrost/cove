@@ -72,6 +72,15 @@ for (const key of [
   'TURN_URLS',
   'TURN_USERNAME',
   'TURN_PASSWORD',
+  'STRIPE_API',
+  'STRIPE_SECRET_KEY',
+  'STRIPE_WEBHOOK_SECRET',
+  'STRIPE_API_BASE',
+  'SFU_URL',
+  'SFU_API_KEY',
+  'SFU_API_SECRET',
+  'DISCORD_API_BASE',
+  'DISCORD_MEDIA_BASE',
 ]) {
   delete baseEnv[key];
 }
@@ -120,8 +129,27 @@ async function stopServer(server) {
 
 function requestApi(port, pathname, { method = 'GET', headers = {}, body } = {}) {
   return new Promise((resolve, reject) => {
+    const requestHeaders = { ...headers };
+    if (body !== undefined) {
+      const hasLength = Object.keys(requestHeaders).some(
+        (name) => name.toLowerCase() === 'content-length',
+      );
+      if (!hasLength) {
+        requestHeaders['content-length'] = String(
+          Buffer.isBuffer(body) ? body.length : Buffer.byteLength(String(body)),
+        );
+      }
+    }
     const request = http.request(
-      { host: '127.0.0.1', port, path: pathname, method, headers, timeout: 10_000, agent: false },
+      {
+        host: '127.0.0.1',
+        port,
+        path: pathname,
+        method,
+        headers: requestHeaders,
+        timeout: 10_000,
+        agent: false,
+      },
       (response) => {
         let text = '';
         response.setEncoding('utf8');
@@ -6824,6 +6852,653 @@ async function compareStageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
   console.log('ok  bootstrap, guild extras, moderation, bots and OAuth: Node and Rust match');
 }
 
+async function compareRemainingFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const nodeWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'rnn');
+  const rustWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'rnr');
+  const wsFor = (side) => (side === 'node' ? nodeWs : rustWs);
+  const otherFor = (side) => (side === 'node' ? rustWs : nodeWs);
+  const UUID_KEY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const operator = { username: stageOperator, cookie: `cove_session=gf-stage-op-${stamp}` };
+  const operatorRow = await client.query('SELECT id FROM users WHERE username = $1', [stageOperator]);
+  const operatorId = operatorRow.rows[0]?.id ?? null;
+  const remainingNormalize = (value, side) => {
+    const ws = wsFor(side);
+    const other = otherFor(side);
+    const base = messageNormalizeValue(ws, value);
+    const otherUsers = [
+      ['owner', other.owner],
+      ['member', other.member],
+      ['admin', other.admin],
+      ['bot', other.bot],
+      ['outsider', other.outsider],
+      ['accept-user', other.acceptUser],
+    ];
+    const walk = (entry) => {
+      if (Array.isArray(entry)) return entry.map(walk);
+      if (entry && typeof entry === 'object') {
+        const out = {};
+        for (const [key, entryValue] of Object.entries(entry)) {
+          const mapped = UUID_KEY_RE.test(key) ? (ws.known[key] ?? '<uuid>') : key;
+          if (key === 'exportedAt' && typeof entryValue === 'string') out[mapped] = '<timestamp>';
+          else if (key === 'email' && typeof entryValue === 'string') out[mapped] = '<email>';
+          else if (
+            key === 'url' &&
+            typeof entryValue === 'string' &&
+            /^\/api\/webhooks\//.test(entryValue)
+          ) {
+            out[mapped] = '/api/webhooks/<webhook>/<token>';
+          } else {
+            out[mapped] = walk(entryValue);
+          }
+        }
+        return out;
+      }
+      if (typeof entry === 'string') {
+        let text = entry;
+        for (const [label, user] of otherUsers) {
+          if (user?.username) text = text.split(user.username).join(`<username-${label}>`);
+        }
+        if (/^\/api\/webhooks\/[0-9a-f-]{36}\/[A-Za-z0-9_-]+$/i.test(text)) {
+          return '/api/webhooks/<webhook>/<token>';
+        }
+        return text;
+      }
+      return entry;
+    };
+    return walk(base);
+  };
+  const call = (label, method, pathFn, options = {}) => {
+    const {
+      who = 'owner',
+      body,
+      nodeBody,
+      rustBody,
+      nodePath,
+      rustPath,
+      signedOut = false,
+      normalize,
+    } = options;
+    return compareSides(
+      label,
+      method,
+      nodePath ?? (typeof pathFn === 'function' ? pathFn(nodeWs) : pathFn),
+      rustPath ?? (typeof pathFn === 'function' ? pathFn(rustWs) : pathFn),
+      {
+        nodeHeaders: signedOut ? {} : { cookie: nodeWs[who].cookie },
+        rustHeaders: signedOut ? {} : { cookie: rustWs[who].cookie },
+        body,
+        nodeBody,
+        rustBody,
+        normalize: normalize ?? remainingNormalize,
+      },
+    );
+  };
+  const markIds = (label, nodeValue, rustValue) => {
+    assert.match(nodeValue, UUID_KEY_RE, `${label}: Node id`);
+    assert.match(rustValue, UUID_KEY_RE, `${label}: Rust id`);
+    nodeWs.known[nodeValue] = label;
+    rustWs.known[rustValue] = label;
+    nodeWs[label] = nodeValue;
+    rustWs[label] = rustValue;
+  };
+  const tag = crypto.randomBytes(3).toString('hex');
+  const deletePassword = 'RustParityPass!234';
+  const deletePrepared = crypto.createHash('sha256').update(deletePassword, 'utf8').digest('base64');
+  const deleteHash = `sha256$${bcrypt.hashSync(deletePrepared, 4)}`;
+  const makeTempUser = async (ws, key, extras = {}) => {
+    const id = crypto.randomUUID();
+    const username = `rn${key}${tag}${crypto.randomBytes(2).toString('hex')}`;
+    const token = `rn-token-${key}-${stamp}-${tag}-${crypto.randomBytes(3).toString('hex')}`;
+    const email = extras.email ?? `${username}@example.test`;
+    cleanupUsernames.push(username);
+    await client.query(
+      `INSERT INTO users
+         (id, username, display_name, password_hash, avatar_color, tag, status, created_at,
+          email, email_verified, plan, is_bot)
+       VALUES ($1, $2, $3, $4, '#334455', '1234', 'online', $5, $6, TRUE, 'free', FALSE)`,
+      [id, username, `User ${key}`, deleteHash, Date.now(), email],
+    );
+    await client.query(
+      `INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+       VALUES ($1, $2, $3, 'Remaining browser', $3)`,
+      [token, id, Date.now()],
+    );
+    ws[key] = { id, username, email, cookie: `cove_session=${token}` };
+    ws.known[id] = `<${key}>`;
+    ws.known[username] = `<username-${key}>`;
+    return ws[key];
+  };
+
+  for (const ws of [nodeWs, rustWs]) {
+    ws.operator = operator;
+    if (operatorId) ws.known[operatorId] = '<operator>';
+    const acceptedAt = Date.now() - 120_000;
+    for (const who of ['owner', 'member']) {
+      await client.query(
+        `INSERT INTO guild_rule_acceptances (guild_id, user_id, accepted_at)
+         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        [ws.guildId, ws[who].id, acceptedAt],
+      );
+    }
+    await client.query(
+      "INSERT INTO friendships (id, requester_id, addressee_id, status, created_at) VALUES ($1, $2, $3, 'accepted', $4)",
+      [crypto.randomUUID(), ws.owner.id, ws.member.id, Date.now()],
+    );
+    await makeTempUser(ws, 'deleteUser');
+    await makeTempUser(ws, 'acceptUser', {
+      email: `invitee-${ws === nodeWs ? 'node' : 'rust'}-${tag}@example.test`,
+    });
+    ws.ownedUser = await makeTempUser(ws, 'ownedUser');
+    ws.ownedGuildId = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO guilds (id, name, icon_color, owner_id, created_at)
+       VALUES ($1, 'Delete Guard Guild', '#445566', $2, $3)`,
+      [ws.ownedGuildId, ws.ownedUser.id, Date.now()],
+    );
+  }
+  for (const [label] of [['owner'], ['member'], ['admin'], ['bot'], ['outsider']]) {
+    nodeWs.known[rustWs[label].id] = `<${label}>`;
+    rustWs.known[nodeWs[label].id] = `<${label}>`;
+  }
+
+  /* operator metrics */
+  const today = new Date().toISOString().slice(0, 10);
+  for (const [name, count] of [
+    ['visit', 11],
+    ['signup', 5],
+    ['first_message', 2],
+    ['active', 4],
+    ['invite', 1],
+  ]) {
+    await client.query(
+      `INSERT INTO metrics_daily (day, name, count) VALUES ($1, $2, $3)
+       ON CONFLICT (day, name) DO UPDATE SET count = EXCLUDED.count`,
+      [today, name, count],
+    );
+  }
+  await call('metrics signed out', 'GET', '/api/admin/metrics', { signedOut: true });
+  await call('metrics non-operator', 'GET', '/api/admin/metrics');
+  await call('metrics operator default', 'GET', '/api/admin/metrics', { who: 'operator' });
+  await call('metrics operator days', 'GET', '/api/admin/metrics?days=7', { who: 'operator' });
+  await call('metrics operator bad days', 'GET', '/api/admin/metrics?days=abc', { who: 'operator' });
+  await call('metrics operator clamp high', 'GET', '/api/admin/metrics?days=1000', {
+    who: 'operator',
+  });
+
+  /* link preview validation and image guard */
+  await call('link preview signed out', 'GET', '/api/link-preview?url=https%3A%2F%2Fexample.com', {
+    signedOut: true,
+  });
+  await call('link preview missing', 'GET', '/api/link-preview');
+  await call('link preview too long', 'GET', `/api/link-preview?url=${'x'.repeat(2049)}`);
+  await call('link preview bad scheme', 'GET', '/api/link-preview?url=ftp%3A%2F%2Fexample.com%2Ffile');
+  await call('link preview private host', 'GET', '/api/link-preview?url=http%3A%2F%2F127.0.0.1%2F');
+  await call(
+    'link preview sign-in URL',
+    'GET',
+    '/api/link-preview?url=https%3A%2F%2Fuser%3Apass%40example.com%2F',
+  );
+  await call('link preview nonstandard port', 'GET', '/api/link-preview?url=https%3A%2F%2Fexample.com%3A9999%2F');
+  await call('link preview image missing', 'GET', '/api/link-preview/image');
+  await call(
+    'link preview image too long',
+    'GET',
+    `/api/link-preview/image?url=${'x'.repeat(2049)}`,
+  );
+  await call(
+    'link preview image private',
+    'GET',
+    '/api/link-preview/image?url=http%3A%2F%2F127.0.0.1%2Fpic.png',
+  );
+
+  /* channel message forwarding */
+  const sourceMessage = await call('forward source message', 'POST', (ws) =>
+    `/api/channels/${ws.generalId}/messages`,
+    { body: { content: 'Forward source text' } },
+  );
+  markIds('<forward-source>', sourceMessage.node.body.message.id, sourceMessage.rust.body.message.id);
+  nodeWs.forwardSource = sourceMessage.node.body.message.id;
+  rustWs.forwardSource = sourceMessage.rust.body.message.id;
+  await call('forward signed out', 'POST', '/api/messages/placeholder/forward', {
+    signedOut: true,
+    nodePath: `/api/messages/${nodeWs.forwardSource}/forward`,
+    rustPath: `/api/messages/${rustWs.forwardSource}/forward`,
+    body: { channelId: 'x' },
+  });
+  await call('forward non-uuid message', 'POST', '/api/messages/nope/forward', {
+    body: { channelId: 'x' },
+  });
+  await call('forward unknown message', 'POST', '/api/messages/placeholder/forward', {
+    nodePath: `/api/messages/${crypto.randomUUID()}/forward`,
+    rustPath: `/api/messages/${crypto.randomUUID()}/forward`,
+    body: { channelId: 'x' },
+  });
+  await call('forward missing target', 'POST', (ws) => `/api/messages/${ws.forwardSource}/forward`, {
+    body: {},
+  });
+  await call('forward voice target', 'POST', (ws) => `/api/messages/${ws.forwardSource}/forward`, {
+    nodeBody: { channelId: nodeWs.voiceId },
+    rustBody: { channelId: rustWs.voiceId },
+  });
+  await call('forward unknown target', 'POST', (ws) => `/api/messages/${ws.forwardSource}/forward`, {
+    nodeBody: { channelId: crypto.randomUUID() },
+    rustBody: { channelId: crypto.randomUUID() },
+  });
+  const forwarded = await call('forward success', 'POST', (ws) => `/api/messages/${ws.forwardSource}/forward`, {
+    nodeBody: { channelId: nodeWs.welcomeId },
+    rustBody: { channelId: rustWs.welcomeId },
+  });
+  markIds('<forward-target>', forwarded.node.body.message.id, forwarded.rust.body.message.id);
+
+  /* SFU disabled */
+  await call('sfu signed out', 'POST', '/api/channels/placeholder/voice/sfu-token', {
+    signedOut: true,
+    nodePath: `/api/channels/${nodeWs.voiceId}/voice/sfu-token`,
+    rustPath: `/api/channels/${rustWs.voiceId}/voice/sfu-token`,
+  });
+  await call('sfu disabled', 'POST', (ws) => `/api/channels/${ws.voiceId}/voice/sfu-token`);
+
+  /* webhooks */
+  await call('webhooks signed out', 'GET', (ws) => `/api/guilds/${ws.guildId}/webhooks`, {
+    signedOut: true,
+  });
+  await call('webhooks member forbidden', 'GET', (ws) => `/api/guilds/${ws.guildId}/webhooks`, {
+    who: 'member',
+  });
+  await call('webhooks owner empty', 'GET', (ws) => `/api/guilds/${ws.guildId}/webhooks`);
+  await call('webhook create member forbidden', 'POST', (ws) => `/api/guilds/${ws.guildId}/webhooks`, {
+    who: 'member',
+    nodeBody: { name: 'Hook', channelId: nodeWs.generalId },
+    rustBody: { name: 'Hook', channelId: rustWs.generalId },
+  });
+  await call('webhook create missing name', 'POST', (ws) => `/api/guilds/${ws.guildId}/webhooks`, {
+    nodeBody: { name: '   ', channelId: nodeWs.generalId },
+    rustBody: { name: '   ', channelId: rustWs.generalId },
+  });
+  await call('webhook create bad channel', 'POST', (ws) => `/api/guilds/${ws.guildId}/webhooks`, {
+    body: { name: 'Hook', channelId: 'nope' },
+  });
+  await call('webhook create voice channel', 'POST', (ws) => `/api/guilds/${ws.guildId}/webhooks`, {
+    nodeBody: { name: 'Hook', channelId: nodeWs.voiceId },
+    rustBody: { name: 'Hook', channelId: rustWs.voiceId },
+  });
+  const webhookCreated = await call('webhook create owner', 'POST', (ws) => `/api/guilds/${ws.guildId}/webhooks`, {
+    nodeBody: { name: '  Deploy   Bot ', channelId: nodeWs.generalId },
+    rustBody: { name: '  Deploy   Bot ', channelId: rustWs.generalId },
+  });
+  for (const [side, answer] of [['node', webhookCreated.node], ['rust', webhookCreated.rust]]) {
+    const ws = wsFor(side);
+    ws.webhookId = answer.body.webhook.id;
+    ws.webhookPath = answer.body.url;
+    ws.webhookPathOld = answer.body.url;
+    ws.known[ws.webhookId] = '<webhook>';
+  }
+  await call('webhooks list owner', 'GET', (ws) => `/api/guilds/${ws.guildId}/webhooks`);
+  const webhookRotated = await call('webhook rotated', 'POST', (ws) =>
+    `/api/guilds/${ws.guildId}/webhooks/${ws.webhookId}/rotate`,
+  );
+  for (const [side, answer] of [['node', webhookRotated.node], ['rust', webhookRotated.rust]]) {
+    wsFor(side).webhookPath = answer.body.url;
+  }
+  await call('webhook old url rejected', 'POST', '/api/webhooks/placeholder', {
+    signedOut: true,
+    nodePath: nodeWs.webhookPathOld,
+    rustPath: rustWs.webhookPathOld,
+    body: { content: 'x' },
+  });
+  await call('webhook bad token', 'POST', '/api/webhooks/placeholder', {
+    signedOut: true,
+    nodePath: `/api/webhooks/${nodeWs.webhookId}/${'a'.repeat(32)}`,
+    rustPath: `/api/webhooks/${rustWs.webhookId}/${'a'.repeat(32)}`,
+    body: { content: 'x' },
+  });
+  await call('webhook empty content', 'POST', (ws) => ws.webhookPath, {
+    signedOut: true,
+    body: {},
+  });
+  const webhookPosted = await call('webhook post message', 'POST', (ws) => ws.webhookPath, {
+    signedOut: true,
+    body: { content: '  Webhook   hello ', username: '  Hook   Name  ' },
+  });
+  markIds('<webhook-message>', webhookPosted.node.body.message.id, webhookPosted.rust.body.message.id);
+  nodeWs.webhookMessage = webhookPosted.node.body.message.id;
+  rustWs.webhookMessage = webhookPosted.rust.body.message.id;
+  await call('webhook edit message', 'PATCH', (ws) => `${ws.webhookPath}/messages/${ws.webhookMessage}`, {
+    signedOut: true,
+    body: { content: '  Webhook   edited ' },
+  });
+  await call('webhook delete message', 'DELETE', (ws) => `${ws.webhookPath}/messages/${ws.webhookMessage}`, {
+    signedOut: true,
+  });
+  await call('webhook delete owner', 'DELETE', (ws) => `/api/guilds/${ws.guildId}/webhooks/${ws.webhookId}`);
+  await call('webhook delete again', 'DELETE', (ws) => `/api/guilds/${ws.guildId}/webhooks/${ws.webhookId}`);
+  await call('webhooks list after delete', 'GET', (ws) => `/api/guilds/${ws.guildId}/webhooks`);
+
+  /* email invitations */
+  await call('email invites signed out', 'GET', (ws) => `/api/guilds/${ws.guildId}/email-invites`, {
+    signedOut: true,
+  });
+  await call('email invites member forbidden', 'GET', (ws) => `/api/guilds/${ws.guildId}/email-invites`, {
+    who: 'member',
+  });
+  await call('email invites owner empty', 'GET', (ws) => `/api/guilds/${ws.guildId}/email-invites`);
+  await call('email invite create mail unset', 'POST', (ws) => `/api/guilds/${ws.guildId}/email-invites`, {
+    body: { email: 'invitee@example.test' },
+  });
+  for (const ws of [nodeWs, rustWs]) {
+    ws.emailInviteId = crypto.randomUUID();
+    ws.emailInviteSecondId = crypto.randomUUID();
+    ws.emailInviteCode = crypto.randomBytes(12).toString('hex');
+    ws.emailInviteUsedCode = crypto.randomBytes(12).toString('hex');
+    const base = Date.now() - 60_000;
+    await client.query(
+      `INSERT INTO email_invites (id, guild_id, email, code, invited_by, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6), ($7, $2, $3, $8, $5, $9)`,
+      [
+        ws.emailInviteId,
+        ws.guildId,
+        ws.acceptUser.email,
+        ws.emailInviteCode,
+        ws.owner.id,
+        base,
+        ws.emailInviteSecondId,
+        ws.emailInviteUsedCode,
+        base + 1000,
+      ],
+    );
+  }
+  await call('email invites owner list', 'GET', (ws) => `/api/guilds/${ws.guildId}/email-invites`);
+  await call('email invite preview signed out', 'GET', (ws) => `/api/invite-email/${ws.emailInviteCode}`, {
+    signedOut: true,
+  });
+  await call('email invite preview bad code', 'GET', '/api/invite-email/zz');
+  await call('email invite preview unknown', 'GET', '/api/invite-email/aaaaaaaaaaaaaaaaaaaaaaaa');
+  await call('email invite accept signed out', 'POST', (ws) => `/api/invite-email/${ws.emailInviteCode}/accept`, {
+    signedOut: true,
+  });
+  await call('email invite accept wrong account', 'POST', (ws) => `/api/invite-email/${ws.emailInviteCode}/accept`, {
+    who: 'member',
+  });
+  await call('email invite accept success', 'POST', (ws) => `/api/invite-email/${ws.emailInviteCode}/accept`, {
+    who: 'acceptUser',
+  });
+  await call('email invite accept already member', 'POST', (ws) => `/api/invite-email/${ws.emailInviteCode}/accept`, {
+    who: 'acceptUser',
+  });
+  await call('email invite preview after accept', 'GET', (ws) => `/api/invite-email/${ws.emailInviteCode}`);
+  await call('email invites owner list after accept', 'GET', (ws) => `/api/guilds/${ws.guildId}/email-invites`);
+  await call('email invite delete member forbidden', 'DELETE', (ws) => `/api/guilds/${ws.guildId}/email-invites/${ws.emailInviteSecondId}`, {
+    who: 'member',
+  });
+  await call('email invite delete used guarded', 'DELETE', (ws) => `/api/guilds/${ws.guildId}/email-invites/${ws.emailInviteId}`);
+  await call('email invite delete pending', 'DELETE', (ws) => `/api/guilds/${ws.guildId}/email-invites/${ws.emailInviteSecondId}`);
+  await call('email invite delete again', 'DELETE', (ws) => `/api/guilds/${ws.guildId}/email-invites/${ws.emailInviteSecondId}`);
+  await call('email invites owner list final', 'GET', (ws) => `/api/guilds/${ws.guildId}/email-invites`);
+
+  /* billing with Stripe unset */
+  await call('billing signed out', 'GET', '/api/billing', { signedOut: true });
+  await call('billing summary', 'GET', '/api/billing');
+  await call('billing checkout bad plan', 'POST', '/api/billing/checkout', {
+    body: { plan: 'gold', acceptTerms: true },
+  });
+  await call('billing checkout terms required', 'POST', '/api/billing/checkout', {
+    body: { plan: 'plus' },
+  });
+  await call('billing checkout unset', 'POST', '/api/billing/checkout', {
+    body: { plan: 'plus', acceptTerms: true },
+  });
+  await call('billing portal unset', 'POST', '/api/billing/portal');
+  await call('billing confirm missing', 'POST', '/api/billing/confirm', { body: {} });
+  await call('billing confirm unset', 'POST', '/api/billing/confirm', {
+    body: { sessionId: 'cs_test_parity' },
+  });
+  await call('billing donation confirm missing', 'POST', '/api/billing/donation/confirm', { body: {} });
+  await call('billing donation confirm unset', 'POST', '/api/billing/donation/confirm', {
+    body: { sessionId: 'cs_test_parity' },
+  });
+  await call('billing donate bad amount', 'POST', '/api/billing/donate', {
+    body: { amountCents: 50 },
+  });
+  await call('billing donate unset', 'POST', '/api/billing/donate', {
+    body: { amountCents: 500 },
+  });
+
+  /* hangouts */
+  await call('hangouts signed out', 'GET', '/api/hangouts', { signedOut: true });
+  await call('hangouts owner empty', 'GET', '/api/hangouts');
+  await call('hangout create empty name', 'POST', '/api/hangouts', {
+    body: { name: '  ', memberIds: ['x'] },
+  });
+  await call('hangout create no members', 'POST', '/api/hangouts', {
+    body: { name: 'Friday', memberIds: [] },
+  });
+  await call('hangout create self', 'POST', '/api/hangouts', {
+    nodeBody: { name: 'Friday', memberIds: [nodeWs.owner.id] },
+    rustBody: { name: 'Friday', memberIds: [rustWs.owner.id] },
+  });
+  await call('hangout create non-friend', 'POST', '/api/hangouts', {
+    nodeBody: { name: 'Friday', memberIds: [nodeWs.admin.id] },
+    rustBody: { name: 'Friday', memberIds: [rustWs.admin.id] },
+  });
+  const hangoutCreated = await call('hangout create owner', 'POST', '/api/hangouts', {
+    nodeBody: { name: '  Friday   Night ', memberIds: [nodeWs.member.id] },
+    rustBody: { name: '  Friday   Night ', memberIds: [rustWs.member.id] },
+  });
+  markIds('<hangout>', hangoutCreated.node.body.hangout.id, hangoutCreated.rust.body.hangout.id);
+  nodeWs.hangoutId = hangoutCreated.node.body.hangout.id;
+  rustWs.hangoutId = hangoutCreated.rust.body.hangout.id;
+  await call('hangouts owner list', 'GET', '/api/hangouts');
+  await call('hangouts member list', 'GET', '/api/hangouts', { who: 'member' });
+  await call('hangout create bad id', 'POST', '/api/hangouts', {
+    who: 'admin',
+    body: { name: 'Friday', memberIds: ['nope'] },
+  });
+  await call('hangout create unknown', 'POST', '/api/hangouts', {
+    who: 'admin',
+    body: { name: 'Friday', memberIds: [crypto.randomUUID()] },
+  });
+  await call('hangout messages stranger', 'GET', (ws) => `/api/hangouts/${ws.hangoutId}/messages`, {
+    who: 'outsider',
+  });
+  await call('hangout messages empty', 'GET', (ws) => `/api/hangouts/${ws.hangoutId}/messages`);
+  await call('hangout send empty', 'POST', (ws) => `/api/hangouts/${ws.hangoutId}/messages`, {
+    body: { content: '  ' },
+  });
+  await call('hangout send owner', 'POST', (ws) => `/api/hangouts/${ws.hangoutId}/messages`, {
+    body: { content: '  Hello   hangout ' },
+  });
+  await call('hangout send member', 'POST', (ws) => `/api/hangouts/${ws.hangoutId}/messages`, {
+    who: 'member',
+    body: { content: 'Reply here' },
+  });
+  await call('hangout messages list', 'GET', (ws) => `/api/hangouts/${ws.hangoutId}/messages`);
+  await call('hangout messages member list', 'GET', (ws) => `/api/hangouts/${ws.hangoutId}/messages`, {
+    who: 'member',
+  });
+
+  /* Discord import validation */
+  await call('discord preview signed out', 'POST', '/api/import/discord/preview', {
+    signedOut: true,
+    body: {},
+  });
+  await call('discord preview missing', 'POST', '/api/import/discord/preview', { body: {} });
+  await call('discord preview bad guild', 'POST', '/api/import/discord/preview', {
+    body: { guildId: '123', token: 'bot.token.for.a.test.server' },
+  });
+  await call('discord preview bad token', 'POST', '/api/import/discord/preview', {
+    body: { guildId: '123456789012345678', token: 'short' },
+  });
+  await call('discord import signed out', 'POST', '/api/import/discord', { signedOut: true, body: {} });
+  await call('discord import missing', 'POST', '/api/import/discord', { body: {} });
+  await call('discord import bad token', 'POST', '/api/import/discord', {
+    body: { guildId: '123456789012345678', token: 'short' },
+  });
+
+  /* privacy export and delete guards */
+  await call('privacy export signed out', 'GET', '/api/account/export', { signedOut: true });
+  await call('privacy export owner', 'GET', '/api/account/export');
+  await call('privacy export member', 'GET', '/api/account/export', { who: 'member' });
+  await call('privacy delete signed out', 'DELETE', '/api/account', {
+    signedOut: true,
+    body: { password: 'x', confirm: 'DELETE' },
+  });
+  await call('privacy delete operator protected', 'DELETE', '/api/account', {
+    who: 'operator',
+    body: { password: deletePassword, confirm: 'DELETE' },
+  });
+  await call('privacy delete wrong password', 'DELETE', '/api/account', {
+    who: 'deleteUser',
+    body: { password: 'wrong-password', confirm: 'DELETE' },
+  });
+  await call('privacy delete confirm missing', 'DELETE', '/api/account', {
+    who: 'deleteUser',
+    body: { password: deletePassword },
+  });
+  await call('privacy delete owned server guard', 'DELETE', '/api/account', {
+    who: 'ownedUser',
+    body: { password: deletePassword, confirm: 'DELETE' },
+  });
+  await call('privacy delete account', 'DELETE', '/api/account', {
+    who: 'deleteUser',
+    body: { password: deletePassword, confirm: 'DELETE' },
+  });
+  await call('privacy delete account again', 'DELETE', '/api/account', {
+    who: 'deleteUser',
+    body: { password: deletePassword, confirm: 'DELETE' },
+  });
+  for (const ws of [nodeWs, rustWs]) {
+    const gone = await client.query('SELECT 1 FROM users WHERE id = $1', [ws.deleteUser.id]);
+    assert.equal(gone.rowCount, 0, 'deleted account row is gone');
+    await client.query('DELETE FROM guilds WHERE id = $1', [ws.ownedGuildId]);
+  }
+
+  /* raw Stripe webhook when unset */
+  const [nodeStripe, rustStripe] = await Promise.all([
+    rawRequest(nodePort, '/api/stripe/webhook', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }),
+    rawRequest(rustPort, '/api/stripe/webhook', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }),
+  ]);
+  assert.equal(rustStripe.status, nodeStripe.status, 'stripe webhook unset status');
+  assert.deepEqual(
+    JSON.parse(rustStripe.body.toString('utf8')),
+    JSON.parse(nodeStripe.body.toString('utf8')),
+    'stripe webhook unset body',
+  );
+  console.log(`ok  stripe webhook unset: Node and Rust match (status ${nodeStripe.status})`);
+  console.log('ok  remaining routes: Node and Rust match');
+}
+
+async function compareConfiguredNewFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const nodeWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'cgn');
+  const rustWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'cgr');
+  const wsFor = (side) => (side === 'node' ? nodeWs : rustWs);
+  const tag = crypto.randomBytes(3).toString('hex');
+  for (const ws of [nodeWs, rustWs]) {
+    const id = crypto.randomUUID();
+    ws.stageId = id;
+    ws.known[id] = '<channel-stage>';
+    await client.query(
+      `INSERT INTO channels (id, guild_id, name, type, topic, position, created_at)
+       VALUES ($1, $2, 'stage', 'stage', '', 5, $3)`,
+      [id, ws.guildId, Date.now()],
+    );
+    for (const who of ['owner', 'member']) {
+      await client.query(
+        `INSERT INTO guild_rule_acceptances (guild_id, user_id, accepted_at)
+         VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`,
+        [ws.guildId, ws[who].id, Date.now() - 60_000],
+      );
+    }
+  }
+  const sfuNormalize = (value, side) => {
+    const ws = wsFor(side);
+    const out = messageNormalizeValue(ws, value);
+    if (out && typeof out === 'object' && !Array.isArray(out)) {
+      if (typeof out.token === 'string') out.token = '<jwt>';
+      if ('expiresAt' in out) out.expiresAt = '<timestamp>';
+      if (out.room === `channel:${ws.voiceId}`) out.room = 'channel:<channel-voice>';
+      else if (out.room === `channel:${ws.stageId}`) out.room = 'channel:<channel-stage>';
+    }
+    return out;
+  };
+  const sfuCall = (label, wsKey, who = 'owner') =>
+    compareSides(
+      label,
+      'POST',
+      `/api/channels/${nodeWs[wsKey]}/voice/sfu-token`,
+      `/api/channels/${rustWs[wsKey]}/voice/sfu-token`,
+      {
+        nodeHeaders: { cookie: nodeWs[who].cookie },
+        rustHeaders: { cookie: rustWs[who].cookie },
+        normalize: sfuNormalize,
+      },
+    );
+  const voiceToken = await sfuCall('sfu voice token configured', 'voiceId');
+  const stageToken = await sfuCall('sfu stage token configured', 'stageId');
+  const memberToken = await sfuCall('sfu member voice token configured', 'voiceId', 'member');
+  const decodePayload = (answer) =>
+    JSON.parse(Buffer.from(answer.token.split('.')[1], 'base64url').toString('utf8'));
+  for (const [label, answer, canPublish, role, displayName] of [
+    ['Node voice', voiceToken.node.body, true, 'speaker', 'User o'],
+    ['Rust voice', voiceToken.rust.body, true, 'speaker', 'User o'],
+    ['Node member', memberToken.node.body, true, 'speaker', 'User m'],
+    ['Rust member', memberToken.rust.body, true, 'speaker', 'User m'],
+    ['Node stage', stageToken.node.body, false, 'listener', 'User o'],
+    ['Rust stage', stageToken.rust.body, false, 'listener', 'User o'],
+  ]) {
+    assert.equal(answer.enabled, true, `${label}: enabled`);
+    assert.equal(answer.canPublish, canPublish, `${label}: canPublish`);
+    assert.equal(answer.url, 'https://sfu.example.test', `${label}: sfu url`);
+    const payload = decodePayload(answer);
+    assert.equal(payload.iss, 'parity-key', `${label}: issuer`);
+    assert.equal(payload.video.canPublish, canPublish, `${label}: video canPublish`);
+    assert.equal(payload.video.roomJoin, true, `${label}: video roomJoin`);
+    assert.equal(payload.video.canSubscribe, true, `${label}: video canSubscribe`);
+    const metadata = JSON.parse(payload.metadata);
+    assert.equal(metadata.role, role, `${label}: metadata role`);
+    assert.equal(metadata.displayName, displayName, `${label}: metadata name`);
+  }
+  console.log('ok  sfu configured tokens: Node and Rust match');
+
+  const webhookSecret = 'whsec_parity';
+  const sign = (body) => {
+    const at = Math.floor(Date.now() / 1000);
+    const signature = crypto.createHmac('sha256', webhookSecret).update(`${at}.${body}`).digest('hex');
+    return `t=${at},v1=${signature}`;
+  };
+  const stripeBoth = async (label, body, signature) => {
+    const headers = { 'content-type': 'application/json' };
+    if (signature) headers['stripe-signature'] = signature;
+    const [nodeAnswer, rustAnswer] = await Promise.all([
+      rawRequest(nodePort, '/api/stripe/webhook', { method: 'POST', headers, body }),
+      rawRequest(rustPort, '/api/stripe/webhook', { method: 'POST', headers, body }),
+    ]);
+    assert.equal(rustAnswer.status, nodeAnswer.status, `${label}: status`);
+    assert.deepEqual(
+      JSON.parse(rustAnswer.body.toString('utf8')),
+      JSON.parse(nodeAnswer.body.toString('utf8')),
+      `${label}: body`,
+    );
+    console.log(`ok  ${label}: Node and Rust match (status ${nodeAnswer.status})`);
+  };
+  await stripeBoth('stripe webhook missing signature', '{}');
+  await stripeBoth('stripe webhook bad signature', '{"id":"evt_bad"}', 't=1,v1=deadbeef');
+  await stripeBoth('stripe webhook malformed event', '{bad', sign('{bad'));
+  await stripeBoth('stripe webhook missing event id', '{"type":"test.parity"}', sign('{"type":"test.parity"}'));
+  const eventId = `evt_parity_${stamp}_${tag}`;
+  const eventBody = JSON.stringify({ id: eventId, type: 'test.parity', data: { object: {} } });
+  await stripeBoth('stripe webhook accepted event', eventBody, sign(eventBody));
+  await stripeBoth('stripe webhook duplicate event', eventBody, sign(eventBody));
+  console.log('ok  configured Stripe webhook and SFU flows: Node and Rust match');
+}
+
 async function compareMessageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
   const nodeWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'msgn');
   const rustWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'msgr');
@@ -9917,6 +10592,17 @@ const scenarios = [
   { label: 'push rtc', env: rtcTestEnv },
   { label: 'push public only', env: { VAPID_PUBLIC_KEY: vapidPublicKey } },
   { label: 'rtc static', env: rtcStaticEnv },
+  {
+    label: 'new services config',
+    env: {
+      COVE_PERM_CACHE_MS: '0',
+      STRIPE_SECRET_KEY: 'sk_test_parity',
+      STRIPE_WEBHOOK_SECRET: 'whsec_parity',
+      SFU_URL: 'https://sfu.example.test/',
+      SFU_API_KEY: 'parity-key',
+      SFU_API_SECRET: 'parity-secret-1234567890',
+    },
+  },
 ];
 let client = null;
 let activeServers = [];
@@ -9994,6 +10680,7 @@ try {
         await compareStageFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareAssetAutoModFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareDmFlows(nodePort, rustPort, cleanupUsernames, stamp);
+        await compareRemainingFlows(nodePort, rustPort, cleanupUsernames, stamp);
       }
       if (scenario.label === 'scheme-less origin') {
         await compareEmailFlows(nodePort, rustPort, cleanupUsernames);
@@ -10020,6 +10707,9 @@ try {
       }
       if (scenario.label === 'rtc static') {
         await compareRtcStatic(nodePort, rustPort, headers);
+      }
+      if (scenario.label === 'new services config') {
+        await compareConfiguredNewFlows(nodePort, rustPort, cleanupUsernames, stamp);
       }
     } finally {
       await Promise.all([stopServer(nodeServer), stopServer(rustServer)]);

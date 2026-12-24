@@ -1,9 +1,12 @@
 //! Webhooks, ported from Node `server/routes/webhooks.mjs`.
 //!
-//! Realtime broadcasts and push delivery stay in the Node hub.
+//! Message create, edit and delete events go through the local realtime hub;
+//! push delivery and mention inboxes stay in their own modules.
 
 use crate::access::{channel_access, channel_allows, signed_user, Channel, MENTION_EVERYONE_BIT};
-use crate::auth::{constant_time_equal, error, sha256_hex, take_rate_limit, truncate_utf16};
+use crate::auth::{
+    constant_time_equal, error, public_user, sha256_hex, take_rate_limit, truncate_utf16,
+};
 use crate::automod::enforce_automod;
 use crate::guild::{audit_log, db_fail, require_admin_2fa, require_guild};
 use crate::messages::{deliver_mentions, load_message, mentions_everyone, shape_single};
@@ -555,6 +558,33 @@ async fn webhook_post(
         };
         deliver_mentions(&pool, &channel, &sender.actor_id, &id, &content, created_at).await;
     }
+    let author = match sqlx::query("SELECT * FROM users WHERE id = $1")
+        .bind(&sender.actor_id)
+        .fetch_optional(&pool)
+        .await
+    {
+        Ok(Some(row)) => public_user(&row)
+            .ok()
+            .and_then(|user| serde_json::to_value(user).ok())
+            .unwrap_or(Value::Null),
+        Ok(None) => Value::Null,
+        Err(db_error) => {
+            tracing::warn!(%db_error, "webhook author lookup for broadcast failed");
+            Value::Null
+        }
+    };
+    crate::realtime_bridge::broadcast_channel(
+        &state,
+        &webhook.channel_id,
+        &webhook.guild_id,
+        json!({
+            "type": "message:create",
+            "message": &message,
+            "author": author,
+        }),
+        None,
+    )
+    .await;
     (StatusCode::CREATED, Json(json!({ "message": message }))).into_response()
 }
 
@@ -684,6 +714,14 @@ async fn webhook_edit(
         Ok(None) => return error(StatusCode::NOT_FOUND, "Message not found."),
         Err(db_error) => return db_fail(db_error, "webhook message load"),
     };
+    crate::realtime_bridge::broadcast_channel(
+        &state,
+        &webhook.channel_id,
+        &webhook.guild_id,
+        json!({"type": "message:update", "message": &message}),
+        None,
+    )
+    .await;
     Json(json!({ "message": message })).into_response()
 }
 
@@ -732,6 +770,26 @@ async fn webhook_delete(
     if let Err(db_error) = removed {
         return db_fail(db_error, "webhook message delete");
     }
+    let newest: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(max(created_at), 0)::bigint FROM messages WHERE channel_id = $1",
+    )
+    .bind(&webhook.channel_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap_or(0);
+    crate::realtime_bridge::broadcast_channel(
+        &state,
+        &webhook.channel_id,
+        &webhook.guild_id,
+        json!({
+            "type": "message:delete",
+            "messageId": &id,
+            "channelId": &webhook.channel_id,
+            "latestAt": newest,
+        }),
+        None,
+    )
+    .await;
     Json(json!({ "ok": true })).into_response()
 }
 

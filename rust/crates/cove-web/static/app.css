@@ -19,6 +19,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 
 html, body {
   margin: 0;
@@ -128,6 +129,8 @@ button, input, textarea { font: inherit; color: inherit; }
 }
 .auth-alert.error { background: rgba(239, 107, 115, 0.12); border-color: rgba(239, 107, 115, 0.35); color: #ffb3b8; }
 .auth-alert.notice { background: rgba(63, 182, 139, 0.12); border-color: rgba(63, 182, 139, 0.35); color: #9be4c6; }
+.composer-hint.error { color: #ffb3b8; }
+.channel-empty { padding: 14px 10px; color: var(--text-dim); font-size: 13px; }
 
 .auth-switch { margin: 18px 0 0; text-align: center; font-size: 13px; color: var(--text-dim); }
 .auth-switch a { color: var(--accent-strong); font-weight: 600; }

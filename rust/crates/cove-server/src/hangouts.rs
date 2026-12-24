@@ -1,6 +1,7 @@
 //! Hangouts, ported from Node `server/routes/hangouts.mjs`.
 //!
-//! The hangout voice room and realtime delivery stay in Node.
+//! Message events go through the local realtime hub; the hangout voice room
+//! stays in Node.
 
 use crate::access::signed_user;
 use crate::auth::{error, public_user, take_rate_limit, truncate_utf16};
@@ -430,6 +431,28 @@ async fn send_message(
         "content": content,
         "createdAt": created_at,
     });
+    let people: Vec<String> = sqlx::query_scalar(
+        "SELECT hm.user_id FROM hangout_members hm
+          WHERE hm.hangout_id = $1
+            AND (hm.user_id = $2 OR NOT EXISTS (
+              SELECT 1 FROM blocks b
+               WHERE (b.blocker_id = $2 AND b.blocked_id = hm.user_id)
+                  OR (b.blocker_id = hm.user_id AND b.blocked_id = $2)
+            ))",
+    )
+    .bind(&hangout_id)
+    .bind(&user_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap_or_default();
+    let payload = json!({
+        "type": "hangout:message",
+        "hangoutId": &hangout_id,
+        "message": &message,
+    });
+    for person in people {
+        crate::realtime_bridge::send_to_user(&state, &person, &payload);
+    }
     (StatusCode::CREATED, Json(json!({ "message": message }))).into_response()
 }
 

@@ -1,13 +1,12 @@
 //! Channel message forwarding, ported from Node `routes/messages/forwarding.mjs`.
-//! The `message:create` broadcast stays with the realtime bridge; this port
-//! writes the row, checks AutoMod/screening/timeout/slow mode and shapes the
-//! message like Node.
+//! Writes the row, checks AutoMod/screening/timeout/slow mode, shapes the
+//! message and broadcasts `message:create` like Node.
 
 use crate::access::{
     channel_access, channel_allows, channel_for, member_timeout, needs_screening, signed_user,
     Channel, MENTION_EVERYONE_BIT,
 };
-use crate::auth::{error, rate_wait_seconds, take_rate_limit};
+use crate::auth::{error, public_user, rate_wait_seconds, take_rate_limit};
 use crate::automod::enforce_automod;
 use crate::guild::db_fail;
 use crate::messages::{
@@ -301,6 +300,33 @@ pub(crate) async fn forward(
         Ok(message) => message,
         Err(db_error) => return db_fail(db_error, "forward shaping"),
     };
+    let author = match sqlx::query("SELECT * FROM users WHERE id = $1")
+        .bind(&user_id)
+        .fetch_optional(&pool)
+        .await
+    {
+        Ok(Some(row)) => public_user(&row)
+            .ok()
+            .and_then(|user| serde_json::to_value(user).ok())
+            .unwrap_or(Value::Null),
+        Ok(None) => Value::Null,
+        Err(db_error) => {
+            tracing::warn!(%db_error, "forward author lookup for broadcast failed");
+            Value::Null
+        }
+    };
+    crate::realtime_bridge::broadcast_channel(
+        &state,
+        &target.id,
+        &target.guild_id,
+        json!({
+            "type": "message:create",
+            "message": &message,
+            "author": author,
+        }),
+        None,
+    )
+    .await;
     (StatusCode::CREATED, Json(json!({ "message": message }))).into_response()
 }
 

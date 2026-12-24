@@ -258,6 +258,7 @@ dependencies = [
  "cove-db",
  "cove-protocol",
  "cove-realtime",
+ "cove-web",
  "flate2",
  "hmac",
  "http-body-util",

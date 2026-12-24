@@ -12,9 +12,36 @@ pub(crate) fn send_to_user(state: &AppState, user_id: &str, payload: &Value) {
 }
 
 /// Sends one payload to every open socket of each account.
-#[allow(dead_code)]
 pub(crate) fn send_to_users(state: &AppState, user_ids: &[String], payload: &Value) {
     state.realtime_hub().send_to_users(user_ids, payload);
+}
+
+/// Node `sendToPeers`: shared-server members, accepted friends and DM peers,
+/// minus either direction of a block.
+pub(crate) async fn send_to_peers(state: &AppState, user_id: &str, payload: &Value) {
+    let Some(pool) = state.db.as_ref() else {
+        return;
+    };
+    match cove_realtime::audience_of(pool, user_id).await {
+        Ok(ids) => {
+            state.realtime_hub().send_to_users(&ids, payload);
+        }
+        Err(error) => tracing::warn!(%error, "realtime peer broadcast lookup failed"),
+    }
+}
+
+/// Captures the current server members before a delete removes the rows.
+pub(crate) async fn guild_members(state: &AppState, guild_id: &str) -> Vec<String> {
+    let Some(pool) = state.db.as_ref() else {
+        return Vec::new();
+    };
+    match guild_member_ids(pool, guild_id).await {
+        Ok(ids) => ids,
+        Err(error) => {
+            tracing::warn!(%error, "realtime guild member lookup failed");
+            Vec::new()
+        }
+    }
 }
 
 /// Node `broadcastGuild`: every server member except the excluded account.
