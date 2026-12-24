@@ -1,8 +1,10 @@
 # Cove Rust workspace
 
 Status: **Phase 1 and early Phase 2 in progress**. This workspace is real Rust
-code for Cove, but it does not replace the live Node server yet. The basic
-account flows are ported: password login, second factor, logout, sign-up with
+code for Cove, but it does not replace the live Node server yet. The `cove-realtime`
+crate starts the WebSocket gateway with auth, limits, presence and basic frames;
+voice/RTC, call rings, bot gateway and broadcasts from HTTP writes are not ported.
+The basic account flows are ported: password login, second factor, logout, sign-up with
 optional email verification, code resend, forgot/reset password,
 recovery-code sign-in, two-factor setup/enable/disable, email change and
 verification, signed-in password change, account recovery codes, device
@@ -23,13 +25,16 @@ messages, notification preferences (server and channel levels plus temporary
 mutes), the mention and reply inboxes, AutoMod rule management, emoji,
 sticker and sound management,
 direct messages (friends, blocks, requests, messages, groups, invites,
-invite links, notify settings, missed calls), and the
-Node base `/api` middleware (security headers, cross-site guard, per-IP rate
-budgets, JSON `no-store`/charset and JSON body reader). Bootstrap, realtime
-broadcasts and socket events, push delivery, scheduled-message delivery,
-voice rooms and calls, metrics counters, bot slash commands and the rest of
-the API still live in Node. The web app and Windows `.exe` are still
-TypeScript/Electron.
+invite links, notify settings, missed calls), app bootstrap, guild directory,
+settings, templates, welcome, events and onboarding, moderation reports,
+contact and operator tools, bot developer/token/directory/OAuth HTTP routes,
+and the Node base `/api` middleware (security headers, cross-site guard, per-IP
+rate budgets, JSON `no-store`/charset and JSON body reader). Still Node only:
+realtime broadcasts from HTTP writes, push delivery, scheduled-message
+delivery, voice rooms and calls, call rings, metrics counters, bot gateway and
+slash-command dispatch, privacy delete/export, billing, webhooks, link preview,
+insights, email invites, hangouts, SFU, Discord import, the rest of the API and
+the public pages. The web app and Windows `.exe` are still TypeScript/Electron.
 
 ## Crates
 
@@ -39,7 +44,14 @@ TypeScript/Electron.
 - `crates/cove-db` — embeds the shared SQL files from `server/migrations` and
   applies them with the same `schema_migrations` table, SHA-256 checksums and
   advisory lock as the Node server.
-- `crates/cove-server` — `axum` HTTP service with:
+- `crates/cove-realtime` — `axum` WebSocket service (started slice): `/ws`
+  upgrade, Origin check, per-IP handshake limit, session cookie and bot token
+auth, per-user/per-IP socket caps, 25-second ping heartbeat with session
+revalidation, local socket registry and presence, `ready` snapshot,
+`heartbeat:ack`, `pong`, `status` and `typing` frames, close cleanup. Voice/RTC
+frames, call rings, bot gateway and multi-region bus are not ported.
+- `crates/cove-server` — `axum` HTTP service (merges the realtime `/ws` route)
+  with:
   - `GET /api/status`
   - `GET /api/health`
   - `GET /api/push/key` (enabled only when both `VAPID_PUBLIC_KEY` and
@@ -216,6 +228,26 @@ TypeScript/Electron.
   - `GET /api/saved`, `PUT/DELETE /api/messages/{messageId}/save` and
     `PUT/DELETE /api/dm-messages/{messageId}/save` (channel and DM saves,
     duplicate and access answers)
+  - `GET /api/bootstrap` (first-load guild payloads, visible read state, channel
+    metadata, notification preferences, saved ids, appearance, server layout,
+    site origin and first channel page; metrics bumps not ported)
+  - Guild extras: `GET /api/directory`, `POST /api/directory/{guildId}/join`,
+    `PATCH /api/guilds/{guildId}/directory`, `GET /api/guilds/{guildId}/settings`,
+    `DELETE /api/guilds/{guildId}/invites/{code}`, `POST /api/guilds/{guildId}/template`,
+    `GET /api/templates`, `POST /api/templates/{id}/apply`,
+    `GET/PUT /api/guilds/{guildId}/welcome`, event list/create/edit/delete and
+    RSVP routes, and onboarding get/edit/rules/questions/review/approve/deny/accept
+    (no socket broadcasts, permission-cache clears, metrics or push/email)
+  - Moderation: `POST/GET /api/contact`, `PATCH /api/contact/{id}`,
+    `GET /api/reports`, `PATCH /api/reports/{id}`, `POST /api/reports`,
+    `GET /api/reports/mine`, operator people, CSV export, suspend/unsuspend,
+    message/server delete, audit and directory remove/restore (no socket closes,
+    broadcasts, push/email or voice evictions)
+  - Bots: developer bot list/create/edit/delete, token/oauth/secret/intents and
+    server routes, public directory and listing, OAuth2 authorize and token
+    exchange, and bot token routes for profile, commands, intents, interactions,
+    media upload, guilds, channels and channel messages (no gateway dispatch,
+    slash-command replies, broadcasts or R2 storage for bot media)
   - `GET/PUT/DELETE /api/notification-prefs` (all, mentions and none levels,
     guild membership and channel view checks, 1 minute to 30 day mute time,
     upsert and clear), `GET /api/mentions`, `GET /api/replies` (unread counts,
@@ -389,7 +421,10 @@ runs draft and scheduled-message flows against Node, and compares guild,
 role, category, channel, override, invite, member moderation, message,
 reaction, reaction role, pin, poll, forum, activity, search, saved, AutoMod,
 emoji, sticker, sound, friend, block, DM, group, invite, missed-call, notification
-preference, mention and reply flows against Node on one database. The message extras tests cover polls, forums,
+preference, mention and reply flows against Node on one database, plus
+bootstrap, directory, settings, welcome, events, onboarding, moderation guard,
+bot list and OAuth bad-credential flows. Not every guild-extras, moderation or
+bot route has a live Node comparison yet. The message extras tests cover polls, forums,
 read, typing, search and saved messages; the asset tests cover AutoMod and
 emoji, sticker and sound management; the DM tests cover friends, requests,
 messages, blocks, groups, invite links and missed calls. The edge

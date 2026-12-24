@@ -1,3 +1,8 @@
 [workspace]
 resolver = "2"
-members = ["crates/cove-protocol", "crates/cove-db", "crates/cove-server"]
+members = [
+    "crates/cove-protocol",
+    "crates/cove-db",
+    "crates/cove-server",
+    "crates/cove-realtime",
+]

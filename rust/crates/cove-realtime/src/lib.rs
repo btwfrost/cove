@@ -1,0 +1,842 @@
+//! Rust realtime WebSocket gateway slice, ported from the live Node service.
+//!
+//! This crate starts the Rust replacement for Node `server/realtime.mjs` and
+//! `server/realtime/*`: `/ws` upgrade, Origin check, per-IP handshake budget,
+//! session cookie and bot token authentication, per-user and per-IP socket
+//! caps, the 25-second ping heartbeat with session revalidation, local socket
+//! registry and presence, `ready` snapshot, `heartbeat`, `ping`, `status` and
+//! `typing` frames, and close cleanup. Voice/RTC handlers, call rings, the bot
+//! gateway (`resume`, `ready` bot frame), multi-region bus forwarding and the
+//! Node hub broadcasts from HTTP routes are not ported yet.
+
+mod auth;
+mod hub;
+mod limits;
+
+pub use auth::{
+    authenticate_socket, bot_by_token, bot_token_shape, client_ip, cookie_token, hash_bot_token,
+    is_cloudflare, origin_allowed, query_token, suspension_active, user_by_token, AuthError,
+    AuthUser, SESSION_MS,
+};
+pub use hub::Hub;
+pub use limits::{
+    js_string_or_empty, FrameVerdict, Limits, SocketWindow, HANDSHAKE_LIMIT, HANDSHAKE_WINDOW_MS,
+    MAX_MESSAGES_PER_WINDOW, MAX_RTC_PER_WINDOW, MAX_SOCKETS_PER_IP, MAX_SOCKETS_PER_USER,
+    MESSAGE_WINDOW_MS, RING_TIMEOUT_MS,
+};
+
+use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::{ConnectInfo, FromRequestParts, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, Uri};
+use axum::response::Response;
+use axum::routing::get;
+use axum::Router;
+use futures_util::stream::SplitSink;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{json, Value};
+use sqlx::postgres::{PgPool, PgPoolOptions};
+use std::collections::HashSet;
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::mpsc;
+use tokio::time::interval;
+
+const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
+const VIEW_CHANNEL_BIT: i64 = 128;
+const DEFAULT_HEARTBEAT_MS: u64 = 25_000;
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Shared state for the realtime router.
+#[derive(Clone)]
+pub struct RealtimeState {
+    db: Option<PgPool>,
+    site_origin: Option<String>,
+    trust_forwarded: bool,
+    heartbeat_ms: u64,
+    hub: Arc<Hub>,
+    limits: Arc<Limits>,
+}
+
+impl RealtimeState {
+    /// Builds state with an optional database pool, like the Node process
+    /// with or without `DATABASE_URL`.
+    pub fn new(db: Option<PgPool>, site_origin: Option<String>) -> Self {
+        Self {
+            db,
+            site_origin: site_origin
+                .map(|value| value.trim().trim_end_matches('/').to_string())
+                .filter(|value| !value.is_empty()),
+            trust_forwarded: false,
+            heartbeat_ms: DEFAULT_HEARTBEAT_MS,
+            hub: Arc::new(Hub::new()),
+            limits: Arc::new(Limits::new()),
+        }
+    }
+
+    /// Reads `DATABASE_URL`, `SITE_ORIGIN` and `COVE_TRUST_FORWARDED` with the
+    /// same names the Node service uses. A bad URL leaves the socket auth
+    /// signed out, never a startup failure.
+    pub fn from_env() -> Self {
+        let database_url = std::env::var("DATABASE_URL")
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        let db = database_url.and_then(|url| {
+            PgPoolOptions::new()
+                .max_connections(4)
+                .connect_lazy(&url)
+                .map_err(|error| {
+                    tracing::warn!(%error, "invalid DATABASE_URL for realtime");
+                    error
+                })
+                .ok()
+        });
+        let site_origin = std::env::var("SITE_ORIGIN").ok();
+        let trust_forwarded = std::env::var("COVE_TRUST_FORWARDED").ok().as_deref() == Some("on");
+        Self::new(db, site_origin).with_trust_forwarded(trust_forwarded)
+    }
+
+    pub fn with_trust_forwarded(mut self, trust: bool) -> Self {
+        self.trust_forwarded = trust;
+        self
+    }
+
+    /// Test seam for the ping interval; production uses 25 seconds.
+    pub fn with_heartbeat_ms(mut self, heartbeat_ms: u64) -> Self {
+        self.heartbeat_ms = heartbeat_ms.max(1);
+        self
+    }
+
+    pub fn hub(&self) -> Arc<Hub> {
+        self.hub.clone()
+    }
+
+    pub fn limits(&self) -> Arc<Limits> {
+        self.limits.clone()
+    }
+
+    pub fn db(&self) -> Option<&PgPool> {
+        self.db.as_ref()
+    }
+
+    pub fn site_origin(&self) -> Option<&str> {
+        self.site_origin.as_deref()
+    }
+
+    /// Open sockets across every client, for the status page.
+    pub fn connection_count(&self) -> usize {
+        self.limits.connection_count()
+    }
+
+    /// Sockets closed because one client sent frames too fast.
+    pub fn slow_down_close_count(&self) -> u64 {
+        self.limits.slow_down_close_count()
+    }
+
+    /// Node `getPresence` for one account.
+    pub fn presence_of(&self, user_id: &str) -> String {
+        self.hub.get_presence(user_id)
+    }
+}
+
+/// Route group for hosts that keep `RealtimeState` as their router state.
+pub fn ws_router() -> Router<RealtimeState> {
+    Router::new().route("/ws", get(ws_handler))
+}
+
+/// Ready-to-serve router with state applied (`GET /ws`).
+pub fn router(state: RealtimeState) -> Router {
+    ws_router().with_state(state)
+}
+
+fn close_upgrade(ws: WebSocketUpgrade, code: u16, reason: &'static str) -> Response {
+    ws.on_upgrade(move |mut socket| async move {
+        let _ = socket
+            .send(Message::Close(Some(CloseFrame {
+                code,
+                reason: reason.into(),
+            })))
+            .await;
+    })
+}
+
+/// Reads the socket peer address when the server was started with connect
+/// info. Tests and proxies without one fall back to the header rules.
+struct PeerAddress(Option<String>);
+
+impl<S: Send + Sync> FromRequestParts<S> for PeerAddress {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let address = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ConnectInfo(addr)| addr.ip().to_string());
+        Ok(PeerAddress(address))
+    }
+}
+
+async fn ws_handler(
+    State(state): State<RealtimeState>,
+    headers: HeaderMap,
+    uri: Uri,
+    PeerAddress(socket_address): PeerAddress,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if !origin_allowed(&headers, state.site_origin.as_deref()) {
+        return close_upgrade(ws, 4403, "origin not allowed");
+    }
+    let now = now_ms();
+    let ip = client_ip(&headers, socket_address.as_deref(), state.trust_forwarded);
+    if !state.limits.take(
+        &format!("ws-handshake:{ip}"),
+        HANDSHAKE_LIMIT,
+        HANDSHAKE_WINDOW_MS,
+        now,
+    ) {
+        return close_upgrade(ws, 1013, "Too many attempts");
+    }
+    let Some(pool) = state.db.clone() else {
+        return close_upgrade(ws, 4401, "signed out");
+    };
+    let auth = match authenticate_socket(&pool, &headers, &uri, now as i64).await {
+        Ok(user) => user,
+        Err(failure) => return close_upgrade(ws, failure.code, failure.reason),
+    };
+    if !state.limits.can_open_socket(&auth.id, &ip) {
+        return close_upgrade(ws, 1013, "Too many connections");
+    }
+    let ws = ws.max_message_size(MAX_PAYLOAD_BYTES);
+    ws.on_upgrade(move |socket| async move {
+        run_socket(state, socket, auth, ip).await;
+    })
+}
+
+async fn send_json(sink: &mut SplitSink<WebSocket, Message>, payload: &Value) -> bool {
+    sink.send(Message::Text(payload.to_string().into()))
+        .await
+        .is_ok()
+}
+
+async fn send_socket_close(
+    sink: &mut SplitSink<WebSocket, Message>,
+    code: u16,
+    reason: &'static str,
+) {
+    let _ = sink
+        .send(Message::Close(Some(CloseFrame {
+            code,
+            reason: reason.into(),
+        })))
+        .await;
+}
+
+/// Node `audienceOf`: shared-server members, accepted friends and DM peers,
+/// minus either direction of a block.
+pub async fn audience_of(pool: &PgPool, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    let mut ids: HashSet<String> = HashSet::new();
+    let guild_peers: Vec<String> = sqlx::query_scalar(
+        "SELECT DISTINCT other.user_id
+           FROM guild_members mine
+           JOIN guild_members other ON other.guild_id = mine.guild_id
+          WHERE mine.user_id = $1 AND other.user_id <> $1",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    ids.extend(guild_peers);
+    let friends: Vec<String> = sqlx::query_scalar(
+        "SELECT CASE WHEN requester_id = $1 THEN addressee_id ELSE requester_id END
+           FROM friendships
+          WHERE status = 'accepted' AND (requester_id = $1 OR addressee_id = $1)",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    ids.extend(friends);
+    let dm_peers: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT CASE WHEN user_a = $1 THEN user_b ELSE user_a END AS id
+           FROM dms WHERE user_a = $1 OR user_b = $1
+         UNION
+         SELECT other.user_id AS id
+           FROM dm_members mine
+           JOIN dm_members other ON other.dm_id = mine.dm_id AND other.user_id <> mine.user_id
+          WHERE mine.user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await?;
+    for peer in dm_peers.into_iter().flatten() {
+        ids.insert(peer);
+    }
+    ids.remove(user_id);
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let candidates: Vec<String> = ids.into_iter().collect();
+    sqlx::query_scalar(
+        "SELECT u.id FROM users u
+          WHERE u.id = ANY($1::text[])
+            AND NOT EXISTS (
+              SELECT 1 FROM blocks b
+               WHERE (b.blocker_id = $2 AND b.blocked_id = u.id)
+                  OR (b.blocker_id = u.id AND b.blocked_id = $2)
+            )",
+    )
+    .bind(&candidates)
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+}
+
+async fn guild_member_ids(pool: &PgPool, guild_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT user_id FROM guild_members WHERE guild_id = $1")
+        .bind(guild_id)
+        .fetch_all(pool)
+        .await
+}
+
+async fn member_role(
+    pool: &PgPool,
+    guild_id: &str,
+    user_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT role FROM guild_members WHERE guild_id = $1 AND user_id = $2")
+        .bind(guild_id)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+}
+
+/// Channel `viewChannel` check for the socket typing guard. Owner and admin
+/// pass; a member starts with the base view bit and follows the base-role and
+/// made-role channel overrides in the Node order.
+pub async fn can_view_channel(
+    pool: &PgPool,
+    channel_id: &str,
+    guild_id: &str,
+    user_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let Some(role) = member_role(pool, guild_id, user_id).await? else {
+        return Ok(false);
+    };
+    if role == "owner" || role == "admin" {
+        return Ok(true);
+    }
+    let mut allowed = true;
+    if let Some((allow, deny)) = sqlx::query_as::<_, (i32, i32)>(
+        "SELECT allow, deny FROM channel_overrides WHERE channel_id = $1 AND role_id = $2",
+    )
+    .bind(channel_id)
+    .bind(&role)
+    .fetch_optional(pool)
+    .await?
+    {
+        apply_view_override(&mut allowed, allow, deny);
+    }
+    let rows: Vec<(i32, i32)> = sqlx::query_as(
+        "SELECT o.allow, o.deny
+           FROM guild_member_roles mr
+           JOIN guild_roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+           JOIN channel_overrides o ON o.channel_id = $3 AND o.role_id = mr.role_id
+          WHERE mr.guild_id = $1 AND mr.user_id = $2
+          ORDER BY r.position ASC, r.created_at ASC",
+    )
+    .bind(guild_id)
+    .bind(user_id)
+    .bind(channel_id)
+    .fetch_all(pool)
+    .await?;
+    for (allow, deny) in rows {
+        apply_view_override(&mut allowed, allow, deny);
+    }
+    Ok(allowed)
+}
+
+fn apply_view_override(allowed: &mut bool, allow: i32, deny: i32) {
+    if (allow as i64) & VIEW_CHANNEL_BIT != 0 {
+        *allowed = true;
+    }
+    if (deny as i64) & VIEW_CHANNEL_BIT != 0 {
+        *allowed = false;
+    }
+}
+
+async fn needs_screening(
+    pool: &PgPool,
+    guild_id: &str,
+    user_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let row: Option<(bool, String, bool, bool)> = sqlx::query_as(
+        "SELECT g.screening_enabled, m.role, m.pending_review,
+                EXISTS (
+                  SELECT 1 FROM guild_rule_acceptances a
+                   WHERE a.guild_id = g.id AND a.user_id = m.user_id
+                ) AS accepted
+           FROM guilds g
+           JOIN guild_members m ON m.guild_id = g.id AND m.user_id = $2
+          WHERE g.id = $1",
+    )
+    .bind(guild_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some_and(|(enabled, role, pending, accepted)| {
+        role == "member" && (pending || (enabled && !accepted))
+    }))
+}
+
+async fn member_timed_out(
+    pool: &PgPool,
+    guild_id: &str,
+    user_id: &str,
+    at: i64,
+) -> Result<bool, sqlx::Error> {
+    let row: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM guild_timeouts
+          WHERE guild_id = $1 AND user_id = $2 AND until > $3",
+    )
+    .bind(guild_id)
+    .bind(user_id)
+    .bind(at)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
+}
+
+/// Applies one parsed client frame; returns direct replies for this socket.
+async fn handle_frame(
+    state: &RealtimeState,
+    auth: &AuthUser,
+    message: &Value,
+    frame_type: &str,
+) -> Vec<Value> {
+    let now = now_ms();
+    match frame_type {
+        "heartbeat" => vec![json!({ "type": "heartbeat:ack", "now": now })],
+        "ping" => vec![json!({ "type": "pong", "at": now })],
+        "status" => {
+            let Some(status) = message.get("status").and_then(Value::as_str) else {
+                return Vec::new();
+            };
+            if !["online", "idle", "dnd", "invisible"].contains(&status) {
+                return Vec::new();
+            }
+            state.hub.set_presence(&auth.id, status);
+            if let Some(pool) = &state.db {
+                if let Err(error) = sqlx::query("UPDATE users SET status = $1 WHERE id = $2")
+                    .bind(status)
+                    .bind(&auth.id)
+                    .execute(pool)
+                    .await
+                {
+                    tracing::warn!(%error, "realtime status update failed");
+                }
+                if let Ok(peers) = audience_of(pool, &auth.id).await {
+                    let event = json!({
+                        "type": "presence",
+                        "userId": auth.id,
+                        "status": status,
+                        "at": now,
+                    });
+                    state.hub.send_to_users(&peers, &event);
+                }
+            }
+            Vec::new()
+        }
+        "typing" => {
+            let channel_id = js_string_or_empty(message.get("channelId"));
+            if channel_id.is_empty() {
+                return Vec::new();
+            }
+            let Some(pool) = &state.db else {
+                return Vec::new();
+            };
+            let done = async {
+                let guild_id: Option<String> =
+                    sqlx::query_scalar("SELECT guild_id FROM channels WHERE id = $1")
+                        .bind(&channel_id)
+                        .fetch_optional(pool)
+                        .await?;
+                let Some(guild_id) = guild_id else {
+                    return Ok::<(), sqlx::Error>(());
+                };
+                if member_role(pool, &guild_id, &auth.id).await?.is_none() {
+                    return Ok(());
+                }
+                if member_timed_out(pool, &guild_id, &auth.id, now as i64).await? {
+                    return Ok(());
+                }
+                if !can_view_channel(pool, &channel_id, &guild_id, &auth.id).await? {
+                    return Ok(());
+                }
+                if needs_screening(pool, &guild_id, &auth.id).await? {
+                    return Ok(());
+                }
+                let members = guild_member_ids(pool, &guild_id).await?;
+                let mut allowed = Vec::new();
+                for member in members {
+                    if member == auth.id {
+                        continue;
+                    }
+                    if can_view_channel(pool, &channel_id, &guild_id, &member).await? {
+                        allowed.push(member);
+                    }
+                }
+                let event = json!({
+                    "type": "typing",
+                    "channelId": channel_id,
+                    "userId": auth.id,
+                    "displayName": auth.display_name,
+                });
+                state.hub.send_to_users(&allowed, &event);
+                Ok(())
+            }
+            .await;
+            if let Err(error) = done {
+                tracing::warn!(%error, "realtime typing lookup failed");
+            }
+            Vec::new()
+        }
+        // Voice rooms, RTC signalling, bot gateway resume and other frames are
+        // not ported in this first Rust realtime slice.
+        _ => Vec::new(),
+    }
+}
+
+async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip: String) {
+    let user_id = auth.id.clone();
+    let opened_at = now_ms();
+    state.limits.register_socket(&user_id, &ip);
+    let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
+    let (connection_id, first) = state.hub.register(&user_id, tx);
+    if first {
+        state
+            .hub
+            .set_presence(&user_id, if auth.is_bot { "online" } else { &auth.status });
+    }
+
+    let (mut sink, mut stream) = socket.split();
+    let peers = match &state.db {
+        Some(pool) => audience_of(pool, &user_id).await.unwrap_or_default(),
+        None => Vec::new(),
+    };
+
+    // Local state goes out first, like Node `connection.mjs`.
+    let ready = json!({
+        "type": "ready",
+        "now": opened_at,
+        "presences": state.hub.presence_snapshot(&peers, opened_at),
+        "voice": [],
+    });
+    let alive = send_json(&mut sink, &ready).await;
+    if alive && first {
+        let event = json!({
+            "type": "presence",
+            "userId": user_id,
+            "status": state.hub.get_presence(&user_id),
+            "at": opened_at,
+        });
+        state.hub.send_to_users(&peers, &event);
+    }
+
+    let mut frames = SocketWindow::new(opened_at);
+    let mut heartbeat = interval(Duration::from_millis(state.heartbeat_ms));
+    heartbeat.tick().await;
+    let mut tick_count: u64 = 0;
+
+    if alive {
+        loop {
+            tokio::select! {
+                incoming = stream.next() => {
+                    let outcome = match incoming {
+                        Some(Ok(Message::Text(text))) => {
+                            process_raw(&state, &auth, &text, &mut frames).await
+                        }
+                        Some(Ok(Message::Binary(bytes))) => match String::from_utf8(bytes.to_vec()) {
+                            Ok(text) => process_raw(&state, &auth, &text, &mut frames).await,
+                            Err(_) => RawOutcome::default(),
+                        },
+                        Some(Ok(Message::Close(_))) | None => break,
+                        Some(Ok(_)) => RawOutcome::default(),
+                        Some(Err(_)) => break,
+                    };
+                    if outcome.slow_down {
+                        send_socket_close(&mut sink, 1008, "Slow down").await;
+                        break;
+                    }
+                    let mut sent = true;
+                    for reply in outcome.replies {
+                        if !send_json(&mut sink, &reply).await {
+                            sent = false;
+                            break;
+                        }
+                    }
+                    if !sent {
+                        break;
+                    }
+                }
+                Some(outbound) = rx.recv() => {
+                    if !send_json(&mut sink, &outbound).await {
+                        break;
+                    }
+                }
+                _ = heartbeat.tick() => {
+                    tick_count += 1;
+                    if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
+                        break;
+                    }
+                    // Every sixth beat (about every 2.5 minutes) checks that the
+                    // session still exists, like Node `realtime.mjs`.
+                    if tick_count.is_multiple_of(6) && !auth.is_bot {
+                        if let (Some(pool), Some(token)) = (&state.db, &auth.token) {
+                            let now = now_ms() as i64;
+                            if user_by_token(pool, token, now).await.ok().flatten().is_none() {
+                                send_socket_close(&mut sink, 4401, "signed out").await;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let last = state.hub.unregister(&user_id, connection_id);
+    state.limits.unregister_socket(&user_id, &ip);
+    if last && !auth.is_bot {
+        let left_at = now_ms();
+        state.hub.set_presence(&user_id, "offline");
+        if let Some(pool) = &state.db {
+            if let Err(error) = sqlx::query("UPDATE users SET last_seen = $1 WHERE id = $2")
+                .bind(left_at as i64)
+                .bind(&user_id)
+                .execute(pool)
+                .await
+            {
+                tracing::warn!(%error, "realtime last_seen update failed");
+            }
+        }
+        if !peers.is_empty() {
+            let event = json!({
+                "type": "presence",
+                "userId": user_id,
+                "status": "offline",
+                "at": left_at,
+            });
+            state.hub.send_to_users(&peers, &event);
+        }
+    }
+}
+
+#[derive(Default)]
+struct RawOutcome {
+    slow_down: bool,
+    replies: Vec<Value>,
+}
+
+/// Parses one raw frame, applies the per-socket budget and returns the direct
+/// replies for this socket. A slow-down outcome closes the socket.
+async fn process_raw(
+    state: &RealtimeState,
+    auth: &AuthUser,
+    raw: &str,
+    frames: &mut SocketWindow,
+) -> RawOutcome {
+    let Ok(message) = serde_json::from_str::<Value>(raw) else {
+        return RawOutcome::default();
+    };
+    let Some(frame_type) = message.get("type").and_then(Value::as_str) else {
+        return RawOutcome::default();
+    };
+    if auth.is_bot && frame_type != "heartbeat" && frame_type != "resume" {
+        return RawOutcome::default();
+    }
+    match frames.check(frame_type, now_ms()) {
+        FrameVerdict::Allow => RawOutcome {
+            slow_down: false,
+            replies: handle_frame(state, auth, &message, frame_type).await,
+        },
+        FrameVerdict::DropFrame => RawOutcome::default(),
+        FrameVerdict::SlowDown => {
+            state.limits.note_slow_down_close();
+            tracing::warn!(user_id = %auth.id, "realtime slow down close");
+            RawOutcome {
+                slow_down: true,
+                replies: Vec::new(),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn test_pool() -> Option<PgPool> {
+        let Ok(url) = std::env::var("DATABASE_URL") else {
+            eprintln!("DATABASE_URL is not set; skipping cove-realtime database tests");
+            return None;
+        };
+        let pool = PgPoolOptions::new()
+            .max_connections(2)
+            .connect(&url)
+            .await
+            .expect("connect to the test database");
+        cove_db::migrate(&pool)
+            .await
+            .expect("migrate the test database");
+        Some(pool)
+    }
+
+    #[tokio::test]
+    async fn session_auth_presence_and_audience_follow_node() {
+        let Some(pool) = test_pool().await else {
+            return;
+        };
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let user_id = uuid::Uuid::new_v4().to_string();
+        let peer_id = uuid::Uuid::new_v4().to_string();
+        let outsider_id = uuid::Uuid::new_v4().to_string();
+        let blocked_id = uuid::Uuid::new_v4().to_string();
+        let token = format!("rt-token-{suffix}");
+        let now = now_ms() as i64;
+        for (id, label) in [
+            (&user_id, "a"),
+            (&peer_id, "b"),
+            (&outsider_id, "c"),
+            (&blocked_id, "d"),
+        ] {
+            sqlx::query(
+                "INSERT INTO users
+                   (id, username, display_name, password_hash, avatar_color, tag, status, created_at)
+                 VALUES ($1, $2, 'Realtime User', 'x', '#334455', '1234', 'online', $3)",
+            )
+            .bind(id)
+            .bind(format!("rt{label}{}", &suffix[..12]))
+            .bind(now)
+            .execute(&pool)
+            .await
+            .expect("insert user");
+        }
+        sqlx::query(
+            "INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+             VALUES ($1, $2, $3, 'Realtime test', $4)",
+        )
+        .bind(&token)
+        .bind(&user_id)
+        .bind(now)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("insert session");
+
+        let user = user_by_token(&pool, &token, now)
+            .await
+            .expect("lookup")
+            .expect("live session");
+        assert_eq!(user.id, user_id);
+        assert_eq!(user.display_name, "Realtime User");
+        assert!(!user.is_bot);
+        assert_eq!(user.avatar_url, None);
+        assert!(user_by_token(&pool, &token, now + SESSION_MS + 1)
+            .await
+            .expect("lookup")
+            .is_none());
+
+        // Shared guild makes peer and blocked visible to audienceOf.
+        let guild_id = uuid::Uuid::new_v4().to_string();
+        sqlx::query("INSERT INTO guilds (id, name, icon_color, owner_id, created_at) VALUES ($1, 'RT', '#445566', $2, $3)")
+            .bind(&guild_id)
+            .bind(&user_id)
+            .bind(now)
+            .execute(&pool)
+            .await
+            .expect("insert guild");
+        for member in [&user_id, &peer_id, &blocked_id] {
+            sqlx::query(
+                "INSERT INTO guild_members (guild_id, user_id, role, joined_at) VALUES ($1, $2, 'member', $3)",
+            )
+            .bind(&guild_id)
+            .bind(member)
+            .bind(now)
+            .execute(&pool)
+            .await
+            .expect("insert member");
+        }
+        sqlx::query("INSERT INTO blocks (blocker_id, blocked_id, created_at) VALUES ($1, $2, $3)")
+            .bind(&blocked_id)
+            .bind(&user_id)
+            .bind(now)
+            .execute(&pool)
+            .await
+            .expect("insert block");
+        let mut audience = audience_of(&pool, &user_id).await.expect("audience");
+        audience.sort();
+        let mut expected = vec![peer_id.clone()];
+        expected.sort();
+        assert_eq!(
+            audience, expected,
+            "blocked member is hidden; outsider is not a peer"
+        );
+        assert!(!audience.contains(&outsider_id));
+
+        // Hidden channel override denies the base member view bit.
+        let channel_id = uuid::Uuid::new_v4().to_string();
+        sqlx::query(
+            "INSERT INTO channels (id, guild_id, name, type, topic, position, created_at)
+             VALUES ($1, $2, 'general', 'text', '', 0, $3)",
+        )
+        .bind(&channel_id)
+        .bind(&guild_id)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("insert channel");
+        assert!(can_view_channel(&pool, &channel_id, &guild_id, &user_id)
+            .await
+            .expect("view"));
+        sqlx::query(
+            "INSERT INTO channel_overrides (channel_id, role_id, allow, deny) VALUES ($1, 'member', 0, 128)",
+        )
+        .bind(&channel_id)
+        .execute(&pool)
+        .await
+        .expect("insert override");
+        assert!(!can_view_channel(&pool, &channel_id, &guild_id, &user_id)
+            .await
+            .expect("view"));
+
+        // Suspended session is refused by socket auth.
+        sqlx::query("UPDATE users SET suspended_at = $1 WHERE id = $2")
+            .bind(now)
+            .bind(&user_id)
+            .execute(&pool)
+            .await
+            .expect("suspend");
+        assert!(user_by_token(&pool, &token, now)
+            .await
+            .expect("lookup")
+            .is_none());
+
+        let state = RealtimeState::new(Some(pool.clone()), None);
+        assert_eq!(state.connection_count(), 0);
+        assert_eq!(state.presence_of(&user_id), "offline");
+
+        for id in [&user_id, &peer_id, &outsider_id, &blocked_id] {
+            let _ = sqlx::query("DELETE FROM users WHERE id = $1")
+                .bind(id)
+                .execute(&pool)
+                .await;
+        }
+    }
+}

@@ -10,6 +10,7 @@ base64 = "0.22"
 bcrypt = "0.17"
 cove-db = { path = "../cove-db" }
 cove-protocol = { path = "../cove-protocol" }
+cove-realtime = { path = "../cove-realtime" }
 flate2 = "1"
 hmac = "0.12"
 serde = { version = "1", features = ["derive"] }

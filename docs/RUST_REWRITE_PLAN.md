@@ -1,7 +1,13 @@
 # Rust rewrite plan
 
 Status: **Phase 1 and early Phase 2 in progress**. A real Rust workspace lives
-in `rust/` with `cove-protocol`, `cove-db` and `cove-server`. `cove-server`
+in `rust/` with `cove-protocol`, `cove-db`, `cove-realtime` and `cove-server`.
+`cove-realtime` starts the WebSocket gateway: `/ws` handshake, Origin check,
+per-IP handshake budget, session cookie and bot token auth, socket caps, ping
+heartbeat with session revalidation, local hub presence, `ready`,
+`heartbeat:ack`, `pong`, `status` and `typing` frames and close cleanup.
+Voice/RTC frames, call rings, bot gateway, multi-region bus and broadcasts from
+HTTP writes are not ported. `cove-server` merges the `/ws` route and
 answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `/api/me`, `GET /api/names/policy`, `POST /api/auth/login`,
 `POST /api/auth/2fa`, `POST /api/auth/logout`, `POST /api/auth/register`,
@@ -18,6 +24,12 @@ answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `POST /api/media`, `GET /api/media/{id}`, `POST /api/push/subscribe`,
 `POST /api/push/unsubscribe`, `GET /api/rtc-config`, `GET/PUT /api/drafts`,
 `GET/POST /api/scheduled` and `DELETE /api/scheduled/{id}`,
+`GET /api/bootstrap`, `GET/POST /api/contact`, `GET /api/reports`, `POST /api/reports`,
+`GET /api/reports/mine`, the operator `/api/admin` routes, `GET /api/directory`,
+`POST /api/directory/{guildId}/join`, `PATCH /api/guilds/{guildId}/directory`,
+`GET /api/guilds/{guildId}/settings`, `DELETE /api/guilds/{guildId}/invites/{code}`,
+guild template, welcome, event and onboarding routes, bot developer, token,
+directory and OAuth2 routes under `/api/bots`, `/api/bot` and `/api/oauth2`,
 `GET/POST /api/guilds/{guildId}/automod`,
 `PATCH/DELETE /api/guilds/{guildId}/automod/{ruleId}`,
 `GET/POST /api/guilds/{guildId}/emojis`,
@@ -174,7 +186,13 @@ calls, with matching Node status codes, JSON bodies and database state, but
 without realtime broadcasts, push delivery, call timers or voice rooms. Rust
 notification preferences and the mention and reply inboxes match Node for
 levels, mute times, membership and view checks, unread counts, hidden-channel
-filtering and read markers, without realtime events. Still
+filtering and read markers, without realtime events. Rust bootstrap matches
+Node for the first-load answer except daily metrics bumps. Rust guild directory,
+settings, templates, welcome, events and onboarding, moderation reports,
+contact and operator tools, and bot HTTP routes match Node for the sampled
+parity flows; socket broadcasts, permission-cache clears, push/email delivery,
+voice evictions, bot gateway/slash dispatch and R2 bot-media storage are not
+ported, and not every route has a live Node comparison yet. Still
 Node only are the realtime hub and socket close, `user:update` events,
 bootstrap, scheduled-message delivery and push sending, voice rooms and calls,
 metrics counters, bot slash commands, the Node

@@ -312,6 +312,21 @@ fn upload_path(path: &str) -> bool {
     )
 }
 
+fn is_form_content_type(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            let mime = value
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .to_ascii_lowercase();
+            mime == "application/x-www-form-urlencoded"
+        })
+}
+
 fn is_json_content_type(headers: &HeaderMap) -> bool {
     headers
         .get(header::CONTENT_TYPE)
@@ -387,7 +402,46 @@ pub(crate) async fn api_json_body(request: Request, next: Next) -> Response {
     let path = request.uri().path().to_string();
     // Node mounts jsonReader on the whole app except the upload route, so
     // keep the same global scope (unknown paths still get the same answer).
-    if upload_path(&path) {
+    if upload_path(&path) || path == "/ws" {
+        return next.run(request).await;
+    }
+    // Node mounts express.urlencoded on this one route, before the JSON
+    // reader. Turn the form fields into the JSON object the handler reads.
+    if path == "/api/oauth2/token" && is_form_content_type(request.headers()) {
+        let (mut parts, body) = request.into_parts();
+        let raw = match to_bytes(body, 16 * 1024 + 1).await {
+            Ok(bytes) => bytes,
+            Err(_) => return payload_too_large(),
+        };
+        if raw.len() > 16 * 1024 {
+            return payload_too_large();
+        }
+        let mut map = serde_json::Map::new();
+        for (key, value) in url::form_urlencoded::parse(&raw) {
+            let key = key.into_owned();
+            let value = serde_json::Value::String(value.into_owned());
+            match map.get_mut(&key) {
+                None => {
+                    map.insert(key, value);
+                }
+                Some(serde_json::Value::Array(items)) => items.push(value),
+                Some(existing) => {
+                    let first = existing.take();
+                    *existing = serde_json::Value::Array(vec![first, value]);
+                }
+            }
+        }
+        let bytes = serde_json::to_vec(&serde_json::Value::Object(map)).unwrap_or_default();
+        parts.headers.remove(header::CONTENT_ENCODING);
+        parts.headers.remove(header::TRANSFER_ENCODING);
+        parts.headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        if let Ok(value) = HeaderValue::from_str(&bytes.len().to_string()) {
+            parts.headers.insert(header::CONTENT_LENGTH, value);
+        }
+        let request = Request::from_parts(parts, Body::from(bytes));
         return next.run(request).await;
     }
     let header_body = request.headers().contains_key(header::TRANSFER_ENCODING)
@@ -656,5 +710,38 @@ mod tests {
             json_post(&[("content-type", "application/json")], big.into_bytes()).await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
         assert!(String::from_utf8_lossy(&body).contains("That request is too large."));
+    }
+
+    #[tokio::test]
+    async fn oauth_token_form_body_becomes_json() {
+        let app = Router::new()
+            .route("/api/oauth2/token", post(echo))
+            .layer(axum::middleware::from_fn(api_json_body));
+        let response = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/oauth2/token")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from(
+                        "client_id=abc&client_secret=def&grant_type=authorization_code&scope=read&scope=write&empty=",
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .expect("response");
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes();
+        let value: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON body");
+        assert_eq!(value["client_id"], "abc");
+        assert_eq!(value["client_secret"], "def");
+        assert_eq!(value["grant_type"], "authorization_code");
+        assert_eq!(value["scope"], serde_json::json!(["read", "write"]));
+        assert_eq!(value["empty"], "");
     }
 }

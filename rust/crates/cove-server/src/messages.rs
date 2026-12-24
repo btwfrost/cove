@@ -527,6 +527,47 @@ pub(crate) async fn shape_page(
     Ok(messages)
 }
 
+/// Newest page of one channel for `GET /api/bootstrap`, shaped like
+/// `GET /api/channels/:channelId/messages`. Mirrors Node `shapeChannelPage`.
+pub(crate) async fn initial_channel_page(
+    pool: &PgPool,
+    channel_id: &str,
+    guild_id: &str,
+    user_id: &str,
+    limit: i64,
+) -> Result<Value, sqlx::Error> {
+    let sql = format!(
+        "SELECT {MESSAGE_COLUMNS} FROM messages
+          WHERE channel_id = $1 ORDER BY created_at DESC LIMIT $2"
+    );
+    let raw = sqlx::query(&sql)
+        .bind(channel_id)
+        .bind(limit)
+        .fetch_all(pool)
+        .await?;
+    let mut rows: Vec<MessageRow> = raw.iter().map(message_row).collect::<Result<_, _>>()?;
+    rows.reverse();
+    let at = now_ms();
+    let messages = shape_page(pool, &rows, user_id, at).await?;
+    let channel = crate::access::Channel {
+        id: channel_id.to_string(),
+        guild_id: guild_id.to_string(),
+        kind: "text".to_string(),
+        slowmode_seconds: 0,
+    };
+    let flags = channel_flags(pool, &channel, user_id).await?;
+    let mut out = Map::new();
+    out.insert("channelId".to_string(), json!(channel_id));
+    out.insert("messages".to_string(), Value::Array(messages));
+    out.insert("hasMore".to_string(), json!(rows.len() as i64 == limit));
+    if let Value::Object(map) = flags {
+        for (key, value) in map {
+            out.insert(key, value);
+        }
+    }
+    Ok(Value::Object(out))
+}
+
 async fn channel_flags(
     pool: &PgPool,
     channel: &crate::access::Channel,

@@ -4332,6 +4332,7 @@ const FLOW_TIMESTAMP_KEYS = new Set([
   'lastActivityAt',
   'at',
   'readAt',
+  'joinedAt',
 ]);
 
 function flowLabel(ws, id) {
@@ -5792,6 +5793,134 @@ async function compareNotificationFlows(nodePort, rustPort, cleanupUsernames, st
     body: { ids: [] },
   });
   console.log('ok  notification prefs, mentions and replies: Node and Rust match');
+}
+
+async function compareStageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
+  const nodeWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'stn');
+  const rustWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'str');
+  const wsFor = (side) => (side === 'node' ? nodeWs : rustWs);
+  const call = (label, method, pathFn, options = {}) => {
+    const {
+      who = 'owner',
+      body,
+      nodeBody,
+      rustBody,
+      nodePath,
+      rustPath,
+      signedOut = false,
+    } = options;
+    return compareSides(
+      label,
+      method,
+      nodePath ?? (typeof pathFn === 'function' ? pathFn(nodeWs) : pathFn),
+      rustPath ?? (typeof pathFn === 'function' ? pathFn(rustWs) : pathFn),
+      {
+        nodeHeaders: signedOut ? {} : { cookie: nodeWs[who].cookie },
+        rustHeaders: signedOut ? {} : { cookie: rustWs[who].cookie },
+        body,
+        nodeBody,
+        rustBody,
+        normalize: (value, side) => messageNormalizeValue(wsFor(side), value),
+      },
+    );
+  };
+  const seedAt = Date.now() - 150_000;
+  await client.query(
+    `UPDATE guilds SET listed = FALSE, directory_blurb = 'A test server',
+            directory_tags = ARRAY['gaming', 'tech']::text[]
+      WHERE id = ANY($1::text[])`,
+    [[nodeWs.guildId, rustWs.guildId]],
+  );
+  rustWs.known[nodeWs.guildId] = '<guild>';
+  for (const ws of [nodeWs, rustWs]) {
+    await client.query(
+      'INSERT INTO guild_rule_acceptances (guild_id, user_id, accepted_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
+      [ws.guildId, ws.member.id, seedAt],
+    );
+  }
+
+  /* bootstrap */
+  await call('bootstrap signed out', 'GET', '/api/bootstrap', { signedOut: true });
+  await call('bootstrap owner default', 'GET', '/api/bootstrap');
+  await call('bootstrap owner no messages', 'GET', '/api/bootstrap?messages=0');
+  await call('bootstrap owner channel', 'GET', (ws) => `/api/bootstrap?channel=${ws.generalId}`);
+  await call('bootstrap member default', 'GET', '/api/bootstrap', { who: 'member' });
+
+  /* guild extras: directory, settings, welcome, events, onboarding */
+  await client.query('UPDATE guilds SET listed = TRUE WHERE id = $1', [nodeWs.guildId]);
+  await call('directory public', 'GET', '/api/directory', { signedOut: true });
+  await call('directory public tag', 'GET', '/api/directory?tag=gaming', { signedOut: true });
+  await call('directory public bad tag', 'GET', '/api/directory?tag=nope', { signedOut: true });
+  await call('directory patch member forbidden', 'PATCH', (ws) =>
+    `/api/guilds/${ws.guildId}/directory`,
+    {
+      who: 'member',
+      body: { listed: true },
+    },
+  );
+  await call('directory patch owner', 'PATCH', (ws) => `/api/guilds/${ws.guildId}/directory`, {
+    body: { listed: false, blurb: ' A test   server ', tags: ['Gaming', 'Nope', 'tech'] },
+  });
+  await call('directory after patch', 'GET', '/api/directory?tag=tech', { signedOut: true });
+  await call('directory join unknown', 'POST', '/api/directory/placeholder/join', {
+    nodePath: `/api/directory/${crypto.randomUUID()}/join`,
+    rustPath: `/api/directory/${crypto.randomUUID()}/join`,
+  });
+  await call('directory join unlisted', 'POST', '/api/directory/placeholder/join', {
+    nodePath: `/api/directory/${nodeWs.guildId}/join`,
+    rustPath: `/api/directory/${nodeWs.guildId}/join`,
+  });
+  await call('guild settings owner', 'GET', (ws) => `/api/guilds/${ws.guildId}/settings`);
+  await call('guild settings member forbidden', 'GET', (ws) =>
+    `/api/guilds/${ws.guildId}/settings`,
+    { who: 'member' },
+  );
+  await call('guild invite delete unknown', 'DELETE', (ws) =>
+    `/api/guilds/${ws.guildId}/invites/0123456789abcdef`,
+  );
+  await call('welcome get owner', 'GET', (ws) => `/api/guilds/${ws.guildId}/welcome`);
+  await call('welcome get member', 'GET', (ws) => `/api/guilds/${ws.guildId}/welcome`, {
+    who: 'member',
+  });
+  await call('welcome set owner', 'PUT', (ws) => `/api/guilds/${ws.guildId}/welcome`, {
+    body: { enabled: true, description: '  Read   this first ', channels: 'not-a-list' },
+  });
+  await call('welcome set valid', 'PUT', (ws) => `/api/guilds/${ws.guildId}/welcome`, {
+    body: { enabled: true, description: '  Read   this first ', channels: 'placeholder' },
+    nodeBody: {
+      enabled: true,
+      description: '  Read   this first ',
+      channels: [{ channelId: nodeWs.generalId, description: ' Chat here ' }],
+    },
+    rustBody: {
+      enabled: true,
+      description: '  Read   this first ',
+      channels: [{ channelId: rustWs.generalId, description: ' Chat here ' }],
+    },
+  });
+  await call('welcome get after set', 'GET', (ws) => `/api/guilds/${ws.guildId}/welcome`);
+  await call('events list owner', 'GET', (ws) => `/api/guilds/${ws.guildId}/events`);
+  await call('events list member', 'GET', (ws) => `/api/guilds/${ws.guildId}/events`, {
+    who: 'member',
+  });
+  await call('onboarding get owner', 'GET', (ws) => `/api/guilds/${ws.guildId}/onboarding`);
+  await call('onboarding get member', 'GET', (ws) => `/api/guilds/${ws.guildId}/onboarding`, {
+    who: 'member',
+  });
+
+  /* moderation and bot route plumbing */
+  await call('reports mine owner', 'GET', '/api/reports/mine');
+  await call('reports list non-operator', 'GET', '/api/reports');
+  await call('admin users non-operator', 'GET', '/api/admin/users');
+  await call('contact signed out', 'POST', '/api/contact', { signedOut: true, body: {} });
+  await call('bots list signed out', 'GET', '/api/bots', { signedOut: true });
+  await call('bots list owner', 'GET', '/api/bots');
+  await call('bot directory public', 'GET', '/api/bots/directory', { signedOut: true });
+  await call('bot listings owner', 'GET', '/api/bots/listing');
+  await call('oauth token bad credentials', 'POST', '/api/oauth2/token', {
+    body: { client_id: 'nope', client_secret: 'nope' },
+  });
+  console.log('ok  bootstrap, guild extras, moderation and bot routes: Node and Rust match');
 }
 
 async function compareMessageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
@@ -8961,6 +9090,7 @@ try {
         await compareMessageFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareExtraMessageFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareNotificationFlows(nodePort, rustPort, cleanupUsernames, stamp);
+        await compareStageFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareAssetAutoModFlows(nodePort, rustPort, cleanupUsernames, stamp);
         await compareDmFlows(nodePort, rustPort, cleanupUsernames, stamp);
       }

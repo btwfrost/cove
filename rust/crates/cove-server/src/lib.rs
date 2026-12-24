@@ -11,6 +11,8 @@ mod activity;
 mod assets;
 mod auth;
 mod automod;
+mod bootstrap;
+mod bots;
 mod channels;
 mod config;
 mod dm;
@@ -18,6 +20,7 @@ mod drafts;
 mod forums;
 mod gif;
 mod guild;
+mod guild_extras;
 mod invites;
 mod mail;
 mod media;
@@ -25,6 +28,7 @@ mod media_prune;
 mod members;
 mod messages;
 mod middleware;
+mod moderation;
 mod names;
 mod notifications;
 mod perms;
@@ -218,7 +222,7 @@ async fn push_key(State(state): State<AppState>) -> Json<PushKeyResponse> {
 
 /// Builds the Rust router.
 pub fn app(state: AppState) -> Router {
-    Router::new()
+    let api = Router::new()
         .route("/api/status", get(status))
         .route("/api/health", get(health))
         .route("/api/push/key", get(push_key))
@@ -509,10 +513,16 @@ pub fn app(state: AppState) -> Router {
             get(sessions::list).delete(sessions::revoke_others),
         )
         .route("/api/account/sessions/{id}", delete(sessions::revoke_one))
+        .merge(bootstrap::routes())
+        .merge(guild_extras::routes())
+        .merge(moderation::routes())
+        .merge(bots::routes())
+        .with_state(state);
+    let realtime = cove_realtime::router(cove_realtime::RealtimeState::from_env());
+    api.merge(realtime)
         .layer(axum::middleware::from_fn(middleware::api_json_body))
         .layer(axum::middleware::from_fn(middleware::no_store))
         .layer(axum::middleware::from_fn(middleware::origin_guard))
         .layer(axum::middleware::from_fn(middleware::api_rate_limit))
         .layer(axum::middleware::from_fn(middleware::security_headers))
-        .with_state(state)
 }
