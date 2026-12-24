@@ -1,14 +1,14 @@
 //! Channel messages, reactions, reaction roles and pins, ported from Node
 //! `routes/messages/*`, `messagePage.mjs`, `channelDelivery.mjs` and
-//! `api/messages.mjs`. Realtime broadcasts, push delivery, bot slash commands
-//! and metrics counters stay in the Node hub.
+//! `api/messages.mjs`. Channel realtime broadcasts run through the local Rust
+//! hub; push delivery, bot slash commands and metrics counters stay in Node.
 
 use crate::access::{
     channel_access, channel_allows, channel_for, is_blocked_either, member_timeout,
     needs_screening, signed_user, Access, MENTION_EVERYONE_BIT, VIEW_CHANNEL_BIT,
 };
 use crate::account::media_url;
-use crate::auth::{error, rate_wait_seconds, take_rate_limit, truncate_utf16};
+use crate::auth::{error, public_user, rate_wait_seconds, take_rate_limit, truncate_utf16};
 use crate::automod::enforce_automod;
 use crate::gif::{fetch_gif, is_gif_url};
 use crate::guild::{db_fail, require_admin_2fa, require_guild};
@@ -1280,6 +1280,34 @@ pub(crate) async fn send(
         Ok(message) => message,
         Err(db_error) => return db_fail(db_error, "message shaping"),
     };
+    let author = match sqlx::query("SELECT * FROM users WHERE id = $1")
+        .bind(&user_id)
+        .fetch_optional(&pool)
+        .await
+    {
+        Ok(Some(row)) => public_user(&row)
+            .ok()
+            .and_then(|user| serde_json::to_value(user).ok())
+            .unwrap_or(Value::Null),
+        Ok(None) => Value::Null,
+        Err(db_error) => {
+            tracing::warn!(%db_error, "message author lookup for broadcast failed");
+            Value::Null
+        }
+    };
+    let payload = json!({
+        "type": "message:create",
+        "message": &message,
+        "author": author,
+    });
+    crate::realtime_bridge::broadcast_channel(
+        &state,
+        &channel.id,
+        &channel.guild_id,
+        payload,
+        None,
+    )
+    .await;
     (StatusCode::CREATED, Json(json!({ "message": message }))).into_response()
 }
 
@@ -1481,6 +1509,14 @@ pub(crate) async fn edit(
         Ok(message) => message,
         Err(db_error) => return db_fail(db_error, "message shaping"),
     };
+    crate::realtime_bridge::broadcast_channel(
+        &state,
+        &channel.id,
+        &channel.guild_id,
+        json!({ "type": "message:update", "message": &message }),
+        None,
+    )
+    .await;
     Json(json!({ "message": message })).into_response()
 }
 
@@ -1591,6 +1627,32 @@ pub(crate) async fn delete(
     {
         return db_fail(db_error, "message delete");
     }
+    let latest_at: i64 = match sqlx::query_scalar(
+        "SELECT COALESCE(max(created_at), 0) FROM messages WHERE channel_id = $1",
+    )
+    .bind(&row.channel_id)
+    .fetch_one(&pool)
+    .await
+    {
+        Ok(value) => value,
+        Err(db_error) => {
+            tracing::warn!(%db_error, "message delete latest lookup failed");
+            0
+        }
+    };
+    crate::realtime_bridge::broadcast_channel(
+        &state,
+        &row.channel_id,
+        &channel.guild_id,
+        json!({
+            "type": "message:delete",
+            "messageId": row.id,
+            "channelId": row.channel_id,
+            "latestAt": latest_at,
+        }),
+        None,
+    )
+    .await;
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -1726,6 +1788,28 @@ pub(crate) async fn react(
         Ok(message) => message,
         Err(db_error) => return db_fail(db_error, "message shaping"),
     };
+    crate::realtime_bridge::broadcast_channel(
+        &state,
+        &channel.id,
+        &channel.guild_id,
+        json!({ "type": "message:update", "message": &message }),
+        None,
+    )
+    .await;
+    if config.is_some() {
+        crate::realtime_bridge::broadcast_guild(
+            &state,
+            &channel.guild_id,
+            json!({
+                "type": "guild:members",
+                "guildId": channel.guild_id,
+                "roleChange": true,
+                "userId": user_id,
+            }),
+            None,
+        )
+        .await;
+    }
     let role = match &config {
         Some((id, name)) => json!({ "id": id, "name": name }),
         None => Value::Null,
@@ -2122,6 +2206,19 @@ pub(crate) async fn pin(
         {
             return db_fail(db_error, "pin insert");
         }
+        crate::realtime_bridge::broadcast_channel(
+            &state,
+            &channel.id,
+            &channel.guild_id,
+            json!({
+                "type": "message:pin",
+                "channelId": channel.id,
+                "messageId": row.id,
+                "pinned": true,
+            }),
+            None,
+        )
+        .await;
     }
     let message = match shape_single(&pool, &row, Some(true)).await {
         Ok(message) => message,
@@ -2162,12 +2259,28 @@ pub(crate) async fn unpin(
     {
         return response;
     }
-    if let Err(db_error) = sqlx::query("DELETE FROM message_pins WHERE message_id = $1")
+    let removed = match sqlx::query("DELETE FROM message_pins WHERE message_id = $1")
         .bind(&row.id)
         .execute(&pool)
         .await
     {
-        return db_fail(db_error, "pin delete");
+        Ok(result) => result.rows_affected(),
+        Err(db_error) => return db_fail(db_error, "pin delete"),
+    };
+    if removed > 0 {
+        crate::realtime_bridge::broadcast_channel(
+            &state,
+            &channel.id,
+            &channel.guild_id,
+            json!({
+                "type": "message:pin",
+                "channelId": channel.id,
+                "messageId": row.id,
+                "pinned": false,
+            }),
+            None,
+        )
+        .await;
     }
     Json(json!({ "ok": true })).into_response()
 }

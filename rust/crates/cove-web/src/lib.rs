@@ -1,0 +1,350 @@
+//! Start of the Rust web UI for Cove.
+//!
+//! This crate server-renders the Cove login, registration and app shell in
+//! Rust with `axum`. It is the first slice of the Rust web client: the live
+//! production web app is still the React app in `src/`, and this shell does
+//! not send live messages yet. Data is passed in through typed view models
+//! ([`model::AppShell`]) so the routes can later be fed by the Rust API and
+//! realtime service.
+
+pub mod assets;
+pub mod model;
+pub mod render;
+
+use axum::{
+    http::{header, HeaderValue},
+    response::{Html, IntoResponse},
+    routing::get,
+    Router,
+};
+
+use model::AppShell;
+use render::{render_app_shell, render_login_page, render_register_page};
+
+/// Builds the standalone Rust web UI router.
+///
+/// Routes:
+/// - `GET /` and `GET /app` render the app shell preview.
+/// - `GET /login` and `GET /register` render the auth screens.
+/// - `GET /assets/app.css` and `GET /assets/app.js` serve the static assets.
+pub fn router() -> Router {
+    Router::new()
+        .route(
+            "/",
+            get(|| async { Html(render_app_shell(&AppShell::preview())) }),
+        )
+        .route(
+            "/app",
+            get(|| async { Html(render_app_shell(&AppShell::preview())) }),
+        )
+        .route(
+            "/login",
+            get(|| async { Html(render_login_page("Cove", "", None, None)) }),
+        )
+        .route(
+            "/register",
+            get(|| async { Html(render_register_page("Cove", "", "", "", None)) }),
+        )
+        .route(
+            "/assets/app.css",
+            get(|| async {
+                (
+                    [(
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static("text/css; charset=utf-8"),
+                    )],
+                    assets::APP_CSS,
+                )
+            }),
+        )
+        .route(
+            "/assets/app.js",
+            get(|| async {
+                (
+                    [(
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static("text/javascript; charset=utf-8"),
+                    )],
+                    assets::APP_JS,
+                )
+            }),
+        )
+}
+
+/// A convenience handler for a page fed by a real shell model.
+pub async fn shell_page(shell: AppShell) -> impl IntoResponse {
+    Html(render_app_shell(&shell))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::model::{
+        AppShell, Attachment, AttachmentKind, Channel, ChannelKind, Connection, Guild, Member,
+        Message, Presence, Reaction, ReplyRef, User,
+    };
+    use super::render::{
+        escape_html, render_app_shell, render_login_page, render_register_page, safe_color,
+    };
+    use super::*;
+
+    #[test]
+    fn escapes_html_text_and_attributes() {
+        assert_eq!(
+            escape_html("<script>alert(\"x\" & 'y')</script>"),
+            "&lt;script&gt;alert(&quot;x&quot; &amp; &#39;y&#39;)&lt;/script&gt;"
+        );
+    }
+
+    #[test]
+    fn only_hex_colors_reach_style_attributes() {
+        assert_eq!(safe_color("#abc"), "#abc");
+        assert_eq!(safe_color("#112233"), "#112233");
+        assert_eq!(safe_color("#11223344"), "#11223344");
+        assert_eq!(safe_color("red;background:url(x)"), "#8b7cf6");
+        assert_eq!(safe_color("#12"), "#8b7cf6");
+    }
+
+    #[test]
+    fn preview_shell_has_all_main_regions() {
+        let html = render_app_shell(&AppShell::preview());
+        for marker in [
+            "class=\"guild-rail\"",
+            "class=\"channel-sidebar\"",
+            "class=\"chat-pane\"",
+            "class=\"member-sidebar\"",
+            "data-composer",
+            "connection-badge online",
+            "Cove Lounge",
+            "#general",
+            "CoveBot",
+            "Pinned",
+            "(edited)",
+            "Welcome to Cove.",
+            "architecture.txt",
+            "👋",
+            "/assets/app.css",
+            "/assets/app.js",
+        ] {
+            assert!(html.contains(marker), "missing marker: {marker}");
+        }
+        assert!(html.starts_with("<!doctype html>"));
+        assert!(html.ends_with("</html>"));
+    }
+
+    #[test]
+    fn message_content_and_metadata_are_escaped() {
+        let attacker = User {
+            id: "u-x".into(),
+            username: "mallory".into(),
+            display_name: "<img src=x onerror=alert(1)>".into(),
+            accent: "#fff\" onmouseover=\"alert(1)".into(),
+            avatar_url: Some("javascript:alert(1)".into()),
+            status: Presence::Online,
+            custom_status: None,
+            bot: false,
+        };
+        let mut shell = AppShell::preview();
+        shell.user = attacker.clone();
+        shell.active_guild = None;
+        shell.channels = vec![Channel {
+            id: "c-x".into(),
+            guild_id: "g-x".into(),
+            name: "<b>general</b>".into(),
+            kind: ChannelKind::Text,
+            unread: false,
+            mentions: 0,
+            active: true,
+            topic: Some("<script>topic()</script>".into()),
+            occupied: 0,
+        }];
+        shell.messages = vec![Message {
+            id: "m-x".into(),
+            author: attacker,
+            timestamp: "<time>".into(),
+            content: "<script>alert('xss')</script> & hello".into(),
+            edited: true,
+            pending: true,
+            pinned: true,
+            system: false,
+            reply_to: Some(ReplyRef {
+                author: "<b>bot</b>".into(),
+                snippet: "<i>snippet</i>".into(),
+            }),
+            attachments: vec![Attachment {
+                id: "a-x".into(),
+                name: "\"quoted\".txt".into(),
+                url: "https://example.test/a?x=1&y=2".into(),
+                kind: AttachmentKind::File,
+                size_label: "1 KB".into(),
+            }],
+            reactions: vec![Reaction {
+                emoji: "<emoji>".into(),
+                count: 3,
+                mine: true,
+            }],
+        }];
+        shell.error_notice = Some("<b>bad</b>".into());
+        let html = render_app_shell(&shell);
+        assert!(!html.contains("<script>alert"));
+        assert!(!html.contains("<img src=x"));
+        assert!(!html.contains("<b>general</b>"));
+        assert!(!html.contains("onmouseover"));
+        assert!(html.contains("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt; &amp; hello"));
+        assert!(html.contains("javascript:alert(1)"));
+        assert!(!html.contains("1&times;3"));
+        assert!(html.contains("<span class=\"count\">3</span>"));
+        assert!(html.contains("reaction mine"));
+        assert!(!html.contains("<time>"));
+        assert!(html.contains("&lt;time&gt;"));
+    }
+
+    #[test]
+    fn empty_channel_renders_empty_state_and_header() {
+        let mut shell = AppShell::preview();
+        shell.messages.clear();
+        shell.channels = vec![Channel {
+            id: "c-e".into(),
+            guild_id: "g-1".into(),
+            name: "quiet".into(),
+            kind: ChannelKind::Text,
+            unread: false,
+            mentions: 0,
+            active: true,
+            topic: None,
+            occupied: 0,
+        }];
+        shell.connection = Connection::Connecting;
+        let html = render_app_shell(&shell);
+        assert!(html.contains("Welcome to #quiet"));
+        assert!(html.contains("No messages here yet."));
+        assert!(html.contains("connection-badge connecting"));
+        assert!(html.contains("Message #quiet"));
+    }
+
+    #[test]
+    fn no_active_channel_or_guild_is_safe() {
+        let mut shell = AppShell::preview();
+        shell.active_guild = None;
+        shell.channels.clear();
+        shell.messages.clear();
+        shell.empty_notice = Some("Pick a server to begin.".into());
+        let html = render_app_shell(&shell);
+        assert!(html.contains("No channel selected"));
+        assert!(html.contains("Start the conversation"));
+        assert!(html.contains("Pick a server to begin."));
+    }
+
+    #[test]
+    fn member_groups_and_presence_render() {
+        let shell = AppShell::preview();
+        let html = render_app_shell(&shell);
+        assert!(html.contains("Owner — 1"));
+        assert!(html.contains("Staff — 1"));
+        assert!(html.contains("Online — 1"));
+        let mut offline = AppShell::preview();
+        offline.members = vec![Member {
+            user: User {
+                id: "u-o".into(),
+                username: "sleepy".into(),
+                display_name: String::new(),
+                accent: "#000".into(),
+                avatar_url: None,
+                status: Presence::Offline,
+                custom_status: None,
+                bot: false,
+            },
+            role: None,
+        }];
+        let html = render_app_shell(&offline);
+        assert!(html.contains("Offline — 1"));
+        assert!(html.contains("member-row offline"));
+    }
+
+    #[test]
+    fn auth_pages_escape_inputs_and_show_alerts() {
+        let login = render_login_page("Cove <beta>", "ada\"x", Some("<b>Wrong</b>"), None);
+        assert!(login.contains("Cove &lt;beta&gt;"));
+        assert!(login.contains("ada&quot;x"));
+        assert!(login.contains("&lt;b&gt;Wrong&lt;/b&gt;"));
+        assert!(login.contains("action=\"/api/auth/login\""));
+        let register = render_register_page(
+            "Cove",
+            "new<user",
+            "Name & Co",
+            "a@b.test",
+            Some("Email is taken"),
+        );
+        assert!(register.contains("new&lt;user"));
+        assert!(register.contains("Name &amp; Co"));
+        assert!(register.contains("Email is taken"));
+        assert!(register.contains("action=\"/api/auth/register\""));
+    }
+
+    #[test]
+    fn voice_and_forum_channel_kinds_render_their_icons() {
+        let mut shell = AppShell::preview();
+        shell.channels = vec![
+            Channel {
+                id: "c-v".into(),
+                guild_id: "g-1".into(),
+                name: "Lounge".into(),
+                kind: ChannelKind::Voice,
+                unread: false,
+                mentions: 0,
+                active: false,
+                topic: None,
+                occupied: 4,
+            },
+            Channel {
+                id: "c-s".into(),
+                guild_id: "g-1".into(),
+                name: "Town Hall".into(),
+                kind: ChannelKind::Stage,
+                unread: true,
+                mentions: 12,
+                active: false,
+                topic: None,
+                occupied: 0,
+            },
+        ];
+        let html = render_app_shell(&shell);
+        assert!(html.contains("🔊"));
+        assert!(html.contains("class=\"channel-occupied\">4</span>"));
+        assert!(html.contains("🎙"));
+        assert!(html.contains("class=\"channel-badge\">12</span>"));
+    }
+
+    #[test]
+    fn guild_rail_mentions_and_active_state() {
+        let mut shell = AppShell::preview();
+        shell.guilds = vec![
+            Guild {
+                id: "g-a".into(),
+                name: "Alpha".into(),
+                icon_url: Some("https://example.test/icon.png".into()),
+                icon_color: None,
+                unread: false,
+                mentions: 120,
+            },
+            Guild {
+                id: "g-b".into(),
+                name: "Beta".into(),
+                icon_url: None,
+                icon_color: Some("#123456".into()),
+                unread: true,
+                mentions: 0,
+            },
+        ];
+        shell.active_guild = Some(shell.guilds[0].clone());
+        let html = render_app_shell(&shell);
+        assert!(html.contains("https://example.test/icon.png"));
+        assert!(html.contains("rail-badge\">99+</span>"));
+        assert!(html.contains("has-unread"));
+        assert!(html.contains("background:#123456"));
+    }
+
+    #[test]
+    fn router_is_constructible() {
+        let _ = router();
+    }
+}

@@ -45,6 +45,7 @@ for (const key of [
   'SITE_ORIGIN',
   'SUPPORT_EMAIL',
   'OPERATOR_NAME',
+  'OPERATOR_USERNAME',
   'TURNSTILE_SECRET_KEY',
   'TURNSTILE_SITE_KEY',
   'BREVO_API_KEY',
@@ -914,6 +915,7 @@ async function compareRecoveryFlows(nodePort, rustPort, cleanupUsernames, stamp)
 }
 
 const stamp = `${Date.now().toString(36)}_${process.pid}`;
+const stageOperator = 'hunter';
 const userId = `rust-contract-${stamp}`;
 const username = `rust_contract_${stamp}`;
 const token = `rust-contract-token-${stamp}`;
@@ -4333,6 +4335,12 @@ const FLOW_TIMESTAMP_KEYS = new Set([
   'at',
   'readAt',
   'joinedAt',
+  'updatedAt',
+  'acceptedAt',
+  'decidedAt',
+  'suspendedAt',
+  'suspendedUntil',
+  'lastUsedAt',
 ]);
 
 function flowLabel(ws, id) {
@@ -5048,6 +5056,8 @@ function messageNormalizeValue(ws, value) {
     ['bot', ws.bot],
     ['outsider', ws.outsider],
   ];
+  if (ws.operator) pairs.push(['operator', ws.operator]);
+  if (ws.target) pairs.push(['target', ws.target]);
   const replaceText = (text) => {
     let out = text;
     for (const [label, user] of pairs) {
@@ -5799,6 +5809,46 @@ async function compareStageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
   const nodeWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'stn');
   const rustWs = await seedGuildWorkspace(cleanupUsernames, stamp, 'str');
   const wsFor = (side) => (side === 'node' ? nodeWs : rustWs);
+  const otherFor = (side) => (side === 'node' ? rustWs : nodeWs);
+  const UUID_KEY_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const stageNormalize = (value, side) => {
+    const ws = wsFor(side);
+    const other = otherFor(side);
+    const base = messageNormalizeValue(ws, value);
+    const pairs = [
+      ['owner', other.owner],
+      ['member', other.member],
+      ['admin', other.admin],
+      ['bot', other.bot],
+      ['outsider', other.outsider],
+    ];
+    if (other.operator) pairs.push(['operator', other.operator]);
+    if (other.target) pairs.push(['target', other.target]);
+    const walk = (entry) => {
+      if (Array.isArray(entry)) return entry.map(walk);
+      if (entry && typeof entry === 'object') {
+        const out = {};
+        for (const [key, entryValue] of Object.entries(entry)) {
+          const mapped = UUID_KEY_RE.test(key) ? (ws.known[key] ?? '<uuid>') : key;
+          if (key === 'tag' && typeof entryValue === 'string' && /^\d{4}$/.test(entryValue)) {
+            out[mapped] = '<tag>';
+          } else {
+            out[mapped] = walk(entryValue);
+          }
+        }
+        return out;
+      }
+      if (typeof entry === 'string') {
+        let text = entry;
+        for (const [label, user] of pairs) {
+          if (user?.username) text = text.split(user.username).join(`<username-${label}>`);
+        }
+        return text;
+      }
+      return entry;
+    };
+    return walk(base);
+  };
   const call = (label, method, pathFn, options = {}) => {
     const {
       who = 'owner',
@@ -5808,6 +5858,10 @@ async function compareStageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
       nodePath,
       rustPath,
       signedOut = false,
+      nodeHeaders,
+      rustHeaders,
+      normalize,
+      headersCheck,
     } = options;
     return compareSides(
       label,
@@ -5815,12 +5869,13 @@ async function compareStageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
       nodePath ?? (typeof pathFn === 'function' ? pathFn(nodeWs) : pathFn),
       rustPath ?? (typeof pathFn === 'function' ? pathFn(rustWs) : pathFn),
       {
-        nodeHeaders: signedOut ? {} : { cookie: nodeWs[who].cookie },
-        rustHeaders: signedOut ? {} : { cookie: rustWs[who].cookie },
+        nodeHeaders: { ...(signedOut ? {} : { cookie: nodeWs[who].cookie }), ...(nodeHeaders ?? {}) },
+        rustHeaders: { ...(signedOut ? {} : { cookie: rustWs[who].cookie }), ...(rustHeaders ?? {}) },
         body,
         nodeBody,
         rustBody,
-        normalize: (value, side) => messageNormalizeValue(wsFor(side), value),
+        headersCheck,
+        normalize: normalize ?? stageNormalize,
       },
     );
   };
@@ -5831,12 +5886,68 @@ async function compareStageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
       WHERE id = ANY($1::text[])`,
     [[nodeWs.guildId, rustWs.guildId]],
   );
-  rustWs.known[nodeWs.guildId] = '<guild>';
   for (const ws of [nodeWs, rustWs]) {
     await client.query(
       'INSERT INTO guild_rule_acceptances (guild_id, user_id, accepted_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
       [ws.guildId, ws.member.id, seedAt],
     );
+  }
+  for (const [label, otherLabel] of [
+    ['owner', 'owner'],
+    ['member', 'member'],
+    ['admin', 'admin'],
+    ['bot', 'bot'],
+    ['outsider', 'outsider'],
+  ]) {
+    nodeWs.known[rustWs[label].id] = `<${otherLabel}>`;
+    rustWs.known[nodeWs[label].id] = `<${otherLabel}>`;
+  }
+  nodeWs.known[nodeWs.guildId] = '<guild>';
+  nodeWs.known[rustWs.guildId] = '<guild>';
+  rustWs.known[nodeWs.guildId] = '<guild>';
+  rustWs.known[rustWs.guildId] = '<guild>';
+
+  /* operator and target accounts for moderation flows */
+  const operator = {
+    id: crypto.randomUUID(),
+    username: stageOperator,
+    cookie: `cove_session=gf-stage-op-${stamp}`,
+  };
+  cleanupUsernames.push(stageOperator);
+  const opAt = Date.now();
+  await client.query(
+    `INSERT INTO users
+       (id, username, display_name, password_hash, avatar_color, tag, status, created_at,
+        email, email_verified, plan, is_bot)
+     VALUES ($1, $2, 'Stage Operator', 'x', '#223344', '1234', 'online', $3, $4, TRUE, 'free', FALSE)`,
+    [operator.id, operator.username, opAt, `${operator.username}@example.test`],
+  );
+  await client.query(
+    `INSERT INTO sessions (token, user_id, created_at, device, last_seen_at)
+     VALUES ($1, $2, $3, 'Stage browser', $3)`,
+    [`gf-stage-op-${stamp}`, operator.id, opAt],
+  );
+  const target = {
+    id: crypto.randomUUID(),
+    username: `gftarget${crypto.randomBytes(4).toString('hex')}`,
+    cookie: null,
+  };
+  cleanupUsernames.push(target.username);
+  const targetAt = Date.now() - 60_000;
+  await client.query(
+    `INSERT INTO users
+       (id, username, display_name, password_hash, avatar_color, tag, status, created_at,
+        email, email_verified, plan, is_bot)
+     VALUES ($1, $2, 'Stage Target', 'x', '#556677', '4321', 'online', $3, $4, TRUE, 'free', FALSE)`,
+    [target.id, target.username, targetAt, `${target.username}@example.test`],
+  );
+  for (const ws of [nodeWs, rustWs]) {
+    ws.operator = operator;
+    ws.target = target;
+    ws.known[operator.id] = '<operator>';
+    ws.known[operator.username] = '<username-operator>';
+    ws.known[target.id] = '<target>';
+    ws.known[target.username] = '<username-target>';
   }
 
   /* bootstrap */
@@ -5846,7 +5957,7 @@ async function compareStageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
   await call('bootstrap owner channel', 'GET', (ws) => `/api/bootstrap?channel=${ws.generalId}`);
   await call('bootstrap member default', 'GET', '/api/bootstrap', { who: 'member' });
 
-  /* guild extras: directory, settings, welcome, events, onboarding */
+  /* guild extras: directory, settings, templates, welcome, events, onboarding */
   await client.query('UPDATE guilds SET listed = TRUE WHERE id = $1', [nodeWs.guildId]);
   await call('directory public', 'GET', '/api/directory', { signedOut: true });
   await call('directory public tag', 'GET', '/api/directory?tag=gaming', { signedOut: true });
@@ -5858,26 +5969,83 @@ async function compareStageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
       body: { listed: true },
     },
   );
+  await call('directory join unknown', 'POST', '/api/directory/placeholder/join', {
+    who: 'outsider',
+    nodePath: `/api/directory/${crypto.randomUUID()}/join`,
+    rustPath: `/api/directory/${crypto.randomUUID()}/join`,
+  });
+  await client.query('UPDATE guilds SET listed = TRUE WHERE id = ANY($1::text[])', [
+    [nodeWs.guildId, rustWs.guildId],
+  ]);
+  await call('directory join outsider', 'POST', (ws) => `/api/directory/${ws.guildId}/join`, {
+    who: 'outsider',
+  });
+  await call('directory join member already in', 'POST', (ws) =>
+    `/api/directory/${ws.guildId}/join`,
+    { who: 'member' },
+  );
+  for (const ws of [nodeWs, rustWs]) {
+    await client.query(
+      `INSERT INTO guild_bans (guild_id, user_id, banned_by, reason, created_at)
+       VALUES ($1, $2, $3, 'Stage ban', $4) ON CONFLICT DO NOTHING`,
+      [ws.guildId, ws.admin.id, ws.owner.id, Date.now()],
+    );
+  }
+  await call('directory join banned member', 'POST', (ws) => `/api/directory/${ws.guildId}/join`, {
+    who: 'admin',
+  });
   await call('directory patch owner', 'PATCH', (ws) => `/api/guilds/${ws.guildId}/directory`, {
     body: { listed: false, blurb: ' A test   server ', tags: ['Gaming', 'Nope', 'tech'] },
   });
   await call('directory after patch', 'GET', '/api/directory?tag=tech', { signedOut: true });
-  await call('directory join unknown', 'POST', '/api/directory/placeholder/join', {
-    nodePath: `/api/directory/${crypto.randomUUID()}/join`,
-    rustPath: `/api/directory/${crypto.randomUUID()}/join`,
-  });
-  await call('directory join unlisted', 'POST', '/api/directory/placeholder/join', {
-    nodePath: `/api/directory/${nodeWs.guildId}/join`,
-    rustPath: `/api/directory/${nodeWs.guildId}/join`,
+  await call('directory join unlisted', 'POST', (ws) => `/api/directory/${ws.guildId}/join`, {
+    who: 'outsider',
   });
   await call('guild settings owner', 'GET', (ws) => `/api/guilds/${ws.guildId}/settings`);
   await call('guild settings member forbidden', 'GET', (ws) =>
     `/api/guilds/${ws.guildId}/settings`,
     { who: 'member' },
   );
+  await call('guild invite delete existing', 'DELETE', (ws) =>
+    `/api/guilds/${ws.guildId}/invites/${ws.inviteCode}`,
+  );
+  await call('guild invite delete again', 'DELETE', (ws) =>
+    `/api/guilds/${ws.guildId}/invites/${ws.inviteCode}`,
+  );
   await call('guild invite delete unknown', 'DELETE', (ws) =>
     `/api/guilds/${ws.guildId}/invites/0123456789abcdef`,
   );
+
+  /* templates */
+  await call('template create member forbidden', 'POST', (ws) =>
+    `/api/guilds/${ws.guildId}/template`,
+    { who: 'member', body: { name: 'Stage Template' } },
+  );
+  await call('template create bad name', 'POST', (ws) => `/api/guilds/${ws.guildId}/template`, {
+    body: { name: '   ' },
+  });
+  const templateCreated = await call('template create owner', 'POST', (ws) =>
+    `/api/guilds/${ws.guildId}/template`,
+    { body: { name: 'Stage Template' } },
+  );
+  nodeWs.templateId = templateCreated.node.body.template.id;
+  rustWs.templateId = templateCreated.rust.body.template.id;
+  for (const ws of [nodeWs, rustWs]) ws.known[ws.templateId] = '<template>';
+  await call('templates list owner', 'GET', '/api/templates');
+  await call('template apply unknown', 'POST', '/api/templates/placeholder/apply', {
+    nodePath: `/api/templates/${crypto.randomUUID()}/apply`,
+    rustPath: `/api/templates/${crypto.randomUUID()}/apply`,
+  });
+  await call('template apply owner', 'POST', (ws) => `/api/templates/${ws.templateId}/apply`, {
+    normalize: (value, side) => {
+      const out = stageNormalize(value, side);
+      if (out && out.guild) out.guild.iconColor = '<template-color>';
+      return out;
+    },
+  });
+  await call('templates list after apply', 'GET', '/api/templates');
+
+  /* welcome and events */
   await call('welcome get owner', 'GET', (ws) => `/api/guilds/${ws.guildId}/welcome`);
   await call('welcome get member', 'GET', (ws) => `/api/guilds/${ws.guildId}/welcome`, {
     who: 'member',
@@ -5903,24 +6071,757 @@ async function compareStageFlows(nodePort, rustPort, cleanupUsernames, stamp) {
   await call('events list member', 'GET', (ws) => `/api/guilds/${ws.guildId}/events`, {
     who: 'member',
   });
+  await call('event create member forbidden', 'POST', (ws) => `/api/guilds/${ws.guildId}/events`, {
+    who: 'member',
+    body: { title: 'No permission', startsAt: 10, endsAt: 20, location: 'Here' },
+  });
+  await call('event create invalid', 'POST', (ws) => `/api/guilds/${ws.guildId}/events`, {
+    body: { title: 'X', startsAt: 10, endsAt: 20, location: 'Here' },
+  });
+  const eventStart = Date.now() + 3_600_000;
+  const eventEnd = eventStart + 3_600_000;
+  const eventCreated = await call('event create owner', 'POST', (ws) => `/api/guilds/${ws.guildId}/events`, {
+    nodeBody: {
+      title: 'Stage game night',
+      description: '  Bring   snacks ',
+      location: 'Voice room',
+      channelId: nodeWs.voiceId,
+      startsAt: eventStart,
+      endsAt: eventEnd,
+    },
+    rustBody: {
+      title: 'Stage game night',
+      description: '  Bring   snacks ',
+      location: 'Voice room',
+      channelId: rustWs.voiceId,
+      startsAt: eventStart,
+      endsAt: eventEnd,
+    },
+  });
+  nodeWs.liveEventId = eventCreated.node.body.event.id;
+  rustWs.liveEventId = eventCreated.rust.body.event.id;
+  for (const ws of [nodeWs, rustWs]) ws.known[ws.liveEventId] = '<event-live>';
+  await call('event patch member forbidden', 'PATCH', (ws) =>
+    `/api/guilds/${ws.guildId}/events/${ws.liveEventId}`,
+    { who: 'member', body: { title: 'Nope' } },
+  );
+  await call('event patch owner', 'PATCH', (ws) => `/api/guilds/${ws.guildId}/events/${ws.liveEventId}`, {
+    body: { title: 'Stage game night updated', location: '  Main   voice ' },
+  });
+  await call('event rsvp invalid', 'PUT', (ws) =>
+    `/api/guilds/${ws.guildId}/events/${ws.liveEventId}/rsvp`,
+    { who: 'member', body: { status: 'maybe' } },
+  );
+  await call('event rsvp member going', 'PUT', (ws) =>
+    `/api/guilds/${ws.guildId}/events/${ws.liveEventId}/rsvp`,
+    { who: 'member', body: { status: 'going' } },
+  );
+  await call('event rsvp owner interested', 'PUT', (ws) =>
+    `/api/guilds/${ws.guildId}/events/${ws.liveEventId}/rsvp`,
+    { body: { status: 'interested' } },
+  );
+  await call('event list after rsvp owner', 'GET', (ws) => `/api/guilds/${ws.guildId}/events`);
+  await call('event list after rsvp member', 'GET', (ws) => `/api/guilds/${ws.guildId}/events`, {
+    who: 'member',
+  });
+  await call('event rsvp remove member', 'DELETE', (ws) =>
+    `/api/guilds/${ws.guildId}/events/${ws.liveEventId}/rsvp`,
+    { who: 'member' },
+  );
+  await call('event delete owner', 'DELETE', (ws) =>
+    `/api/guilds/${ws.guildId}/events/${ws.liveEventId}`,
+  );
+  await call('event delete again', 'DELETE', (ws) =>
+    `/api/guilds/${ws.guildId}/events/${ws.liveEventId}`,
+  );
+
+  /* onboarding rules, questions, settings, accept and review */
   await call('onboarding get owner', 'GET', (ws) => `/api/guilds/${ws.guildId}/onboarding`);
   await call('onboarding get member', 'GET', (ws) => `/api/guilds/${ws.guildId}/onboarding`, {
     who: 'member',
   });
+  await call('onboarding rules member forbidden', 'PUT', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/rules`,
+    { who: 'member', body: { rules: [{ title: 'Nope' }] } },
+  );
+  await call('onboarding rules empty rejected', 'PUT', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/rules`,
+    { body: { rules: [] } },
+  );
+  await call('onboarding rules title required', 'PUT', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/rules`,
+    { body: { rules: [{ title: '   ', description: 'x' }] } },
+  );
+  await call('onboarding rules owner', 'PUT', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/rules`,
+    { body: { rules: [{ title: '  Be   kind ', description: '  No   mean words ' }] } },
+  );
+  await call('onboarding questions duplicate rejected', 'PUT', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/questions`,
+    {
+      body: {
+        questions: [{ prompt: 'What do you like?', options: ['Chat', 'chat'] }],
+      },
+    },
+  );
+  await call('onboarding questions too few rejected', 'PUT', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/questions`,
+    {
+      body: { questions: [{ prompt: 'What do you like?', options: ['Chat'] }] },
+    },
+  );
+  const questionsSet = await call('onboarding questions owner', 'PUT', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/questions`,
+    {
+      body: {
+        questions: [
+          { prompt: '  What   do you like? ', options: ['  Chat ', 'Games', 'Music'] },
+        ],
+      },
+    },
+  );
+  nodeWs.questionId = questionsSet.node.body.questions[0].id;
+  rustWs.questionId = questionsSet.rust.body.questions[0].id;
+  for (const ws of [nodeWs, rustWs]) ws.known[ws.questionId] = '<question>';
+  await call('onboarding get owner after edits', 'GET', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding`,
+  );
+  await call('onboarding get member after edits', 'GET', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding`,
+    { who: 'member' },
+  );
+  await call('onboarding patch invalid boolean', 'PATCH', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding`,
+    { body: {} },
+  );
+  await call('onboarding patch review without screening', 'PATCH', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding`,
+    { body: { screeningEnabled: false, reviewEnabled: true } },
+  );
+  await call('onboarding patch review on', 'PATCH', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding`,
+    { body: { reviewEnabled: true } },
+  );
+  await call('onboarding accept missing answer', 'POST', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/accept`,
+    { who: 'outsider', body: { answers: [] } },
+  );
+  await call('onboarding accept bad option', 'POST', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/accept`,
+    {
+      who: 'outsider',
+      nodeBody: { answers: [{ questionId: nodeWs.questionId, optionIndex: 9 }] },
+      rustBody: { answers: [{ questionId: rustWs.questionId, optionIndex: 9 }] },
+    },
+  );
+  await call('onboarding accept pending', 'POST', (ws) => `/api/guilds/${ws.guildId}/onboarding/accept`, {
+    who: 'outsider',
+    nodeBody: { answers: [{ questionId: nodeWs.questionId, optionIndex: 1 }] },
+    rustBody: { answers: [{ questionId: rustWs.questionId, optionIndex: 1 }] },
+  });
+  for (const ws of [nodeWs, rustWs]) {
+    await client.query(
+      'UPDATE guild_members SET pending_review = TRUE WHERE guild_id = $1 AND user_id = $2',
+      [ws.guildId, ws.member.id],
+    );
+  }
+  await call('onboarding review queue owner', 'GET', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/review`,
+  );
+  await call('onboarding review queue member forbidden', 'GET', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/review`,
+    { who: 'member' },
+  );
+  await call('onboarding approve outsider', 'POST', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/review/${ws.outsider.id}/approve`,
+  );
+  await call('onboarding approve again', 'POST', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/review/${ws.outsider.id}/approve`,
+  );
+  await call('onboarding deny member', 'POST', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/review/${ws.member.id}/deny`,
+  );
+  await call('onboarding deny again', 'POST', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/review/${ws.member.id}/deny`,
+  );
+  await call('onboarding review queue after decisions', 'GET', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding/review`,
+  );
+  await call('onboarding get outsider after approve', 'GET', (ws) =>
+    `/api/guilds/${ws.guildId}/onboarding`,
+    { who: 'outsider' },
+  );
 
-  /* moderation and bot route plumbing */
+  /* moderation: contact, reports, admin tools */
+  await call('contact signed out', 'POST', '/api/contact', { signedOut: true, body: {} });
+  await call('contact bad topic', 'POST', '/api/contact', { body: { topic: 'nope', message: 'Long enough message' } });
+  await call('contact short message', 'POST', '/api/contact', { body: { topic: 'security', message: 'short' } });
+  await call('contact create owner', 'POST', '/api/contact', {
+    body: { topic: 'security', message: '  A   private   note for the operator  ' },
+  });
+  await client.query('DELETE FROM contact_messages WHERE user_id = ANY($1::text[])', [
+    [nodeWs.owner.id, rustWs.owner.id],
+  ]);
+  const contactId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO contact_messages (id, user_id, topic, message, created_at, handled)
+     VALUES ($1, $2, 'security', 'A private note for the operator', $3, FALSE)`,
+    [contactId, nodeWs.owner.id, Date.now() - 1_000],
+  );
+  await call('contact list non-operator', 'GET', '/api/contact');
+  await call('contact list operator', 'GET', '/api/contact', { who: 'operator' });
+  await call('contact patch non-operator', 'PATCH', `/api/contact/${contactId}`, {
+    body: { handled: true },
+  });
+  await call('contact patch operator', 'PATCH', `/api/contact/${contactId}`, {
+    who: 'operator',
+    body: { handled: true },
+  });
+  await call('contact list operator handled', 'GET', '/api/contact', { who: 'operator' });
+
+  const reportBody = (ws) => ({ reason: 'spam', note: '  Bad   note ', userId: ws.member.id });
+  await call('report create invalid reason', 'POST', '/api/reports', {
+    body: { reason: 'nope', userId: nodeWs.member.id },
+  });
+  await call('report create self', 'POST', '/api/reports', {
+    nodeBody: { reason: 'spam', userId: nodeWs.owner.id },
+    rustBody: { reason: 'spam', userId: rustWs.owner.id },
+  });
+  await call('report create owner', 'POST', '/api/reports', {
+    nodeBody: reportBody(nodeWs),
+    rustBody: reportBody(rustWs),
+  });
+  await call('report create duplicate', 'POST', '/api/reports', {
+    nodeBody: reportBody(nodeWs),
+    rustBody: reportBody(rustWs),
+  });
   await call('reports mine owner', 'GET', '/api/reports/mine');
   await call('reports list non-operator', 'GET', '/api/reports');
+  await client.query('DELETE FROM reports WHERE reporter_id = $1 OR reporter_id = $2', [
+    nodeWs.owner.id,
+    rustWs.owner.id,
+  ]);
+  await call('reports mine owner after cleanup', 'GET', '/api/reports/mine');
+  const reportId = crypto.randomUUID();
+  await client.query(
+    `INSERT INTO reports
+       (id, reporter_id, target_user_id, guild_id, reason, note, created_at, handled)
+     VALUES ($1, $2, $3, $4, 'spam', 'A report note', $5, FALSE)`,
+    [reportId, nodeWs.owner.id, nodeWs.member.id, nodeWs.guildId, Date.now() - 1_000],
+  );
+  await call('reports list operator', 'GET', '/api/reports', { who: 'operator' });
+  await call('report patch non-operator', 'PATCH', `/api/reports/${reportId}`, {
+    body: { handled: true },
+  });
+  await call('report patch unknown operator', 'PATCH', `/api/reports/${crypto.randomUUID()}`, {
+    who: 'operator',
+    body: { handled: true },
+  });
+  await call('report patch operator', 'PATCH', `/api/reports/${reportId}`, {
+    who: 'operator',
+    body: { handled: true, operatorNote: '  Reviewed   note ' },
+  });
+  await call('reports list operator handled', 'GET', '/api/reports', { who: 'operator' });
+
   await call('admin users non-operator', 'GET', '/api/admin/users');
-  await call('contact signed out', 'POST', '/api/contact', { signedOut: true, body: {} });
+  const adminUsersQuery = `/api/admin/users?q=${encodeURIComponent(target.username)}`;
+  await call('admin users target operator', 'GET', adminUsersQuery, { who: 'operator' });
+  await call('admin suspend non-operator', 'POST', `/api/admin/users/${target.id}/suspend`, {
+    body: { reason: 'Stage reason', durationHours: 24 },
+  });
+  await call('admin suspend operator self', 'POST', '/api/admin/users/placeholder/suspend', {
+    who: 'operator',
+    nodePath: `/api/admin/users/${nodeWs.operator.id}/suspend`,
+    rustPath: `/api/admin/users/${rustWs.operator.id}/suspend`,
+    body: { reason: 'Stage reason', durationHours: 24 },
+  });
+  await call('admin suspend bot target', 'POST', '/api/admin/users/placeholder/suspend', {
+    who: 'operator',
+    nodePath: `/api/admin/users/${nodeWs.bot.id}/suspend`,
+    rustPath: `/api/admin/users/${rustWs.bot.id}/suspend`,
+    body: { reason: 'Stage reason', durationHours: 24 },
+  });
+  await call('admin suspend unknown', 'POST', '/api/admin/users/placeholder/suspend', {
+    who: 'operator',
+    nodePath: `/api/admin/users/${crypto.randomUUID()}/suspend`,
+    rustPath: `/api/admin/users/${crypto.randomUUID()}/suspend`,
+    body: { reason: 'Stage reason', durationHours: 24 },
+  });
+  await call('admin suspend missing reason', 'POST', `/api/admin/users/${target.id}/suspend`, {
+    who: 'operator',
+    body: { reason: '  ', durationHours: 24 },
+  });
+  await call('admin suspend target', 'POST', `/api/admin/users/${target.id}/suspend`, {
+    who: 'operator',
+    body: { reason: '  Stage   reason ', durationHours: 24 },
+  });
+  await call('admin users target suspended', 'GET', adminUsersQuery, { who: 'operator' });
+  await call('admin unsuspend target', 'POST', `/api/admin/users/${target.id}/unsuspend`, {
+    who: 'operator',
+    body: {},
+  });
+  await call('admin unsuspend target again', 'POST', `/api/admin/users/${target.id}/unsuspend`, {
+    who: 'operator',
+    body: {},
+  });
+  await call('admin users target unsuspended', 'GET', adminUsersQuery, { who: 'operator' });
+
+  for (const ws of [nodeWs, rustWs]) {
+    ws.takedownMessageId = crypto.randomUUID();
+    await client.query(
+      `INSERT INTO messages (id, channel_id, author_id, content, created_at)
+       VALUES ($1, $2, $3, 'Stage takedown message', $4)`,
+      [ws.takedownMessageId, ws.generalId, ws.member.id, Date.now() - 500],
+    );
+    ws.takedownDmId = crypto.randomUUID();
+    ws.takedownDmMessageId = crypto.randomUUID();
+    await client.query(
+      'INSERT INTO dms (id, user_a, user_b, is_group, created_at) VALUES ($1, $2, $3, FALSE, $4)',
+      [ws.takedownDmId, ws.owner.id, ws.member.id, Date.now() - 500],
+    );
+    await client.query(
+      `INSERT INTO dm_messages (id, dm_id, author_id, content, created_at)
+       VALUES ($1, $2, $3, 'Stage DM takedown message', $4)`,
+      [ws.takedownDmMessageId, ws.takedownDmId, ws.member.id, Date.now() - 500],
+    );
+  }
+  await call('admin message delete non-operator', 'POST', (ws) =>
+    `/api/admin/messages/${ws.takedownMessageId}/delete`,
+    { body: { reason: 'Stage' } },
+  );
+  await call('admin message delete operator', 'POST', (ws) =>
+    `/api/admin/messages/${ws.takedownMessageId}/delete`,
+    { who: 'operator', body: { reason: '  Stage   reason ' } },
+  );
+  await call('admin message delete again', 'POST', (ws) =>
+    `/api/admin/messages/${ws.takedownMessageId}/delete`,
+    { who: 'operator', body: { reason: 'Stage' } },
+  );
+  await call('admin dm message delete non-operator', 'POST', (ws) =>
+    `/api/admin/dm-messages/${ws.takedownDmMessageId}/delete`,
+    { body: { reason: 'Stage' } },
+  );
+  await call('admin dm message delete operator', 'POST', (ws) =>
+    `/api/admin/dm-messages/${ws.takedownDmMessageId}/delete`,
+    { who: 'operator', body: { reason: '  Stage   reason ' } },
+  );
+  await call('admin dm message delete again', 'POST', (ws) =>
+    `/api/admin/dm-messages/${ws.takedownDmMessageId}/delete`,
+    { who: 'operator', body: { reason: 'Stage' } },
+  );
+
+  await client.query('UPDATE guilds SET listed = TRUE WHERE id = ANY($1::text[])', [
+    [nodeWs.guildId, rustWs.guildId],
+  ]);
+  await call('admin directory non-operator', 'GET', '/api/admin/directory');
+  await call('admin directory operator', 'GET', '/api/admin/directory', { who: 'operator' });
+  await call('admin directory remove non-operator', 'POST', (ws) =>
+    `/api/admin/directory/${ws.guildId}/remove`,
+  );
+  await call('admin directory remove operator', 'POST', (ws) =>
+    `/api/admin/directory/${ws.guildId}/remove`,
+    { who: 'operator' },
+  );
+  await call('admin directory remove again', 'POST', (ws) =>
+    `/api/admin/directory/${ws.guildId}/remove`,
+    { who: 'operator' },
+  );
+  await call('admin directory restore operator', 'POST', (ws) =>
+    `/api/admin/directory/${ws.guildId}/restore`,
+    { who: 'operator' },
+  );
+  await call('admin directory restore again', 'POST', (ws) =>
+    `/api/admin/directory/${ws.guildId}/restore`,
+    { who: 'operator' },
+  );
+  await call('admin directory unknown remove', 'POST', '/api/admin/directory/placeholder/remove', {
+    who: 'operator',
+    nodePath: `/api/admin/directory/${crypto.randomUUID()}/remove`,
+    rustPath: `/api/admin/directory/${crypto.randomUUID()}/remove`,
+  });
+  await call('admin servers operator filtered', 'GET', '/api/admin/servers?q=Guild%20Workspace', {
+    who: 'operator',
+  });
+  await call('admin users csv non-operator', 'GET', '/api/admin/users.csv');
+  const csv = await Promise.all([
+    rawRequest(nodePort, '/api/admin/users.csv', { headers: { cookie: nodeWs.operator.cookie } }),
+    rawRequest(rustPort, '/api/admin/users.csv', { headers: { cookie: rustWs.operator.cookie } }),
+  ]);
+  for (const [side, answer] of [['Node', csv[0]], ['Rust', csv[1]]]) {
+    const text = answer.body.toString('utf8');
+    assert.equal(answer.status, 200, `${side} users csv status`);
+    assert.match(String(answer.headers['content-type']), /text\/csv; charset=utf-8/i, `${side} users csv type`);
+    assert.equal(answer.headers['content-disposition'], 'attachment; filename="cove-users.csv"', `${side} users csv disposition`);
+    assert.ok(text.startsWith('username,display_name,joined_at,guilds,messages,two_factor'), `${side} users csv header`);
+    assert.ok(text.includes(target.username), `${side} users csv target`);
+  }
+  console.log('ok  users.csv: Node and Rust match headers and include the target');
+  await call('admin audit operator', 'GET', '/api/admin/audit', { who: 'operator' });
+
+  /* bots: developer, directory, OAuth and bot token API */
   await call('bots list signed out', 'GET', '/api/bots', { signedOut: true });
-  await call('bots list owner', 'GET', '/api/bots');
-  await call('bot directory public', 'GET', '/api/bots/directory', { signedOut: true });
-  await call('bot listings owner', 'GET', '/api/bots/listing');
+  await call('bots list owner empty', 'GET', '/api/bots');
+  const botTag = crypto.randomBytes(3).toString('hex');
+  nodeWs.botUsername = `stagebotn${botTag}`;
+  rustWs.botUsername = `stagebotr${botTag}`;
+  for (const ws of [nodeWs, rustWs]) ws.known[ws.botUsername] = '<bot-username>';
+  const botBody = (ws) => ({
+    name: 'Stage Bot',
+    username: ws.botUsername,
+    scopes: ['read', 'write'],
+  });
+  await call('bot create official name rejected', 'POST', '/api/bots', {
+    nodeBody: { name: 'Cove Helper', username: nodeWs.botUsername, scopes: ['read'] },
+    rustBody: { name: 'Cove Helper', username: rustWs.botUsername, scopes: ['read'] },
+  });
+  await call('bot create bad scope rejected', 'POST', '/api/bots', {
+    nodeBody: { name: 'Stage Bot', username: nodeWs.botUsername, scopes: ['admin'] },
+    rustBody: { name: 'Stage Bot', username: rustWs.botUsername, scopes: ['admin'] },
+  });
+  const botCreated = await call('bot create owner', 'POST', '/api/bots', {
+    nodeBody: botBody(nodeWs),
+    rustBody: botBody(rustWs),
+    normalize: (value, side) => {
+      const out = stageNormalize(value, side);
+      if (out && typeof out === 'object') {
+        if (out.token) out.token = '<bot-token>';
+        if (out.clientSecret) out.clientSecret = '<bot-secret>';
+      }
+      return out;
+    },
+  });
+  for (const [side, ws, body] of [
+    ['node', nodeWs, botCreated.node.body],
+    ['rust', rustWs, botCreated.rust.body],
+  ]) {
+    ws.botId = body.bot.id;
+    ws.botToken = body.token;
+    ws.clientSecret = body.clientSecret;
+    ws.known[ws.botId] = '<stage-bot>';
+    ws.known[ws.botToken] = '<bot-token>';
+    ws.known[ws.clientSecret] = '<bot-secret>';
+    assert.ok(ws.botId && ws.botToken && ws.clientSecret, `${side} bot create fields`);
+  }
+  nodeWs.known[rustWs.botId] = '<stage-bot>';
+  rustWs.known[nodeWs.botId] = '<stage-bot>';
+  nodeWs.known[rustWs.botUsername] = '<bot-username>';
+  rustWs.known[nodeWs.botUsername] = '<bot-username>';
+  await call('bot create duplicate username rejected', 'POST', '/api/bots', {
+    nodeBody: botBody(nodeWs),
+    rustBody: botBody(rustWs),
+  });
+  await call('bots list owner with bot', 'GET', '/api/bots');
+  await call('bot patch owner', 'PATCH', (ws) => `/api/bots/${ws.botId}`, {
+    body: { displayName: 'Stage Bot Renamed', bio: '  Runs   stage checks ' },
+  });
+  await call('bot patch official name rejected', 'PATCH', (ws) => `/api/bots/${ws.botId}`, {
+    body: { displayName: 'Cove Support' },
+  });
+  const botTokenRotated = await call('bot token rotate owner', 'POST', (ws) =>
+    `/api/bots/${ws.botId}/token`,
+    {
+    normalize: (value, side) => {
+      const out = stageNormalize(value, side);
+      if (out && out.token) out.token = '<bot-token>';
+      return out;
+    },
+  });
+  for (const [ws, body] of [
+    [nodeWs, botTokenRotated.node.body],
+    [rustWs, botTokenRotated.rust.body],
+  ]) {
+    ws.oldBotToken = ws.botToken;
+    ws.botToken = body.token;
+    ws.known[ws.botToken] = '<bot-token>';
+  }
+  await call('bot token old rejected', 'GET', '/api/bot/me', {
+    signedOut: true,
+    nodeHeaders: { authorization: `Bearer ${nodeWs.oldBotToken}` },
+    rustHeaders: { authorization: `Bearer ${rustWs.oldBotToken}` },
+  });
+  await call('bot token missing rejected', 'GET', '/api/bot/me', { signedOut: true });
+  await call('bot oauth member not owner', 'PATCH', (ws) => `/api/bots/${ws.botId}/oauth`, {
+    who: 'member',
+    body: { redirectUris: ['https://example.test/callback'] },
+  });
+  await call('bot oauth bad uri rejected', 'PATCH', (ws) => `/api/bots/${ws.botId}/oauth`, {
+    body: { redirectUris: ['http://example.test/callback'] },
+  });
+  await call('bot oauth not list rejected', 'PATCH', (ws) => `/api/bots/${ws.botId}/oauth`, {
+    body: { redirectUris: 'https://example.test/callback' },
+  });
+  await call('bot oauth owner', 'PATCH', (ws) => `/api/bots/${ws.botId}/oauth`, {
+    body: { redirectUris: ['https://example.test/callback'] },
+  });
+  const botSecretRotated = await call('bot secret rotate owner', 'POST', (ws) =>
+    `/api/bots/${ws.botId}/secret`,
+    {
+    normalize: (value, side) => {
+      const out = stageNormalize(value, side);
+      if (out && out.clientSecret) out.clientSecret = '<bot-secret>';
+      return out;
+    },
+  });
+  for (const [ws, body] of [
+    [nodeWs, botSecretRotated.node.body],
+    [rustWs, botSecretRotated.rust.body],
+  ]) {
+    ws.clientSecret = body.clientSecret;
+    ws.known[ws.clientSecret] = '<bot-secret>';
+  }
+  await call('bot intents invalid rejected', 'PATCH', (ws) => `/api/bots/${ws.botId}/intents`, {
+    body: { intents: 7 },
+  });
+  await call('bot intents owner', 'PATCH', (ws) => `/api/bots/${ws.botId}/intents`, {
+    body: { intents: 1 },
+  });
+  await call('bot servers add owner', 'POST', (ws) => `/api/bots/${ws.botId}/servers`, {
+    body: { guildId: nodeWs.guildId },
+    rustBody: { guildId: rustWs.guildId },
+  });
+  await call('bot servers add again', 'POST', (ws) => `/api/bots/${ws.botId}/servers`, {
+    nodeBody: { guildId: nodeWs.guildId },
+    rustBody: { guildId: rustWs.guildId },
+  });
+  await call('bots list owner with server', 'GET', '/api/bots');
+  await call('bot servers remove owner', 'DELETE', (ws) =>
+    `/api/bots/${ws.botId}/servers/${ws.guildId}`,
+  );
+  await call('bot servers remove again', 'DELETE', (ws) =>
+    `/api/bots/${ws.botId}/servers/${ws.guildId}`,
+  );
+  await call('bot servers add back', 'POST', (ws) => `/api/bots/${ws.botId}/servers`, {
+    nodeBody: { guildId: nodeWs.guildId },
+    rustBody: { guildId: rustWs.guildId },
+  });
+  const botAuth = (ws) => ({ authorization: `Bearer ${ws.botToken}` });
+  await call('bot token me', 'GET', '/api/bot/me', {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+  });
+  await call('bot token commands empty', 'GET', '/api/bot/commands', {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+  });
+  await call('bot token commands invalid', 'PUT', '/api/bot/commands', {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+    body: { commands: [{ name: 'bad name!', description: 'Bad' }] },
+  });
+  await call('bot token commands put', 'PUT', '/api/bot/commands', {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+    body: {
+      commands: [
+        { name: 'ping', description: '  Check   the bot ' },
+        { name: 'roll', description: 'Roll dice', options: [] },
+      ],
+    },
+  });
+  await call('bot token commands list', 'GET', '/api/bot/commands', {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+  });
+  await call('bot token intents invalid', 'PUT', '/api/bot/intents', {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+    body: { intents: -1 },
+  });
+  await call('bot token intents put', 'PUT', '/api/bot/intents', {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+    body: { intents: 3 },
+  });
+  await call('bot token guilds', 'GET', '/api/bot/guilds', {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+  });
+  await call('bot token channels', 'GET', (ws) => `/api/bot/guilds/${ws.guildId}/channels`, {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+  });
+  await call('bot token messages empty', 'GET', (ws) => `/api/bot/channels/${ws.generalId}/messages`, {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+  });
+  await call('bot token send empty rejected', 'POST', (ws) => `/api/bot/channels/${ws.generalId}/messages`, {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+    body: { content: '   ' },
+  });
+  await call('bot token send message', 'POST', (ws) => `/api/bot/channels/${ws.generalId}/messages`, {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+    body: { content: '  Hello   from the stage bot ' },
+  });
+  await call('bot token messages list', 'GET', (ws) => `/api/bot/channels/${ws.generalId}/messages`, {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+  });
+  await call('bot token messages voice rejected', 'GET', (ws) => `/api/bot/channels/${ws.voiceId}/messages`, {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+  });
+
+  /* bot directory and listings */
+  await call('bot directory public empty', 'GET', '/api/bots/directory', { signedOut: true });
+  await call('bot listings owner before list', 'GET', '/api/bots/listing');
+  await call('bot listing description required', 'PATCH', (ws) => `/api/bots/${ws.botId}/listing`, {
+    body: { listed: true },
+  });
+  await call('bot listing owner', 'PATCH', (ws) => `/api/bots/${ws.botId}/listing`, {
+    body: { listed: true, description: '  A   stage bot for checks ' },
+  });
+  await call('bot listings owner listed', 'GET', '/api/bots/listing');
+  await call('bot directory public listed', 'GET', '/api/bots/directory', { signedOut: true });
+  await call('bot listing member not owner', 'PATCH', (ws) => `/api/bots/${ws.botId}/listing`, {
+    who: 'member',
+    body: { listed: false },
+  });
+
+  /* bot OAuth authorize and token exchange */
+  const authorizeQuery = (ws, extra = '') =>
+    `/api/oauth2/authorize?client_id=${ws.botId}&redirect_uri=${encodeURIComponent('https://example.test/callback')}&response_type=code&scope=${encodeURIComponent('bot commands')}&guild_id=${ws.guildId}&state=stage${extra}`;
+  await call('oauth authorize missing client', 'GET', '/api/oauth2/authorize', { who: 'owner' });
+  await call('oauth authorize unknown bot', 'GET', '/api/oauth2/authorize/client', {
+    nodePath: `/api/oauth2/authorize?client_id=${crypto.randomUUID()}&redirect_uri=${encodeURIComponent('https://example.test/callback')}&response_type=code&scope=bot`,
+    rustPath: `/api/oauth2/authorize?client_id=${crypto.randomUUID()}&redirect_uri=${encodeURIComponent('https://example.test/callback')}&response_type=code&scope=bot`,
+  });
+  await call('oauth authorize bad redirect', 'GET', (ws) =>
+    `/api/oauth2/authorize?client_id=${ws.botId}&redirect_uri=${encodeURIComponent('https://evil.test/cb')}&response_type=code&scope=bot`,
+  );
+  await call('oauth authorize bad scope', 'GET', (ws) =>
+    `/api/oauth2/authorize?client_id=${ws.botId}&redirect_uri=${encodeURIComponent('https://example.test/callback')}&response_type=code&scope=admin`,
+  );
+  await call('oauth authorize bad response type', 'GET', (ws) =>
+    `/api/oauth2/authorize?client_id=${ws.botId}&redirect_uri=${encodeURIComponent('https://example.test/callback')}&response_type=token&scope=bot`,
+  );
+  await call('oauth authorize unmanaged guild', 'GET', (ws) =>
+    `/api/oauth2/authorize?client_id=${ws.botId}&redirect_uri=${encodeURIComponent('https://example.test/callback')}&response_type=code&scope=bot&guild_id=${crypto.randomUUID()}`,
+  );
+  await call('oauth authorize info', 'GET', (ws) => authorizeQuery(ws));
+  await call('oauth authorize member missing scopes', 'GET', '/api/oauth2/authorize?scope=bot', {
+    who: 'member',
+  });
+  const authorizeBody = (ws) => ({
+    clientId: ws.botId,
+    redirectUri: 'https://example.test/callback',
+    responseType: 'code',
+    scopes: ['bot', 'commands'],
+    guildId: ws.guildId,
+    state: 'stage',
+  });
+  const normalizedAuthorize = (value, side) => {
+    const out = stageNormalize(value, side);
+    if (out && typeof out.redirectUrl === 'string') {
+      out.redirectUrl = out.redirectUrl.replace(/code=[^&]+/, 'code=<oauth-code>');
+    }
+    return out;
+  };
+  const firstAuthorize = await call('oauth authorize post', 'POST', '/api/oauth2/authorize', {
+    nodeBody: authorizeBody(nodeWs),
+    rustBody: authorizeBody(rustWs),
+    normalize: normalizedAuthorize,
+  });
+  const secondAuthorize = await call('oauth authorize post again', 'POST', '/api/oauth2/authorize', {
+    nodeBody: authorizeBody(nodeWs),
+    rustBody: authorizeBody(rustWs),
+    normalize: normalizedAuthorize,
+  });
+  for (const [side, ws, body] of [
+    ['node', nodeWs, secondAuthorize.node.body],
+    ['rust', rustWs, secondAuthorize.rust.body],
+  ]) {
+    const match = /[?&]code=([^&]+)/.exec(String(body.redirectUrl ?? ''));
+    assert.ok(match, `${side} oauth redirect code`);
+    ws.oauthCode = decodeURIComponent(match[1]);
+    assert.ok(firstAuthorize[side].body.redirectUrl.includes('state=stage'), `${side} oauth state`);
+  }
+  const exchange = async (port, ws, code, secret = ws.clientSecret) => {
+    const body = new URLSearchParams({
+      grant_type: 'authorization_code',
+      code,
+      redirect_uri: 'https://example.test/callback',
+      client_id: ws.botId,
+      client_secret: secret,
+    }).toString();
+    return rawRequest(port, '/api/oauth2/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+  };
+  const exchangeBoth = async (label, codeFor, secretFor = (ws) => ws.clientSecret) => {
+    const [nodeAnswer, rustAnswer] = await Promise.all([
+      exchange(nodePort, nodeWs, codeFor(nodeWs), secretFor(nodeWs)),
+      exchange(rustPort, rustWs, codeFor(rustWs), secretFor(rustWs)),
+    ]);
+    assert.equal(rustAnswer.status, nodeAnswer.status, `${label}: status`);
+    const nodeBody = JSON.parse(nodeAnswer.body.toString('utf8'));
+    const rustBody = JSON.parse(rustAnswer.body.toString('utf8'));
+    const shape = (body) => {
+      if (typeof body.access_token === 'string') body.access_token = '<oauth-token>';
+      return body;
+    };
+    assert.deepEqual(shape(rustBody), shape(nodeBody), `${label}: Rust JSON differs from Node`);
+    console.log(`ok  ${label}: Node and Rust match (status ${nodeAnswer.status})`);
+    return { node: nodeBody, rust: rustBody };
+  };
+  await exchangeBoth('oauth token bad secret', (ws) => ws.oauthCode, () => 'wrong');
+  await exchangeBoth('oauth token bad code', () => 'cove_oc_not_a_real_code');
+  await exchangeBoth('oauth token exchange', (ws) => ws.oauthCode);
+  await exchangeBoth('oauth token code reused', (ws) => ws.oauthCode);
   await call('oauth token bad credentials', 'POST', '/api/oauth2/token', {
     body: { client_id: 'nope', client_secret: 'nope' },
   });
-  console.log('ok  bootstrap, guild extras, moderation and bot routes: Node and Rust match');
+
+  await call('bot delete non-owner', 'DELETE', (ws) => `/api/bots/${ws.botId}`, {
+    who: 'member',
+  });
+  await call('bot delete owner', 'DELETE', (ws) => `/api/bots/${ws.botId}`);
+  await call('bot delete again', 'DELETE', (ws) => `/api/bots/${ws.botId}`);
+  await call('bots list owner after delete', 'GET', '/api/bots');
+  await call('bot directory public after delete', 'GET', '/api/bots/directory', { signedOut: true });
+  await call('bot token after delete', 'GET', '/api/bot/me', {
+    signedOut: true,
+    nodeHeaders: botAuth(nodeWs),
+    rustHeaders: botAuth(rustWs),
+  });
+
+  /* destructive admin server delete last */
+  await call('admin server delete non-operator', 'POST', (ws) =>
+    `/api/admin/servers/${ws.guildId}/delete`,
+    { body: { reason: 'Stage cleanup' } },
+  );
+  await call('admin server delete missing reason', 'POST', (ws) =>
+    `/api/admin/servers/${ws.guildId}/delete`,
+    { who: 'operator', body: { reason: ' ' } },
+  );
+  await call('admin server delete unknown', 'POST', '/api/admin/servers/placeholder/delete', {
+    who: 'operator',
+    nodePath: `/api/admin/servers/${crypto.randomUUID()}/delete`,
+    rustPath: `/api/admin/servers/${crypto.randomUUID()}/delete`,
+    body: { reason: 'Stage cleanup' },
+  });
+  await call('admin server delete operator', 'POST', (ws) =>
+    `/api/admin/servers/${ws.guildId}/delete`,
+    { who: 'operator', body: { reason: '  Stage   cleanup ' } },
+  );
+  console.log('ok  bootstrap, guild extras, moderation, bots and OAuth: Node and Rust match');
 }
 
 async function compareMessageFlows(nodePort, rustPort, cleanupUsernames, stamp) {

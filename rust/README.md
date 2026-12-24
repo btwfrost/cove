@@ -2,8 +2,12 @@
 
 Status: **Phase 1 and early Phase 2 in progress**. This workspace is real Rust
 code for Cove, but it does not replace the live Node server yet. The `cove-realtime`
-crate starts the WebSocket gateway with auth, limits, presence and basic frames;
-voice/RTC, call rings, bot gateway and broadcasts from HTTP writes are not ported.
+crate runs the WebSocket gateway with auth, limits, presence and basic frames,
+and HTTP writes share its hub to send message, reaction, pin, typing and DM
+events. Voice/RTC, call rings, bot gateway, multi-region bus and broadcasts from
+some lower-traffic routes are not ported. `cove-web` is a first server-rendered
+Rust web UI shell with sample data; it is not wired to the API yet and the React
+app is still the production web client.
 The basic account flows are ported: password login, second factor, logout, sign-up with
 optional email verification, code resend, forgot/reset password,
 recovery-code sign-in, two-factor setup/enable/disable, email change and
@@ -28,13 +32,17 @@ direct messages (friends, blocks, requests, messages, groups, invites,
 invite links, notify settings, missed calls), app bootstrap, guild directory,
 settings, templates, welcome, events and onboarding, moderation reports,
 contact and operator tools, bot developer/token/directory/OAuth HTTP routes,
-and the Node base `/api` middleware (security headers, cross-site guard, per-IP
-rate budgets, JSON `no-store`/charset and JSON body reader). Still Node only:
-realtime broadcasts from HTTP writes, push delivery, scheduled-message
-delivery, voice rooms and calls, call rings, metrics counters, bot gateway and
-slash-command dispatch, privacy delete/export, billing, webhooks, link preview,
-insights, email invites, hangouts, SFU, Discord import, the rest of the API and
-the public pages. The web app and Windows `.exe` are still TypeScript/Electron.
+privacy delete/export, operator metrics, link preview, forwarding, SFU tokens,
+webhooks, email invites, billing, hangouts, Discord import, and the Node base
+`/api` middleware (security headers, cross-site guard, per-IP rate budgets,
+JSON `no-store`/charset and JSON body reader). Still Node only: the raw Stripe
+webhook route, push delivery, scheduled-message delivery, voice rooms and calls,
+call rings, metrics counters for routes that do not bump them, bot gateway and
+slash-command dispatch, realtime broadcasts for several lower-traffic routes,
+and the public pages. Known gaps in the new routes: socket close and cache clear
+on account delete, link-preview streaming byte cap, and voice room seat state
+for SFU stage tokens. The web app and Windows `.exe` are still
+TypeScript/Electron; `cove-web` is only a preview shell.
 
 ## Crates
 
@@ -44,12 +52,22 @@ the public pages. The web app and Windows `.exe` are still TypeScript/Electron.
 - `crates/cove-db` — embeds the shared SQL files from `server/migrations` and
   applies them with the same `schema_migrations` table, SHA-256 checksums and
   advisory lock as the Node server.
-- `crates/cove-realtime` — `axum` WebSocket service (started slice): `/ws`
-  upgrade, Origin check, per-IP handshake limit, session cookie and bot token
-auth, per-user/per-IP socket caps, 25-second ping heartbeat with session
-revalidation, local socket registry and presence, `ready` snapshot,
-`heartbeat:ack`, `pong`, `status` and `typing` frames, close cleanup. Voice/RTC
-frames, call rings, bot gateway and multi-region bus are not ported.
+- `crates/cove-realtime` — `axum` WebSocket service: `/ws` upgrade, Origin
+  check, per-IP handshake limit, session cookie and bot token auth, per-user and
+  per-IP socket caps, 25-second ping heartbeat with session revalidation, local
+  socket registry and presence, `ready` snapshot, `heartbeat:ack`, `pong`,
+  `status` and `typing` frames, close cleanup, and a shared `Hub` that HTTP
+  routes use for broadcasts. Integration tests in `tests/ws_paths.rs` cover bad
+  Origin, signed-out close, cookie auth and `ready`, heartbeat, ping, typing,
+  status/presence, delivery through the shared hub, offline presence on close,
+  and invalid token. Voice/RTC frames, call rings, bot gateway and multi-region
+  bus are not ported.
+- `crates/cove-web` — first Rust web UI crate: `axum` server-rendered HTML shell
+  with escaped login, registration and app pages (guild rail, channel sidebar,
+  message list, composer, member list), static CSS/JS, preview binary on port
+  3000 and 11 unit tests. It uses sample data, is not wired to the Rust API or
+  `/ws`, and has no WASM build because the `wasm32-unknown-unknown` target is not
+  installed. The React app remains the production web UI.
 - `crates/cove-server` — `axum` HTTP service (merges the realtime `/ws` route)
   with:
   - `GET /api/status`
@@ -243,6 +261,20 @@ frames, call rings, bot gateway and multi-region bus are not ported.
     `GET /api/reports/mine`, operator people, CSV export, suspend/unsuspend,
     message/server delete, audit and directory remove/restore (no socket closes,
     broadcasts, push/email or voice evictions)
+  - Remaining route groups: `DELETE /api/account`, `GET /api/account/export`,
+    `GET /api/admin/metrics`, `GET /api/link-preview` and `/link-preview/image`,
+    `POST /api/messages/{id}/forward`, `POST /api/channels/{id}/voice/sfu-token`,
+    guild webhook list/create/rotate/delete and public webhook
+    post/edit/delete, email invite create/list/delete/preview/accept,
+    `/api/billing` plus checkout/confirm/portal/donate/donation-confirm,
+    hangouts and messages, and Discord import preview/import. No raw Stripe
+    webhook route yet; side effects and gaps are listed in the module docs.
+  - Realtime broadcasts from HTTP writes live in `realtime_bridge.rs` and call
+    the shared hub (`AppState::realtime_hub()`): channel message
+    create/update/delete, reactions, pins, reaction-role member updates, DM
+    create/change/update/delete/read/typing and channel typing, with Node
+    audience rules. Profile edits, forwarding, webhooks, email invites,
+    hangouts, guild extras and moderation broadcasts are not wired yet.
   - Bots: developer bot list/create/edit/delete, token/oauth/secret/intents and
     server routes, public directory and listing, OAuth2 authorize and token
     exchange, and bot token routes for profile, commands, intents, interactions,
@@ -422,9 +454,13 @@ role, category, channel, override, invite, member moderation, message,
 reaction, reaction role, pin, poll, forum, activity, search, saved, AutoMod,
 emoji, sticker, sound, friend, block, DM, group, invite, missed-call, notification
 preference, mention and reply flows against Node on one database, plus
-bootstrap, directory, settings, welcome, events, onboarding, moderation guard,
-bot list and OAuth bad-credential flows. Not every guild-extras, moderation or
-bot route has a live Node comparison yet. The message extras tests cover polls, forums,
+bootstrap, full directory, settings, invite delete, template, welcome, event,
+onboarding, contact, report, operator user/CSV/suspend/delete/audit/directory,
+bot developer, token, OAuth form exchange, bot token API, listing and delete
+flows, plus earlier bot list and OAuth bad-credential flows. The new privacy,
+metrics, link preview, forwarding, SFU, webhook, email invite, billing, hangout
+and Discord import routes have Rust unit tests but no live Node comparison yet.
+The message extras tests cover polls, forums,
 read, typing, search and saved messages; the asset tests cover AutoMod and
 emoji, sticker and sound management; the DM tests cover friends, requests,
 messages, blocks, groups, invite links and missed calls. The edge

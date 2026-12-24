@@ -460,6 +460,7 @@ pub(crate) async fn bot_from_request(
     let sql = format!(
         "SELECT {BOT_COLUMNS},
                 COALESCE(t.scopes, b.scopes) AS token_scopes,
+                u.suspended_at, u.suspended_until,
                 owner.suspended_at AS owner_suspended_at,
                 owner.suspended_until AS owner_suspended_until
            FROM bots b

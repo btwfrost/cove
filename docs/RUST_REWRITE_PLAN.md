@@ -1,13 +1,20 @@
 # Rust rewrite plan
 
 Status: **Phase 1 and early Phase 2 in progress**. A real Rust workspace lives
-in `rust/` with `cove-protocol`, `cove-db`, `cove-realtime` and `cove-server`.
-`cove-realtime` starts the WebSocket gateway: `/ws` handshake, Origin check,
-per-IP handshake budget, session cookie and bot token auth, socket caps, ping
-heartbeat with session revalidation, local hub presence, `ready`,
-`heartbeat:ack`, `pong`, `status` and `typing` frames and close cleanup.
-Voice/RTC frames, call rings, bot gateway, multi-region bus and broadcasts from
-HTTP writes are not ported. `cove-server` merges the `/ws` route and
+in `rust/` with `cove-protocol`, `cove-db`, `cove-realtime`, `cove-server` and
+`cove-web`. `cove-realtime` runs the WebSocket gateway: `/ws` handshake, Origin
+check, per-IP handshake budget, session cookie and bot token auth, socket caps,
+ping heartbeat with session revalidation, local hub presence, `ready`,
+`heartbeat:ack`, `pong`, `status` and `typing` frames and close cleanup. HTTP
+routes share its hub and broadcast channel message create/update/delete,
+reactions, pins, reaction-role member updates, DM create/change/update/delete/
+read/typing and channel typing; profile edits, forwarding, webhooks, email
+invites, hangouts, guild extras and moderation broadcasts are not wired yet.
+Voice/RTC frames, call rings, bot gateway and multi-region bus are not ported.
+`cove-web` begins the Rust web UI as an escaped server-rendered app shell with
+sample data, preview routes and static CSS/JS; it is not connected to the API
+or `/ws`, has no WASM build (target not installed), and the React app remains
+the production client. `cove-server` merges the `/ws` route and
 answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `/api/me`, `GET /api/names/policy`, `POST /api/auth/login`,
 `POST /api/auth/2fa`, `POST /api/auth/logout`, `POST /api/auth/register`,
@@ -24,6 +31,10 @@ answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `POST /api/media`, `GET /api/media/{id}`, `POST /api/push/subscribe`,
 `POST /api/push/unsubscribe`, `GET /api/rtc-config`, `GET/PUT /api/drafts`,
 `GET/POST /api/scheduled` and `DELETE /api/scheduled/{id}`,
+`DELETE /api/account`, `GET /api/account/export`, `GET /api/admin/metrics`,
+`GET /api/link-preview` and `/link-preview/image`, `POST /api/messages/{id}/forward`,
+`POST /api/channels/{id}/voice/sfu-token`, guild webhooks and public webhook
+messages, email invitations, `/api/billing` routes, hangouts and Discord import,
 `GET /api/bootstrap`, `GET/POST /api/contact`, `GET /api/reports`, `POST /api/reports`,
 `GET /api/reports/mine`, the operator `/api/admin` routes, `GET /api/directory`,
 `POST /api/directory/{guildId}/join`, `PATCH /api/guilds/{guildId}/directory`,
@@ -186,13 +197,17 @@ calls, with matching Node status codes, JSON bodies and database state, but
 without realtime broadcasts, push delivery, call timers or voice rooms. Rust
 notification preferences and the mention and reply inboxes match Node for
 levels, mute times, membership and view checks, unread counts, hidden-channel
-filtering and read markers, without realtime events. Rust bootstrap matches
-Node for the first-load answer except daily metrics bumps. Rust guild directory,
-settings, templates, welcome, events and onboarding, moderation reports,
-contact and operator tools, and bot HTTP routes match Node for the sampled
-parity flows; socket broadcasts, permission-cache clears, push/email delivery,
-voice evictions, bot gateway/slash dispatch and R2 bot-media storage are not
-ported, and not every route has a live Node comparison yet. Still
+filtering and read markers, with realtime broadcasts for message, reaction, pin,
+typing and DM events. Rust bootstrap matches Node for the first-load answer
+except daily metrics bumps. Rust guild directory, settings, templates, welcome,
+events, onboarding, moderation reports, contact, operator tools, and bot HTTP
+routes match Node for the expanded stage parity flows; socket broadcasts from
+those routes, permission-cache clears, push/email delivery, voice evictions,
+bot gateway/slash dispatch and R2 bot-media storage are not ported. Privacy,
+metrics, link preview, forwarding, SFU, webhooks, email invites, billing,
+hangouts and Discord import routes are ported with unit tests but do not have
+live Node comparison flows yet; the raw Stripe webhook route and several side
+effects remain in Node. The Rust web UI crate is a preview shell only. Still
 Node only are the realtime hub and socket close, `user:update` events,
 bootstrap, scheduled-message delivery and push sending, voice rooms and calls,
 metrics counters, bot slash commands, the Node

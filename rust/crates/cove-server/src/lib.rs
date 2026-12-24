@@ -11,17 +11,24 @@ mod activity;
 mod assets;
 mod auth;
 mod automod;
+mod billing;
 mod bootstrap;
 mod bots;
 mod channels;
 mod config;
+mod discord_import;
 mod dm;
 mod drafts;
+mod email_invites;
 mod forums;
+mod forwarding;
 mod gif;
 mod guild;
 mod guild_extras;
+mod hangouts;
+mod insights;
 mod invites;
+mod link_preview;
 mod mail;
 mod media;
 mod media_prune;
@@ -34,9 +41,11 @@ mod notifications;
 mod perms;
 mod polls;
 mod preferences;
+mod privacy;
 mod profile;
 mod push;
 mod r2;
+mod realtime_bridge;
 mod recovery;
 mod register;
 mod roles;
@@ -44,9 +53,11 @@ mod rtc;
 mod saved;
 mod scheduled;
 mod sessions;
+mod sfu;
 mod two_factor;
 mod user_profile;
 mod util;
+mod webhooks;
 
 use axum::{
     extract::State,
@@ -68,6 +79,7 @@ pub struct AppState {
     database_configured: bool,
     pub vapid_public_key: Option<String>,
     push_enabled: bool,
+    realtime_hub: std::sync::Arc<cove_realtime::Hub>,
 }
 
 impl AppState {
@@ -84,7 +96,13 @@ impl AppState {
             database_configured,
             vapid_public_key,
             push_enabled: false,
+            realtime_hub: std::sync::Arc::new(cove_realtime::Hub::new()),
         }
+    }
+
+    /// The local socket hub shared by `/ws` and HTTP route broadcasts.
+    pub fn realtime_hub(&self) -> std::sync::Arc<cove_realtime::Hub> {
+        self.realtime_hub.clone()
     }
 
     /// Turns push on only when a public key and a private key are both set,
@@ -222,6 +240,8 @@ async fn push_key(State(state): State<AppState>) -> Json<PushKeyResponse> {
 
 /// Builds the Rust router.
 pub fn app(state: AppState) -> Router {
+    let realtime_hub = state.realtime_hub();
+    let realtime_db = state.db.clone();
     let api = Router::new()
         .route("/api/status", get(status))
         .route("/api/health", get(health))
@@ -517,8 +537,23 @@ pub fn app(state: AppState) -> Router {
         .merge(guild_extras::routes())
         .merge(moderation::routes())
         .merge(bots::routes())
+        .merge(privacy::routes())
+        .merge(insights::routes())
+        .merge(link_preview::routes())
+        .merge(forwarding::routes())
+        .merge(sfu::routes())
+        .merge(webhooks::routes())
+        .merge(email_invites::routes())
+        .merge(billing::routes())
+        .merge(hangouts::routes())
+        .merge(discord_import::routes())
         .with_state(state);
-    let realtime = cove_realtime::router(cove_realtime::RealtimeState::from_env());
+    let trust_forwarded = std::env::var("COVE_TRUST_FORWARDED").ok().as_deref() == Some("on");
+    let realtime_state =
+        cove_realtime::RealtimeState::new(realtime_db, std::env::var("SITE_ORIGIN").ok())
+            .with_hub(realtime_hub)
+            .with_trust_forwarded(trust_forwarded);
+    let realtime = cove_realtime::router(realtime_state);
     api.merge(realtime)
         .layer(axum::middleware::from_fn(middleware::api_json_body))
         .layer(axum::middleware::from_fn(middleware::no_store))

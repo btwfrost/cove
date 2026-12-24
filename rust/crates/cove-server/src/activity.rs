@@ -1,6 +1,6 @@
 //! Channel read markers, typing and message search, ported from Node
 //! `routes/messages/activity.mjs` and `searchFilters.mjs`. Typing broadcasts
-//! stay in the Node hub.
+//! go through the local Rust hub.
 
 use crate::access::{account_plan, channel_for, member_timeout, signed_user, viewable_channel_ids};
 use crate::account::media_url;
@@ -398,6 +398,37 @@ pub(crate) async fn typing(
         Ok(_) => {}
         Err(db_error) => return db_fail(db_error, "timeout lookup"),
     }
+    let display_name: String = match sqlx::query_scalar(
+        "SELECT COALESCE(
+                  NULLIF((SELECT nickname FROM guild_members WHERE guild_id = $1 AND user_id = $2), ''),
+                  (SELECT display_name FROM users WHERE id = $2),
+                  ''
+                )",
+    )
+    .bind(&channel.guild_id)
+    .bind(&user_id)
+    .fetch_one(&pool)
+    .await
+    {
+        Ok(name) => name,
+        Err(db_error) => {
+            tracing::warn!(%db_error, "typing display name lookup failed");
+            String::new()
+        }
+    };
+    crate::realtime_bridge::broadcast_channel(
+        &state,
+        &channel.id,
+        &channel.guild_id,
+        json!({
+            "type": "typing",
+            "channelId": channel.id,
+            "userId": user_id,
+            "displayName": display_name,
+        }),
+        Some(&user_id),
+    )
+    .await;
     Json(json!({ "ok": true })).into_response()
 }
 

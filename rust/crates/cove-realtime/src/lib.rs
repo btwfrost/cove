@@ -5,9 +5,10 @@
 //! session cookie and bot token authentication, per-user and per-IP socket
 //! caps, the 25-second ping heartbeat with session revalidation, local socket
 //! registry and presence, `ready` snapshot, `heartbeat`, `ping`, `status` and
-//! `typing` frames, and close cleanup. Voice/RTC handlers, call rings, the bot
-//! gateway (`resume`, `ready` bot frame), multi-region bus forwarding and the
-//! Node hub broadcasts from HTTP routes are not ported yet.
+//! `typing` frames, and close cleanup. HTTP routes in `cove-server` broadcast
+//! through the same `Hub` (see `cove_server::realtime_bridge`). Voice/RTC
+//! handlers, call rings, the bot gateway (`resume`, `ready` bot frame) and
+//! multi-region bus forwarding are not ported yet.
 
 mod auth;
 mod hub;
@@ -107,6 +108,12 @@ impl RealtimeState {
 
     pub fn with_trust_forwarded(mut self, trust: bool) -> Self {
         self.trust_forwarded = trust;
+        self
+    }
+
+    /// Shares one hub with HTTP route handlers so writes reach open sockets.
+    pub fn with_hub(mut self, hub: Arc<Hub>) -> Self {
+        self.hub = hub;
         self
     }
 

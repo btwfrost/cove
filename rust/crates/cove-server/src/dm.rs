@@ -1,6 +1,7 @@
 //! Direct messages, groups, friends, blocks, invites and missed calls,
-//! ported from Node `dm.mjs`, `friends.mjs` and `routes/dms/*`. Realtime
-//! socket events, voice rooms and push delivery stay in the Node hub.
+//! ported from Node `dm.mjs`, `friends.mjs` and `routes/dms/*`. Message,
+//! typing and read events go through the local Rust hub; voice rooms, call
+//! signalling and push delivery stay in Node.
 
 use crate::access::{is_blocked_either, signed_user};
 use crate::account::media_url;
@@ -167,6 +168,16 @@ async fn open_dm(
 
 async fn public_user_json(row: &sqlx::postgres::PgRow) -> Result<Value, sqlx::Error> {
     Ok(serde_json::to_value(public_user(row)?).unwrap_or(Value::Null))
+}
+
+async fn display_name_of(pool: &PgPool, user_id: &str) -> String {
+    sqlx::query_scalar("SELECT display_name FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_default()
 }
 
 async fn user_json(pool: &PgPool, id: &str) -> Result<Option<Value>, sqlx::Error> {
@@ -1890,6 +1901,13 @@ pub(crate) async fn send_message(
         Ok(value) => value,
         Err(db_error) => return db_fail(db_error, "dm author lookup"),
     };
+    let author_value = author.unwrap_or(Value::Null);
+    let display_name = author_value
+        .get("displayName")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let lower_content = content.to_lowercase();
     let map = match media_map(&pool, &media_ids).await {
         Ok(map) => map,
         Err(db_error) => return db_fail(db_error, "dm media map"),
@@ -1904,7 +1922,132 @@ pub(crate) async fn send_message(
         media_id,
         media_ids: Some(media_ids.clone()),
     };
-    let message = shape_dm_message(&row, media_items(&media_ids, &map), author);
+    let message = shape_dm_message(
+        &row,
+        media_items(&media_ids, &map),
+        Some(author_value.clone()),
+    );
+    if recipient_replying {
+        if let Ok(member_ids) = dm_member_ids(&pool, &dm.id).await {
+            for member_id in member_ids {
+                if let Ok(view) = dm_payload(&pool, &dm, &member_id).await {
+                    crate::realtime_bridge::send_to_user(
+                        &state,
+                        &member_id,
+                        &json!({
+                            "type": "dm:change",
+                            "dmId": dm.id,
+                            "dm": view.get("dm").cloned().unwrap_or(Value::Null),
+                            "unread": view.get("unread").cloned().unwrap_or(json!(0)),
+                        }),
+                    );
+                }
+            }
+        }
+    }
+    let typing_stop = json!({
+        "type": "dm:typing",
+        "dmId": dm.id,
+        "userId": user_id,
+        "displayName": display_name,
+        "stop": true,
+    });
+    if dm.is_group {
+        if let Ok(member_ids) = dm_member_ids(&pool, &dm.id).await {
+            for member_id in member_ids {
+                if member_id != user_id {
+                    crate::realtime_bridge::send_to_user(&state, &member_id, &typing_stop);
+                }
+            }
+        }
+        let prefs: HashMap<String, (String, bool)> = sqlx::query_as::<_, (String, String, bool)>(
+            "SELECT user_id, level, sound FROM dm_notify_prefs WHERE dm_id = $1",
+        )
+        .bind(&dm.id)
+        .fetch_all(&pool)
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|(id, level, sound)| (id, (level, sound)))
+                .collect()
+        })
+        .unwrap_or_default();
+        let member_ids = dm_member_ids(&pool, &dm.id).await.unwrap_or_default();
+        let people: HashMap<String, (String, String)> =
+            sqlx::query_as::<_, (String, String, String)>(
+                "SELECT id, username, display_name FROM users WHERE id = ANY($1::text[])",
+            )
+            .bind(&member_ids)
+            .fetch_all(&pool)
+            .await
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|(id, username, display_name)| (id, (username, display_name)))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for member_id in member_ids {
+            let Ok(view) = dm_payload(&pool, &dm, &member_id).await else {
+                continue;
+            };
+            let (level, sound) = prefs
+                .get(&member_id)
+                .cloned()
+                .unwrap_or_else(|| ("all".to_string(), true));
+            let mentioned = people
+                .get(&member_id)
+                .is_some_and(|(username, display_name)| {
+                    !lower_content.is_empty()
+                        && (lower_content.contains(&format!("@{}", username.to_lowercase()))
+                            || lower_content.contains(&format!("@{}", display_name.to_lowercase())))
+                });
+            let muted = level == "none";
+            let silent = muted || !sound || (level == "mentions" && !mentioned);
+            crate::realtime_bridge::send_to_user(
+                &state,
+                &member_id,
+                &json!({
+                    "type": "dm:create",
+                    "dmId": dm.id,
+                    "message": &message,
+                    "author": &author_value,
+                    "dm": view.get("dm").cloned().unwrap_or(Value::Null),
+                    "unread": view.get("unread").cloned().unwrap_or(json!(0)),
+                    "silent": silent,
+                }),
+            );
+        }
+    } else {
+        let base = json!({
+            "type": "dm:create",
+            "dmId": dm.id,
+            "message": &message,
+            "author": &author_value,
+        });
+        crate::realtime_bridge::send_to_user(&state, &user_id, &base);
+        if let Some(peer_id) = other_member(&dm, &user_id) {
+            if dm.request_state == "pending" {
+                if let Ok(view) = dm_payload(&pool, &dm, &peer_id).await {
+                    crate::realtime_bridge::send_to_user(
+                        &state,
+                        &peer_id,
+                        &json!({
+                            "type": "dm:create",
+                            "dmId": dm.id,
+                            "message": &message,
+                            "author": &author_value,
+                            "dm": view.get("dm").cloned().unwrap_or(Value::Null),
+                            "unread": 0,
+                            "silent": true,
+                            "request": true,
+                        }),
+                    );
+                }
+            } else {
+                crate::realtime_bridge::send_to_user(&state, &peer_id, &base);
+            }
+        }
+    }
     (StatusCode::CREATED, Json(json!({ "message": message }))).into_response()
 }
 
@@ -1981,6 +2124,24 @@ pub(crate) async fn edit_message(
         media_ids: existing.media_ids.clone(),
     };
     let message = shape_dm_message(&row, media_items(&ids, &map), author);
+    let payload = json!({"type": "dm:update", "dmId": dm.id, "message": &message});
+    crate::realtime_bridge::send_to_user(&state, &user_id, &payload);
+    if dm.is_group {
+        if let Ok(member_ids) = dm_member_ids(&pool, &dm.id).await {
+            for member_id in member_ids {
+                if member_id != user_id {
+                    crate::realtime_bridge::send_to_user(&state, &member_id, &payload);
+                }
+            }
+        }
+    } else if let Some(peer_id) = other_member(&dm, &user_id) {
+        if !is_blocked_either(&pool, &user_id, Some(&peer_id))
+            .await
+            .unwrap_or(true)
+        {
+            crate::realtime_bridge::send_to_user(&state, &peer_id, &payload);
+        }
+    }
     Json(json!({ "message": message })).into_response()
 }
 
@@ -2031,6 +2192,52 @@ pub(crate) async fn delete_message(
     {
         return db_fail(db_error, "dm message delete");
     }
+    if dm.is_group {
+        if let Ok(member_ids) = dm_member_ids(&pool, &dm.id).await {
+            for member_id in member_ids {
+                let unread = match dm_payload(&pool, &dm, &member_id).await {
+                    Ok(view) => view.get("unread").cloned().unwrap_or(json!(0)),
+                    Err(_) => json!(0),
+                };
+                crate::realtime_bridge::send_to_user(
+                    &state,
+                    &member_id,
+                    &json!({
+                        "type": "dm:delete",
+                        "dmId": dm.id,
+                        "messageId": id,
+                        "authorId": author_id,
+                        "unread": unread,
+                    }),
+                );
+            }
+        }
+    } else {
+        let peer_id = other_member(&dm, &user_id);
+        let unread = match &peer_id {
+            Some(peer_id) => match dm_payload(&pool, &dm, peer_id).await {
+                Ok(view) => view.get("unread").cloned().unwrap_or(json!(0)),
+                Err(_) => json!(0),
+            },
+            None => json!(0),
+        };
+        let payload = json!({
+            "type": "dm:delete",
+            "dmId": dm.id,
+            "messageId": id,
+            "authorId": author_id,
+            "unread": unread,
+        });
+        crate::realtime_bridge::send_to_user(&state, &user_id, &payload);
+        if let Some(peer_id) = peer_id {
+            if !is_blocked_either(&pool, &user_id, Some(&peer_id))
+                .await
+                .unwrap_or(true)
+            {
+                crate::realtime_bridge::send_to_user(&state, &peer_id, &payload);
+            }
+        }
+    }
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -2067,6 +2274,30 @@ pub(crate) async fn read_dm(
     {
         return db_fail(db_error, "dm read upsert");
     }
+    if !dm.is_group {
+        if let Some(peer_id) = other_member(&dm, &user_id) {
+            if !is_blocked_either(&pool, &user_id, Some(&peer_id))
+                .await
+                .unwrap_or(true)
+            {
+                let at_json = if chosen.fract() == 0.0 {
+                    json!(chosen as i64)
+                } else {
+                    json!(chosen)
+                };
+                crate::realtime_bridge::send_to_user(
+                    &state,
+                    &peer_id,
+                    &json!({
+                        "type": "dm:read",
+                        "dmId": dm.id,
+                        "userId": user_id,
+                        "at": at_json,
+                    }),
+                );
+            }
+        }
+    }
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -2102,6 +2333,26 @@ pub(crate) async fn typing_dm(
                 "Wait for them to accept your message request.",
             );
         }
+    }
+    let display_name = display_name_of(&pool, &user_id).await;
+    let recipients: Vec<String> = if dm.is_group {
+        dm_member_ids(&pool, &dm.id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|member_id| member_id != &user_id)
+            .collect()
+    } else {
+        other_member(&dm, &user_id).into_iter().collect()
+    };
+    let payload = json!({
+        "type": "dm:typing",
+        "dmId": dm.id,
+        "userId": user_id,
+        "displayName": display_name,
+    });
+    for member_id in recipients {
+        crate::realtime_bridge::send_to_user(&state, &member_id, &payload);
     }
     Json(json!({ "ok": true })).into_response()
 }
