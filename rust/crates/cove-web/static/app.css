@@ -595,6 +595,12 @@ button, input, textarea { font: inherit; color: inherit; }
 
 .rail-home.rail-dm { background: var(--bg-panel); color: var(--text-soft); border: 0; cursor: pointer; }
 .rail-home.rail-dm:hover { background: var(--bg-input); color: #fff; }
+.rail-home.rail-add { background: var(--bg-panel); color: var(--text-soft); border: 0; cursor: pointer; }
+.rail-home.rail-add:hover { background: var(--bg-input); color: #fff; }
+.guild-header .icon-button { background: transparent; border: 0; color: var(--text-soft); cursor: pointer; font-size: 16px; padding: 4px 8px; border-radius: 7px; flex: 0 0 auto; }
+.guild-header .icon-button:hover { background: var(--bg-input); color: #fff; }
+[data-guild-invite-result] { margin-top: 10px; }
+[data-guild-invite-result] input { margin-bottom: 8px; }
 .user-panel button.icon-button {
   background: transparent;
   border: 0;

@@ -27,6 +27,7 @@
     "check:migrations": "node --env-file-if-exists=.env scripts/checks/migrations.mjs",
     "check:rust-migrations": "node --env-file-if-exists=.env scripts/checks/rust-migrations.mjs",
     "check:rust-account": "node --env-file-if-exists=.env scripts/checks/rust-account.mjs",
+    "check:rust-web": "node scripts/checks/rust-web-chat.mjs",
     "check:r2-backup": "node --env-file-if-exists=.env scripts/checks/r2-backup.mjs",
     "check:operator-recovery": "node --env-file-if-exists=.env scripts/checks/operator-recovery.mjs",
     "check:health": "node --test scripts/checks/mail-health.mjs scripts/checks/brevo-client.mjs",

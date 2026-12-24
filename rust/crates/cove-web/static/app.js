@@ -139,6 +139,19 @@
     alertBox.hidden = false;
   }
 
+  function nextTarget() {
+    var next = new URLSearchParams(window.location.search).get('next');
+    if (
+      !next ||
+      next.charAt(0) !== '/' ||
+      next.charAt(1) === '/' ||
+      next.indexOf('\\') !== -1
+    ) {
+      return '/app';
+    }
+    return next;
+  }
+
   function initAuth(mode) {
     var form = $('[data-auth-form]');
     if (!form) return;
@@ -211,7 +224,7 @@
             },
           });
           if (result && (result.user || result.ok)) {
-            window.location.href = '/app';
+            window.location.href = nextTarget();
             return;
           }
           showAuthAlert(alertBox, 'error', 'Could not verify that code.');
@@ -246,7 +259,7 @@
             body: { challenge: challenge, code: String(values.code || '').trim() },
           });
           if (result && (result.user || result.ok)) {
-            window.location.href = '/app';
+            window.location.href = nextTarget();
             return;
           }
           showAuthAlert(alertBox, 'error', 'Wrong code. Try again.');
@@ -275,19 +288,23 @@
           if (codeInput) codeInput.focus();
           return;
         }
+        var authNext = new URLSearchParams(window.location.search).get('next');
         if (result && result.verifyEmail) {
           var verifyName = encodeURIComponent(result.username || values.username || '');
-          window.location.href = '/verify-email?username=' + verifyName;
+          var verifyEmailUrl = '/verify-email?username=' + verifyName;
+          if (authNext) verifyEmailUrl += '&next=' + encodeURIComponent(authNext);
+          window.location.href = verifyEmailUrl;
           return;
         }
         if (result && result.verify) {
           var verifyUrl = '/verify-email?username=' + encodeURIComponent(values.username || '');
           if (result.debugCode) verifyUrl += '&code=' + encodeURIComponent(result.debugCode);
+          if (authNext) verifyUrl += '&next=' + encodeURIComponent(authNext);
           window.location.href = verifyUrl;
           return;
         }
         if (result && (result.user || result.ok)) {
-          window.location.href = '/app';
+          window.location.href = nextTarget();
           return;
         }
         showAuthAlert(alertBox, 'error', 'Could not sign in.');
@@ -536,6 +553,12 @@
         }
         rail.appendChild(pill);
       });
+      var addButton = el('button', 'rail-home rail-add', '+');
+      addButton.type = 'button';
+      addButton.title = 'Create or join a server';
+      addButton.setAttribute('aria-label', 'Create or join a server');
+      addButton.setAttribute('data-open-guild-modal', '');
+      rail.appendChild(addButton);
     }
 
     function dmTitle(dm) {
@@ -2477,6 +2500,313 @@
       if (modal) modal.hidden = true;
     }
 
+    function showGuildAlert(kind, message) {
+      var box = $('[data-guild-alert]');
+      if (!box) return;
+      box.className = 'auth-alert ' + kind;
+      box.textContent = message || '';
+      box.hidden = !message;
+    }
+
+    function openGuildModal() {
+      var modal = $('[data-guild-modal]');
+      if (!modal) return;
+      var createForm = $('[data-guild-create]', modal);
+      if (createForm) createForm.reset();
+      var joinForm = $('[data-guild-join]', modal);
+      if (joinForm) joinForm.reset();
+      var channelForm = $('[data-guild-channel-create]', modal);
+      if (channelForm) channelForm.reset();
+      var result = $('[data-guild-invite-result]', modal);
+      if (result) result.hidden = true;
+      var link = $('[data-guild-invite-link]', modal);
+      if (link) link.value = '';
+      var guild = activeGuild();
+      var manage = $('[data-guild-manage]', modal);
+      if (manage) manage.hidden = !guild;
+      if (guild) {
+        var renameName = $('[data-guild-rename] input[name="name"]', modal);
+        if (renameName) renameName.value = guild.name || '';
+      }
+      showGuildAlert('notice', '');
+      modal.hidden = false;
+      var first = $('[data-guild-create] input[name="name"]', modal);
+      if (first && !guild) first.focus();
+    }
+
+    function closeGuildModal() {
+      var modal = $('[data-guild-modal]');
+      if (modal) modal.hidden = true;
+    }
+
+    function extractInviteCode(value) {
+      var text = String(value || '').trim();
+      if (!text) return '';
+      if (/^[0-9a-fA-F]{16}$/.test(text)) return text.toLowerCase();
+      var match = text.match(/\/(?:invite|i)\/([0-9a-fA-F]{16})(?:[\/?#]|$)/);
+      if (match) return match[1].toLowerCase();
+      match = text.match(/(?:^|[?&])(?:invite|code)=([0-9a-fA-F]{16})(?:[&#]|$)/);
+      if (match) return match[1].toLowerCase();
+      match = text.match(/([0-9a-fA-F]{16})/);
+      return match ? match[1].toLowerCase() : '';
+    }
+
+    function adoptGuild(guild) {
+      if (!guild || !guild.id) return;
+      var index = -1;
+      for (var i = 0; i < state.guilds.length; i += 1) {
+        if (state.guilds[i].id === guild.id) {
+          index = i;
+          break;
+        }
+      }
+      var existing = index >= 0 ? state.guilds[index] : null;
+      if (existing) {
+        Object.keys(guild).forEach(function (key) {
+          existing[key] = guild[key];
+        });
+      } else {
+        state.guilds.push(guild);
+      }
+      (guild.members || []).forEach(function (member) {
+        if (member && member.id) {
+          state.membersById[member.id] = member;
+          rememberUser(member);
+        }
+      });
+    }
+
+    function guildInviteLink(code) {
+      return window.location.origin + '/invite/' + encodeURIComponent(code);
+    }
+
+    function copyGuildInviteLink() {
+      var link = $('[data-guild-invite-link]');
+      if (!link || !link.value) return;
+      var value = link.value;
+      function copied() {
+        pushToast('Invite link copied.', 'success');
+      }
+      function fallback() {
+        link.focus();
+        link.select();
+        try {
+          if (document.execCommand && document.execCommand('copy')) copied();
+          else showGuildAlert('notice', 'Select the link and copy it.');
+        } catch (error) {
+          showGuildAlert('notice', 'Select the link and copy it.');
+        }
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(value).then(copied, fallback);
+      } else {
+        fallback();
+      }
+    }
+
+    function wireGuildModal() {
+      var modal = $('[data-guild-modal]');
+      if (!modal) return;
+      var createForm = $('[data-guild-create]', modal);
+      if (createForm) {
+        createForm.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          var nameInput = $('input[name="name"]', createForm);
+          var name = String(nameInput ? nameInput.value : '').trim();
+          if (!name) {
+            showGuildAlert('error', 'Give the server a name.');
+            return;
+          }
+          var submit = $('button[type="submit"]', createForm);
+          if (submit) submit.disabled = true;
+          try {
+            var result = await api('/api/guilds', { method: 'POST', body: { name: name } });
+            if (!result || !result.guild) throw new Error('Server creation failed.');
+            adoptGuild(result.guild);
+            state.view = 'guild';
+            closeGuildModal();
+            selectGuild(result.guild.id);
+            pushToast('Server created.', 'success');
+          } catch (error) {
+            showGuildAlert('error', error.message || 'Could not create the server.');
+          } finally {
+            if (submit) submit.disabled = false;
+          }
+        });
+      }
+      var joinForm = $('[data-guild-join]', modal);
+      if (joinForm) {
+        joinForm.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          var codeInput = $('input[name="invite"]', joinForm);
+          var code = extractInviteCode(codeInput ? codeInput.value : '');
+          if (!code) {
+            showGuildAlert('error', 'Enter an invite code or link.');
+            return;
+          }
+          var submit = $('button[type="submit"]', joinForm);
+          if (submit) submit.disabled = true;
+          try {
+            var result = await api('/api/invites/' + encodeURIComponent(code), {
+              method: 'POST',
+              body: {},
+            });
+            if (!result || !result.guild) throw new Error('Could not join the server.');
+            adoptGuild(result.guild);
+            state.view = 'guild';
+            closeGuildModal();
+            selectGuild(result.guild.id);
+            pushToast('Joined the server.', 'success');
+          } catch (error) {
+            showGuildAlert('error', error.message || 'Could not join the server.');
+          } finally {
+            if (submit) submit.disabled = false;
+          }
+        });
+      }
+      var renameForm = $('[data-guild-rename]', modal);
+      if (renameForm) {
+        renameForm.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          var guild = activeGuild();
+          if (!guild) {
+            showGuildAlert('error', 'Pick a server first.');
+            return;
+          }
+          var nameInput = $('input[name="name"]', renameForm);
+          var name = String(nameInput ? nameInput.value : '').trim();
+          if (!name) {
+            showGuildAlert('error', 'Give the server a name.');
+            return;
+          }
+          var submit = $('button[type="submit"]', renameForm);
+          if (submit) submit.disabled = true;
+          try {
+            var result = await api('/api/guilds/' + encodeURIComponent(guild.id), {
+              method: 'PATCH',
+              body: { name: name },
+            });
+            if (result && result.guild) adoptGuild(result.guild);
+            else guild.name = name;
+            renderGuildRail();
+            renderChannels();
+            renderChatHeader();
+            showGuildAlert('notice', 'Server name saved.');
+          } catch (error) {
+            showGuildAlert('error', error.message || 'Could not rename the server.');
+          } finally {
+            if (submit) submit.disabled = false;
+          }
+        });
+      }
+      var channelForm = $('[data-guild-channel-create]', modal);
+      if (channelForm) {
+        channelForm.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          var guild = activeGuild();
+          if (!guild) {
+            showGuildAlert('error', 'Pick a server first.');
+            return;
+          }
+          var nameInput = $('input[name="name"]', channelForm);
+          var typeInput = $('select[name="type"]', channelForm);
+          var name = String(nameInput ? nameInput.value : '').trim();
+          var type = typeInput ? typeInput.value : 'text';
+          if (!name) {
+            showGuildAlert('error', 'Give the channel a name.');
+            return;
+          }
+          var submit = $('button[type="submit"]', channelForm);
+          if (submit) submit.disabled = true;
+          try {
+            var result = await api('/api/guilds/' + encodeURIComponent(guild.id) + '/channels', {
+              method: 'POST',
+              body: { name: name, type: type },
+            });
+            if (!result || !result.channel) throw new Error('Channel creation failed.');
+            if (!Array.isArray(guild.channels)) guild.channels = [];
+            guild.channels.push(result.channel);
+            closeGuildModal();
+            state.view = 'guild';
+            selectChannel(result.channel.id);
+            pushToast('Channel created.', 'success');
+          } catch (error) {
+            showGuildAlert('error', error.message || 'Could not create the channel.');
+          } finally {
+            if (submit) submit.disabled = false;
+          }
+        });
+      }
+      var shareButton = $('[data-guild-share-invite]', modal);
+      if (shareButton) {
+        shareButton.addEventListener('click', async function () {
+          var guild = activeGuild();
+          if (!guild) {
+            showGuildAlert('error', 'Pick a server first.');
+            return;
+          }
+          shareButton.disabled = true;
+          try {
+            var result = await api('/api/guilds/' + encodeURIComponent(guild.id) + '/invite', {
+              method: 'POST',
+              body: {},
+            });
+            var code = result && result.code ? String(result.code) : '';
+            if (!code) throw new Error('The server did not return an invite code.');
+            var link = $('[data-guild-invite-link]', modal);
+            if (link) link.value = guildInviteLink(code);
+            var box = $('[data-guild-invite-result]', modal);
+            if (box) box.hidden = false;
+            showGuildAlert('notice', '');
+          } catch (error) {
+            showGuildAlert('error', error.message || 'Could not create an invite link.');
+          } finally {
+            shareButton.disabled = false;
+          }
+        });
+      }
+      var copyButton = $('[data-copy-invite-link]', modal);
+      if (copyButton) {
+        copyButton.addEventListener('click', function () {
+          copyGuildInviteLink();
+        });
+      }
+      var leaveButton = $('[data-guild-leave]', modal);
+      if (leaveButton) {
+        leaveButton.addEventListener('click', async function () {
+          var guild = activeGuild();
+          if (!guild) return;
+          if (!window.confirm('Leave ' + (guild.name || 'this server') + '?')) return;
+          leaveButton.disabled = true;
+          try {
+            await api('/api/guilds/' + encodeURIComponent(guild.id) + '/leave', {
+              method: 'POST',
+              body: {},
+            });
+            state.guilds = state.guilds.filter(function (entry) {
+              return entry.id !== guild.id;
+            });
+            state.activeGuildId = null;
+            state.activeChannelId = null;
+            state.messages = [];
+            state.sidePanel = null;
+            closeGuildModal();
+            state.view = 'guild';
+            if (state.guilds.length) selectGuild(state.guilds[0].id);
+            else {
+              history.replaceState(null, '', '/app');
+              renderAll();
+            }
+            pushToast('Left the server.', 'success');
+          } catch (error) {
+            showGuildAlert('error', error.message || 'Could not leave the server.');
+          } finally {
+            leaveButton.disabled = false;
+          }
+        });
+      }
+    }
+
     function signOut() {
       state.closed = true;
       api('/api/auth/logout', { method: 'POST' })
@@ -2733,8 +3063,10 @@
       Object.keys(incomingPoll).forEach(function (key) {
         merged[key] = incomingPoll[key];
       });
+      // A public poll update omits `myVote`, so keep the local choice. An
+      // explicit null means this user removed their vote and must clear it.
       if (
-        (merged.myVote === undefined || merged.myVote === null) &&
+        !Object.prototype.hasOwnProperty.call(incomingPoll, 'myVote') &&
         previousPoll &&
         previousPoll.myVote !== undefined &&
         previousPoll.myVote !== null
@@ -6272,6 +6604,22 @@
           closeSettings();
           return;
         }
+        var openGuildModalButton = target.closest('[data-open-guild-modal]');
+        if (openGuildModalButton) {
+          event.preventDefault();
+          openGuildModal();
+          return;
+        }
+        var closeGuildModalButton = target.closest('[data-close-guild-modal]');
+        if (closeGuildModalButton) {
+          event.preventDefault();
+          closeGuildModal();
+          return;
+        }
+        if (target.hasAttribute && target.hasAttribute('data-guild-modal')) {
+          closeGuildModal();
+          return;
+        }
         var settingsLogout = target.closest('[data-settings-logout]');
         if (settingsLogout) {
           event.preventDefault();
@@ -6353,8 +6701,15 @@
           var form = target.closest('[data-thread-form]');
           if (form) sendThreadReply(form);
         }
-        if (event.key === 'Escape' && state.sidePanel && !(target && target.closest && target.closest('[data-settings-modal]'))) {
-          closeSidePanel();
+        if (event.key === 'Escape') {
+          var guildModal = $('[data-guild-modal]');
+          if (guildModal && !guildModal.hidden) {
+            closeGuildModal();
+            return;
+          }
+          var settingsModal = $('[data-settings-modal]');
+          if (settingsModal && !settingsModal.hidden) return;
+          if (state.sidePanel) closeSidePanel();
         }
       });
 
@@ -6440,6 +6795,7 @@
 
     async function boot() {
       wireEvents();
+      wireGuildModal();
       $all('[data-server-notice]').forEach(function (node) {
         if (node.parentNode) node.parentNode.removeChild(node);
       });
@@ -6454,7 +6810,8 @@
         data = await api(bootPath);
       } catch (error) {
         if (error.status === 401) {
-          window.location.href = '/login';
+          var here = window.location.pathname + window.location.search;
+          window.location.href = '/login?next=' + encodeURIComponent(here);
           return;
         }
         showNotice(error.message || 'Could not load Cove.');
@@ -6507,6 +6864,12 @@
         if (wantedHangout) state.activeHangoutId = wantedHangout;
       }
       renderAll();
+      var wantedInvite = bootParams.get('invite');
+      if (wantedInvite) {
+        openGuildModal();
+        var inviteInput = $('[data-guild-join] input[name="invite"]');
+        if (inviteInput) inviteInput.value = wantedInvite;
+      }
       if (state.view === 'dms') {
         await loadDms();
         if (state.activeDmId && findDmEntry(state.activeDmId)) {

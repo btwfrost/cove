@@ -28,6 +28,24 @@ confirmation, a short password, a new-password sign-in, session deletion,
 `--clear-2fa`, and closure of a live socket. It needs `DATABASE_URL` and
 removes the database afterwards.
 
+## `rust-web-chat.mjs` — committed Playwright check for the Rust web client
+
+```bash
+(cd rust && cargo build -p cove-server)
+DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres npm run check:rust-web
+```
+
+The script uses the built Rust server (`rust/target/debug/cove-server`) and
+builds nothing itself. It starts the server on a free port with its own
+throwaway PostgreSQL database, registers two users, and opens Chromium. It
+checks server create/rename/invite/leave, channel creation, a signed-out
+recipient opening the invite link through login to join, live multi-user
+messages and reactions, inline replies, threads with draft preservation, pins,
+saved messages, search and older-history jump, polls with live public counts
+and private votes, vote removal, and no browser errors. CI's `rust` job installs
+Playwright Chromium and runs it after building `cove-server`. A local Postgres
+URL is used as-is; a remote one needs `COVE_UI_TEST=1`.
+
 ## `ui-followups.mjs` — browser checks for the main signed-in flows
 
 ```bash

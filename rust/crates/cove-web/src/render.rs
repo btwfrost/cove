@@ -352,7 +352,7 @@ fn render_guild_rail(shell: &AppShell) -> String {
             active_id == Some(guild.id.as_str()),
         ));
     }
-    out.push_str("</nav>");
+    out.push_str("  <button class=\"rail-home rail-add\" type=\"button\" title=\"Create or join a server\" aria-label=\"Create or join a server\" data-open-guild-modal>+</button>\n</nav>");
     out
 }
 
@@ -429,6 +429,7 @@ fn render_channel_sidebar(shell: &AppShell) -> String {
       <h1 data-guild-name>{}</h1>
       <div class=\"guild-meta\" data-guild-meta>{} member{}</div>
     </div>
+    <button class=\"icon-button guild-menu-button\" type=\"button\" title=\"Server menu\" aria-label=\"Server menu\" data-open-guild-modal>⋯</button>
   </div>
   <div class=\"sidebar-nav\" role=\"tablist\" aria-label=\"Sections\">
     <button type=\"button\" class=\"sidebar-nav-button active\" data-view-guild>Servers</button>
@@ -831,6 +832,47 @@ pub fn render_app_shell(shell: &AppShell) -> String {
       <div class="settings-actions"><button class="button ghost" type="button" data-settings-logout>Sign out</button></div>
     </section>
   </div>"##;
+    let guild_modal = r##"<div class="settings-overlay" data-guild-modal hidden>
+    <section class="settings-panel" role="dialog" aria-modal="true" aria-label="Servers">
+      <header class="settings-head">
+        <h2>Servers</h2>
+        <button class="icon-button" type="button" aria-label="Close servers" data-close-guild-modal>✕</button>
+      </header>
+      <div class="auth-alert" role="status" data-guild-alert hidden></div>
+      <form class="settings-form" data-guild-create>
+        <h3>Create a server</h3>
+        <div class="field"><label for="guild-create-name">Server name</label><input id="guild-create-name" name="name" type="text" maxlength="100" required></div>
+        <button class="button" type="submit">Create server</button>
+      </form>
+      <form class="settings-form" data-guild-join>
+        <h3>Join a server</h3>
+        <div class="field"><label for="guild-join-code">Invite code or link</label><input id="guild-join-code" name="invite" type="text" maxlength="300" required></div>
+        <button class="button" type="submit">Join server</button>
+      </form>
+      <div data-guild-manage hidden>
+        <form class="settings-form" data-guild-rename>
+          <h3>Current server</h3>
+          <div class="field"><label for="guild-rename-name">Server name</label><input id="guild-rename-name" name="name" type="text" maxlength="100" required></div>
+          <button class="button" type="submit">Save name</button>
+        </form>
+        <form class="settings-form" data-guild-channel-create>
+          <h3>Create a channel</h3>
+          <div class="field"><label for="guild-channel-type">Channel type</label><select id="guild-channel-type" name="type"><option value="text">Text</option><option value="voice">Voice</option><option value="stage">Stage</option><option value="forum">Forum</option></select></div>
+          <div class="field"><label for="guild-channel-name">Channel name</label><input id="guild-channel-name" name="name" type="text" maxlength="100" required></div>
+          <button class="button" type="submit">Create channel</button>
+        </form>
+        <div class="settings-form" data-guild-invite-section>
+          <h3>Invite people</h3>
+          <button class="button ghost" type="button" data-guild-share-invite>Create invite link</button>
+          <div data-guild-invite-result hidden>
+            <div class="field"><label for="guild-invite-link">Invite link</label><input id="guild-invite-link" type="text" readonly data-guild-invite-link></div>
+            <button class="button ghost" type="button" data-copy-invite-link>Copy link</button>
+          </div>
+        </div>
+        <div class="settings-actions"><button class="button ghost" type="button" data-guild-leave>Leave server</button></div>
+      </div>
+    </section>
+  </div>"##;
     format!(
         "<!doctype html>
 <html lang=\"en\">
@@ -858,6 +900,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
   {}
   <div class=\"toast-stack\" data-toast-stack aria-live=\"polite\"></div>
   {settings}
+  {guild_modal}
 </div>
 <script src=\"/assets/app.js\" defer></script>
 </body>
@@ -876,6 +919,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         render_chat_header(shell),
         render_composer(channel_name),
         render_member_sidebar(shell),
+        guild_modal = guild_modal,
         site = escape_html(&shell.site_name)
     )
 }

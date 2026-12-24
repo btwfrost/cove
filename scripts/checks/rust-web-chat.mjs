@@ -1,0 +1,667 @@
+// Committed Playwright check for the Rust web client's chat and server flows.
+//
+// Creates a throwaway Postgres database, starts the built Rust server, opens
+// two real browser sessions, and checks:
+// - creating, renaming, inviting to, joining, and leaving a server;
+// - creating a channel and sending messages between two users;
+// - reactions, inline replies, threads with draft preservation, pins, saved
+//   messages, search and jump, and older-history backfill;
+// - polls created through the UI, live public counts for both users, private
+//   vote state, vote removal, and a second vote.
+//
+// Run locally with a local test database:
+//   DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres \
+//   node scripts/checks/rust-web-chat.mjs
+// A remote database needs COVE_UI_TEST=1 so a stray environment cannot create
+// or drop a database on a live site by accident.
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium, request } from 'playwright';
+import pg from 'pg';
+import { freePort } from './free-port.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+const LOCAL = /@(localhost|127\.0\.0\.1|\[::1\])(:|\/)/;
+const PASSWORD = 'Cove-rust-web-check-2026';
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+let checks = 0;
+
+function note(message) {
+  checks += 1;
+  console.log(`ok ${checks} - ${message}`);
+}
+
+function serverBinary() {
+  const name = process.platform === 'win32' ? 'cove-server.exe' : 'cove-server';
+  return path.join(ROOT, 'rust', 'target', 'debug', name);
+}
+
+async function createThrowawayDatabase() {
+  const databaseUrl = String(process.env.DATABASE_URL ?? '').trim();
+  if (!databaseUrl) {
+    throw new Error(
+      'DATABASE_URL is not set. Set DATABASE_URL to a local test Postgres.',
+    );
+  }
+  if (!LOCAL.test(databaseUrl) && process.env.COVE_UI_TEST !== '1') {
+    throw new Error(
+      'DATABASE_URL is not local. Set COVE_UI_TEST=1 to allow a throwaway check database there.',
+    );
+  }
+  const dbName = `cove_rust_web_${process.pid}_${Date.now().toString(36)}`;
+  const testUrl = new URL(databaseUrl);
+  testUrl.pathname = `/${dbName}`;
+  const admin = new pg.Client({ connectionString: databaseUrl });
+  await admin.connect();
+  await admin.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`);
+  await admin.query(`CREATE DATABASE "${dbName}"`);
+  return { admin, dbName, testUrl: testUrl.toString() };
+}
+
+async function startRustServer(testUrl) {
+  const binary = serverBinary();
+  if (!fs.existsSync(binary)) {
+    throw new Error(`Rust server binary not found: ${binary}. Run cargo build -p cove-server first.`);
+  }
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  let log = '';
+  const child = spawn(binary, [], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      DATABASE_URL: testUrl,
+      HOST: '127.0.0.1',
+      COVE_PORT: String(port),
+      PORT: String(port),
+      SITE_ORIGIN: base,
+      NODE_ENV: 'test',
+      ALLOW_SIGNUP: 'true',
+      COVE_EMAIL_DEBUG: '1',
+      BREVO_API_KEY: '',
+      TURNSTILE_SECRET_KEY: '',
+      TURNSTILE_SITE_KEY: '',
+      COVE_RATE_LIMIT: 'off',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', (chunk) => {
+    log += String(chunk);
+  });
+  child.stderr.on('data', (chunk) => {
+    log += String(chunk);
+  });
+  child.on('error', (error) => {
+    log += `spawn error: ${error.message}\n`;
+  });
+  let ready = false;
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    if (child.exitCode !== null) break;
+    try {
+      const response = await fetch(`${base}/api/status`);
+      if (response.ok) {
+        ready = true;
+        break;
+      }
+    } catch {
+      /* still starting */
+    }
+    await sleep(100);
+  }
+  if (!ready) {
+    child.kill();
+    throw new Error(`the Rust check server did not start:\n${log.slice(-3000)}`);
+  }
+  return { child, base, log: () => log };
+}
+
+async function stopAll(server, database) {
+  if (server?.child && server.child.exitCode === null) {
+    const exited = new Promise((resolve) => server.child.once('exit', resolve));
+    server.child.kill('SIGTERM');
+    await Promise.race([exited, sleep(2000)]);
+    if (server.child.exitCode === null) server.child.kill('SIGKILL');
+  }
+  if (database?.admin) {
+    await database.admin
+      .query(`DROP DATABASE IF EXISTS "${database.dbName}" WITH (FORCE)`)
+      .catch(() => undefined);
+    await database.admin.end().catch(() => undefined);
+  }
+}
+
+async function registerUser(base, username, displayName) {
+  const api = await request.newContext({ baseURL: base });
+  const email = `${username}@example.test`;
+  let response = await api.post('/api/auth/register', {
+    data: { username, displayName, email, password: PASSWORD },
+  });
+  let body = await response.json();
+  if (!response.ok()) {
+    throw new Error(`register ${username} failed (${response.status()}): ${JSON.stringify(body)}`);
+  }
+  if (body.verify) {
+    response = await api.post('/api/auth/verify-email', {
+      data: { username, code: body.debugCode },
+    });
+    body = await response.json();
+    if (!response.ok()) {
+      throw new Error(`verify ${username} failed (${response.status()}): ${JSON.stringify(body)}`);
+    }
+  }
+  const state = await api.storageState();
+  await api.dispose().catch(() => undefined);
+  return { state, username, email, displayName };
+}
+
+async function attachPage(browser, base, user, label) {
+  const context = await browser.newContext({
+    baseURL: base,
+    ...(user ? { storageState: user.state } : {}),
+    viewport: { width: 1280, height: 900 },
+  });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (error) => errors.push(`${label}: ${error.message}`));
+  page.on('console', (message) => {
+    if (message.type() === 'error') {
+      const text = message.text();
+      const source = message.location().url || '';
+      if (/favicon/i.test(text)) return;
+      // A signed-out invite link intentionally probes /api/bootstrap once and
+      // is sent to the login page before the invite is joined.
+      if (text.includes('401') && source.includes('/api/bootstrap')) return;
+      errors.push(`${label} console: ${text}`);
+    }
+  });
+  return { context, page, errors };
+}
+
+async function newPage(browser, base, user, label) {
+  const opened = await attachPage(browser, base, user, label);
+  await opened.page.goto('/app');
+  await opened.page.locator('[data-cove-app]').waitFor({ state: 'visible', timeout: 20000 });
+  await opened.page.locator('[data-guild-name]').waitFor({ state: 'visible', timeout: 20000 });
+  return opened;
+}
+
+async function waitGuildName(page, name) {
+  await page.waitForFunction(
+    (wanted) => {
+      const node = document.querySelector('[data-guild-name]');
+      return Boolean(node && node.textContent.trim() === wanted);
+    },
+    name,
+    { timeout: 15000 },
+  );
+}
+
+async function waitChannelName(page, name) {
+  await page.waitForFunction(
+    (wanted) => {
+      const node = document.querySelector('[data-chat-header] .chat-title h2');
+      return Boolean(node && node.textContent.trim() === wanted);
+    },
+    name,
+    { timeout: 15000 },
+  );
+}
+
+async function openGuildModal(page) {
+  const modal = page.locator('[data-guild-modal]');
+  if (await modal.isHidden()) {
+    await page.locator('.guild-header [data-open-guild-modal]').click();
+    await modal.waitFor({ state: 'visible', timeout: 10000 });
+  }
+  return modal;
+}
+
+async function openGuildModalFromRail(page) {
+  const modal = page.locator('[data-guild-modal]');
+  await page.locator('[data-guild-rail] [data-open-guild-modal]').click();
+  await modal.waitFor({ state: 'visible', timeout: 10000 });
+  return modal;
+}
+
+async function selectTextChannel(page, channelName) {
+  const row = page.locator('[data-channel-list] .channel-row').filter({ hasText: channelName }).first();
+  await row.waitFor({ state: 'visible', timeout: 15000 });
+  await row.click();
+  await waitChannelName(page, channelName);
+}
+
+async function sendMessage(page, text) {
+  await page.locator('[data-composer-input]').fill(text);
+  await page.locator('[data-composer] [data-send-button]').click();
+}
+
+async function waitMessage(page, text, timeout = 15000) {
+  const message = page.locator('.message').filter({ hasText: text }).first();
+  await message.waitFor({ state: 'visible', timeout });
+  return message;
+}
+
+async function until(fn, timeout = 15000, step = 150) {
+  const end = Date.now() + timeout;
+  let lastError = null;
+  while (Date.now() < end) {
+    try {
+      if (await fn()) return true;
+    } catch (error) {
+      lastError = error;
+    }
+    await sleep(step);
+  }
+  if (lastError) throw lastError;
+  return false;
+}
+
+async function main() {
+  const database = await createThrowawayDatabase();
+  let server = null;
+  let browser = null;
+  let owner = null;
+  let member = null;
+  try {
+    server = await startRustServer(database.testUrl);
+    const base = server.base;
+    const suffix = `${process.pid.toString(36)}${Date.now().toString(36)}`.slice(-8);
+    const ownerUser = await registerUser(base, `own_${suffix}`, 'Owner Check');
+    const memberUser = await registerUser(base, `mem_${suffix}`, 'Member Check');
+    note('two test accounts registered on the Rust server');
+
+    browser = await chromium.launch();
+    owner = await newPage(browser, base, ownerUser, 'owner');
+    const ownerPage = owner.page;
+
+    // Create, rename, invite, and join a server through the Rust web UI.
+    const serverName = `PW Server ${suffix}`;
+    const renamedServer = `PW Server Renamed ${suffix}`;
+    const channelName = `pw-chat-${suffix}`;
+    const modal = await openGuildModalFromRail(ownerPage);
+    await modal.locator('[data-guild-create] input[name="name"]').fill(serverName);
+    await modal.locator('[data-guild-create] button[type="submit"]').click();
+    await modal.waitFor({ state: 'hidden', timeout: 15000 });
+    await waitGuildName(ownerPage, serverName);
+    await waitChannelName(ownerPage, 'welcome');
+    note('owner created a server through the web UI');
+
+    await openGuildModal(ownerPage);
+    await modal.locator('[data-guild-channel-create] select[name="type"]').selectOption('text');
+    await modal.locator('[data-guild-channel-create] input[name="name"]').fill(channelName);
+    await modal.locator('[data-guild-channel-create] button[type="submit"]').click();
+    await modal.waitFor({ state: 'hidden', timeout: 15000 });
+    await waitChannelName(ownerPage, channelName);
+    note('owner created a text channel through the web UI');
+
+    const voiceChannelName = `pw-voice-${suffix}`;
+    await openGuildModal(ownerPage);
+    await modal.locator('[data-guild-channel-create] select[name="type"]').selectOption('voice');
+    await modal.locator('[data-guild-channel-create] input[name="name"]').fill(voiceChannelName);
+    await modal.locator('[data-guild-channel-create] button[type="submit"]').click();
+    await modal.waitFor({ state: 'hidden', timeout: 15000 });
+    await waitChannelName(ownerPage, voiceChannelName);
+    assert.equal(
+      await ownerPage.locator('[data-channel-list] .channel-row.active').getAttribute('data-channel-type'),
+      'voice',
+    );
+    await selectTextChannel(ownerPage, channelName);
+    const channelId = await ownerPage.locator('.channel-row.active').getAttribute('data-channel-id');
+    assert.ok(channelId, 'active channel id');
+    note('owner created a voice channel and returned to the text channel');
+
+    await openGuildModal(ownerPage);
+    await modal.locator('[data-guild-rename] input[name="name"]').fill(renamedServer);
+    await modal.locator('[data-guild-rename] button[type="submit"]').click();
+    await modal.locator('[data-guild-alert]').filter({ hasText: 'Server name saved.' }).waitFor({
+      state: 'visible',
+      timeout: 10000,
+    });
+    await waitGuildName(ownerPage, renamedServer);
+    assert.ok(
+      await until(async () =>
+        ownerPage
+          .locator('[data-guild-rail] .guild-pill')
+          .evaluateAll(
+            (nodes, wanted) => nodes.some((node) => node.getAttribute('title') === wanted),
+            renamedServer,
+          ),
+      ),
+      'renamed server appears in the rail',
+    );
+    note('owner renamed the server through the web UI');
+
+    await modal.locator('[data-guild-share-invite]').click();
+    await modal.locator('[data-guild-invite-result]').waitFor({ state: 'visible', timeout: 10000 });
+    const inviteLink = await modal.locator('[data-guild-invite-link]').inputValue();
+    const inviteMatch = inviteLink.match(/\/invite\/([0-9a-f]{16})$/);
+    assert.ok(inviteMatch, `invite link shape: ${inviteLink}`);
+    assert.ok(inviteLink.startsWith(base), 'invite link uses the site origin');
+    await ownerPage.keyboard.press('Escape');
+    await modal.waitFor({ state: 'hidden', timeout: 10000 });
+    note('owner created an invite link and closed the server dialog with Escape');
+
+    // Open the copied invite link in a signed-out browser and sign in as the
+    // second account; the login round trip must return to the join dialog.
+    member = await attachPage(browser, base, null, 'member');
+    const memberPage = member.page;
+    await memberPage.goto(inviteLink);
+    await memberPage
+      .locator('[data-auth-form][data-auth-mode="login"]')
+      .waitFor({ state: 'visible', timeout: 15000 });
+    assert.match(memberPage.url(), /\/login\?next=/);
+    await memberPage.locator('[data-auth-form] input[name="username"]').fill(memberUser.username);
+    await memberPage.locator('[data-auth-form] input[name="password"]').fill(PASSWORD);
+    await memberPage.locator('[data-auth-form] button[type="submit"]').click();
+    await memberPage.waitForURL(
+      (url) => url.pathname === '/app' && url.searchParams.get('invite') === inviteMatch[1],
+      { timeout: 15000 },
+    );
+    await memberPage.locator('[data-cove-app]').waitFor({ state: 'visible', timeout: 20000 });
+    await memberPage.locator('[data-guild-name]').waitFor({ state: 'visible', timeout: 20000 });
+    const memberModal = memberPage.locator('[data-guild-modal]');
+    await memberModal.waitFor({ state: 'visible', timeout: 15000 });
+    assert.equal(
+      await memberModal.locator('[data-guild-join] input[name="invite"]').inputValue(),
+      inviteMatch[1],
+    );
+    await memberModal.locator('[data-guild-join] button[type="submit"]').click();
+    await memberModal.waitFor({ state: 'hidden', timeout: 15000 });
+    await waitGuildName(memberPage, renamedServer);
+    assert.ok(
+      await memberPage.locator('[data-channel-list] .channel-row').filter({ hasText: channelName }).count(),
+      'member sees the new server channel',
+    );
+    note('signed-out invite link opened login, returned to the join dialog, and joined');
+
+    await selectTextChannel(memberPage, channelName);
+    assert.ok(
+      (await ownerPage.locator('.channel-row.active').getAttribute('data-channel-id')) === channelId,
+      'owner still has the channel selected',
+    );
+    await ownerPage.locator('[data-composer-input]').waitFor({ state: 'visible' });
+
+    // Seed enough history that the oldest message needs an older page fetch.
+    // Direct inserts avoid the per-user message rate limit and are enough for
+    // the search-and-jump page backfill check.
+    const oldMarker = `oldest-page-${suffix}-marker`;
+    const seedDb = new pg.Client({ connectionString: database.testUrl });
+    await seedDb.connect();
+    try {
+      const ownerRow = await seedDb.query('SELECT id FROM users WHERE username = $1', [
+        ownerUser.username,
+      ]);
+      const ownerId = ownerRow.rows[0]?.id;
+      assert.ok(ownerId, 'owner user id for history seed');
+      const baseTime = Date.now() - 120000;
+      for (let index = 0; index < 66; index += 1) {
+        const content = index === 0 ? oldMarker : `history-${index}-${suffix}`;
+        await seedDb.query(
+          'INSERT INTO messages (id, channel_id, author_id, content, created_at) VALUES ($1, $2, $3, $4, $5)',
+          [randomUUID(), channelId, ownerId, content, baseTime + index * 10],
+        );
+      }
+    } finally {
+      await seedDb.end().catch(() => undefined);
+    }
+    note('seeded more than one page of channel history');
+
+    await ownerPage.reload();
+    await ownerPage.locator('[data-cove-app]').waitFor({ state: 'visible', timeout: 20000 });
+    await waitChannelName(ownerPage, channelName);
+    assert.ok(
+      !(await ownerPage.locator('.message').filter({ hasText: oldMarker }).count()),
+      'oldest message is not in the first page',
+    );
+
+    const marker = `first-message-${suffix}`;
+    const replyText = `inline-reply-${suffix}`;
+    await sendMessage(ownerPage, marker);
+    const firstMessage = await waitMessage(ownerPage, marker);
+    await waitMessage(memberPage, marker);
+    note('owner sent a message and member received it live');
+
+    // Reactions: add, remove, add again.
+    await firstMessage.hover();
+    await firstMessage.locator('[data-reaction-picker]').click();
+    await firstMessage.locator('.reaction-picker [data-reaction-emoji]').first().click();
+    const reactionChip = firstMessage.locator('.reaction');
+    await reactionChip.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await reactionChip.textContent(), /1/);
+    await waitingForText(memberPage, marker, '.reaction', '1');
+    await reactionChip.click();
+    assert.ok(
+      await until(async () => (await firstMessage.locator('.reaction').count()) === 0),
+      'reaction removed',
+    );
+    await firstMessage.hover();
+    await firstMessage.locator('[data-reaction-picker]').click();
+    await firstMessage.locator('.reaction-picker [data-reaction-emoji]').first().click();
+    await firstMessage.locator('.reaction').waitFor({ state: 'visible', timeout: 10000 });
+    await waitingForText(memberPage, marker, '.reaction', '1');
+    note('reaction toggled on, off, and on again for both users');
+
+    // Inline reply.
+    await firstMessage.hover();
+    await firstMessage.locator('[data-reply-message]').click();
+    await ownerPage.locator('[data-reply-preview]').waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await ownerPage.locator('[data-reply-preview]').textContent(), /Replying to/);
+    await sendMessage(ownerPage, replyText);
+    const replyMessage = await waitMessage(ownerPage, replyText);
+    await replyMessage.locator('.reply-ref').waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await replyMessage.locator('.reply-ref').textContent(), new RegExp(marker));
+    await waitMessage(memberPage, replyText);
+    note('inline reply sent and shown with its reply reference');
+
+    // Thread with a live reply from the second user and an owner draft.
+    await firstMessage.locator('[data-open-thread]').click();
+    const ownerPanel = ownerPage.locator('[data-side-panel]');
+    await ownerPanel.waitFor({ state: 'visible', timeout: 10000 });
+    const draft = `owner-draft-${suffix}`;
+    await ownerPanel.locator('[data-thread-input]').fill(draft);
+
+    const memberFirst = await waitMessage(memberPage, marker);
+    await memberFirst.locator('[data-open-thread]').click();
+    const memberPanel = memberPage.locator('[data-side-panel]');
+    await memberPanel.waitFor({ state: 'visible', timeout: 10000 });
+    const memberThreadText = `member-thread-reply-${suffix}`;
+    await memberPanel.locator('[data-thread-input]').fill(memberThreadText);
+    await memberPanel.locator('[data-thread-form] button[type="submit"]').click();
+    await memberPanel.locator('.message').filter({ hasText: memberThreadText }).waitFor({
+      state: 'visible',
+      timeout: 10000,
+    });
+    await ownerPanel.locator('.message').filter({ hasText: memberThreadText }).waitFor({
+      state: 'visible',
+      timeout: 10000,
+    });
+    assert.equal(
+      await ownerPanel.locator('[data-thread-input]').inputValue(),
+      draft,
+      'thread draft survives a live reply',
+    );
+    await ownerPanel.locator('[data-thread-input]').fill('');
+    const ownerThreadText = `owner-thread-reply-${suffix}`;
+    await ownerPanel.locator('[data-thread-input]').fill(ownerThreadText);
+    await ownerPanel.locator('[data-thread-form] button[type="submit"]').click();
+    await ownerPanel.locator('.message').filter({ hasText: ownerThreadText }).waitFor({
+      state: 'visible',
+      timeout: 10000,
+    });
+    await memberPanel.locator('.message').filter({ hasText: ownerThreadText }).waitFor({
+      state: 'visible',
+      timeout: 10000,
+    });
+    await memberPage.keyboard.press('Escape');
+    await memberPanel.waitFor({ state: 'hidden', timeout: 10000 });
+    await ownerPage.keyboard.press('Escape');
+    await ownerPanel.waitFor({ state: 'hidden', timeout: 10000 });
+    note('thread replies work for both users and an owner draft is preserved');
+
+    // Pin and unpin through the pins panel.
+    await firstMessage.hover();
+    await firstMessage.locator('[data-toggle-pin]').click();
+    await until(async () => /\bpinned\b/.test(await firstMessage.getAttribute('class')));
+    await ownerPage.locator('[data-open-panel="pins"]').click();
+    await ownerPanel.waitFor({ state: 'visible', timeout: 10000 });
+    await ownerPanel.locator('.panel-item').filter({ hasText: marker }).waitFor({
+      state: 'visible',
+      timeout: 10000,
+    });
+    await ownerPanel.locator('[data-unpin-pin]').first().click();
+    await ownerPanel.locator('.panel-empty').filter({ hasText: 'No pinned messages' }).waitFor({
+      state: 'visible',
+      timeout: 10000,
+    });
+    assert.ok(
+      await until(async () => !/\bpinned\b/.test(await firstMessage.getAttribute('class'))),
+      'message is no longer pinned',
+    );
+    await ownerPanel.locator('[data-close-panel]').click();
+    note('pin and unpin work through the pins panel');
+
+    // Save and remove through the saved panel.
+    await firstMessage.hover();
+    await firstMessage.locator('[data-toggle-save]').click();
+    await ownerPage.locator('[data-open-panel="saved"]').click();
+    await ownerPanel.waitFor({ state: 'visible', timeout: 10000 });
+    await ownerPanel.locator('.panel-item').filter({ hasText: marker }).waitFor({
+      state: 'visible',
+      timeout: 10000,
+    });
+    await ownerPanel.locator('[data-unsave-message]').first().click();
+    await ownerPanel.locator('.panel-empty').filter({ hasText: 'No saved messages' }).waitFor({
+      state: 'visible',
+      timeout: 10000,
+    });
+    await ownerPanel.locator('[data-close-panel]').click();
+    note('save and remove work through the saved panel');
+
+    // Search and jump back to the oldest message across an older-history page.
+    await ownerPage.locator('[data-open-panel="search"]').click();
+    await ownerPanel.waitFor({ state: 'visible', timeout: 10000 });
+    await ownerPanel.locator('[data-panel-search-input]').fill(oldMarker);
+    await ownerPanel.locator('[data-panel-search-form] button[type="submit"]').click();
+    await ownerPanel.locator('.panel-item').filter({ hasText: oldMarker }).waitFor({
+      state: 'visible',
+      timeout: 15000,
+    });
+    await ownerPanel.locator('.panel-item').filter({ hasText: oldMarker }).locator('[data-jump-message-id]').click();
+    await ownerPage.locator('.message').filter({ hasText: oldMarker }).waitFor({
+      state: 'visible',
+      timeout: 15000,
+    });
+    await ownerPanel.waitFor({ state: 'hidden', timeout: 10000 });
+    note('search and jump loaded the oldest message from older history');
+
+    // Poll creation, live counts, private votes, removal, and a second vote.
+    await ownerPage.locator('[data-composer-input]').scrollIntoViewIfNeeded();
+    await ownerPage.locator('[data-poll-toggle]').click();
+    const pollQuestion = `Poll question ${suffix}?`;
+    await ownerPage.locator('[data-poll-question]').fill(pollQuestion);
+    await ownerPage.locator('[data-poll-option="0"]').fill('Yes');
+    await ownerPage.locator('[data-poll-option="1"]').fill('No');
+    await ownerPage.locator('[data-poll-form] button[type="submit"]').click();
+    const ownerPoll = ownerPage.locator('.poll-card').filter({ hasText: pollQuestion }).first();
+    const memberPoll = memberPage.locator('.poll-card').filter({ hasText: pollQuestion }).first();
+    await ownerPoll.waitFor({ state: 'visible', timeout: 15000 });
+    await memberPoll.waitFor({ state: 'visible', timeout: 15000 });
+    assert.match(await ownerPoll.locator('.poll-foot').textContent(), /^0 votes/);
+    assert.match(await memberPoll.locator('.poll-foot').textContent(), /^0 votes/);
+    note('poll created through the web UI and broadcast to the second user');
+
+    await memberPoll.locator('.poll-option').nth(0).click();
+    await until(
+      async () => /^1 vote(?!s)/.test(await memberPoll.locator('.poll-foot').textContent()),
+      10000,
+    );
+    assert.match(await memberPoll.locator('.poll-option').nth(0).getAttribute('class'), /mine/);
+    await until(
+      async () => /^1 vote(?!s)/.test(await ownerPoll.locator('.poll-foot').textContent()),
+      10000,
+    );
+    assert.ok(
+      (await ownerPoll.locator('.poll-option.mine').count()) === 0,
+      'owner does not see the member private vote',
+    );
+    note('member vote updates the public count without leaking private vote state');
+
+    await ownerPoll.locator('.poll-option').nth(1).click();
+    await until(
+      async () => /^2 votes/.test(await ownerPoll.locator('.poll-foot').textContent()),
+      10000,
+    );
+    assert.match(await ownerPoll.locator('.poll-option').nth(1).getAttribute('class'), /mine/);
+    await until(
+      async () => /^2 votes/.test(await memberPoll.locator('.poll-foot').textContent()),
+      10000,
+    );
+    assert.match(await memberPoll.locator('.poll-option').nth(0).getAttribute('class'), /mine/);
+    note('owner vote updates counts live and keeps each user private vote');
+
+    await memberPoll.locator('.poll-option').nth(0).click();
+    await until(async () => (await memberPoll.locator('.poll-option.mine').count()) === 0, 10000);
+    assert.match(await memberPoll.locator('.poll-foot').textContent(), /^1 vote(?!s)/);
+    assert.ok(
+      (await memberPoll.locator('.poll-option.mine').count()) === 0,
+      'member removed their own vote',
+    );
+    await until(
+      async () => /^1 vote(?!s)/.test(await ownerPoll.locator('.poll-foot').textContent()),
+      10000,
+    );
+    assert.match(await ownerPoll.locator('.poll-option').nth(1).getAttribute('class'), /mine/);
+    note('second click removes a vote and leaves the other user vote in place');
+
+    // Leaving the server.
+    await memberPage.locator('.guild-header [data-open-guild-modal]').click();
+    const leaveModal = memberPage.locator('[data-guild-modal]');
+    await leaveModal.waitFor({ state: 'visible', timeout: 10000 });
+    memberPage.once('dialog', (dialog) => dialog.accept());
+    await leaveModal.locator('[data-guild-leave]').click();
+    await leaveModal.waitFor({ state: 'hidden', timeout: 15000 });
+    await memberPage.waitForFunction(
+      (leftName) => {
+        const node = document.querySelector('[data-guild-name]');
+        return Boolean(node && node.textContent.trim() !== leftName);
+      },
+      renamedServer,
+      { timeout: 15000 },
+    );
+    assert.equal(
+      await memberPage.locator('[data-guild-rail] .guild-pill[title="' + renamedServer + '"]').count(),
+      0,
+      'left server is removed from the rail',
+    );
+    note('member left the server through the server dialog');
+
+    assert.deepEqual(owner.errors, [], `owner browser errors: ${owner.errors.join('; ')}`);
+    assert.deepEqual(member.errors, [], `member browser errors: ${member.errors.join('; ')}`);
+    note('no browser page errors in either session');
+    console.log(`rust web chat check passed (${checks} checks)`);
+  } finally {
+    if (owner?.context) await owner.context.close().catch(() => undefined);
+    if (member?.context) await member.context.close().catch(() => undefined);
+    if (browser) await browser.close().catch(() => undefined);
+    await stopAll(server, database);
+  }
+}
+
+async function waitingForText(page, messageText, selector, expected) {
+  const message = page.locator('.message').filter({ hasText: messageText }).first();
+  const ok = await until(async () => {
+    const node = message.locator(selector).first();
+    if (!(await node.count())) return false;
+    return String(await node.textContent()).includes(expected);
+  }, 15000);
+  assert.ok(ok, `${selector} on message "${messageText}" never showed "${expected}"`);
+}
+
+main().catch((error) => {
+  console.error(error && error.stack ? error.stack : String(error));
+  process.exitCode = 1;
+});

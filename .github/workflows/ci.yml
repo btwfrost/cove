@@ -292,3 +292,10 @@ jobs:
       - name: Account contract parity
         working-directory: .
         run: npm run check:rust-account
+
+      - name: Rust web browser check
+        working-directory: .
+        run: |
+          npx playwright install --with-deps chromium
+          cargo build --manifest-path rust/Cargo.toml -p cove-server
+          node scripts/checks/rust-web-chat.mjs

@@ -13,8 +13,9 @@ pub mod model;
 pub mod render;
 
 use axum::{
+    extract::Path,
     http::{header, HeaderValue},
-    response::{Html, IntoResponse},
+    response::{Html, IntoResponse, Redirect},
     routing::get,
     Router,
 };
@@ -62,6 +63,8 @@ pub fn router() -> Router {
             "/reset-password",
             get(|| async { Html(render_reset_password_page("Cove")) }),
         )
+        .route("/invite/{code}", get(invite_landing))
+        .route("/i/{code}", get(invite_landing))
         .route(
             "/assets/app.css",
             get(|| async {
@@ -105,6 +108,26 @@ pub async fn shell_page(shell: AppShell) -> impl IntoResponse {
     Html(render_app_shell(&shell))
 }
 
+/// Builds the safe in-app target for an invite link. Only a 16-character hex
+/// code is kept, matching the server invite format; anything else opens `/app`.
+pub fn invite_target(code: &str) -> String {
+    let clean: String = code
+        .chars()
+        .filter(|ch| ch.is_ascii_hexdigit())
+        .take(16)
+        .collect::<String>()
+        .to_ascii_lowercase();
+    if clean.len() == 16 {
+        format!("/app?invite={clean}")
+    } else {
+        "/app".to_string()
+    }
+}
+
+async fn invite_landing(Path(code): Path<String>) -> Redirect {
+    Redirect::to(&invite_target(&code))
+}
+
 #[cfg(test)]
 mod tests {
     use super::model::{
@@ -116,6 +139,17 @@ mod tests {
         render_register_page, render_reset_password_page, render_verify_email_page, safe_color,
     };
     use super::*;
+
+    #[test]
+    fn invite_links_target_the_join_dialog_safely() {
+        assert_eq!(
+            invite_target("ABCDEF0123456789"),
+            "/app?invite=abcdef0123456789"
+        );
+        assert_eq!(invite_target("not-a-code"), "/app");
+        assert_eq!(invite_target("../evil"), "/app");
+        assert_eq!(invite_target(""), "/app");
+    }
 
     #[test]
     fn escapes_html_text_and_attributes() {
@@ -143,6 +177,7 @@ mod tests {
             "class=\"chat-pane\"",
             "class=\"member-sidebar\"",
             "data-composer",
+            "data-guild-modal",
             "connection-badge online",
             "Cove Lounge",
             "#general",
