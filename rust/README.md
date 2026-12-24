@@ -69,10 +69,12 @@ keeps the invite through register and verify-email to the join dialog. Rename,
 channel-creation and invite controls are hidden unless the member holds
 `manageGuild`, `manageChannels` or `createInvites`. Message forwarding uses a
 searchable text-channel picker, shows the forwarded-from source label and
-suppresses own-message and forwarded-copy notices like Node. Not
-covered there: DM search, DM saved-message panel, forum poll restrictions, poll
-expiry, server settings, link previews, the notification inbox and mobile
-layout.
+suppresses own-message and forwarded-copy notices like Node. The notification
+inbox has a header bell with a badge, Mentions, Replies, Requests and Unread
+tabs, read marking, friend-request actions, live unread updates and Mark all
+read; the badge refreshes friend requests and DMs at boot. Not covered
+there: DM search, DM saved-message panel, forum poll restrictions, poll expiry,
+server settings, link previews and mobile layout.
 `cove-desktop` now ports the Electron shell's main
 behaviors behind a `gui` feature: local login window with 2FA/forgot/reset,
 Turnstile embed support, cookie session check, splash, native call popups,
@@ -186,7 +188,8 @@ are the Rust replacements in progress.
   panel with replies, pins panel, saved messages panel, message search panel
   with jump-to-message, poll cards with voting and a poll composer, message
   forwarding with a searchable text-channel picker and forwarded-from source
-  labels, and sidebar tool buttons. Server management adds
+  labels, a notification inbox with mentions, replies, requests and unread
+  tabs, and sidebar tool buttons. Server management adds
   create/join/rename/leave server, invite
   links, and text/voice/stage/forum channel creation through the server dialog
   (rail add button and sidebar server menu). Rename, channel creation and
@@ -196,7 +199,7 @@ are the Rust replacements in progress.
   account keeps the invite through register and verify-email back to the join
   dialog. The committed Playwright check
   `scripts/checks/rust-web-chat.mjs` (`npm run check:rust-web`) runs the built
-  Rust server against a throwaway database and passed 27 checks locally with
+  Rust server against a throwaway database and passed 34 checks locally with
   browser sessions: server create/rename/invite/join/leave, text and voice
   channel creation, a signed-out invite link opened through login, the new-
   account register/verify-email flow, hidden management controls for members
@@ -204,7 +207,10 @@ are the Rust replacements in progress.
   draft preservation, pins, saved messages, search with older-history jump,
   polls with public counts and private votes, vote removal, message forwarding
   with its source label, a member seeing the forwarded copy, a member without
-  send permission seeing the forward alert, and no browser errors.
+  send permission seeing the forward alert, the notification inbox with
+  mentions, replies, friend-request decline and acceptance, unread channels,
+  Mark all read, live unread updates, a direct-message row, Escape focus return
+  and channel and DM jumps, and no browser errors.
   CI's `rust` job runs this browser check. Poll merge clears `myVote` on an
   explicit null while keeping the local vote when a public update omits it.
   Live Chromium checks earlier passed message edit, voice join, hangout

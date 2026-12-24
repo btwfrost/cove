@@ -429,7 +429,10 @@ fn render_channel_sidebar(shell: &AppShell) -> String {
       <h1 data-guild-name>{}</h1>
       <div class=\"guild-meta\" data-guild-meta>{} member{}</div>
     </div>
-    <button class=\"icon-button guild-menu-button\" type=\"button\" title=\"Server menu\" aria-label=\"Server menu\" data-open-guild-modal>⋯</button>
+    <div class=\"guild-header-actions\">
+      <button class=\"icon-button inbox-button\" type=\"button\" title=\"Inbox\" aria-label=\"Inbox\" aria-haspopup=\"dialog\" data-open-inbox>🔔<span class=\"inbox-badge\" data-inbox-badge hidden></span></button>
+      <button class=\"icon-button guild-menu-button\" type=\"button\" title=\"Server menu\" aria-label=\"Server menu\" data-open-guild-modal>⋯</button>
+    </div>
   </div>
   <div class=\"sidebar-nav\" role=\"tablist\" aria-label=\"Sections\">
     <button type=\"button\" class=\"sidebar-nav-button active\" data-view-guild>Servers</button>
@@ -845,6 +848,23 @@ pub fn render_app_shell(shell: &AppShell) -> String {
       <div class="settings-actions"><button class="button ghost" type="button" data-close-forward-modal>Cancel</button></div>
     </section>
   </div>"##;
+    let inbox_modal = r##"<div class="settings-overlay" data-inbox-modal hidden>
+    <section class="settings-panel inbox-panel" role="dialog" aria-modal="true" aria-label="Inbox">
+      <header class="settings-head">
+        <h2>Inbox</h2>
+        <button class="icon-button" type="button" aria-label="Close inbox" data-close-inbox>✕</button>
+      </header>
+      <p class="inbox-sub">Mentions, friend requests and unread conversations in one place.</p>
+      <div class="inbox-tabs" role="tablist" aria-label="Inbox sections">
+        <button class="inbox-tab active" type="button" aria-pressed="true" data-inbox-tab="mentions">Mentions<span class="inbox-tab-count" data-inbox-count="mentions" hidden></span></button>
+        <button class="inbox-tab" type="button" aria-pressed="false" data-inbox-tab="replies">Replies<span class="inbox-tab-count" data-inbox-count="replies" hidden></span></button>
+        <button class="inbox-tab" type="button" aria-pressed="false" data-inbox-tab="requests">Requests<span class="inbox-tab-count" data-inbox-count="requests" hidden></span></button>
+        <button class="inbox-tab" type="button" aria-pressed="false" data-inbox-tab="unread">Unread<span class="inbox-tab-count" data-inbox-count="unread" hidden></span></button>
+      </div>
+      <div class="auth-alert error" role="alert" data-inbox-alert hidden></div>
+      <div class="inbox-content" data-inbox-content></div>
+    </section>
+  </div>"##;
     let guild_modal = r##"<div class="settings-overlay" data-guild-modal hidden>
     <section class="settings-panel" role="dialog" aria-modal="true" aria-label="Servers">
       <header class="settings-head">
@@ -913,6 +933,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
   {}
   <div class=\"toast-stack\" data-toast-stack aria-live=\"polite\"></div>
   {settings}
+  {inbox_modal}
   {guild_modal}
   {forward_modal}
 </div>
@@ -933,6 +954,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         render_chat_header(shell),
         render_composer(channel_name),
         render_member_sidebar(shell),
+        inbox_modal = inbox_modal,
         guild_modal = guild_modal,
         forward_modal = forward_modal,
         site = escape_html(&shell.site_name)

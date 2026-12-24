@@ -11,7 +11,9 @@
 // - polls created through the UI, live public counts for both users, private
 //   vote state, vote removal, and a second vote;
 // - forwarding a message to another channel through the picker and its
-//   forwarded-from label.
+//   forwarded-from label;
+// - the notification inbox with mentions, replies, friend requests and unread
+//   channels, including mark-all-read and channel navigation.
 //
 // Run locally with a local test database:
 //   DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres \
@@ -723,6 +725,236 @@ async function main() {
     await memberPage.keyboard.press('Escape');
     await blockedModal.waitFor({ state: 'hidden', timeout: 10000 });
     note('a member without send permission sees the forward error alert');
+
+    // Notification inbox: mentions, replies, friend requests and unread channels.
+    const mentionText = `@${memberUser.username} inbox-mention-${suffix}`;
+    const memberReplyText = `member-reply-${suffix}`;
+    await selectTextChannel(ownerPage, forwardChannelName);
+    await sendMessage(ownerPage, mentionText);
+    await waitMessage(ownerPage, mentionText);
+    const memberMarker = await waitMessage(memberPage, marker);
+    await memberMarker.hover();
+    await memberMarker.locator('[data-reply-message]').click();
+    await memberPage.locator('[data-reply-preview]').waitFor({ state: 'visible', timeout: 10000 });
+    await sendMessage(memberPage, memberReplyText);
+    await waitMessage(memberPage, memberReplyText);
+    const friendRequestStatus = await memberPage.evaluate(async (username) => {
+      const response = await fetch('/api/friends/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ username }),
+      });
+      return response.status;
+    }, ownerUser.username);
+    assert.ok(
+      friendRequestStatus === 200 || friendRequestStatus === 201,
+      `friend request status: ${friendRequestStatus}`,
+    );
+
+    await memberPage.locator('[data-open-inbox]').click();
+    const memberInbox = memberPage.locator('[data-inbox-modal]');
+    await memberInbox.waitFor({ state: 'visible', timeout: 10000 });
+    const memberMentionRow = memberInbox.locator('.inbox-item').filter({ hasText: mentionText });
+    await memberMentionRow.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await memberMentionRow.textContent(), new RegExp(forwardChannelName));
+    assert.match(await memberMentionRow.textContent(), new RegExp(renamedServer));
+    assert.match(await memberMentionRow.textContent(), /Owner Check/);
+    assert.ok(
+      await until(async () => await memberInbox.locator('[data-inbox-count="mentions"]').isHidden()),
+      'opening the inbox clears the mention count',
+    );
+    const mentionUnread = await memberPage.evaluate(async () => {
+      const response = await fetch('/api/mentions', { credentials: 'same-origin' });
+      return (await response.json()).unread;
+    });
+    assert.equal(mentionUnread, 0, 'opening the inbox marks mentions read on the server');
+    await memberMentionRow.click();
+    await memberInbox.waitFor({ state: 'hidden', timeout: 10000 });
+    await waitChannelName(memberPage, forwardChannelName);
+    await selectTextChannel(memberPage, channelName);
+    note('member inbox shows the mention and opens its channel');
+
+    const ownerBadge = ownerPage.locator('[data-inbox-badge]');
+    const unreadChannelCount = await ownerPage.locator('[data-channel-list] .channel-row.unread').count();
+    assert.ok(unreadChannelCount >= 1, 'source channel shows unread before opening the inbox');
+    assert.ok(
+      await until(
+        async () =>
+          (await ownerBadge.isVisible()) &&
+          (await ownerBadge.textContent()).trim() === String(unreadChannelCount),
+      ),
+      'inbox badge counts the unread channels',
+    );
+    const declinedUser = await registerUser(base, `req_${suffix}`, 'Request Check');
+    const declineApi = await request.newContext({ baseURL: base, storageState: declinedUser.state });
+    try {
+      const declineResponse = await declineApi.post('/api/friends/request', {
+        data: { username: ownerUser.username },
+      });
+      assert.ok(declineResponse.ok(), `declined friend request status: ${declineResponse.status()}`);
+    } finally {
+      await declineApi.dispose().catch(() => undefined);
+    }
+    await ownerPage.locator('[data-open-inbox]').click();
+    const ownerInbox = ownerPage.locator('[data-inbox-modal]');
+    await ownerInbox.waitFor({ state: 'visible', timeout: 10000 });
+    await ownerInbox
+      .locator('.inbox-empty')
+      .filter({ hasText: 'No mentions yet' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+
+    await ownerInbox.locator('[data-inbox-tab="replies"]').click();
+    const replyRow = ownerInbox.locator('.inbox-item').filter({ hasText: memberReplyText });
+    await replyRow.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await replyRow.textContent(), /Member Check/);
+    assert.match(await replyRow.textContent(), new RegExp(channelName));
+    assert.match(await replyRow.locator('.inbox-item-extra').textContent(), /Replying to:/);
+    assert.match(await replyRow.locator('.inbox-item-extra').textContent(), new RegExp(marker));
+    assert.ok(
+      await until(async () => await ownerInbox.locator('[data-inbox-count="replies"]').isHidden()),
+      'opening replies clears its count',
+    );
+    const replyUnread = await ownerPage.evaluate(async () => {
+      const response = await fetch('/api/replies', { credentials: 'same-origin' });
+      return (await response.json()).unread;
+    });
+    assert.equal(replyUnread, 0, 'opening replies marks them read on the server');
+
+    await ownerInbox.locator('[data-inbox-tab="requests"]').click();
+    const requestRow = ownerInbox.locator('.inbox-request').filter({ hasText: 'Member Check' });
+    await requestRow.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await requestRow.textContent(), new RegExp('@' + memberUser.username));
+    const declineRow = ownerInbox.locator('.inbox-request').filter({ hasText: 'Request Check' });
+    await declineRow.waitFor({ state: 'visible', timeout: 10000 });
+    await declineRow.locator('[data-inbox-request-decline]').click();
+    await declineRow.waitFor({ state: 'hidden', timeout: 10000 });
+    await ownerPage
+      .locator('[data-toast-stack] .toast')
+      .filter({ hasText: 'Friend request declined.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await requestRow.locator('[data-inbox-request-accept]').click();
+    await ownerInbox
+      .locator('.inbox-empty')
+      .filter({ hasText: 'No friend requests' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await ownerPage
+      .locator('[data-toast-stack] .toast')
+      .filter({ hasText: 'You and Member Check are friends.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const friendState = await ownerPage.evaluate(async () => {
+      const response = await fetch('/api/friends', { credentials: 'same-origin' });
+      const data = await response.json();
+      return {
+        friends: (data.friends || []).map((person) => person.username),
+        incoming: (data.incoming || []).map((item) => item.user && item.user.username),
+      };
+    });
+    assert.ok(friendState.friends.includes(memberUser.username), 'accepted friend is stored');
+    assert.ok(
+      !friendState.incoming.includes(declinedUser.username),
+      'declined friend request is removed on the server',
+    );
+    note('owner inbox shows replies, declines a request and accepts another');
+
+    await ownerInbox.locator('[data-inbox-tab="unread"]').click();
+    const unreadRow = ownerInbox.locator('.inbox-item').filter({ hasText: '#' + channelName });
+    await unreadRow.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await unreadRow.textContent(), new RegExp(renamedServer));
+    assert.match(
+      await ownerInbox.locator('.inbox-unread-head').textContent(),
+      new RegExp('^' + unreadChannelCount + ' with something new'),
+    );
+    await ownerInbox.locator('[data-inbox-mark-all]').click();
+    await ownerInbox
+      .locator('.inbox-empty')
+      .filter({ hasText: 'No unread messages' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    assert.ok(await until(async () => await ownerBadge.isHidden()), 'inbox badge clears after mark all read');
+    const unreadClass = await ownerPage
+      .locator('[data-channel-list] .channel-row')
+      .filter({ hasText: channelName })
+      .first()
+      .getAttribute('class');
+    assert.ok(!/\bunread\b/.test(unreadClass || ''), 'channel row no longer shows unread after mark all read');
+    note('owner inbox unread tab lists the channel and marks all read');
+
+    const liveUnreadText = `live-unread-${suffix}`;
+    await sendMessage(memberPage, liveUnreadText);
+    await waitMessage(memberPage, liveUnreadText);
+    const liveUnreadRow = ownerInbox.locator('.inbox-item').filter({ hasText: '#' + channelName });
+    await liveUnreadRow.waitFor({ state: 'visible', timeout: 10000 });
+    note('open inbox shows a new unread channel live');
+
+    const dmMessageText = `dm-inbox-${suffix}`;
+    const dmResult = await memberPage.evaluate(async ({ ownerUsername, text }) => {
+      const headers = { 'Content-Type': 'application/json' };
+      const friendsRes = await fetch('/api/friends', { credentials: 'same-origin' });
+      const friends = await friendsRes.json();
+      const owner = (friends.friends || []).find((person) => person.username === ownerUsername);
+      if (!owner) return { error: 'owner not in member friends' };
+      const openRes = await fetch('/api/dms', {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+        body: JSON.stringify({ userId: owner.id }),
+      });
+      const opened = await openRes.json();
+      const dmId = opened.dm && opened.dm.id;
+      if (!dmId) return { error: 'dm open', status: openRes.status, body: opened };
+      const sendRes = await fetch('/api/dms/' + encodeURIComponent(dmId) + '/messages', {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+        body: JSON.stringify({ content: text, mediaIds: [] }),
+      });
+      return { dmId, openStatus: openRes.status, sendStatus: sendRes.status };
+    }, { ownerUsername: ownerUser.username, text: dmMessageText });
+    assert.ok(dmResult.dmId, `dm setup failed: ${JSON.stringify(dmResult)}`);
+    assert.ok(
+      dmResult.openStatus === 200 || dmResult.openStatus === 201,
+      `dm open status: ${dmResult.openStatus}`,
+    );
+    assert.ok(
+      dmResult.sendStatus === 200 || dmResult.sendStatus === 201,
+      `dm send status: ${dmResult.sendStatus}`,
+    );
+    const dmInboxRow = ownerInbox.locator('[data-inbox-open-dm]').first();
+    await dmInboxRow.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await dmInboxRow.textContent(), /Member Check/);
+    assert.match(await dmInboxRow.textContent(), /Direct message/);
+    await dmInboxRow.click();
+    await ownerInbox.waitFor({ state: 'hidden', timeout: 10000 });
+    await ownerPage.waitForFunction(
+      () => {
+        const node = document.querySelector('[data-chat-header] .chat-title h2');
+        return Boolean(node && node.textContent.trim() === 'Member Check');
+      },
+      { timeout: 15000 },
+    );
+    note('unread inbox row opens the direct message');
+
+    await ownerPage.locator('[data-open-inbox]').click();
+    await ownerInbox.waitFor({ state: 'visible', timeout: 10000 });
+    await ownerPage.keyboard.press('Escape');
+    await ownerInbox.waitFor({ state: 'hidden', timeout: 10000 });
+    assert.ok(
+      await ownerPage.evaluate(
+        () => document.activeElement === document.querySelector('[data-open-inbox]'),
+      ),
+      'Escape returns focus to the inbox bell',
+    );
+    note('inbox closes with Escape and returns focus to the bell');
+
+    await ownerPage.locator('[data-open-inbox]').click();
+    await ownerInbox.waitFor({ state: 'visible', timeout: 10000 });
+    await ownerInbox.locator('[data-inbox-tab="replies"]').click();
+    const replyRowAgain = ownerInbox.locator('.inbox-item').filter({ hasText: memberReplyText });
+    await replyRowAgain.waitFor({ state: 'visible', timeout: 10000 });
+    await replyRowAgain.click();
+    await ownerInbox.waitFor({ state: 'hidden', timeout: 10000 });
+    await waitChannelName(ownerPage, channelName);
+    note('owner inbox reply row opens the replied channel');
 
     // Permission-aware controls: a plain member can invite (the server grants
     // createInvites) but cannot rename or create channels. A member payload

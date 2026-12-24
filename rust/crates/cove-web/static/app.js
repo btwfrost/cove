@@ -404,6 +404,16 @@
       forwardSearch: '',
       forwarding: null,
       forwardReturnFocus: null,
+      inboxTab: 'mentions',
+      inboxMentions: null,
+      inboxMentionsError: '',
+      inboxMentionUnread: 0,
+      inboxReplies: null,
+      inboxReplyUnread: 0,
+      inboxRequests: null,
+      inboxRequestBusy: null,
+      inboxReturnFocus: null,
+      inboxLoadSeq: 0,
       sidePanel: null,
       sidePanelError: '',
       pins: null,
@@ -611,10 +621,35 @@
       rail.appendChild(addButton);
     }
 
-    function dmTitle(dm) {
+    function dmTitle(dm, currentUserId) {
       if (!dm) return 'Conversation';
-      if (dm.isGroup) return dm.name || 'Group';
-      return memberLabel(dm.peer);
+      if (!dm.isGroup) return dm.peer ? memberLabel(dm.peer) : 'Direct message';
+      var custom = dm.name ? String(dm.name).trim() : '';
+      if (custom) return custom;
+      var meId = currentUserId !== undefined ? currentUserId : state.user && state.user.id;
+      var members = Array.isArray(dm.members) ? dm.members.filter(Boolean) : [];
+      var others = members.filter(function (member) {
+        return member.id !== meId;
+      });
+      var list = others.length ? others : members;
+      return list.length
+        ? list
+            .map(function (member) {
+              return memberLabel(member);
+            })
+            .join(', ')
+        : 'Group';
+    }
+
+    function dmAvatarMember(dm, currentUserId) {
+      if (!dm) return null;
+      if (!dm.isGroup) return dm.peer || null;
+      var meId = currentUserId !== undefined ? currentUserId : state.user && state.user.id;
+      var members = Array.isArray(dm.members) ? dm.members.filter(Boolean) : [];
+      for (var i = 0; i < members.length; i += 1) {
+        if (members[i].id !== meId) return members[i];
+      }
+      return members[0] || dm.peer || null;
     }
 
     function rememberDmPayload(payload, fallbackId) {
@@ -661,7 +696,80 @@
       return findDmEntry(state.activeDmId);
     }
 
+    function inboxUnreadChannels() {
+      var rows = [];
+      state.guilds.forEach(function (guild) {
+        (guild.channels || []).forEach(function (channel) {
+          if (!channel || (channel.type !== 'text' && channel.type !== 'forum')) return;
+          if (channel.id === state.activeChannelId) return;
+          var last = Number(state.channelMeta[channel.id] || 0);
+          var read = Number(state.readState[channel.id] || 0);
+          if (last <= read) return;
+          rows.push({
+            channelId: channel.id,
+            channelName: channel.name || 'unnamed',
+            guildId: guild.id,
+            guildName: guild.name || 'Server',
+            count: 1,
+            at: last,
+          });
+        });
+      });
+      rows.sort(function (a, b) {
+        return b.at - a.at;
+      });
+      return rows;
+    }
+
+    function inboxUnreadDms() {
+      return state.dms.filter(function (entry) {
+        return Boolean(entry && entry.dm && Number(entry.unread || 0) > 0);
+      });
+    }
+
+    function inboxDirectUnreadDms() {
+      return inboxUnreadDms().filter(function (entry) {
+        return entry.dm.requestState !== 'pending';
+      });
+    }
+
+    function inboxBadgeCount() {
+      var friendRequests =
+        state.friends && Array.isArray(state.friends.incoming) ? state.friends.incoming.length : 0;
+      var dmRequests = 0;
+      state.dms.forEach(function (entry) {
+        if (
+          entry &&
+          entry.dm &&
+          entry.dm.requestState === 'pending' &&
+          entry.dm.requestedBy &&
+          state.user &&
+          entry.dm.requestedBy !== state.user.id
+        ) {
+          dmRequests += 1;
+        }
+      });
+      return (
+        inboxUnreadChannels().length + inboxDirectUnreadDms().length + friendRequests + dmRequests
+      );
+    }
+
+    function renderInboxBadge() {
+      var badge = $('[data-inbox-badge]');
+      if (!badge) return;
+      var count = inboxBadgeCount();
+      if (count > 0) {
+        badge.textContent = count > 99 ? '99+' : String(count);
+        badge.hidden = false;
+      } else {
+        badge.textContent = '';
+        badge.hidden = true;
+      }
+    }
+
     function syncSidebarTab() {
+      renderInboxBadge();
+      if (inboxModalOpen()) renderInbox();
       $all('[data-view-guild]').forEach(function (node) {
         node.classList.toggle('active', state.view === 'guild');
       });
@@ -2613,6 +2721,496 @@
     function closeGuildModal() {
       var modal = $('[data-guild-modal]');
       if (modal) modal.hidden = true;
+    }
+
+    function inboxAvatar(user) {
+      var node = avatarNode(user || {}, 'small');
+      var dot = $('.presence-dot', node);
+      if (dot && dot.parentNode) dot.parentNode.removeChild(dot);
+      return node;
+    }
+
+    function showInboxAlert(kind, message) {
+      var box = $('[data-inbox-alert]');
+      if (!box) return;
+      box.className = 'auth-alert ' + kind;
+      box.textContent = message || '';
+      box.hidden = !message;
+    }
+
+    function inboxModalOpen() {
+      var modal = $('[data-inbox-modal]');
+      return Boolean(modal && !modal.hidden);
+    }
+
+    function inboxTabCounts() {
+      return {
+        mentions: state.inboxMentionUnread,
+        replies: state.inboxReplyUnread,
+        requests: state.inboxRequests ? state.inboxRequests.length : 0,
+        unread: inboxUnreadChannels().length + inboxUnreadDms().length,
+      };
+    }
+
+    function renderInboxTabs() {
+      var counts = inboxTabCounts();
+      $all('[data-inbox-tab]').forEach(function (button) {
+        var id = button.getAttribute('data-inbox-tab');
+        var active = id === state.inboxTab;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+        var countNode = $('[data-inbox-count="' + id + '"]', button);
+        if (!countNode) return;
+        var count = Number(counts[id] || 0);
+        if (count > 0) {
+          countNode.textContent = count > 99 ? '99+' : String(count);
+          countNode.hidden = false;
+        } else {
+          countNode.textContent = '';
+          countNode.hidden = true;
+        }
+      });
+    }
+
+    function inboxEmptyState(title, body) {
+      var box = el('div', 'inbox-empty');
+      box.appendChild(el('strong', '', title));
+      box.appendChild(el('span', '', body));
+      return box;
+    }
+
+    function inboxChannelRow(item, extraText) {
+      var button = el('button', 'inbox-item' + (item.readAt ? '' : ' unread'));
+      button.type = 'button';
+      button.setAttribute('data-inbox-open-channel', item.channelId || '');
+      button.setAttribute('data-inbox-guild', item.guildId || '');
+      button.appendChild(inboxAvatar(item.author || {}));
+      var body = el('span', 'inbox-item-body');
+      var meta = el('span', 'inbox-item-meta');
+      meta.appendChild(el('span', 'inbox-item-author', memberLabel(item.author)));
+      meta.appendChild(el('span', '', '#' + (item.channelName || 'channel')));
+      meta.appendChild(el('span', '', (item.guildName || 'Server') + ' · ' + formatTime(item.createdAt)));
+      body.appendChild(meta);
+      body.appendChild(el('span', 'inbox-item-content', item.content || 'Sent a file.'));
+      if (extraText !== undefined) {
+        body.appendChild(el('span', 'inbox-item-extra', extraText));
+      }
+      button.appendChild(body);
+      return button;
+    }
+
+    function renderInboxMentions(content) {
+      if (state.inboxMentions === null) {
+        content.appendChild(el('div', 'inbox-loading', 'Loading mentions…'));
+        return;
+      }
+      if (state.inboxMentionsError) {
+        content.appendChild(inboxEmptyState('Could not load mentions', state.inboxMentionsError));
+        return;
+      }
+      if (!state.inboxMentions.length) {
+        content.appendChild(
+          inboxEmptyState('No mentions yet', 'When someone @mentions you, it waits here.'),
+        );
+        return;
+      }
+      var list = el('div', 'inbox-list');
+      state.inboxMentions.forEach(function (item) {
+        list.appendChild(inboxChannelRow(item));
+      });
+      content.appendChild(list);
+    }
+
+    function renderInboxReplies(content) {
+      if (state.inboxReplies === null) {
+        content.appendChild(el('div', 'inbox-loading', 'Loading replies…'));
+        return;
+      }
+      if (!state.inboxReplies.length) {
+        content.appendChild(
+          inboxEmptyState('No replies yet', 'When someone replies to one of your messages, it waits here.'),
+        );
+        return;
+      }
+      var list = el('div', 'inbox-list');
+      state.inboxReplies.forEach(function (item) {
+        list.appendChild(
+          inboxChannelRow(item, 'Replying to: ' + (item.parentContent || 'a message')),
+        );
+      });
+      content.appendChild(list);
+    }
+
+    function renderInboxRequests(content) {
+      if (state.inboxRequests === null) {
+        content.appendChild(el('div', 'inbox-loading', 'Loading requests…'));
+        return;
+      }
+      if (!state.inboxRequests.length) {
+        content.appendChild(
+          inboxEmptyState('No friend requests', 'When someone asks to be friends, the request waits here.'),
+        );
+        return;
+      }
+      state.inboxRequests.forEach(function (request) {
+        var user = request && request.user ? request.user : {};
+        var row = el('div', 'inbox-request');
+        row.appendChild(inboxAvatar(user));
+        var meta = el('div', 'inbox-request-meta');
+        meta.appendChild(el('div', 'inbox-request-name', memberLabel(user)));
+        meta.appendChild(
+          el('div', 'inbox-request-sub', '@' + (user.username || 'user') + ' · ' + formatTime(request.at)),
+        );
+        row.appendChild(meta);
+        var actions = el('div', 'inbox-request-actions');
+        var busy = Boolean(state.inboxRequestBusy && state.inboxRequestBusy === user.id);
+        var accept = el('button', 'button small', busy ? 'Accepting…' : 'Accept');
+        accept.type = 'button';
+        accept.disabled = busy;
+        accept.title = 'Accept ' + memberLabel(user);
+        accept.setAttribute('data-inbox-request-accept', user.id || '');
+        var decline = el('button', 'button ghost small', 'Decline');
+        decline.type = 'button';
+        decline.disabled = busy;
+        decline.setAttribute('data-inbox-request-decline', user.id || '');
+        actions.appendChild(accept);
+        actions.appendChild(decline);
+        row.appendChild(actions);
+        content.appendChild(row);
+      });
+    }
+
+    function renderInboxUnread(content) {
+      var channels = inboxUnreadChannels();
+      var dms = inboxUnreadDms();
+      if (!channels.length && !dms.length) {
+        content.appendChild(
+          inboxEmptyState(
+            'No unread messages',
+            'Channels and direct messages with something new wait here until you read them.',
+          ),
+        );
+        return;
+      }
+      var head = el('div', 'inbox-unread-head');
+      head.appendChild(el('span', '', channels.length + dms.length + ' with something new'));
+      var markAll = el('button', 'button ghost small', 'Mark all read');
+      markAll.type = 'button';
+      markAll.setAttribute('data-inbox-mark-all', '');
+      head.appendChild(markAll);
+      content.appendChild(head);
+      if (channels.length) {
+        content.appendChild(el('div', 'inbox-group-title', 'Channels'));
+        var channelList = el('div', 'inbox-list');
+        channels.forEach(function (row) {
+          var button = el('button', 'inbox-item');
+          button.type = 'button';
+          button.setAttribute('data-inbox-open-channel', row.channelId);
+          button.setAttribute('data-inbox-guild', row.guildId);
+          button.appendChild(el('span', 'inbox-channel-icon', '#'));
+          var body = el('span', 'inbox-item-body');
+          body.appendChild(el('span', 'inbox-item-author', '#' + row.channelName));
+          body.appendChild(el('span', 'inbox-place', row.guildName));
+          button.appendChild(body);
+          button.appendChild(
+            el('span', 'inbox-count-pill', row.count > 99 ? '99+' : String(row.count)),
+          );
+          channelList.appendChild(button);
+        });
+        content.appendChild(channelList);
+      }
+      if (dms.length) {
+        content.appendChild(el('div', 'inbox-group-title', 'Direct messages'));
+        var dmList = el('div', 'inbox-list');
+        dms.forEach(function (entry) {
+          var dm = entry.dm;
+          var button = el('button', 'inbox-item');
+          button.type = 'button';
+          button.setAttribute('data-inbox-open-dm', dm.id);
+          button.appendChild(
+            inboxAvatar(dmAvatarMember(dm) || { displayName: dmTitle(dm), accent: '#5865f2' }),
+          );
+          var body = el('span', 'inbox-item-body');
+          body.appendChild(el('span', 'inbox-item-author', dmTitle(dm)));
+          body.appendChild(el('span', 'inbox-place', 'Direct message'));
+          button.appendChild(body);
+          button.appendChild(
+            el('span', 'inbox-count-pill', Number(entry.unread) > 99 ? '99+' : String(entry.unread || 1)),
+          );
+          dmList.appendChild(button);
+        });
+        content.appendChild(dmList);
+      }
+    }
+
+    function renderInbox() {
+      var modal = $('[data-inbox-modal]');
+      if (!modal) return;
+      renderInboxTabs();
+      var content = $('[data-inbox-content]', modal);
+      if (!content) return;
+      content.textContent = '';
+      if (state.inboxTab === 'mentions') renderInboxMentions(content);
+      else if (state.inboxTab === 'replies') renderInboxReplies(content);
+      else if (state.inboxTab === 'requests') renderInboxRequests(content);
+      else renderInboxUnread(content);
+    }
+
+    function markInboxRepliesRead() {
+      if (state.inboxReplyUnread <= 0) return;
+      var at = Date.now();
+      state.inboxReplyUnread = 0;
+      (state.inboxReplies || []).forEach(function (row) {
+        if (!row.readAt) row.readAt = at;
+      });
+      api('/api/replies/read', { method: 'POST', body: {} }).catch(function () {});
+    }
+
+    function selectInboxTab(tab) {
+      if (tab !== 'mentions' && tab !== 'replies' && tab !== 'requests' && tab !== 'unread') return;
+      state.inboxTab = tab;
+      if (tab === 'replies') markInboxRepliesRead();
+      renderInbox();
+    }
+
+    async function loadInboxMentionsData(seq) {
+      try {
+        var data = await api('/api/mentions');
+        if (seq !== state.inboxLoadSeq) return;
+        state.inboxMentions = Array.isArray(data.mentions) ? data.mentions : [];
+        state.inboxMentionsError = '';
+        state.inboxMentionUnread = Number(data.unread || 0);
+        if (
+          state.inboxMentions.some(function (row) {
+            return !row.readAt;
+          })
+        ) {
+          state.inboxMentionUnread = 0;
+          api('/api/mentions/read', { method: 'POST', body: {} }).catch(function () {});
+        }
+        if (inboxModalOpen()) renderInbox();
+      } catch (error) {
+        if (seq !== state.inboxLoadSeq) return;
+        state.inboxMentions = [];
+        state.inboxMentionsError = error.message || 'Could not load mentions.';
+        if (inboxModalOpen()) renderInbox();
+      }
+    }
+
+    async function loadInboxRepliesData(seq) {
+      try {
+        var data = await api('/api/replies');
+        if (seq !== state.inboxLoadSeq) return;
+        state.inboxReplies = Array.isArray(data.replies) ? data.replies : [];
+        state.inboxReplyUnread = Number(data.unread || 0);
+        if (state.inboxTab === 'replies') markInboxRepliesRead();
+        if (inboxModalOpen()) renderInbox();
+      } catch (error) {
+        if (seq !== state.inboxLoadSeq) return;
+        state.inboxReplies = [];
+        pushToast(error.message || 'Could not load replies.', 'error');
+        if (inboxModalOpen()) renderInbox();
+      }
+    }
+
+    async function loadInboxRequestsData(seq) {
+      try {
+        var data = await api('/api/friends');
+        if (seq !== state.inboxLoadSeq) return;
+        state.friends = {
+          friends: Array.isArray(data.friends) ? data.friends : [],
+          incoming: Array.isArray(data.incoming) ? data.incoming : [],
+          outgoing: Array.isArray(data.outgoing) ? data.outgoing : [],
+        };
+        state.friends.friends.forEach(rememberUser);
+        state.friends.incoming.forEach(function (item) {
+          if (item && item.user) rememberUser(item.user);
+        });
+        state.friends.outgoing.forEach(function (item) {
+          if (item && item.user) rememberUser(item.user);
+        });
+        state.friendsLoaded = true;
+        state.inboxRequests = state.friends.incoming.slice();
+        renderChannels();
+        if (inboxModalOpen()) renderInbox();
+      } catch (error) {
+        if (seq !== state.inboxLoadSeq) return;
+        state.inboxRequests = [];
+        pushToast(error.message || 'Could not load friend requests.', 'error');
+        if (inboxModalOpen()) renderInbox();
+      }
+    }
+
+    function loadInboxData(seq) {
+      loadInboxMentionsData(seq);
+      loadInboxRepliesData(seq);
+      loadInboxRequestsData(seq);
+      loadDms().then(function () {
+        if (seq === state.inboxLoadSeq && inboxModalOpen()) renderInbox();
+      });
+    }
+
+    function openInbox() {
+      var modal = $('[data-inbox-modal]');
+      if (!modal) return;
+      state.inboxTab = 'mentions';
+      state.inboxMentions = null;
+      state.inboxMentionsError = '';
+      state.inboxMentionUnread = 0;
+      state.inboxReplies = null;
+      state.inboxReplyUnread = 0;
+      state.inboxRequests = null;
+      state.inboxRequestBusy = null;
+      state.inboxReturnFocus = document.activeElement;
+      var seq = ++state.inboxLoadSeq;
+      showInboxAlert('notice', '');
+      renderInbox();
+      modal.hidden = false;
+      var firstTab = $('[data-inbox-tab][aria-pressed="true"]', modal);
+      if (firstTab) firstTab.focus();
+      loadInboxData(seq);
+    }
+
+    function closeInbox() {
+      var modal = $('[data-inbox-modal]');
+      if (modal) modal.hidden = true;
+      state.inboxLoadSeq += 1;
+      state.inboxRequestBusy = null;
+      var returnFocus = state.inboxReturnFocus;
+      state.inboxReturnFocus = null;
+      showInboxAlert('notice', '');
+      if (returnFocus && document.body && document.body.contains(returnFocus)) {
+        try {
+          returnFocus.focus();
+        } catch (error) {
+          /* the original control may be gone */
+        }
+      }
+    }
+
+    function openInboxChannel(guildId, channelId) {
+      if (!channelId) return;
+      var guild = null;
+      for (var i = 0; i < state.guilds.length; i += 1) {
+        if (state.guilds[i].id === guildId) {
+          guild = state.guilds[i];
+          break;
+        }
+      }
+      if (!guild) {
+        pushToast('You are no longer in that server.', 'error');
+        return;
+      }
+      closeInbox();
+      state.view = 'guild';
+      selectChannel(channelId);
+    }
+
+    function markAllInboxRead() {
+      var channels = inboxUnreadChannels();
+      var dms = inboxUnreadDms();
+      channels.forEach(function (row) {
+        markRead(row.channelId);
+      });
+      dms.forEach(function (entry) {
+        markDmRead(entry.dm.id);
+      });
+      var at = Date.now();
+      if (state.inboxMentionUnread > 0) {
+        state.inboxMentionUnread = 0;
+        (state.inboxMentions || []).forEach(function (row) {
+          if (!row.readAt) row.readAt = at;
+        });
+      }
+      if (state.inboxReplyUnread > 0) {
+        state.inboxReplyUnread = 0;
+        (state.inboxReplies || []).forEach(function (row) {
+          if (!row.readAt) row.readAt = at;
+        });
+      }
+      api('/api/mentions/read', { method: 'POST', body: {} }).catch(function () {});
+      api('/api/replies/read', { method: 'POST', body: {} }).catch(function () {});
+      if (inboxModalOpen()) renderInbox();
+      pushToast('Inbox marked as read.', 'success');
+    }
+
+    function answerInboxRequest(userId, accept) {
+      if (!userId || state.inboxRequestBusy) return;
+      var request = null;
+      (state.inboxRequests || []).forEach(function (row) {
+        if (row && row.user && row.user.id === userId) request = row;
+      });
+      var user =
+        request && request.user
+          ? request.user
+          : state.usersById[userId] || { id: userId, displayName: 'that person' };
+      state.inboxRequestBusy = userId;
+      if (inboxModalOpen()) renderInbox();
+      api(accept ? '/api/friends/accept' : '/api/friends/decline', {
+        method: 'POST',
+        body: { userId: userId },
+      })
+        .then(function () {
+          state.inboxRequestBusy = null;
+          state.inboxRequests = (state.inboxRequests || []).filter(function (row) {
+            return !(row && row.user && row.user.id === userId);
+          });
+          if (state.friends && Array.isArray(state.friends.incoming)) {
+            state.friends.incoming = state.friends.incoming.filter(function (row) {
+              return !(row && row.user && row.user.id === userId);
+            });
+          }
+          if (accept) {
+            if (!state.friends) state.friends = { friends: [], incoming: [], outgoing: [] };
+            if (!Array.isArray(state.friends.friends)) state.friends.friends = [];
+            if (
+              !state.friends.friends.some(function (person) {
+                return person && person.id === userId;
+              })
+            ) {
+              state.friends.friends.push(user);
+            }
+            pushToast('You and ' + memberLabel(user) + ' are friends.', 'success');
+          } else {
+            pushToast('Friend request declined.', 'info');
+          }
+          renderChannels();
+          if (inboxModalOpen()) renderInbox();
+        })
+        .catch(function (error) {
+          state.inboxRequestBusy = null;
+          if (error && error.status === 401) {
+            window.location.href = '/login';
+            return;
+          }
+          pushToast((error && error.message) || 'Could not answer that request.', 'error');
+          if (inboxModalOpen()) renderInbox();
+        });
+    }
+
+    function trapModalFocus(event, modal) {
+      var focusable = $all(
+        'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]',
+        modal,
+      ).filter(function (node) {
+        return !node.hidden && node.offsetParent !== null;
+      });
+      if (!focusable.length) return;
+      var firstFocus = focusable[0];
+      var lastFocus = focusable[focusable.length - 1];
+      if (
+        event.shiftKey &&
+        (document.activeElement === firstFocus || !modal.contains(document.activeElement))
+      ) {
+        event.preventDefault();
+        lastFocus.focus();
+      } else if (
+        !event.shiftKey &&
+        (document.activeElement === lastFocus || !modal.contains(document.activeElement))
+      ) {
+        event.preventDefault();
+        firstFocus.focus();
+      }
     }
 
     function listForwardDestinations(query) {
@@ -6001,7 +6599,9 @@
           if (data.message) {
             notifyIncoming(data.author ? memberLabel(data.author) : 'New message', String(data.message.content || '').slice(0, 100) || 'New message');
           }
-          if (data.dmId && !findDmEntry(data.dmId)) loadDms();
+          // A peer without its own DM copy gets the base event; refresh the list
+          // so unread counts, titles and the open inbox stay current.
+          if (data.dmId) loadDms();
         }
         return;
       }
@@ -6520,6 +7120,62 @@
           closeForwardModal();
           return;
         }
+        var openInboxButton = target.closest('[data-open-inbox]');
+        if (openInboxButton) {
+          event.preventDefault();
+          openInbox();
+          return;
+        }
+        var closeInboxButton = target.closest('[data-close-inbox]');
+        if (closeInboxButton) {
+          event.preventDefault();
+          closeInbox();
+          return;
+        }
+        if (target.hasAttribute && target.hasAttribute('data-inbox-modal')) {
+          closeInbox();
+          return;
+        }
+        var inboxTabButton = target.closest('[data-inbox-tab]');
+        if (inboxTabButton) {
+          event.preventDefault();
+          selectInboxTab(inboxTabButton.getAttribute('data-inbox-tab'));
+          return;
+        }
+        var inboxMarkAll = target.closest('[data-inbox-mark-all]');
+        if (inboxMarkAll) {
+          event.preventDefault();
+          markAllInboxRead();
+          return;
+        }
+        var inboxAccept = target.closest('[data-inbox-request-accept]');
+        if (inboxAccept) {
+          event.preventDefault();
+          answerInboxRequest(inboxAccept.getAttribute('data-inbox-request-accept'), true);
+          return;
+        }
+        var inboxDecline = target.closest('[data-inbox-request-decline]');
+        if (inboxDecline) {
+          event.preventDefault();
+          answerInboxRequest(inboxDecline.getAttribute('data-inbox-request-decline'), false);
+          return;
+        }
+        var inboxChannel = target.closest('[data-inbox-open-channel]');
+        if (inboxChannel) {
+          event.preventDefault();
+          openInboxChannel(
+            inboxChannel.getAttribute('data-inbox-guild'),
+            inboxChannel.getAttribute('data-inbox-open-channel'),
+          );
+          return;
+        }
+        var inboxDm = target.closest('[data-inbox-open-dm]');
+        if (inboxDm) {
+          event.preventDefault();
+          closeInbox();
+          openDm(inboxDm.getAttribute('data-inbox-open-dm'), true);
+          return;
+        }
         var cancelReplyButton = target.closest('[data-cancel-reply]');
         if (cancelReplyButton) {
           event.preventDefault();
@@ -6936,33 +7592,16 @@
         }
         if (event.key === 'Tab') {
           var openForward = $('[data-forward-modal]');
-          if (openForward && !openForward.hidden) {
-            var focusable = $all(
-              'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]',
-              openForward,
-            ).filter(function (node) {
-              return !node.hidden && node.offsetParent !== null;
-            });
-            if (focusable.length) {
-              var firstFocus = focusable[0];
-              var lastFocus = focusable[focusable.length - 1];
-              if (
-                event.shiftKey &&
-                (document.activeElement === firstFocus || !openForward.contains(document.activeElement))
-              ) {
-                event.preventDefault();
-                lastFocus.focus();
-              } else if (
-                !event.shiftKey &&
-                (document.activeElement === lastFocus || !openForward.contains(document.activeElement))
-              ) {
-                event.preventDefault();
-                firstFocus.focus();
-              }
-            }
-          }
+          if (openForward && !openForward.hidden) trapModalFocus(event, openForward);
+          var openInbox = $('[data-inbox-modal]');
+          if (openInbox && !openInbox.hidden) trapModalFocus(event, openInbox);
         }
         if (event.key === 'Escape') {
+          var inboxModal = $('[data-inbox-modal]');
+          if (inboxModal && !inboxModal.hidden) {
+            closeInbox();
+            return;
+          }
           var forwardModal = $('[data-forward-modal]');
           if (forwardModal && !forwardModal.hidden) {
             closeForwardModal();
@@ -7178,6 +7817,8 @@
         if (!target.loaded) await loadMessages(state.activeChannelId);
         else scrollToBottom();
       }
+      if (!state.dmsLoaded) loadDms();
+      if (!state.friendsLoaded) loadFriends();
       wireSettings();
       connectSocket();
       state.heartbeatTimer = setInterval(sendHeartbeat, 25000);

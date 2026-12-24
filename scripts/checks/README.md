@@ -48,8 +48,10 @@ messages and reactions, inline replies, threads with draft preservation, pins,
 saved messages, search and older-history jump, polls with live public counts
 and private votes, vote removal, message forwarding through the searchable
 channel picker with its forwarded-from label, a member viewing the forwarded
-copy, a denied forward showing the modal alert, and no browser errors. CI's
-`rust` job installs
+copy, a denied forward showing the modal alert, the notification inbox with
+mentions, replies, friend-request decline and acceptance, unread channels,
+Mark all read, live unread updates, a direct-message row, Escape focus return
+and channel and DM jumps, and no browser errors. CI's `rust` job installs
 Playwright Chromium and runs it after building `cove-server`. A local Postgres
 URL is used as-is; a remote one needs `COVE_UI_TEST=1`.
 
