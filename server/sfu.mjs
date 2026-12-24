@@ -6,13 +6,72 @@ export const SFU_TOKEN_TTL_SECONDS = 2 * 60 * 60;
 export const SFU_MAX_STAGE_SPEAKERS = 8;
 export const SFU_WEBHOOK_TOLERANCE_SECONDS = 10;
 
-/** Reads the SFU settings from the environment. Disabled when incomplete. */
-export function sfuConfig(env = process.env) {
-  const url = String(env.SFU_URL ?? '').trim().replace(/\/+$/, '');
-  const apiKey = String(env.SFU_API_KEY ?? '').trim();
-  const apiSecret = String(env.SFU_API_SECRET ?? '').trim();
+function regionSuffix(region) {
+  const text = String(region ?? '').trim().toUpperCase();
+  return /^[A-Z0-9_-]{1,24}$/.test(text) ? text : '';
+}
+
+/**
+ * Reads the SFU settings from the environment. Disabled when incomplete.
+ * A Fly region can have its own `SFU_URL_<REGION>`, `SFU_API_KEY_<REGION>`
+ * and `SFU_API_SECRET_<REGION>`; missing regional values fall back to the
+ * shared names. The region defaults to `FLY_REGION`.
+ */
+export function sfuConfig(env = process.env, region = env.FLY_REGION) {
+  const suffix = regionSuffix(region);
+  const pick = (name) => {
+    if (suffix) {
+      const scoped = String(env[`${name}_${suffix}`] ?? '').trim();
+      if (scoped) return scoped;
+    }
+    return String(env[name] ?? '').trim();
+  };
+  const url = pick('SFU_URL').replace(/\/+$/, '');
+  const apiKey = pick('SFU_API_KEY');
+  const apiSecret = pick('SFU_API_SECRET');
   if (!url || !apiKey || apiSecret.length < 16) return { enabled: false };
   return { enabled: true, url, apiKey, apiSecret };
+}
+
+/** Every enabled SFU configuration (shared plus each regional entry). */
+export function sfuConfigs(env = process.env) {
+  const out = [];
+  const seen = new Set();
+  const add = (config) => {
+    if (!config?.enabled) return;
+    const key = `${config.url}\u0000${config.apiKey}\u0000${config.apiSecret}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(config);
+  };
+  add(sfuConfig(env, ''));
+  for (const name of Object.keys(env)) {
+    const match = /^SFU_(?:URL|API_KEY|API_SECRET)_([A-Za-z0-9_-]{1,24})$/.exec(name);
+    if (match) add(sfuConfig(env, match[1]));
+  }
+  return out;
+}
+
+/** DM, group and hangout calls use the SFU only when `SFU_DM=1`. */
+export function sfuDmEnabled(env = process.env) {
+  return String(env.SFU_DM ?? '').trim() === '1';
+}
+
+/** Short-lived LiveKit server API token for room admin or room delete. */
+export function sfuAdminToken({ apiKey, apiSecret }, grant, now = Date.now(), ttlSeconds = 600) {
+  const issuedAt = Math.floor(now / 1000);
+  const header = b64url(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payload = b64url(
+    JSON.stringify({
+      iss: apiKey,
+      nbf: issuedAt - 5,
+      iat: issuedAt,
+      exp: issuedAt + Math.max(30, Math.min(Number(ttlSeconds) || 600, 3600)),
+      video: grant,
+    }),
+  );
+  const data = `${header}.${payload}`;
+  return `${data}.${sign(data, apiSecret)}`;
 }
 
 /**

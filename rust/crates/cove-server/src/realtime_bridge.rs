@@ -275,6 +275,7 @@ pub(crate) fn clear_voice_channel(state: &AppState, capture: &VoiceRoomCapture) 
     for user_id in people {
         announce_voice_leave(state, capture, &user_id);
     }
+    crate::sfu::spawn_delete_sfu_room(capture.room_id.clone());
     bus_bridge::note_voice_evictions(removed_count);
 }
 
@@ -307,7 +308,9 @@ pub(crate) async fn clear_dm_voice(state: &AppState, dm_id: &str, user_ids: &[St
         }
     }
     for user_id in &ids {
-        state.realtime_hub().voice().leave(&room_id, user_id);
+        if state.realtime_hub().voice().leave(&room_id, user_id) {
+            crate::sfu::spawn_remove_sfu_participant(room_id.clone(), user_id.clone());
+        }
     }
     let _ = bus_bridge::post_every_peer(
         "/internal/evict-dm-voice",
@@ -427,6 +430,7 @@ pub(crate) fn leave_user_captured(
             .voice()
             .leave(&capture.room_id, user_id)
         {
+            crate::sfu::spawn_remove_sfu_participant(capture.room_id.clone(), user_id.to_string());
             left += 1;
         }
         // A seat held on another machine is cleared by the peer eviction
@@ -514,6 +518,7 @@ pub(crate) async fn evict_denied_voice(
         };
         for candidate in denied {
             if state.realtime_hub().voice().leave(&room_id, &candidate) {
+                crate::sfu::spawn_remove_sfu_participant(room_id.clone(), candidate.clone());
                 evicted += 1;
             }
             // Only current viewers may hear a hidden room event. The person

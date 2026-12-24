@@ -1,5 +1,6 @@
 import { all, one } from './db.mjs';
 import { forgetRemoteVoice, remoteVoiceMembers } from './bus.mjs';
+import { deleteSfuRoom, removeSfuParticipant } from './sfuAdmin.mjs';
 
 const MAX_PARTICIPANTS = 8;
 const MAX_STAGE_PARTICIPANTS = 16;
@@ -64,6 +65,7 @@ export async function leaveGuildRooms(userId, guildId) {
     users.delete(userId);
     if (users.size === 0) voiceRooms.delete(channelId);
     left.push(channelId);
+    void removeSfuParticipant(channelId, userId);
   }
   return left;
 }
@@ -71,11 +73,17 @@ export async function leaveGuildRooms(userId, guildId) {
 /** Empties every local voice room that belongs to a deleted server. */
 export async function leaveGuildRoomsAll(guildId) {
   const left = [];
+  const rooms = new Set();
   for (const [channelId, users] of voiceRooms) {
     if ((await guildIdForChannel(channelId)) !== guildId) continue;
-    for (const userId of [...users.keys()]) left.push({ channelId, userId });
+    rooms.add(channelId);
+    for (const userId of [...users.keys()]) {
+      left.push({ channelId, userId });
+      void removeSfuParticipant(channelId, userId);
+    }
     voiceRooms.delete(channelId);
   }
+  for (const channelId of rooms) void deleteSfuRoom(channelId);
   return left;
 }
 
@@ -97,9 +105,31 @@ export async function guildVoiceEntries(guildId, userId = null) {
   return { channelIds: [...channelIds], entries };
 }
 
+/** Local-only room clear for webhook events; LiveKit already closed the room. */
+export function clearChannelRoomLocal(channelId) {
+  const users = voiceRooms.get(channelId);
+  if (!users) return [];
+  const left = [...users.keys()].map((userId) => ({ channelId, userId }));
+  voiceRooms.delete(channelId);
+  return left;
+}
+
+/** Local-only seat removal for webhook events; LiveKit already removed the user. */
+export function leaveRoomLocal(channelId, userId) {
+  const room = voiceRooms.get(channelId);
+  if (!room) return false;
+  const had = room.has(userId);
+  room.delete(userId);
+  if (room.size === 0) voiceRooms.delete(channelId);
+  return had;
+}
+
 /** Clears local voice rooms by channel id. */
 export function clearVoiceChannels(channelIds) {
-  for (const channelId of channelIds) voiceRooms.delete(channelId);
+  for (const channelId of channelIds) {
+    voiceRooms.delete(channelId);
+    void deleteSfuRoom(channelId);
+  }
 }
 
 /** Empties one local voice room and returns the seats that were removed. */
@@ -108,6 +138,7 @@ export function leaveChannelRooms(channelId) {
   if (!users) return [];
   const left = [...users.keys()].map((userId) => ({ channelId, userId }));
   voiceRooms.delete(channelId);
+  void deleteSfuRoom(channelId);
   return left;
 }
 
@@ -117,6 +148,7 @@ export function leaveAllRooms(userId) {
     if (users.delete(userId)) {
       left.push(channelId);
       if (users.size === 0) voiceRooms.delete(channelId);
+      void removeSfuParticipant(channelId, userId);
     }
   }
   return left;
@@ -150,8 +182,10 @@ export function updateRoomState(channelId, userId, patch) {
 export function leaveRoom(channelId, userId) {
   const room = voiceRooms.get(channelId);
   if (!room) return;
+  const had = room.has(userId);
   room.delete(userId);
   if (room.size === 0) voiceRooms.delete(channelId);
+  if (had) void removeSfuParticipant(channelId, userId);
 }
 
 const userGuildCache = new Map();

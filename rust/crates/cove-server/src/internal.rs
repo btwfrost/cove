@@ -260,7 +260,11 @@ async fn evict_voice(
     let mut left = 0usize;
     if has_channel_ids {
         for id in &channel_ids {
-            left += voice.clear_room(id).len();
+            let removed = voice.clear_room(id);
+            if !removed.is_empty() {
+                left += removed.len();
+                crate::sfu::spawn_delete_sfu_room(id.clone());
+            }
         }
     } else if let (Some(channel_id), Some(user_id)) = (&channel_id, &user_id) {
         if voice
@@ -269,10 +273,15 @@ async fn evict_voice(
             .any(|id| id == user_id)
             && voice.leave(channel_id, user_id)
         {
+            crate::sfu::spawn_remove_sfu_participant(channel_id.clone(), user_id.clone());
             left = 1;
         }
     } else if let Some(channel_id) = &channel_id {
-        left = voice.clear_room(channel_id).len();
+        let removed = voice.clear_room(channel_id);
+        if !removed.is_empty() {
+            left = removed.len();
+            crate::sfu::spawn_delete_sfu_room(channel_id.clone());
+        }
     } else if let Some(user_id) = &user_id {
         // Leave this account's seats in this server's rooms only.
         if let Some(pool) = state.db.as_ref() {
@@ -281,6 +290,7 @@ async fn evict_voice(
                     if voice.room_members(&room_id).iter().any(|id| id == user_id)
                         && voice.leave(&room_id, user_id)
                     {
+                        crate::sfu::spawn_remove_sfu_participant(room_id.clone(), user_id.clone());
                         left += 1;
                     }
                 }
@@ -289,7 +299,11 @@ async fn evict_voice(
     } else if let Some(pool) = state.db.as_ref() {
         if let Ok(rooms) = crate::realtime_bridge::guild_voice_room_ids(pool, &guild_id).await {
             for room_id in rooms {
-                left += voice.clear_room(&room_id).len();
+                let removed = voice.clear_room(&room_id);
+                if !removed.is_empty() {
+                    left += removed.len();
+                    crate::sfu::spawn_delete_sfu_room(room_id.clone());
+                }
             }
         }
     }
@@ -346,6 +360,7 @@ async fn evict_dm_voice(
             .any(|id| id == user_id)
             && hub.voice().leave(&room_id, user_id)
         {
+            crate::sfu::spawn_remove_sfu_participant(room_id.clone(), user_id.to_string());
             left += 1;
         }
     }
@@ -402,6 +417,7 @@ async fn voice_stage(
     {
         patched_muted = Some(true);
     }
+    let role_changed = patched_role.clone();
     hub.voice().update(&channel_id, &user_id, |seat| {
         if let Some(role) = patched_role {
             seat.stage_role = Some(role);
@@ -413,6 +429,13 @@ async fn voice_stage(
             seat.muted = muted;
         }
     });
+    if let Some(role) = role_changed {
+        crate::sfu::spawn_update_sfu_participant(
+            channel_id.clone(),
+            user_id.clone(),
+            role == "speaker",
+        );
+    }
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -474,6 +497,7 @@ async fn evict_voice_seats(
             continue;
         }
         if hub.voice().leave(&room_id, &user_id) {
+            crate::sfu::spawn_remove_sfu_participant(room_id.clone(), user_id.clone());
             if !removed.iter().any(|id| id == &room_id) {
                 removed.push(room_id);
             }

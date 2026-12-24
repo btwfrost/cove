@@ -85,9 +85,13 @@ async function createFeatureContext(t) {
       COVE_RING_TIMEOUT_MS: '1500',
       DISCORD_API_BASE: discordMock.url,
       DISCORD_MEDIA_BASE: discordMock.url,
+      FLY_REGION: 'iad',
       SFU_URL: 'https://sfu.test.local',
+      SFU_URL_IAD: 'https://sfu-iad.test.local',
       SFU_API_KEY: 'cove-test-key',
       SFU_API_SECRET: 'cove-test-secret-0123456789abcdef',
+      SFU_DM: '1',
+      SFU_SERVER_API: 'off',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

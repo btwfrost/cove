@@ -8,7 +8,7 @@
 //! clear seats on the other machines through the private bus.
 
 use crate::auth::error;
-use crate::sfu::{sfu_config_from_env, verify_sfu_webhook};
+use crate::sfu::{sfu_configs_from_env, verify_sfu_webhook};
 use crate::{now_ms, AppState};
 use axum::body::{to_bytes, Body};
 use axum::extract::State;
@@ -50,6 +50,58 @@ fn remember_event(id: &str, now: u64) {
     seen.insert(id.to_string(), now);
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SfuRoom {
+    Channel(String),
+    Dm(String),
+    Hangout(String),
+}
+
+impl SfuRoom {
+    /// The local voice seat key and `voice:leave` channel id: a channel id for
+    /// server rooms, `dm:<id>` or `hangout:<id>` for direct rooms.
+    fn seat_room(&self) -> String {
+        match self {
+            Self::Channel(id) => id.clone(),
+            Self::Dm(id) => format!("dm:{id}"),
+            Self::Hangout(id) => format!("hangout:{id}"),
+        }
+    }
+
+    fn channel_id(&self) -> Option<&str> {
+        match self {
+            Self::Channel(id) => Some(id),
+            _ => None,
+        }
+    }
+}
+
+fn valid_room_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 64 && id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-')
+}
+
+fn parse_room(name: &str) -> Option<SfuRoom> {
+    if let Some(id) = name.strip_prefix("channel:") {
+        if !id.is_empty() && id.len() <= 200 {
+            return Some(SfuRoom::Channel(id.to_string()));
+        }
+        return None;
+    }
+    if let Some(id) = name.strip_prefix("dm:") {
+        if valid_room_id(id) {
+            return Some(SfuRoom::Dm(id.to_string()));
+        }
+        return None;
+    }
+    if let Some(id) = name.strip_prefix("hangout:") {
+        if valid_room_id(id) {
+            return Some(SfuRoom::Hangout(id.to_string()));
+        }
+        return None;
+    }
+    None
+}
+
 async fn channel_guild(state: &AppState, channel_id: &str) -> Option<String> {
     let pool = state.db.as_ref()?;
     match sqlx::query_scalar::<_, String>("SELECT guild_id FROM channels WHERE id = $1")
@@ -65,27 +117,78 @@ async fn channel_guild(state: &AppState, channel_id: &str) -> Option<String> {
     }
 }
 
-async fn announce_leave(state: &AppState, channel_id: &str, guild_id: Option<&str>, user_id: &str) {
-    let payload = json!({
-        "type": "voice:leave",
-        "channelId": channel_id,
-        "userId": user_id,
-    });
-    let mut audience = match guild_id {
-        Some(guild_id) => {
-            crate::realtime_bridge::channel_audience(state, channel_id, guild_id).await
+async fn room_audience(state: &AppState, room: &SfuRoom, actor: Option<&str>) -> Vec<String> {
+    match room {
+        SfuRoom::Channel(id) => match channel_guild(state, id).await {
+            Some(guild_id) => crate::realtime_bridge::channel_audience(state, id, &guild_id).await,
+            None => Vec::new(),
+        },
+        SfuRoom::Dm(id) => {
+            let Some(pool) = state.db.as_ref() else {
+                return Vec::new();
+            };
+            let rows: Result<Vec<String>, sqlx::Error> = sqlx::query_scalar(
+                "SELECT user_id FROM dm_members WHERE dm_id = $1
+                 UNION SELECT user_a FROM dms WHERE id = $1 AND user_a IS NOT NULL
+                 UNION SELECT user_b FROM dms WHERE id = $1 AND user_b IS NOT NULL",
+            )
+            .bind(id)
+            .fetch_all(pool)
+            .await;
+            rows.unwrap_or_default()
         }
-        None => Vec::new(),
-    };
-    if !audience.iter().any(|id| id == user_id) {
-        audience.push(user_id.to_string());
-    }
-    if !audience.is_empty() {
-        state.realtime_hub().send_to_users(&audience, &payload);
+        SfuRoom::Hangout(id) => {
+            let Some(pool) = state.db.as_ref() else {
+                return Vec::new();
+            };
+            let actor = actor.unwrap_or("");
+            let rows: Result<Vec<String>, sqlx::Error> = sqlx::query_scalar(
+                "SELECT hm.user_id FROM hangout_members hm
+                  WHERE hm.hangout_id = $1
+                    AND ($2 = '' OR NOT EXISTS (
+                      SELECT 1 FROM blocks b
+                       WHERE (b.blocker_id = $2 AND b.blocked_id = hm.user_id)
+                          OR (b.blocker_id = hm.user_id AND b.blocked_id = $2)
+                    ))",
+            )
+            .bind(id)
+            .bind(actor)
+            .fetch_all(pool)
+            .await;
+            rows.unwrap_or_default()
+        }
     }
 }
 
-async fn participant_left(state: &AppState, channel_id: &str, event: &Value) {
+fn announce_leave(state: &AppState, room_name: &str, audience: &[String], user_id: &str) {
+    let payload = json!({
+        "type": "voice:leave",
+        "channelId": room_name,
+        "userId": user_id,
+    });
+    let mut ids = audience.to_vec();
+    if !ids.iter().any(|id| id == user_id) {
+        ids.push(user_id.to_string());
+    }
+    if !ids.is_empty() {
+        state.realtime_hub().send_to_users(&ids, &payload);
+    }
+}
+
+fn evict_peer_seat(room_id: String, user_id: String) {
+    let seats = json!([{ "roomId": room_id, "userId": user_id }]);
+    tokio::spawn(async move {
+        let _ = crate::bus_bridge::post_every_peer(
+            "/internal/evict-voice-seats",
+            &json!({ "seats": seats }),
+            1_500,
+            1,
+        )
+        .await;
+    });
+}
+
+async fn participant_left(state: &AppState, room: &SfuRoom, event: &Value) {
     let Some(user_id) = event
         .get("participant")
         .and_then(|participant| participant.get("identity"))
@@ -94,20 +197,35 @@ async fn participant_left(state: &AppState, channel_id: &str, event: &Value) {
     else {
         return;
     };
-    let guild_id = channel_guild(state, channel_id).await;
-    let had_seat = state.realtime_hub().voice().leave_room(channel_id, user_id);
+    let room_name = room.seat_room();
+    let audience = room_audience(state, room, Some(user_id)).await;
+    let had_seat = state.realtime_hub().voice().leave_room(&room_name, user_id);
     crate::bus_bridge::forget_remote_voice();
     if had_seat {
         crate::bus_bridge::note_voice_evictions(1);
     }
-    announce_leave(state, channel_id, guild_id.as_deref(), user_id).await;
-    if let Some(guild_id) = guild_id.as_deref() {
-        crate::bus_bridge::evict_voice_peers(guild_id, Some(user_id), Some(channel_id), None);
+    announce_leave(state, &room_name, &audience, user_id);
+    if let Some(channel_id) = room.channel_id() {
+        if let Some(guild_id) = channel_guild(state, channel_id).await {
+            crate::bus_bridge::evict_voice_peers(&guild_id, Some(user_id), Some(channel_id), None);
+        }
+    } else {
+        evict_peer_seat(room_name, user_id.to_string());
     }
 }
 
-async fn room_finished(state: &AppState, channel_id: &str) {
-    let guild_id = channel_guild(state, channel_id).await;
+async fn room_finished(state: &AppState, room: &SfuRoom) {
+    let room_name = room.seat_room();
+    let channel_id = room.channel_id();
+    let guild_id = match channel_id {
+        Some(id) => channel_guild(state, id).await,
+        None => None,
+    };
+    let base_audience = if matches!(room, SfuRoom::Hangout(_)) {
+        Vec::new()
+    } else {
+        room_audience(state, room, None).await
+    };
     let remote = tokio::time::timeout(
         Duration::from_millis(700),
         crate::bus_bridge::remote_voice_members(),
@@ -116,7 +234,7 @@ async fn room_finished(state: &AppState, channel_id: &str) {
     .unwrap_or_default();
     let mut users: Vec<String> = Vec::new();
     for entry in remote {
-        if entry.get("channelId").and_then(Value::as_str) != Some(channel_id) {
+        if entry.get("channelId").and_then(Value::as_str) != Some(room_name.as_str()) {
             continue;
         }
         let Some(user_id) = entry.get("userId").and_then(Value::as_str) else {
@@ -126,7 +244,7 @@ async fn room_finished(state: &AppState, channel_id: &str) {
             users.push(user_id.to_string());
         }
     }
-    let local = state.realtime_hub().voice().clear_room(channel_id);
+    let local = state.realtime_hub().voice().clear_room(&room_name);
     let local_count = local.len();
     for user_id in local {
         if !users.iter().any(|id| id == &user_id) {
@@ -138,11 +256,35 @@ async fn room_finished(state: &AppState, channel_id: &str) {
         crate::bus_bridge::note_voice_evictions(local_count);
     }
     for user_id in &users {
-        announce_leave(state, channel_id, guild_id.as_deref(), user_id).await;
+        // Hangout audiences are filtered per leaver so blocked members do not
+        // receive presence events, like Node `announce`.
+        let audience = if matches!(room, SfuRoom::Hangout(_)) {
+            room_audience(state, room, Some(user_id)).await
+        } else {
+            base_audience.clone()
+        };
+        announce_leave(state, &room_name, &audience, user_id);
     }
-    if let Some(guild_id) = guild_id.as_deref() {
-        let channel_ids = vec![channel_id.to_string()];
-        crate::bus_bridge::evict_voice_peers(guild_id, None, None, Some(&channel_ids));
+    if let Some(channel_id) = channel_id {
+        if let Some(guild_id) = guild_id.as_deref() {
+            let channel_ids = vec![channel_id.to_string()];
+            crate::bus_bridge::evict_voice_peers(guild_id, None, None, Some(&channel_ids));
+        }
+    } else if !users.is_empty() {
+        let seats: Vec<Value> = users
+            .iter()
+            .map(|user_id| json!({ "roomId": room_name, "userId": user_id }))
+            .collect();
+        let payload = json!({ "seats": seats });
+        tokio::spawn(async move {
+            let _ = crate::bus_bridge::post_every_peer(
+                "/internal/evict-voice-seats",
+                &payload,
+                1_500,
+                1,
+            )
+            .await;
+        });
     }
 }
 
@@ -154,15 +296,12 @@ async fn handle_event(state: &AppState, event_name: &str, event: &Value) {
     else {
         return;
     };
-    let Some(channel_id) = room_name.strip_prefix("channel:") else {
+    let Some(room) = parse_room(room_name) else {
         return;
     };
-    if channel_id.is_empty() {
-        return;
-    }
     match event_name {
-        "participant_left" => participant_left(state, channel_id, event).await,
-        "room_finished" => room_finished(state, channel_id).await,
+        "participant_left" => participant_left(state, &room, event).await,
+        "room_finished" => room_finished(state, &room).await,
         _ => {}
     }
 }
@@ -173,8 +312,8 @@ pub(crate) async fn receive(
     headers: HeaderMap,
     body: Body,
 ) -> Response {
-    let config = sfu_config_from_env();
-    if !config.enabled {
+    let configs = sfu_configs_from_env();
+    if configs.is_empty() {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
             "SFU voice is not configured on this server.",
@@ -190,15 +329,18 @@ pub(crate) async fn receive(
     let authorization = headers
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok());
-    if verify_sfu_webhook(
-        &raw,
-        authorization,
-        &config.api_key,
-        &config.api_secret,
-        now_ms(),
-    )
-    .is_none()
-    {
+    let now = now_ms();
+    let verified = configs.iter().any(|config| {
+        verify_sfu_webhook(
+            &raw,
+            authorization,
+            &config.api_key,
+            &config.api_secret,
+            now,
+        )
+        .is_some()
+    });
+    if !verified {
         return error(StatusCode::UNAUTHORIZED, "Bad SFU webhook signature.");
     }
     let event: Value = match serde_json::from_slice(&raw) {

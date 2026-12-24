@@ -1,13 +1,13 @@
 // LiveKit SFU webhook. LiveKit signs the raw body with a JWT in Authorization;
 // only a verified event reaches the voice cleanup below. This route must be
 // mounted before the browser cross-site guard and JSON reader, like Stripe.
-import { sfuConfig, verifySfuWebhook } from '../sfu.mjs';
+import { sfuConfigs, verifySfuWebhook } from '../sfu.mjs';
 import { forgetRemoteVoice, noteVoiceEvictions, postEveryPeer } from '../bus.mjs';
 import { sendToUser } from '../hub.mjs';
 import {
+  clearChannelRoomLocal,
   guildIdForChannel,
-  leaveChannelRooms,
-  leaveRoom,
+  leaveRoomLocal,
   roomMembers,
   roomSnapshotAll,
 } from '../rooms.mjs';
@@ -43,13 +43,26 @@ async function channelGuild(channelId) {
   }
 }
 
-async function announceLeave(channelId, guildId, userId) {
-  const payload = { type: 'voice:leave', channelId, userId };
-  if (guildId) {
-    await announce(channelId, payload).catch(() => undefined);
-  } else {
-    sendToUser(userId, payload);
+/** Reads a LiveKit room name: `channel:<id>`, `dm:<id>` or `hangout:<id>`. */
+function parseRoom(roomName) {
+  if (roomName.startsWith('channel:') && roomName.length > 8) {
+    const channelId = roomName.slice(8);
+    return { roomId: channelId, channelId, kind: 'channel' };
   }
+  if (/^dm:[a-zA-Z0-9-]{1,64}$/.test(roomName)) {
+    return { roomId: roomName, dmId: roomName.slice(3), kind: 'dm' };
+  }
+  if (/^hangout:[a-zA-Z0-9-]{1,64}$/.test(roomName)) {
+    return { roomId: roomName, hangoutId: roomName.slice(8), kind: 'hangout' };
+  }
+  return null;
+}
+
+async function announceLeave(roomId, userId) {
+  const payload = { type: 'voice:leave', channelId: roomId, userId };
+  await announce(roomId, payload).catch(() => {
+    sendToUser(userId, payload);
+  });
 }
 
 async function evictPeers(guildId, body) {
@@ -57,52 +70,64 @@ async function evictPeers(guildId, body) {
   await postEveryPeer('/internal/evict-voice', { guildId, ...body }).catch(() => undefined);
 }
 
-async function participantLeft(event, channelId) {
-  const userId = String(event.participant?.identity ?? '');
-  if (!userId) return;
-  const guildId = await channelGuild(channelId);
-  const hadSeat = roomMembers(channelId).includes(userId);
-  if (hadSeat) leaveRoom(channelId, userId);
-  forgetRemoteVoice();
-  if (hadSeat) noteVoiceEvictions(1);
-  await announceLeave(channelId, guildId, userId);
-  await evictPeers(guildId, { userId, channelId });
+async function evictPeerSeats(seats) {
+  if (!seats.length) return;
+  await postEveryPeer('/internal/evict-voice-seats', { seats }).catch(() => undefined);
 }
 
-async function roomFinished(channelId) {
-  const guildId = await channelGuild(channelId);
+async function participantLeft(event, room) {
+  const userId = String(event.participant?.identity ?? '');
+  if (!userId) return;
+  const guildId = room.kind === 'channel' ? await channelGuild(room.channelId) : null;
+  const hadSeat = roomMembers(room.roomId).includes(userId);
+  if (hadSeat) leaveRoomLocal(room.roomId, userId);
+  forgetRemoteVoice();
+  if (hadSeat) noteVoiceEvictions(1);
+  await announceLeave(room.roomId, userId);
+  if (room.kind === 'channel') {
+    await evictPeers(guildId, { userId, channelId: room.channelId });
+  } else {
+    await evictPeerSeats([{ roomId: room.roomId, userId }]);
+  }
+}
+
+async function roomFinished(room) {
+  const guildId = room.kind === 'channel' ? await channelGuild(room.channelId) : null;
   const users = new Set();
   for (const entry of await roomSnapshotAll().catch(() => [])) {
-    if (entry.channelId === channelId) users.add(entry.userId);
+    if (entry.channelId === room.roomId) users.add(entry.userId);
   }
-  const local = leaveChannelRooms(channelId);
+  const local = clearChannelRoomLocal(room.roomId);
   for (const entry of local) users.add(entry.userId);
   forgetRemoteVoice();
   if (local.length) noteVoiceEvictions(local.length);
   for (const userId of users) {
-    await announceLeave(channelId, guildId, userId);
+    await announceLeave(room.roomId, userId);
   }
-  await evictPeers(guildId, { channelIds: [channelId] });
+  if (room.kind === 'channel') {
+    await evictPeers(guildId, { channelIds: [room.channelId] });
+  } else {
+    await evictPeerSeats([...users].map((userId) => ({ roomId: room.roomId, userId })));
+  }
   return local.length;
 }
 
 async function handleEvent(event) {
   const roomName = String(event?.room?.name ?? '');
-  if (!roomName.startsWith('channel:')) return;
-  const channelId = roomName.slice('channel:'.length);
-  if (!channelId) return;
+  const room = parseRoom(roomName);
+  if (!room) return;
   if (event.event === 'participant_left') {
-    await participantLeft(event, channelId);
+    await participantLeft(event, room);
   } else if (event.event === 'room_finished') {
-    await roomFinished(channelId);
+    await roomFinished(room);
   }
 }
 
 /** Express handler for POST /api/sfu/webhook with the raw body Buffer. */
 export async function sfuWebhook(req, res) {
   res.setHeader('Cache-Control', 'no-store');
-  const config = sfuConfig();
-  if (!config.enabled) {
+  const configs = sfuConfigs();
+  if (!configs.length) {
     res.status(503).json({ error: 'SFU voice is not configured on this server.' });
     return;
   }
@@ -111,7 +136,9 @@ export async function sfuWebhook(req, res) {
     res.status(413).json({ error: 'That request is too large.' });
     return;
   }
-  const claims = verifySfuWebhook(raw, req.headers.authorization, config);
+  const claims = configs
+    .map((config) => verifySfuWebhook(raw, req.headers.authorization, config))
+    .find(Boolean);
   if (!claims) {
     res.status(401).json({ error: 'Bad SFU webhook signature.' });
     return;

@@ -152,6 +152,25 @@ async fn sfu_webhook_checks_signature_and_cleans_up_voice_seats() {
     assert!(members.iter().any(|id| id == "user-1"));
     assert!(members.iter().any(|id| id == "user-2"));
 
+    // A DM call room name `dm:<id>` cleans up its own seat key and sends the
+    // leave event to the participant.
+    hub.voice()
+        .join("dm:dm-webhook-1", "user-3", Seat::voice(true, false, 4));
+    let (tx_three, mut rx_three) = tokio::sync::mpsc::unbounded_channel();
+    hub.register("user-3", tx_three);
+    let dm_left = br#"{"event":"participant_left","id":"evt-dm-left-1","room":{"name":"dm:dm-webhook-1"},"participant":{"identity":"user-3"}}"#;
+    let (status, value) =
+        post_webhook(&state, dm_left, Some(&webhook_token(dm_left, json!({})))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(value, json!({ "ok": true }));
+    assert!(hub.voice().room_members("dm:dm-webhook-1").is_empty());
+    let dm_event = rx_three
+        .try_recv()
+        .expect("DM participant gets voice:leave");
+    assert_eq!(dm_event["type"], "voice:leave");
+    assert_eq!(dm_event["channelId"], "dm:dm-webhook-1");
+    assert_eq!(dm_event["userId"], "user-3");
+
     // room_finished clears every local seat in the room.
     let finished =
         br#"{"event":"room_finished","id":"evt-finished-1","room":{"name":"channel:room-1"}}"#;

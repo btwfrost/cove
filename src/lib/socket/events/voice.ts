@@ -113,7 +113,8 @@ export function handleVoiceJoined(payload: Record<string, unknown>) {
   onServerJoined(peers, seats, stageRole);
   if (stageRole === 'speaker') applyStageRole('speaker');
   playSound('join');
-  // Server voice and stage rooms try the SFU; DM and hangout rooms skip it.
+  // Server voice and stage rooms try the SFU; DM and hangout rooms try it only
+  // when the server enables SFU_DM=1 and fall back to mesh otherwise.
   void startSfuForCurrentRoom();
 }
 

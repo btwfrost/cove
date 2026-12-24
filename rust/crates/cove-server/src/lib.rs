@@ -105,6 +105,17 @@ impl AppState {
     ) -> Self {
         let database_configured = db.is_some();
         let realtime_hub = std::sync::Arc::new(cove_realtime::Hub::new());
+        realtime_hub
+            .voice()
+            .set_stage_role_hook(Some(std::sync::Arc::new(
+                |room_id, user_id, can_publish| {
+                    crate::sfu::spawn_update_sfu_participant(
+                        room_id.to_string(),
+                        user_id.to_string(),
+                        can_publish,
+                    );
+                },
+            )));
         if let Some(pool) = db.clone() {
             let push_pool = pool.clone();
             realtime_hub

@@ -7,7 +7,8 @@
 //! publish.
 
 use crate::access::{
-    channel_access, member_timeout, needs_screening, signed_user, VIEW_CHANNEL_BIT,
+    channel_access, is_blocked_either, member_timeout, needs_screening, signed_user,
+    VIEW_CHANNEL_BIT,
 };
 use crate::auth::{error, take_rate_limit};
 use crate::guild::db_fail;
@@ -59,12 +60,238 @@ pub(crate) fn sfu_config_from(url: &str, api_key: &str, api_secret: &str) -> Sfu
     }
 }
 
-pub(crate) fn sfu_config_from_env() -> SfuConfig {
+fn region_suffix(region: &str) -> Option<String> {
+    let text = region.trim().to_ascii_uppercase();
+    if text.is_empty()
+        || text.len() > 24
+        || !text.bytes().all(|byte| {
+            byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'-'
+        })
+    {
+        return None;
+    }
+    Some(text)
+}
+
+fn env_pick(name: &str, region: Option<&str>) -> String {
+    if let Some(suffix) = region.and_then(region_suffix) {
+        let scoped = std::env::var(format!("{name}_{suffix}"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if !scoped.is_empty() {
+            return scoped;
+        }
+    }
+    env_trim(name)
+}
+
+/// Reads one region's SFU settings; missing regional values fall back to the
+/// shared names, like Node `sfuConfig`.
+pub(crate) fn sfu_config_for_region(region: Option<&str>) -> SfuConfig {
     sfu_config_from(
-        &env_trim("SFU_URL"),
-        &env_trim("SFU_API_KEY"),
-        &env_trim("SFU_API_SECRET"),
+        &env_pick("SFU_URL", region),
+        &env_pick("SFU_API_KEY", region),
+        &env_pick("SFU_API_SECRET", region),
     )
+}
+
+/// Uses the machine's Fly region (`FLY_REGION`) when it has its own SFU URL.
+pub(crate) fn sfu_config_from_env() -> SfuConfig {
+    let region = std::env::var("FLY_REGION").unwrap_or_default();
+    sfu_config_for_region(Some(&region))
+}
+
+/// Every enabled SFU configuration (shared plus each regional entry).
+pub(crate) fn sfu_configs_from_env() -> Vec<SfuConfig> {
+    let mut configs: Vec<SfuConfig> = Vec::new();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut add = |config: SfuConfig| {
+        if !config.enabled {
+            return;
+        }
+        let key = format!(
+            "{}\u{0}{}\u{0}{}",
+            config.url, config.api_key, config.api_secret
+        );
+        if seen.insert(key) {
+            configs.push(config);
+        }
+    };
+    add(sfu_config_for_region(None));
+    let mut regions: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for (name, _) in std::env::vars() {
+        let suffix = ["SFU_URL_", "SFU_API_KEY_", "SFU_API_SECRET_"]
+            .iter()
+            .find_map(|prefix| name.strip_prefix(prefix));
+        if let Some(suffix) = suffix {
+            if region_suffix(suffix).is_some() {
+                regions.insert(suffix.to_string());
+            }
+        }
+    }
+    for region in regions {
+        add(sfu_config_for_region(Some(&region)));
+    }
+    configs
+}
+
+/// DM, group and hangout calls use the SFU only when `SFU_DM=1`.
+pub(crate) fn sfu_dm_enabled() -> bool {
+    env_trim("SFU_DM") == "1"
+}
+
+fn sfu_server_api_enabled() -> bool {
+    !matches!(
+        env_trim("SFU_SERVER_API").to_ascii_lowercase().as_str(),
+        "off" | "0" | "false"
+    )
+}
+
+/// Converts a LiveKit URL (http, https, ws or wss) to its server API base.
+pub(crate) fn sfu_api_base(raw: &str) -> Option<String> {
+    let text = raw.trim();
+    let converted = if let Some(rest) = text.strip_prefix("ws://") {
+        format!("http://{rest}")
+    } else if let Some(rest) = text.strip_prefix("wss://") {
+        format!("https://{rest}")
+    } else if text.starts_with("http://") || text.starts_with("https://") {
+        text.to_string()
+    } else {
+        return None;
+    };
+    let parsed = url::Url::parse(&converted).ok()?;
+    parsed.host_str()?;
+    Some(parsed.as_str().trim_end_matches('/').to_string())
+}
+
+/// Short-lived LiveKit server API token for room admin or room delete.
+pub(crate) fn sfu_admin_token(
+    config: &SfuConfig,
+    grant: &Value,
+    now_ms: u64,
+    ttl_seconds: i64,
+) -> String {
+    let issued_at = (now_ms as i64).div_euclid(1000);
+    let expires_at = issued_at + ttl_seconds.clamp(30, 3600);
+    let header = r#"{"alg":"HS256","typ":"JWT"}"#;
+    let payload = format!(
+        r#"{{"iss":{},"nbf":{},"iat":{},"exp":{},"video":{}}}"#,
+        json_string(&config.api_key),
+        issued_at - 5,
+        issued_at,
+        expires_at,
+        grant
+    );
+    let head = b64url(header.as_bytes());
+    let body = b64url(payload.as_bytes());
+    let data = format!("{head}.{body}");
+    format!("{data}.{}", sign(&data, &config.api_secret))
+}
+
+async fn sfu_rpc(config: &SfuConfig, method: &str, body: &Value, now_ms: u64) -> bool {
+    if !config.enabled || !sfu_server_api_enabled() {
+        return false;
+    }
+    let Some(base) = sfu_api_base(&config.url) else {
+        return false;
+    };
+    let room = body.get("room").and_then(Value::as_str).unwrap_or("");
+    let grant = if method == "DeleteRoom" {
+        json!({ "roomCreate": true })
+    } else {
+        json!({ "roomAdmin": true, "room": room })
+    };
+    let token = sfu_admin_token(config, &grant, now_ms, 600);
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_millis(2_500))
+        .build()
+    {
+        Ok(client) => client,
+        Err(error) => {
+            tracing::warn!(%error, "sfu server API client failed");
+            return false;
+        }
+    };
+    let url = format!("{base}/twirp/livekit.RoomService/{method}");
+    match client
+        .post(&url)
+        .header("authorization", format!("Bearer {token}"))
+        .header("content-type", "application/json")
+        .json(body)
+        .send()
+        .await
+    {
+        Ok(response) => {
+            let status = response.status();
+            // A 404 means the participant or room is already gone, which is done.
+            let gone = status.as_u16() == 404;
+            let ok = status.is_success() || gone;
+            if !ok {
+                tracing::warn!(method, %status, "sfu server API call failed");
+            }
+            ok
+        }
+        Err(error) => {
+            tracing::warn!(method, %error, "sfu server API call failed");
+            false
+        }
+    }
+}
+
+async fn for_each_sfu_config_rpc(method: &str, body: Value) -> Vec<bool> {
+    let mut results = Vec::new();
+    for config in sfu_configs_from_env() {
+        results.push(sfu_rpc(&config, method, &body, now_ms()).await);
+    }
+    results
+}
+
+fn spawn_sfu_rpc(method: &'static str, body: Value) {
+    if !sfu_server_api_enabled() {
+        return;
+    }
+    tokio::spawn(async move {
+        let _ = for_each_sfu_config_rpc(method, body).await;
+    });
+}
+
+/// Voice seats use a bare channel id; LiveKit room names carry a kind prefix.
+fn sfu_room_name(room: &str) -> String {
+    if room.starts_with("channel:") || room.starts_with("dm:") || room.starts_with("hangout:") {
+        room.to_string()
+    } else {
+        format!("channel:{room}")
+    }
+}
+
+/// Tells every configured SFU that a stage participant may or may not publish.
+pub(crate) fn spawn_update_sfu_participant(room: String, identity: String, can_publish: bool) {
+    spawn_sfu_rpc(
+        "UpdateParticipant",
+        json!({
+            "room": sfu_room_name(&room),
+            "identity": identity,
+            "permission": {
+                "canSubscribe": true,
+                "canPublish": can_publish,
+                "canPublishData": false,
+            },
+        }),
+    );
+}
+
+/// Removes a participant from the SFU room after a voice eviction or kick.
+pub(crate) fn spawn_remove_sfu_participant(room: String, identity: String) {
+    spawn_sfu_rpc(
+        "RemoveParticipant",
+        json!({ "room": sfu_room_name(&room), "identity": identity }),
+    );
+}
+
+/// Closes a LiveKit room after its channel or server is deleted.
+pub(crate) fn spawn_delete_sfu_room(room: String) {
+    spawn_sfu_rpc("DeleteRoom", json!({ "room": sfu_room_name(&room) }));
 }
 
 /// Node `sfuPublishPolicy`: voice may publish; stage only seated speakers.
@@ -262,6 +489,88 @@ pub(crate) fn verify_sfu_webhook(
     Some(claims)
 }
 
+async fn display_name_for(pool: &sqlx::PgPool, user_id: &str) -> Result<String, sqlx::Error> {
+    let profile: Option<(String, String)> =
+        sqlx::query_as("SELECT username, display_name FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?;
+    let (username, display_name) = profile.unwrap_or_default();
+    Ok(if !display_name.is_empty() {
+        display_name
+    } else if !username.is_empty() {
+        username
+    } else {
+        user_id.to_string()
+    })
+}
+
+async fn dm_call_allowed(
+    pool: &sqlx::PgPool,
+    dm_id: &str,
+    user_id: &str,
+) -> Result<bool, sqlx::Error> {
+    type DmCallRow = (Option<String>, Option<String>, bool, String, bool);
+    let row: Option<DmCallRow> = sqlx::query_as(
+        "SELECT d.user_a, d.user_b, d.is_group, d.request_state,
+                (d.user_a = $2 OR d.user_b = $2 OR EXISTS
+                  (SELECT 1 FROM dm_members m WHERE m.dm_id = d.id AND m.user_id = $2))
+           FROM dms d WHERE d.id = $1",
+    )
+    .bind(dm_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    let Some((user_a, user_b, is_group, request_state, member)) = row else {
+        return Ok(false);
+    };
+    if !member {
+        return Ok(false);
+    }
+    if !is_group && request_state != "accepted" {
+        return Ok(false);
+    }
+    if !is_group {
+        let other = if user_a.as_deref() == Some(user_id) {
+            user_b.as_deref()
+        } else {
+            user_a.as_deref()
+        };
+        if is_blocked_either(pool, user_id, other).await? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+async fn hangout_call_allowed(
+    pool: &sqlx::PgPool,
+    hangout_id: &str,
+    user_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let member: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM hangout_members WHERE hangout_id = $1 AND user_id = $2")
+            .bind(hangout_id)
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?;
+    if member.is_none() {
+        return Ok(false);
+    }
+    let blocked: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM hangout_members hm
+           JOIN blocks b
+             ON (b.blocker_id = $2 AND b.blocked_id = hm.user_id)
+             OR (b.blocker_id = hm.user_id AND b.blocked_id = $2)
+          WHERE hm.hangout_id = $1 AND hm.user_id <> $2 LIMIT 1",
+    )
+    .bind(hangout_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(blocked.is_none())
+}
+
 /// POST `/api/channels/:channelId/voice/sfu-token`.
 pub(crate) async fn sfu_token(
     State(state): State<AppState>,
@@ -347,22 +656,9 @@ pub(crate) async fn sfu_token(
     seats.retain(|seat| seat.get("channelId").and_then(Value::as_str) == Some(channel_id.as_str()));
     let can_publish = sfu_publish_policy(&channel_type, &seats, &user_id, SFU_MAX_STAGE_SPEAKERS);
     let room = format!("channel:{channel_id}");
-    let profile: Option<(String, String)> =
-        match sqlx::query_as("SELECT username, display_name FROM users WHERE id = $1")
-            .bind(&user_id)
-            .fetch_optional(&pool)
-            .await
-        {
-            Ok(value) => value,
-            Err(db_error) => return db_fail(db_error, "sfu profile lookup"),
-        };
-    let (username, display_name) = profile.unwrap_or_default();
-    let display_name = if !display_name.is_empty() {
-        display_name
-    } else if !username.is_empty() {
-        username
-    } else {
-        user_id.clone()
+    let display_name = match display_name_for(&pool, &user_id).await {
+        Ok(value) => value,
+        Err(db_error) => return db_fail(db_error, "sfu profile lookup"),
     };
     let role = if channel_type == "stage" {
         if can_publish {
@@ -409,12 +705,112 @@ pub(crate) async fn sfu_token(
         .into_response()
 }
 
+async fn sfu_call_token(state: AppState, headers: HeaderMap, id: String, dm: bool) -> Response {
+    let (pool, user_id) = match signed_user(&state, &headers).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let now = now_ms();
+    if !take_rate_limit(&format!("sfu-token:{user_id}"), 60, 60_000, now) {
+        return error(StatusCode::TOO_MANY_REQUESTS, "Slow down a moment.");
+    }
+    let config = sfu_config_from_env();
+    if !config.enabled {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SFU voice is not configured on this server.",
+        );
+    }
+    if !sfu_dm_enabled() {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SFU calls are not enabled on this server.",
+        );
+    }
+    let allowed = if dm {
+        dm_call_allowed(&pool, &id, &user_id).await
+    } else {
+        hangout_call_allowed(&pool, &id, &user_id).await
+    };
+    match allowed {
+        Ok(true) => {}
+        Ok(false) => return error(StatusCode::NOT_FOUND, "Call not found."),
+        Err(db_error) => return db_fail(db_error, "sfu call access check"),
+    }
+    let display_name = match display_name_for(&pool, &user_id).await {
+        Ok(value) => value,
+        Err(db_error) => return db_fail(db_error, "sfu profile lookup"),
+    };
+    let room = if dm {
+        format!("dm:{id}")
+    } else {
+        format!("hangout:{id}")
+    };
+    let extra_key = if dm { "dmId" } else { "hangoutId" };
+    let metadata = format!(
+        r#"{{"{extra_key}":{},"channelId":{},"role":"speaker","displayName":{}}}"#,
+        json_string(&id),
+        json_string(&room),
+        json_string(&display_name)
+    );
+    let Some(minted) = mint_sfu_token(
+        &user_id,
+        &display_name,
+        &room,
+        true,
+        &metadata,
+        now,
+        SFU_TOKEN_TTL_SECONDS,
+        &config,
+    ) else {
+        return error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "SFU voice is not configured on this server.",
+        );
+    };
+    (
+        StatusCode::OK,
+        Json(json!({
+            "enabled": true,
+            "token": minted.token,
+            "room": minted.room,
+            "expiresAt": minted.expires_at_ms,
+            "canPublish": minted.can_publish,
+            "url": minted.url,
+        })),
+    )
+        .into_response()
+}
+
+/// POST `/api/dms/:dmId/call/sfu-token`.
+pub(crate) async fn sfu_dm_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(dm_id): Path<String>,
+) -> Response {
+    sfu_call_token(state, headers, dm_id, true).await
+}
+
+/// POST `/api/hangouts/:hangoutId/call/sfu-token`.
+pub(crate) async fn sfu_hangout_token(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(hangout_id): Path<String>,
+) -> Response {
+    sfu_call_token(state, headers, hangout_id, false).await
+}
+
 pub(crate) fn routes() -> axum::Router<AppState> {
     use axum::routing::post;
     axum::Router::new()
         .route(
             "/api/channels/{channel_id}/voice/sfu-token",
             post(sfu_token),
+        )
+        .route("/api/dms/{dm_id}/call/sfu-token", post(sfu_dm_token))
+        .route(
+            "/api/hangouts/{hangout_id}/call/sfu-token",
+            post(sfu_hangout_token),
         )
         .route("/api/sfu/webhook", post(crate::sfu_webhook::receive))
 }
@@ -592,6 +988,202 @@ mod tests {
             &disabled
         )
         .is_none());
+    }
+
+    fn env_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+        LOCK.get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn restore_env(saved: Vec<(&'static str, Option<String>)>) {
+        for (name, value) in saved {
+            match value {
+                Some(value) => std::env::set_var(name, value),
+                None => std::env::remove_var(name),
+            }
+        }
+    }
+
+    #[test]
+    fn region_config_dm_flag_and_admin_token_match_node() {
+        let _guard = env_lock();
+        let names = [
+            "SFU_URL",
+            "SFU_URL_ZZREG",
+            "SFU_API_KEY",
+            "SFU_API_KEY_ZZREG",
+            "SFU_API_SECRET",
+            "SFU_API_SECRET_ZZREG",
+            "FLY_REGION",
+            "SFU_DM",
+        ];
+        let saved: Vec<(&'static str, Option<String>)> = names
+            .iter()
+            .map(|name| (*name, std::env::var(name).ok()))
+            .collect();
+        std::env::set_var("SFU_URL", "https://shared.example/");
+        std::env::set_var("SFU_API_KEY", "shared-key");
+        std::env::set_var("SFU_API_SECRET", "0123456789abcdef");
+        std::env::set_var("SFU_URL_ZZREG", "https://region.example");
+        std::env::set_var("SFU_API_KEY_ZZREG", "region-key");
+        std::env::remove_var("SFU_API_SECRET_ZZREG");
+        std::env::set_var("FLY_REGION", "zzreg");
+        let local = sfu_config_from_env();
+        assert!(local.enabled);
+        assert_eq!(local.url, "https://region.example");
+        assert_eq!(local.api_key, "region-key");
+        assert_eq!(local.api_secret, "0123456789abcdef");
+        let base = sfu_config_for_region(None);
+        assert_eq!(base.url, "https://shared.example");
+        let all = sfu_configs_from_env();
+        assert!(all
+            .iter()
+            .any(|config| config.url == "https://shared.example"));
+        assert!(all
+            .iter()
+            .any(|config| config.url == "https://region.example"));
+        assert_eq!(region_suffix(" iad ").as_deref(), Some("IAD"));
+        assert_eq!(region_suffix("bad/region"), None);
+        assert_eq!(
+            sfu_api_base("ws://127.0.0.1:7880/"),
+            Some("http://127.0.0.1:7880".to_string())
+        );
+        assert_eq!(
+            sfu_api_base("wss://sfu.example/"),
+            Some("https://sfu.example".to_string())
+        );
+        assert_eq!(sfu_api_base("ftp://sfu.example"), None);
+        assert_eq!(sfu_room_name("abc"), "channel:abc");
+        assert_eq!(sfu_room_name("channel:abc"), "channel:abc");
+        assert_eq!(sfu_room_name("dm:dm-1"), "dm:dm-1");
+        assert_eq!(sfu_room_name("hangout:h-1"), "hangout:h-1");
+        // A regional key/secret override without its own URL still adds a
+        // usable SFU config from the shared URL.
+        std::env::remove_var("SFU_API_KEY");
+        std::env::remove_var("SFU_API_SECRET");
+        std::env::remove_var("SFU_URL_ZZREG");
+        std::env::set_var("SFU_API_KEY_ZZREG", "region-key");
+        std::env::set_var("SFU_API_SECRET_ZZREG", "0123456789abcdef");
+        let partial = sfu_configs_from_env();
+        assert!(partial.iter().any(|config| {
+            config.url == "https://shared.example"
+                && config.api_key == "region-key"
+                && config.api_secret == "0123456789abcdef"
+        }));
+        std::env::remove_var("SFU_API_KEY_ZZREG");
+        std::env::remove_var("SFU_API_SECRET_ZZREG");
+        std::env::set_var("SFU_API_KEY", "shared-key");
+        std::env::set_var("SFU_API_SECRET", "0123456789abcdef");
+        std::env::set_var("SFU_URL_ZZREG", "https://region.example");
+        std::env::set_var("SFU_API_KEY_ZZREG", "region-key");
+        std::env::remove_var("SFU_DM");
+        assert!(!sfu_dm_enabled());
+        std::env::set_var("SFU_DM", "1");
+        assert!(sfu_dm_enabled());
+        let config = sfu_config_from("https://x", "key", "0123456789abcdef");
+        let token = sfu_admin_token(
+            &config,
+            &json!({ "roomAdmin": true, "room": "channel:c1" }),
+            1_800_000_000_250,
+            600,
+        );
+        let claims = verify_sfu_token(&token, "0123456789abcdef", 1_800_000_000_250).unwrap();
+        assert_eq!(claims["iss"], "key");
+        assert_eq!(claims["video"]["roomAdmin"], true);
+        assert_eq!(claims["video"]["room"], "channel:c1");
+        assert_eq!(
+            claims["exp"].as_i64().unwrap() - claims["iat"].as_i64().unwrap(),
+            600
+        );
+        restore_env(saved);
+    }
+
+    #[tokio::test]
+    async fn sfu_rpc_posts_twirp_json_with_room_admin_token() {
+        use axum::extract::OriginalUri;
+        use axum::http::HeaderMap as TestHeaders;
+        use axum::Json as TestJson;
+
+        let saved = {
+            let _guard = env_lock();
+            let saved = vec![("SFU_SERVER_API", std::env::var("SFU_SERVER_API").ok())];
+            std::env::remove_var("SFU_SERVER_API");
+            saved
+        };
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<(String, String, Value)>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let capture = seen.clone();
+        let mock = axum::Router::new().route(
+            "/twirp/livekit.RoomService/{method}",
+            axum::routing::post(
+                move |OriginalUri(uri): OriginalUri,
+                      headers: TestHeaders,
+                      body: TestJson<Value>| {
+                    let capture = capture.clone();
+                    async move {
+                        let auth = headers
+                            .get("authorization")
+                            .and_then(|value| value.to_str().ok())
+                            .unwrap_or("")
+                            .to_string();
+                        capture
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .push((uri.path().to_string(), auth, body.0));
+                        TestJson(json!({ "ok": true }))
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock sfu");
+        let addr = listener.local_addr().expect("mock address");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, mock).await;
+        });
+        let config = sfu_config_from(&format!("http://{addr}"), "test-key", "0123456789abcdef");
+        let now = 1_800_000_000_250u64;
+        let body = json!({
+            "room": "channel:c1",
+            "identity": "u1",
+            "permission": { "canSubscribe": true, "canPublish": false, "canPublishData": false }
+        });
+        assert!(sfu_rpc(&config, "UpdateParticipant", &body, now).await);
+        let calls = seen
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "/twirp/livekit.RoomService/UpdateParticipant");
+        let token = calls[0].1.strip_prefix("Bearer ").expect("bearer token");
+        let claims = verify_sfu_token(token, "0123456789abcdef", now).expect("signed token");
+        assert_eq!(claims["iss"], "test-key");
+        assert_eq!(claims["video"]["roomAdmin"], true);
+        assert_eq!(claims["video"]["room"], "channel:c1");
+        assert_eq!(calls[0].2["room"], "channel:c1");
+        assert_eq!(calls[0].2["identity"], "u1");
+        assert_eq!(calls[0].2["permission"]["canPublish"], false);
+
+        {
+            let _guard = env_lock();
+            std::env::set_var("SFU_SERVER_API", "off");
+        }
+        assert!(!sfu_rpc(&config, "DeleteRoom", &json!({ "room": "channel:c1" }), now).await);
+        assert_eq!(
+            seen.lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .len(),
+            1,
+            "the off switch must skip the request"
+        );
+        {
+            let _guard = env_lock();
+            restore_env(saved);
+        }
+        server.abort();
     }
 
     #[test]

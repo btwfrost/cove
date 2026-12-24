@@ -93,11 +93,16 @@ pub struct RingPushNotice {
 
 pub type RingPushHook = Arc<dyn Fn(RingPushNotice) + Send + Sync>;
 
+/// Told when a stage moderator changes a seat's role; the server uses it to
+/// update the chair's LiveKit publish permission.
+pub type StageRoleHook = Arc<dyn Fn(&str, &str, bool) + Send + Sync>;
+
 /// In-memory voice and call seats per room, like Node `voiceRooms`.
 #[derive(Default)]
 pub struct VoiceStore {
     inner: Mutex<VoiceInner>,
     ring_push: Mutex<Option<RingPushHook>>,
+    stage_role: Mutex<Option<StageRoleHook>>,
 }
 
 impl VoiceStore {
@@ -111,6 +116,25 @@ impl VoiceStore {
             .ring_push
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
+    }
+
+    /// Installs (or clears) the callback used for stage role changes.
+    pub fn set_stage_role_hook(&self, hook: Option<StageRoleHook>) {
+        *self
+            .stage_role
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
+    }
+
+    fn notify_stage_role(&self, room_id: &str, user_id: &str, can_publish: bool) {
+        let hook = self
+            .stage_role
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(hook) = hook {
+            hook(room_id, user_id, can_publish);
+        }
     }
 
     fn notify_ring_push(&self, notice: RingPushNotice) {
@@ -1825,6 +1849,7 @@ async fn voice_stage(
             None,
         )
         .await;
+        hub.voice().notify_stage_role(&room_id, &target_id, true);
         return Vec::new();
     }
     if target_role != "speaker" {
@@ -1857,6 +1882,7 @@ async fn voice_stage(
         None,
     )
     .await;
+    hub.voice().notify_stage_role(&room_id, &target_id, false);
     Vec::new()
 }
 

@@ -62,9 +62,37 @@ fn analytics_enabled_from(env: impl Fn(&str) -> Option<String>) -> bool {
         .is_some_and(|host| host == "covevoice.com" || host == "www.covevoice.com")
 }
 
-fn sfu_origin_from_env() -> String {
-    let raw = std::env::var("SFU_URL").unwrap_or_default();
-    sfu_origin(&raw)
+fn sfu_connect_sources(raw: &str) -> Vec<String> {
+    let origin = sfu_origin(raw);
+    if origin.is_empty() {
+        return Vec::new();
+    }
+    let Ok(url) = Url::parse(raw.trim()) else {
+        return Vec::new();
+    };
+    let host = url.host_str().unwrap_or_default();
+    let host = match url.port() {
+        Some(port) => format!("{host}:{port}"),
+        None => host.to_string(),
+    };
+    let websocket = if url.scheme() == "https" {
+        format!("wss://{host}")
+    } else {
+        format!("ws://{host}")
+    };
+    vec![origin, websocket]
+}
+
+fn sfu_origins_from_env() -> String {
+    let mut origins: Vec<String> = Vec::new();
+    for config in crate::sfu::sfu_configs_from_env() {
+        for source in sfu_connect_sources(&config.url) {
+            if !origins.contains(&source) {
+                origins.push(source);
+            }
+        }
+    }
+    origins.join(" ")
 }
 
 fn sfu_origin(raw: &str) -> String {
@@ -153,7 +181,7 @@ pub(crate) async fn security_headers(request: Request, next: Next) -> Response {
     let sfu = if api_path {
         String::new()
     } else {
-        sfu_origin_from_env()
+        sfu_origins_from_env()
     };
     let csp = csp_value(analytics, secure, &sfu);
     insert_if_missing(headers, "content-security-policy", &csp);

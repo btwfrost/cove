@@ -42,7 +42,11 @@ message/DM delete, server delete and directory update events. Voice/RTC frames,
 call rings, push delivery, the multi-region bus and bot gateway message
 sessions/replay/dispatch are ported; slash-command invocation, autocomplete,
 components, modals and remote-online presence are handled by `cove-server`
-through the same hub and bus.
+through the same hub and bus. SFU voice in Rust includes regional config
+(`SFU_URL_<REGION>` and friends via `FLY_REGION`), channel and DM/hangout call
+tokens, multi-SFU webhook verification and room parsing, and LiveKit Twirp
+admin calls installed as stage and eviction hooks (`tests/sfu_calls.rs` and
+`tests/sfu_webhook.rs`; mock HTTP plus local DB tests).
 `cove-web` is served by `cove-server` on the same origin as the API and `/ws`:
 login, registration, 2FA, logout, email verification and password reset call
 the Rust auth API; `/app` loads bootstrap and channel messages, sends messages,
@@ -335,11 +339,16 @@ exercised by that test. Mail failure alert logging and `MAIL_ALERT_WEBHOOK` are
 ported too. Remaining Node-only items are R2 backup and
 migrate scripts, the canonical www redirect, the public page limiter, the
 non-API frontend, static and SEO routes, and the full remaining route/feature
-list below. LiveKit server API kicks/permissions, per-region SFU URLs and
-DM/group SFU token routes are still not built. The web app is still
-TypeScript/React (now using the SFU transport for server voice and stage), the
-live server still runs on Node.js, and the Windows `.exe` is still Electron. No
-Rust claim is on the site or forum.
+list below. SFU per-region config, webhook verification across all configured
+SFUs, DM/group/hangout call token routes behind `SFU_DM=1` and LiveKit Twirp
+`UpdateParticipant`/`RemoveParticipant`/`DeleteRoom` hooks are now built in
+both Node and Rust (mock Twirp and DB tests pass; the Node voice client passed
+live LiveKit stage/leave admin calls). A live browser DM/hangout SFU call, a
+multi-region SFU deployment, Rust admin calls against real LiveKit and Fly
+production SFU secrets are not done. The web app is still
+TypeScript/React (using the SFU transport for server voice/stage and, behind
+`SFU_DM=1`, DM/group/hangout calls), the live server still runs on Node.js, and
+the Windows `.exe` is still Electron. No Rust claim is on the site or forum.
 
 ## Why it was not done in one pass
 

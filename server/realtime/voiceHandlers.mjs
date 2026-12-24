@@ -22,6 +22,7 @@ import { MESSAGE_WINDOW_MS } from './state.mjs';
 import { announce, endCallIfEmpty, isDmRoom, roomContext, syncCallActive } from './roomAccess.mjs';
 import { ringCallTargets } from './callRing.mjs';
 import { admitVoice } from './voiceAdmission.mjs';
+import { updateSfuParticipant } from '../sfuAdmin.mjs';
 
 // Run stage seat changes for one room one at a time on this machine, so two
 // moderators cannot both take the last open speaker seat.
@@ -433,6 +434,7 @@ export function createVoiceHandlers({ user, userId }) {
         handRaised: false,
         handRaisedAt: null,
       });
+      void updateSfuParticipant(roomId, targetId, true);
       return;
     }
     if ((target.stageRole ?? 'listener') !== 'speaker') return;
@@ -449,6 +451,7 @@ export function createVoiceHandlers({ user, userId }) {
       handRaisedAt: null,
       muted: true,
     });
+    void updateSfuParticipant(roomId, targetId, false);
   }
 
   async function rtc(msg) {

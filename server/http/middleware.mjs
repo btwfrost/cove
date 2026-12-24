@@ -3,6 +3,7 @@
 import express from 'express';
 import { stripeWebhook } from '../billing.mjs';
 import { sfuWebhook } from '../routes/sfuWebhook.mjs';
+import { sfuConfigs } from '../sfu.mjs';
 import { take, waitSeconds, remaining } from '../rate.mjs';
 import { visitorAddress } from '../client-ip.mjs';
 import {
@@ -35,17 +36,21 @@ const UPLOAD_PATH = /^\/api\/(?:media|bot\/media)\/?$/;
 // Browser pages need the configured SFU origin (and its WebSocket form) in
 // connect-src to reach LiveKit. API answers keep the base CSP so they stay
 // identical to the Rust server's API headers.
-function sfuConnectSources(raw) {
-  const text = String(raw ?? '').trim();
-  if (!text) return '';
-  try {
-    const url = new URL(text);
-    if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.host) return '';
-    const websocket = url.protocol === 'https:' ? `wss://${url.host}` : `ws://${url.host}`;
-    return ` ${url.origin} ${websocket}`;
-  } catch {
-    return '';
+function sfuConnectSources(values) {
+  const parts = [];
+  for (const raw of Array.isArray(values) ? values : [values]) {
+    const text = String(raw ?? '').trim();
+    if (!text) continue;
+    try {
+      const url = new URL(text);
+      if ((url.protocol !== 'http:' && url.protocol !== 'https:') || !url.host) continue;
+      const websocket = url.protocol === 'https:' ? `wss://${url.host}` : `ws://${url.host}`;
+      parts.push(`${url.origin} ${websocket}`);
+    } catch {
+      /* skip bad SFU URL */
+    }
   }
+  return parts.length ? ` ${[...new Set(parts)].join(' ')}` : '';
 }
 
 export function installBaseMiddleware(app) {
@@ -76,7 +81,7 @@ export function installBaseMiddleware(app) {
   // in index.html is removed later when analytics is off for this instance.
   const ANALYTICS_ON = analyticsEnabled();
   const ANALYTICS_CSP = ANALYTICS_ON ? ` ${ANALYTICS_HOST}` : '';
-  const SFU_CSP = sfuConnectSources(process.env.SFU_URL);
+  const SFU_CSP = sfuConnectSources(sfuConfigs().map((config) => config.url));
 
   const cspFor = (withSfu) =>
     [

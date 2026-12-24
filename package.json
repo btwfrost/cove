@@ -32,7 +32,7 @@
     "check:health": "node --test scripts/checks/mail-health.mjs scripts/checks/brevo-client.mjs",
     "check:brevo": "node --env-file-if-exists=.env scripts/checks/brevo.mjs",
     "check:renewals": "node --test scripts/checks/renewals.mjs",
-    "check:regressions": "node --experimental-strip-types --test scripts/checks/regressions.mjs scripts/checks/notify.mjs scripts/checks/push.mjs scripts/checks/push-client.mjs scripts/checks/audio-duration.mjs scripts/checks/bus-retry.mjs scripts/checks/html-escape.mjs scripts/checks/voice-monitor.mjs scripts/checks/status-view.mjs scripts/checks/staging-voice-tests.mjs scripts/checks/staging-voice-setup-tests.mjs scripts/checks/security-harness-recovery.mjs scripts/checks/sfu-token.mjs",
+    "check:regressions": "node --experimental-strip-types --test scripts/checks/regressions.mjs scripts/checks/notify.mjs scripts/checks/push.mjs scripts/checks/push-client.mjs scripts/checks/audio-duration.mjs scripts/checks/bus-retry.mjs scripts/checks/html-escape.mjs scripts/checks/voice-monitor.mjs scripts/checks/status-view.mjs scripts/checks/staging-voice-tests.mjs scripts/checks/staging-voice-setup-tests.mjs scripts/checks/security-harness-recovery.mjs scripts/checks/sfu-token.mjs scripts/checks/sfu-admin.mjs",
     "check:call": "node scripts/checks/call-e2e.mjs",
     "check:push-notice": "node --test scripts/checks/push-notice.mjs",
     "check:ui": "node scripts/checks/ui-followups.mjs",

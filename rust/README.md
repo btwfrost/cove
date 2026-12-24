@@ -21,7 +21,13 @@ and modals on one server; remote-machine bot presence uses the bus and is not
 exercised by that test. Mail failure alert logging and `MAIL_ALERT_WEBHOOK`
 are ported too. SFU server webhooks are ported in
 Node and Rust and passed live LiveKit delivery, and `/api/status` returns the
-Node field set. `cove-web` is a server-rendered Rust web UI served by
+Node field set. SFU per-region config (`SFU_URL_<REGION>`,
+`SFU_API_KEY_<REGION>`, `SFU_API_SECRET_<REGION>` via `FLY_REGION`), page CSP
+for every configured SFU origin, DM/hangout call tokens behind `SFU_DM=1`, and
+LiveKit Twirp admin calls (`UpdateParticipant`, `RemoveParticipant`,
+`DeleteRoom`, disabled by `SFU_SERVER_API=off`) are ported in Node and Rust;
+the Rust side is covered by unit, mock Twirp and PostgreSQL tests, not by a
+live LiveKit server yet. `cove-web` is a server-rendered Rust web UI served by
 `cove-server` on the same origin; it includes auth, attachments, DMs/friends,
 message edit/delete, group DM management, voice/stage controls, DM/group calls
 and hangout calls with WebRTC, Hangouts chat, a soundboard button, speaking
@@ -29,15 +35,20 @@ indicators, and an optional LiveKit SFU client with the browser SDK bundled
 locally (`/assets/livekit-client.js`) that runs SFU-only while connected and
 falls back to mesh otherwise. The React app, still the production web client,
 now also uses the SFU for server voice and stage rooms through
-`/api/channels/:id/voice/sfu-token` and the bundled `/livekit-client.js`; mesh
+`/api/channels/:id/voice/sfu-token` and the bundled `/livekit-client.js`, and
+for DM/group/hangout calls through `/api/dms/:id/call/sfu-token` and
+`/api/hangouts/:id/call/sfu-token` when `SFU_DM=1` (mesh otherwise). Mesh
 connections stay for camera and screen share, mesh audio returns on fallback or
 disconnect, and the server voice dock shows an `SFU` chip. Live-testing passed
 two browsers with a 440 Hz SFU tone, mesh camera/screen video, a 503 mesh
-fallback and stage promotion/demotion; a mic switch while SFU is active, a
-mid-call SFU network drop and remote TLS LiveKit were not live-tested.
-SFU and mesh are chosen per client: if one participant falls back to mesh
-while others stay on SFU, those participants hear no audio from each other;
-a mixed SFU/mesh call was not live-tested.
+fallback and stage promotion/demotion, and LiveKit logged HTTP 200 for
+`UpdateParticipant` on promotion/demotion and `RemoveParticipant` on leave; a
+live browser DM/hangout SFU call, a mic switch while SFU is active, a mid-call
+SFU network drop, remote TLS LiveKit and a real multi-region SFU were not
+live-tested. SFU and mesh are chosen per client: if one participant falls back
+to mesh while others stay on SFU, those participants hear no audio from each
+other; a mixed SFU/mesh call was not live-tested. The Rust `cove-web` client
+keeps direct calls on mesh and uses SFU only for server voice/stage.
 `cove-desktop` now ports the Electron shell's main
 behaviors behind a `gui` feature: local login window with 2FA/forgot/reset,
 Turnstile embed support, cookie session check, splash, native call popups,
@@ -380,9 +391,15 @@ audio. Mesh paths were not retested live after the SFU-only change. No WASM
     `GET /api/reports/mine`, operator people, CSV export, suspend/unsuspend,
     message/server delete, audit and directory remove/restore (no socket closes,
     broadcasts, push/email or voice evictions)
+  - SFU routes are ported: `POST /api/channels/{id}/voice/sfu-token`,
+    `POST /api/dms/{dmId}/call/sfu-token` and
+    `POST /api/hangouts/{hangoutId}/call/sfu-token` (the direct routes need
+    `SFU_DM=1`) share the Node access, rate-limit and metadata rules. Per-region
+    SFU settings, multi-SFU webhook verification and Twirp admin calls are
+    ported too; `SFU_SERVER_API=off` turns the admin calls off for tests.
   - Remaining route groups: `DELETE /api/account`, `GET /api/account/export`,
     `GET /api/admin/metrics`, `GET /api/link-preview` and `/link-preview/image`,
-    `POST /api/messages/{id}/forward`, `POST /api/channels/{id}/voice/sfu-token`,
+    `POST /api/messages/{id}/forward`,
     guild webhook list/create/rotate/delete and public webhook
     post/edit/delete, email invite create/list/delete/preview/accept,
     `/api/billing` plus checkout/confirm/portal/donate/donation-confirm,
@@ -518,7 +535,9 @@ cargo run -p cove-server
 `TURNSTILE_SITE_KEY`, `BREVO_API_KEY`, `MAIL_FROM`, `MAIL_FROM_NAME`,
 `COVE_EMAIL_DEBUG`, `FLY_REGION`, `COVE_REGIONS`, `COVE_RATE_LIMIT`,
 `COVE_ANALYTICS`, `COVE_RUST_VERSION`, `SFU_URL`, `SFU_API_KEY`,
-`SFU_API_SECRET` and the R2 values `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
+`SFU_API_SECRET`, optional `SFU_URL_<REGION>`, `SFU_API_KEY_<REGION>` and
+`SFU_API_SECRET_<REGION>` overrides for `FLY_REGION`, `SFU_DM=1` for direct
+call tokens, `SFU_SERVER_API=off` to disable LiveKit admin calls, and the R2 values `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
 `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` and optional `R2_ENDPOINT`, plus
 `CF_TURN_KEY_ID`, `CF_TURN_KEY_API_TOKEN`, optional `CF_TURN_TTL` and
 `CF_TURN_API_BASE`, `STUN_URLS`, `TURN_URLS`, `TURN_USERNAME` and
@@ -657,8 +676,11 @@ From the repo root with the same `DATABASE_URL`:
   checked separately.
   The account check also compares the `/api/status` key set, types and shared
   values against Node. `scripts/checks/sfu-webhook.mjs` tests Node SFU webhook
-  verification and seat cleanup; `scripts/checks/voice-sfu-client.mjs` tests the
-  Node React client's SFU transport (including mesh fallback) against a local
-  LiveKit server. CI runs the account check after the Rust tests.
+  verification and seat cleanup, `scripts/checks/sfu-admin.mjs` tests regional
+  config, admin tokens and Twirp calls (with a local mock), and
+  `scripts/checks/voice-sfu-client.mjs` tests the Node React client's SFU
+  transport (including mesh fallback) against a local LiveKit server; Rust SFU
+  tests are unit tests in `sfu.rs`, `tests/sfu_calls.rs` and
+  `tests/sfu_webhook.rs`. CI runs the account check after the Rust tests.
 
 See `docs/RUST_REWRITE_PLAN.md` for the full phases and test gates.

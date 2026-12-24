@@ -77,6 +77,20 @@ function serverVoiceKind(channelId: string): 'voice' | 'stage' | null {
   return null;
 }
 
+/** The token endpoint for a server room, DM/group call or hangout call. */
+function sfuTokenEndpoint(channelId: string): string | null {
+  if (channelId.startsWith('dm:')) {
+    const id = channelId.slice(3);
+    return id ? `/api/dms/${encodeURIComponent(id)}/call/sfu-token` : null;
+  }
+  if (channelId.startsWith('hangout:')) {
+    const id = channelId.slice(8);
+    return id ? `/api/hangouts/${encodeURIComponent(id)}/call/sfu-token` : null;
+  }
+  if (!serverVoiceKind(channelId)) return null;
+  return `/api/channels/${encodeURIComponent(channelId)}/voice/sfu-token`;
+}
+
 function setStatus(status: 'mesh' | 'checking' | 'connected') {
   if (store.get().voice.sfu !== status) setVoiceState({ sfu: status });
 }
@@ -271,36 +285,34 @@ async function restartSfu() {
   }
 }
 
-/** Starts the optional SFU for the server voice or stage room we just joined. */
+/** Starts the optional SFU for the voice, stage, DM, group or hangout call we just joined. */
 export async function startSfuForCurrentRoom(): Promise<void> {
   const channelId = state.channelId;
   if (!channelId) return;
-  // Direct calls and hangouts stay on the mesh path.
-  if (channelId.startsWith('dm:') || channelId.startsWith('hangout:')) return;
-  if (!serverVoiceKind(channelId)) return;
+  const endpoint = sfuTokenEndpoint(channelId);
+  if (!endpoint) return;
+  const direct = channelId.startsWith('dm:') || channelId.startsWith('hangout:');
 
   // Cancel an older join attempt and clear any previous SFU room.
   stopSfu(false);
   const attempt = ++attemptId;
-  setStatus('checking');
+  if (!direct) setStatus('checking');
 
   let data: SfuTokenReply | null = null;
   try {
-    const response = await fetch(
-      `/api/channels/${encodeURIComponent(channelId)}/voice/sfu-token`,
-      {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: '{}',
-      },
-    );
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
     if (response.ok) data = (await response.json()) as SfuTokenReply;
   } catch {
     data = null;
   }
   if (attempt !== attemptId || state.channelId !== channelId) return;
   if (!data?.enabled || !data.token || !data.url) {
+    // Direct calls keep the mesh path when SFU_DM is off or the SFU is down.
     setStatus('mesh');
     return;
   }

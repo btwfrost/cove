@@ -40,9 +40,13 @@ SFU, and small calls, continue to work exactly as they do now.
 - `POST /api/channels/:channelId/voice/sfu-token` (signed in) returns
   `{ enabled, url, room, token, expiresAt, canPublish }` for voice and stage
   channels, or `503` when SFU settings are missing.
-- Settings come from `SFU_URL`, `SFU_API_KEY` and `SFU_API_SECRET` (the
-  secret must be at least 16 characters). One SFU URL per deployment is
-  supported today; per-region routing is not built.
+- Settings come from shared `SFU_URL`, `SFU_API_KEY` and `SFU_API_SECRET`
+  (the secret must be at least 16 characters), with optional per-region
+  overrides `SFU_URL_<REGION>`, `SFU_API_KEY_<REGION>` and
+  `SFU_API_SECRET_<REGION>` chosen by the machine's `FLY_REGION` (each missing
+  regional value falls back to the shared one). Webhook verification and the
+  page CSP use every configured SFU (shared plus each regional URL); the Node
+  and Rust clients both implement this.
 - The token is an HS256 LiveKit-compatible JWT with `iss` = API key,
   `sub` = user id, `name` = display name, `iat`/`nbf`/`exp` (two hours,
   clamped between 30 seconds and one day), JSON `metadata`
@@ -61,8 +65,8 @@ SFU, and small calls, continue to work exactly as they do now.
 - Both web clients now have browser SFU transport for server `voice` and
   `stage` rooms, using the LiveKit browser SDK bundled at `/livekit-client.js`
   (Rust `cove-web` serves its copy at `/assets/livekit-client.js`; Apache-2.0),
-  loaded only when `/api/channels/:id/voice/sfu-token` returns enabled, with
-  the configured `SFU_URL` origin and its ws/wss form added to the browser-page
+  loaded only when the matching token endpoint returns enabled, with every
+  configured SFU origin and its ws/wss form added to the browser-page
   `connect-src` CSP (`/api/*` CSP is unchanged). The Rust `cove-web` client
   joins the SFU first; while connected it does not open mesh peer connections,
   and mesh is used only when SFU is disabled, SDK load or connect fails, or the
@@ -71,10 +75,13 @@ SFU, and small calls, continue to work exactly as they do now.
   keeps mesh connections for camera and screen share with their audio senders
   cleared while SFU audio is active, restores mesh audio on fallback or
   disconnect, reconnects a promoted stage speaker, unpublishes on demotion,
-  keeps DM/group/hangout calls on mesh and shows an `SFU` chip in the voice
-  dock while connected. Transport is chosen per client: if one client falls
-  back to mesh while others stay on SFU, the two sides do not exchange audio
-  (a mixed SFU/mesh call does not bridge the transports).
+  shows an `SFU` chip in the voice dock while connected, and requests
+  `/api/dms/:id/call/sfu-token` or `/api/hangouts/:id/call/sfu-token` for
+  DM/group/hangout calls when `SFU_DM=1` (stays on mesh when the flag is off or
+  the SFU fails). The Rust `cove-web` client keeps DM/group/hangout calls on
+  mesh. Transport is chosen per client: if one client falls back to mesh while
+  others stay on SFU, the two sides do not exchange audio (a mixed SFU/mesh
+  call does not bridge the transports).
 - Live test against a real local LiveKit server 1.14.1 (Docker, one node,
   `127.0.0.1:7880`) passed: two browser tabs both showed `SFU` and `Connected`,
   each opened one WebRTC connection, LiveKit logged both `starting RTC session`
@@ -86,26 +93,52 @@ SFU, and small calls, continue to work exactly as they do now.
   SFU audio was active, a disabled-SFU 503 fell back to mesh audio, and a stage
   listener was promoted and demoted correctly. This covers one local SFU only;
   mic device switch while SFU is active, a mid-call SFU network drop, remote TLS
-  LiveKit, a mixed SFU/mesh call, production SFU capacity and per-region
-  routing were not live-tested.
+  LiveKit, a mixed SFU/mesh call, production SFU capacity, per-region routing
+  and DM/hangout SFU calls in a live browser were not live-tested.
+- LiveKit server API enforcement is built in Node and Rust: best-effort Twirp
+  `UpdateParticipant`, `RemoveParticipant` and `DeleteRoom` calls over HTTP
+  with a 10-minute HS256 admin JWT (`roomAdmin` with the room, or `roomCreate`
+  for deletes) and a 2.5 s timeout, sent to every configured SFU.
+  `SFU_SERVER_API=off` disables them. Stage invite/audience changes update the
+  participant's publish permission; channel/DM/hangout leaves, kicks,
+  timeouts, permission/role losses, stage seat evictions and channel/server
+  deletes remove participants or close rooms. Bare channel ids map to
+  `channel:<id>`. In the live LiveKit 1.14.1 check, `UpdateParticipant` on
+  stage promotion and demotion and `RemoveParticipant` on leave returned HTTP
+  200; `DeleteRoom` against a live room and admin calls in Rust were not
+  tested against a real LiveKit server.
 - SFU webhooks are built in Node and Rust at `POST /api/sfu/webhook`.
   LiveKit signs the raw body with an HS256 JWT in `Authorization` (bare or
-  `Bearer`), `iss` = `SFU_API_KEY`, required `exp` with 10 s tolerance and
+  `Bearer`), `iss` = one of the configured SFU API keys, required `exp` with 10 s tolerance and
   optional `nbf`, and `sha256` = base64 SHA-256 of the raw body. The route is
   mounted before the cross-site guard and JSON reader, answers 503 when SFU
   settings are missing, 401 for bad auth, 400 for a bad event and 200
   `{ok:true}` for accepted or duplicate events (event ids deduped 10 minutes),
   and handles `participant_left` (remove that user's seat) and `room_finished`
-  (clear the room), broadcasting `voice:leave`. A live test with a real local
-  LiveKit 1.14.1 server passed on both Node and Rust: signed webhooks got HTTP
-  200, the seat was removed, `voice:leave` was broadcast and `/api/status`
-  showed `voiceRooms: 0`. Node checks live in `scripts/checks/sfu-webhook.mjs`
-  and Rust tests in `tests/sfu_webhook.rs`. Only `participant_left` and
-  `room_finished` are handled; join/track events and LiveKit server API
-  reconciliation are not built.
-- Not built yet: LiveKit server API calls for kicks/permission changes,
-  per-region URLs, DM/group token routes and the `SFU_DM` flag. Room and stage
-  caps are unchanged; DM, group and hangout calls stay on mesh.
+  (clear the room), broadcasting `voice:leave`. Verification uses every
+  configured SFU secret; room names `channel:<id>`, `dm:<id>` and
+  `hangout:<id>` map to the channel id or `dm:`/`hangout:` seat key. DM and
+  hangout leaves clear the local seat, announce to the DM/hangout topic and
+  evict peer seats; the live test with a real local LiveKit 1.14.1 server
+  passed on both Node and Rust, and Node checks live in
+  `scripts/checks/sfu-webhook.mjs` while Rust tests live in
+  `tests/sfu_webhook.rs`. Only `participant_left` and `room_finished` are
+  handled; join/track events and server API reconciliation on reconnect are
+  not built.
+- DM/group/hangout SFU join tokens exist in Node and Rust behind `SFU_DM=1`:
+  `POST /api/dms/:dmId/call/sfu-token` and
+  `POST /api/hangouts/:hangoutId/call/sfu-token` check accepted membership (or
+  the hangout member list), rate limit, and return a speaker token for
+  `dm:<id>` or `hangout:<id>` with metadata `{dmId|hangoutId, channelId, role,
+  displayName}`. The Node React client uses these routes when the flag is on;
+  Rust `cove-web` direct calls stay on mesh. Covered by the `sfu.mjs` feature
+  check and Rust `tests/sfu_calls.rs`; a live browser DM/hangout SFU call was
+  not run.
+- Not built yet: Go Live/video publishing through the SFU, SFU-mode room and
+  stage cap increases, multi-node SFU per region, server API state
+  reconciliation, and production SFU deployment on Fly. Room and stage caps
+  are unchanged; DM, group and hangout calls stay on mesh unless `SFU_DM=1`
+  with a configured SFU (React web only).
 
 ## Recommended architecture
 
@@ -264,8 +297,10 @@ kick is routed over the internal bus to the owning machine.
 
 ### Phase 1: DM and group calls (3-5 days)
 
-- The channel voice/stage token endpoint is already built; add DM/group token
-  routes and a feature flag (`SFU_DM=1`) that routes only new calls to the SFU.
+- The channel voice/stage token endpoint and the DM/group/hangout token
+  routes behind `SFU_DM=1` are built; the React client routes new direct calls
+  to the SFU when the flag is on. The flag is off by default until staging use
+  passes.
 - Client voice module gets a transport abstraction (`mesh` and `sfu`);
   shared UI call controls stay unchanged.
 - Keep mesh as the default until one week of staging use passes.
