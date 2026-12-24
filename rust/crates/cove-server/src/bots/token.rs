@@ -1003,29 +1003,22 @@ pub(crate) async fn upload_media(
         );
     };
     let id = Uuid::new_v4().to_string();
-    let done = async {
-        sqlx::query(
-            "INSERT INTO media (id, owner_id, kind, mime, bytes, size, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        )
-        .bind(&id)
-        .bind(&bot.id)
-        .bind(&kind)
-        .bind(mime)
-        .bind(body.as_ref())
-        .bind(body.len() as i32)
-        .bind(at as i64)
-        .execute(&pool)
-        .await?;
-        Ok::<Value, sqlx::Error>(json!({
+    if let Err(error_text) =
+        crate::media::save_bot_media(&pool, &id, &bot.id, &kind, mime, &body, at).await
+    {
+        tracing::error!(error = %error_text, "bot media storage failed");
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Something went wrong on the server.",
+        );
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({
             "media": { "id": id, "url": format!("/api/media/{id}"), "mime": mime }
-        }))
-    }
-    .await;
-    match done {
-        Ok(value) => (StatusCode::CREATED, Json(value)).into_response(),
-        Err(db_error) => db_fail(db_error, "bot media upload"),
-    }
+        })),
+    )
+        .into_response()
 }
 
 /// GET `/api/bot/guilds`.

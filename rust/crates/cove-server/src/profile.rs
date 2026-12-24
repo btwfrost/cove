@@ -597,6 +597,22 @@ pub(crate) async fn change_password(
             "Could not change the password. Try again.",
         );
     };
+    let other_tokens: Vec<String> =
+        match sqlx::query_scalar("SELECT token FROM sessions WHERE user_id = $1 AND token <> $2")
+            .bind(&authed.user_id)
+            .bind(&authed.token)
+            .fetch_all(pool)
+            .await
+        {
+            Ok(tokens) => tokens,
+            Err(db_error) => {
+                tracing::error!(%db_error, "could not list sessions for password change");
+                return error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Could not change the password. Try again.",
+                );
+            }
+        };
     let mut tx = match pool.begin().await {
         Ok(tx) => tx,
         Err(db_error) => {
@@ -642,6 +658,11 @@ pub(crate) async fn change_password(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Could not change the password. Try again.",
         );
+    }
+    for token in &other_tokens {
+        state
+            .realtime_hub()
+            .close_session(token, "password changed");
     }
     let email: Option<String> = row.try_get("email").unwrap_or_default();
     let verified: Option<bool> = row.try_get("email_verified").unwrap_or_default();

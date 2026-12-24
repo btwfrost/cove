@@ -6,11 +6,16 @@ crate runs the WebSocket gateway with auth, limits, presence and basic frames,
 and HTTP writes share its hub to send message, reaction, pin, typing, DM,
 profile, forwarding, webhook, email-invite, hangout, guild-extra and moderation
 events. `cove-web` is a server-rendered Rust web UI served by `cove-server` on
-the same origin; its login, registration, 2FA and app bootstrap call the Rust
-API and it handles basic `/ws` message and typing events. It still lacks DMs,
-voice controls, attachments and email verification pages, and the React app is
-still the production web client. Voice/RTC, call rings, bot gateway,
-multi-region bus and push delivery are not ported.
+the same origin; it was tested live in a browser for login, bootstrap, channel
+switching, message send, DM/friends views, friend requests, settings and profile
+save, and now includes attachments, DM/friends UI, email verification and
+password reset pages. It still lacks voice controls, message edit/delete UI and
+group DM management, and the React app is still the production web client.
+`cove-desktop` is a Tauri desktop crate with pure helper logic and a `gui`
+feature that builds a Windows app shell with main window, navigation guard,
+single-instance lock, tray and update-feed checks; the Electron app is still the
+production Windows client. Voice/RTC, call rings, bot gateway, multi-region
+bus, push delivery and scheduled-message delivery are not ported.
 The basic account flows are ported: password login, second factor, logout, sign-up with
 optional email verification, code resend, forgot/reset password,
 recovery-code sign-in, two-factor setup/enable/disable, email change and
@@ -38,14 +43,14 @@ contact and operator tools, bot developer/token/directory/OAuth HTTP routes,
 privacy delete/export, operator metrics, link preview, forwarding, SFU tokens,
 webhooks, email invites, billing, hangouts, Discord import, and the Node base
 `/api` middleware (security headers, cross-site guard, per-IP rate budgets,
-JSON `no-store`/charset and JSON body reader). Still Node only: the raw Stripe
-webhook route, push delivery, scheduled-message delivery, voice rooms and calls,
-call rings, metrics counters for routes that do not bump them, bot gateway and
-slash-command dispatch, realtime broadcasts for several lower-traffic routes,
-and the public pages. Known gaps in the new routes: socket close and cache clear
-on account delete, link-preview streaming byte cap, and voice room seat state
-for SFU stage tokens. The web app and Windows `.exe` are still
-TypeScript/Electron; `cove-web` is only a preview shell.
+JSON `no-store`/charset and JSON body reader). Still Node only: push delivery,
+scheduled-message delivery, multi-region bus and revoke endpoints, voice rooms
+and calls, call rings, bot gateway and slash-command dispatch, SFU stage seats,
+and the public pages. Session revoke and logout now close realtime sockets with
+4401; metrics bump for active/return, joins, invites and first messages; bot
+media uses the shared R2-or-PostgreSQL storage. The web app and Windows `.exe`
+are still TypeScript/Electron production clients; `cove-web` and `cove-desktop`
+are the Rust replacements in progress.
 
 ## Crates
 
@@ -67,14 +72,26 @@ TypeScript/Electron; `cove-web` is only a preview shell.
   with 4401. Voice/RTC frames, call rings, bot gateway and multi-region bus are
   not ported.
 - `crates/cove-web` — Rust web UI served by `cove-server` at `/`, `/app`,
-  `/login`, `/register` and `/assets/*`: escaped server-rendered pages plus a
-  dependency-free client that logs in, registers and handles 2FA through the
-  Rust auth API, loads `/api/bootstrap`, reads and sends channel messages,
-  sends typing and read calls, and handles `/ws` `ready`, presence, message
-  create/update/delete, pin, typing and `user:update` events. 13 unit tests and
-  a JS syntax check pass. It has no DM/friends UI, voice controls, attachment
-  upload or email verification page, no browser review yet, and no WASM build
-  (target not installed). The React app remains the production web UI.
+  `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`
+  and `/assets/*`: escaped server-rendered pages plus a dependency-free client
+  for auth (login, register, 2FA, email verification, password reset, logout),
+  bootstrap, channel messages, typing/read, DM list and messages with realtime
+  `dm:*` events, friends search/requests/accept/decline/remove, blocks,
+  attachment upload and rendering, and a settings dialog for profile, password
+  and theme. It was tested live in a browser against the Rust API and `/ws`
+  with no console errors. 15 unit tests, a JS syntax check and a `cove-server`
+  route test pass. Voice controls, message edit/delete UI and group DM management
+  are not added, and there is no WASM build (target not installed). The React
+  app remains the production web UI.
+- `crates/cove-desktop` — Tauri 2 desktop crate: pure Rust helpers for URL
+  parsing, launch flags, desktop prefs, Windows startup, session cookie status
+  and update-feed parsing with 11 unit tests, plus a `gui` feature with main
+  window loading the Cove app, external-link navigation guard, single-instance
+  lock, tray menu, close-to-tray, update-feed check logging and smoke exit.
+  `cargo build -p cove-desktop --features gui` builds `cove-desktop.exe`. Not
+  ported from Electron: separate login window, call popup, notification/IPC
+  bridge, screen-share picker, media permissions, app menu and installer
+  download/install. The Electron app remains the production desktop client.
 - `crates/cove-server` — `axum` HTTP service (merges the realtime `/ws` route)
   with:
   - `GET /api/status`

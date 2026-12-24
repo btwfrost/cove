@@ -1204,6 +1204,7 @@ pub(crate) async fn send(
     {
         return db_fail(db_error, "message insert");
     }
+    crate::insights::bump_once(&pool, "first_message", &user_id, true).await;
     if let (Some(pid), Some(pauthor)) = (&parent_id, &parent_author_id) {
         if pauthor != &user_id {
             let view_ok = match channel_access(&pool, &channel.id, &channel.guild_id, pauthor).await

@@ -1,8 +1,10 @@
 # Rust rewrite plan
 
 Status: **Phase 1 and early Phase 2 in progress**. A real Rust workspace lives
-in `rust/` with `cove-protocol`, `cove-db`, `cove-realtime`, `cove-server` and
-`cove-web`. `cove-realtime` runs the WebSocket gateway: `/ws` handshake, Origin
+in `rust/` with `cove-protocol`, `cove-db`, `cove-realtime`, `cove-server`,
+`cove-web` and `cove-desktop`. `cove-realtime` runs the WebSocket gateway and
+closes removed session sockets with 4401 on logout, revoke, password change and
+reset; `/ws` handshake, Origin
 check, per-IP handshake budget, session cookie and bot token auth, socket caps,
 ping heartbeat with session revalidation, local hub presence, `ready`,
 `heartbeat:ack`, `pong`, `status` and `typing` frames, close cleanup and
@@ -14,13 +16,22 @@ guild directory/welcome/event/onboarding events and moderation socket close,
 message/DM delete, server delete and directory update events. Voice/RTC frames,
 call rings, bot gateway, multi-region bus and push delivery are not ported.
 `cove-web` is served by `cove-server` on the same origin as the API and `/ws`:
-login, registration, 2FA and logout call the Rust auth API; `/app` loads
-bootstrap and channel messages, sends messages, typing and read calls, and
-handles core `/ws` events. It still lacks DM/friends UI, voice controls,
-attachment upload and email verification pages, was not reviewed in a browser,
+login, registration, 2FA, logout, email verification and password reset call
+the Rust auth API; `/app` loads bootstrap and channel messages, sends messages,
+typing and read calls, handles core `/ws` events, and adds DM/friends views,
+friend search and requests, blocks, attachment upload/rendering and a settings
+dialog for profile, password and theme. It was tested live in a browser against
+a running Rust server and passed login, bootstrap, channel switching, message
+send, DM/friends views, friend request and profile save with no console errors.
+It still lacks voice controls, message edit/delete UI and group DM management,
 and has no WASM build (target not installed); the React app remains the
-production client. `cove-server` merges the `/ws` route, the web UI and
-answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
+production client. `cove-desktop` is a Tauri 2 crate with pure helper logic and
+a `gui` feature that builds `cove-desktop.exe` with main window, external-link
+guard, single-instance lock, tray, close-to-tray and update-feed checks; it
+lacks the Electron login window, call popup, notification/IPC bridge,
+screen-share picker, media permissions, app menu and installer install, and the
+Electron app remains the production desktop client. `cove-server` merges the
+`/ws` route, the web UI and answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `/api/me`, `GET /api/names/policy`, `POST /api/auth/login`,
 `POST /api/auth/2fa`, `POST /api/auth/logout`, `POST /api/auth/register`,
 `POST /api/auth/verify-email`, `POST /api/auth/resend-code`,
@@ -218,9 +229,14 @@ validation and webhook CRUD. Real external network calls (link preview fetch,
 Stripe API, Discord API) and the email invite mail-send success path are not
 compared live. Stage SFU tokens still stay listener-only until the voice room
 seat engine is ported, and multi-region bus, bot gateway, voice/RTC, call
-rings and push delivery stay in Node. The Rust web UI now connects to the Rust
-API and `/ws` for login, registration, 2FA, bootstrap, channel messages,
-typing and core socket events, but was not reviewed in a browser. Still
+rings, push delivery and scheduled-message delivery stay in Node. The Rust web
+UI was tested live in a browser for login, bootstrap, channel switching,
+message send, DM/friends views, friend requests and profile save, and now
+includes attachments, DM/friends UI, email verification and password reset
+pages; voice controls, message edit/delete UI and group DM management remain
+undone. The `cove-desktop` Tauri crate has helper tests and a `gui` feature
+that builds an app shell, but the Electron app remains the production Windows
+client. Still
 Node only are the realtime hub and socket close, `user:update` events,
 bootstrap, scheduled-message delivery and push sending, voice rooms and calls,
 metrics counters, bot slash commands, the Node

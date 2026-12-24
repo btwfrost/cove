@@ -330,6 +330,7 @@ pub(crate) async fn logout(State(state): State<AppState>, headers: HeaderMap) ->
             tracing::warn!(%err, "logout session delete failed");
             return error(StatusCode::SERVICE_UNAVAILABLE, "Could not sign out.");
         }
+        state.realtime_hub().close_session(&token, "signed out");
     }
     let mut response = Json(OkResponse { ok: true }).into_response();
     if let Ok(value) = HeaderValue::from_str(&clear_cookie(secure_request(&headers))) {

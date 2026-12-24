@@ -26,7 +26,7 @@ async fn change_password_and_revoke(
     user_id: &str,
     next_hash: &str,
     consume_recovery_hash: Option<&str>,
-) -> Result<(), PasswordChangeError> {
+) -> Result<Vec<String>, PasswordChangeError> {
     let mut tx = pool.begin().await.map_err(PasswordChangeError::Db)?;
     if let Some(consume) = consume_recovery_hash {
         let deleted =
@@ -44,6 +44,11 @@ async fn change_password_and_revoke(
         .bind(next_hash)
         .bind(user_id)
         .execute(&mut *tx)
+        .await
+        .map_err(PasswordChangeError::Db)?;
+    let tokens: Vec<String> = sqlx::query_scalar("SELECT token FROM sessions WHERE user_id = $1")
+        .bind(user_id)
+        .fetch_all(&mut *tx)
         .await
         .map_err(PasswordChangeError::Db)?;
     sqlx::query("DELETE FROM sessions WHERE user_id = $1")
@@ -67,7 +72,7 @@ async fn change_password_and_revoke(
         .await
         .map_err(PasswordChangeError::Db)?;
     tx.commit().await.map_err(PasswordChangeError::Db)?;
-    Ok(())
+    Ok(tokens)
 }
 
 pub(crate) fn spawn_password_changed_notice(pool: PgPool, email: String) {
@@ -307,17 +312,27 @@ pub(crate) async fn reset_password(
                 )
             }
         };
-    if let Err(change_error) = change_password_and_revoke(pool, &id, &next_hash, None).await {
-        match change_error {
-            PasswordChangeError::Db(db_error) => {
-                tracing::error!(%db_error, "password reset transaction failed");
+    match change_password_and_revoke(pool, &id, &next_hash, None).await {
+        Ok(tokens) => {
+            for token in tokens {
+                state
+                    .realtime_hub()
+                    .close_session(&token, "password changed");
             }
-            PasswordChangeError::InvalidRecovery => {}
         }
-        return error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Could not change the password. Try again.",
-        );
+        Err(PasswordChangeError::Db(db_error)) => {
+            tracing::error!(%db_error, "password reset transaction failed");
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not change the password. Try again.",
+            );
+        }
+        Err(PasswordChangeError::InvalidRecovery) => {
+            return error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not change the password. Try again.",
+            );
+        }
     }
     if let Some(email) = email.filter(|value| !value.is_empty()) {
         spawn_password_changed_notice(pool.clone(), email);
@@ -405,7 +420,13 @@ pub(crate) async fn recovery(
         };
     let consume = hash_recovery(&code);
     match change_password_and_revoke(pool, &id, &next_hash, Some(&consume)).await {
-        Ok(()) => {}
+        Ok(tokens) => {
+            for token in tokens {
+                state
+                    .realtime_hub()
+                    .close_session(&token, "password recovered");
+            }
+        }
         Err(PasswordChangeError::InvalidRecovery) => {
             return error(
                 StatusCode::BAD_REQUEST,

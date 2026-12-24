@@ -6,16 +6,149 @@ use crate::auth::{error, utc_day};
 use crate::guild::db_fail;
 use crate::media::query_value;
 use crate::preferences::number_from_string;
-use crate::AppState;
+use crate::{now_ms, AppState};
 use axum::extract::{RawQuery, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
+use hmac::{Hmac, Mac};
 use serde_json::{json, Map, Value};
-use sqlx::Row;
+use sha2::{Digest, Sha256};
+use sqlx::{PgPool, Row};
+use std::sync::OnceLock;
 
 const DAY_MS: i64 = 86_400_000;
 const MAX_DAYS: i64 = 90;
+const MAX_BY: i64 = 10_000;
+const MAX_KEY: usize = 80;
+const METRIC_NAMES: [&str; 7] = [
+    "visit",
+    "signup",
+    "active",
+    "first_message",
+    "join",
+    "invite",
+    "return",
+];
+
+fn valid_metric_name(name: &str) -> bool {
+    METRIC_NAMES.contains(&name)
+}
+
+fn metric_secret() -> &'static str {
+    static SECRET: OnceLock<String> = OnceLock::new();
+    SECRET.get_or_init(|| {
+        for name in ["METRICS_SECRET", "COVE_BUS_SECRET", "DATABASE_URL"] {
+            if let Ok(value) = std::env::var(name) {
+                let value = value.trim();
+                if !value.is_empty() {
+                    return value.to_string();
+                }
+            }
+        }
+        uuid::Uuid::new_v4().to_string()
+    })
+}
+
+fn hex_lower(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+fn private_key(name: &str, day: &str, key: &str) -> String {
+    let mut mac = Hmac::<Sha256>::new_from_slice(metric_secret().as_bytes())
+        .expect("HMAC accepts any key length");
+    mac.update(format!("{name}:{day}:{key}").as_bytes());
+    hex_lower(&mac.finalize().into_bytes())[..40].to_string()
+}
+
+/// Node `onceKey`: trims parts, joins with `:`, hashes if longer than 80.
+pub(crate) fn once_key(parts: &[&str]) -> String {
+    let joined = parts
+        .iter()
+        .map(|part| part.trim())
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(":");
+    if joined.len() <= MAX_KEY {
+        joined
+    } else {
+        hex_lower(&Sha256::digest(joined.as_bytes()))
+    }
+}
+
+/// Node `bump`: adds to today's fixed counter. Errors never reach the caller.
+pub(crate) async fn bump(pool: &PgPool, name: &str, by: i64) {
+    if !valid_metric_name(name) || by <= 0 {
+        return;
+    }
+    let amount = by.min(MAX_BY);
+    let result = sqlx::query(
+        "INSERT INTO metrics_daily (day, name, count) VALUES ($1, $2, $3)
+         ON CONFLICT (day, name) DO UPDATE
+           SET count = metrics_daily.count + EXCLUDED.count",
+    )
+    .bind(utc_day(now_ms() as i64))
+    .bind(name)
+    .bind(amount)
+    .execute(pool)
+    .await;
+    if let Err(db_error) = result {
+        tracing::warn!(%db_error, name, "metrics bump failed");
+    }
+}
+
+/// Node `bumpOnce`: returns true when this key was new and the counter moved.
+pub(crate) async fn bump_once_first(pool: &PgPool, name: &str, key: &str, lifetime: bool) -> bool {
+    if !valid_metric_name(name) {
+        return false;
+    }
+    let clean: String = key
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(MAX_KEY)
+        .collect();
+    if clean.is_empty() {
+        return false;
+    }
+    let day = if lifetime {
+        "once".to_string()
+    } else {
+        utc_day(now_ms() as i64)
+    };
+    let stored = private_key(name, &day, &clean);
+    let inserted = sqlx::query(
+        "INSERT INTO metric_once (day, name, key) VALUES ($1, $2, $3)
+         ON CONFLICT (day, name, key) DO NOTHING",
+    )
+    .bind(&day)
+    .bind(name)
+    .bind(&stored)
+    .execute(pool)
+    .await;
+    match inserted {
+        Ok(result) if result.rows_affected() == 1 => {
+            bump(pool, name, 1).await;
+            true
+        }
+        Ok(_) => false,
+        Err(db_error) => {
+            tracing::warn!(%db_error, name, "metrics once insert failed");
+            false
+        }
+    }
+}
+
+/// Node `bumpOnce`: adds once per hashed key per day (or once ever).
+pub(crate) async fn bump_once(pool: &PgPool, name: &str, key: &str, lifetime: bool) {
+    let _ = bump_once_first(pool, name, key, lifetime).await;
+}
 
 fn operator_name() -> String {
     std::env::var("OPERATOR_USERNAME")

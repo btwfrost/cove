@@ -1897,6 +1897,7 @@ pub(crate) async fn send_message(
     {
         return db_fail(db_error, "dm message insert");
     }
+    crate::insights::bump_once(&pool, "first_message", &user_id, true).await;
     let author = match user_json(&pool, &user_id).await {
         Ok(value) => value,
         Err(db_error) => return db_fail(db_error, "dm author lookup"),

@@ -89,6 +89,7 @@ pub fn render_login_page(
       <label for=\"password\">Password</label>
       <input id=\"password\" name=\"password\" type=\"password\" autocomplete=\"current-password\" required>
     </div>
+    <p class=\"auth-inline-link\"><a href=\"/forgot-password\">Forgot password?</a></p>
     <div class=\"field\" data-twofa hidden>
       <label for=\"code\">Two-factor code</label>
       <input id=\"code\" name=\"code\" type=\"text\" inputmode=\"numeric\" autocomplete=\"one-time-code\">
@@ -164,7 +165,7 @@ pub fn render_register_page(
     </div>
     <button class=\"button block\" type=\"submit\">Create account</button>
   </form>
-  <p class=\"auth-switch\">Already have an account? <a href=\"/login\">Sign in</a></p>
+  <p class=\"auth-switch\">Already have an account? <a href=\"/login\">Sign in</a> · <a href=\"/verify-email\">Verify email</a></p>
   <p class=\"auth-foot\">Rendered by the Rust web UI.</p>
 </main>
 <script src=\"/assets/app.js\" defer></script>
@@ -174,6 +175,149 @@ pub fn render_register_page(
         escape_html(username),
         escape_html(display_name),
         escape_html(email)
+    )
+}
+
+pub fn render_verify_email_page(
+    site_name: &str,
+    username: &str,
+    error: Option<&str>,
+    notice: Option<&str>,
+) -> String {
+    let site = escape_html(site_name);
+    let user = escape_html(username);
+    let alert = match (error, notice) {
+        (Some(message), _) => format!(
+            "<div class=\"auth-alert error\" role=\"alert\" data-auth-alert>{}</div>",
+            escape_html(message)
+        ),
+        (None, Some(message)) => format!(
+            "<div class=\"auth-alert notice\" role=\"status\" data-auth-alert>{}</div>",
+            escape_html(message)
+        ),
+        (None, None) => String::new(),
+    };
+    let page = page_head(&format!("Verify email · {site}"));
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+{page}
+</head>
+<body class="auth-body" data-auth-page="verify-email">
+<main class="auth-card">
+  <div class="auth-brand">
+    <div class="auth-mark" aria-hidden="true">C</div>
+    <div>
+      <h1>{site}</h1>
+      <p>Chat with your friends and communities.</p>
+    </div>
+  </div>
+  <h2>Verify your email</h2>
+  <p class="auth-sub">Type the 6-digit code we sent to your inbox.</p>
+  {alert}
+  <form class="auth-form" data-auth-form data-auth-mode="verify-email" method="post" action="/api/auth/verify-email">
+    <div class="field">
+      <label for="username">Username</label>
+      <input id="username" name="username" type="text" autocomplete="username" required value="{user}" autofocus>
+    </div>
+    <div class="field">
+      <label for="code">Verification code</label>
+      <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required maxlength="6">
+    </div>
+    <button class="button block" type="submit">Verify email</button>
+  </form>
+  <button class="button ghost block" type="button" data-resend-code>Send a new code</button>
+  <p class="auth-switch"><a href="/login">Back to sign in</a></p>
+  <p class="auth-foot">Rendered by the Rust web UI.</p>
+</main>
+<script src="/assets/app.js" defer></script>
+</body>
+</html>"#
+    )
+}
+
+pub fn render_forgot_password_page(site_name: &str) -> String {
+    let site = escape_html(site_name);
+    let page = page_head(&format!("Forgot password · {site}"));
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+{page}
+</head>
+<body class="auth-body" data-auth-page="forgot-password">
+<main class="auth-card">
+  <div class="auth-brand">
+    <div class="auth-mark" aria-hidden="true">C</div>
+    <div>
+      <h1>{site}</h1>
+      <p>Chat with your friends and communities.</p>
+    </div>
+  </div>
+  <h2>Reset your password</h2>
+  <p class="auth-sub">Enter your username or email. We will send a reset code if the account has a verified email.</p>
+  <div class="auth-alert" role="alert" data-auth-alert hidden></div>
+  <form class="auth-form" data-auth-form data-auth-mode="forgot-password" method="post" action="/api/auth/forgot-password">
+    <div class="field">
+      <label for="identifier">Username or email</label>
+      <input id="identifier" name="identifier" type="text" autocomplete="username" required autofocus>
+    </div>
+    <button class="button block" type="submit">Send reset code</button>
+  </form>
+  <p class="auth-switch">Have a code? <a href="/reset-password">Choose a new password</a></p>
+  <p class="auth-switch"><a href="/login">Back to sign in</a></p>
+  <p class="auth-foot">Rendered by the Rust web UI.</p>
+</main>
+<script src="/assets/app.js" defer></script>
+</body>
+</html>"#
+    )
+}
+
+pub fn render_reset_password_page(site_name: &str) -> String {
+    let site = escape_html(site_name);
+    let page = page_head(&format!("Choose a new password · {site}"));
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+{page}
+</head>
+<body class="auth-body" data-auth-page="reset-password">
+<main class="auth-card">
+  <div class="auth-brand">
+    <div class="auth-mark" aria-hidden="true">C</div>
+    <div>
+      <h1>{site}</h1>
+      <p>Chat with your friends and communities.</p>
+    </div>
+  </div>
+  <h2>Choose a new password</h2>
+  <p class="auth-sub">Use the code from the email and pick a password with at least 8 characters.</p>
+  <div class="auth-alert" role="alert" data-auth-alert hidden></div>
+  <form class="auth-form" data-auth-form data-auth-mode="reset-password" method="post" action="/api/auth/reset-password">
+    <div class="field">
+      <label for="identifier">Username or email</label>
+      <input id="identifier" name="identifier" type="text" autocomplete="username" required autofocus>
+    </div>
+    <div class="field">
+      <label for="code">Reset code</label>
+      <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required maxlength="6">
+    </div>
+    <div class="field">
+      <label for="password">New password</label>
+      <input id="password" name="password" type="password" autocomplete="new-password" required minlength="8">
+      <span class="hint">Use at least 8 characters.</span>
+    </div>
+    <button class="button block" type="submit">Change password</button>
+  </form>
+  <p class="auth-switch"><a href="/forgot-password">Need a new code?</a> · <a href="/login">Back to sign in</a></p>
+  <p class="auth-foot">Rendered by the Rust web UI.</p>
+</main>
+<script src="/assets/app.js" defer></script>
+</body>
+</html>"#
     )
 }
 
@@ -199,7 +343,7 @@ fn render_avatar(user: &User, size: &str) -> String {
 
 fn render_guild_rail(shell: &AppShell) -> String {
     let mut out = String::from(
-        "<nav class=\"guild-rail\" aria-label=\"Servers\" data-guild-rail>\n  <a class=\"rail-home\" href=\"/app\" title=\"Home\" aria-label=\"Home\">C</a>\n  <div class=\"rail-divider\"></div>\n",
+        "<nav class=\"guild-rail\" aria-label=\"Servers\" data-guild-rail>\n  <a class=\"rail-home\" href=\"/app\" title=\"Home\" aria-label=\"Home\" data-view-guild>C</a>\n  <button class=\"rail-home rail-dm\" type=\"button\" title=\"Direct messages\" aria-label=\"Direct messages\" data-view-dms>✉</button>\n  <div class=\"rail-divider\"></div>\n",
     );
     let active_id = shell.active_guild.as_ref().map(|guild| guild.id.as_str());
     for guild in &shell.guilds {
@@ -286,8 +430,13 @@ fn render_channel_sidebar(shell: &AppShell) -> String {
       <div class=\"guild-meta\" data-guild-meta>{} member{}</div>
     </div>
   </div>
+  <div class=\"sidebar-nav\" role=\"tablist\" aria-label=\"Sections\">
+    <button type=\"button\" class=\"sidebar-nav-button active\" data-view-guild>Servers</button>
+    <button type=\"button\" class=\"sidebar-nav-button\" data-view-dms>Direct messages</button>
+    <button type=\"button\" class=\"sidebar-nav-button\" data-view-friends>Friends</button>
+  </div>
   <div class=\"channel-scroll\">
-    <div class=\"channel-section-title\"><span>Channels</span></div>
+    <div class=\"channel-section-title\"><span data-channel-section-title>Channels</span></div>
     <div class=\"channel-list\" data-channel-list>{}</div>
   </div>
   <div class=\"user-panel\" data-user-panel>
@@ -296,7 +445,7 @@ fn render_channel_sidebar(shell: &AppShell) -> String {
       <div class=\"user-name\" data-user-name>{}</div>
       <div class=\"user-status\" data-user-status>{}</div>
     </div>
-    <a class=\"icon-button\" href=\"/app\" title=\"Settings\" aria-label=\"Settings\">⚙</a>
+    <button class=\"icon-button\" type=\"button\" title=\"Settings\" aria-label=\"Settings\" data-open-settings>⚙</button>
     <a class=\"icon-button\" href=\"/login\" title=\"Sign out\" aria-label=\"Sign out\" data-logout>⏻</a>
   </div>
 </aside>",
@@ -535,17 +684,19 @@ fn render_composer(channel_name: Option<&str>) -> String {
         None => "Pick a channel to start typing".to_string(),
     };
     format!(
-        "<div class=\"composer-wrap\">
-  <form class=\"composer\" data-composer>
-    <button class=\"composer-button\" type=\"button\" title=\"Attach a file\" aria-label=\"Attach a file\">＋</button>
-    <textarea rows=\"1\" maxlength=\"4000\" placeholder=\"{}\" aria-label=\"{}\" data-composer-input></textarea>
-    <button class=\"composer-button\" type=\"button\" title=\"Add an emoji\" aria-label=\"Add an emoji\">😊</button>
-    <button class=\"composer-button send-button\" type=\"submit\" title=\"Send\" aria-label=\"Send\" data-send-button>➤</button>
+        r#"<div class="composer-wrap">
+  <div class="composer-attachments" data-composer-attachments hidden></div>
+  <form class="composer" data-composer>
+    <input type="file" data-composer-file multiple hidden>
+    <button class="composer-button" type="button" title="Attach a file" aria-label="Attach a file" data-attach-button>＋</button>
+    <textarea rows="1" maxlength="4000" placeholder="{placeholder}" aria-label="{label}" data-composer-input></textarea>
+    <button class="composer-button" type="button" title="Add an emoji" aria-label="Add an emoji">😊</button>
+    <button class="composer-button send-button" type="submit" title="Send" aria-label="Send" data-send-button>➤</button>
   </form>
-  <div class=\"composer-hint\" data-composer-hint aria-live=\"polite\"></div>
-</div>",
-        escape_html(&placeholder),
-        escape_html(&placeholder)
+  <div class="composer-hint" data-composer-hint aria-live="polite"></div>
+</div>"#,
+        placeholder = escape_html(&placeholder),
+        label = escape_html(&placeholder)
     )
 }
 
@@ -644,6 +795,38 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         list.push_str("</div>");
         list
     };
+    let settings = r##"<div class="settings-overlay" data-settings-modal hidden>
+    <section class="settings-panel" role="dialog" aria-modal="true" aria-label="Settings">
+      <header class="settings-head">
+        <h2>Settings</h2>
+        <button class="icon-button" type="button" aria-label="Close settings" data-close-settings>✕</button>
+      </header>
+      <div class="auth-alert" role="status" data-settings-alert hidden></div>
+      <form class="settings-form" data-settings-profile>
+        <h3>Profile</h3>
+        <div class="field"><label for="settings-display-name">Display name</label><input id="settings-display-name" name="displayName" type="text" maxlength="40"></div>
+        <div class="field"><label for="settings-status">Status</label><select id="settings-status" name="status"><option value="online">Online</option><option value="idle">Idle</option><option value="dnd">Do not disturb</option><option value="invisible">Invisible</option></select></div>
+        <div class="field"><label for="settings-accent">Accent color</label><input id="settings-accent" name="accent" type="text" maxlength="7" placeholder="#8b7cf6"></div>
+        <div class="field"><label for="settings-bio">Bio</label><textarea id="settings-bio" name="bio" rows="2" maxlength="190"></textarea></div>
+        <div class="field"><label for="settings-custom-text">Custom status</label><input id="settings-custom-text" name="customStatusText" type="text" maxlength="80"></div>
+        <div class="field"><label for="settings-custom-emoji">Custom status emoji</label><input id="settings-custom-emoji" name="customStatusEmoji" type="text" maxlength="16"></div>
+        <button class="button" type="submit">Save profile</button>
+      </form>
+      <form class="settings-form" data-settings-password>
+        <h3>Password</h3>
+        <div class="field"><label for="settings-current-password">Current password</label><input id="settings-current-password" name="currentPassword" type="password" autocomplete="current-password" required></div>
+        <div class="field"><label for="settings-new-password">New password</label><input id="settings-new-password" name="newPassword" type="password" autocomplete="new-password" minlength="8" required></div>
+        <div class="field"><label for="settings-password-code">Authenticator code (if enabled)</label><input id="settings-password-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"></div>
+        <button class="button" type="submit">Change password</button>
+      </form>
+      <form class="settings-form" data-settings-appearance>
+        <h3>Theme</h3>
+        <div class="field"><label for="settings-theme">Theme</label><select id="settings-theme" name="theme"><option value="midnight">Midnight</option><option value="space">Space</option><option value="aurora">Aurora</option><option value="sunset">Sunset</option><option value="ocean">Ocean</option><option value="ember">Ember</option><option value="forest">Forest</option><option value="candy">Candy</option><option value="mono">Mono</option><option value="glass">Glass</option></select></div>
+        <button class="button" type="submit">Save theme</button>
+      </form>
+      <div class="settings-actions"><button class="button ghost" type="button" data-settings-logout>Sign out</button></div>
+    </section>
+  </div>"##;
     format!(
         "<!doctype html>
 <html lang=\"en\">
@@ -664,6 +847,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
     {}
   </main>
   {}
+  {settings}
 </div>
 <script src=\"/assets/app.js\" defer></script>
 </body>

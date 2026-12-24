@@ -259,6 +259,7 @@ pub(crate) async fn create(
     if let Err(db_error) = saved {
         return db_fail(db_error, "poll insert");
     }
+    crate::insights::bump_once(&pool, "first_message", &user_id, true).await;
     let message = match shaped_with_poll(&pool, &id, &user_id, Some(false)).await {
         Ok(Some(message)) => message,
         Ok(None) => {

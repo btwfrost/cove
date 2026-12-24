@@ -146,6 +146,11 @@ pub(crate) async fn revoke_others(State(state): State<AppState>, headers: Header
                 "Could not sign out the other devices.",
             );
         }
+        for token in &tokens {
+            state
+                .realtime_hub()
+                .close_session(token, "signed out elsewhere");
+        }
     }
     (
         StatusCode::OK,
@@ -202,5 +207,8 @@ pub(crate) async fn revoke_one(
             "Could not sign out that device.",
         );
     }
+    state
+        .realtime_hub()
+        .close_session(&target, "signed out elsewhere");
     (StatusCode::OK, Json(json!({"ok": true}))).into_response()
 }

@@ -418,6 +418,7 @@ pub(crate) async fn directory_join(
         .await;
         match added {
             Ok(Some(_)) => {
+                crate::insights::bump(&pool, "join", 1).await;
                 if let Err(db_error) = announce_join(&pool, &guild_id, &user_id).await {
                     tracing::error!(%db_error, "directory join welcome message failed");
                 }

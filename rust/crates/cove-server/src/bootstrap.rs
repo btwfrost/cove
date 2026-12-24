@@ -213,6 +213,19 @@ pub(crate) async fn bootstrap(
         Ok(None) => return error(StatusCode::UNAUTHORIZED, "You are signed out."),
         Err(db_error) => return db_fail(db_error, "bootstrap account"),
     };
+    {
+        let today = crate::auth::utc_day(at as i64);
+        let key = crate::insights::once_key(&[user_id.as_str(), today.as_str()]);
+        let pool_for_metrics = pool.clone();
+        let created = account.created_at.unwrap_or(0);
+        tokio::spawn(async move {
+            let first_today =
+                crate::insights::bump_once_first(&pool_for_metrics, "active", &key, false).await;
+            if first_today && created > 0 && crate::auth::utc_day(created) < today {
+                crate::insights::bump(&pool_for_metrics, "return", 1).await;
+            }
+        });
+    }
     let saved_rows: Vec<String> =
         match sqlx::query_scalar("SELECT message_id FROM saved_messages WHERE user_id = $1")
             .bind(&user_id)

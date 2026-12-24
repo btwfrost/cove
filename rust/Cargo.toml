@@ -6,4 +6,5 @@ members = [
     "crates/cove-server",
     "crates/cove-realtime",
     "crates/cove-web",
+    "crates/cove-desktop",
 ]

@@ -20,7 +20,10 @@ use axum::{
 };
 
 use model::AppShell;
-use render::{render_app_shell, render_login_page, render_register_page};
+use render::{
+    render_app_shell, render_forgot_password_page, render_login_page, render_register_page,
+    render_reset_password_page, render_verify_email_page,
+};
 
 /// Builds the standalone Rust web UI router.
 ///
@@ -46,6 +49,18 @@ pub fn router() -> Router {
         .route(
             "/register",
             get(|| async { Html(render_register_page("Cove", "", "", "", None)) }),
+        )
+        .route(
+            "/verify-email",
+            get(|| async { Html(render_verify_email_page("Cove", "", None, None)) }),
+        )
+        .route(
+            "/forgot-password",
+            get(|| async { Html(render_forgot_password_page("Cove")) }),
+        )
+        .route(
+            "/reset-password",
+            get(|| async { Html(render_reset_password_page("Cove")) }),
         )
         .route(
             "/assets/app.css",
@@ -85,7 +100,8 @@ mod tests {
         Message, Presence, Reaction, ReplyRef, User,
     };
     use super::render::{
-        escape_html, render_app_shell, render_login_page, render_register_page, safe_color,
+        escape_html, render_app_shell, render_forgot_password_page, render_login_page,
+        render_register_page, render_reset_password_page, render_verify_email_page, safe_color,
     };
     use super::*;
 
@@ -348,6 +364,54 @@ mod tests {
     #[test]
     fn router_is_constructible() {
         let _ = router();
+    }
+
+    #[test]
+    fn account_and_verify_pages_have_client_hooks() {
+        let verify = render_verify_email_page("Cove <beta>", "ada\"x", None, None);
+        for marker in [
+            "data-auth-page=\"verify-email\"",
+            "data-auth-mode=\"verify-email\"",
+            "data-resend-code",
+            "ada&quot;x",
+            "Cove &lt;beta&gt;",
+            "/assets/app.js",
+        ] {
+            assert!(verify.contains(marker), "missing verify marker: {marker}");
+        }
+        let forgot = render_forgot_password_page("Cove");
+        assert!(forgot.contains("data-auth-page=\"forgot-password\""));
+        assert!(forgot.contains("data-auth-mode=\"forgot-password\""));
+        assert!(forgot.contains("action=\"/api/auth/forgot-password\""));
+        let reset = render_reset_password_page("Cove");
+        assert!(reset.contains("data-auth-page=\"reset-password\""));
+        assert!(reset.contains("action=\"/api/auth/reset-password\""));
+        assert!(reset.contains("name=\"code\""));
+    }
+
+    #[test]
+    fn shell_has_dm_friends_attachments_and_settings_hooks() {
+        let html = render_app_shell(&AppShell::loading());
+        for marker in [
+            "data-view-dms",
+            "data-view-friends",
+            "data-channel-section-title",
+            "data-open-settings",
+            "data-settings-modal",
+            "data-settings-profile",
+            "data-settings-password",
+            "data-settings-appearance",
+            "data-settings-logout",
+            "data-attach-button",
+            "data-composer-file",
+            "data-composer-attachments",
+        ] {
+            assert!(html.contains(marker), "missing shell marker: {marker}");
+        }
+        let login = render_login_page("Cove", "", None, None);
+        assert!(login.contains("href=\"/forgot-password\""));
+        let register = render_register_page("Cove", "", "", "", None);
+        assert!(register.contains("href=\"/verify-email\""));
     }
 
     #[test]

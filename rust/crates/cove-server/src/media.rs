@@ -1269,6 +1269,32 @@ async fn save_media(pool: &PgPool, media: NewMedia<'_>) -> Result<(), String> {
     .map_err(|error| error.to_string())
 }
 
+/// Saves a bot upload through the same storage path as a person's upload
+/// (R2 when configured, PostgreSQL bytes otherwise), matching Node saveMedia.
+pub(crate) async fn save_bot_media(
+    pool: &PgPool,
+    id: &str,
+    owner_id: &str,
+    kind: &str,
+    mime: &str,
+    bytes: &[u8],
+    created_at: u64,
+) -> Result<(), String> {
+    save_media(
+        pool,
+        NewMedia {
+            id,
+            owner_id,
+            kind,
+            mime,
+            bytes,
+            created_at,
+            name: None,
+        },
+    )
+    .await
+}
+
 /// Saves a fetched GIF as a message picture, through the same storage path
 /// as an upload (R2 when configured, PostgreSQL bytes otherwise).
 pub(crate) async fn save_gif_media(

@@ -49,6 +49,7 @@ pub(crate) async fn new_invite(
     .bind(expires_at)
     .execute(pool)
     .await?;
+    crate::insights::bump(pool, "invite", 1).await;
     Ok(code)
 }
 
@@ -445,6 +446,7 @@ pub(crate) async fn join(
         Err(db_error) => return db_fail(db_error, "invite join"),
     };
     if joined {
+        crate::insights::bump(&pool, "join", 1).await;
         if let Err(db_error) = announce_join(&pool, &invite.guild_id, &user_id).await {
             tracing::warn!(%db_error, "welcome message write failed");
         }

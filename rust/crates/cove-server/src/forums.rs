@@ -504,6 +504,7 @@ pub(crate) async fn create_post(
     {
         return db_fail(db_error, "forum post insert");
     }
+    crate::insights::bump_once(&pool, "first_message", &user_id, true).await;
     deliver_mentions(&pool, &channel, &user_id, &id, &content, time as i64).await;
     let row = match load_message(&pool, &id).await {
         Ok(Some(row)) => row,

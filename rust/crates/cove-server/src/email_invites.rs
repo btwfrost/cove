@@ -600,6 +600,7 @@ async fn accept_invite(
         if let Err(db_error) = inserted {
             return db_fail(db_error, "email invite join");
         }
+        crate::insights::bump(&pool, "join", 1).await;
         if let Err(db_error) = announce_join(&pool, &guild_id, &user_id).await {
             tracing::warn!(%db_error, "welcome message write failed");
         }
