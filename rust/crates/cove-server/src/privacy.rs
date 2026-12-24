@@ -413,6 +413,7 @@ pub(crate) async fn delete_account(
         return error(StatusCode::UNAUTHORIZED, "Sign in again.");
     }
     let closed = state.realtime_hub().close_user(&user_id, "account deleted");
+    crate::bus_bridge::revoke_user_peers(&user_id, None);
     tracing::info!(user_id, closed, "account deleted");
     let secure = secure_request(&headers);
     let cookie = format!(

@@ -1,0 +1,13 @@
+[[permission]]
+identifier = "allow-cove-desktop"
+description = "Lets the Cove web page use the desktop notification, sign-in and popup bridges."
+commands.allow = [
+  "cove_notify",
+  "cove_dismiss_call_notice",
+  "cove_call_popup_action",
+  "cove_open",
+  "cove_sign_in",
+  "cove_two_factor",
+  "cove_forgot_password",
+  "cove_reset_password",
+]

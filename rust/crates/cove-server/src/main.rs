@@ -33,6 +33,8 @@ async fn main() {
         cove_server::spawn_media_prune(pool);
     }
     cove_server::spawn_workers(state.clone());
+    // Start the private voice drift check when the multi-region bus is on.
+    cove_realtime::bus::start_voice_monitor(state.realtime_hub());
     let address = format!("{host}:{port}");
     let listener = TcpListener::bind(&address)
         .await

@@ -36,6 +36,10 @@ async fn status_reports_version_and_database_state() {
     assert_eq!(json["database"], "not_configured");
     assert!(json["checkedAt"].as_u64().is_some());
     assert!(json["uptimeSeconds"].as_u64().is_some());
+    assert_eq!(json["peerNetwork"]["enabled"], false);
+    assert_eq!(json["peerNetwork"]["configured"], 0);
+    assert_eq!(json["voice"]["localSeats"], 0);
+    assert!(json["voice"]["drift"]["state"].is_string());
 }
 
 #[tokio::test]

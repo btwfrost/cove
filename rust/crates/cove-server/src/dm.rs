@@ -734,6 +734,7 @@ impl GroupError {
 
 struct GroupRemoval {
     gone: bool,
+    remaining: Vec<String>,
 }
 
 async fn remove_group_member_tx(
@@ -789,7 +790,7 @@ async fn remove_group_member_tx(
             .execute(&mut *conn)
             .await?;
     }
-    Ok(Some(GroupRemoval { gone }))
+    Ok(Some(GroupRemoval { gone, remaining }))
 }
 
 enum JoinError {
@@ -1038,6 +1039,7 @@ pub(crate) async fn block_user(
         return error(StatusCode::NOT_FOUND, "No such person.");
     }
     let at = now_ms() as i64;
+    let mut outcomes: Vec<(String, GroupRemoval)> = Vec::new();
     let done: Result<(), sqlx::Error> = async {
         let mut tx = pool.begin().await?;
         lock_users(&mut tx, &[user_id.clone(), target_id.clone()]).await?;
@@ -1069,12 +1071,16 @@ pub(crate) async fn block_user(
         .fetch_all(&mut *tx)
         .await?;
         for group_id in groups {
-            remove_group_member_tx(&mut tx, &group_id, &target_id, None, true)
-                .await
-                .map_err(|group_error| match group_error {
-                    GroupError::Db(db_error) => db_error,
-                    GroupError::NotFound(_) => sqlx::Error::RowNotFound,
-                })?;
+            if let Some(outcome) =
+                remove_group_member_tx(&mut tx, &group_id, &target_id, None, true)
+                    .await
+                    .map_err(|group_error| match group_error {
+                        GroupError::Db(db_error) => db_error,
+                        GroupError::NotFound(_) => sqlx::Error::RowNotFound,
+                    })?
+            {
+                outcomes.push((group_id, outcome));
+            }
         }
         tx.commit().await?;
         Ok(())
@@ -1083,6 +1089,45 @@ pub(crate) async fn block_user(
     if let Err(db_error) = done {
         return db_fail(db_error, "block transaction");
     }
+    for (dm_id, outcome) in &outcomes {
+        publish_group_removal(&state, &pool, dm_id, &target_id, outcome).await;
+    }
+    // A block must stop a call that is already ringing or open, not only
+    // future messages.
+    let call: Result<Option<String>, sqlx::Error> = sqlx::query_scalar(
+        "SELECT id FROM dms
+          WHERE is_group = FALSE
+            AND ((user_a = $1 AND user_b = $2) OR (user_a = $2 AND user_b = $1))",
+    )
+    .bind(&user_id)
+    .bind(&target_id)
+    .fetch_optional(&pool)
+    .await;
+    let call = match call {
+        Ok(call) => call,
+        Err(db_error) => return db_fail(db_error, "block call lookup"),
+    };
+    if let Some(call_id) = call {
+        let seats = vec![user_id.clone(), target_id.clone()];
+        crate::realtime_bridge::clear_dm_voice(&state, &call_id, &seats).await;
+        for id in [&user_id, &target_id] {
+            crate::realtime_bridge::send_to_user(
+                &state,
+                id,
+                &json!({ "type": "dm:call-end", "dmId": call_id }),
+            );
+        }
+    }
+    let me = user_json(&pool, &user_id)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(Value::Null);
+    crate::realtime_bridge::send_to_user(
+        &state,
+        &user_id,
+        &json!({ "type": "friend:remove", "user": me, "peer": me }),
+    );
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -1618,7 +1663,7 @@ pub(crate) async fn decline_request(
         Ok(value) => value,
         Err(response) => return response,
     };
-    let outcome: Result<Result<(), (StatusCode, &'static str)>, sqlx::Error> = async {
+    let outcome: Result<Result<Option<String>, (StatusCode, &'static str)>, sqlx::Error> = async {
         let mut tx = pool.begin().await?;
         let row = sqlx::query("SELECT * FROM dms WHERE id = $1 AND is_group = FALSE FOR UPDATE")
             .bind(&dm_id)
@@ -1651,16 +1696,29 @@ pub(crate) async fn decline_request(
             .execute(&mut *tx)
             .await?;
         }
+        let requester = dm.requested_by.clone();
         sqlx::query("DELETE FROM dms WHERE id = $1")
             .bind(&dm.id)
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
-        Ok(Ok(()))
+        Ok(Ok(requester))
     }
     .await;
     match outcome {
-        Ok(Ok(())) => Json(json!({ "ok": true })).into_response(),
+        Ok(Ok(requester)) => {
+            let event = json!({
+                "type": "dm:removed",
+                "dmId": dm_id,
+                "reason": "request-declined",
+                "silent": true,
+            });
+            if let Some(requester) = requester {
+                crate::realtime_bridge::send_to_user(&state, &requester, &event);
+            }
+            crate::realtime_bridge::send_to_user(&state, &user_id, &event);
+            Json(json!({ "ok": true })).into_response()
+        }
         Ok(Err((status, message))) => error(status, message),
         Err(db_error) => db_fail(db_error, "dm decline transaction"),
     }
@@ -2897,6 +2955,64 @@ pub(crate) async fn add_group_members(
     }
 }
 
+/// Sends each member their own view of a renamed or reshaped group.
+async fn broadcast_dm_change(state: &AppState, pool: &PgPool, dm: &DmRow) {
+    let Ok(member_ids) = dm_member_ids(pool, &dm.id).await else {
+        return;
+    };
+    for member_id in member_ids {
+        if let Ok(view) = dm_payload(pool, dm, &member_id).await {
+            crate::realtime_bridge::send_to_user(
+                state,
+                &member_id,
+                &json!({
+                    "type": "dm:change",
+                    "dmId": dm.id,
+                    "dm": view.get("dm").cloned().unwrap_or(Value::Null),
+                    "unread": view.get("unread").cloned().unwrap_or(json!(0)),
+                }),
+            );
+        }
+    }
+}
+
+/// Node `publishGroupRemoval`: tells the removed person, clears their call
+/// seat on every machine, and tells the rest of the group what changed.
+async fn publish_group_removal(
+    state: &AppState,
+    pool: &PgPool,
+    dm_id: &str,
+    target_id: &str,
+    outcome: &GroupRemoval,
+) -> Option<DmRow> {
+    crate::realtime_bridge::send_to_user(
+        state,
+        target_id,
+        &json!({ "type": "dm:removed", "dmId": dm_id }),
+    );
+    crate::realtime_bridge::remove_from_dm_call(
+        state,
+        dm_id,
+        target_id,
+        &outcome.remaining,
+        outcome.gone,
+    )
+    .await;
+    if outcome.gone {
+        for id in &outcome.remaining {
+            crate::realtime_bridge::send_to_user(
+                state,
+                id,
+                &json!({ "type": "dm:removed", "dmId": dm_id }),
+            );
+        }
+        return None;
+    }
+    let updated = dm_by_id(pool, dm_id).await.ok().flatten()?;
+    broadcast_dm_change(state, pool, &updated).await;
+    Some(updated)
+}
+
 /// DELETE `/api/dms/:dmId/members/:userId`.
 pub(crate) async fn remove_member(
     State(state): State<AppState>,
@@ -2934,13 +3050,11 @@ pub(crate) async fn remove_member(
         Ok(None) => return error(StatusCode::NOT_FOUND, "They are not in this group."),
         Err(group_error) => return group_error.into_response(),
     };
+    let updated = publish_group_removal(&state, &pool, &dm.id, &target_id, &outcome).await;
     if target_id == user_id || outcome.gone {
         return Json(json!({ "ok": true })).into_response();
     }
-    let Some(updated) = (match dm_by_id(&pool, &dm.id).await {
-        Ok(value) => value,
-        Err(db_error) => return db_fail(db_error, "group reload"),
-    }) else {
+    let Some(updated) = updated else {
         return Json(json!({ "ok": true })).into_response();
     };
     match dm_payload(&pool, &updated, &user_id).await {
@@ -2959,11 +3073,31 @@ pub(crate) async fn decline_call(
         Ok(value) => value,
         Err(response) => return response,
     };
-    match dm_for_user(&pool, &dm_id, &user_id).await {
-        Ok(Some(_)) => Json(json!({ "ok": true })).into_response(),
-        Ok(None) => error(StatusCode::NOT_FOUND, "Conversation not found."),
-        Err(db_error) => db_fail(db_error, "dm lookup"),
+    let dm = match dm_for_user(&pool, &dm_id, &user_id).await {
+        Ok(Some(dm)) => dm,
+        Ok(None) => return error(StatusCode::NOT_FOUND, "Conversation not found."),
+        Err(db_error) => return db_fail(db_error, "dm lookup"),
+    };
+    if dm.is_group {
+        crate::realtime_bridge::send_to_user(
+            &state,
+            &user_id,
+            &json!({ "type": "dm:call-end", "dmId": dm.id }),
+        );
+        return Json(json!({ "ok": true })).into_response();
     }
+    let member_ids = match dm_member_ids(&pool, &dm.id).await {
+        Ok(ids) => ids,
+        Err(db_error) => return db_fail(db_error, "dm member lookup"),
+    };
+    for id in member_ids {
+        crate::realtime_bridge::send_to_user(
+            &state,
+            &id,
+            &json!({ "type": "dm:call-end", "dmId": dm.id }),
+        );
+    }
+    Json(json!({ "ok": true })).into_response()
 }
 
 /* --------------------------------------------------------------- invites */

@@ -3,6 +3,7 @@
 //! this bridge.
 
 use crate::access::{channel_access, VIEW_CHANNEL_BIT};
+use crate::bus_bridge;
 use crate::AppState;
 use serde_json::{json, Value};
 use sqlx::PgPool;
@@ -137,14 +138,32 @@ pub(crate) struct VoiceRoomCapture {
     pub occupants: Vec<String>,
 }
 
-/// Captures one room's viewers and local seats before a change.
+fn add_remote_occupants(occupants: &mut Vec<String>, remote: &[Value], room_id: &str) {
+    for entry in remote {
+        if entry.get("channelId").and_then(Value::as_str) != Some(room_id) {
+            continue;
+        }
+        let Some(user_id) = entry.get("userId").and_then(Value::as_str) else {
+            continue;
+        };
+        if !occupants.iter().any(|id| id == user_id) {
+            occupants.push(user_id.to_string());
+        }
+    }
+}
+
+/// Captures one room's viewers and seats (here and on other machines) before
+/// a change, like Node `guildVoiceEntries`.
 pub(crate) async fn capture_voice_channel(
     state: &AppState,
     room_id: &str,
     guild_id: &str,
 ) -> VoiceRoomCapture {
+    bus_bridge::forget_remote_voice();
+    let remote = bus_bridge::remote_voice_members().await;
     let audience = channel_audience(state, room_id, guild_id).await;
-    let occupants = state.realtime_hub().voice().room_members(room_id);
+    let mut occupants = state.realtime_hub().voice().room_members(room_id);
+    add_remote_occupants(&mut occupants, &remote, room_id);
     VoiceRoomCapture {
         room_id: room_id.to_string(),
         audience,
@@ -152,7 +171,8 @@ pub(crate) async fn capture_voice_channel(
     }
 }
 
-/// Captures every voice and stage room in a server before it is deleted.
+/// Captures every voice and stage room in a server before it is deleted,
+/// including seats held on other machines.
 pub(crate) async fn capture_guild_voice(
     state: &AppState,
     pool: &PgPool,
@@ -165,9 +185,18 @@ pub(crate) async fn capture_guild_voice(
             return Vec::new();
         }
     };
+    bus_bridge::forget_remote_voice();
+    let remote = bus_bridge::remote_voice_members().await;
     let mut captured = Vec::with_capacity(rooms.len());
     for room_id in rooms {
-        captured.push(capture_voice_channel(state, &room_id, guild_id).await);
+        let audience = channel_audience(state, &room_id, guild_id).await;
+        let mut occupants = state.realtime_hub().voice().room_members(&room_id);
+        add_remote_occupants(&mut occupants, &remote, &room_id);
+        captured.push(VoiceRoomCapture {
+            room_id,
+            audience,
+            occupants,
+        });
     }
     captured
 }
@@ -193,6 +222,7 @@ fn announce_voice_leave(state: &AppState, capture: &VoiceRoomCapture, user_id: &
 /// Empties one captured room and tells its occupants and viewers.
 pub(crate) fn clear_voice_channel(state: &AppState, capture: &VoiceRoomCapture) {
     let removed = state.realtime_hub().voice().clear_room(&capture.room_id);
+    let removed_count = removed.len();
     let mut people = capture.occupants.clone();
     for user_id in removed {
         if !people.iter().any(|id| id == &user_id) {
@@ -201,6 +231,125 @@ pub(crate) fn clear_voice_channel(state: &AppState, capture: &VoiceRoomCapture) 
     }
     for user_id in people {
         announce_voice_leave(state, capture, &user_id);
+    }
+    bus_bridge::note_voice_evictions(removed_count);
+}
+
+/// Everyone in one room on this machine and the other machines, with no
+/// duplicate account per room, like Node `roomMembersAll`.
+pub(crate) async fn room_members_all(state: &AppState, room_id: &str) -> Vec<String> {
+    let mut ids = state.realtime_hub().voice().room_members(room_id);
+    for entry in bus_bridge::remote_voice_members().await {
+        if entry.get("channelId").and_then(Value::as_str) != Some(room_id) {
+            continue;
+        }
+        let Some(user_id) = entry.get("userId").and_then(Value::as_str) else {
+            continue;
+        };
+        if !ids.iter().any(|id| id == user_id) {
+            ids.push(user_id.to_string());
+        }
+    }
+    ids
+}
+
+/// Clears named seats in a DM room here and on every peer, even when the DM
+/// row is already gone, like Node `clearDmVoice`.
+pub(crate) async fn clear_dm_voice(state: &AppState, dm_id: &str, user_ids: &[String]) {
+    let room_id = format!("dm:{dm_id}");
+    let mut ids: Vec<String> = Vec::new();
+    for user_id in user_ids {
+        if !ids.iter().any(|id| id == user_id) {
+            ids.push(user_id.clone());
+        }
+    }
+    for user_id in &ids {
+        state.realtime_hub().voice().leave(&room_id, user_id);
+    }
+    let _ = bus_bridge::post_every_peer(
+        "/internal/evict-dm-voice",
+        &json!({ "roomId": room_id, "userIds": ids }),
+        2_500,
+        2,
+    )
+    .await;
+    bus_bridge::forget_remote_voice();
+}
+
+/// Takes a removed person out of any DM/group call the conversation still
+/// holds and tells the remaining people what changed, like Node
+/// `removeFromDmCall`.
+pub(crate) async fn remove_from_dm_call(
+    state: &AppState,
+    dm_id: &str,
+    target_id: &str,
+    remaining: &[String],
+    gone: bool,
+) {
+    let room_id = format!("dm:{dm_id}");
+    bus_bridge::forget_remote_voice();
+    let before = room_members_all(state, &room_id).await;
+    let mut removed: Vec<String> = Vec::new();
+    if gone {
+        for id in std::iter::once(target_id).chain(remaining.iter().map(String::as_str)) {
+            if !removed.iter().any(|entry| entry == id) {
+                removed.push(id.to_string());
+            }
+        }
+    } else {
+        removed.push(target_id.to_string());
+    }
+    clear_dm_voice(state, dm_id, &removed).await;
+    if !before.iter().any(|id| removed.contains(id)) {
+        return;
+    }
+    let mut audience: Vec<String> = vec![target_id.to_string()];
+    for id in remaining {
+        if !audience.iter().any(|entry| entry == id) {
+            audience.push(id.clone());
+        }
+    }
+    for user_id in &removed {
+        if !before.iter().any(|id| id == user_id) {
+            continue;
+        }
+        let payload = json!({
+            "type": "voice:leave",
+            "channelId": room_id,
+            "userId": user_id,
+        });
+        for id in &audience {
+            send_to_user(state, id, &payload);
+        }
+    }
+    let count = if gone {
+        0
+    } else {
+        room_members_all(state, &room_id)
+            .await
+            .iter()
+            .filter(|id| !removed.contains(id))
+            .count()
+    };
+    if count == 0 {
+        let payload = json!({ "type": "dm:call-end", "dmId": dm_id });
+        for id in &audience {
+            send_to_user(state, id, &payload);
+        }
+    } else {
+        for id in remaining {
+            send_to_user(
+                state,
+                id,
+                &json!({
+                    "type": "dm:call-active",
+                    "dmId": dm_id,
+                    "channelId": room_id,
+                    "active": true,
+                    "count": count,
+                }),
+            );
+        }
     }
 }
 
@@ -235,16 +384,21 @@ pub(crate) fn leave_user_captured(
             .voice()
             .leave(&capture.room_id, user_id)
         {
-            announce_voice_leave(state, capture, user_id);
             left += 1;
         }
+        // A seat held on another machine is cleared by the peer eviction
+        // call, but its client still needs the leave event from the action's
+        // origin, like Node's captured entries.
+        announce_voice_leave(state, capture, user_id);
     }
+    bus_bridge::note_voice_evictions(left);
     left
 }
 
 /// Rechecks live seats after a permission or membership change. Seats whose
-/// member can no longer view the channel are removed. `channel_id` limits the
-/// check to one room and `user_id` to one person; both are optional.
+/// member can no longer view the channel are removed on this machine and on
+/// every peer. `channel_id` limits the check to one room and `user_id` to one
+/// person; both are optional.
 pub(crate) async fn evict_denied_voice(
     state: &AppState,
     pool: &PgPool,
@@ -262,15 +416,34 @@ pub(crate) async fn evict_denied_voice(
             }
         },
     };
+    bus_bridge::forget_remote_voice();
+    let remote = bus_bridge::remote_voice_members().await;
     let mut evicted = 0;
+    let mut denied_seats: Vec<Value> = Vec::new();
     for room_id in rooms {
-        let candidates: Vec<String> = state
+        let mut candidates: Vec<String> = state
             .realtime_hub()
             .voice()
             .room_members(&room_id)
             .into_iter()
             .filter(|id| user_id.is_none_or(|wanted| wanted == id))
             .collect();
+        for entry in &remote {
+            if entry.get("channelId").and_then(Value::as_str) != Some(room_id.as_str()) {
+                continue;
+            }
+            let Some(remote_user) = entry.get("userId").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Some(wanted) = user_id {
+                if wanted != remote_user {
+                    continue;
+                }
+            }
+            if !candidates.iter().any(|id| id == remote_user) {
+                candidates.push(remote_user.to_string());
+            }
+        }
         if candidates.is_empty() {
             continue;
         }
@@ -298,16 +471,32 @@ pub(crate) async fn evict_denied_voice(
         };
         for candidate in denied {
             if state.realtime_hub().voice().leave(&room_id, &candidate) {
-                announce_voice_leave(state, &capture, &candidate);
                 evicted += 1;
             }
+            // Only current viewers may hear a hidden room event. The person
+            // losing access gets their own event even though they cannot view
+            // it any more.
+            announce_voice_leave(state, &capture, &candidate);
+            denied_seats.push(json!({ "roomId": room_id, "userId": candidate }));
         }
     }
+    if !denied_seats.is_empty() {
+        let _ = bus_bridge::post_every_peer(
+            "/internal/evict-voice-seats",
+            &json!({ "seats": denied_seats }),
+            1_500,
+            1,
+        )
+        .await;
+        bus_bridge::forget_remote_voice();
+    }
+    bus_bridge::note_voice_evictions(evicted);
     evicted
 }
 
 /// Removes one person's seats from every voice and stage room in one server,
-/// even when they can still view the channel (for example after a timeout).
+/// even when they can still view the channel (for example after a timeout),
+/// and clears that person's seats on the other machines too.
 pub(crate) async fn evict_user_from_guild_voice(
     state: &AppState,
     pool: &PgPool,
@@ -315,7 +504,9 @@ pub(crate) async fn evict_user_from_guild_voice(
     user_id: &str,
 ) -> usize {
     let captured = capture_guild_voice(state, pool, guild_id).await;
-    leave_user_captured(state, &captured, user_id)
+    let left = leave_user_captured(state, &captured, user_id);
+    bus_bridge::evict_voice_peers(guild_id, Some(user_id), None, None);
+    left
 }
 
 async fn channel_recipients(

@@ -2214,15 +2214,129 @@
       }, 5200);
     }
 
-    function notifyIncoming(title, body) {
-      pushToast(body ? title + ': ' + body : title);
-      if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
-        try {
-          new Notification(title, { body: body || '' });
-        } catch (error) {
-          /* notifications are optional */
-        }
+    var desktopNoticeSeq = 0;
+    var desktopActions = {};
+    var desktopClicksBound = false;
+
+    function desktopBridge() {
+      var bridge = window.coveDesktop;
+      return bridge && typeof bridge.notify === 'function' ? bridge : null;
+    }
+
+    function noticesEnabled() {
+      try {
+        return localStorage.getItem('cove.notify') !== 'off';
+      } catch (error) {
+        return true;
       }
+    }
+
+    function lookingAtPage() {
+      return !document.hidden && document.hasFocus();
+    }
+
+    function bindDesktopClicks(bridge) {
+      if (desktopClicksBound || typeof bridge.onNoticeClick !== 'function') return;
+      desktopClicksBound = true;
+      try {
+        bridge.onNoticeClick(function (id) {
+          var action = desktopActions[String(id)];
+          if (!action) return;
+          delete desktopActions[String(id)];
+          window.clearTimeout(action.timer);
+          try {
+            window.focus();
+            if (action.run) action.run();
+          } catch (error) {
+            /* the window may be gone */
+          }
+        });
+      } catch (error) {
+        /* an older shell has no click channel */
+      }
+    }
+
+    function desktopNotice(bridge, title, body, onClick, options) {
+      if (!bridge || !bridge.notify) return false;
+      var id = 'n' + Date.now().toString(36) + '-' + ++desktopNoticeSeq;
+      if (onClick) {
+        bindDesktopClicks(bridge);
+        var timer = window.setTimeout(function () {
+          delete desktopActions[id];
+        }, 5 * 60_000);
+        desktopActions[id] = { run: onClick, timer: timer };
+      }
+      try {
+        var payload = {
+          id: id,
+          title: String(title || '').slice(0, 120),
+          body: String(body || '').slice(0, 120),
+        };
+        if (options && options.kind) payload.kind = options.kind;
+        if (options && options.tag) payload.tag = String(options.tag).slice(0, 80);
+        var result = bridge.notify(payload);
+        if (result === false) return false;
+        if (result && typeof result.then === 'function') {
+          result
+            .then(function (shown) {
+              if (!shown) webIncomingNotice(title, body, onClick, options && options.force === true);
+            })
+            .catch(function () {});
+        }
+        return true;
+      } catch (error) {
+        return false;
+      }
+    }
+
+    function webIncomingNotice(title, body, onClick, force) {
+      if (!noticesEnabled() || (!force && lookingAtPage())) return;
+      if (!('Notification' in window) || Notification.permission !== 'granted') return;
+      try {
+        var notice = new Notification(title, {
+          body: String(body || '').slice(0, 120),
+          icon: '/icon-192.png',
+          badge: '/icon-192.png',
+          tag: 'cove:' + title + ':' + String(body || '').slice(0, 24),
+          silent: false,
+        });
+        notice.onclick = function () {
+          try {
+            window.focus();
+            if (onClick) onClick();
+          } catch (error) {
+            /* the window may be gone */
+          }
+          notice.close();
+        };
+      } catch (error) {
+        /* notices are a bonus, never a failure */
+      }
+    }
+
+    function showIncomingNotice(title, body, onClick, options) {
+      options = options || {};
+      if (!noticesEnabled() || (!options.force && lookingAtPage())) return;
+      var bridge = desktopBridge();
+      if (bridge && desktopNotice(bridge, title, body, onClick, options)) return;
+      webIncomingNotice(title, body, onClick, options.force === true);
+    }
+
+    function dismissCallNotice(dmId) {
+      if (!dmId) return;
+      var bridge = window.coveDesktop;
+      try {
+        if (bridge && typeof bridge.dismissCallNotice === 'function') {
+          bridge.dismissCallNotice('call:' + dmId);
+        }
+      } catch (error) {
+        /* older shells have no dismiss channel */
+      }
+    }
+
+    function notifyIncoming(title, body, onClick, options) {
+      pushToast(body ? title + ': ' + body : title);
+      showIncomingNotice(title, body, onClick, options);
     }
 
     /* ---------- Message edit and delete ---------- */
@@ -2802,106 +2916,112 @@
       return livekitLoader;
     }
 
-    function startSfuJoin(voice, roomId, kind) {
-      if (!voice || (kind !== 'voice' && kind !== 'stage')) return;
-      if (!findChannel(roomId)) return;
+    async function startSfuJoin(voice, roomId, kind) {
+      if (!voice || (kind !== 'voice' && kind !== 'stage')) return 'mesh';
+      if (!findChannel(roomId)) return 'mesh';
       voice.sfu = { status: 'checking' };
-      api('/api/channels/' + encodeURIComponent(roomId) + '/voice/sfu-token', {
-        method: 'POST',
-        body: {},
-      })
-        .then(function (data) {
-          if (state.voice !== voice) return;
-          if (!data || !data.enabled || !data.token || !data.url) {
-            voice.sfu = { status: 'mesh' };
-            renderVoicePanel();
-            return;
-          }
-          ensureLivekitClient()
-            .then(function (sdk) {
-              if (state.voice !== voice) return;
-              try {
-                var room = new sdk.Room();
-                voice.sfuRoom = room;
-                room.on('trackSubscribed', function (track, publication, participant) {
-                  var peerId =
-                    participant && participant.identity ? String(participant.identity) : 'sfu';
-                  var stream =
-                    track && track.mediaStreamTrack ? new MediaStream([track.mediaStreamTrack]) : null;
-                  if (!stream || !state.voice) return;
-                  state.remoteStreams[peerId] = stream;
-                  attachVoiceAnalyser(peerId, stream);
-                  renderVoicePanel();
-                });
-                room.on('participantDisconnected', function (participant) {
-                  if (!participant || !participant.identity) return;
-                  closeVoicePeer(String(participant.identity));
-                  renderVoicePanel();
-                });
-                room.on('disconnected', function () {
-                  if (state.voice === voice) {
-                    voice.sfu = { status: 'mesh' };
-                    renderVoicePanel();
-                  }
-                });
-                room
-                  .connect(data.url, data.token)
-                  .then(function () {
-                    if (state.voice !== voice) {
-                      try {
-                        room.disconnect();
-                      } catch (error) {
-                        /* ignore */
-                      }
-                      return;
-                    }
-                    voice.sfu = {
-                      status: 'connected',
-                      token: data.token,
-                      url: data.url,
-                      room: data.room,
-                      canPublish: !!data.canPublish,
-                    };
-                    if (data.canPublish && voice.localStream && room.localParticipant) {
-                      voice.localStream.getTracks().forEach(function (track) {
-                        try {
-                          room.localParticipant.publishTrack(track);
-                        } catch (error) {
-                          /* publish errors leave mesh audio active */
-                        }
-                      });
-                    }
-                    renderVoicePanel();
-                  })
-                  .catch(function () {
-                    if (state.voice === voice) {
-                      voice.sfu = { status: 'mesh' };
-                      renderVoicePanel();
-                    }
-                  });
-              } catch (error) {
-                voice.sfu = { status: 'mesh' };
-                renderVoicePanel();
-              }
-            })
-            .catch(function () {
-              if (state.voice !== voice) return;
-              voice.sfu = {
-                status: 'sdk-missing',
-                token: data.token,
-                url: data.url,
-                room: data.room,
-                canPublish: !!data.canPublish,
-              };
-              renderVoicePanel();
-            });
-          return;
-        })
-        .catch(function () {
-          if (state.voice !== voice) return;
-          voice.sfu = { status: 'mesh' };
+      renderVoicePanel();
+      var data;
+      try {
+        data = await api('/api/channels/' + encodeURIComponent(roomId) + '/voice/sfu-token', {
+          method: 'POST',
+          body: {},
+        });
+      } catch (error) {
+        data = null;
+      }
+      if (state.voice !== voice) return 'mesh';
+      if (!data || !data.enabled || !data.token || !data.url) {
+        voice.sfu = { status: 'mesh' };
+        renderVoicePanel();
+        return 'mesh';
+      }
+      var sdk;
+      try {
+        sdk = await ensureLivekitClient();
+      } catch (error) {
+        if (state.voice !== voice) return 'mesh';
+        voice.sfu = {
+          status: 'sdk-missing',
+          token: data.token,
+          url: data.url,
+          room: data.room,
+          canPublish: !!data.canPublish,
+        };
+        renderVoicePanel();
+        return 'sdk-missing';
+      }
+      if (state.voice !== voice) return 'mesh';
+      try {
+        var room = new sdk.Room();
+        voice.sfuRoom = room;
+        room.on('trackSubscribed', function (track, publication, participant) {
+          var peerId = participant && participant.identity ? String(participant.identity) : 'sfu';
+          var stream =
+            track && track.mediaStreamTrack ? new MediaStream([track.mediaStreamTrack]) : null;
+          if (!stream || !state.voice) return;
+          state.remoteStreams[peerId] = stream;
+          attachVoiceAnalyser(peerId, stream);
           renderVoicePanel();
         });
+        room.on('participantDisconnected', function (participant) {
+          if (!participant || !participant.identity) return;
+          closeVoicePeer(String(participant.identity));
+          renderVoicePanel();
+        });
+        room.on('disconnected', function () {
+          if (state.voice !== voice) return;
+          voice.sfu = { status: 'mesh' };
+          voice.sfuRoom = null;
+          connectMeshPeers(voice);
+          renderVoicePanel();
+        });
+        await room.connect(data.url, data.token);
+        if (state.voice !== voice) {
+          try {
+            room.disconnect();
+          } catch (error) {
+            /* ignore */
+          }
+          return 'mesh';
+        }
+        voice.sfu = {
+          status: 'connected',
+          token: data.token,
+          url: data.url,
+          room: data.room,
+          canPublish: !!data.canPublish,
+        };
+        if (data.canPublish && voice.localStream && room.localParticipant) {
+          voice.localStream.getTracks().forEach(function (track) {
+            try {
+              room.localParticipant.publishTrack(track);
+            } catch (error) {
+              /* publish errors leave mesh audio active */
+            }
+          });
+        }
+        renderVoicePanel();
+        return 'connected';
+      } catch (error) {
+        if (state.voice === voice) {
+          voice.sfu = { status: 'mesh' };
+          voice.sfuRoom = null;
+          renderVoicePanel();
+        }
+        return 'mesh';
+      }
+    }
+
+    function connectMeshPeers(voice) {
+      if (!voice || state.voice !== voice) return;
+      if (voice.sfu && voice.sfu.status === 'connected') return;
+      var myId = state.user ? state.user.id : '';
+      (voice.peers || []).forEach(function (peerId) {
+        if (!peerId || peerId === myId) return;
+        voicePeerConnection(peerId);
+        if (myId && myId < peerId) startVoiceOffer(peerId);
+      });
     }
 
     function sendSocket(payload) {
@@ -3280,12 +3400,11 @@
       await ensureLocalMedia(expected, false);
       var voice = state.voice;
       if (!voice || voice !== expected || voice.roomId !== roomId) return;
-      startSfuJoin(voice, roomId, kind);
-      peers.forEach(function (peerId) {
-        voicePeerConnection(peerId);
-        if (myId && myId < peerId) startVoiceOffer(peerId);
-      });
       renderAll();
+      startSfuJoin(voice, roomId, kind).then(function (status) {
+        if (state.voice !== voice) return;
+        if (status !== 'connected') connectMeshPeers(voice);
+      });
     }
 
     function leaveVoiceRoom() {
@@ -3503,6 +3622,7 @@
     async function acceptIncomingCall(dmId) {
       var incoming = state.call && state.call.incoming;
       if (!incoming) return;
+      dismissCallNotice(dmId);
       var roomId = incoming.roomId || 'dm:' + dmId;
       state.call = { incoming: null, active: true, dmId: dmId, roomId: roomId };
       renderCallBanner();
@@ -3516,6 +3636,7 @@
     async function declineIncomingCall(dmId) {
       var incoming = state.call && state.call.incoming;
       if (!incoming) return;
+      dismissCallNotice(dmId);
       state.call = { incoming: null, active: false, dmId: null, roomId: null };
       renderCallBanner();
       try {
@@ -4226,7 +4347,10 @@
           data.userId !== state.user.id
         ) {
           if (state.voice.peers.indexOf(data.userId) === -1) state.voice.peers.push(data.userId);
-          if (!state.voice.pcs[data.userId]) {
+          if (
+            (!state.voice.sfu || state.voice.sfu.status !== 'connected') &&
+            !state.voice.pcs[data.userId]
+          ) {
             voicePeerConnection(data.userId);
             if (state.user.id < data.userId) startVoiceOffer(data.userId);
           }
@@ -4330,10 +4454,18 @@
         };
         renderCallBanner();
         var callerName = (data.from && (data.from.displayName || data.from.username)) || 'Someone';
-        notifyIncoming('Incoming call', callerName + ' is calling you');
+        notifyIncoming(
+          'Incoming call',
+          callerName + ' is calling you',
+          function () {
+            openDm(data.dmId);
+          },
+          { force: true, kind: 'call', tag: 'call:' + data.dmId },
+        );
         return;
       }
       if (data.type === 'dm:call-end') {
+        dismissCallNotice(data.dmId);
         if (state.call && state.call.incoming && state.call.incoming.dmId === data.dmId) {
           state.call.incoming = null;
           pushToast(data.timeout ? 'Missed call.' : 'Call ended.');

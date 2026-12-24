@@ -471,6 +471,7 @@ pub(crate) async fn kick(
         return db_fail(db_error, "member role cleanup");
     }
     crate::realtime_bridge::leave_user_captured(&state, &captured, &user_id);
+    crate::bus_bridge::evict_voice_peers(&guild_id, Some(&user_id), None, None);
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -744,6 +745,7 @@ pub(crate) async fn ban(
         return db_fail(db_error, "banned member role cleanup");
     }
     crate::realtime_bridge::leave_user_captured(&state, &captured, &user_id);
+    crate::bus_bridge::evict_voice_peers(&guild_id, Some(&user_id), None, None);
     Json(json!({ "ok": true })).into_response()
 }
 

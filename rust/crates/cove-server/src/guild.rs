@@ -829,6 +829,8 @@ pub(crate) async fn delete(
         return db_fail(db_error, "guild delete");
     }
     crate::realtime_bridge::clear_captured_guild(&state, &captured);
+    let channel_ids: Vec<String> = captured.iter().map(|room| room.room_id.clone()).collect();
+    crate::bus_bridge::evict_voice_peers(&guild_id, None, None, Some(&channel_ids));
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -883,6 +885,8 @@ pub(crate) async fn leave(
             return db_fail(db_error, "guild delete on leave");
         }
         crate::realtime_bridge::clear_captured_guild(&state, &captured);
+        let channel_ids: Vec<String> = captured.iter().map(|room| room.room_id.clone()).collect();
+        crate::bus_bridge::evict_voice_peers(&guild_id, None, None, Some(&channel_ids));
     } else {
         let left = async {
             sqlx::query("DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2")
@@ -918,6 +922,7 @@ pub(crate) async fn leave(
             return db_fail(db_error, "guild leave");
         }
         crate::realtime_bridge::leave_user_captured(&state, &captured, &user_id);
+        crate::bus_bridge::evict_voice_peers(&guild_id, Some(&user_id), None, None);
     }
     Json(json!({ "ok": true })).into_response()
 }

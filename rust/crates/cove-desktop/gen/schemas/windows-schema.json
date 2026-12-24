@@ -177,6 +177,12 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Lets the Cove web page use the desktop notification, sign-in and popup bridges.",
+          "type": "string",
+          "const": "allow-cove-desktop",
+          "markdownDescription": "Lets the Cove web page use the desktop notification, sign-in and popup bridges."
+        },
+        {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",
           "type": "string",
           "const": "core:default",

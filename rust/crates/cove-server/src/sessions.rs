@@ -151,6 +151,7 @@ pub(crate) async fn revoke_others(State(state): State<AppState>, headers: Header
                 .realtime_hub()
                 .close_session(token, "signed out elsewhere");
         }
+        crate::bus_bridge::revoke_sessions_peers(tokens.clone());
     }
     (
         StatusCode::OK,
@@ -210,5 +211,6 @@ pub(crate) async fn revoke_one(
     state
         .realtime_hub()
         .close_session(&target, "signed out elsewhere");
+    crate::bus_bridge::revoke_session_peers(&target);
     (StatusCode::OK, Json(json!({"ok": true}))).into_response()
 }

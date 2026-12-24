@@ -22,7 +22,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::webview::{NewWindowResponse, PermissionResponse};
+use tauri::utils::config::BackgroundThrottlingPolicy;
+use tauri::webview::{NewWindowResponse, PageLoadEvent, PermissionResponse};
 use tauri::{Emitter, EventTarget, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 use tauri_plugin_notification::NotificationExt;
@@ -41,6 +42,13 @@ pub struct DesktopState {
     pub main_ready: AtomicBool,
     pub switching_to_app: AtomicBool,
     pub allow_login_close: AtomicBool,
+    pub main_loaded: AtomicBool,
+    main_show_pending: AtomicBool,
+    login_show_pending: AtomicBool,
+    smoke_scheduled: AtomicBool,
+    tray_hint_shown: AtomicBool,
+    last_update_check: AtomicU64,
+    pending_notice_clicks: Mutex<Vec<String>>,
     splash_opened: Mutex<Option<Instant>>,
     popups: Mutex<Vec<CallPopupEntry>>,
     popup_seq: AtomicU64,
@@ -58,6 +66,13 @@ impl DesktopState {
             main_ready: AtomicBool::new(false),
             switching_to_app: AtomicBool::new(false),
             allow_login_close: AtomicBool::new(false),
+            main_loaded: AtomicBool::new(false),
+            main_show_pending: AtomicBool::new(false),
+            login_show_pending: AtomicBool::new(false),
+            smoke_scheduled: AtomicBool::new(false),
+            tray_hint_shown: AtomicBool::new(false),
+            last_update_check: AtomicU64::new(0),
+            pending_notice_clicks: Mutex::new(Vec::new()),
             splash_opened: Mutex::new(None),
             popups: Mutex::new(Vec::new()),
             popup_seq: AtomicU64::new(0),
@@ -79,8 +94,23 @@ fn current_exe() -> PathBuf {
     std::env::current_exe().unwrap_or_default()
 }
 
+fn packaged() -> bool {
+    // Electron `app.isPackaged`: true only for an installed/bundled build.
+    !tauri::is_dev()
+}
+
+fn log_event(app: &tauri::AppHandle, message: &str) {
+    log_update(&user_data_dir(app), message);
+    let state = app.try_state::<DesktopState>();
+    if let Some(state) = state {
+        if state.config.options.smoke || state.config.options.smoke_alert() {
+            println!("[cove] {message}");
+        }
+    }
+}
+
 fn log_failure(app: &tauri::AppHandle, what: &str, error: &str) {
-    log_update(&user_data_dir(app), &format!("{what}: {error}"));
+    log_event(app, &format!("{what}: {error}"));
 }
 
 /* ------------------------------------------------------------ injected bridges */
@@ -90,9 +120,13 @@ fn desktop_bridge_script(version: &str) -> String {
     format!(
         r#"(function () {{
   'use strict';
-  var internals = window.__TAURI_INTERNALS__;
+  function tauri() {{ return window.__TAURI_INTERNALS__ || (window.__TAURI__ && window.__TAURI__.core) || null; }}
   function invoke(cmd, args) {{
-    try {{ return internals.invoke(cmd, args); }}
+    try {{
+      var api = tauri();
+      if (!api) return Promise.reject(new Error('IPC is not ready'));
+      return api.invoke(cmd, args);
+    }}
     catch (e) {{ return Promise.reject(e); }}
   }}
   function clean(value, max) {{
@@ -120,7 +154,9 @@ fn desktop_bridge_script(version: &str) -> String {
       }},
       onNoticeClick: function (callback) {{
         if (typeof callback !== 'function') return function () {{}};
-        var handler = internals.transformCallback(function (event) {{
+        var api = tauri();
+        if (!api || typeof api.transformCallback !== 'function') return function () {{}};
+        var handler = api.transformCallback(function (event) {{
           try {{ callback(String(event && event.payload !== undefined ? event.payload : '')); }}
           catch (e) {{}}
         }});
@@ -147,9 +183,13 @@ fn login_bridge_script(config: &DesktopConfig) -> String {
     format!(
         r#"(function () {{
   'use strict';
-  var internals = window.__TAURI_INTERNALS__;
+  function tauri() {{ return window.__TAURI_INTERNALS__ || (window.__TAURI__ && window.__TAURI__.core) || null; }}
   function invoke(cmd, args) {{
-    try {{ return internals.invoke(cmd, args); }}
+    try {{
+      var api = tauri();
+      if (!api) return Promise.reject(new Error('IPC is not ready'));
+      return api.invoke(cmd, args);
+    }}
     catch (e) {{ return Promise.reject(e); }}
   }}
   function text(value) {{ return value === undefined || value === null ? '' : String(value); }}
@@ -194,10 +234,14 @@ fn popup_bridge_script(id: &str, title: &str, body: &str) -> String {
     format!(
         r#"(function () {{
   'use strict';
-  var internals = window.__TAURI_INTERNALS__;
+  function tauri() {{ return window.__TAURI_INTERNALS__ || (window.__TAURI__ && window.__TAURI__.core) || null; }}
   var popupId = {id};
   function invoke(cmd, args) {{
-    try {{ return internals.invoke(cmd, args); }}
+    try {{
+      var api = tauri();
+      if (!api) return Promise.reject(new Error('IPC is not ready'));
+      return api.invoke(cmd, args);
+    }}
     catch (e) {{ return Promise.reject(e); }}
   }}
   window.__COVE_CALL_POPUP = {{ id: popupId, title: {title}, body: {body} }};
@@ -210,6 +254,11 @@ fn popup_bridge_script(id: &str, title: &str, body: &str) -> String {
 }})();"#
     )
 }
+
+/// Keeps hidden tray windows responsive like Electron `backgroundThrottling: false`.
+/// WebView2 needs browser switches for this; use the same value for every
+/// webview because they share one data directory.
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
 
 /* -------------------------------------------------------------- window helpers */
 
@@ -227,6 +276,58 @@ fn permission_response(
     } else {
         PermissionResponse::Deny
     }
+}
+
+fn close_splash(app: &tauri::AppHandle) {
+    if let Some(splash) = app.get_webview_window("splash") {
+        let _ = splash.close();
+    }
+}
+
+fn flush_notice_clicks(app: &tauri::AppHandle) {
+    let state = app.state::<DesktopState>();
+    if !state.main_ready.load(Ordering::SeqCst) {
+        return;
+    }
+    let pending: Vec<String> = {
+        let mut queue = state
+            .pending_notice_clicks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        queue.drain(..).collect()
+    };
+    for id in pending {
+        let _ = app.emit_to(EventTarget::webview_window("main"), "cove-notice-click", id);
+    }
+}
+
+fn deliver_notice_click(app: &tauri::AppHandle, id: &str) {
+    let state = app.state::<DesktopState>();
+    if !state.main_ready.load(Ordering::SeqCst) {
+        return;
+    }
+    if state.main_loaded.load(Ordering::SeqCst) {
+        let _ = app.emit_to(EventTarget::webview_window("main"), "cove-notice-click", id);
+    } else {
+        state
+            .pending_notice_clicks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(id.to_string());
+    }
+}
+
+fn navigate_main(app: &tauri::AppHandle, url: &str) {
+    let Some(main) = app.get_webview_window("main") else {
+        return;
+    };
+    let Ok(parsed) = url::Url::parse(url) else {
+        return;
+    };
+    app.state::<DesktopState>()
+        .main_loaded
+        .store(false, Ordering::SeqCst);
+    let _ = main.navigate(parsed);
 }
 
 fn show_main_window_only(app: &tauri::AppHandle) {
@@ -255,17 +356,27 @@ fn create_main_window(
         }
         return Ok(());
     }
-    let parsed = url::Url::parse(&config.app_url()).map_err(|error| error.to_string())?;
+    // Smoke runs use a local placeholder first and only load the real app once
+    // the session check picks the window, like Electron's smoke path.
+    let initial = if config.options.smoke {
+        WebviewUrl::App(PathBuf::from("index.html"))
+    } else {
+        WebviewUrl::External(url::Url::parse(&config.app_url()).map_err(|error| error.to_string())?)
+    };
     let guard_config = config.clone();
     let popup_config = config.clone();
     let popup_handle = app.clone();
     let perm_config = config.clone();
     let script = desktop_bridge_script(config.version());
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(parsed))
+    let window = WebviewWindowBuilder::new(app, "main", initial)
         .title("Cove")
         .inner_size(MAIN_WIDTH, MAIN_HEIGHT)
         .min_inner_size(MAIN_MIN_WIDTH, MAIN_MIN_HEIGHT)
         .visible(show)
+        .background_color((0x1e, 0x1f, 0x22, 0xff).into())
+        // A hidden tray window must still receive call events and timers.
+        .background_throttling(BackgroundThrottlingPolicy::Disabled)
+        .additional_browser_args(BROWSER_ARGS)
         .initialization_script(script)
         .on_navigation(move |url| {
             if guard_config.is_cove_url(url.as_str()) {
@@ -290,9 +401,24 @@ fn create_main_window(
         .on_permission_request(move |webview, kind| {
             permission_response(&webview, &perm_config, &kind.to_string())
         })
-        .on_page_load(move |window, _payload| {
+        .on_page_load(move |window, payload| {
+            if payload.event() != PageLoadEvent::Finished {
+                return;
+            }
             let handle = window.app_handle();
             let state = handle.state::<DesktopState>();
+            let config = state.config.clone();
+            let external = payload.url().as_str().starts_with(&config.origin);
+            if config.options.smoke && !external {
+                return;
+            }
+            state.main_loaded.store(true, Ordering::SeqCst);
+            flush_notice_clicks(handle);
+            if config.options.smoke {
+                log_smoke_ready(&window, payload.url().as_str());
+                schedule_smoke_exit(handle, 0, 200);
+                return;
+            }
             if state.switching_to_app.swap(false, Ordering::SeqCst) {
                 let _ = window.show();
                 let _ = window.set_focus();
@@ -300,6 +426,12 @@ fn create_main_window(
                 if let Some(login) = handle.get_webview_window("login") {
                     let _ = login.close();
                 }
+                schedule_splash_close(handle);
+            }
+            if state.main_show_pending.swap(false, Ordering::SeqCst) {
+                let _ = window.show();
+                let _ = window.set_focus();
+                schedule_splash_close(handle);
             }
         })
         .build()
@@ -314,10 +446,61 @@ fn create_main_window(
     Ok(())
 }
 
+fn log_smoke_ready(window: &WebviewWindow, url: &str) {
+    let title = window.title().unwrap_or_default();
+    println!("ready url={url} title={title}");
+}
+
+fn schedule_smoke_exit(app: &tauri::AppHandle, code: i32, delay_ms: u64) {
+    let state = app.state::<DesktopState>();
+    if state.smoke_scheduled.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+        handle.exit(code);
+    });
+}
+
+fn reveal_login_after_splash(app: &tauri::AppHandle) {
+    let state = app.state::<DesktopState>();
+    if state.config.options.smoke {
+        return;
+    }
+    if state.login_show_pending.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let opened = state
+        .splash_opened
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .to_owned();
+    let remaining = opened
+        .map(|opened| Duration::from_millis(SPLASH_MIN_MS).saturating_sub(opened.elapsed()))
+        .unwrap_or(Duration::ZERO);
+    let handle = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(remaining).await;
+        close_splash(&handle);
+        let state = handle.state::<DesktopState>();
+        state.login_show_pending.store(false, Ordering::SeqCst);
+        if state.config.options.smoke {
+            return;
+        }
+        if let Some(login) = handle.get_webview_window("login") {
+            let _ = login.show();
+            let _ = login.set_focus();
+        }
+    });
+}
+
 fn create_login_window(app: &tauri::AppHandle, config: &DesktopConfig) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("login") {
-        let _ = window.show();
-        let _ = window.set_focus();
+        if !config.options.smoke {
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
         return Ok(());
     }
     let script = login_bridge_script(config);
@@ -327,7 +510,10 @@ fn create_login_window(app: &tauri::AppHandle, config: &DesktopConfig) -> Result
             .inner_size(LOGIN_WIDTH, LOGIN_HEIGHT)
             .min_inner_size(LOGIN_MIN_WIDTH, LOGIN_MIN_HEIGHT)
             .center()
-            .visible(true)
+            .visible(false)
+            .background_color((0x1e, 0x1f, 0x22, 0xff).into())
+            .devtools(!packaged())
+            .additional_browser_args(BROWSER_ARGS)
             .initialization_script(script)
             .on_navigation(|url| {
                 let text = url.as_str();
@@ -352,10 +538,41 @@ fn create_login_window(app: &tauri::AppHandle, config: &DesktopConfig) -> Result
                 NewWindowResponse::Deny
             })
             .on_permission_request(|_webview, _kind| PermissionResponse::Deny)
+            .on_page_load(move |window, payload| {
+                if payload.event() != PageLoadEvent::Finished {
+                    return;
+                }
+                let handle = window.app_handle();
+                let state = handle.state::<DesktopState>();
+                if state.config.options.smoke {
+                    log_smoke_ready(&window, payload.url().as_str());
+                    schedule_smoke_exit(handle, 0, 1_200);
+                    return;
+                }
+                reveal_login_after_splash(handle);
+            })
             .build()
             .map_err(|error| error.to_string())?;
-    let _ = window.show();
-    let _ = window.set_focus();
+    let handle = app.clone();
+    let smoke = config.options.smoke;
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(5_000)).await;
+        if smoke {
+            return;
+        }
+        let state = handle.state::<DesktopState>();
+        if state.login_show_pending.load(Ordering::SeqCst) {
+            return;
+        }
+        close_splash(&handle);
+        if let Some(login) = handle.get_webview_window("login") {
+            if !login.is_visible().unwrap_or(false) {
+                let _ = login.show();
+                let _ = login.set_focus();
+            }
+        }
+    });
+    let _ = window;
     Ok(())
 }
 
@@ -373,15 +590,24 @@ fn create_splash(app: &tauri::AppHandle) -> Result<(), String> {
             .always_on_top(true)
             .skip_taskbar(true)
             .center()
-            .visible(true)
+            .visible(false)
+            .additional_browser_args(BROWSER_ARGS)
+            .on_page_load(|window, payload| {
+                if payload.event() != PageLoadEvent::Finished {
+                    return;
+                }
+                let handle = window.app_handle();
+                handle
+                    .state::<DesktopState>()
+                    .splash_opened
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .replace(Instant::now());
+                let _ = window.show();
+            })
             .build()
             .map_err(|error| error.to_string())?;
-    app.state::<DesktopState>()
-        .splash_opened
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .replace(Instant::now());
-    let _ = window.show();
+    let _ = window;
     Ok(())
 }
 
@@ -392,16 +618,13 @@ fn schedule_splash_close(app: &tauri::AppHandle) {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .to_owned();
-    let Some(opened) = opened else {
-        return;
-    };
-    let remaining = Duration::from_millis(SPLASH_MIN_MS).saturating_sub(opened.elapsed());
+    let remaining = opened
+        .map(|opened| Duration::from_millis(SPLASH_MIN_MS).saturating_sub(opened.elapsed()))
+        .unwrap_or(Duration::ZERO);
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(remaining).await;
-        if let Some(splash) = handle.get_webview_window("splash") {
-            let _ = splash.close();
-        }
+        close_splash(&handle);
     });
 }
 
@@ -409,12 +632,17 @@ fn schedule_splash_close(app: &tauri::AppHandle) {
 
 fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let updates = MenuItem::with_id(app, "updates", "Check for updates", true, None::<&str>)?;
+    let startup_checked = if packaged() {
+        login_startup_enabled()
+    } else {
+        false
+    };
     let startup = CheckMenuItem::with_id(
         app,
         "startup",
         "Start Cove when Windows starts",
-        true,
-        login_startup_enabled(),
+        packaged(),
+        startup_checked,
         None::<&str>,
     )?;
     let version = MenuItem::with_id(
@@ -454,12 +682,17 @@ fn build_tray_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let open = MenuItem::with_id(app, "open", "Open Cove", true, None::<&str>)?;
     let updates = MenuItem::with_id(app, "updates", "Check for updates", true, None::<&str>)?;
     let sep_one = PredefinedMenuItem::separator(app)?;
+    let startup_checked = if packaged() {
+        login_startup_enabled()
+    } else {
+        false
+    };
     let startup = CheckMenuItem::with_id(
         app,
         "startup",
         "Start Cove when Windows starts",
-        true,
-        login_startup_enabled(),
+        packaged(),
+        startup_checked,
         None::<&str>,
     )?;
     let sep_two = PredefinedMenuItem::separator(app)?;
@@ -491,9 +724,18 @@ fn handle_menu_event(app: &tauri::AppHandle, id: &str) {
             std::thread::spawn(move || check_updates_blocking(&handle, true));
         }
         "startup" => {
+            if !packaged() {
+                return;
+            }
             let enabled = !login_startup_enabled();
             if set_login_startup(&current_exe(), &user_data, enabled) {
                 refresh_menus(app);
+            } else {
+                log_failure(
+                    app,
+                    "startup setting failed",
+                    "the registry did not accept the change",
+                );
             }
         }
         "support" => {
@@ -526,16 +768,23 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
-                button: MouseButton::Left,
-                button_state: MouseButtonState::Up,
-                ..
-            } = event
-            {
+            let show = matches!(
+                event,
+                TrayIconEvent::Click {
+                    button: MouseButton::Left,
+                    button_state: MouseButtonState::Up,
+                    ..
+                } | TrayIconEvent::DoubleClick {
+                    button: MouseButton::Left,
+                    ..
+                }
+            );
+            if show {
                 show_main(tray.app_handle());
             }
         })
         .build(app)?;
+    log_event(app.handle(), "tray ready icon=file");
     Ok(())
 }
 
@@ -721,12 +970,8 @@ fn finish_sign_in(app: &tauri::AppHandle) {
             return;
         }
     }
+    navigate_main(app, &config.app_url());
     tauri::async_runtime::spawn(async move {
-        if let Some(main) = handle.get_webview_window("main") {
-            if let Ok(url) = url::Url::parse(&config.app_url()) {
-                let _ = main.navigate(url);
-            }
-        }
         // If the app page never finishes loading, release the sign-in window.
         tokio::time::sleep(Duration::from_millis(12_000)).await;
         let state = handle.state::<DesktopState>();
@@ -744,25 +989,94 @@ fn finish_sign_in(app: &tauri::AppHandle) {
     });
 }
 
+fn spawn_hidden_retry(app: tauri::AppHandle) {
+    let config = app.state::<DesktopState>().config.clone();
+    tauri::async_runtime::spawn(async move {
+        for _ in 0..360 {
+            tokio::time::sleep(Duration::from_millis(10_000)).await;
+            let state = app.state::<DesktopState>();
+            if state.quitting.load(Ordering::SeqCst) || state.main_loaded.load(Ordering::SeqCst) {
+                break;
+            }
+            if let Some(main) = app.get_webview_window("main") {
+                if let Ok(url) = url::Url::parse(&config.app_url()) {
+                    let _ = main.navigate(url);
+                }
+            }
+        }
+    });
+}
+
 async fn startup_window_flow(app: tauri::AppHandle, hidden: bool) {
     let config = app.state::<DesktopState>().config.clone();
+    let smoke = config.options.smoke;
     // WebView2 loads the persisted cookie jar shortly after the window opens.
     tokio::time::sleep(Duration::from_millis(200)).await;
     let session = session_state(&app, &config).await;
+    if smoke {
+        match session.as_str() {
+            "live" => {
+                app.state::<DesktopState>()
+                    .main_ready
+                    .store(true, Ordering::SeqCst);
+                navigate_main(&app, &config.app_url());
+            }
+            "offline" if hidden => {
+                app.state::<DesktopState>()
+                    .main_ready
+                    .store(true, Ordering::SeqCst);
+                navigate_main(&app, &config.app_url());
+            }
+            _ if hidden => {}
+            _ => {
+                if let Err(error) = create_login_window(&app, &config) {
+                    log_failure(&app, "sign-in window failed", &error);
+                }
+            }
+        }
+        return;
+    }
     match session.as_str() {
         "live" => {
-            app.state::<DesktopState>()
-                .main_ready
-                .store(true, Ordering::SeqCst);
+            let state = app.state::<DesktopState>();
+            state.main_ready.store(true, Ordering::SeqCst);
             if !hidden {
-                show_main_window_only(&app);
-                schedule_splash_close(&app);
+                state.main_show_pending.store(true, Ordering::SeqCst);
+                let mut shown = false;
+                if state.main_loaded.load(Ordering::SeqCst)
+                    && state.main_show_pending.swap(false, Ordering::SeqCst)
+                {
+                    if let Some(main) = app.get_webview_window("main") {
+                        let _ = main.show();
+                        let _ = main.unminimize();
+                        let _ = main.set_focus();
+                    }
+                    schedule_splash_close(&app);
+                    shown = true;
+                }
+                if !shown {
+                    let handle = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(Duration::from_millis(20_000)).await;
+                        let state = handle.state::<DesktopState>();
+                        if state.main_show_pending.swap(false, Ordering::SeqCst) {
+                            if let Some(main) = handle.get_webview_window("main") {
+                                let _ = main.show();
+                                let _ = main.set_focus();
+                            }
+                            schedule_splash_close(&handle);
+                        }
+                    });
+                }
+            } else {
+                spawn_hidden_retry(app.clone());
             }
         }
         "offline" if hidden => {
             app.state::<DesktopState>()
                 .main_ready
                 .store(true, Ordering::SeqCst);
+            spawn_hidden_retry(app.clone());
         }
         _ if hidden => {}
         _ => {
@@ -1030,6 +1344,53 @@ async fn cove_open(app: tauri::AppHandle, which: String) -> bool {
 
 /* -------------------------------------------------------------- call popups */
 
+fn monitor_work_area_at_cursor(app: &tauri::AppHandle) -> ((f64, f64), (f64, f64)) {
+    let cursor = app.cursor_position().ok();
+    let monitors = app.available_monitors().unwrap_or_default();
+    let chosen = cursor
+        .and_then(|point| {
+            monitors.iter().find(|monitor| {
+                let pos = monitor.position();
+                let size = monitor.size();
+                let x = point.x;
+                let y = point.y;
+                x >= pos.x as f64
+                    && y >= pos.y as f64
+                    && x < (pos.x + size.width as i32) as f64
+                    && y < (pos.y + size.height as i32) as f64
+            })
+        })
+        .or_else(|| {
+            app.get_webview_window("main")
+                .and_then(|window| window.primary_monitor().ok().flatten())
+                .as_ref()
+                .and_then(|primary| {
+                    let pos = primary.position();
+                    monitors.iter().find(|monitor| {
+                        monitor.position() == pos && monitor.size() == primary.size()
+                    })
+                })
+        })
+        .or_else(|| monitors.first());
+    match chosen {
+        Some(monitor) => {
+            let scale = monitor.scale_factor();
+            let area = monitor.work_area();
+            (
+                (
+                    area.position.x as f64 / scale,
+                    area.position.y as f64 / scale,
+                ),
+                (
+                    area.size.width as f64 / scale,
+                    area.size.height as f64 / scale,
+                ),
+            )
+        }
+        None => ((0.0, 0.0), (1280.0, 820.0)),
+    }
+}
+
 fn layout_call_popups(app: &tauri::AppHandle) {
     let entries = app
         .state::<DesktopState>()
@@ -1040,18 +1401,7 @@ fn layout_call_popups(app: &tauri::AppHandle) {
     if entries.is_empty() {
         return;
     }
-    let monitor = app
-        .get_webview_window("main")
-        .and_then(|window| window.primary_monitor().ok().flatten());
-    let (position, size) = match monitor {
-        Some(monitor) => {
-            let scale = monitor.scale_factor();
-            let position = monitor.position().to_logical::<f64>(scale);
-            let size = monitor.size().to_logical::<f64>(scale);
-            ((position.x, position.y), (size.width, size.height))
-        }
-        None => ((0.0, 0.0), (1280.0, 820.0)),
-    };
+    let (position, size) = monitor_work_area_at_cursor(app);
     for (slot, entry) in entries.iter().enumerate() {
         if let Some(window) = app.get_webview_window(&entry.label) {
             let (x, y) = popup_position(position, size, slot);
@@ -1077,6 +1427,18 @@ fn close_popup_by_id(app: &tauri::AppHandle, id: &str) {
         let _ = window.close();
     }
     layout_call_popups(app);
+}
+
+fn popups_slot(app: &tauri::AppHandle, label: &str) -> usize {
+    let state = app.state::<DesktopState>();
+    let entries = state
+        .popups
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    entries
+        .iter()
+        .position(|entry| entry.label == label)
+        .unwrap_or(0)
 }
 
 fn show_call_popup(app: &tauri::AppHandle, id: &str, tag: &str, title: &str, body: &str) -> bool {
@@ -1111,16 +1473,23 @@ fn show_call_popup(app: &tauri::AppHandle, id: &str, tag: &str, title: &str, bod
         }
     }
     let script = popup_bridge_script(id, title, body);
+    let (area_pos, area_size) = monitor_work_area_at_cursor(app);
+    let (x, y) = popup_position(area_pos, area_size, popups_slot(app, &label));
     let built =
         WebviewWindowBuilder::new(app, &label, WebviewUrl::App(PathBuf::from(CALL_POPUP_HTML)))
             .title("Cove call")
             .inner_size(CALL_POPUP_WIDTH, CALL_POPUP_HEIGHT)
+            .position(x, y)
             .resizable(false)
             .decorations(false)
+            .maximizable(false)
+            .minimizable(false)
             .always_on_top(true)
             .skip_taskbar(true)
             .visible(true)
             .focused(false)
+            .background_color((0x1e, 0x1f, 0x22, 0xff).into())
+            .additional_browser_args(BROWSER_ARGS)
             .initialization_script(script)
             .build();
     if let Err(error) = built {
@@ -1163,13 +1532,7 @@ fn register_notification_actions(app: &tauri::AppHandle) {
             });
         show_main(&handle);
         if let Some(notice_id) = notice_id {
-            if !notice_id.is_empty() {
-                let _ = handle.emit_to(
-                    EventTarget::webview_window("main"),
-                    "cove-notice-click",
-                    notice_id,
-                );
-            }
+            deliver_notice_click(&handle, &notice_id);
         }
     });
 }
@@ -1271,13 +1634,225 @@ async fn cove_call_popup_action(
     close_popup_by_id(&app, &entry.id);
     if action == "open" {
         show_main(&app);
-        let _ = app.emit_to(
-            EventTarget::webview_window("main"),
-            "cove-notice-click",
-            entry.id,
-        );
+        deliver_notice_click(&app, &entry.id);
     }
     true
+}
+
+/* ------------------------------------------------------------ alert smoke */
+
+async fn wait_call_popup_state(
+    app: &tauri::AppHandle,
+    label: &str,
+    popup_label: &str,
+) -> Result<(bool, bool, bool), String> {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let state = app.state::<DesktopState>();
+        let window_label = state
+            .popups
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .find(|entry| entry.id == label)
+            .map(|entry| entry.label.clone());
+        if let Some(window_label) = window_label {
+            if let Some(window) = app.get_webview_window(&window_label) {
+                let visible = window.is_visible().unwrap_or(false);
+                let on_top = window.is_always_on_top().unwrap_or(false);
+                if visible && on_top {
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    let visible = window.is_visible().unwrap_or(false);
+                    let on_top = window.is_always_on_top().unwrap_or(false);
+                    let on_screen = match (
+                        window.outer_position(),
+                        window.inner_size(),
+                        window.current_monitor().ok().flatten(),
+                    ) {
+                        (Ok(position), Ok(size), Some(monitor)) => {
+                            let area = monitor.work_area();
+                            let left = position.x;
+                            let top = position.y;
+                            let right = left + size.width as i32;
+                            let bottom = top + size.height as i32;
+                            left >= area.position.x
+                                && top >= area.position.y
+                                && right <= area.position.x + area.size.width as i32
+                                && bottom <= area.position.y + area.size.height as i32
+                        }
+                        _ => false,
+                    };
+                    if !visible {
+                        return Err(format!("{popup_label} did not become visible"));
+                    }
+                    if !on_top {
+                        return Err(format!("{popup_label} is not always on top"));
+                    }
+                    if !on_screen {
+                        return Err(format!("{popup_label} is outside the screen work area"));
+                    }
+                    return Ok((visible, on_top, on_screen));
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            return Err(format!("{popup_label} did not become visible"));
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+async fn wait_call_popup_closed(app: &tauri::AppHandle, label: &str) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if app.get_webview_window(label).is_none() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+fn popup_label_for(app: &tauri::AppHandle, id: &str) -> Option<String> {
+    app.state::<DesktopState>()
+        .popups
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .find(|entry| entry.id == id)
+        .map(|entry| entry.label.clone())
+}
+
+async fn run_call_popup_smoke(app: &tauri::AppHandle) -> Result<(), String> {
+    let started = Instant::now();
+    let id = "smoke-call";
+    if !show_call_popup(app, id, "call:smoke", "Incoming call", "Cove popup test") {
+        return Err("popup did not start".into());
+    }
+    let label = popup_label_for(app, id).ok_or_else(|| "popup window missing".to_string())?;
+    let (visible, on_top, on_screen) = wait_call_popup_state(app, id, "call popup").await?;
+    let text = serde_json::to_string("Incoming call|Cove popup test").unwrap_or_default();
+    println!("call popup visible={visible} onTop={on_top} onScreen={on_screen} text={text}");
+    close_popup_by_id(app, id);
+    let closed = wait_call_popup_closed(app, &label).await;
+    println!(
+        "call popup closed={closed} ms={}",
+        started.elapsed().as_millis()
+    );
+    if !closed {
+        return Err("call popup did not close on Dismiss".into());
+    }
+    println!("call popup smoke ok");
+    Ok(())
+}
+
+async fn run_tray_alert_smoke(app: &tauri::AppHandle) -> Result<(), String> {
+    if app.tray_by_id("cove-tray").is_none() {
+        return Err("tray icon did not start".into());
+    }
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if app
+            .state::<DesktopState>()
+            .main_loaded
+            .load(Ordering::SeqCst)
+        {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err("hidden app page did not load".into());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let main = app
+        .get_webview_window("main")
+        .ok_or_else(|| "hidden app page did not load".to_string())?;
+    let _ = main.close();
+    let hide_deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let hidden = app
+            .get_webview_window("main")
+            .is_some_and(|window| !window.is_visible().unwrap_or(true));
+        if hidden {
+            break;
+        }
+        if Instant::now() >= hide_deadline {
+            return Err("close did not hide the window to the tray".into());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if app.tray_by_id("cove-tray").is_none() {
+        return Err("tray icon is gone after close".into());
+    }
+    let started = Instant::now();
+    let id = "smoke-tray-call";
+    if !show_call_popup(
+        app,
+        id,
+        "call:smoke-tray",
+        "Incoming call",
+        "Tray alert test",
+    ) {
+        return Err("tray call popup missing".into());
+    }
+    let label = popup_label_for(app, id).ok_or_else(|| "tray call popup missing".to_string())?;
+    let (visible, on_top, on_screen) = wait_call_popup_state(app, id, "tray call alert").await?;
+    let hidden = app
+        .get_webview_window("main")
+        .is_some_and(|window| !window.is_visible().unwrap_or(true));
+    if !hidden {
+        return Err("app window is not hidden".into());
+    }
+    let tray = app.tray_by_id("cove-tray").is_some();
+    let text = serde_json::to_string("Incoming call|Tray alert test").unwrap_or_default();
+    println!(
+        "tray call alert hidden={hidden} tray={tray} visible={visible} onTop={on_top} onScreen={on_screen} text={text}"
+    );
+    close_popup_by_id(app, id);
+    let closed = wait_call_popup_closed(app, &label).await;
+    println!(
+        "tray call alert closed={closed} ms={}",
+        started.elapsed().as_millis()
+    );
+    if !closed {
+        return Err("tray call alert did not close on Dismiss".into());
+    }
+    println!("tray call alert smoke ok");
+    Ok(())
+}
+
+async fn run_alert_smoke(app: tauri::AppHandle, tray_mode: bool) {
+    let label = if tray_mode {
+        "tray call alert"
+    } else {
+        "call popup"
+    };
+    let timeout_ms = if tray_mode { 25_000 } else { 20_000 };
+    let handle = app.clone();
+    let result = tokio::time::timeout(Duration::from_millis(timeout_ms), async move {
+        if tray_mode {
+            run_tray_alert_smoke(&handle).await
+        } else {
+            run_call_popup_smoke(&handle).await
+        }
+    })
+    .await;
+    app.state::<DesktopState>()
+        .quitting
+        .store(true, Ordering::SeqCst);
+    match result {
+        Ok(Ok(())) => app.exit(0),
+        Ok(Err(error)) => {
+            eprintln!("{label} smoke failed: {error}");
+            app.exit(1);
+        }
+        Err(_) => {
+            eprintln!("{label} smoke timeout");
+            app.exit(1);
+        }
+    }
 }
 
 /* --------------------------------------------------------------- updates */
@@ -1322,6 +1897,9 @@ fn restart_to_update(app: &tauri::AppHandle) {
 fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
     let user_data = user_data_dir(app);
     let config = app.state::<DesktopState>().config.clone();
+    app.state::<DesktopState>()
+        .last_update_check
+        .store(unix_ms().max(0) as u64, Ordering::SeqCst);
     log_update(&user_data, "checking");
     let client = match reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(30))
@@ -1343,7 +1921,12 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
         }
     };
     let feed_url = format!("{UPDATE_FEED}latest.yml");
-    let text = match client.get(&feed_url).send().and_then(|reply| reply.text()) {
+    let text = match client
+        .get(&feed_url)
+        .send()
+        .and_then(|reply| reply.error_for_status())
+        .and_then(|reply| reply.text())
+    {
         Ok(text) => text,
         Err(error) => {
             log_update(&user_data, &format!("error: {error}"));
@@ -1416,7 +1999,9 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
         .timeout(Duration::from_secs(600))
         .build();
     let bytes = match download_client
-        .and_then(|client| client.get(&url).send().and_then(|reply| reply.bytes()))
+        .and_then(|client| client.get(&url).send())
+        .and_then(|reply| reply.error_for_status())
+        .and_then(|reply| reply.bytes())
     {
         Ok(bytes) => bytes,
         Err(error) => {
@@ -1469,6 +2054,9 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
 pub fn run() {
     let config = DesktopConfig::from_env();
     let smoke = config.options.smoke;
+    let smoke_call = config.options.smoke_call;
+    let smoke_tray = config.options.smoke_tray;
+    let smoke_alert = config.options.smoke_alert();
     let startup_hidden = config.options.hidden;
     let managed_config = config.clone();
     let staged_installer: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
@@ -1493,11 +2081,35 @@ pub fn run() {
         .on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()))
         .setup(move |app| {
             let handle = app.handle().clone();
-            if !smoke && !startup_hidden {
+            register_notification_actions(&handle);
+            if smoke_alert {
+                if smoke_tray {
+                    if let Err(error) = setup_tray(app) {
+                        log_failure(&handle, "tray is unavailable", &error.to_string());
+                        eprintln!("tray call alert smoke failed: tray icon did not start");
+                        handle.exit(1);
+                        return Ok(());
+                    }
+                    if let Err(error) = create_main_window(&handle, &config, false) {
+                        eprintln!("tray call alert smoke failed: {error}");
+                        handle.exit(1);
+                        return Ok(());
+                    }
+                }
+                let smoke_handle = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    run_alert_smoke(smoke_handle, smoke_tray).await;
+                });
+                return Ok(());
+            }
+            if !smoke && !smoke_call && packaged() {
                 ensure_default_startup(&current_exe(), &user_data_dir(&handle));
             }
-            setup_tray(app)?;
-            register_notification_actions(&handle);
+            if !smoke && !smoke_call {
+                if let Err(error) = setup_tray(app) {
+                    log_failure(&handle, "tray is unavailable", &error.to_string());
+                }
+            }
             if !smoke && !startup_hidden {
                 if let Err(error) = create_splash(&handle) {
                     log_failure(&handle, "splash failed", &error);
@@ -1509,10 +2121,11 @@ pub fn run() {
                 startup_window_flow(startup_handle, startup_hidden).await;
             });
             if smoke {
-                let smoke_handle = handle.clone();
+                let timeout_handle = handle.clone();
                 tauri::async_runtime::spawn(async move {
-                    tokio::time::sleep(Duration::from_millis(1_500)).await;
-                    smoke_handle.exit(0);
+                    tokio::time::sleep(Duration::from_secs(45)).await;
+                    eprintln!("[cove] smoke timeout");
+                    timeout_handle.exit(1);
                 });
             } else {
                 let update_handle = handle.clone();
@@ -1539,6 +2152,25 @@ pub fn run() {
                     {
                         api.prevent_close();
                         let _ = window.hide();
+                        if !state.tray_hint_shown.swap(true, Ordering::SeqCst) {
+                            let _ = app
+                                .notification()
+                                .builder()
+                                .title("Cove is still running")
+                                .body("Cove sits in the notification area. Right-click the icon to quit.")
+                                .show();
+                        }
+                    }
+                }
+                tauri::WindowEvent::Focused(true) if label == "main" => {
+                    let state = app.state::<DesktopState>();
+                    if !state.config.options.smoke {
+                        let last = state.last_update_check.load(Ordering::SeqCst);
+                        let now = unix_ms().max(0) as u64;
+                        if last > 0 && now.saturating_sub(last) > UPDATE_CHECK_MS {
+                            let handle = app.clone();
+                            std::thread::spawn(move || check_updates_blocking(&handle, false));
+                        }
                     }
                 }
                 tauri::WindowEvent::CloseRequested { .. } if label == "login" => {
@@ -1564,8 +2196,26 @@ pub fn run() {
                 _ => {}
             }
         })
-        .run(tauri::generate_context!());
-    match app {
+        .build(tauri::generate_context!());
+    let result = match app {
+        Ok(app) => {
+            app.run(|handle, event| {
+                if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                    let state = handle.state::<DesktopState>();
+                    let alert_smoke =
+                        state.config.options.smoke_call || state.config.options.smoke_tray;
+                    if alert_smoke && !state.quitting.load(Ordering::SeqCst) {
+                        // Closing the last call popup in `--smoke-call` must not
+                        // end the process before the smoke lines are printed.
+                        api.prevent_exit();
+                    }
+                }
+            });
+            Ok(())
+        }
+        Err(error) => Err(error),
+    };
+    match result {
         Ok(()) => {
             let staged = staged_installer
                 .lock()

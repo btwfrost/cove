@@ -313,12 +313,9 @@ pub(crate) async fn reset_password(
             }
         };
     match change_password_and_revoke(pool, &id, &next_hash, None).await {
-        Ok(tokens) => {
-            for token in tokens {
-                state
-                    .realtime_hub()
-                    .close_session(&token, "password changed");
-            }
+        Ok(_tokens) => {
+            state.realtime_hub().close_user(&id, "password changed");
+            crate::bus_bridge::revoke_user_peers(&id, None);
         }
         Err(PasswordChangeError::Db(db_error)) => {
             tracing::error!(%db_error, "password reset transaction failed");
@@ -420,12 +417,9 @@ pub(crate) async fn recovery(
         };
     let consume = hash_recovery(&code);
     match change_password_and_revoke(pool, &id, &next_hash, Some(&consume)).await {
-        Ok(tokens) => {
-            for token in tokens {
-                state
-                    .realtime_hub()
-                    .close_session(&token, "password recovered");
-            }
+        Ok(_tokens) => {
+            state.realtime_hub().close_user(&id, "password recovered");
+            crate::bus_bridge::revoke_user_peers(&id, None);
         }
         Err(PasswordChangeError::InvalidRecovery) => {
             return error(

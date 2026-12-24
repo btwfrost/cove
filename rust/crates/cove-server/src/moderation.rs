@@ -1271,6 +1271,7 @@ pub(crate) async fn suspend_user(
                     .realtime_hub()
                     .close_session(token, "account suspended");
             }
+            crate::bus_bridge::revoke_sessions_peers(removed_tokens.clone());
             Json(value).into_response()
         }
         Ok(Err(response)) => response,
@@ -1759,6 +1760,8 @@ pub(crate) async fn admin_delete_server(
         return db_fail(db_error, "admin server delete");
     }
     crate::realtime_bridge::clear_captured_guild(&state, &captured);
+    let channel_ids: Vec<String> = captured.iter().map(|room| room.room_id.clone()).collect();
+    crate::bus_bridge::evict_voice_peers(&id, None, None, Some(&channel_ids));
     crate::realtime_bridge::send_to_users(
         &state,
         &member_ids,

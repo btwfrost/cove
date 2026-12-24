@@ -4,7 +4,8 @@
 //!
 //! Local room state lives on the shared [`crate::Hub`] so HTTP routes such as
 //! SFU token minting can read the live stage seats. Multi-region peer voice
-//! presence and the background voice drift monitor stay in Node.
+//! seats are included through [`crate::bus`], and joins take the same database
+//! advisory locks as Node so one room is one room across machines.
 
 use crate::hub::Hub;
 use crate::{now_ms, suspension_active, AuthUser, RealtimeState};
@@ -761,7 +762,7 @@ async fn end_call_if_empty(pool: &PgPool, hub: &Hub, room_id: &str) {
     let Some(dm_id) = room_id.strip_prefix("dm:") else {
         return;
     };
-    if !hub.voice().room_members(room_id).is_empty() {
+    if !hub.voice_members_all(room_id).await.is_empty() {
         return;
     }
     let Ok(Some(dm)) = dm_by_id(pool, dm_id).await else {
@@ -786,7 +787,7 @@ async fn sync_call_active(pool: &PgPool, hub: &Hub, room_id: &str) {
     if !dm.is_group {
         return;
     }
-    let count = hub.voice().room_members(room_id).len();
+    let count = hub.voice_members_all(room_id).await.len();
     let payload = json!({
         "type": "dm:call-active",
         "dmId": dm.id,
@@ -890,7 +891,7 @@ async fn ring_call_targets(
     let timeout_ms = state.ring_timeout_ms();
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(timeout_ms)).await;
-        let present = hub.voice().room_members(&room_id);
+        let present = hub.voice_members_all(&room_id).await;
         if present.is_empty() {
             return;
         }
@@ -1056,6 +1057,34 @@ pub(crate) async fn handle_frame(
     }
 }
 
+/// Takes the same per-user and per-room advisory locks Node `admitVoice`
+/// takes, so two machines cannot both install the last open seat.
+async fn lock_voice_admission<'a>(
+    pool: &'a PgPool,
+    room_id: &str,
+    user_id: &str,
+) -> Result<sqlx::Transaction<'a, sqlx::Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SET LOCAL lock_timeout = '5s'")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SET LOCAL statement_timeout = '8s'")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SET LOCAL idle_in_transaction_session_timeout = '10s'")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('cove:voice-user:' || $1, 0))")
+        .bind(user_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('cove:voice:' || $1, 0))")
+        .bind(room_id)
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
+}
+
 async fn voice_join(
     state: &RealtimeState,
     pool: &PgPool,
@@ -1095,28 +1124,78 @@ async fn voice_join(
             return Vec::new();
         }
     }
+    // Capture old local seats before waiting for the admission lock. A later
+    // concurrent join on this machine must not be mistaken for an old seat.
+    let prior_local_seats: Vec<(String, u64)> = hub
+        .voice()
+        .snapshot(true)
+        .into_iter()
+        .filter_map(|entry| {
+            let entry_user = entry.get("userId").and_then(Value::as_str)?;
+            let entry_channel = entry.get("channelId").and_then(Value::as_str)?;
+            if entry_user == user_id && entry_channel != room_id {
+                Some((
+                    entry_channel.to_string(),
+                    entry.get("joinedAt").and_then(Value::as_u64).unwrap_or(0),
+                ))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    let tx = match lock_voice_admission(pool, &room_id, user_id).await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::warn!(%error, "voice admission lock failed");
+            voice_error(hub, user_id, "Voice is temporarily unavailable. Try again.").await;
+            return Vec::new();
+        }
+    };
+    // Fresh peer seats: a missing or malformed answer fails closed, because a
+    // cached answer cannot safely decide the last open seat.
+    let remote = match hub.bus().fresh_peer_members(&room_id, user_id).await {
+        Some(remote) => remote,
+        None => {
+            let _ = tx.rollback().await;
+            voice_error(hub, user_id, "Voice is temporarily unavailable. Try again.").await;
+            return Vec::new();
+        }
+    };
     let access = match fresh_room_access(pool, &room_id, user_id).await {
         Ok(Some(access)) => access,
         Ok(None) => {
+            let _ = tx.rollback().await;
             if room_id.starts_with("dm:") {
                 voice_error(hub, user_id, "That call is not yours to join.").await;
             }
             return Vec::new();
         }
         Err(error) => {
+            let _ = tx.rollback().await;
             tracing::warn!(%error, "voice admission lookup failed");
             voice_error(hub, user_id, "Voice is temporarily unavailable. Try again.").await;
             return Vec::new();
         }
     };
-    let existing_ids = hub.voice().room_members(&room_id);
-    let others: Vec<String> = existing_ids
+    let mut admission_members: Vec<String> = Vec::new();
+    let mut seen_members: HashSet<String> = HashSet::new();
+    for id in hub
+        .voice()
+        .room_members(&room_id)
+        .into_iter()
+        .chain(remote.target.iter().cloned())
+    {
+        if seen_members.insert(id.clone()) {
+            admission_members.push(id);
+        }
+    }
+    let existing = admission_members
         .iter()
-        .filter(|id| *id != user_id)
-        .cloned()
-        .collect();
-    let existing = others.len();
+        .filter(|id| id.as_str() != user_id)
+        .count();
     if existing >= access.cap {
+        let _ = tx.rollback().await;
         let message = if let Some(dm) = &access.dm {
             if dm.is_group {
                 "That call is full."
@@ -1136,32 +1215,15 @@ async fn voice_join(
     let mut stage_role: Option<String> = None;
     let mut join_muted = truthy(message.get("muted"));
     if is_stage {
-        let first_speaker = others.is_empty();
+        let first_speaker = existing == 0;
         stage_role = Some(if first_speaker { "speaker" } else { "listener" }.to_string());
         if !first_speaker {
             join_muted = true;
         }
     }
     let deafened = truthy(message.get("deafened"));
-    let prior_seats: Vec<(String, u64)> = hub
-        .voice()
-        .snapshot(true)
-        .into_iter()
-        .filter_map(|entry| {
-            let entry_user = entry.get("userId").and_then(Value::as_str)?;
-            let entry_channel = entry.get("channelId").and_then(Value::as_str)?;
-            if entry_user == user_id && entry_channel != room_id {
-                Some((
-                    entry_channel.to_string(),
-                    entry.get("joinedAt").and_then(Value::as_u64).unwrap_or(0),
-                ))
-            } else {
-                None
-            }
-        })
-        .collect();
-
     let joined_at = now_ms();
+    let previous_seat = hub.voice().seat(&room_id, user_id);
     let seat = Seat {
         muted: join_muted,
         deafened,
@@ -1171,14 +1233,42 @@ async fn voice_join(
         hand_raised_at: None,
     };
     hub.voice().join(&room_id, user_id, seat);
+    let installed_seat = hub.voice().seat(&room_id, user_id);
+    // Install the seat before COMMIT while the advisory locks are held, so the
+    // next join in another region sees it in `/internal/voice`.
+    if let Err(error) = tx.commit().await {
+        if hub.voice().seat(&room_id, user_id).is_some()
+            && hub.voice().seat(&room_id, user_id) == installed_seat
+        {
+            if let Some(previous) = previous_seat {
+                hub.voice().join(&room_id, user_id, previous);
+            } else {
+                hub.voice().leave(&room_id, user_id);
+            }
+        }
+        hub.bus().forget_remote_voice();
+        tracing::warn!(%error, "voice admission commit failed");
+        voice_error(hub, user_id, "Voice is temporarily unavailable. Try again.").await;
+        return Vec::new();
+    }
+    hub.bus().forget_remote_voice();
 
-    if !hub.has_sockets(user_id) {
-        hub.voice().leave(&room_id, user_id);
+    if !hub
+        .voice()
+        .room_members(&room_id)
+        .iter()
+        .any(|id| id == user_id)
+        || !hub.has_sockets(user_id)
+    {
+        if !hub.has_sockets(user_id) {
+            hub.voice().leave(&room_id, user_id);
+            hub.bus().forget_remote_voice();
+        }
         return Vec::new();
     }
 
     let mut removed_old_rooms = Vec::new();
-    for (old_room, max_joined_at) in prior_seats {
+    for (old_room, max_joined_at) in prior_local_seats {
         let Some(old_seat) = hub.voice().seat(&old_room, user_id) else {
             continue;
         };
@@ -1189,7 +1279,37 @@ async fn voice_join(
             removed_old_rooms.push(old_room);
         }
     }
-    for old_room in removed_old_rooms {
+    if !remote.old_seats.is_empty() {
+        let seats: Vec<Value> = remote
+            .old_seats
+            .iter()
+            .map(|(old_room, max)| {
+                json!({ "roomId": old_room, "userId": user_id, "maxJoinedAt": max })
+            })
+            .collect();
+        let response = hub
+            .bus()
+            .post_every_peer(
+                "/internal/evict-voice-seats",
+                &json!({ "seats": seats }),
+                1_500,
+                1,
+            )
+            .await;
+        for result in response.results {
+            if result.ok {
+                removed_old_rooms.extend(result.removed);
+            }
+        }
+        hub.bus().forget_remote_voice();
+    }
+    let mut old_rooms: Vec<String> = Vec::new();
+    for room in removed_old_rooms {
+        if !old_rooms.contains(&room) {
+            old_rooms.push(room);
+        }
+    }
+    for old_room in old_rooms {
         announce(
             pool,
             hub,
@@ -1202,20 +1322,28 @@ async fn voice_join(
         sync_call_active(pool, hub, &old_room).await;
     }
 
-    let members = hub.voice().room_members(&room_id);
-    if !members.iter().any(|id| id == user_id) || !hub.has_sockets(user_id) {
+    if !hub
+        .voice()
+        .room_members(&room_id)
+        .iter()
+        .any(|id| id == user_id)
+        || !hub.has_sockets(user_id)
+    {
         return Vec::new();
     }
-    let peers: Vec<String> = members
+    let peers: Vec<String> = admission_members
         .iter()
-        .filter(|id| *id != user_id)
+        .filter(|id| id.as_str() != user_id)
         .cloned()
         .collect();
     let seat_rows: Vec<Value> = if is_stage {
-        hub.voice()
-            .seats(&room_id)
+        hub.voice_snapshot_all(false)
+            .await
             .into_iter()
-            .filter(|entry| entry.get("userId").and_then(Value::as_str) != Some(user_id.as_str()))
+            .filter(|entry| {
+                entry.get("channelId").and_then(Value::as_str) == Some(room_id.as_str())
+                    && entry.get("userId").and_then(Value::as_str) != Some(user_id.as_str())
+            })
             .filter_map(|entry| {
                 Some(json!({
                     "userId": entry.get("userId")?.clone(),
@@ -1260,7 +1388,7 @@ async fn voice_join(
 
     sync_call_active(pool, hub, &room_id).await;
     if let Some(dm) = access.dm {
-        let room_now = hub.voice().room_members(&room_id);
+        let room_now = hub.voice_members_all(&room_id).await;
         let targets: Vec<String> = if dm.is_group {
             if existing == 0 {
                 access
@@ -1293,10 +1421,11 @@ async fn voice_leave(
 ) -> Vec<Value> {
     let hub = &state.hub;
     let room_id = js_string(message.get("channelId"));
-    if !hub.voice().room_members(&room_id).contains(&auth.id) {
+    if !hub.voice_members_all(&room_id).await.contains(&auth.id) {
         return Vec::new();
     }
     hub.voice().leave(&room_id, &auth.id);
+    hub.bus().forget_remote_voice();
     announce(
         pool,
         hub,
@@ -1324,16 +1453,29 @@ async fn voice_state(
     if context.timeout {
         return Vec::new();
     }
-    if !hub.voice().room_members(&room_id).contains(&auth.id) {
+    if !hub.voice_members_all(&room_id).await.contains(&auth.id) {
         return Vec::new();
     }
     let mut muted_patch = message.get("muted").and_then(Value::as_bool);
     let deafened_patch = message.get("deafened").and_then(Value::as_bool);
     if muted_patch == Some(false) {
-        let role = hub
-            .voice()
-            .seat(&room_id, &auth.id)
-            .and_then(|seat| seat.stage_role);
+        let role = match hub.voice().seat(&room_id, &auth.id) {
+            Some(local) => local.stage_role,
+            None => hub
+                .voice_snapshot_all(false)
+                .await
+                .into_iter()
+                .find(|entry| {
+                    entry.get("channelId").and_then(Value::as_str) == Some(room_id.as_str())
+                        && entry.get("userId").and_then(Value::as_str) == Some(auth.id.as_str())
+                })
+                .and_then(|entry| {
+                    entry
+                        .get("stageRole")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                }),
+        };
         if role.as_deref() == Some("listener") {
             muted_patch = Some(true);
         }
@@ -1397,7 +1539,7 @@ async fn voice_soundboard(
             return Vec::new();
         }
     };
-    let members = hub.voice().room_members(&room_id);
+    let members = hub.voice_members_all(&room_id).await;
     if !members.contains(user_id) {
         hub.send_to_user(user_id, &board_error("Join the voice room first."));
         return Vec::new();
@@ -1445,6 +1587,72 @@ async fn voice_soundboard(
     Vec::new()
 }
 
+fn apply_seat_patch(seat: &mut Seat, patch: &Value) {
+    if let Some(role) = patch.get("stageRole").and_then(Value::as_str) {
+        seat.stage_role = Some(role.to_string());
+    }
+    if let Some(raised) = patch.get("handRaised").and_then(Value::as_bool) {
+        seat.hand_raised = raised;
+    }
+    if let Some(at) = patch.get("handRaisedAt") {
+        if at.is_null() {
+            seat.hand_raised_at = None;
+        } else if let Some(ms) = at.as_u64() {
+            seat.hand_raised_at = Some(ms);
+        }
+    }
+    if let Some(muted) = patch.get("muted").and_then(Value::as_bool) {
+        seat.muted = muted;
+    }
+}
+
+/// Changes one seat here, or on the peer that holds it. Returns false when a
+/// peer could not be reached or did not hold that seat, so the caller does not
+/// announce a change that never happened.
+async fn patch_seat(hub: &Hub, room_id: &str, target_id: &str, patch: Value) -> bool {
+    if hub
+        .voice()
+        .room_members(room_id)
+        .iter()
+        .any(|id| id == target_id)
+    {
+        hub.voice().update(room_id, target_id, |seat| {
+            apply_seat_patch(seat, &patch);
+        });
+        hub.bus().forget_remote_voice();
+        return true;
+    }
+    let response = hub
+        .bus()
+        .post_every_peer(
+            "/internal/voice-stage",
+            &json!({ "channelId": room_id, "userId": target_id, "patch": patch }),
+            1_500,
+            1,
+        )
+        .await;
+    hub.bus().forget_remote_voice();
+    if response.results.is_empty() {
+        return true;
+    }
+    let mut applied = false;
+    for result in response.results {
+        if !result.ok {
+            return false;
+        }
+        if result
+            .data
+            .as_ref()
+            .and_then(|data| data.get("ok"))
+            .and_then(Value::as_bool)
+            == Some(true)
+        {
+            applied = true;
+        }
+    }
+    applied
+}
+
 async fn voice_stage(
     state: &RealtimeState,
     pool: &PgPool,
@@ -1471,7 +1679,10 @@ async fn voice_stage(
             return Vec::new();
         }
     };
-    let members = hub.voice().room_members(&room_id);
+    // A seat may have changed on another machine a moment ago. Drop the short
+    // peer voice cache so a quick invite sees the listener who just joined.
+    hub.bus().forget_remote_voice();
+    let members = hub.voice_members_all(&room_id).await;
     if !members.contains(user_id) {
         stage_error(hub, user_id, "Join the stage first.").await;
         return Vec::new();
@@ -1483,25 +1694,51 @@ async fn voice_stage(
         return Vec::new();
     }
     if action == "hand" {
-        let Some(own) = hub.voice().seat(&room_id, user_id) else {
-            return Vec::new();
+        let (own_role, own_raised, own_at) = match hub.voice().seat(&room_id, user_id) {
+            Some(own) => (own.stage_role, own.hand_raised, own.hand_raised_at),
+            None => {
+                let seats = hub.voice_snapshot_all(false).await;
+                let Some(entry) = seats.iter().find(|entry| {
+                    entry.get("channelId").and_then(Value::as_str) == Some(room_id.as_str())
+                        && entry.get("userId").and_then(Value::as_str) == Some(user_id.as_str())
+                }) else {
+                    return Vec::new();
+                };
+                (
+                    entry
+                        .get("stageRole")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    entry
+                        .get("handRaised")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
+                    entry.get("handRaisedAt").and_then(Value::as_u64),
+                )
+            }
         };
-        if own.stage_role.as_deref().unwrap_or("listener") != "listener" {
+        if own_role.as_deref().unwrap_or("listener") != "listener" {
             return Vec::new();
         }
         let raise = message.get("raise") != Some(&Value::Bool(false));
         let hand_at = if raise {
-            match (own.hand_raised, own.hand_raised_at) {
+            match (own_raised, own_at) {
                 (true, Some(at)) => Some(at),
                 _ => Some(now_ms()),
             }
         } else {
             None
         };
-        hub.voice().update(&room_id, user_id, |seat| {
-            seat.hand_raised = raise;
-            seat.hand_raised_at = hand_at;
-        });
+        if !patch_seat(
+            hub,
+            &room_id,
+            user_id,
+            json!({ "handRaised": raise, "handRaisedAt": hand_at }),
+        )
+        .await
+        {
+            return Vec::new();
+        }
         announce(
             pool,
             hub,
@@ -1534,18 +1771,27 @@ async fn voice_stage(
         stage_error(hub, user_id, "That person is not on stage.").await;
         return Vec::new();
     }
-    let Some(target) = hub.voice().seat(&room_id, &target_id) else {
+    let seats = hub.voice_snapshot_all(false).await;
+    let in_stage: Vec<&Value> = seats
+        .iter()
+        .filter(|entry| entry.get("channelId").and_then(Value::as_str) == Some(room_id.as_str()))
+        .collect();
+    let Some(target) = in_stage
+        .iter()
+        .find(|entry| entry.get("userId").and_then(Value::as_str) == Some(target_id.as_str()))
+    else {
         stage_error(hub, user_id, "That person is not on stage.").await;
         return Vec::new();
     };
-    let target_role = target.stage_role.as_deref().unwrap_or("listener");
+    let target_role = target
+        .get("stageRole")
+        .and_then(Value::as_str)
+        .unwrap_or("listener");
     if action == "invite" {
         if target_role == "speaker" {
             return Vec::new();
         }
-        let speakers = hub
-            .voice()
-            .seats(&room_id)
+        let speakers = in_stage
             .iter()
             .filter(|entry| entry.get("stageRole").and_then(Value::as_str) == Some("speaker"))
             .count();
@@ -1553,11 +1799,17 @@ async fn voice_stage(
             stage_error(hub, user_id, "A stage can have up to 8 speakers.").await;
             return Vec::new();
         }
-        hub.voice().update(&room_id, &target_id, |seat| {
-            seat.stage_role = Some("speaker".to_string());
-            seat.hand_raised = false;
-            seat.hand_raised_at = None;
-        });
+        if !patch_seat(
+            hub,
+            &room_id,
+            &target_id,
+            json!({ "stageRole": "speaker", "handRaised": false, "handRaisedAt": null }),
+        )
+        .await
+        {
+            stage_error(hub, user_id, "That person is no longer on stage.").await;
+            return Vec::new();
+        }
         announce(
             pool,
             hub,
@@ -1578,12 +1830,17 @@ async fn voice_stage(
     if target_role != "speaker" {
         return Vec::new();
     }
-    hub.voice().update(&room_id, &target_id, |seat| {
-        seat.stage_role = Some("listener".to_string());
-        seat.hand_raised = false;
-        seat.hand_raised_at = None;
-        seat.muted = true;
-    });
+    if !patch_seat(
+        hub,
+        &room_id,
+        &target_id,
+        json!({ "stageRole": "listener", "handRaised": false, "handRaisedAt": null, "muted": true }),
+    )
+    .await
+    {
+        stage_error(hub, user_id, "That person is no longer on stage.").await;
+        return Vec::new();
+    }
     announce(
         pool,
         hub,
@@ -1627,7 +1884,7 @@ async fn voice_rtc(
     if mine.timeout || theirs.timeout {
         return Vec::new();
     }
-    let members = hub.voice().room_members(&room_id);
+    let members = hub.voice_members_all(&room_id).await;
     if !members.contains(&auth.id) || !members.contains(&to) {
         return Vec::new();
     }
@@ -1649,6 +1906,9 @@ pub(crate) async fn leave_all_on_close(state: &RealtimeState, user_id: &str) {
         return;
     };
     let left = state.hub.voice().leave_all(user_id);
+    if !left.is_empty() {
+        state.hub.bus().forget_remote_voice();
+    }
     for room_id in left {
         announce(
             pool,
@@ -1663,8 +1923,8 @@ pub(crate) async fn leave_all_on_close(state: &RealtimeState, user_id: &str) {
     }
 }
 
-/// Local seats the account may see in the `ready` frame.
-pub(crate) async fn ready_voice_snapshot(pool: &PgPool, hub: &Hub, user_id: &str) -> Vec<Value> {
+/// Voice and stage channels the account may see in one ready snapshot.
+async fn visible_voice_channels(pool: &PgPool, user_id: &str) -> HashSet<String> {
     let guilds: Vec<String> =
         sqlx::query_scalar("SELECT guild_id FROM guild_members WHERE user_id = $1")
             .bind(user_id)
@@ -1689,8 +1949,33 @@ pub(crate) async fn ready_voice_snapshot(pool: &PgPool, hub: &Hub, user_id: &str
             }
         }
     }
+    visible
+}
+
+/// Local seats the account may see in the `ready` frame.
+pub(crate) async fn ready_voice_snapshot(pool: &PgPool, hub: &Hub, user_id: &str) -> Vec<Value> {
+    let visible = visible_voice_channels(pool, user_id).await;
     hub.voice()
         .snapshot(false)
+        .into_iter()
+        .filter(|entry| {
+            entry
+                .get("channelId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| visible.contains(id))
+        })
+        .collect()
+}
+
+/// Local plus remote seats, filtered to visible channels, for `ready:regions`.
+pub(crate) async fn ready_regions_voice_snapshot(
+    pool: &PgPool,
+    hub: &Hub,
+    user_id: &str,
+) -> Vec<Value> {
+    let visible = visible_voice_channels(pool, user_id).await;
+    hub.voice_snapshot_all(false)
+        .await
         .into_iter()
         .filter(|entry| {
             entry

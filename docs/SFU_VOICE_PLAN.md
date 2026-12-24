@@ -58,13 +58,21 @@ SFU, and small calls, continue to work exactly as they do now.
   to 60 tokens per minute per user.
 - The pure minter and verifier live in `server/sfu.mjs` and are covered by
   `scripts/checks/sfu-token.mjs` and the `sfu.mjs` feature check.
-- Rust web UI (not Node React yet): optional browser SFU transport in
+- Rust web UI (not Node React yet): browser SFU transport in
   `rust/crates/cove-web/static/app.js`, with the LiveKit browser SDK bundled at
   `/assets/livekit-client.js` (Apache-2.0), loaded only when
-  `/api/channels/:id/voice/sfu-token` returns enabled, mesh fallback when no
-  SFU is configured or connecting fails, and the configured `SFU_URL` origin
-  added to the page `connect-src` CSP. Not live-tested against a real LiveKit
-  server yet.
+  `/api/channels/:id/voice/sfu-token` returns enabled, and the configured
+  `SFU_URL` origin added to the page `connect-src` CSP. The client joins the
+  SFU first; while the SFU is connected it does not open mesh peer connections,
+  and mesh is used only when SFU is disabled, SDK load or connect fails, or the
+  SFU disconnect event fires.
+- Live test against a real local LiveKit server 1.14.1 (Docker, one node,
+  `127.0.0.1:7880`) passed: two browser tabs both showed `SFU` and `Connected`,
+  each opened one WebRTC connection, LiveKit logged both `starting RTC session`
+  and `mediaTrack published` entries, and local and remote speaking chips
+  toggled on and off with real speech audio. This covers one local SFU only;
+  production SFU capacity, per-region routing and mesh fallback after the
+  SFU-only change were not retested live.
 - Not built yet: SFU transport in the Node React web client (mesh stays the
   default), SFU webhook handling, LiveKit server API calls for kicks/permission
   changes, per-region URLs, DM/group token routes and the `SFU_DM` flag. Room

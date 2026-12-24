@@ -296,6 +296,13 @@ pub(crate) async fn enforce_automod(
             // voice and stage rooms, like a moderator timeout does.
             crate::realtime_bridge::evict_user_from_guild_voice(state, pool, guild_id, user_id)
                 .await;
+            crate::realtime_bridge::broadcast_guild(
+                state,
+                guild_id,
+                json!({ "type": "guild:members", "guildId": guild_id }),
+                None,
+            )
+            .await;
             audit_log_as(
                 pool,
                 guild_id,

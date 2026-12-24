@@ -331,6 +331,7 @@ pub(crate) async fn logout(State(state): State<AppState>, headers: HeaderMap) ->
             return error(StatusCode::SERVICE_UNAVAILABLE, "Could not sign out.");
         }
         state.realtime_hub().close_session(&token, "signed out");
+        crate::bus_bridge::revoke_session_peers(&token);
     }
     let mut response = Json(OkResponse { ok: true }).into_response();
     if let Ok(value) = HeaderValue::from_str(&clear_cookie(secure_request(&headers))) {

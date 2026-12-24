@@ -14,6 +14,7 @@ mod automod;
 mod billing;
 mod bootstrap;
 mod bots;
+mod bus_bridge;
 mod channels;
 mod config;
 mod discord_import;
@@ -27,6 +28,7 @@ mod guild;
 mod guild_extras;
 mod hangouts;
 mod insights;
+mod internal;
 mod invites;
 mod link_preview;
 mod mail;
@@ -68,7 +70,8 @@ use axum::{
     routing::{delete, get, patch, post, put},
     Json, Router,
 };
-use cove_protocol::{HealthResponse, PushKeyResponse, StatusResponse};
+use cove_protocol::{HealthResponse, PushKeyResponse};
+use serde_json::{json, Value};
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -234,19 +237,74 @@ pub(crate) fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-async fn status(State(state): State<AppState>) -> Json<StatusResponse> {
+async fn status(State(state): State<AppState>) -> Json<Value> {
     let database = state.database_state().await;
-    Json(StatusResponse {
-        ok: database != "down",
-        version: state.version.clone(),
-        region: std::env::var("FLY_REGION")
-            .ok()
-            .filter(|value| !value.trim().is_empty()),
-        region_name: None,
-        uptime_seconds: state.started.elapsed().as_secs(),
-        database: database.to_string(),
-        checked_at: now_ms(),
-    })
+    let region = std::env::var("FLY_REGION")
+        .ok()
+        .filter(|value| !value.trim().is_empty());
+    let bus = state.realtime_hub().bus().stats();
+    let bus_on = bus.get("on").and_then(Value::as_bool).unwrap_or(false);
+    let configured = if bus_on {
+        bus.get("peers").and_then(Value::as_u64).unwrap_or(0)
+    } else {
+        0
+    };
+    let peers = if bus_on {
+        tokio::time::timeout(
+            Duration::from_millis(1_800),
+            cove_realtime::bus::peer_health(),
+        )
+        .await
+        .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let mut answered_ids = std::collections::HashSet::new();
+    for (index, peer) in peers.iter().enumerate() {
+        if peer.get("ok") != Some(&Value::Bool(true)) {
+            continue;
+        }
+        let id = peer
+            .get("machineId")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("peer-{index}"));
+        answered_ids.insert(id);
+    }
+    let answered = (answered_ids.len() as u64).min(configured);
+    let hub = state.realtime_hub();
+    let seats = hub.voice_snapshot();
+    let rooms: std::collections::HashSet<String> = seats
+        .iter()
+        .filter_map(|seat| seat.get("channelId").and_then(Value::as_str))
+        .map(str::to_string)
+        .collect();
+    let drift = hub.bus().last_drift();
+    Json(json!({
+        "ok": database != "down",
+        "version": state.version,
+        "region": region,
+        "regionName": null,
+        "uptimeSeconds": state.started.elapsed().as_secs(),
+        "database": database,
+        "socket": { "connections": hub.online_user_count() },
+        "voiceRooms": rooms.len(),
+        "peerNetwork": {
+            "enabled": bus_on,
+            "configured": configured,
+            "answered": answered,
+            "failed": configured.saturating_sub(answered),
+        },
+        "voice": {
+            "localSeats": seats.len(),
+            "evictions": bus.get("voiceEvictions").cloned().unwrap_or(json!(0)),
+            "peerErrors": bus.get("peerFailures").cloned().unwrap_or(json!(0)),
+            "duplicateEvents": bus.get("duplicateEvents").cloned().unwrap_or(json!(0)),
+            "drift": drift.to_json(),
+        },
+        "checkedAt": now_ms(),
+    }))
 }
 
 async fn health() -> Json<HealthResponse> {
@@ -574,6 +632,7 @@ pub fn app(state: AppState) -> Router {
         .merge(billing::routes())
         .merge(hangouts::routes())
         .merge(turnstile_embed::routes())
+        .merge(internal::routes())
         .merge(discord_import::routes())
         .merge(stripe_webhook::routes())
         .with_state(state);

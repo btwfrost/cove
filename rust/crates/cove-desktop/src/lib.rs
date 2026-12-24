@@ -181,10 +181,99 @@ pub fn open_external(target: &str) -> bool {
         .is_ok()
 }
 
+/// Formats milliseconds since the Unix epoch like JavaScript `toISOString()`.
+pub fn iso_timestamp(ms: i64) -> String {
+    let millis = ms.rem_euclid(1000);
+    let seconds = ms.div_euclid(1000);
+    let days = seconds.div_euclid(86_400);
+    let second_of_day = seconds.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    let hour = second_of_day / 3_600;
+    let minute = (second_of_day % 3_600) / 60;
+    let second = second_of_day % 60;
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    (
+        year + if month <= 2 { 1 } else { 0 },
+        month as u32,
+        day as u32,
+    )
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = year - if month <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if month > 2 {
+        month as i64 - 3
+    } else {
+        month as i64 + 9
+    };
+    let doy = (153 * mp + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Parses an HTTP `Expires` date such as `Wed, 21 Oct 2015 07:28:00 GMT`.
+pub fn parse_http_date(text: &str) -> Option<i64> {
+    let cleaned = text.trim();
+    let after_comma = cleaned.rsplit(',').next().unwrap_or(cleaned).trim();
+    let parts: Vec<&str> = after_comma.split_whitespace().collect();
+    if parts.len() < 4 {
+        return None;
+    }
+    let day: u32 = parts[0].parse().ok()?;
+    if !(1..=31).contains(&day) {
+        return None;
+    }
+    let month = match parts[1].to_ascii_lowercase().as_str() {
+        "jan" => 1,
+        "feb" => 2,
+        "mar" => 3,
+        "apr" => 4,
+        "may" => 5,
+        "jun" => 6,
+        "jul" => 7,
+        "aug" => 8,
+        "sep" => 9,
+        "oct" => 10,
+        "nov" => 11,
+        "dec" => 12,
+        _ => return None,
+    };
+    let year: i64 = parts[2].parse().ok()?;
+    if !(1970..=9999).contains(&year) {
+        return None;
+    }
+    let time: Vec<&str> = parts[3].split(':').collect();
+    if time.len() != 3 {
+        return None;
+    }
+    let hour: i64 = time[0].parse().ok()?;
+    let minute: i64 = time[1].parse().ok()?;
+    let second: i64 = time[2].parse().ok()?;
+    if !(0..=23).contains(&hour) || !(0..=59).contains(&minute) || !(0..=60).contains(&second) {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    Some((days * 86_400 + hour * 3_600 + minute * 60 + second) * 1000)
+}
+
 /// Writes the same small `updater.log` the Electron shell keeps next to its
 /// own data. A read-only profile is ignored.
 pub fn log_update(user_data: &Path, message: &str) {
-    let line = format!("{} {}\n", unix_ms(), message);
+    let line = format!("{} {}\n", iso_timestamp(unix_ms()), message);
     if std::fs::create_dir_all(user_data).is_err() {
         return;
     }
@@ -431,6 +520,13 @@ pub fn parse_session_cookie(raw: &str, now_ms: i64) -> Option<SessionCookie> {
                 if let Ok(seconds) = rest.parse::<i64>() {
                     if seconds > 0 {
                         expires_at_ms = now_ms + seconds * 1000;
+                    }
+                }
+            }
+            "expires" if expires_at_ms == 0 => {
+                if let Some(at) = parse_http_date(rest) {
+                    if at > now_ms {
+                        expires_at_ms = at;
                     }
                 }
             }
@@ -1007,6 +1103,21 @@ mod tests {
         let fallback = parse_session_cookie("cove_session=xyz; Path=/", now).expect("cookie");
         assert_eq!(fallback.expires_at_ms, now + 30 * 24 * 60 * 60 * 1000);
         assert_eq!(fallback.same_site, "lax");
+        let expires = parse_session_cookie(
+            "cove_session=xyz; Expires=Tue, 02 Jan 2024 03:04:05 GMT; Path=/",
+            now,
+        )
+        .expect("expires cookie");
+        assert_eq!(expires.expires_at_ms, 1_704_164_645_000);
+        let past = parse_session_cookie(
+            "cove_session=xyz; Expires=Wed, 21 Oct 2015 07:28:00 GMT; Path=/",
+            now,
+        )
+        .expect("past cookie");
+        assert_eq!(past.expires_at_ms, now + 30 * 24 * 60 * 60 * 1000);
+        assert_eq!(iso_timestamp(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(iso_timestamp(1_704_164_645_006), "2024-01-02T03:04:05.006Z");
+        assert_eq!(parse_http_date("not a date"), None);
         assert!(parse_session_cookie("other=1; Path=/", now).is_none());
         assert!(parse_session_cookie("cove_session=; Path=/", now).is_none());
     }

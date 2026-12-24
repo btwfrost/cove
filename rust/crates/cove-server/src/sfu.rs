@@ -1,10 +1,10 @@
 //! SFU join tokens, ported from Node `routes/sfu.mjs` and `sfu.mjs`.
 //!
 //! Live voice room seats come from the shared Rust realtime hub (`Hub::voice`),
-//! which the realtime gateway fills on `voice:join` and stage actions. Stage
-//! tokens check those live speaker seats with Node's `sfuPublishPolicy`; voice
-//! channels always publish. Multi-region peer voice seats are not visible to
-//! this process yet, so a seat held by another region is not counted here.
+//! which the realtime gateway fills on `voice:join` and stage actions, plus
+//! the peer voice snapshot from the multi-region bus. Stage tokens check those
+//! live speaker seats with Node's `sfuPublishPolicy`; voice channels always
+//! publish.
 
 use crate::access::{
     channel_access, member_timeout, needs_screening, signed_user, VIEW_CHANNEL_BIT,
@@ -251,7 +251,28 @@ pub(crate) async fn sfu_token(
         Ok(_) => {}
         Err(db_error) => return db_fail(db_error, "sfu timeout check"),
     }
-    let seats = state.realtime_hub().voice_seats(&channel_id);
+    let mut seats = if channel_type == "stage" {
+        let mut merged = state.realtime_hub().voice_seats(&channel_id);
+        for entry in crate::bus_bridge::remote_voice_members().await {
+            if entry.get("channelId").and_then(Value::as_str) != Some(channel_id.as_str()) {
+                continue;
+            }
+            let Some(seat_user) = entry.get("userId").and_then(Value::as_str) else {
+                continue;
+            };
+            if merged
+                .iter()
+                .any(|seat| seat.get("userId").and_then(Value::as_str) == Some(seat_user))
+            {
+                continue;
+            }
+            merged.push(entry);
+        }
+        merged
+    } else {
+        Vec::new()
+    };
+    seats.retain(|seat| seat.get("channelId").and_then(Value::as_str) == Some(channel_id.as_str()));
     let can_publish = sfu_publish_policy(&channel_type, &seats, &user_id, SFU_MAX_STAGE_SPEAKERS);
     let room = format!("channel:{channel_id}");
     let profile: Option<(String, String)> =

@@ -2871,6 +2871,7 @@ pub(crate) async fn deny_review(
         return response;
     }
     let stamp = now_ms() as i64;
+    let captured = crate::realtime_bridge::capture_guild_voice(&state, &pool, &guild_id).await;
     let tx_result: Result<Option<String>, sqlx::Error> = async {
         let mut tx = pool.begin().await?;
         sqlx::query("SELECT id FROM guilds WHERE id = $1 FOR UPDATE")
@@ -2956,6 +2957,20 @@ pub(crate) async fn deny_review(
         .bind(&target_id)
         .execute(&pool)
         .await;
+    crate::realtime_bridge::leave_user_captured(&state, &captured, &target_id);
+    crate::bus_bridge::evict_voice_peers(&guild_id, Some(&target_id), None, None);
+    crate::realtime_bridge::send_to_user(
+        &state,
+        &target_id,
+        &json!({ "type": "guild:removed", "guildId": &guild_id }),
+    );
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({ "type": "guild:members", "guildId": &guild_id }),
+        None,
+    )
+    .await;
     let name = guild_name(&pool, &guild_id).await;
     crate::realtime_bridge::send_to_user(
         &state,

@@ -730,6 +730,7 @@ pub(crate) async fn delete_channel(
     }
     if let Some(capture) = &captured {
         crate::realtime_bridge::clear_voice_channel(&state, capture);
+        crate::bus_bridge::evict_voice_peers(&channel.guild_id, None, Some(&channel.id), None);
     }
     audit_log(
         &pool,

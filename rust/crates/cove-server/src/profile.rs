@@ -664,6 +664,15 @@ pub(crate) async fn change_password(
             .realtime_hub()
             .close_session(token, "password changed");
     }
+    // Also close any socket of this account that does not carry a session
+    // token, while keeping the device that made the change signed in.
+    crate::bus_bridge::close_user_keep_token(
+        &state,
+        &authed.user_id,
+        "password changed",
+        &authed.token,
+    );
+    crate::bus_bridge::revoke_user_peers(&authed.user_id, Some(&authed.token));
     let email: Option<String> = row.try_get("email").unwrap_or_default();
     let verified: Option<bool> = row.try_get("email_verified").unwrap_or_default();
     if verified.unwrap_or(false) {

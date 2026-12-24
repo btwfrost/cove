@@ -14,8 +14,14 @@ revoke, password change and reset; it now ports voice rooms, stage seats,
 call ring with 30s timeout, missed-call rows and call-end/active events,
 offline ring push hook, and exposes local voice seats to SFU stage-token
 policy. Server hooks clear/evict local voice seats on channel and guild delete,
-permission/role/member/timeout changes and AutoMod timeouts. Multi-region peer
-push/voice members, peer eviction and voice drift monitor stay Node.
+permission/role/member/timeout changes and AutoMod timeouts. Multi-region bus
+is now ported: peer event forwarding with retry queues and dedupe, remote
+presence and voice caches, fresh peer seat admission, private `/internal/*`
+peer routes, peer eviction/revoke/stage calls, peer health and the voice drift
+monitor. A two-server smoke on `iad` and `sjc` with one database passed remote
+presence, chat forwarding, remote voice join and peer eviction, peer session
+revoke, and `/api/status` peer/drift fields. Bot gateway and remote-online bot
+behavior remain unported.
 `/ws` handshake, Origin
 check, per-IP handshake budget, session cookie and bot token auth, socket caps,
 ping heartbeat with session revalidation, local hub presence, `ready`,
@@ -26,7 +32,8 @@ updates, DM create/change/update/delete/read/typing, channel typing, profile
 updates, forwarding, webhook messages, email-invite joins, hangout messages,
 guild directory/welcome/event/onboarding events and moderation socket close,
 message/DM delete, server delete and directory update events. Voice/RTC frames,
-call rings, bot gateway, multi-region bus and push delivery are not ported.
+call rings, push delivery and the multi-region bus are ported; bot gateway is
+not.
 `cove-web` is served by `cove-server` on the same origin as the API and `/ws`:
 login, registration, 2FA, logout, email verification and password reset call
 the Rust auth API; `/app` loads bootstrap and channel messages, sends messages,
@@ -38,17 +45,26 @@ send, DM/friends views, friend request and profile save with no console errors.
 It now includes message edit/delete, group DM management, voice/stage panels
 and controls, DM/group/hangout calls with mesh WebRTC, Hangouts list/create/
 chat/call, a soundboard button, speaking indicators and an optional LiveKit SFU
-client with the browser SDK bundled locally and mesh fallback; live Chromium
-checks passed message edit, voice join, hangout create/chat/call and soundboard
-use, and the SFU token/SDK path was checked against a fake SFU URL (no real
-LiveKit server). It has no WASM build (target not installed); the React app
-remains the production client. `cove-desktop` (version `1.0.20`) ports the
-Electron shell's main behaviors behind `gui`: local login window with Turnstile
-embed, 2FA/forgot/reset, cookie session check, splash, native call popups,
-notification bridge, menus/tray, permission handler, update download/SHA-512
-verify/install staging, single instance and smoke exit. A live run passed
-login to the signed-in main window; splash/popups/notifications/capture were
-not visually tested and the Electron app remains the production desktop client. `cove-server` merges the
+client with the browser SDK bundled locally, SFU only while connected and mesh
+only as fallback; live Chromium checks passed message edit, voice join, hangout
+create/chat/call and soundboard use. Against a real local LiveKit 1.14.1
+server, two browser participants both reached `SFU` connected, opened one
+WebRTC connection each, published audio tracks to LiveKit, and showed local
+and remote speaking indicators toggling with real speech audio. It has no WASM
+build (target not installed); the React app remains the production client.
+`cove-desktop` (version `1.0.20`) ports the Electron shell's main behaviors
+behind `gui`: local login window with Turnstile embed, 2FA/forgot/reset,
+cookie session check, splash, native call popups, notification bridge,
+menus/tray, permission handler, update download/SHA-512 verify/install
+staging, single instance and smoke exit. A live run passed login to the
+signed-in main window, and a real DM call to the hidden debug desktop app
+showed a visible, on-screen, topmost native call popup; Open, Dismiss and
+call-end auto-close passed live. Remote-origin Tauri ACL permissions and lazy
+`__TAURI_INTERNALS__` resolution were fixed for the bridge. Splash runtime,
+notification clicks, real capture and installer install were not visually
+tested; remaining differences are the WebView2 screen picker, normal topmost
+level, native toast for the tray notice and the custom update feed downloader.
+The Electron app remains the production desktop client. `cove-server` merges the
 `/ws` route, the web UI and answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `/api/me`, `GET /api/names/policy`, `POST /api/auth/login`,
 `POST /api/auth/2fa`, `POST /api/auth/logout`, `POST /api/auth/register`,
@@ -245,29 +261,34 @@ tokens, email invites, billing Stripe-unset errors and the raw Stripe webhook
 route now match Node in live parity flows, as do forwarding, link-preview
 validation and webhook CRUD. Real external network calls (link preview fetch,
 Stripe API, Discord API) and the email invite mail-send success path are not
-compared live. Stage SFU tokens use the live Rust voice seats; multi-region
-bus, bot gateway, peer push/voice forwarding and voice drift monitor remain in
-Node or unported. Rust now implements encrypted Web Push (VAPID ES256 + RFC
-8291 aes128gcm) for mentions, DMs, groups/invites, scheduled messages and
-offline call rings, local voice cleanup on channel/guild delete, permission,
-member, role and timeout changes, and AutoMod timeout voice eviction. The Rust
-web UI passed live Chromium checks for login, bootstrap, channel messages,
-DM/friends, profile save, message edit, voice join, hangout create/chat/call
-and soundboard use, and now includes attachments, message edit/delete, group
-DM management, voice/call/hangout controls, soundboard, speaking indicators
-and optional SFU client mode with the LiveKit SDK bundled locally (checked
-against a fake SFU URL, not a real LiveKit server). The `cove-desktop` crate
-(version `1.0.20`) now builds a Tauri app shell with login/splash/call popups,
+compared live. Stage SFU tokens use the live Rust voice seats. Multi-region
+bus, peer presence/voice forwarding, peer eviction/revoke and the voice drift
+monitor are ported and passed a two-server `iad`/`sjc` smoke. Bot gateway and
+remote-online bot behavior remain unported, and the public `/api/status` lacks
+Node `data`, `email` and per-region `servers` fields. Rust now implements
+encrypted Web Push (VAPID ES256 + RFC 8291 aes128gcm) for mentions, DMs,
+groups/invites, scheduled messages and offline call rings, local voice cleanup
+on channel/guild delete, permission, member, role and timeout changes, and
+AutoMod timeout voice eviction. The Rust web UI passed live Chromium checks
+for login, bootstrap, channel messages, DM/friends, profile save, message edit,
+voice join, hangout create/chat/call and soundboard use, and now includes
+attachments, message edit/delete, group DM management, voice/call/hangout
+controls, soundboard, speaking indicators and SFU-only client mode with the
+LiveKit SDK bundled locally. Against a real local LiveKit 1.14.1 server, two
+browsers both reached SFU connected, published audio, and showed local and
+remote speaking dots toggling with real speech audio. The `cove-desktop` crate
+(version `1.0.20`) builds a Tauri app shell with login/splash/call popups,
 notifications, menus, Turnstile embed support and update install staging; live
-login to the signed-in main window passed, while splash/popup/notification/
-capture visual tests were not run and Electron remains the production Windows
-client. Fly.io now runs only the two US machines in `iad` and `sjc` with the
+login passed and a real DM call showed the native popup with verified Open,
+Dismiss and call-end auto-close, while splash runtime, notification clicks,
+capture and installer install were not run and Electron remains the production
+Windows client. Fly.io runs only the two US machines in `iad` and `sjc` (2
+machines, no regions added) with the
 staging app removed, `COVE_REGIONS=iad,sjc`, updated `COVE_PEERS` and
 `primary_region = "iad"`. Still
-Node only are the realtime hub and socket close, `user:update` events,
-bootstrap, multi-region push/voice delivery, metrics counters, bot slash
-commands, the Node
-mail health cache and alerts, R2 backup and
+Node only are the bot gateway, bot slash commands and remote-online bot
+presence, SFU server webhooks, metrics counters, the Node mail health cache
+and alerts, R2 backup and
 migrate scripts, the canonical www redirect and public page limiter, the Stripe
 webhook exempt route, and the non-API frontend, static and SEO routes. The rest
 of the API and the later phases

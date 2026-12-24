@@ -8,11 +8,13 @@
 //! `typing` frames, and close cleanup. HTTP routes in `cove-server` broadcast
 //! through the same `Hub` (see `cove_server::realtime_bridge`). Voice rooms,
 //! stage seats, soundboard, WebRTC relay and DM/group/hangout call rings live
-//! in `voice.rs` and share their seats through the same hub. The bot gateway
-//! (`resume`, `ready` bot frame), push notifications for offline ring targets,
-//! the voice drift monitor and multi-region bus forwarding are not ported yet.
+//! in `voice.rs` and share their seats through the same hub. `bus.rs` forwards
+//! events, presence and voice questions to peer machines, keeps the remote
+//! presence/voice caches and health probes, and runs the voice drift monitor.
+//! The bot gateway (`resume`, `ready` bot frame) is not ported yet.
 
 mod auth;
+pub mod bus;
 mod hub;
 mod limits;
 mod voice;
@@ -21,6 +23,14 @@ pub use auth::{
     authenticate_socket, bot_by_token, bot_token_shape, client_ip, cookie_token, hash_bot_token,
     is_cloudflare, origin_allowed, query_token, suspension_active, user_by_token, AuthError,
     AuthUser, SESSION_MS,
+};
+pub use bus::{
+    bus_on, clean_region, deliver_local, first_time, forget_remote_online, forget_remote_voice,
+    forward_event, forward_forget, global as global_bus, internal_authorized, last_drift,
+    machine_id, note_duplicate_event, note_voice_evictions, peer_count, peer_health,
+    peer_voice_health, post_every_peer, region, remote_online_ids, remote_voice_members,
+    start_voice_monitor, uptime_seconds, Bus, DriftTracker, PeerBatch, PeerMembers, PeerResult,
+    PeerVoiceHealth, RemotePresence, VoiceDrift,
 };
 pub use hub::Hub;
 pub use limits::{
@@ -549,9 +559,10 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
     let opened_at = now_ms();
     state.limits.register_socket(&user_id, &ip);
     let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
-    let (connection_id, first) = state
-        .hub
-        .register_with_token(&user_id, tx, auth.token.clone());
+    let (connection_id, first) =
+        state
+            .hub
+            .register_with_token(&user_id, tx.clone(), auth.token.clone());
     if first {
         state
             .hub
@@ -576,6 +587,29 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
         "voice": ready_voice,
     });
     let alive = send_json(&mut sink, &ready).await;
+    // The local frame goes first. The same view with other regions' people
+    // and voice seats follows when the peers answer, like Node `ready:regions`.
+    if alive && state.hub.bus().is_on() {
+        if let Some(pool) = state.db.clone() {
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                let hub = state.hub.clone();
+                let region_tx = tx.clone();
+                let region_user = user_id.clone();
+                let region_peers = peers.clone();
+                handle.spawn(async move {
+                    let presences = hub.online_snapshot(&region_peers).await;
+                    let voice =
+                        voice::ready_regions_voice_snapshot(&pool, &hub, &region_user).await;
+                    let _ = region_tx.send(json!({
+                        "type": "ready:regions",
+                        "now": now_ms(),
+                        "presences": presences,
+                        "voice": voice,
+                    }));
+                });
+            }
+        }
+    }
     if alive && first {
         let event = json!({
             "type": "presence",
