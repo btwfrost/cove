@@ -1,10 +1,9 @@
 //! Poll creation and voting, ported from Node `routes/messages/polls.mjs`.
-//! Realtime broadcasts and metrics stay in the Node hub.
 
 use crate::access::{
     channel_access, channel_allows, channel_for, member_timeout, needs_screening, signed_user,
 };
-use crate::auth::{error, rate_wait_seconds, take_rate_limit};
+use crate::auth::{error, public_user, rate_wait_seconds, take_rate_limit};
 use crate::guild::db_fail;
 use crate::messages::{
     is_bot_account, load_message, mentions_everyone, new_member_pause, polls_for, shape_single,
@@ -270,6 +269,29 @@ pub(crate) async fn create(
         }
         Err(db_error) => return db_fail(db_error, "poll shaping"),
     };
+    let author = match sqlx::query("SELECT * FROM users WHERE id = $1")
+        .bind(&user_id)
+        .fetch_optional(&pool)
+        .await
+    {
+        Ok(Some(row)) => public_user(&row)
+            .ok()
+            .and_then(|user| serde_json::to_value(user).ok())
+            .unwrap_or(Value::Null),
+        Ok(None) => Value::Null,
+        Err(db_error) => {
+            tracing::warn!(%db_error, "poll author lookup for broadcast failed");
+            Value::Null
+        }
+    };
+    crate::realtime_bridge::broadcast_channel(
+        &state,
+        &channel.id,
+        &channel.guild_id,
+        json!({ "type": "message:create", "message": &message, "author": author }),
+        None,
+    )
+    .await;
     (StatusCode::CREATED, Json(json!({ "message": message }))).into_response()
 }
 
@@ -362,6 +384,28 @@ pub(crate) async fn vote(
         Ok(None) => return error(StatusCode::NOT_FOUND, "Poll not found."),
         Err(db_error) => return db_fail(db_error, "poll shaping"),
     };
+    // Other people's screens must not learn this voter's choice. They merge the
+    // new counts and keep their own `myVote`; the voter's own sockets get it.
+    let mut public_message = message.clone();
+    if let Some(poll) = public_message
+        .get_mut("poll")
+        .and_then(Value::as_object_mut)
+    {
+        poll.remove("myVote");
+    }
+    crate::realtime_bridge::broadcast_channel(
+        &state,
+        &channel.id,
+        &channel.guild_id,
+        json!({ "type": "message:update", "message": &public_message }),
+        None,
+    )
+    .await;
+    crate::realtime_bridge::send_to_user(
+        &state,
+        &user_id,
+        &json!({ "type": "message:update", "message": &message }),
+    );
     Json(json!({ "message": message })).into_response()
 }
 

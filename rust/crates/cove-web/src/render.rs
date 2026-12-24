@@ -686,11 +686,14 @@ fn render_composer(channel_name: Option<&str>) -> String {
     };
     format!(
         r#"<div class="composer-wrap">
+  <div class="reply-preview" data-reply-preview hidden></div>
+  <div class="poll-builder" data-poll-builder hidden></div>
   <div class="composer-attachments" data-composer-attachments hidden></div>
   <form class="composer" data-composer>
     <input type="file" data-composer-file multiple hidden>
     <button class="composer-button" type="button" title="Attach a file" aria-label="Attach a file" data-attach-button>＋</button>
     <textarea rows="1" maxlength="4000" placeholder="{placeholder}" aria-label="{label}" data-composer-input></textarea>
+    <button class="composer-button" type="button" title="Create a poll" aria-label="Create a poll" data-poll-toggle hidden>📊</button>
     <button class="composer-button" type="button" title="Add an emoji" aria-label="Add an emoji">😊</button>
     <button class="composer-button send-button" type="submit" title="Send" aria-label="Send" data-send-button>➤</button>
   </form>
@@ -844,8 +847,11 @@ pub fn render_app_shell(shell: &AppShell) -> String {
     <div class=\"notice error\" role=\"alert\" data-app-notice hidden></div>
     <div class=\"call-banner\" role=\"status\" data-call-banner hidden></div>
     <div class=\"voice-panel\" data-voice-panel hidden></div>
-    <div class=\"message-scroll\" id=\"message-scroll\">
-      {messages}
+    <div class=\"chat-body\">
+      <div class=\"message-scroll\" id=\"message-scroll\">
+        {messages}
+      </div>
+      <aside class=\"side-panel\" data-side-panel aria-label=\"Side panel\" hidden></aside>
     </div>
     {}
   </main>

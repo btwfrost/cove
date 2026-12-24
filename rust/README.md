@@ -48,7 +48,26 @@ SFU network drop, remote TLS LiveKit and a real multi-region SFU were not
 live-tested. SFU and mesh are chosen per client: if one participant falls back
 to mesh while others stay on SFU, those participants hear no audio from each
 other; a mixed SFU/mesh call was not live-tested. The Rust `cove-web` client
-keeps direct calls on mesh and uses SFU only for server voice/stage.
+keeps direct calls on mesh and uses SFU only for server voice/stage. A later
+`cove-web` chat parity pass added channel reactions (quick picker and reaction
+chips), inline reply previews, thread panel replies, pinned messages panel and
+pin/unpin, saved messages panel, message search panel with jump-to-message,
+poll display/voting and a poll composer, plus live message-action updates.
+It also searches DMs, shows attachment previews in saved/pinned rows, guards
+the thread composer when `canSend` is false, keeps thread reply drafts during
+live updates and walks up to eight older message pages when a jump target is
+not in the latest 50. Rust poll creation and votes now broadcast like Node:
+`message:create` for a new poll, public `message:update` counts without the
+voter's `myVote`, and a private `message:update` to the voter's sockets;
+`cove-web` merges counts while keeping its own vote. `tests/polls.rs` passed
+against PostgreSQL. A temporary Playwright check against the Rust server and
+a throwaway PostgreSQL database passed 26 checks: send, reaction add/remove,
+inline reply, thread panel reply, pin/unpin panel, save/remove panel,
+search/jump, poll create/vote, panel Escape close and no browser errors; the
+script was not committed. Not covered live: multi-user browser events (poll
+broadcasts are covered by `tests/polls.rs`), DM search, older-message jump,
+DM saved-message panel, forum poll restrictions, poll expiry and mobile
+layout.
 `cove-desktop` now ports the Electron shell's main
 behaviors behind a `gui` feature: local login window with 2FA/forgot/reset,
 Turnstile embed support, cookie session check, splash, native call popups,
@@ -157,8 +176,14 @@ are the Rust replacements in progress.
   optional LiveKit SFU client (bundled `/assets/livekit-client.js`, token via
   `/api/channels/:id/voice/sfu-token`, SFU only while connected and mesh only
   as fallback), desktop call/message notice bridge, settings, toasts and
-  notifications. Live Chromium checks passed message edit, voice join,
-  hangout create/chat/call and soundboard use. Against a real local LiveKit
+  notifications. Chat parity adds message actions (quick reactions, reply,
+  save, pin when allowed, edit/delete), reply preview in the composer, thread
+  panel with replies, pins panel, saved messages panel, message search panel
+  with jump-to-message, poll cards with voting and a poll composer, and sidebar
+  tool buttons. A local Playwright check against the Rust server passed the
+  new flows with no browser errors. Live Chromium checks earlier passed
+  message edit, voice join, hangout create/chat/call and soundboard use.
+  Against a real local LiveKit
   1.14.1 server, two browser participants both reached `SFU` connected, each
   opened one WebRTC connection, LiveKit logged both published audio tracks,
   and local and remote speaking dots toggled on and off with real speech
@@ -360,8 +385,9 @@ audio. Mesh paths were not retested live after the SFU-only change. No WASM
   - `POST /api/channels/{channelId}/polls` and
     `POST /api/messages/{messageId}/poll/vote` (question and answer cleaning,
     2 to 10 answers, duration choices 0, 1, 24, 72 or 168 hours, single-choice
-    vote add/remove, channel permissions and poll result shape; no realtime
-    broadcasts)
+    vote add/remove, channel permissions, poll result shape, `message:create`
+    broadcast, public vote counts without another voter's `myVote`, and a
+    private vote event to the voter; `tests/polls.rs`)
   - `GET/POST /api/channels/{channelId}/forum-posts` and
     `PATCH /api/messages/{messageId}/forum-meta` (title, content, tag, locked
     and pinned rules, forum tag lists, sort and tag filters,
@@ -397,7 +423,8 @@ audio. Mesh paths were not retested live after the SFU-only change. No WASM
     `SFU_DM=1`) share the Node access, rate-limit and metadata rules. Per-region
     SFU settings, multi-SFU webhook verification and Twirp admin calls are
     ported too; `SFU_SERVER_API=off` turns the admin calls off for tests.
-  - Remaining route groups: `DELETE /api/account`, `GET /api/account/export`,
+  - Route groups that were listed here as remaining are now ported:
+    `DELETE /api/account`, `GET /api/account/export`,
     `GET /api/admin/metrics`, `GET /api/link-preview` and `/link-preview/image`,
     `POST /api/messages/{id}/forward`,
     guild webhook list/create/rotate/delete and public webhook
@@ -410,7 +437,9 @@ audio. Mesh paths were not retested live after the SFU-only change. No WASM
     `voice:leave`. Middleware skips JSON parsing, the cross-site guard and the
     API rate limit for the raw webhooks, like Node. Link-preview byte caps are
     enforced while streaming. Stage SFU tokens use the live voice seats;
-    stage listeners stay receive-only.
+    stage listeners stay receive-only. No API route group is known to be
+    missing; real external calls (link-preview fetch, Stripe, Discord) and the
+    email invite mail-send success path are not compared live.
   - Realtime broadcasts from HTTP writes live in `realtime_bridge.rs` and call
     the shared hub (`AppState::realtime_hub()`): channel message
     create/update/delete, reactions, pins, reaction-role member updates, DM
@@ -497,7 +526,7 @@ stopping at the 10 MiB cap without buffering the whole body; the offline
 parity check does not call the Giphy network. Message list and audit `limit`,
 `before` query values follow Node `qs` coercion for duplicate keys and bracket
 keys. Fractional values are truncated or ignored in Rust; Node passes them to
-PostgreSQL as a non-integer parameter, which the database rejects. Poll result shapes are included in message lists. Still Node only: R2 backup and
+PostgreSQL as a non-integer parameter, which the database rejects. Poll result shapes are included in message lists; poll create and vote broadcasts and private voter updates are covered by `tests/polls.rs`. Still Node only: R2 backup and
 migrate scripts, the canonical www redirect, the public page limiter, and the
 non-API frontend, static and SEO routes. Slash commands, components, modals,
 remote-online bot presence and mail alert webhooks are ported; the dedicated

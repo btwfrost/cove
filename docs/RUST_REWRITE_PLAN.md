@@ -60,7 +60,20 @@ and controls, DM/group/hangout calls with mesh WebRTC, Hangouts list/create/
 chat/call, a soundboard button, speaking indicators and an optional LiveKit SFU
 client with the browser SDK bundled locally, SFU only while connected and mesh
 only as fallback; live Chromium checks passed message edit, voice join, hangout
-create/chat/call and soundboard use. Against a real local LiveKit 1.14.1
+create/chat/call and soundboard use. The Rust web client's chat parity pass
+added reactions, inline reply previews, thread replies, pins, saved messages,
+message search with jump-to-message, poll cards with voting and a poll
+composer, and message action panels. The batch also added DM search, panel
+attachment previews, a read-only thread composer guard, thread draft
+preservation on updates and older-history walk (up to eight pages) for
+jump-to-message. Rust poll create and vote broadcasts now match Node (public
+counts without another voter's `myVote`, private voter update), with the
+client keeping its own vote on merge; `tests/polls.rs` passed against
+PostgreSQL. A local Playwright run against the Rust server and a throwaway
+database passed 26 checks (send, reaction toggle, reply/thread, pin/unpin,
+save/remove, search/jump, poll create/vote, Escape panel close, no browser
+errors). Multi-user browser events, DM search, older-message jump, poll expiry
+and mobile layout were not checked live. Against a real local LiveKit 1.14.1
 server, two browser participants both reached `SFU` connected, opened one
 WebRTC connection each, published audio tracks to LiveKit, and showed local
 and remote speaking indicators toggling with real speech audio. The Node React
@@ -271,7 +284,9 @@ live Brevo message. Remaining account work includes profile update realtime
 events, realtime socket closure and the Node mail health cache, failure alerts
 and sender list check. Rust poll, forum, read, typing, search and saved routes
 match Node status codes, JSON bodies and database state; poll, forum, saved
-and DM routes send no realtime broadcasts, push delivery or voice events. Rust
+and DM routes send no realtime broadcasts, push delivery or voice events;
+exceptions now ported include poll create/vote broadcasts with a private voter
+update (`tests/polls.rs`) and message/reaction/pin/DM events listed above. Rust
 AutoMod rule management and emoji, sticker and sound management match Node
 for validation, caps, audit rows (stickers and sounds only) and media row
 deletion with reference checks; emoji, sticker and sound routes send no
@@ -319,7 +334,9 @@ for login, bootstrap, channel messages, DM/friends, profile save, message edit,
 voice join, hangout create/chat/call and soundboard use, and now includes
 attachments, message edit/delete, group DM management, voice/call/hangout
 controls, soundboard, speaking indicators and SFU-only client mode with the
-LiveKit SDK bundled locally. Against a real local LiveKit 1.14.1 server, two
+LiveKit SDK bundled locally, plus reactions, replies/threads, pins, saved
+messages, message search and polls with a local Playwright check. Against a
+real local LiveKit 1.14.1 server, two
 browsers both reached SFU connected, published audio, and showed local and
 remote speaking dots toggling with real speech audio. The `cove-desktop` crate
 (version `1.0.20`) builds a Tauri app shell with login/splash/call popups,
@@ -337,9 +354,9 @@ ported; an end-to-end Rust test passed the local-hub command, component and
 modal flows, while remote-machine bot presence uses the bus and was not
 exercised by that test. Mail failure alert logging and `MAIL_ALERT_WEBHOOK` are
 ported too. Remaining Node-only items are R2 backup and
-migrate scripts, the canonical www redirect, the public page limiter, the
-non-API frontend, static and SEO routes, and the full remaining route/feature
-list below. SFU per-region config, webhook verification across all configured
+migrate scripts, the canonical www redirect, the public page limiter and the
+non-API frontend, static and SEO routes. Older checklist notes below can lag
+behind these ports. SFU per-region config, webhook verification across all configured
 SFUs, DM/group/hangout call token routes behind `SFU_DM=1` and LiveKit Twirp
 `UpdateParticipant`/`RemoveParticipant`/`DeleteRoom` hooks are now built in
 both Node and Rust (mock Twirp and DB tests pass; the Node voice client passed
@@ -470,13 +487,14 @@ Order by user risk:
      channels, forum tags, channel permission overrides, invites, member
      moderation, channel message list/send/access/replies/edit/delete,
      reactions, reaction roles, pins and AutoMod enforcement are ported.
-     AutoMod rule management, poll creation, thread/forum management, search
-     and uploads beyond media are not.
+     AutoMod rule management, poll creation, forum flows, search, saved
+     messages and media uploads are ported too; thread replies, pins, saved
+     messages, polls and search are in the `cove-web` client.
 3. Direct messages, group DMs, requests, invites, blocks, push subscriptions
    and missed calls.
-   - **Started:** push subscriptions, RTC ICE config, drafts and
-     scheduled-message storage are ported; message sending, missed calls,
-     push delivery and scheduled-message delivery are not.
+   - **Started:** push subscriptions, RTC ICE config, drafts,
+     scheduled-message storage, message sending, missed calls, push delivery
+     and scheduled-message delivery are ported.
 4. Moderation, AutoMod, reports, audit log, operator tools, billing webhooks,
    status page.
 5. Bots, webhooks, embeds, OAuth installs and the gateway.

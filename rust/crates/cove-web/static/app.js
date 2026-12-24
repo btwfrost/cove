@@ -346,6 +346,29 @@
       remoteStreams: {},
       call: { incoming: null, active: false, dmId: null, roomId: null },
       editingMessage: null,
+      savedIds: {},
+      replyTarget: null,
+      reactionPickerFor: null,
+      sidePanel: null,
+      sidePanelError: '',
+      pins: null,
+      saved: null,
+      searchQuery: '',
+      searchResults: null,
+      searchError: '',
+      searchLoading: false,
+      threadParentId: null,
+      threadData: null,
+      threadError: '',
+      pendingJumpId: null,
+      pendingJumpChannel: null,
+      pendingJumpDm: null,
+      pollBuilderOpen: false,
+      pollQuestion: '',
+      pollOptions: ['', ''],
+      pollDuration: '24',
+      pollError: '',
+      pollBusy: false,
       dmInvites: [],
       hangouts: [],
       hangoutsLoaded: false,
@@ -942,6 +965,8 @@
       if (!hangoutId) return;
       state.view = 'hangouts';
       state.activeHangoutId = hangoutId;
+      state.sidePanel = null;
+      state.replyTarget = null;
       state.hangoutMessages = [];
       delete state.hangoutLoaded[hangoutId];
       if (updateHistory !== false) {
@@ -1268,6 +1293,26 @@
         }
       }
       header.appendChild(el('div', 'chat-spacer'));
+      var addTool = function (kind, label, title) {
+        var button = el('button', 'chat-tool-button' + (state.sidePanel === kind ? ' active' : ''), label);
+        button.type = 'button';
+        button.title = title;
+        button.setAttribute('aria-label', title);
+        button.setAttribute('aria-pressed', state.sidePanel === kind ? 'true' : 'false');
+        button.setAttribute('data-open-panel', kind);
+        header.appendChild(button);
+      };
+      if (state.view === 'guild') {
+        var toolChannel = activeChannel();
+        if (toolChannel && (toolChannel.type === 'text' || toolChannel.type === 'forum')) {
+          addTool('search', 'Search', 'Search messages');
+          if (toolChannel.type === 'text') addTool('pins', 'Pins', 'Pinned messages');
+        }
+        addTool('saved', 'Saved', 'Saved messages');
+      } else if (state.view === 'dms' && activeDmEntry()) {
+        addTool('search', 'Search', 'Search messages');
+        addTool('saved', 'Saved', 'Saved messages');
+      }
       var labels = { online: 'Connected', connecting: 'Connecting', offline: 'Offline' };
       var badge = el('span', 'connection-badge ' + state.connection, labels[state.connection] || 'Offline');
       badge.title = 'Gateway connection';
@@ -1319,8 +1364,59 @@
       return link;
     }
 
+    var QUICK_REACTIONS = ['👍', '🔥', '😂', '❤️', '🎉', '👀', '🙌', '✅'];
+
+    function pollEndsLabel(poll) {
+      if (poll.closed) return 'Poll closed';
+      if (poll.expiresAt === null || poll.expiresAt === undefined) return 'No end time';
+      var left = Number(poll.expiresAt) - Date.now();
+      if (!isFinite(left) || left <= 0) return 'Poll closed';
+      var minutes = Math.ceil(left / 60000);
+      if (minutes < 60) return 'Ends in ' + minutes + ' min';
+      var hours = Math.ceil(minutes / 60);
+      if (hours < 48) return 'Ends in ' + hours + ' h';
+      return 'Ends in ' + Math.ceil(hours / 24) + ' days';
+    }
+
+    function pollNode(poll, messageId, readOnly) {
+      var card = el('div', 'poll-card');
+      card.appendChild(el('div', 'poll-question', poll.question || 'Poll'));
+      var closed = !!poll.closed || (poll.expiresAt != null && Number(poll.expiresAt) <= Date.now());
+      var total = Number(poll.totalVotes || 0);
+      var myVote = poll.myVote === null || poll.myVote === undefined ? null : Number(poll.myVote);
+      var options = Array.isArray(poll.options) ? poll.options : [];
+      options.forEach(function (option, index) {
+        var votes = Number(option && option.votes ? option.votes : 0);
+        var percent = total ? Math.round((votes / total) * 100) : 0;
+        var mine = myVote === index;
+        var button = el('button', 'poll-option' + (mine ? ' mine' : ''));
+        button.type = 'button';
+        button.disabled = !!readOnly || closed || !state.user;
+        button.setAttribute('data-poll-vote', messageId);
+        button.setAttribute('data-poll-index', String(index));
+        button.setAttribute('aria-pressed', mine ? 'true' : 'false');
+        button.title = mine ? 'Click to remove your vote' : 'Vote for this answer';
+        var bar = el('span', 'poll-bar');
+        bar.style.width = percent + '%';
+        button.appendChild(bar);
+        var row = el('span', 'poll-option-row');
+        row.appendChild(el('span', 'poll-option-text', String(option && option.text != null ? option.text : '')));
+        row.appendChild(
+          el('span', 'poll-option-count', votes + ' vote' + (votes === 1 ? '' : 's') + ' · ' + percent + '%'),
+        );
+        button.appendChild(row);
+        card.appendChild(button);
+      });
+      var foot = el('div', 'poll-foot');
+      foot.appendChild(el('span', '', total + ' vote' + (total === 1 ? '' : 's')));
+      foot.appendChild(el('span', '', pollEndsLabel(poll)));
+      card.appendChild(foot);
+      return card;
+    }
+
     function messageNode(message, readOnly) {
       var author = authorFor(message);
+      var dmContext = state.view === 'dms';
       var classes = 'message';
       if (message.pending) classes += ' pending';
       if (message.pinned) classes += ' pinned';
@@ -1354,6 +1450,11 @@
         pin.title = 'Pinned message';
         head.appendChild(pin);
       }
+      if (state.savedIds[message.id]) {
+        var savedMark = el('span', 'saved-mark', '🔖');
+        savedMark.title = 'Saved message';
+        head.appendChild(savedMark);
+      }
       content.appendChild(head);
       var editing = state.editingMessage && state.editingMessage.id === message.id;
       if (editing) {
@@ -1376,7 +1477,7 @@
         editActions.appendChild(cancelEdit);
         editForm.appendChild(editActions);
         content.appendChild(editForm);
-      } else {
+      } else if (!(message.poll && typeof message.poll === 'object')) {
         content.appendChild(el('div', 'message-body', message.content || ''));
       }
 
@@ -1388,42 +1489,102 @@
         content.appendChild(attachments);
       }
 
+      var canReact = !readOnly && !dmContext && message.id && !message.pending && !message.system;
       if (message.reactions && typeof message.reactions === 'object') {
         var reactions = el('div', 'reactions');
         Object.keys(message.reactions).forEach(function (emoji) {
           var users = message.reactions[emoji];
           if (!Array.isArray(users) || !users.length) return;
           var mine = state.user && users.indexOf(state.user.id) !== -1;
-          var chip = el('span', mine ? 'reaction mine' : 'reaction');
+          var chip = canReact ? el('button', mine ? 'reaction mine' : 'reaction') : el('span', mine ? 'reaction mine' : 'reaction');
+          chip.type = 'button';
           chip.title = users.length + ' reaction' + (users.length === 1 ? '' : 's');
+          if (canReact) {
+            chip.setAttribute('data-toggle-reaction', message.id);
+            chip.setAttribute('data-reaction-emoji', emoji);
+            chip.setAttribute('aria-label', (mine ? 'Remove ' : 'Add ') + emoji + ' reaction');
+          }
           chip.appendChild(el('span', 'emoji', emoji));
           chip.appendChild(el('span', 'count', users.length));
           reactions.appendChild(chip);
         });
         if (reactions.childNodes.length) content.appendChild(reactions);
       }
-      if (
-        !readOnly &&
-        !editing &&
-        state.user &&
-        author &&
-        author.id === state.user.id &&
-        message.id &&
-        !message.system &&
-        !message.pending
-      ) {
+
+      if (message.poll && typeof message.poll === 'object') {
+        content.appendChild(pollNode(message.poll, message.id, readOnly || dmContext || message.pending));
+      }
+
+      if (message.replyCount > 0 && !dmContext && !readOnly && message.id) {
+        var replyCount = el(
+          'button',
+          'reply-count',
+          '💬 ' + message.replyCount + ' repl' + (message.replyCount === 1 ? 'y' : 'ies'),
+        );
+        replyCount.type = 'button';
+        replyCount.setAttribute('data-open-thread', message.id);
+        replyCount.setAttribute('aria-label', 'Open thread with ' + message.replyCount + ' replies');
+        content.appendChild(replyCount);
+      }
+
+      if (!readOnly && !editing && state.user && message.id && !message.system && !message.pending) {
+        var own = author && author.id === state.user.id;
+        var canDelete = own || (!dmContext && state.flags.canManageMessages === true);
         var messageActions = el('div', 'message-actions');
-        var editButton = el('button', 'message-action', 'Edit');
-        editButton.type = 'button';
-        editButton.setAttribute('data-edit-message', message.id);
-        editButton.setAttribute('aria-label', 'Edit message');
-        var deleteButton = el('button', 'message-action danger', 'Delete');
-        deleteButton.type = 'button';
-        deleteButton.setAttribute('data-delete-message', message.id);
-        deleteButton.setAttribute('aria-label', 'Delete message');
-        messageActions.appendChild(editButton);
-        messageActions.appendChild(deleteButton);
-        content.appendChild(messageActions);
+        if (!dmContext) {
+          var reactButton = el('button', 'message-action', 'React');
+          reactButton.type = 'button';
+          reactButton.setAttribute('data-reaction-picker', message.id);
+          reactButton.setAttribute('aria-label', 'Add a reaction');
+          reactButton.setAttribute('aria-expanded', state.reactionPickerFor === message.id ? 'true' : 'false');
+          messageActions.appendChild(reactButton);
+        }
+        var saveButton = el('button', 'message-action' + (state.savedIds[message.id] ? ' saved' : ''), state.savedIds[message.id] ? 'Saved' : 'Save');
+        saveButton.type = 'button';
+        saveButton.setAttribute('data-toggle-save', message.id);
+        saveButton.setAttribute('aria-label', state.savedIds[message.id] ? 'Remove from saved' : 'Save message');
+        messageActions.appendChild(saveButton);
+        if (!dmContext) {
+          var replyButton = el('button', 'message-action', 'Reply');
+          replyButton.type = 'button';
+          replyButton.setAttribute('data-reply-message', message.id);
+          replyButton.setAttribute('aria-label', 'Reply to message');
+          messageActions.appendChild(replyButton);
+          if (state.flags.canPin === true) {
+            var pinButton = el('button', 'message-action', message.pinned ? 'Unpin' : 'Pin');
+            pinButton.type = 'button';
+            pinButton.setAttribute('data-toggle-pin', message.id);
+            pinButton.setAttribute('aria-label', message.pinned ? 'Unpin message' : 'Pin message');
+            messageActions.appendChild(pinButton);
+          }
+        }
+        if (own) {
+          var editButton = el('button', 'message-action', 'Edit');
+          editButton.type = 'button';
+          editButton.setAttribute('data-edit-message', message.id);
+          editButton.setAttribute('aria-label', 'Edit message');
+          messageActions.appendChild(editButton);
+        }
+        if (canDelete) {
+          var deleteButton = el('button', 'message-action danger', 'Delete');
+          deleteButton.type = 'button';
+          deleteButton.setAttribute('data-delete-message', message.id);
+          deleteButton.setAttribute('aria-label', 'Delete message');
+          messageActions.appendChild(deleteButton);
+        }
+        if (messageActions.childNodes.length) content.appendChild(messageActions);
+        if (!dmContext && state.reactionPickerFor === message.id) {
+          var picker = el('div', 'reaction-picker');
+          QUICK_REACTIONS.forEach(function (emoji) {
+            var pick = el('button', 'reaction-pick', emoji);
+            pick.type = 'button';
+            pick.setAttribute('data-toggle-reaction', message.id);
+            pick.setAttribute('data-reaction-emoji', emoji);
+            pick.setAttribute('aria-label', 'React with ' + emoji);
+            picker.appendChild(pick);
+          });
+          content.appendChild(picker);
+        }
       }
       article.appendChild(content);
       return article;
@@ -1704,6 +1865,183 @@
       } else {
         panel.classList.remove('disabled');
       }
+      var replyPreview = $('[data-reply-preview]');
+      if (replyPreview) {
+        replyPreview.textContent = '';
+        if (state.replyTarget && state.view === 'guild' && usable) {
+          replyPreview.hidden = false;
+          replyPreview.appendChild(
+            el(
+              'span',
+              'reply-preview-text',
+              'Replying to ' +
+                (state.replyTarget.authorName || 'Someone') +
+                (state.replyTarget.content ? ': ' + state.replyTarget.content : ''),
+            ),
+          );
+          var cancelReplyButton = el('button', 'button ghost small', 'Cancel');
+          cancelReplyButton.type = 'button';
+          cancelReplyButton.setAttribute('data-cancel-reply', '');
+          replyPreview.appendChild(cancelReplyButton);
+        } else {
+          replyPreview.hidden = true;
+        }
+      }
+      var pollAllowed =
+        state.view === 'guild' &&
+        usable &&
+        !disabledByFlags &&
+        state.flags.canCreatePolls === true &&
+        !!(state.activeChannelId && activeChannel());
+      var pollToggle = $('[data-poll-toggle]');
+      if (pollToggle) pollToggle.hidden = !pollAllowed;
+      if (!pollAllowed && state.pollBuilderOpen) state.pollBuilderOpen = false;
+      renderPollBuilder();
+    }
+
+    function resetPollDraft() {
+      state.pollQuestion = '';
+      state.pollOptions = ['', ''];
+      state.pollDuration = '24';
+      state.pollError = '';
+    }
+
+    function renderPollBuilder() {
+      var box = $('[data-poll-builder]');
+      if (!box) return;
+      box.textContent = '';
+      if (!state.pollBuilderOpen) {
+        box.hidden = true;
+        return;
+      }
+      if (state.view !== 'guild' || !state.activeChannelId) {
+        state.pollBuilderOpen = false;
+        box.hidden = true;
+        return;
+      }
+      box.hidden = false;
+      var form = el('form', 'poll-form');
+      form.setAttribute('data-poll-form', '');
+      form.appendChild(el('div', 'poll-form-title', 'Create a poll'));
+      var question = el('input', 'poll-field');
+      question.type = 'text';
+      question.maxLength = 300;
+      question.placeholder = 'Poll question';
+      question.value = state.pollQuestion;
+      question.setAttribute('aria-label', 'Poll question');
+      question.setAttribute('data-poll-question', '');
+      form.appendChild(question);
+      var optionList = el('div', 'poll-option-inputs');
+      state.pollOptions.forEach(function (value, index) {
+        var row = el('div', 'poll-option-edit');
+        var input = el('input', 'poll-field');
+        input.type = 'text';
+        input.maxLength = 55;
+        input.placeholder = 'Answer ' + (index + 1);
+        input.value = value;
+        input.setAttribute('aria-label', 'Answer ' + (index + 1));
+        input.setAttribute('data-poll-option', String(index));
+        row.appendChild(input);
+        if (state.pollOptions.length > 2) {
+          var remove = el('button', 'button ghost small', '✕');
+          remove.type = 'button';
+          remove.title = 'Remove answer';
+          remove.setAttribute('aria-label', 'Remove answer ' + (index + 1));
+          remove.setAttribute('data-poll-remove-option', String(index));
+          row.appendChild(remove);
+        }
+        optionList.appendChild(row);
+      });
+      form.appendChild(optionList);
+      var controls = el('div', 'poll-form-controls');
+      if (state.pollOptions.length < 10) {
+        var addOption = el('button', 'button ghost small', 'Add answer');
+        addOption.type = 'button';
+        addOption.setAttribute('data-poll-add-option', '');
+        controls.appendChild(addOption);
+      }
+      var duration = el('select', 'poll-duration');
+      duration.setAttribute('aria-label', 'Poll length');
+      duration.setAttribute('data-poll-duration', '');
+      [
+        ['1', '1 hour'],
+        ['24', '1 day'],
+        ['72', '3 days'],
+        ['168', '1 week'],
+        ['0', 'No end time'],
+      ].forEach(function (choice) {
+        var option = el('option', '', choice[1]);
+        option.value = choice[0];
+        if (String(state.pollDuration) === choice[0]) option.selected = true;
+        duration.appendChild(option);
+      });
+      controls.appendChild(duration);
+      var post = el('button', 'button small', state.pollBusy ? 'Posting…' : 'Post poll');
+      post.type = 'submit';
+      post.disabled = !!state.pollBusy;
+      controls.appendChild(post);
+      var cancel = el('button', 'button ghost small', 'Cancel');
+      cancel.type = 'button';
+      cancel.disabled = !!state.pollBusy;
+      cancel.setAttribute('data-poll-cancel', '');
+      controls.appendChild(cancel);
+      form.appendChild(controls);
+      if (state.pollError) form.appendChild(el('div', 'poll-form-error', state.pollError));
+      box.appendChild(form);
+    }
+
+    async function submitPoll(form) {
+      if (!form || state.pollBusy) return;
+      var questionInput = form.querySelector('[data-poll-question]');
+      if (questionInput) state.pollQuestion = questionInput.value;
+      form.querySelectorAll('[data-poll-option]').forEach(function (input) {
+        var index = Number(input.getAttribute('data-poll-option'));
+        if (isFinite(index) && index >= 0 && index < state.pollOptions.length) {
+          state.pollOptions[index] = input.value;
+        }
+      });
+      var question = String(state.pollQuestion || '').trim();
+      var options = state.pollOptions.map(function (value) {
+        return String(value || '').trim();
+      });
+      if (!question) {
+        state.pollError = 'Write a poll question.';
+        renderPollBuilder();
+        return;
+      }
+      if (options.some(function (value) { return !value; })) {
+        state.pollError = 'Fill in every answer.';
+        renderPollBuilder();
+        return;
+      }
+      if (!state.activeChannelId || state.view !== 'guild') return;
+      state.pollBusy = true;
+      state.pollError = '';
+      renderPollBuilder();
+      try {
+        var result = await api('/api/channels/' + encodeURIComponent(state.activeChannelId) + '/polls', {
+          method: 'POST',
+          body: { question: question, options: options, durationHours: Number(state.pollDuration) },
+        });
+        state.pollBusy = false;
+        if (result && result.message) {
+          resetPollDraft();
+          state.pollBuilderOpen = false;
+          renderPollBuilder();
+          upsertMessage(result.message, true);
+        } else {
+          state.pollError = 'Could not create the poll.';
+          renderPollBuilder();
+        }
+      } catch (error) {
+        state.pollBusy = false;
+        if (error && error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        state.pollError = (error && error.message) || 'Could not create the poll.';
+        renderPollBuilder();
+      }
     }
 
     function renderUploads() {
@@ -1883,7 +2221,27 @@
         renderMessages();
         renderComposer();
         markDmRead(dmId);
-        scrollToBottom();
+        if (state.pendingJumpId && state.pendingJumpDm === dmId) {
+          var pendingDmJump = state.pendingJumpId;
+          state.pendingJumpId = null;
+          state.pendingJumpChannel = null;
+          state.pendingJumpDm = null;
+          if (!scrollToMessage(pendingDmJump)) {
+            if (data.hasMore) {
+              loadOlderUntil(pendingDmJump, 'dm', dmId).then(function (found) {
+                if (!found) {
+                  pushToast('That message is older than the loaded history.', 'error');
+                  scrollToBottom();
+                }
+              });
+            } else {
+              pushToast('That message is not in the loaded history.', 'error');
+              scrollToBottom();
+            }
+          }
+        } else {
+          scrollToBottom();
+        }
       } catch (error) {
         if (error.status === 401) {
           window.location.href = '/login';
@@ -1926,6 +2284,8 @@
 
     function showGuildView() {
       state.view = 'guild';
+      if (state.sidePanel === 'thread') state.sidePanel = null;
+      state.replyTarget = null;
       if (state.activeChannelId) history.replaceState(null, '', '/app?channel=' + encodeURIComponent(state.activeChannelId));
       else history.replaceState(null, '', '/app');
       renderAll();
@@ -1935,6 +2295,8 @@
 
     function showFriendsView() {
       state.view = 'friends';
+      state.sidePanel = null;
+      state.replyTarget = null;
       history.replaceState(null, '', '/app?view=friends');
       renderAll();
       if (!state.friendsLoaded) loadFriends();
@@ -1942,6 +2304,8 @@
 
     async function showDmsView() {
       state.view = 'dms';
+      state.replyTarget = null;
+      if (state.sidePanel === 'pins' || state.sidePanel === 'thread') state.sidePanel = null;
       history.replaceState(null, '', '/app?view=dms');
       renderAll();
       if (!state.dmsLoaded) await loadDms();
@@ -1969,8 +2333,16 @@
         });
         return;
       }
+      if (state.pendingJumpDm && state.pendingJumpDm !== dmId) {
+        state.pendingJumpId = null;
+        state.pendingJumpChannel = null;
+        state.pendingJumpDm = null;
+      }
       state.view = 'dms';
       state.activeDmId = dmId;
+      state.replyTarget = null;
+      state.reactionPickerFor = null;
+      if (state.sidePanel === 'pins' || state.sidePanel === 'thread') state.sidePanel = null;
       state.dmMessages = [];
       state.dmLoaded[dmId] = false;
       if (updateHistory !== false) history.replaceState(null, '', '/app?dm=' + encodeURIComponent(dmId));
@@ -2353,6 +2725,23 @@
         if (list[i] && list[i].id === messageId) return list[i];
       }
       return null;
+    }
+
+    function mergePollState(previousPoll, incomingPoll) {
+      if (!incomingPoll || typeof incomingPoll !== 'object') return previousPoll;
+      var merged = {};
+      Object.keys(incomingPoll).forEach(function (key) {
+        merged[key] = incomingPoll[key];
+      });
+      if (
+        (merged.myVote === undefined || merged.myVote === null) &&
+        previousPoll &&
+        previousPoll.myVote !== undefined &&
+        previousPoll.myVote !== null
+      ) {
+        merged.myVote = previousPoll.myVote;
+      }
+      return merged;
     }
 
     function beginEditMessage(messageId) {
@@ -3923,6 +4312,736 @@
       }
     }
 
+    function handleApiFailure(error, fallback) {
+      if (error && error.status === 401) {
+        window.location.href = '/login';
+        return;
+      }
+      pushToast((error && error.message) || fallback || 'Something went wrong.', 'error');
+    }
+
+    async function toggleReaction(messageId, emoji) {
+      if (!messageId || !emoji || state.view !== 'guild') return;
+      state.reactionPickerFor = null;
+      try {
+        var result = await api('/api/messages/' + encodeURIComponent(messageId) + '/reactions', {
+          method: 'POST',
+          body: { emoji: emoji },
+        });
+        if (result && result.message) upsertMessage(result.message, false);
+        renderMessages();
+      } catch (error) {
+        handleApiFailure(error, 'Could not update the reaction.');
+        renderMessages();
+      }
+    }
+
+    async function toggleSaveById(messageId) {
+      if (!messageId) return;
+      var message = findActiveMessage(messageId);
+      var isDm = state.view === 'dms' || !!(message && message.dmId);
+      var saved = !!state.savedIds[messageId];
+      var base = isDm ? '/api/dm-messages/' : '/api/messages/';
+      try {
+        await api(base + encodeURIComponent(messageId) + '/save', { method: saved ? 'DELETE' : 'PUT' });
+        if (saved) delete state.savedIds[messageId];
+        else state.savedIds[messageId] = true;
+        renderMessages();
+        if (state.sidePanel === 'saved') loadSaved();
+        pushToast(saved ? 'Removed from saved.' : 'Saved message.', 'success');
+      } catch (error) {
+        handleApiFailure(error, 'Could not update saved messages.');
+      }
+    }
+
+    async function removeSavedItem(messageId, isDm) {
+      if (!messageId) return;
+      try {
+        await api(
+          (isDm ? '/api/dm-messages/' : '/api/messages/') + encodeURIComponent(messageId) + '/save',
+          { method: 'DELETE' },
+        );
+        delete state.savedIds[messageId];
+        if (Array.isArray(state.saved)) {
+          state.saved = state.saved.filter(function (item) {
+            return item.id !== messageId;
+          });
+        }
+        renderSidePanel();
+        renderMessages();
+        pushToast('Removed from saved.', 'success');
+      } catch (error) {
+        handleApiFailure(error, 'Could not update saved messages.');
+      }
+    }
+
+    async function togglePin(messageId) {
+      if (!messageId || state.view !== 'guild') return;
+      var message = findActiveMessage(messageId);
+      if (!message) return;
+      var pinned = !!message.pinned;
+      try {
+        if (pinned) {
+          await api('/api/messages/' + encodeURIComponent(messageId) + '/pin', { method: 'DELETE' });
+          message.pinned = false;
+          renderMessages();
+          if (state.sidePanel === 'pins') loadPins();
+          pushToast('Unpinned message.', 'success');
+        } else {
+          var result = await api('/api/messages/' + encodeURIComponent(messageId) + '/pin', { method: 'PUT' });
+          if (result && result.message) upsertMessage(result.message, false);
+          else {
+            message.pinned = true;
+            renderMessages();
+          }
+          if (state.sidePanel === 'pins') loadPins();
+          pushToast('Pinned message.', 'success');
+        }
+      } catch (error) {
+        handleApiFailure(error, 'Could not update pinned messages.');
+      }
+    }
+
+    async function unpinFromPanel(messageId) {
+      if (!messageId || state.view !== 'guild') return;
+      try {
+        await api('/api/messages/' + encodeURIComponent(messageId) + '/pin', { method: 'DELETE' });
+        var message = findActiveMessage(messageId);
+        if (message) message.pinned = false;
+        if (Array.isArray(state.pins)) {
+          state.pins = state.pins.filter(function (pin) {
+            return pin.id !== messageId;
+          });
+        }
+        renderSidePanel();
+        renderMessages();
+        pushToast('Unpinned message.', 'success');
+      } catch (error) {
+        handleApiFailure(error, 'Could not update pinned messages.');
+      }
+    }
+
+    async function togglePollVote(messageId, index) {
+      if (!messageId || !isFinite(index)) return;
+      var message = findActiveMessage(messageId);
+      if (!message || !message.poll) return;
+      var myVote = message.poll.myVote;
+      var remove = myVote !== null && myVote !== undefined && Number(myVote) === index;
+      try {
+        var result = await api('/api/messages/' + encodeURIComponent(messageId) + '/poll/vote', {
+          method: 'POST',
+          body: { optionIndex: index, remove: remove },
+        });
+        if (result && result.message) {
+          upsertMessage(result.message, false);
+        } else if (state.activeChannelId) {
+          loadMessages(state.activeChannelId);
+        }
+        renderMessages();
+      } catch (error) {
+        handleApiFailure(error, 'Could not record the vote.');
+      }
+    }
+
+    function setReplyTarget(messageId) {
+      var message = findActiveMessage(messageId);
+      if (!message || state.view !== 'guild') return;
+      var author = authorFor(message);
+      state.replyTarget = {
+        id: message.id,
+        authorName: memberLabel(author),
+        content: String(message.content || '').slice(0, 90),
+      };
+      state.reactionPickerFor = null;
+      renderMessages();
+      renderComposer();
+      var input = $('[data-composer-input]');
+      if (input) input.focus();
+    }
+
+    function cancelReply() {
+      state.replyTarget = null;
+      renderComposer();
+    }
+
+    function scrollToMessage(messageId) {
+      if (!messageId || !messageScroll) return false;
+      var nodes = messageScroll.querySelectorAll('[data-message-id]');
+      var node = null;
+      for (var i = 0; i < nodes.length; i += 1) {
+        if (nodes[i].getAttribute('data-message-id') === String(messageId)) {
+          node = nodes[i];
+          break;
+        }
+      }
+      if (!node) return false;
+      node.classList.add('highlight');
+      if (node.scrollIntoView) node.scrollIntoView({ block: 'center' });
+      setTimeout(function () {
+        node.classList.remove('highlight');
+      }, 1800);
+      return true;
+    }
+
+    function closeSidePanel() {
+      state.sidePanel = null;
+      state.threadParentId = null;
+      state.threadData = null;
+      state.threadError = '';
+      state.sidePanelError = '';
+      state.reactionPickerFor = null;
+      renderChatHeader();
+      renderSidePanel();
+    }
+
+    function openSidePanel(kind) {
+      if (!kind) return;
+      if (state.sidePanel === kind && kind !== 'thread') {
+        closeSidePanel();
+        return;
+      }
+      if (kind === 'pins' && (state.view !== 'guild' || !state.activeChannelId)) return;
+      if (kind === 'search' && state.view !== 'guild' && state.view !== 'dms') return;
+      state.sidePanel = kind;
+      state.sidePanelError = '';
+      state.reactionPickerFor = null;
+      if (kind === 'pins') loadPins();
+      else if (kind === 'saved') loadSaved();
+      else if (kind === 'search') {
+        renderChatHeader();
+        renderSidePanel();
+        if (state.searchQuery) runSearch(state.searchQuery);
+        setTimeout(function () {
+          var input = $('[data-panel-search-input]');
+          if (input) input.focus();
+        }, 0);
+        return;
+      }
+      renderChatHeader();
+      renderSidePanel();
+    }
+
+    function openThread(parentId) {
+      if (!parentId || state.view !== 'guild') return;
+      if (state.sidePanel === 'thread' && state.threadParentId === parentId) {
+        closeSidePanel();
+        return;
+      }
+      state.sidePanel = 'thread';
+      state.sidePanelError = '';
+      state.threadParentId = parentId;
+      state.threadData = null;
+      state.threadError = '';
+      state.reactionPickerFor = null;
+      loadThread(parentId);
+      renderChatHeader();
+      renderSidePanel();
+    }
+
+    async function loadPins() {
+      var channelId = state.activeChannelId;
+      if (!channelId) return;
+      state.pins = null;
+      state.sidePanelError = '';
+      renderSidePanel();
+      try {
+        var data = await api('/api/channels/' + encodeURIComponent(channelId) + '/pins');
+        if (state.sidePanel !== 'pins' || state.activeChannelId !== channelId) return;
+        state.pins = Array.isArray(data.pins) ? data.pins : [];
+        renderSidePanel();
+      } catch (error) {
+        if (error && error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        if (state.sidePanel === 'pins' && state.activeChannelId === channelId) {
+          state.sidePanelError = (error && error.message) || 'Could not load pinned messages.';
+          state.pins = [];
+          renderSidePanel();
+        }
+      }
+    }
+
+    async function loadSaved() {
+      state.saved = null;
+      state.sidePanelError = '';
+      renderSidePanel();
+      try {
+        var data = await api('/api/saved');
+        if (state.sidePanel !== 'saved') return;
+        state.saved = Array.isArray(data.saved) ? data.saved : [];
+        var nextSaved = {};
+        state.saved.forEach(function (item) {
+          if (item && item.id) nextSaved[item.id] = true;
+        });
+        state.savedIds = nextSaved;
+        renderSidePanel();
+        renderMessages();
+      } catch (error) {
+        if (error && error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        if (state.sidePanel === 'saved') {
+          state.sidePanelError = (error && error.message) || 'Could not load saved messages.';
+          state.saved = [];
+          renderSidePanel();
+        }
+      }
+    }
+
+    async function runSearch(query) {
+      var text = String(query || '').trim();
+      state.searchQuery = text;
+      state.searchError = '';
+      if (text.length < 2) {
+        state.searchResults = null;
+        state.searchLoading = false;
+        state.searchError = 'Type at least two letters to search.';
+        renderSidePanel();
+        return;
+      }
+      state.searchLoading = true;
+      state.searchResults = null;
+      renderSidePanel();
+      try {
+        var data = await api('/api/search/messages?q=' + encodeURIComponent(text));
+        if (state.sidePanel !== 'search' || state.searchQuery !== text) return;
+        state.searchResults = Array.isArray(data.results) ? data.results : [];
+        state.searchLoading = false;
+        renderSidePanel();
+      } catch (error) {
+        if (error && error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        if (state.sidePanel === 'search' && state.searchQuery === text) {
+          state.searchLoading = false;
+          state.searchResults = [];
+          state.searchError = (error && error.message) || 'Search failed.';
+          renderSidePanel();
+        }
+      }
+    }
+
+    async function loadThread(parentId) {
+      if (!parentId) return;
+      state.threadError = '';
+      try {
+        var data = await api('/api/messages/' + encodeURIComponent(parentId) + '/replies');
+        if (state.sidePanel !== 'thread' || state.threadParentId !== parentId) return;
+        if (data.parent && data.parent.author) rememberAuthor(data.parent.author);
+        (data.replies || []).forEach(function (reply) {
+          if (reply && reply.author) rememberAuthor(reply.author);
+        });
+        state.threadData = {
+          parent: data.parent || null,
+          replies: Array.isArray(data.replies) ? data.replies : [],
+        };
+        state.threadError = '';
+        renderSidePanel();
+      } catch (error) {
+        if (error && error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        if (state.sidePanel === 'thread' && state.threadParentId === parentId) {
+          state.threadData = { parent: null, replies: [] };
+          state.threadError = (error && error.message) || 'Could not load the thread.';
+          renderSidePanel();
+        }
+      }
+    }
+
+    async function sendThreadReply(form) {
+      if (!form) return;
+      var input = form.querySelector('[data-thread-input]');
+      if (!input) return;
+      var content = input.value.trim();
+      if (!content) {
+        pushToast('Write a reply first.', 'error');
+        return;
+      }
+      if (state.sidePanel !== 'thread' || !state.threadParentId || !state.activeChannelId) return;
+      if (state.flags.canSend === false) {
+        pushToast('You cannot send messages in this channel.', 'error');
+        return;
+      }
+      var parentId = state.threadParentId;
+      var channelId = state.activeChannelId;
+      var button = form.querySelector('button[type="submit"]');
+      if (button) button.disabled = true;
+      try {
+        var result = await api('/api/channels/' + encodeURIComponent(channelId) + '/messages', {
+          method: 'POST',
+          body: { content: content, replyTo: parentId },
+        });
+        input.value = '';
+        if (result && result.message) {
+          if (result.message.author) rememberAuthor(result.message.author);
+          upsertMessage(result.message, false);
+        }
+        state.threadData = null;
+        state.threadError = '';
+        renderMessages();
+        await loadThread(parentId);
+      } catch (error) {
+        if (button) button.disabled = false;
+        handleApiFailure(error, 'Could not send the reply.');
+      }
+    }
+
+    function jumpToMessage(messageId, channelId, dmId) {
+      if (!messageId) return;
+      state.sidePanel = null;
+      state.threadParentId = null;
+      state.threadData = null;
+      state.sidePanelError = '';
+      state.pendingJumpId = messageId;
+      state.pendingJumpChannel = channelId || null;
+      state.pendingJumpDm = dmId || null;
+      renderChatHeader();
+      renderSidePanel();
+      if (dmId) {
+        if (findDmEntry(dmId)) openDm(dmId);
+        else {
+          loadDms().then(function () {
+            if (findDmEntry(dmId)) openDm(dmId);
+            else {
+              state.pendingJumpId = null;
+              pushToast('Could not open that direct message.', 'error');
+            }
+          });
+        }
+        return;
+      }
+      if (channelId) {
+        selectChannel(channelId);
+        return;
+      }
+      state.pendingJumpId = null;
+    }
+
+    function mergeOlderMessages(current, older) {
+      var seen = {};
+      var combined = [];
+      older.concat(current).forEach(function (message) {
+        if (!message || !message.id || seen[message.id]) return;
+        seen[message.id] = true;
+        combined.push(message);
+      });
+      combined.sort(function (left, right) {
+        return Number(left.createdAt || 0) - Number(right.createdAt || 0);
+      });
+      return combined;
+    }
+
+    async function loadOlderUntil(messageId, kind, targetId) {
+      var list = kind === 'dm' ? state.dmMessages : state.messages;
+      var before = null;
+      list.forEach(function (message) {
+        var at = Number(message && message.createdAt ? message.createdAt : 0);
+        if (at > 0 && (before === null || at < before)) before = at;
+      });
+      if (before === null) return false;
+      for (var page = 0; page < 8; page += 1) {
+        var path =
+          kind === 'dm'
+            ? '/api/dms/' + encodeURIComponent(targetId) + '/messages'
+            : '/api/channels/' + encodeURIComponent(targetId) + '/messages';
+        var data;
+        try {
+          data = await api(path + '?limit=50&before=' + encodeURIComponent(String(before)));
+        } catch (error) {
+          handleApiFailure(error, 'Could not load older messages.');
+          return false;
+        }
+        if (kind === 'dm') {
+          if (state.view !== 'dms' || state.activeDmId !== targetId) return false;
+        } else if (state.view !== 'guild' || state.activeChannelId !== targetId) {
+          return false;
+        }
+        var older = Array.isArray(data.messages) ? data.messages : [];
+        if (!older.length) return false;
+        if (kind === 'dm') {
+          older.forEach(function (message) {
+            if (message && message.author) rememberAuthor(message.author);
+          });
+          state.dmMessages = mergeOlderMessages(state.dmMessages, older);
+        } else {
+          state.messages = mergeOlderMessages(state.messages, older);
+        }
+        renderMessages();
+        if (scrollToMessage(messageId)) return true;
+        if (!data.hasMore) return false;
+        var nextBefore = null;
+        older.forEach(function (message) {
+          var at = Number(message && message.createdAt ? message.createdAt : 0);
+          if (at > 0 && (nextBefore === null || at < nextBefore)) nextBefore = at;
+        });
+        if (nextBefore === null || nextBefore >= before) return false;
+        before = nextBefore;
+      }
+      return false;
+    }
+
+    function appendPanelAttachments(row, attachments) {
+      if (!Array.isArray(attachments) || !attachments.length) return;
+      var wrap = el('div', 'panel-attachments');
+      attachments.forEach(function (attachment) {
+        if (attachment) wrap.appendChild(attachmentNode(attachment));
+      });
+      if (wrap.childNodes.length) row.appendChild(wrap);
+    }
+
+    function renderSidePanel() {
+      var panel = $('[data-side-panel]');
+      if (!panel) return;
+      panel.textContent = '';
+      if (!state.sidePanel) {
+        panel.hidden = true;
+        return;
+      }
+      panel.hidden = false;
+      var titles = { pins: 'Pinned messages', saved: 'Saved messages', search: 'Search', thread: 'Thread' };
+      var head = el('header', 'side-panel-head');
+      head.appendChild(el('h3', '', titles[state.sidePanel] || 'Panel'));
+      var close = el('button', 'icon-button side-panel-close', '✕');
+      close.type = 'button';
+      close.title = 'Close panel';
+      close.setAttribute('aria-label', 'Close panel');
+      close.setAttribute('data-close-panel', '');
+      head.appendChild(close);
+      panel.appendChild(head);
+      var body = el('div', 'side-panel-body');
+      panel.appendChild(body);
+      var kind = state.sidePanel;
+      if (kind === 'pins') {
+        if (!activeChannel()) {
+          body.appendChild(el('div', 'panel-empty', 'Pick a text channel to see pins.'));
+          return;
+        }
+        if (state.sidePanelError) {
+          body.appendChild(el('div', 'panel-error', state.sidePanelError));
+          return;
+        }
+        if (state.pins === null) {
+          body.appendChild(el('div', 'panel-empty', 'Loading pins…'));
+          return;
+        }
+        if (!state.pins.length) {
+          body.appendChild(el('div', 'panel-empty', 'No pinned messages in this channel yet.'));
+          return;
+        }
+        body.appendChild(el('div', 'panel-sub', 'Pinned in #' + ((activeChannel() && activeChannel().name) || 'channel')));
+        state.pins.forEach(function (pin) {
+          var row = el('div', 'panel-item');
+          var meta = el('div', 'panel-item-meta');
+          var author = el('span', 'panel-item-author', pin.authorName || 'Someone');
+          if (pin.authorColor) author.style.color = safeColor(pin.authorColor);
+          meta.appendChild(author);
+          var ts = formatTime(pin.pinnedAt || pin.createdAt);
+          if (ts) meta.appendChild(el('span', 'timestamp', ts));
+          row.appendChild(meta);
+          row.appendChild(el('div', 'panel-item-content', pin.content || '(no text)'));
+          var pinAttachments = Array.isArray(pin.attachments) ? pin.attachments.slice() : [];
+          if (!pinAttachments.length && pin.mediaUrl) {
+            pinAttachments.push({
+              url: pin.mediaUrl,
+              name: pin.mediaName || 'Attachment',
+              mime: pin.mediaType || '',
+              type: pin.mediaType || '',
+              size: pin.mediaSize || 0,
+            });
+          }
+          appendPanelAttachments(row, pinAttachments);
+          var actions = el('div', 'panel-item-actions');
+          var jump = el('button', 'button ghost small', 'Jump');
+          jump.type = 'button';
+          jump.setAttribute('data-jump-message-id', pin.id);
+          jump.setAttribute('data-jump-channel', pin.channelId || state.activeChannelId || '');
+          actions.appendChild(jump);
+          if (state.flags.canPin === true) {
+            var unpin = el('button', 'button ghost small', 'Unpin');
+            unpin.type = 'button';
+            unpin.setAttribute('data-unpin-pin', pin.id);
+            actions.appendChild(unpin);
+          }
+          row.appendChild(actions);
+          body.appendChild(row);
+        });
+        return;
+      }
+      if (kind === 'saved') {
+        if (state.sidePanelError) {
+          body.appendChild(el('div', 'panel-error', state.sidePanelError));
+          return;
+        }
+        if (state.saved === null) {
+          body.appendChild(el('div', 'panel-empty', 'Loading saved messages…'));
+          return;
+        }
+        if (!state.saved.length) {
+          body.appendChild(el('div', 'panel-empty', 'No saved messages yet. Use Save on any message.'));
+          return;
+        }
+        state.saved.forEach(function (item) {
+          var row = el('div', 'panel-item');
+          var meta = el('div', 'panel-item-meta');
+          meta.appendChild(el('span', 'panel-item-author', item.authorName || 'Someone'));
+          var where = item.dmId
+            ? item.dmName || 'Direct message'
+            : (item.guildName ? item.guildName + ' · ' : '') + '#' + (item.channelName || 'channel');
+          meta.appendChild(el('span', 'panel-item-place', where));
+          row.appendChild(meta);
+          row.appendChild(el('div', 'panel-item-content', item.content || '(no text)'));
+          appendPanelAttachments(row, item.attachments);
+          var ts = formatTime(item.createdAt);
+          if (ts) row.appendChild(el('div', 'panel-item-time', ts));
+          var actions = el('div', 'panel-item-actions');
+          var jump = el('button', 'button ghost small', 'Jump');
+          jump.type = 'button';
+          jump.setAttribute('data-jump-message-id', item.id);
+          jump.setAttribute('data-jump-channel', item.channelId || '');
+          jump.setAttribute('data-jump-dm', item.dmId || '');
+          actions.appendChild(jump);
+          var remove = el('button', 'button ghost small', 'Remove');
+          remove.type = 'button';
+          remove.setAttribute('data-unsave-message', item.id);
+          remove.setAttribute('data-unsave-dm', item.dmId ? '1' : '0');
+          actions.appendChild(remove);
+          row.appendChild(actions);
+          body.appendChild(row);
+        });
+        return;
+      }
+      if (kind === 'search') {
+        var searchForm = el('form', 'panel-search');
+        searchForm.setAttribute('data-panel-search-form', '');
+        var searchInput = el('input');
+        searchInput.type = 'search';
+        searchInput.placeholder = 'Search messages';
+        searchInput.maxLength = 100;
+        searchInput.setAttribute('aria-label', 'Search messages');
+        searchInput.setAttribute('data-panel-search-input', '');
+        searchInput.value = state.searchQuery || '';
+        var searchSubmit = el('button', 'button small', 'Go');
+        searchSubmit.type = 'submit';
+        searchForm.appendChild(searchInput);
+        searchForm.appendChild(searchSubmit);
+        body.appendChild(searchForm);
+        if (state.searchLoading) {
+          body.appendChild(el('div', 'panel-empty', 'Searching…'));
+          return;
+        }
+        if (state.searchError) {
+          body.appendChild(el('div', 'panel-error', state.searchError));
+          return;
+        }
+        if (state.searchResults === null) {
+          body.appendChild(el('div', 'panel-empty', 'Search channels and direct messages.'));
+          return;
+        }
+        if (!state.searchResults.length) {
+          body.appendChild(el('div', 'panel-empty', 'No messages matched “' + (state.searchQuery || '') + '”.'));
+          return;
+        }
+        state.searchResults.forEach(function (result) {
+          var row = el('div', 'panel-item');
+          var meta = el('div', 'panel-item-meta');
+          var resultAuthor = result.author || {};
+          meta.appendChild(
+            el('span', 'panel-item-author', resultAuthor.displayName || resultAuthor.username || 'Someone'),
+          );
+          var where = result.dmId
+            ? 'Direct message'
+            : (result.guildName ? result.guildName + ' · ' : '') + '#' + (result.channelName || 'channel');
+          meta.appendChild(el('span', 'panel-item-place', where));
+          row.appendChild(meta);
+          row.appendChild(el('div', 'panel-item-content', result.content || '(no text)'));
+          var ts = formatTime(result.createdAt);
+          if (ts) row.appendChild(el('div', 'panel-item-time', ts));
+          var actions = el('div', 'panel-item-actions');
+          var jump = el('button', 'button ghost small', 'Jump');
+          jump.type = 'button';
+          jump.setAttribute('data-jump-message-id', result.id);
+          jump.setAttribute('data-jump-channel', result.channelId || '');
+          jump.setAttribute('data-jump-dm', result.dmId || '');
+          actions.appendChild(jump);
+          row.appendChild(actions);
+          body.appendChild(row);
+        });
+        return;
+      }
+      if (kind === 'thread') {
+        if (state.threadError) {
+          body.appendChild(el('div', 'panel-error', state.threadError));
+          return;
+        }
+        if (!state.threadData) {
+          body.appendChild(el('div', 'panel-empty', 'Loading thread…'));
+          return;
+        }
+        var parentId = state.threadParentId;
+        var parent = findActiveMessage(parentId) || state.threadData.parent || null;
+        if (parent) body.appendChild(messageNode(parent, true));
+        var replies = [];
+        var seen = {};
+        var addReply = function (item) {
+          if (item && item.id && !seen[item.id]) {
+            seen[item.id] = true;
+            replies.push(item);
+          }
+        };
+        (state.threadData.replies || []).forEach(addReply);
+        state.messages.forEach(function (message) {
+          if (message && message.replyTo && message.replyTo.id === parentId) addReply(message);
+        });
+        body.appendChild(el('div', 'panel-sub', replies.length + ' repl' + (replies.length === 1 ? 'y' : 'ies')));
+        if (!replies.length) body.appendChild(el('div', 'panel-empty', 'No replies yet. Start the thread.'));
+        replies.forEach(function (reply) {
+          body.appendChild(messageNode(reply, true));
+        });
+        if (state.flags.canSend === false) {
+          body.appendChild(el('div', 'panel-empty', 'You cannot send messages in this channel.'));
+          return;
+        }
+        var threadForm = el('form', 'thread-composer');
+        threadForm.setAttribute('data-thread-form', '');
+        var threadInput = el('textarea');
+        threadInput.rows = 2;
+        threadInput.maxLength = 4000;
+        threadInput.placeholder = 'Reply in thread';
+        threadInput.setAttribute('aria-label', 'Reply in thread');
+        threadInput.setAttribute('data-thread-input', '');
+        var threadSend = el('button', 'button small', 'Reply');
+        threadSend.type = 'submit';
+        threadForm.appendChild(threadInput);
+        threadForm.appendChild(threadSend);
+        panel.appendChild(threadForm);
+      }
+    }
+
+    function refreshMessagePanels() {
+      if (state.sidePanel !== 'thread') return;
+      var draftInput = $('[data-thread-input]');
+      var draft = draftInput ? draftInput.value : '';
+      var hadFocus = draftInput && document.activeElement === draftInput;
+      renderSidePanel();
+      if (!draft) return;
+      var nextInput = $('[data-thread-input]');
+      if (!nextInput) return;
+      nextInput.value = draft;
+      if (hadFocus) {
+        nextInput.focus();
+        try {
+          nextInput.setSelectionRange(draft.length, draft.length);
+        } catch (error) {
+          /* selection is optional */
+        }
+      }
+    }
+
     function renderAll() {
       renderGuildRail();
       renderChannels();
@@ -3932,6 +5051,7 @@
       renderUser();
       renderComposer();
       renderUploads();
+      renderSidePanel();
       renderVoicePanel();
       renderCallBanner();
     }
@@ -3982,7 +5102,27 @@
         renderMessages();
         renderComposer();
         markRead(channelId);
-        scrollToBottom();
+        if (state.pendingJumpId && state.pendingJumpChannel === channelId) {
+          var pendingChannelJump = state.pendingJumpId;
+          state.pendingJumpId = null;
+          state.pendingJumpChannel = null;
+          state.pendingJumpDm = null;
+          if (!scrollToMessage(pendingChannelJump)) {
+            if (page.hasMore) {
+              loadOlderUntil(pendingChannelJump, 'channel', channelId).then(function (found) {
+                if (!found) {
+                  pushToast('That message is older than the loaded history.', 'error');
+                  scrollToBottom();
+                }
+              });
+            } else {
+              pushToast('That message is not in the loaded history.', 'error');
+              scrollToBottom();
+            }
+          }
+        } else {
+          scrollToBottom();
+        }
       } catch (error) {
         if (error.status === 401) {
           window.location.href = '/login';
@@ -4004,16 +5144,29 @@
           }
         }
         if (index >= 0) {
+          var previousMessage = state.messages[index];
           var merged = {};
-          Object.keys(state.messages[index]).forEach(function (key) {
-            merged[key] = state.messages[index][key];
+          Object.keys(previousMessage).forEach(function (key) {
+            merged[key] = previousMessage[key];
           });
           Object.keys(message).forEach(function (key) {
             merged[key] = message[key];
           });
+          if (merged.poll && previousMessage.poll) {
+            merged.poll = mergePollState(previousMessage.poll, merged.poll);
+          }
           state.messages[index] = merged;
         } else {
           state.messages.push(message);
+          if (message.replyTo && message.replyTo.id) {
+            for (var replyIndex = 0; replyIndex < state.messages.length; replyIndex += 1) {
+              var parentMessage = state.messages[replyIndex];
+              if (parentMessage && parentMessage.id === message.replyTo.id) {
+                parentMessage.replyCount = Number(parentMessage.replyCount || 0) + 1;
+                break;
+              }
+            }
+          }
         }
         renderMessages();
         if (scroll) scrollToBottom();
@@ -4111,8 +5264,20 @@
     function selectChannel(channelId) {
       var found = findChannel(channelId);
       if (!found) return;
+      if (state.pendingJumpChannel && state.pendingJumpChannel !== channelId) {
+        state.pendingJumpId = null;
+        state.pendingJumpChannel = null;
+        state.pendingJumpDm = null;
+      }
       state.activeGuildId = found.guild.id;
       state.activeChannelId = channelId;
+      state.replyTarget = null;
+      state.reactionPickerFor = null;
+      if (state.sidePanel === 'pins' || state.sidePanel === 'thread') {
+        state.sidePanel = null;
+        state.threadParentId = null;
+        state.threadData = null;
+      }
       state.messages = [];
       state.flags = {};
       history.replaceState(null, '', '/app?channel=' + encodeURIComponent(channelId));
@@ -4188,17 +5353,42 @@
             notifyIncoming(memberLabel(notifyAuthor), String(data.message.content || '').slice(0, 100) || 'New message');
           }
           upsertMessage(data.message, true);
+          if (
+            state.sidePanel === 'thread' &&
+            data.message.channelId === state.activeChannelId &&
+            data.message.replyTo &&
+            data.message.replyTo.id === state.threadParentId
+          ) {
+            refreshMessagePanels();
+          }
         }
         return;
       }
       if (data.type === 'message:update') {
-        if (data.message) upsertMessage(data.message, false);
+        if (data.message) {
+          upsertMessage(data.message, false);
+          if (
+            state.sidePanel === 'thread' &&
+            data.message.channelId === state.activeChannelId &&
+            (data.message.id === state.threadParentId ||
+              (data.message.replyTo && data.message.replyTo.id === state.threadParentId))
+          ) {
+            refreshMessagePanels();
+          }
+        }
         return;
       }
       if (data.type === 'message:delete') {
         removeMessage(data.messageId, data.channelId);
         if (data.channelId && data.latestAt !== undefined) {
           state.channelMeta[data.channelId] = data.latestAt;
+        }
+        if (
+          data.channelId === state.activeChannelId &&
+          state.sidePanel === 'thread' &&
+          data.messageId === state.threadParentId
+        ) {
+          refreshMessagePanels();
         }
         return;
       }
@@ -4227,6 +5417,9 @@
           }
         });
         renderMessages();
+        if (state.sidePanel === 'pins' && (!data.channelId || data.channelId === state.activeChannelId)) {
+          loadPins();
+        }
         return;
       }
       if (data.type === 'typing') {
@@ -4639,13 +5832,16 @@
       try {
         var body = { content: content };
         if (mediaIds.length) body.mediaIds = mediaIds;
+        if (state.replyTarget) body.replyTo = state.replyTarget.id;
         var result = await api('/api/channels/' + encodeURIComponent(channel.id) + '/messages', {
           method: 'POST',
           body: body,
         });
         input.value = '';
         state.uploads = [];
+        state.replyTarget = null;
         renderUploads();
+        renderComposer();
         setComposerHint('');
         if (result && result.message) upsertMessage(result.message, true);
       } catch (error) {
@@ -4677,6 +5873,144 @@
         if (deleteMsgButton) {
           event.preventDefault();
           deleteMessageById(deleteMsgButton.getAttribute('data-delete-message'));
+          return;
+        }
+        var pollToggleButton = target.closest('[data-poll-toggle]');
+        if (pollToggleButton) {
+          event.preventDefault();
+          if (state.flags.canCreatePolls !== true) return;
+          state.pollBuilderOpen = !state.pollBuilderOpen;
+          state.pollError = '';
+          if (!state.pollBuilderOpen) resetPollDraft();
+          renderPollBuilder();
+          if (state.pollBuilderOpen) {
+            var pollQuestionInput = $('[data-poll-question]');
+            if (pollQuestionInput) pollQuestionInput.focus();
+          }
+          return;
+        }
+        var pollAddOption = target.closest('[data-poll-add-option]');
+        if (pollAddOption) {
+          event.preventDefault();
+          if (state.pollOptions.length >= 10) return;
+          state.pollOptions.push('');
+          state.pollError = '';
+          renderPollBuilder();
+          var optionInputs = $all('[data-poll-option]');
+          if (optionInputs.length) optionInputs[optionInputs.length - 1].focus();
+          return;
+        }
+        var pollRemoveOption = target.closest('[data-poll-remove-option]');
+        if (pollRemoveOption) {
+          event.preventDefault();
+          if (state.pollOptions.length <= 2) return;
+          var removeIndex = Number(pollRemoveOption.getAttribute('data-poll-remove-option'));
+          if (isFinite(removeIndex) && removeIndex >= 0 && removeIndex < state.pollOptions.length) {
+            state.pollOptions.splice(removeIndex, 1);
+            state.pollError = '';
+            renderPollBuilder();
+          }
+          return;
+        }
+        var pollCancel = target.closest('[data-poll-cancel]');
+        if (pollCancel) {
+          event.preventDefault();
+          state.pollBuilderOpen = false;
+          resetPollDraft();
+          renderPollBuilder();
+          return;
+        }
+        var reactionPickerButton = target.closest('[data-reaction-picker]');
+        if (reactionPickerButton) {
+          event.preventDefault();
+          var pickerId = reactionPickerButton.getAttribute('data-reaction-picker');
+          state.reactionPickerFor = state.reactionPickerFor === pickerId ? null : pickerId;
+          renderMessages();
+          return;
+        }
+        var reactionButton = target.closest('[data-toggle-reaction]');
+        if (reactionButton) {
+          event.preventDefault();
+          toggleReaction(
+            reactionButton.getAttribute('data-toggle-reaction'),
+            reactionButton.getAttribute('data-reaction-emoji'),
+          );
+          return;
+        }
+        var saveMessageButton = target.closest('[data-toggle-save]');
+        if (saveMessageButton) {
+          event.preventDefault();
+          toggleSaveById(saveMessageButton.getAttribute('data-toggle-save'));
+          return;
+        }
+        var pinMessageButton = target.closest('[data-toggle-pin]');
+        if (pinMessageButton) {
+          event.preventDefault();
+          togglePin(pinMessageButton.getAttribute('data-toggle-pin'));
+          return;
+        }
+        var replyMessageButton = target.closest('[data-reply-message]');
+        if (replyMessageButton) {
+          event.preventDefault();
+          setReplyTarget(replyMessageButton.getAttribute('data-reply-message'));
+          return;
+        }
+        var cancelReplyButton = target.closest('[data-cancel-reply]');
+        if (cancelReplyButton) {
+          event.preventDefault();
+          cancelReply();
+          return;
+        }
+        var openThreadButton = target.closest('[data-open-thread]');
+        if (openThreadButton) {
+          event.preventDefault();
+          openThread(openThreadButton.getAttribute('data-open-thread'));
+          return;
+        }
+        var pollVoteButton = target.closest('[data-poll-vote]');
+        if (pollVoteButton) {
+          event.preventDefault();
+          togglePollVote(
+            pollVoteButton.getAttribute('data-poll-vote'),
+            Number(pollVoteButton.getAttribute('data-poll-index')),
+          );
+          return;
+        }
+        var openPanelButton = target.closest('[data-open-panel]');
+        if (openPanelButton) {
+          event.preventDefault();
+          openSidePanel(openPanelButton.getAttribute('data-open-panel'));
+          return;
+        }
+        var closePanelButton = target.closest('[data-close-panel]');
+        if (closePanelButton) {
+          event.preventDefault();
+          closeSidePanel();
+          return;
+        }
+        var jumpMessageButton = target.closest('[data-jump-message-id]');
+        if (jumpMessageButton) {
+          event.preventDefault();
+          jumpToMessage(
+            jumpMessageButton.getAttribute('data-jump-message-id'),
+            jumpMessageButton.getAttribute('data-jump-channel'),
+            jumpMessageButton.getAttribute('data-jump-dm'),
+          );
+          return;
+        }
+        var unsaveButton = target.closest('[data-unsave-message]');
+        if (unsaveButton) {
+          event.preventDefault();
+          removeSavedItem(
+            unsaveButton.getAttribute('data-unsave-message'),
+            unsaveButton.getAttribute('data-unsave-dm') === '1',
+          );
+          return;
+        }
+        var unpinButton = target.closest('[data-unpin-pin]');
+        if (unpinButton) {
+          event.preventDefault();
+          unpinFromPanel(unpinButton.getAttribute('data-unpin-pin'));
           return;
         }
         var dmRenameButton = target.closest('[data-dm-rename]');
@@ -4987,6 +6321,40 @@
         if (form && form.closest && form.closest('[data-hangout-create-form]')) {
           event.preventDefault();
           createHangout();
+          return;
+        }
+        if (form && form.closest && form.closest('[data-panel-search-form]')) {
+          event.preventDefault();
+          var searchInput = form.querySelector('[data-panel-search-input]');
+          runSearch(searchInput ? searchInput.value : '');
+          return;
+        }
+        if (form && form.closest && form.closest('[data-thread-form]')) {
+          event.preventDefault();
+          sendThreadReply(form);
+          return;
+        }
+        if (form && form.closest && form.closest('[data-poll-form]')) {
+          event.preventDefault();
+          submitPoll(form);
+        }
+      });
+
+      document.addEventListener('keydown', function (event) {
+        var target = event.target;
+        if (
+          target &&
+          target.matches &&
+          target.matches('[data-thread-input]') &&
+          event.key === 'Enter' &&
+          !event.shiftKey
+        ) {
+          event.preventDefault();
+          var form = target.closest('[data-thread-form]');
+          if (form) sendThreadReply(form);
+        }
+        if (event.key === 'Escape' && state.sidePanel && !(target && target.closest && target.closest('[data-settings-modal]'))) {
+          closeSidePanel();
         }
       });
 
@@ -4995,12 +6363,24 @@
         if (target && target.matches && target.matches('[data-hangout-name]')) {
           state.hangoutCreateName = target.value;
         }
+        if (target && target.matches && target.matches('[data-poll-question]')) {
+          state.pollQuestion = target.value;
+        }
+        if (target && target.matches && target.matches('[data-poll-option]')) {
+          var pollOptionIndex = Number(target.getAttribute('data-poll-option'));
+          if (isFinite(pollOptionIndex) && pollOptionIndex >= 0 && pollOptionIndex < state.pollOptions.length) {
+            state.pollOptions[pollOptionIndex] = target.value;
+          }
+        }
       });
 
       document.addEventListener('change', function (event) {
         var target = event.target;
         if (target && target.matches && target.matches('[data-hangout-friend]')) {
           state.hangoutCreateMembers[target.value] = !!target.checked;
+        }
+        if (target && target.matches && target.matches('[data-poll-duration]')) {
+          state.pollDuration = target.value;
         }
       });
 
@@ -5088,6 +6468,12 @@
       state.channelMeta =
         data.channelMeta && typeof data.channelMeta === 'object' ? data.channelMeta : {};
       state.initialMessages = data.initialMessages || null;
+      state.savedIds = {};
+      if (Array.isArray(data.savedIds)) {
+        data.savedIds.forEach(function (id) {
+          if (id) state.savedIds[id] = true;
+        });
+      }
       state.guilds.forEach(function (guild) {
         (guild.members || []).forEach(function (member) {
           state.membersById[member.id] = member;
