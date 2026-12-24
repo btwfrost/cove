@@ -76,6 +76,10 @@ export async function ringCallTargets({ roomId, dm, targets, user }) {
         );
         const members = new Set(memberRows.map((row) => row.user_id));
         const at = Date.now();
+        // Write every missed-call row before telling anyone, so a reader woken
+        // by one member's event cannot miss a row still being inserted for
+        // another member.
+        const recorded = [];
         for (const targetId of absent) {
           if (!members.has(targetId)) continue;
           const id = crypto.randomUUID();
@@ -87,6 +91,9 @@ export async function ringCallTargets({ roomId, dm, targets, user }) {
             targetId,
             at - 7 * 24 * 60 * 60_000,
           ]);
+          recorded.push({ targetId, id });
+        }
+        for (const { targetId, id } of recorded) {
           sendToUser(targetId, {
             type: 'dm:missed',
             dmId,

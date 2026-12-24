@@ -123,10 +123,9 @@ fn normalize_json_content_type(headers: &mut HeaderMap) {
 pub(crate) async fn security_headers(request: Request, next: Next) -> Response {
     let secure = secure_request(request.headers());
     let analytics = analytics_enabled();
-    let embed = matches!(
-        request.uri().path(),
-        "/turnstile-embed" | "/turnstile-embed.js"
-    );
+    let path = request.uri().path().to_string();
+    let embed = matches!(path.as_str(), "/turnstile-embed" | "/turnstile-embed.js");
+    let api_path = path.starts_with("/api/");
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     insert_if_missing(headers, "x-content-type-options", "nosniff");
@@ -148,7 +147,15 @@ pub(crate) async fn security_headers(request: Request, next: Next) -> Response {
         "permissions-policy",
         "microphone=(self), display-capture=(self), camera=(self), geolocation=(), payment=(), usb=()",
     );
-    let csp = csp_value(analytics, secure, &sfu_origin_from_env());
+    // API JSON responses must keep the same CSP as Node; only browser pages
+    // need the configured SFU origin in connect-src so the LiveKit client can
+    // fetch its validation endpoint and WebSocket.
+    let sfu = if api_path {
+        String::new()
+    } else {
+        sfu_origin_from_env()
+    };
+    let csp = csp_value(analytics, secure, &sfu);
     insert_if_missing(headers, "content-security-policy", &csp);
     if secure {
         insert_if_missing(
