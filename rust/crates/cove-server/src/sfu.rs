@@ -1,10 +1,10 @@
 //! SFU join tokens, ported from Node `routes/sfu.mjs` and `sfu.mjs`.
 //!
-//! Voice room state (seats, stage roles) lives in the Node rooms module
-//! (`roomSnapshotAll`, local rooms plus peer voice members) and is not ported
-//! yet: Rust has no voice/room state or multi-region voice presence. Stage
-//! tokens therefore start as listeners (`canPublish` false) until that room
-//! engine exists; voice channels always publish.
+//! Live voice room seats come from the shared Rust realtime hub (`Hub::voice`),
+//! which the realtime gateway fills on `voice:join` and stage actions. Stage
+//! tokens check those live speaker seats with Node's `sfuPublishPolicy`; voice
+//! channels always publish. Multi-region peer voice seats are not visible to
+//! this process yet, so a seat held by another region is not counted here.
 
 use crate::access::{
     channel_access, member_timeout, needs_screening, signed_user, VIEW_CHANNEL_BIT,
@@ -251,8 +251,7 @@ pub(crate) async fn sfu_token(
         Ok(_) => {}
         Err(db_error) => return db_fail(db_error, "sfu timeout check"),
     }
-    // Voice room seats stay in the Node rooms module; no remote seats here.
-    let seats: Vec<Value> = Vec::new();
+    let seats = state.realtime_hub().voice_seats(&channel_id);
     let can_publish = sfu_publish_policy(&channel_type, &seats, &user_id, SFU_MAX_STAGE_SPEAKERS);
     let room = format!("channel:{channel_id}");
     let profile: Option<(String, String)> =
@@ -367,6 +366,31 @@ mod tests {
             .map(|index| json!({"userId": format!("u{index}"), "stageRole": "speaker"}))
             .collect();
         assert!(sfu_publish_policy("stage", &eight, "u0", 8));
+    }
+
+    #[test]
+    fn stage_publish_policy_reads_live_hub_seats() {
+        use cove_realtime::{Hub, Seat};
+        let hub = Hub::new();
+        hub.voice().join(
+            "stage-1",
+            "speaker-1",
+            Seat::stage("speaker", false, false, 10),
+        );
+        hub.voice().join(
+            "stage-1",
+            "listener-1",
+            Seat::stage("listener", true, false, 11),
+        );
+        let seats = hub.voice_seats("stage-1");
+        assert!(sfu_publish_policy("stage", &seats, "speaker-1", 8));
+        assert!(!sfu_publish_policy("stage", &seats, "listener-1", 8));
+        assert!(sfu_publish_policy("voice", &seats, "anyone", 8));
+        hub.voice().update("stage-1", "listener-1", |seat| {
+            seat.stage_role = Some("speaker".into())
+        });
+        let seats = hub.voice_seats("stage-1");
+        assert!(sfu_publish_policy("stage", &seats, "listener-1", 8));
     }
 
     #[test]

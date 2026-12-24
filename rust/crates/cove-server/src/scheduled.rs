@@ -1,5 +1,5 @@
 //! Scheduled message storage routes, ported from Node
-//! `routes/account/scheduled.mjs`. Delivery stays in the Node worker.
+//! `routes/account/scheduled.mjs`. Delivery runs in `workers.rs`.
 
 use crate::access::{
     channel_access, channel_for, dm_for_user, is_blocked_either, member_timeout, needs_screening,

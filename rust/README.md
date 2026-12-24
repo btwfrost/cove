@@ -1,21 +1,27 @@
 # Cove Rust workspace
 
 Status: **Phase 1 and early Phase 2 in progress**. This workspace is real Rust
-code for Cove, but it does not replace the live Node server yet. The `cove-realtime`
-crate runs the WebSocket gateway with auth, limits, presence and basic frames,
-and HTTP writes share its hub to send message, reaction, pin, typing, DM,
-profile, forwarding, webhook, email-invite, hangout, guild-extra and moderation
-events. `cove-web` is a server-rendered Rust web UI served by `cove-server` on
-the same origin; it was tested live in a browser for login, bootstrap, channel
-switching, message send, DM/friends views, friend requests, settings and profile
-save, and now includes attachments, DM/friends UI, email verification and
-password reset pages. It still lacks voice controls, message edit/delete UI and
-group DM management, and the React app is still the production web client.
-`cove-desktop` is a Tauri desktop crate with pure helper logic and a `gui`
-feature that builds a Windows app shell with main window, navigation guard,
-single-instance lock, tray and update-feed checks; the Electron app is still the
-production Windows client. Voice/RTC, call rings, bot gateway, multi-region
-bus, push delivery and scheduled-message delivery are not ported.
+code for Cove, but it does not replace the live Node server yet. The
+`cove-realtime` crate runs the WebSocket gateway with auth, limits, presence,
+voice rooms, stage seats, DM/group/hangout call ringing and WebRTC signaling,
+and HTTP writes share its hub for message, reaction, pin, typing, DM, profile,
+forwarding, webhook, email-invite, hangout, guild-extra and moderation events.
+`cove-server` spawns scheduled-message delivery, renewal reminder, session
+purge and retention prune workers; encrypted Web Push sending is still not
+implemented. `cove-web` is a server-rendered Rust web UI served by
+`cove-server` on the same origin; it includes auth, attachments, DMs/friends,
+message edit/delete, group DM management, voice/stage controls, DM/group calls
+with mesh WebRTC, settings and toasts, and was tested live in a browser. It
+still lacks a hangouts view, SFU client mode, speaking-level indicator and
+soundboard button; the React app is still the production web client.
+`cove-desktop` now ports the Electron shell's main behaviors behind a `gui`
+feature: local login window with 2FA/forgot/reset, cookie session check,
+splash, native call popups, notification bridge, menus/tray, permission
+handler, update-feed check/download/SHA-512 verify/install staging and single
+instance; smoke launch passed, but login/call popups and capture were not
+visually tested and the Electron app remains the production Windows client.
+Bot gateway, multi-region bus and peer voice members, voice drift monitor and
+encrypted push delivery are still Node/not ported.
 The basic account flows are ported: password login, second factor, logout, sign-up with
 optional email verification, code resend, forgot/reset password,
 recovery-code sign-in, two-factor setup/enable/disable, email change and
@@ -64,34 +70,35 @@ are the Rust replacements in progress.
   check, per-IP handshake limit, session cookie and bot token auth, per-user and
   per-IP socket caps, 25-second ping heartbeat with session revalidation, local
   socket registry and presence, `ready` snapshot, `heartbeat:ack`, `pong`,
-  `status` and `typing` frames, close cleanup, a shared `Hub` for HTTP
-  broadcasts, and `close_user`/`close_session` with code 4401 and reason.
-  Integration tests in `tests/ws_paths.rs` cover bad Origin, signed-out close,
-  cookie auth and `ready`, heartbeat, ping, typing, status/presence, shared-hub
-  delivery, offline presence on close, invalid token, and account/session close
-  with 4401. Voice/RTC frames, call rings, bot gateway and multi-region bus are
-  not ported.
+  `status` and `typing` frames, close cleanup, shared `Hub` broadcasts and
+  `close_user`/`close_session` with 4401. Voice/call port adds `voice:join`,
+  `voice:leave`, `voice:state`, `voice:soundboard`, `voice:stage` and `rtc`
+  relay; stage seats and speaker rules; DM/group/hangout call ring, 30s timeout,
+  missed-call rows, call end/active events; and local voice seats exposed to
+  `sfu.rs`. 18 unit tests plus 3 `ws_paths` and 3 `voice_paths` integration
+  tests pass. Multi-region peer voice members, peer seat eviction, bot gateway,
+  encrypted ring push and voice drift monitor are not ported.
 - `crates/cove-web` — Rust web UI served by `cove-server` at `/`, `/app`,
   `/login`, `/register`, `/verify-email`, `/forgot-password`, `/reset-password`
-  and `/assets/*`: escaped server-rendered pages plus a dependency-free client
-  for auth (login, register, 2FA, email verification, password reset, logout),
-  bootstrap, channel messages, typing/read, DM list and messages with realtime
-  `dm:*` events, friends search/requests/accept/decline/remove, blocks,
-  attachment upload and rendering, and a settings dialog for profile, password
-  and theme. It was tested live in a browser against the Rust API and `/ws`
-  with no console errors. 15 unit tests, a JS syntax check and a `cove-server`
-  route test pass. Voice controls, message edit/delete UI and group DM management
-  are not added, and there is no WASM build (target not installed). The React
-  app remains the production web UI.
-- `crates/cove-desktop` — Tauri 2 desktop crate: pure Rust helpers for URL
-  parsing, launch flags, desktop prefs, Windows startup, session cookie status
-  and update-feed parsing with 11 unit tests, plus a `gui` feature with main
-  window loading the Cove app, external-link navigation guard, single-instance
-  lock, tray menu, close-to-tray, update-feed check logging and smoke exit.
-  `cargo build -p cove-desktop --features gui` builds `cove-desktop.exe`. Not
-  ported from Electron: separate login window, call popup, notification/IPC
-  bridge, screen-share picker, media permissions, app menu and installer
-  download/install. The Electron app remains the production desktop client.
+  and `/assets/*`: auth, bootstrap, channel messages, typing/read, DMs/friends
+  with blocks, attachments, message edit/delete, group DM management
+  (rename/add/remove/invite/invite-link), voice/stage panels and controls,
+  DM/group call banners with mesh WebRTC over `/api/rtc-config`, settings,
+  toasts and notifications. Live Chromium checks passed message edit and voice
+  join with no console errors. 15 unit tests, JS syntax check and route test
+  pass. Still missing: hangouts UI, SFU client mode, speaking-level indicator
+  and soundboard button; no WASM build; React app remains production.
+- `crates/cove-desktop` — Tauri 2 desktop crate with pure Rust helpers (16
+  tests) and a `gui` feature porting the Electron shell's main behavior: local
+  login window (2FA/forgot/reset), cookie session check, splash, main window,
+  native call popups, `window.coveDesktop` notification bridge, app/tray menus,
+  permission handler for microphone/camera/notifications/display capture,
+  update-feed parse/download/SHA-512 verify/silent install staging, single
+  instance, close-to-tray and smoke exit. `cargo build -p cove-desktop
+  --features gui` builds and `--smoke --hidden` exited 0. Login/splash/call
+  popups and real capture were not visually tested; screen capture uses
+  WebView2's picker; installer install was not run against a live feed. The
+  Electron app remains the production desktop client.
 - `crates/cove-server` — `axum` HTTP service (merges the realtime `/ws` route)
   with:
   - `GET /api/status`

@@ -1,0 +1,434 @@
+/* Cove desktop sign-in. No external fonts or images, so it works offline.
+   Discord Dark palette: grey surfaces, blurple actions, 4px controls. */
+
+:root {
+  --bg: #1e1f22;
+  --card: #313338;
+  --field: #1e1f22;
+  --field-border: #1e1f22;
+  --line: #3f4147;
+  --text: #f2f3f5;
+  --text-soft: #dbdee1;
+  --muted: #b5bac1;
+  --muted-2: #80848e;
+  --blurple: #5865f2;
+  --blurple-hover: #4752c4;
+  --blurple-active: #3c45a5;
+  --link: #00a8fc;
+  --danger: #fa777c;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* A `hidden` element must stay hidden: `form { display: flex }` would win. */
+[hidden] {
+  display: none !important;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 20px;
+  overflow: hidden auto;
+  background:
+    radial-gradient(80% 55% at 50% -8%, rgba(88, 101, 242, 0.2), transparent 62%),
+    var(--bg);
+  color: var(--text);
+  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.orb {
+  position: fixed;
+  border-radius: 50%;
+  filter: blur(100px);
+  opacity: 0.55;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.orb-a {
+  width: 380px;
+  height: 380px;
+  left: -150px;
+  top: -130px;
+  background: rgba(88, 101, 242, 0.24);
+}
+
+.orb-b {
+  width: 420px;
+  height: 420px;
+  right: -170px;
+  bottom: -190px;
+  background: rgba(121, 131, 245, 0.16);
+}
+
+.shell {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 420px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 11px;
+}
+
+/* The blurple app mark: a rounded tile with four white bars. */
+.mark {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  width: 42px;
+  height: 42px;
+  padding: 9px 7px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #6570f4, #4752c4);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+
+.bar {
+  width: 4px;
+  border-radius: 2px;
+  background: #ffffff;
+  transform-origin: bottom center;
+  animation: tide 2.4s ease-in-out infinite;
+}
+
+.bar:nth-child(1) {
+  height: 9px;
+  animation-delay: 0s;
+}
+.bar:nth-child(2) {
+  height: 15px;
+  animation-delay: 0.15s;
+}
+.bar:nth-child(3) {
+  height: 21px;
+  animation-delay: 0.3s;
+}
+.bar:nth-child(4) {
+  height: 12px;
+  animation-delay: 0.45s;
+}
+
+@keyframes tide {
+  0%,
+  100% {
+    transform: scaleY(0.6);
+    opacity: 0.8;
+  }
+  45% {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.wordmark {
+  font-size: 23px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+/* The sign-in card, like the Discord login box. */
+.card {
+  border: 1px solid rgba(255, 255, 255, 0.04);
+  border-radius: 8px;
+  padding: 30px 28px 24px;
+  background: var(--card);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+h1 {
+  margin: 0;
+  text-align: center;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+
+.sub {
+  margin: 7px 0 20px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.label {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+input {
+  height: 42px;
+  padding: 0 12px;
+  border-radius: 4px;
+  border: 1px solid var(--field-border);
+  background: var(--field);
+  color: var(--text-soft);
+  font: inherit;
+  font-size: 15px;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+input::placeholder {
+  color: var(--muted-2);
+}
+
+input:hover {
+  border-color: #111214;
+}
+
+input:focus-visible {
+  border-color: var(--blurple);
+  box-shadow: 0 0 0 1px var(--blurple);
+}
+
+.bot-check {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+.bot-check iframe {
+  width: 100%;
+  height: 72px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color-scheme: dark;
+}
+
+.bot-note {
+  margin: 0;
+  text-align: center;
+  font-size: 10.5px;
+  color: var(--muted-2);
+}
+
+.bot-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--danger);
+}
+
+#code,
+#reset-code {
+  letter-spacing: 0.32em;
+  font-variant-numeric: tabular-nums;
+}
+
+.primary {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  height: 44px;
+  margin-top: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--blurple);
+  color: #ffffff;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, transform 120ms ease, opacity 120ms ease;
+}
+
+.primary:hover {
+  background: var(--blurple-hover);
+}
+
+.primary:active {
+  background: var(--blurple-active);
+  transform: translateY(1px);
+}
+
+.primary:focus-visible {
+  outline: 2px solid #a5b0ff;
+  outline-offset: 2px;
+}
+
+.primary[disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.spinner {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #ffffff;
+  animation: spin 0.7s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 4px;
+  border: 1px solid rgba(250, 119, 124, 0.35);
+  background: rgba(218, 55, 60, 0.12);
+  color: var(--danger);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.notice {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 4px;
+  border: 1px solid rgba(88, 101, 242, 0.35);
+  background: rgba(88, 101, 242, 0.12);
+  color: #c9cdfb;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.hint {
+  margin: 0 0 2px;
+  padding: 11px 12px;
+  border-radius: 4px;
+  border: 1px solid #232428;
+  background: #2b2d31;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.divider {
+  height: 1px;
+  margin: 20px 0 14px;
+  background: var(--line);
+}
+
+.alt {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+
+.link {
+  padding: 2px;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  border-radius: 4px;
+  text-underline-offset: 3px;
+}
+
+.link:hover {
+  color: #33bdfd;
+  text-decoration: underline;
+}
+
+.link:focus-visible {
+  outline: 2px solid #a5b0ff;
+  outline-offset: 2px;
+}
+
+.link.back,
+.link.forgot {
+  align-self: center;
+  margin-top: 2px;
+}
+
+.dot {
+  color: var(--muted-2);
+}
+
+.footer {
+  margin: 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted-2);
+}
+
+@media (max-height: 720px) {
+  .shell {
+    gap: 16px;
+  }
+  .card {
+    padding: 24px 22px 20px;
+  }
+  .sub {
+    margin-bottom: 16px;
+  }
+}
+
+@media (max-width: 440px) {
+  body {
+    padding: 20px 14px;
+  }
+  .card {
+    padding: 24px 20px 20px;
+    border-radius: 8px;
+  }
+  h1 {
+    font-size: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar,
+  .spinner {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}

@@ -339,6 +339,14 @@
       typingHideTimer: null,
       heartbeatTimer: null,
       reconnectTimer: null,
+      voice: null,
+      voicePresence: {},
+      pendingVoiceJoin: null,
+      rtcConfig: null,
+      remoteStreams: {},
+      call: { incoming: null, active: false, dmId: null, roomId: null },
+      editingMessage: null,
+      dmInvites: [],
     };
 
     var messageScroll = document.getElementById('message-scroll');
@@ -569,7 +577,6 @@
         list.appendChild(
           el('div', 'channel-empty', 'No conversations yet. Open a friend and choose Message to start one.'),
         );
-        return;
       }
       pending.forEach(function (entry) {
         var dm = entry.dm;
@@ -606,6 +613,26 @@
         if (entry.unread) row.appendChild(el('span', 'channel-badge', entry.unread));
         list.appendChild(row);
       });
+      if (state.dmInvites && state.dmInvites.length) {
+        list.appendChild(el('div', 'channel-section-title', 'Group invites'));
+        state.dmInvites.forEach(function (invite) {
+          var inviteRow = el('div', 'dm-request-row dm-invite-row');
+          var label = invite.groupName || 'Group';
+          if (invite.inviter) label += ' · ' + memberLabel(invite.inviter);
+          inviteRow.appendChild(el('span', 'dm-row-name', label));
+          var actions = el('div', 'dm-invite-actions');
+          var accept = el('button', 'button small', 'Join');
+          accept.type = 'button';
+          accept.setAttribute('data-dm-invite-accept', invite.id);
+          var decline = el('button', 'button ghost small', 'Decline');
+          decline.type = 'button';
+          decline.setAttribute('data-dm-invite-decline', invite.id);
+          actions.appendChild(accept);
+          actions.appendChild(decline);
+          inviteRow.appendChild(actions);
+          list.appendChild(inviteRow);
+        });
+      }
     }
 
     function renderFriendsList(list) {
@@ -773,7 +800,18 @@
         row.appendChild(el('span', 'channel-icon', channelIcon(channel.type)));
         row.appendChild(el('span', 'channel-name', channel.name || 'unnamed'));
         if (channel.type === 'voice' || channel.type === 'stage') {
-          row.appendChild(el('span', 'voice-hint', 'voice not connected'));
+          var present = state.voicePresence[channel.id]
+            ? Object.keys(state.voicePresence[channel.id]).length
+            : 0;
+          var live = !!(state.voice && state.voice.roomId === channel.id);
+          var hintText = live
+            ? 'connected'
+            : present
+              ? present + ' in ' + (channel.type === 'stage' ? 'stage' : 'voice')
+              : channel.type === 'stage'
+                ? 'stage'
+                : 'voice';
+          row.appendChild(el('span', live ? 'voice-hint live' : 'voice-hint', hintText));
         }
         list.appendChild(row);
       });
@@ -807,13 +845,89 @@
             title.appendChild(el('span', 'chat-topic', channel.topic));
           }
           if (channel.type === 'voice' || channel.type === 'stage') {
-            title.appendChild(el('span', 'chat-topic', 'Voice controls are not connected in this Rust web UI yet.'));
+            var presentCount = state.voicePresence[channel.id]
+              ? Object.keys(state.voicePresence[channel.id]).length
+              : 0;
+            title.appendChild(
+              el('span', 'chat-topic', presentCount ? presentCount + ' in this room' : 'No one is here yet'),
+            );
           }
         } else {
           title.appendChild(el('h2', '', 'No channel selected'));
         }
       }
       header.appendChild(title);
+      if (state.view === 'dms') {
+        var dmEntry = activeDmEntry();
+        var dmObj = dmEntry ? dmEntry.dm : null;
+        if (dmObj) {
+          var dmActions = el('div', 'dm-actions');
+          var dmCallRoom = 'dm:' + dmObj.id;
+          if (state.voice && state.voice.roomId === dmCallRoom) {
+            var endCallBtn = el('button', 'button ghost small', 'Leave call');
+            endCallBtn.type = 'button';
+            endCallBtn.setAttribute('data-call-end', dmObj.id);
+            dmActions.appendChild(endCallBtn);
+          } else if (dmObj.requestState !== 'pending') {
+            var callBtn = el('button', 'button small', dmObj.isGroup ? 'Group call' : 'Call');
+            callBtn.type = 'button';
+            callBtn.setAttribute('data-dm-call', dmObj.id);
+            dmActions.appendChild(callBtn);
+          }
+          if (dmObj.isGroup) {
+            var renameBtn = el('button', 'button ghost small', 'Rename');
+            renameBtn.type = 'button';
+            renameBtn.setAttribute('data-dm-rename', dmObj.id);
+            dmActions.appendChild(renameBtn);
+            var addBtn = el('button', 'button ghost small', 'Add member');
+            addBtn.type = 'button';
+            addBtn.setAttribute('data-dm-add-member', dmObj.id);
+            dmActions.appendChild(addBtn);
+            var inviteBtn = el('button', 'button ghost small', 'Invite');
+            inviteBtn.type = 'button';
+            inviteBtn.setAttribute('data-dm-invite', dmObj.id);
+            dmActions.appendChild(inviteBtn);
+            var linkBtn = el('button', 'button ghost small', 'Invite link');
+            linkBtn.type = 'button';
+            linkBtn.setAttribute('data-dm-invite-link', dmObj.id);
+            dmActions.appendChild(linkBtn);
+          }
+          if (dmActions.childNodes.length) header.appendChild(dmActions);
+          if (dmObj.isGroup && Array.isArray(dmObj.members) && dmObj.members.length) {
+            var chips = el('div', 'dm-member-chips');
+            dmObj.members.forEach(function (member) {
+              if (!member || !member.id) return;
+              rememberUser(member);
+              var chip = el('span', 'dm-member-chip');
+              var isSelf = state.user && member.id === state.user.id;
+              chip.appendChild(el('span', '', memberLabel(member) + (isSelf ? ' (you)' : '')));
+              var removeBtn = el('button', '', '✕');
+              removeBtn.type = 'button';
+              removeBtn.title = isSelf ? 'Leave group' : 'Remove ' + memberLabel(member);
+              removeBtn.setAttribute('aria-label', removeBtn.title);
+              removeBtn.setAttribute('data-dm-remove-member', member.id);
+              chip.appendChild(removeBtn);
+              chips.appendChild(chip);
+            });
+            header.appendChild(chips);
+          }
+        }
+      } else if (state.view === 'guild') {
+        var activeCh = activeChannel();
+        if (activeCh && (activeCh.type === 'voice' || activeCh.type === 'stage')) {
+          var inThisRoom = state.voice && state.voice.roomId === activeCh.id;
+          var voiceToggle = el(
+            'button',
+            'button small' + (inThisRoom ? ' ghost' : ''),
+            inThisRoom
+              ? 'Leave ' + (activeCh.type === 'stage' ? 'stage' : 'voice')
+              : 'Join ' + (activeCh.type === 'stage' ? 'stage' : 'voice'),
+          );
+          voiceToggle.type = 'button';
+          voiceToggle.setAttribute('data-voice-' + (inThisRoom ? 'leave' : 'join'), activeCh.id);
+          header.appendChild(voiceToggle);
+        }
+      }
       header.appendChild(el('div', 'chat-spacer'));
       var labels = { online: 'Connected', connecting: 'Connecting', offline: 'Offline' };
       var badge = el('span', 'connection-badge ' + state.connection, labels[state.connection] || 'Offline');
@@ -902,7 +1016,30 @@
         head.appendChild(pin);
       }
       content.appendChild(head);
-      content.appendChild(el('div', 'message-body', message.content || ''));
+      var editing = state.editingMessage && state.editingMessage.id === message.id;
+      if (editing) {
+        var editForm = el('form', 'message-edit');
+        editForm.setAttribute('data-message-edit-form', '');
+        var editArea = el('textarea');
+        editArea.value = state.editingMessage.content || '';
+        editArea.maxLength = 4000;
+        editArea.setAttribute('aria-label', 'Edit message');
+        editArea.setAttribute('data-message-edit-input', '');
+        editForm.appendChild(editArea);
+        var editActions = el('div', 'message-edit-actions');
+        var saveEdit = el('button', 'button small', 'Save');
+        saveEdit.type = 'submit';
+        saveEdit.setAttribute('data-edit-save', message.id);
+        var cancelEdit = el('button', 'button ghost small', 'Cancel');
+        cancelEdit.type = 'button';
+        cancelEdit.setAttribute('data-edit-cancel', message.id);
+        editActions.appendChild(saveEdit);
+        editActions.appendChild(cancelEdit);
+        editForm.appendChild(editActions);
+        content.appendChild(editForm);
+      } else {
+        content.appendChild(el('div', 'message-body', message.content || ''));
+      }
 
       if (Array.isArray(message.attachments) && message.attachments.length) {
         var attachments = el('div', 'attachments');
@@ -925,6 +1062,28 @@
           reactions.appendChild(chip);
         });
         if (reactions.childNodes.length) content.appendChild(reactions);
+      }
+      if (
+        !editing &&
+        state.user &&
+        author &&
+        author.id === state.user.id &&
+        message.id &&
+        !message.system &&
+        !message.pending
+      ) {
+        var messageActions = el('div', 'message-actions');
+        var editButton = el('button', 'message-action', 'Edit');
+        editButton.type = 'button';
+        editButton.setAttribute('data-edit-message', message.id);
+        editButton.setAttribute('aria-label', 'Edit message');
+        var deleteButton = el('button', 'message-action danger', 'Delete');
+        deleteButton.type = 'button';
+        deleteButton.setAttribute('data-delete-message', message.id);
+        deleteButton.setAttribute('aria-label', 'Delete message');
+        messageActions.appendChild(editButton);
+        messageActions.appendChild(deleteButton);
+        content.appendChild(messageActions);
       }
       article.appendChild(content);
       return article;
@@ -997,7 +1156,7 @@
           title = 'Channel preview';
           detail =
             channel.type === 'voice' || channel.type === 'stage'
-              ? 'Voice and stage controls are not connected in this Rust web UI yet.'
+              ? 'Use the voice panel above to join, mute, share video or screen, and manage stage speakers.'
               : 'This channel type is not connected in this Rust web UI slice yet.';
         }
         messageScroll.appendChild(emptyState(title, detail));
@@ -1119,7 +1278,11 @@
         var channel = activeChannel();
         usable = !!(channel && (channel.type === 'text' || channel.type === 'forum'));
         if (channel && (channel.type === 'voice' || channel.type === 'stage')) {
-          placeholder = 'Voice controls are not connected in this Rust web UI yet';
+          usable = false;
+          var inVoice = state.voice && state.voice.roomId === channel.id;
+          placeholder = inVoice
+            ? 'You are in this ' + (channel.type === 'stage' ? 'stage' : 'voice room') + '. Use the voice panel above.'
+            : 'Join ' + (channel.type === 'stage' ? 'the stage' : 'voice') + ' to use the call controls';
         } else if (usable) {
           placeholder = 'Message #' + (channel.name || 'channel');
         }
@@ -1243,6 +1406,7 @@
         });
         state.dmsLoaded = true;
         renderChannels();
+        loadDmInvites();
         return true;
       } catch (error) {
         if (error.status === 401) {
@@ -1627,6 +1791,1164 @@
       }
     }
 
+    function pushToast(message, kind) {
+      if (!message) return;
+      var stack = $('[data-toast-stack]');
+      if (!stack) {
+        stack = el('div', 'toast-stack');
+        stack.setAttribute('data-toast-stack', '');
+        document.body.appendChild(stack);
+      }
+      var toast = el('div', 'toast' + (kind ? ' ' + kind : ''), message);
+      stack.appendChild(toast);
+      setTimeout(function () {
+        if (toast.parentNode) toast.parentNode.removeChild(toast);
+      }, 5200);
+    }
+
+    function notifyIncoming(title, body) {
+      pushToast(body ? title + ': ' + body : title);
+      if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+        try {
+          new Notification(title, { body: body || '' });
+        } catch (error) {
+          /* notifications are optional */
+        }
+      }
+    }
+
+    /* ---------- Message edit and delete ---------- */
+
+    function activeMessageList() {
+      if (state.view === 'dms') return state.dmMessages;
+      if (state.view === 'guild') return state.messages;
+      return [];
+    }
+
+    function findActiveMessage(messageId) {
+      var list = activeMessageList();
+      for (var i = 0; i < list.length; i += 1) {
+        if (list[i] && list[i].id === messageId) return list[i];
+      }
+      return null;
+    }
+
+    function beginEditMessage(messageId) {
+      var message = findActiveMessage(messageId);
+      if (!message) return;
+      state.editingMessage = { id: messageId, content: message.content || '' };
+      renderMessages();
+      setTimeout(function () {
+        var input = $('[data-message-edit-input]');
+        if (input) {
+          input.focus();
+          try {
+            input.setSelectionRange(input.value.length, input.value.length);
+          } catch (error) {
+            /* selection is optional */
+          }
+        }
+      }, 0);
+    }
+
+    function cancelEditMessage() {
+      state.editingMessage = null;
+      renderMessages();
+    }
+
+    async function saveEditingMessage() {
+      var editing = state.editingMessage;
+      if (!editing) return;
+      var input = $('[data-message-edit-input]');
+      var content = input ? input.value : editing.content;
+      if (!String(content || '').trim()) {
+        pushToast('Message is empty.', 'error');
+        return;
+      }
+      var path = null;
+      if (state.view === 'dms' && state.activeDmId) {
+        path =
+          '/api/dms/' +
+          encodeURIComponent(state.activeDmId) +
+          '/messages/' +
+          encodeURIComponent(editing.id);
+      } else if (state.view === 'guild' && state.activeChannelId) {
+        path = '/api/messages/' + encodeURIComponent(editing.id);
+      }
+      if (!path) return;
+      try {
+        var result = await api(path, { method: 'PATCH', body: { content: content } });
+        state.editingMessage = null;
+        var updated = result && result.message;
+        if (updated) {
+          var list = activeMessageList();
+          var matched = null;
+          for (var i = 0; i < list.length; i += 1) {
+            if (list[i] && list[i].id === editing.id) {
+              Object.keys(updated).forEach(function (key) {
+                list[i][key] = updated[key];
+              });
+              matched = list[i];
+              break;
+            }
+          }
+          if (state.view === 'dms') {
+            var entry = state.activeDmId ? findDmEntry(state.activeDmId) : null;
+            if (entry && entry.dm && entry.dm.lastMessage && entry.dm.lastMessage.id === editing.id) {
+              entry.dm.lastMessage = matched || updated;
+            }
+          }
+        }
+        renderMessages();
+        renderChannels();
+      } catch (error) {
+        if (error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        pushToast(error.message || 'Could not edit the message.', 'error');
+      }
+    }
+
+    async function deleteMessageById(messageId) {
+      var message = findActiveMessage(messageId);
+      if (!message) return;
+      if (!window.confirm('Delete this message?')) return;
+      var path = null;
+      if (state.view === 'dms' && state.activeDmId) {
+        path =
+          '/api/dms/' +
+          encodeURIComponent(state.activeDmId) +
+          '/messages/' +
+          encodeURIComponent(messageId);
+      } else if (state.view === 'guild' && state.activeChannelId) {
+        path = '/api/messages/' + encodeURIComponent(messageId);
+      }
+      if (!path) return;
+      try {
+        await api(path, { method: 'DELETE' });
+        if (state.view === 'dms') {
+          state.dmMessages = state.dmMessages.filter(function (item) {
+            return item.id !== messageId;
+          });
+          var entry = state.activeDmId ? findDmEntry(state.activeDmId) : null;
+          if (entry && entry.dm && entry.dm.lastMessage && entry.dm.lastMessage.id === messageId) {
+            entry.dm.lastMessage = null;
+          }
+        } else {
+          state.messages = state.messages.filter(function (item) {
+            return item.id !== messageId;
+          });
+        }
+        state.editingMessage = null;
+        renderMessages();
+        renderChannels();
+      } catch (error) {
+        if (error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        pushToast(error.message || 'Could not delete the message.', 'error');
+      }
+    }
+
+    /* ---------- Group DM management ---------- */
+
+    async function findUserByName(rawName) {
+      var name = String(rawName || '').trim().replace(/^@/, '');
+      if (!name) throw new Error('Type a username.');
+      var data = await api('/api/users/search?q=' + encodeURIComponent(name));
+      var users = Array.isArray(data.users) ? data.users : [];
+      for (var i = 0; i < users.length; i += 1) {
+        if (String(users[i].username || '').toLowerCase() === name.toLowerCase()) return users[i];
+      }
+      if (users.length) return users[0];
+      throw new Error('No user named ' + name + ' was found.');
+    }
+
+    async function renameGroupDm(dmId) {
+      var entry = findDmEntry(dmId);
+      if (!entry || !entry.dm) return;
+      var current = entry.dm.name || '';
+      var next = window.prompt('Group name', current);
+      if (next === null) return;
+      next = next.trim();
+      if (!next) {
+        pushToast('Group name cannot be empty.', 'error');
+        return;
+      }
+      try {
+        var result = await api('/api/dms/' + encodeURIComponent(dmId), {
+          method: 'PATCH',
+          body: { name: next },
+        });
+        rememberDmPayload(result, dmId);
+        renderAll();
+        pushToast('Group renamed.', 'success');
+      } catch (error) {
+        pushToast(error.message || 'Could not rename the group.', 'error');
+      }
+    }
+
+    async function addGroupMember(dmId) {
+      var name = window.prompt('Add a friend by username');
+      if (name === null) return;
+      try {
+        var user = await findUserByName(name);
+        await api('/api/dms/' + encodeURIComponent(dmId) + '/members', {
+          method: 'POST',
+          body: { userIds: [user.id] },
+        });
+        await loadDms();
+        if (state.activeDmId === dmId) loadDmMessages(dmId);
+        renderAll();
+        pushToast(memberLabel(user) + ' was added to the group.', 'success');
+      } catch (error) {
+        pushToast(error.message || 'Could not add that person.', 'error');
+      }
+    }
+
+    async function removeGroupMember(userId) {
+      var dmId = state.activeDmId;
+      if (!dmId || !userId) return;
+      var isSelf = state.user && state.user.id === userId;
+      var entry = findDmEntry(dmId);
+      var label = isSelf ? 'Leave this group?' : 'Remove this person from the group?';
+      if (!window.confirm(label)) return;
+      try {
+        var result = await api(
+          '/api/dms/' + encodeURIComponent(dmId) + '/members/' + encodeURIComponent(userId),
+          { method: 'DELETE' },
+        );
+        if (isSelf) {
+          state.dms = state.dms.filter(function (item) {
+            return !(item.dm && item.dm.id === dmId);
+          });
+          state.activeDmId = null;
+          state.dmMessages = [];
+          history.replaceState(null, '', '/app?view=dms');
+          renderAll();
+          pushToast('You left the group.', 'success');
+          return;
+        }
+        if (result && result.dm && result.dm.id) rememberDmPayload(result, dmId);
+        await loadDms();
+        if (state.activeDmId === dmId) loadDmMessages(dmId);
+        renderAll();
+        pushToast('Member removed.', 'success');
+      } catch (error) {
+        pushToast(error.message || 'Could not remove that person.', 'error');
+      }
+    }
+
+    async function inviteToGroup(dmId) {
+      var name = window.prompt('Invite a friend by username');
+      if (name === null) return;
+      try {
+        var user = await findUserByName(name);
+        await api('/api/dms/' + encodeURIComponent(dmId) + '/invites', {
+          method: 'POST',
+          body: { userId: user.id },
+        });
+        pushToast('Invitation sent to ' + memberLabel(user) + '.', 'success');
+      } catch (error) {
+        pushToast(error.message || 'Could not send the invitation.', 'error');
+      }
+    }
+
+    async function showGroupInviteLink(dmId) {
+      try {
+        var result = await api('/api/dms/' + encodeURIComponent(dmId) + '/invite-link', {
+          method: 'POST',
+          body: {},
+        });
+        var link = (result && result.link) || {};
+        var path = link.path || (link.code ? '/dm-invite/' + link.code : '');
+        if (!path) throw new Error('The server did not return a link.');
+        var url = window.location.origin + path;
+        pushToast('Invite link: ' + url, 'success');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(
+            function () {
+              pushToast('Invite link copied.', 'success');
+            },
+            function () {
+              /* clipboard is optional */
+            },
+          );
+        }
+      } catch (error) {
+        pushToast(error.message || 'Could not create an invite link.', 'error');
+      }
+    }
+
+    async function loadDmInvites() {
+      try {
+        var data = await api('/api/dm-invites');
+        state.dmInvites = Array.isArray(data.invites) ? data.invites : [];
+        renderChannels();
+      } catch (error) {
+        state.dmInvites = [];
+      }
+    }
+
+    async function acceptDmInvite(inviteId) {
+      if (!inviteId) return;
+      try {
+        var result = await api('/api/dm-invites/' + encodeURIComponent(inviteId) + '/accept', {
+          method: 'POST',
+          body: {},
+        });
+        state.dmInvites = state.dmInvites.filter(function (invite) {
+          return invite.id !== inviteId;
+        });
+        await loadDms();
+        var dmId = result && result.dm && result.dm.id;
+        if (dmId) {
+          if (result.dm) rememberDmPayload(result, dmId);
+          openDm(dmId);
+        } else {
+          renderAll();
+        }
+      } catch (error) {
+        pushToast(error.message || 'Could not join the group.', 'error');
+      }
+    }
+
+    async function declineDmInvite(inviteId) {
+      if (!inviteId) return;
+      try {
+        await api('/api/dm-invites/' + encodeURIComponent(inviteId) + '/decline', {
+          method: 'POST',
+          body: {},
+        });
+        state.dmInvites = state.dmInvites.filter(function (invite) {
+          return invite.id !== inviteId;
+        });
+        renderChannels();
+      } catch (error) {
+        pushToast(error.message || 'Could not decline the invitation.', 'error');
+      }
+    }
+
+    /* ---------- Voice rooms and calls ---------- */
+
+    function voicePresenceFor(roomId) {
+      if (!roomId) return {};
+      if (!state.voicePresence[roomId]) state.voicePresence[roomId] = {};
+      return state.voicePresence[roomId];
+    }
+
+    function voiceUserFor(userId) {
+      if (!userId) return null;
+      if (state.usersById[userId]) return state.usersById[userId];
+      if (state.membersById[userId]) return state.membersById[userId];
+      if (state.user && state.user.id === userId) return state.user;
+      return null;
+    }
+
+    function voiceKindForRoom(roomId) {
+      if (String(roomId).indexOf('dm:') === 0) return 'dm';
+      var found = findChannel(roomId);
+      if (found && found.channel && found.channel.type === 'stage') return 'stage';
+      return 'voice';
+    }
+
+    function sendSocket(payload) {
+      if (!state.socket || state.socket.readyState !== 1) return false;
+      try {
+        state.socket.send(JSON.stringify(payload));
+        return true;
+      } catch (error) {
+        return false;
+      }
+    }
+
+    async function ensureRtcConfig() {
+      if (state.rtcConfig) return state.rtcConfig;
+      try {
+        state.rtcConfig = await api('/api/rtc-config');
+      } catch (error) {
+        state.rtcConfig = { iceServers: [] };
+      }
+      if (!state.rtcConfig || !Array.isArray(state.rtcConfig.iceServers)) {
+        state.rtcConfig = { iceServers: [] };
+      }
+      return state.rtcConfig;
+    }
+
+    function voiceRoomTitle(roomId) {
+      if (String(roomId).indexOf('dm:') === 0) {
+        var dmId = String(roomId).slice(3);
+        var entry = findDmEntry(dmId);
+        return entry && entry.dm ? dmTitle(entry.dm) : 'Direct call';
+      }
+      var found = findChannel(roomId);
+      if (found && found.channel) return '#' + (found.channel.name || 'voice');
+      return 'Voice room';
+    }
+
+    function closeVoicePeer(peerId) {
+      if (!state.voice) return;
+      var pc = state.voice.pcs[peerId];
+      if (pc) {
+        try {
+          pc.onicecandidate = null;
+          pc.ontrack = null;
+          pc.close();
+        } catch (error) {
+          /* already closed */
+        }
+        delete state.voice.pcs[peerId];
+      }
+      delete state.voice.candidates[peerId];
+      delete state.remoteStreams[peerId];
+      state.voice.peers = state.voice.peers.filter(function (id) {
+        return id !== peerId;
+      });
+    }
+
+    function cleanupLocalVoice() {
+      var voice = state.voice;
+      if (voice) {
+        Object.keys(voice.pcs || {}).forEach(function (peerId) {
+          try {
+            var pc = voice.pcs[peerId];
+            pc.onicecandidate = null;
+            pc.ontrack = null;
+            pc.close();
+          } catch (error) {
+            /* ignore */
+          }
+          delete state.remoteStreams[peerId];
+        });
+        [voice.localStream, voice.videoStream, voice.screenStream].forEach(function (stream) {
+          if (!stream) return;
+          try {
+            stream.getTracks().forEach(function (track) {
+              track.stop();
+            });
+          } catch (error) {
+            /* ignore */
+          }
+        });
+        if (voice.kind === 'dm' && voice.dmId) {
+          state.call = { incoming: null, active: false, dmId: null, roomId: null };
+        }
+      }
+      state.voice = null;
+      state.pendingVoiceJoin = null;
+    }
+
+    async function ensureLocalMedia(voice, includeVideo) {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        voice.muted = true;
+        sendSocket({ type: 'voice:state', channelId: voice.roomId, muted: true });
+        pushToast('This browser cannot open a microphone. You joined muted.', 'error');
+        return;
+      }
+      try {
+        var stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        if (state.voice !== voice) {
+          stream.getTracks().forEach(function (track) {
+            track.stop();
+          });
+          return;
+        }
+        voice.localStream = stream;
+        stream.getAudioTracks().forEach(function (track) {
+          track.enabled = !voice.muted;
+        });
+      } catch (error) {
+        voice.muted = true;
+        if (state.voice === voice) {
+          sendSocket({ type: 'voice:state', channelId: voice.roomId, muted: true });
+          pushToast('Microphone permission was not granted. You joined muted.', 'error');
+        }
+      }
+    }
+
+    function sendRtc(to, data) {
+      if (!state.voice || !state.voice.roomId || !to) return;
+      sendSocket({ type: 'rtc', to: to, channelId: state.voice.roomId, data: data });
+    }
+
+    function flushVoiceCandidates(peerId, pc) {
+      if (!state.voice) return;
+      var queue = state.voice.candidates[peerId] || [];
+      state.voice.candidates[peerId] = [];
+      queue.forEach(function (candidate) {
+        pc.addIceCandidate(candidate).catch(function () {
+          /* ignore late candidates */
+        });
+      });
+    }
+
+    function voicePeerConnection(peerId) {
+      if (!state.voice || !peerId) return null;
+      if (state.voice.pcs[peerId]) return state.voice.pcs[peerId];
+      if (typeof RTCPeerConnection === 'undefined') return null;
+      var iceServers = (state.rtcConfig && state.rtcConfig.iceServers) || [];
+      var pc = new RTCPeerConnection({ iceServers: iceServers });
+      state.voice.pcs[peerId] = pc;
+      state.voice.candidates[peerId] = [];
+      if (state.voice.localStream) {
+        state.voice.localStream.getTracks().forEach(function (track) {
+          try {
+            pc.addTrack(track, state.voice.localStream);
+          } catch (error) {
+            /* ignore */
+          }
+        });
+      }
+      if (state.voice.videoTrack && state.voice.videoStream) {
+        try {
+          pc.addTrack(state.voice.videoTrack, state.voice.videoStream);
+        } catch (error) {
+          /* ignore */
+        }
+      }
+      if (state.voice.screenTrack && state.voice.screenStream) {
+        try {
+          pc.addTrack(state.voice.screenTrack, state.voice.screenStream);
+        } catch (error) {
+          /* ignore */
+        }
+      }
+      pc.onicecandidate = function (event) {
+        if (event.candidate) {
+          sendRtc(peerId, { kind: 'ice', candidate: event.candidate });
+        }
+      };
+      pc.ontrack = function (event) {
+        var stream =
+          event.streams && event.streams[0]
+            ? event.streams[0]
+            : new MediaStream([event.track]);
+        state.remoteStreams[peerId] = stream;
+        if (state.voice) {
+          var room = voicePresenceFor(state.voice.roomId);
+          if (!room[peerId]) room[peerId] = { userId: peerId };
+          room[peerId].video = stream
+            .getVideoTracks()
+            .some(function (track) {
+              return track.readyState === 'live';
+            });
+          renderVoicePanel();
+        }
+      };
+      return pc;
+    }
+
+    async function startVoiceOffer(peerId) {
+      var pc = voicePeerConnection(peerId);
+      if (!pc) return;
+      try {
+        var offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        sendRtc(peerId, { kind: 'offer', sdp: pc.localDescription });
+      } catch (error) {
+        /* negotiation retries on the next event */
+      }
+    }
+
+    async function renegotiateVoice() {
+      if (!state.voice) return;
+      var peers = Object.keys(state.voice.pcs || {});
+      for (var i = 0; i < peers.length; i += 1) {
+        await startVoiceOffer(peers[i]);
+      }
+    }
+
+    function broadcastVoiceMediaState() {
+      if (!state.voice) return;
+      var payload = {
+        kind: 'media-state',
+        video: !!(state.voice.videoTrack || state.voice.screenTrack),
+        screen: !!state.voice.screenTrack,
+      };
+      Object.keys(state.voice.pcs || {}).forEach(function (peerId) {
+        sendRtc(peerId, payload);
+      });
+    }
+
+    async function handleRtcMessage(data) {
+      if (!state.voice || !data || data.channelId !== state.voice.roomId) return;
+      var from = String(data.from || '');
+      var payload = data.data && typeof data.data === 'object' ? data.data : null;
+      if (!from || !payload) return;
+      if (payload.kind === 'media-state') {
+        var room = voicePresenceFor(state.voice.roomId);
+        if (!room[from]) room[from] = { userId: from };
+        room[from].video = !!payload.video;
+        room[from].screen = !!payload.screen;
+        renderVoicePanel();
+        return;
+      }
+      var pc = voicePeerConnection(from);
+      if (!pc) return;
+      try {
+        if (payload.kind === 'offer' && payload.sdp) {
+          await pc.setRemoteDescription(payload.sdp);
+          flushVoiceCandidates(from, pc);
+          var answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          sendRtc(from, { kind: 'answer', sdp: pc.localDescription });
+        } else if (payload.kind === 'answer' && payload.sdp) {
+          await pc.setRemoteDescription(payload.sdp);
+          flushVoiceCandidates(from, pc);
+        } else if (payload.kind === 'ice' && payload.candidate) {
+          if (pc.remoteDescription && pc.remoteDescription.type) {
+            pc.addIceCandidate(payload.candidate).catch(function () {
+              /* ignore */
+            });
+          } else {
+            state.voice.candidates[from].push(payload.candidate);
+          }
+        }
+      } catch (error) {
+        /* a failed handshake is retried by the next offer */
+      }
+    }
+
+    async function joinVoiceRoom(roomId, opts) {
+      opts = opts || {};
+      if (!roomId) return;
+      if (state.voice && state.voice.roomId === roomId) return;
+      if (!state.socket || state.socket.readyState !== 1) {
+        showNotice('The realtime connection is not ready. Try again in a moment.');
+        return;
+      }
+      if (state.voice && state.voice.roomId) {
+        sendSocket({ type: 'voice:leave', channelId: state.voice.roomId });
+        cleanupLocalVoice();
+      }
+      var kind = opts.kind || voiceKindForRoom(roomId);
+      var dmId = opts.dmId || (String(roomId).indexOf('dm:') === 0 ? String(roomId).slice(3) : null);
+      var muted = !!opts.muted;
+      state.pendingVoiceJoin = { roomId: roomId, kind: kind, dmId: dmId, muted: muted, deafened: !!opts.deafened };
+      if (!sendSocket({ type: 'voice:join', channelId: roomId, muted: muted, deafened: !!opts.deafened })) {
+        state.pendingVoiceJoin = null;
+        showNotice('Could not send the join request.');
+        return;
+      }
+      if (kind === 'dm') {
+        state.call = { incoming: null, active: true, dmId: dmId, roomId: roomId };
+        renderCallBanner();
+        renderChatHeader();
+      }
+      setComposerHint('Joining voice…', false);
+    }
+
+    async function handleVoiceJoined(data) {
+      var pending = state.pendingVoiceJoin || {
+        roomId: data.channelId,
+        kind: voiceKindForRoom(data.channelId),
+        muted: false,
+        deafened: false,
+      };
+      state.pendingVoiceJoin = null;
+      var roomId = String(data.channelId || pending.roomId || '');
+      if (!roomId) return;
+      var kind = pending.kind || voiceKindForRoom(roomId);
+      var muted = !!pending.muted || data.stageRole === 'listener';
+      state.voice = {
+        roomId: roomId,
+        kind: kind,
+        dmId: pending.dmId || (roomId.indexOf('dm:') === 0 ? roomId.slice(3) : null),
+        muted: muted,
+        deafened: !!pending.deafened,
+        video: false,
+        screen: false,
+        stageRole: data.stageRole || null,
+        handRaised: false,
+        localStream: null,
+        videoTrack: null,
+        videoStream: null,
+        screenTrack: null,
+        screenStream: null,
+        pcs: {},
+        candidates: {},
+        peers: [],
+      };
+      var myId = state.user ? state.user.id : '';
+      var room = voicePresenceFor(roomId);
+      if (myId) {
+        room[myId] = {
+          userId: myId,
+          muted: state.voice.muted,
+          deafened: state.voice.deafened,
+          stageRole: state.voice.stageRole,
+          handRaised: false,
+          handRaisedAt: null,
+        };
+      }
+      if (Array.isArray(data.seats)) {
+        data.seats.forEach(function (seat) {
+          if (!seat || !seat.userId) return;
+          room[seat.userId] = Object.assign({ userId: seat.userId }, room[seat.userId] || {}, seat);
+        });
+      }
+      var peers = Array.isArray(data.peers) ? data.peers.slice() : [];
+      peers.forEach(function (peerId) {
+        if (!room[peerId]) room[peerId] = { userId: peerId };
+      });
+      state.voice.peers = peers;
+      if (kind === 'dm') {
+        state.call = { incoming: null, active: true, dmId: state.voice.dmId, roomId: roomId };
+      }
+      setComposerHint('', false);
+      renderAll();
+      var expected = state.voice;
+      await ensureRtcConfig();
+      if (state.voice !== expected) return;
+      await ensureLocalMedia(expected, false);
+      var voice = state.voice;
+      if (!voice || voice !== expected || voice.roomId !== roomId) return;
+      peers.forEach(function (peerId) {
+        voicePeerConnection(peerId);
+        if (myId && myId < peerId) startVoiceOffer(peerId);
+      });
+      renderAll();
+    }
+
+    function leaveVoiceRoom() {
+      var voice = state.voice;
+      if (voice && voice.roomId) {
+        sendSocket({ type: 'voice:leave', channelId: voice.roomId });
+        var room = state.voicePresence[voice.roomId];
+        if (room && state.user) delete room[state.user.id];
+      }
+      cleanupLocalVoice();
+      setComposerHint('', false);
+      renderAll();
+    }
+
+    function setVoiceMuted(muted) {
+      if (!state.voice) return;
+      if (!muted && state.voice.stageRole === 'listener') {
+        pushToast('Stage listeners cannot unmute. Ask a moderator to invite you to speak.', 'error');
+        return;
+      }
+      state.voice.muted = !!muted;
+      if (state.voice.localStream) {
+        state.voice.localStream.getAudioTracks().forEach(function (track) {
+          track.enabled = !state.voice.muted;
+        });
+      }
+      var room = voicePresenceFor(state.voice.roomId);
+      var self = state.user ? room[state.user.id] : null;
+      if (self) self.muted = state.voice.muted;
+      sendSocket({ type: 'voice:state', channelId: state.voice.roomId, muted: state.voice.muted });
+      renderVoicePanel();
+      renderChannels();
+    }
+
+    function setVoiceDeafened(deafened) {
+      if (!state.voice) return;
+      state.voice.deafened = !!deafened;
+      if (state.voice.deafened && !state.voice.muted) setVoiceMuted(true);
+      var room = voicePresenceFor(state.voice.roomId);
+      var self = state.user ? room[state.user.id] : null;
+      if (self) self.deafened = state.voice.deafened;
+      sendSocket({
+        type: 'voice:state',
+        channelId: state.voice.roomId,
+        muted: state.voice.muted,
+        deafened: state.voice.deafened,
+      });
+      renderVoicePanel();
+    }
+
+    async function toggleVoiceVideo() {
+      if (!state.voice) return;
+      var voice = state.voice;
+      if (voice.videoTrack) {
+        var oldTrack = voice.videoTrack;
+        Object.keys(voice.pcs).forEach(function (peerId) {
+          var pc = voice.pcs[peerId];
+          pc.getSenders().forEach(function (sender) {
+            if (sender.track === oldTrack) {
+              try {
+                pc.removeTrack(sender);
+              } catch (error) {
+                /* ignore */
+              }
+            }
+          });
+        });
+        oldTrack.stop();
+        if (voice.videoStream) {
+          voice.videoStream.getTracks().forEach(function (track) {
+            track.stop();
+          });
+        }
+        voice.videoTrack = null;
+        voice.videoStream = null;
+        broadcastVoiceMediaState();
+        await renegotiateVoice();
+        renderVoicePanel();
+        return;
+      }
+      if (voice.screenTrack) await stopVoiceScreen();
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        pushToast('This browser cannot open a camera.', 'error');
+        return;
+      }
+      try {
+        var stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        if (state.voice !== voice) {
+          stream.getTracks().forEach(function (track) {
+            track.stop();
+          });
+          return;
+        }
+        var track = stream.getVideoTracks()[0];
+        if (!track) throw new Error('No camera track.');
+        voice.videoTrack = track;
+        voice.videoStream = stream;
+        Object.keys(voice.pcs).forEach(function (peerId) {
+          try {
+            voice.pcs[peerId].addTrack(track, stream);
+          } catch (error) {
+            /* ignore */
+          }
+        });
+        broadcastVoiceMediaState();
+        await renegotiateVoice();
+        renderVoicePanel();
+      } catch (error) {
+        pushToast('Could not start the camera: ' + (error.message || 'permission denied'), 'error');
+      }
+    }
+
+    async function stopVoiceScreen() {
+      var voice = state.voice;
+      if (!voice || !voice.screenTrack) return;
+      var track = voice.screenTrack;
+      Object.keys(voice.pcs).forEach(function (peerId) {
+        var pc = voice.pcs[peerId];
+        pc.getSenders().forEach(function (sender) {
+          if (sender.track === track) {
+            try {
+              pc.removeTrack(sender);
+            } catch (error) {
+              /* ignore */
+            }
+          }
+        });
+      });
+      try {
+        track.stop();
+      } catch (error) {
+        /* ignore */
+      }
+      voice.screenTrack = null;
+      voice.screenStream = null;
+      voice.screen = false;
+      broadcastVoiceMediaState();
+      await renegotiateVoice();
+      renderVoicePanel();
+    }
+
+    async function toggleVoiceScreen() {
+      if (!state.voice) return;
+      var voice = state.voice;
+      if (voice.screenTrack) {
+        await stopVoiceScreen();
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        pushToast('Screen sharing is not available in this browser.', 'error');
+        return;
+      }
+      if (voice.videoTrack) await toggleVoiceVideo();
+      try {
+        var stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+        if (state.voice !== voice) {
+          stream.getTracks().forEach(function (track) {
+            track.stop();
+          });
+          return;
+        }
+        var track = stream.getVideoTracks()[0];
+        if (!track) throw new Error('No screen track.');
+        voice.screenTrack = track;
+        voice.screenStream = stream;
+        voice.screen = true;
+        track.addEventListener('ended', function () {
+          if (state.voice === voice && voice.screenTrack === track) stopVoiceScreen();
+        });
+        Object.keys(voice.pcs).forEach(function (peerId) {
+          try {
+            voice.pcs[peerId].addTrack(track, stream);
+          } catch (error) {
+            /* ignore */
+          }
+        });
+        broadcastVoiceMediaState();
+        await renegotiateVoice();
+        renderVoicePanel();
+      } catch (error) {
+        pushToast('Could not share the screen: ' + (error.message || 'permission denied'), 'error');
+      }
+    }
+
+    function voiceStageAction(action, extra) {
+      if (!state.voice) return;
+      var payload = { type: 'voice:stage', channelId: state.voice.roomId, action: action };
+      if (extra && typeof extra === 'object') {
+        Object.keys(extra).forEach(function (key) {
+          payload[key] = extra[key];
+        });
+      }
+      sendSocket(payload);
+    }
+
+    async function startDmCall(dmId) {
+      if (!dmId) return;
+      if (!state.socket || state.socket.readyState !== 1) {
+        showNotice('The realtime connection is not ready. Try again in a moment.');
+        return;
+      }
+      await joinVoiceRoom('dm:' + dmId, { kind: 'dm', dmId: dmId });
+      if (!state.voice) {
+        for (var i = 0; i < state.dms.length; i += 1) {
+          if (state.dms[i].dm && state.dms[i].dm.id === dmId) {
+            state.dms[i].dm.activeCall = { count: 1 };
+            break;
+          }
+        }
+        renderChatHeader();
+        renderChannels();
+      }
+    }
+
+    async function acceptIncomingCall(dmId) {
+      var incoming = state.call && state.call.incoming;
+      if (!incoming) return;
+      var roomId = incoming.roomId || 'dm:' + dmId;
+      state.call = { incoming: null, active: true, dmId: dmId, roomId: roomId };
+      renderCallBanner();
+      if (!findDmEntry(dmId)) {
+        await loadDms();
+      }
+      if (findDmEntry(dmId)) openDm(dmId);
+      await joinVoiceRoom(roomId, { kind: 'dm', dmId: dmId });
+    }
+
+    async function declineIncomingCall(dmId) {
+      var incoming = state.call && state.call.incoming;
+      if (!incoming) return;
+      state.call = { incoming: null, active: false, dmId: null, roomId: null };
+      renderCallBanner();
+      try {
+        await api('/api/dms/' + encodeURIComponent(dmId) + '/decline-call', {
+          method: 'POST',
+          body: {},
+        });
+        pushToast('Call declined.');
+      } catch (error) {
+        pushToast(error.message || 'Could not decline the call.', 'error');
+      }
+      renderAll();
+    }
+
+    function endActiveCall() {
+      leaveVoiceRoom();
+      state.call = { incoming: null, active: false, dmId: null, roomId: null };
+      renderAll();
+    }
+
+    function renderCallBanner() {
+      var banner = $('[data-call-banner]');
+      if (!banner) return;
+      banner.textContent = '';
+      var incoming = state.call && state.call.incoming;
+      if (incoming) {
+        banner.hidden = false;
+        var from = incoming.from || {};
+        var fromName = from.displayName || from.username || 'Someone';
+        banner.appendChild(el('div', 'call-text', 'Incoming call from ' + fromName + '…'));
+        var incomingActions = el('div', 'call-actions');
+        var accept = el('button', 'button small', 'Accept');
+        accept.type = 'button';
+        accept.setAttribute('data-call-accept', incoming.dmId);
+        var decline = el('button', 'button ghost small', 'Decline');
+        decline.type = 'button';
+        decline.setAttribute('data-call-decline', incoming.dmId);
+        incomingActions.appendChild(accept);
+        incomingActions.appendChild(decline);
+        banner.appendChild(incomingActions);
+        return;
+      }
+      if (state.voice && state.voice.kind === 'dm') {
+        banner.hidden = false;
+        banner.appendChild(el('div', 'call-text', 'In call · ' + voiceRoomTitle(state.voice.roomId)));
+        var activeActions = el('div', 'call-actions');
+        var hangup = el('button', 'button ghost small', 'End call');
+        hangup.type = 'button';
+        hangup.setAttribute('data-call-end', state.voice.dmId || '');
+        activeActions.appendChild(hangup);
+        banner.appendChild(activeActions);
+        return;
+      }
+      banner.hidden = true;
+    }
+
+    function renderVoicePanel() {
+      var panel = $('[data-voice-panel]');
+      if (!panel) return;
+      panel.textContent = '';
+      var active = state.voice;
+      var channel = activeChannel();
+      var roomId = null;
+      if (active) roomId = active.roomId;
+      else if (state.view === 'guild' && channel && (channel.type === 'voice' || channel.type === 'stage')) {
+        roomId = channel.id;
+      }
+      if (!roomId) {
+        panel.hidden = true;
+        return;
+      }
+      panel.hidden = false;
+      var joined = !!(active && active.roomId === roomId);
+      var kind = active ? active.kind : voiceKindForRoom(roomId);
+      var room = state.voicePresence[roomId] || {};
+      var head = el('div', 'voice-head');
+      var title = el(
+        'div',
+        'voice-title',
+        (kind === 'dm' ? 'Call · ' : kind === 'stage' ? 'Stage · ' : 'Voice · ') + voiceRoomTitle(roomId),
+      );
+      head.appendChild(title);
+      var controls = el('div', 'voice-controls');
+      if (joined) {
+        var muteBtn = el('button', 'voice-model' + (active.muted ? ' on' : ''), active.muted ? 'Unmute' : 'Mute');
+        muteBtn.type = 'button';
+        muteBtn.setAttribute('data-voice-mute', '');
+        muteBtn.setAttribute('aria-pressed', active.muted ? 'true' : 'false');
+        controls.appendChild(muteBtn);
+        var deafBtn = el('button', 'voice-model' + (active.deafened ? ' on' : ''), active.deafened ? 'Undeafen' : 'Deafen');
+        deafBtn.type = 'button';
+        deafBtn.setAttribute('data-voice-deafen', '');
+        controls.appendChild(deafBtn);
+        var videoBtn = el('button', 'voice-model' + (active.videoTrack ? ' on' : ''), active.videoTrack ? 'Camera off' : 'Camera');
+        videoBtn.type = 'button';
+        videoBtn.setAttribute('data-voice-video', '');
+        controls.appendChild(videoBtn);
+        var screenBtn = el('button', 'voice-model' + (active.screenTrack ? ' on' : ''), active.screenTrack ? 'Stop share' : 'Share screen');
+        screenBtn.type = 'button';
+        screenBtn.setAttribute('data-voice-screen', '');
+        controls.appendChild(screenBtn);
+        if (active.kind === 'stage') {
+          if (active.stageRole === 'listener') {
+            var handBtn = el('button', 'voice-model' + (active.handRaised ? ' on' : ''), active.handRaised ? 'Lower hand' : 'Raise hand');
+            handBtn.type = 'button';
+            handBtn.setAttribute('data-voice-stage-hand', '');
+            controls.appendChild(handBtn);
+          }
+          var roleText = active.stageRole === 'speaker' ? 'Speaker' : active.stageRole === 'listener' ? 'Listener' : 'Stage';
+          controls.appendChild(el('span', 'voice-hint', roleText));
+        }
+        var leaveBtn = el('button', 'voice-model leave', active.kind === 'dm' ? 'End call' : 'Leave');
+        leaveBtn.type = 'button';
+        leaveBtn.setAttribute('data-voice-leave', roomId);
+        controls.appendChild(leaveBtn);
+      } else {
+        var joinBtn = el('button', 'voice-model', kind === 'stage' ? 'Join stage' : 'Join voice');
+        joinBtn.type = 'button';
+        joinBtn.setAttribute('data-voice-join', roomId);
+        controls.appendChild(joinBtn);
+      }
+      head.appendChild(controls);
+      panel.appendChild(head);
+      var ids = Object.keys(room);
+      if (joined && state.user && ids.indexOf(state.user.id) === -1) ids.unshift(state.user.id);
+      if (ids.length) {
+        var participants = el('div', 'voice-participants');
+        ids.sort(function (a, b) {
+          if (state.user && a === state.user.id) return -1;
+          if (state.user && b === state.user.id) return 1;
+          return 0;
+        });
+        ids.forEach(function (userId) {
+          var info = room[userId] || { userId: userId };
+          var isSelf = state.user && userId === state.user.id;
+          if (!joined && isSelf) return;
+          var user = voiceUserFor(userId);
+          var chip = el('span', 'voice-participant' + (isSelf ? ' self' : ''));
+          chip.setAttribute('data-voice-user', userId);
+          if (info.handRaised) chip.appendChild(el('span', 'v-hand', '✋'));
+          chip.appendChild(el('span', 'v-name', (user ? memberLabel(user) : 'User') + (isSelf ? ' (you)' : '')));
+          if (active && active.kind === 'stage') {
+            var role = info.stageRole === 'speaker' ? 'Speaker' : info.stageRole === 'listener' ? 'Listener' : '';
+            if (role) chip.appendChild(el('span', 'v-role', role));
+          }
+          if (info.muted) {
+            var muteMark = el('span', 'v-muted', '🔇');
+            muteMark.title = 'Muted';
+            chip.appendChild(muteMark);
+          }
+          if (info.screen) chip.appendChild(el('span', 'v-screen', '🖥'));
+          else if (info.video) chip.appendChild(el('span', 'v-video', '🎥'));
+          if (active && active.kind === 'stage' && !isSelf) {
+            var vActions = el('span', 'v-actions');
+            if (info.stageRole === 'speaker') {
+              var toAudience = el('button', '', 'To audience');
+              toAudience.type = 'button';
+              toAudience.setAttribute('data-voice-stage-audience', userId);
+              vActions.appendChild(toAudience);
+            } else {
+              var invite = el('button', '', 'Invite');
+              invite.type = 'button';
+              invite.setAttribute('data-voice-stage-invite', userId);
+              vActions.appendChild(invite);
+            }
+            if (vActions.childNodes.length) chip.appendChild(vActions);
+          }
+          participants.appendChild(chip);
+        });
+        panel.appendChild(participants);
+      }
+      if (joined) {
+        var media = el('div', 'voice-media');
+        var localStream = active.screenStream || active.videoStream;
+        if (localStream) {
+          var localVideo = document.createElement('video');
+          localVideo.className = 'local-video';
+          localVideo.muted = true;
+          localVideo.autoplay = true;
+          localVideo.playsInline = true;
+          localVideo.srcObject = localStream;
+          media.appendChild(localVideo);
+        }
+        Object.keys(state.remoteStreams || {}).forEach(function (peerId) {
+          var stream = state.remoteStreams[peerId];
+          if (!stream) return;
+          var audio = document.createElement('audio');
+          audio.autoplay = true;
+          audio.playsInline = true;
+          audio.muted = !!active.deafened;
+          audio.srcObject = stream;
+          media.appendChild(audio);
+          var hasVideo = stream.getVideoTracks().some(function (track) {
+            return track.readyState === 'live';
+          });
+          if (hasVideo) {
+            var remoteVideo = document.createElement('video');
+            remoteVideo.className = 'remote-video';
+            remoteVideo.autoplay = true;
+            remoteVideo.muted = true;
+            remoteVideo.playsInline = true;
+            remoteVideo.srcObject = stream;
+            media.appendChild(remoteVideo);
+          }
+        });
+        if (media.childNodes.length) panel.appendChild(media);
+      }
+    }
+
     function renderAll() {
       renderGuildRail();
       renderChannels();
@@ -1636,6 +2958,8 @@
       renderUser();
       renderComposer();
       renderUploads();
+      renderVoicePanel();
+      renderCallBanner();
     }
 
     function updateMemberStatus(userId, status) {
@@ -1875,7 +3199,13 @@
       }
       if (data.type === 'message:create') {
         if (data.author) rememberAuthor(data.author);
-        if (data.message) upsertMessage(data.message, true);
+        if (data.message) {
+          if (!(state.view === 'guild' && data.message.channelId === state.activeChannelId)) {
+            var notifyAuthor = data.author || authorFor(data.message);
+            notifyIncoming(memberLabel(notifyAuthor), String(data.message.content || '').slice(0, 100) || 'New message');
+          }
+          upsertMessage(data.message, true);
+        }
         return;
       }
       if (data.type === 'message:update') {
@@ -1933,8 +3263,11 @@
         if (data.dmId === state.activeDmId && state.view === 'dms') {
           if (data.message) upsertDmMessage(data.message, true);
           markDmRead(state.activeDmId);
-        } else if (data.dmId && !findDmEntry(data.dmId)) {
-          loadDms();
+        } else {
+          if (data.message) {
+            notifyIncoming(data.author ? memberLabel(data.author) : 'New message', String(data.message.content || '').slice(0, 100) || 'New message');
+          }
+          if (data.dmId && !findDmEntry(data.dmId)) loadDms();
         }
         return;
       }
@@ -1994,6 +3327,158 @@
         }
         return;
       }
+      if (data.type === 'voice:joined') {
+        handleVoiceJoined(data).catch(function () {});
+        return;
+      }
+      if (data.type === 'voice:join') {
+        if (!data.channelId || !data.userId) return;
+        var joinedRoom = voicePresenceFor(data.channelId);
+        joinedRoom[data.userId] = Object.assign({}, joinedRoom[data.userId] || {}, {
+          userId: data.userId,
+          muted: !!data.muted,
+          deafened: !!data.deafened,
+          stageRole: data.stageRole || null,
+          handRaised: !!data.handRaised,
+          handRaisedAt: data.handRaisedAt || null,
+        });
+        if (
+          state.voice &&
+          state.voice.roomId === data.channelId &&
+          state.user &&
+          data.userId !== state.user.id
+        ) {
+          if (state.voice.peers.indexOf(data.userId) === -1) state.voice.peers.push(data.userId);
+          if (!state.voice.pcs[data.userId]) {
+            voicePeerConnection(data.userId);
+            if (state.user.id < data.userId) startVoiceOffer(data.userId);
+          }
+        }
+        renderChannels();
+        renderVoicePanel();
+        return;
+      }
+      if (data.type === 'voice:leave') {
+        if (data.channelId && data.userId && state.voicePresence[data.channelId]) {
+          delete state.voicePresence[data.channelId][data.userId];
+          if (!Object.keys(state.voicePresence[data.channelId]).length) delete state.voicePresence[data.channelId];
+        }
+        if (state.voice && state.voice.roomId === data.channelId) {
+          if (state.user && data.userId === state.user.id) cleanupLocalVoice();
+          else closeVoicePeer(data.userId);
+        }
+        renderAll();
+        return;
+      }
+      if (data.type === 'voice:state') {
+        var stateRoom = voicePresenceFor(data.channelId);
+        var stateEntry = stateRoom[data.userId] || { userId: data.userId };
+        if (typeof data.muted === 'boolean') stateEntry.muted = data.muted;
+        if (typeof data.deafened === 'boolean') stateEntry.deafened = data.deafened;
+        stateRoom[data.userId] = stateEntry;
+        if (state.voice && state.voice.roomId === data.channelId && state.user && data.userId === state.user.id) {
+          if (typeof data.muted === 'boolean') state.voice.muted = data.muted;
+          if (typeof data.deafened === 'boolean') state.voice.deafened = data.deafened;
+        }
+        renderVoicePanel();
+        renderChannels();
+        return;
+      }
+      if (data.type === 'voice:stage') {
+        var stageRoom = voicePresenceFor(data.channelId);
+        var stageEntry = stageRoom[data.userId] || { userId: data.userId };
+        if (data.stageRole !== undefined) stageEntry.stageRole = data.stageRole;
+        if (typeof data.handRaised === 'boolean') stageEntry.handRaised = data.handRaised;
+        stageEntry.handRaisedAt = data.handRaisedAt || null;
+        stageRoom[data.userId] = stageEntry;
+        if (state.voice && state.voice.roomId === data.channelId && state.user && data.userId === state.user.id) {
+          if (data.stageRole !== undefined) state.voice.stageRole = data.stageRole;
+          if (typeof data.handRaised === 'boolean') state.voice.handRaised = data.handRaised;
+          if (data.stageRole === 'listener') {
+            state.voice.muted = true;
+            if (state.voice.localStream) {
+              state.voice.localStream.getAudioTracks().forEach(function (track) {
+                track.enabled = false;
+              });
+            }
+          }
+        }
+        renderVoicePanel();
+        renderChatHeader();
+        return;
+      }
+      if (data.type === 'voice:error' || data.type === 'voice:stage-error' || data.type === 'voice:soundboard-error') {
+        var voiceError = data.message || 'Voice action failed.';
+        pushToast(voiceError, 'error');
+        if (data.type === 'voice:error' && state.pendingVoiceJoin) {
+          state.pendingVoiceJoin = null;
+          if (!state.voice) state.call = { incoming: null, active: false, dmId: null, roomId: null };
+        }
+        setComposerHint(voiceError, true);
+        renderAll();
+        return;
+      }
+      if (data.type === 'voice:soundboard') {
+        if (data.sound && data.sound.url) {
+          try {
+            var soundClip = new Audio(safeUrl(data.sound.url));
+            var soundPlay = soundClip.play();
+            if (soundPlay && soundPlay.catch) soundPlay.catch(function () {});
+          } catch (soundError) {
+            /* audio playback is optional */
+          }
+        }
+        pushToast((data.userName || 'Someone') + ' played ' + ((data.sound && data.sound.name) || 'a sound') + '.');
+        return;
+      }
+      if (data.type === 'rtc') {
+        handleRtcMessage(data).catch(function () {});
+        return;
+      }
+      if (data.type === 'dm:call') {
+        var callRoom = 'dm:' + data.dmId;
+        if (state.voice && state.voice.roomId === callRoom) return;
+        if (state.call && state.call.incoming && state.call.incoming.dmId === data.dmId) return;
+        state.call.incoming = {
+          dmId: data.dmId,
+          roomId: data.channelId || callRoom,
+          from: data.from || {},
+          at: data.at || Date.now(),
+        };
+        renderCallBanner();
+        var callerName = (data.from && (data.from.displayName || data.from.username)) || 'Someone';
+        notifyIncoming('Incoming call', callerName + ' is calling you');
+        return;
+      }
+      if (data.type === 'dm:call-end') {
+        if (state.call && state.call.incoming && state.call.incoming.dmId === data.dmId) {
+          state.call.incoming = null;
+          pushToast(data.timeout ? 'Missed call.' : 'Call ended.');
+        }
+        if (state.voice && state.voice.kind === 'dm' && state.voice.dmId === data.dmId) {
+          cleanupLocalVoice();
+        }
+        renderAll();
+        return;
+      }
+      if (data.type === 'dm:call-active') {
+        for (var di = 0; di < state.dms.length; di += 1) {
+          var activeDmEntry = state.dms[di];
+          if (activeDmEntry.dm && activeDmEntry.dm.id === data.dmId) {
+            activeDmEntry.dm.activeCall = data.active ? { count: data.count || 0 } : null;
+            break;
+          }
+        }
+        renderChannels();
+        renderChatHeader();
+        return;
+      }
+      if (data.type === 'dm:missed') {
+        var missed = data.missed || {};
+        var missedCaller = missed.caller && (missed.caller.displayName || missed.caller.username);
+        pushToast(data.group ? 'Missed group call.' : 'Missed call' + (missedCaller ? ' from ' + missedCaller : '') + '.');
+        return;
+      }
       if (data.type === 'ping') {
         sendHeartbeat();
       }
@@ -2045,6 +3530,10 @@
         if (event.code === 4403) {
           showNotice('The server refused the realtime connection.');
           return;
+        }
+        if (state.voice) {
+          cleanupLocalVoice();
+          renderAll();
         }
         if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
         state.reconnectTimer = setTimeout(connectSocket, 3000);
@@ -2128,6 +3617,144 @@
       document.addEventListener('click', function (event) {
         var target = event.target;
         if (!target || !target.closest) return;
+        var editMsgButton = target.closest('[data-edit-message]');
+        if (editMsgButton) {
+          event.preventDefault();
+          beginEditMessage(editMsgButton.getAttribute('data-edit-message'));
+          return;
+        }
+        var cancelEditButton = target.closest('[data-edit-cancel]');
+        if (cancelEditButton) {
+          event.preventDefault();
+          cancelEditMessage();
+          return;
+        }
+        var deleteMsgButton = target.closest('[data-delete-message]');
+        if (deleteMsgButton) {
+          event.preventDefault();
+          deleteMessageById(deleteMsgButton.getAttribute('data-delete-message'));
+          return;
+        }
+        var dmRenameButton = target.closest('[data-dm-rename]');
+        if (dmRenameButton) {
+          event.preventDefault();
+          renameGroupDm(dmRenameButton.getAttribute('data-dm-rename'));
+          return;
+        }
+        var dmAddButton = target.closest('[data-dm-add-member]');
+        if (dmAddButton) {
+          event.preventDefault();
+          addGroupMember(dmAddButton.getAttribute('data-dm-add-member'));
+          return;
+        }
+        var dmInviteButton = target.closest('[data-dm-invite]');
+        if (dmInviteButton) {
+          event.preventDefault();
+          inviteToGroup(dmInviteButton.getAttribute('data-dm-invite'));
+          return;
+        }
+        var dmInviteLinkButton = target.closest('[data-dm-invite-link]');
+        if (dmInviteLinkButton) {
+          event.preventDefault();
+          showGroupInviteLink(dmInviteLinkButton.getAttribute('data-dm-invite-link'));
+          return;
+        }
+        var dmRemoveButton = target.closest('[data-dm-remove-member]');
+        if (dmRemoveButton) {
+          event.preventDefault();
+          removeGroupMember(dmRemoveButton.getAttribute('data-dm-remove-member'));
+          return;
+        }
+        var dmInviteAcceptButton = target.closest('[data-dm-invite-accept]');
+        if (dmInviteAcceptButton) {
+          event.preventDefault();
+          acceptDmInvite(dmInviteAcceptButton.getAttribute('data-dm-invite-accept'));
+          return;
+        }
+        var dmInviteDeclineButton = target.closest('[data-dm-invite-decline]');
+        if (dmInviteDeclineButton) {
+          event.preventDefault();
+          declineDmInvite(dmInviteDeclineButton.getAttribute('data-dm-invite-decline'));
+          return;
+        }
+        var dmCallButton = target.closest('[data-dm-call]');
+        if (dmCallButton) {
+          event.preventDefault();
+          startDmCall(dmCallButton.getAttribute('data-dm-call'));
+          return;
+        }
+        var callAcceptButton = target.closest('[data-call-accept]');
+        if (callAcceptButton) {
+          event.preventDefault();
+          acceptIncomingCall(callAcceptButton.getAttribute('data-call-accept'));
+          return;
+        }
+        var callDeclineButton = target.closest('[data-call-decline]');
+        if (callDeclineButton) {
+          event.preventDefault();
+          declineIncomingCall(callDeclineButton.getAttribute('data-call-decline'));
+          return;
+        }
+        var callEndButton = target.closest('[data-call-end]');
+        if (callEndButton) {
+          event.preventDefault();
+          endActiveCall();
+          return;
+        }
+        var voiceJoinButton = target.closest('[data-voice-join]');
+        if (voiceJoinButton) {
+          event.preventDefault();
+          joinVoiceRoom(voiceJoinButton.getAttribute('data-voice-join'));
+          return;
+        }
+        var voiceLeaveButton = target.closest('[data-voice-leave]');
+        if (voiceLeaveButton) {
+          event.preventDefault();
+          leaveVoiceRoom();
+          return;
+        }
+        var voiceMuteButton = target.closest('[data-voice-mute]');
+        if (voiceMuteButton) {
+          event.preventDefault();
+          if (state.voice) setVoiceMuted(!state.voice.muted);
+          return;
+        }
+        var voiceDeafenButton = target.closest('[data-voice-deafen]');
+        if (voiceDeafenButton) {
+          event.preventDefault();
+          if (state.voice) setVoiceDeafened(!state.voice.deafened);
+          return;
+        }
+        var voiceVideoButton = target.closest('[data-voice-video]');
+        if (voiceVideoButton) {
+          event.preventDefault();
+          toggleVoiceVideo();
+          return;
+        }
+        var voiceScreenButton = target.closest('[data-voice-screen]');
+        if (voiceScreenButton) {
+          event.preventDefault();
+          toggleVoiceScreen();
+          return;
+        }
+        var stageHandButton = target.closest('[data-voice-stage-hand]');
+        if (stageHandButton) {
+          event.preventDefault();
+          if (state.voice) voiceStageAction('hand', { raise: !state.voice.handRaised });
+          return;
+        }
+        var stageInviteButton = target.closest('[data-voice-stage-invite]');
+        if (stageInviteButton) {
+          event.preventDefault();
+          voiceStageAction('invite', { targetId: stageInviteButton.getAttribute('data-voice-stage-invite') });
+          return;
+        }
+        var stageAudienceButton = target.closest('[data-voice-stage-audience]');
+        if (stageAudienceButton) {
+          event.preventDefault();
+          voiceStageAction('audience', { targetId: stageAudienceButton.getAttribute('data-voice-stage-audience') });
+          return;
+        }
         var guildLink = target.closest('[data-guild-id]');
         if (guildLink && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
           event.preventDefault();
@@ -2263,6 +3890,14 @@
         }
       });
 
+      document.addEventListener('submit', function (event) {
+        var form = event.target;
+        if (form && form.closest && form.closest('[data-message-edit-form]')) {
+          event.preventDefault();
+          saveEditingMessage();
+        }
+      });
+
       var composer = $('[data-composer]');
       if (composer) {
         composer.addEventListener('submit', sendMessage);
@@ -2306,6 +3941,7 @@
         state.closed = true;
         if (state.heartbeatTimer) clearInterval(state.heartbeatTimer);
         if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
+        cleanupLocalVoice();
         if (state.socket) {
           try {
             state.socket.close();

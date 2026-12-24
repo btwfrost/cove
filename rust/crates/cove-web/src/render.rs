@@ -841,12 +841,15 @@ pub fn render_app_shell(shell: &AppShell) -> String {
     {}
     {error}{empty_notice}
     <div class=\"notice error\" role=\"alert\" data-app-notice hidden></div>
+    <div class=\"call-banner\" role=\"status\" data-call-banner hidden></div>
+    <div class=\"voice-panel\" data-voice-panel hidden></div>
     <div class=\"message-scroll\" id=\"message-scroll\">
       {messages}
     </div>
     {}
   </main>
   {}
+  <div class=\"toast-stack\" data-toast-stack aria-live=\"polite\"></div>
   {settings}
 </div>
 <script src=\"/assets/app.js\" defer></script>

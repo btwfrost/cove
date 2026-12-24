@@ -4,11 +4,15 @@
 //! crate ports the main-process behavior to Rust: server URL and Origin rules,
 //! launch flags, external-link handling, desktop preferences, the sign-in
 //! request checks, session-cookie handling, update-feed checks and startup
-//! settings. On Windows, `--features gui` builds the Tauri window, tray, menu,
-//! single-instance lock and navigation guard. The authentication pages, call
-//! popup and notification bridge are not fully ported yet; see `app.rs`.
+//! settings. On Windows, `--features gui` builds the Tauri app with the local
+//! sign-in window, session cookie bridge, native call popups, notification and
+//! notice-click bridge, app and tray menus, media permissions, splash window
+//! and installer download/install staging; see `app.rs`.
 
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha512};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
@@ -22,6 +26,16 @@ pub const APP_USER_MODEL_ID: &str = "com.cove.desktop";
 pub const STARTUP_NAME: &str = "Cove";
 pub const STARTUP_ARG: &str = "--hidden";
 pub const SPLASH_MIN_MS: u64 = 600;
+pub const CALL_POPUP_WIDTH: f64 = 356.0;
+pub const CALL_POPUP_HEIGHT: f64 = 142.0;
+pub const CALL_POPUP_GAP: f64 = 10.0;
+pub const CALL_POPUP_MARGIN: f64 = 16.0;
+pub const CALL_POPUP_TOP_MARGIN: f64 = 8.0;
+pub const CALL_POPUP_LIFETIME_MS: u64 = 45_000;
+pub const MAX_CALL_POPUPS: usize = 4;
+pub const CALL_POPUP_HTML: &str = "call-popup.html";
+pub const LOGIN_HTML: &str = "login.html";
+pub const SPLASH_HTML: &str = "splash.html";
 
 pub const MAIN_WIDTH: f64 = 1280.0;
 pub const MAIN_HEIGHT: f64 = 832.0;
@@ -446,18 +460,7 @@ pub fn parse_session_cookie(raw: &str, now_ms: i64) -> Option<SessionCookie> {
 
 /// Reads `version:` from the release `latest.yml` feed.
 pub fn parse_latest_yml(text: &str) -> Option<String> {
-    for line in text.lines() {
-        let Some((key, value)) = line.split_once(':') else {
-            continue;
-        };
-        if key.trim() == "version" {
-            let version = value.trim().trim_matches('"').trim_matches('\'').trim();
-            if !version.is_empty() {
-                return Some(version.to_string());
-            }
-        }
-    }
-    None
+    parse_update_feed(text).map(|feed| feed.version)
 }
 
 fn version_parts(version: &str) -> (Vec<u64>, bool) {
@@ -486,6 +489,352 @@ pub fn update_available(current: &str, latest: &str) -> bool {
         }
     }
     current_pre && !latest_pre
+}
+
+/// Returns a JavaScript-like UTF-16 slice, used where Node calls `.slice(n)`.
+pub fn slice_utf16(value: &str, max: usize) -> String {
+    let mut used = 0_usize;
+    let mut out = String::new();
+    for ch in value.chars() {
+        let width = ch.len_utf16();
+        if used + width > max {
+            break;
+        }
+        out.push(ch);
+        used += width;
+    }
+    out
+}
+
+/// Node `String(value).replace(/\s+/g, ' ').trim().slice(0, max)`.
+pub fn clean_notice_text(value: &str, max: usize) -> String {
+    let joined = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    slice_utf16(&joined, max)
+}
+
+fn js_text(value: Option<&Value>) -> String {
+    match value {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => other.to_string(),
+    }
+}
+
+/// One cleaned notice sent from the web page through `window.coveDesktop`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DesktopNotice {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub kind: String,
+    pub tag: String,
+}
+
+impl DesktopNotice {
+    pub fn is_call(&self) -> bool {
+        self.kind == "call"
+    }
+}
+
+/// Node `cove:notify` payload cleaning and call id fallback.
+pub fn clean_desktop_notice(payload: &Value) -> Option<DesktopNotice> {
+    let id_raw = js_text(payload.get("id"));
+    let title = clean_notice_text(&js_text(payload.get("title")), 120);
+    let body = clean_notice_text(&js_text(payload.get("body")), 180);
+    let kind_raw = js_text(payload.get("kind"));
+    let kind = if clean_notice_text(&kind_raw, 12) == "call" {
+        "call".to_string()
+    } else {
+        "message".to_string()
+    };
+    let tag = slice_utf16(&js_text(payload.get("tag")), 80);
+    if title.is_empty() {
+        return None;
+    }
+    let mut id = slice_utf16(&id_raw, 80);
+    if kind == "call" && id.is_empty() {
+        id = format!("call-{}", unix_ms());
+    }
+    Some(DesktopNotice {
+        id,
+        title,
+        body,
+        kind,
+        tag,
+    })
+}
+
+/// True when an origin is the configured Cove origin or the canonical www site.
+pub fn is_cove_origin(origin: &str, configured_origin: &str) -> bool {
+    origin == configured_origin || origin == CANONICAL_ORIGIN
+}
+
+/// Node `lockPermissions`: only media, notifications and display capture for Cove.
+pub fn permission_allowed(is_cove_origin: bool, kind: &str) -> bool {
+    is_cove_origin
+        && matches!(
+            kind,
+            "microphone" | "camera" | "notifications" | "display-capture"
+        )
+}
+
+/// Top-left point for one call popup slot at the bottom right of a monitor.
+pub fn popup_position(
+    monitor_pos: (f64, f64),
+    monitor_size: (f64, f64),
+    slot: usize,
+) -> (f64, f64) {
+    let x = monitor_pos.0 + monitor_size.0 - CALL_POPUP_WIDTH - CALL_POPUP_MARGIN;
+    let y = (monitor_pos.1 + CALL_POPUP_TOP_MARGIN).max(
+        monitor_pos.1 + monitor_size.1
+            - CALL_POPUP_MARGIN
+            - (CALL_POPUP_HEIGHT + CALL_POPUP_GAP) * (slot as f64 + 1.0),
+    );
+    (x, y)
+}
+
+/// Two-factor sign-in checks before `POST /api/auth/2fa`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TwoFactorRequest {
+    pub challenge: String,
+    pub code: String,
+}
+
+pub fn prepare_two_factor(challenge: &str, code: &str) -> Result<TwoFactorRequest, &'static str> {
+    if challenge.is_empty() {
+        return Err("That sign-in expired. Sign in again.");
+    }
+    let code = code.trim();
+    if code.chars().count() < 6 {
+        return Err("Type the 6-digit code, or a recovery code.");
+    }
+    if code.chars().count() > 40 {
+        return Err("That code is too long.");
+    }
+    Ok(TwoFactorRequest {
+        challenge: challenge.to_string(),
+        code: code.to_string(),
+    })
+}
+
+pub fn prepare_forgot(identifier: &str) -> Result<String, &'static str> {
+    let name = identifier.trim();
+    if name.is_empty() {
+        return Err("Type your username or email.");
+    }
+    if name.chars().count() > 254 {
+        return Err("That is too long.");
+    }
+    Ok(name.to_string())
+}
+
+/// Password reset checks before `POST /api/auth/reset-password`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResetRequest {
+    pub identifier: String,
+    pub code: String,
+    pub password: String,
+}
+
+pub fn prepare_reset(
+    identifier: &str,
+    code: &str,
+    password: &str,
+) -> Result<ResetRequest, &'static str> {
+    let name = identifier.trim();
+    if name.is_empty() {
+        return Err("Type your username or email.");
+    }
+    let code = code.trim();
+    if code.len() != 6 || !code.chars().all(|ch| ch.is_ascii_digit()) {
+        return Err("Type the 6-digit reset code.");
+    }
+    if password.encode_utf16().count() < 8 {
+        return Err("Use at least 8 characters for the new password.");
+    }
+    if password.encode_utf16().count() > 200 {
+        return Err("That password is too long.");
+    }
+    Ok(ResetRequest {
+        identifier: name.to_string(),
+        code: code.to_string(),
+        password: password.to_string(),
+    })
+}
+
+/// One installer listed in `latest.yml`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UpdateFile {
+    pub url: String,
+    pub sha512: Option<String>,
+    pub size: Option<u64>,
+}
+
+/// Parsed release update feed from `latest.yml`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateFeed {
+    pub version: String,
+    pub files: Vec<UpdateFile>,
+}
+
+fn unquote(value: &str) -> String {
+    let trimmed = value.trim();
+    trimmed
+        .trim_matches('"')
+        .trim_matches('\'')
+        .trim()
+        .to_string()
+}
+
+/// Reads `version`, installer URL, SHA-512 and size from `latest.yml`.
+pub fn parse_update_feed(text: &str) -> Option<UpdateFeed> {
+    let mut version = String::new();
+    let mut files: Vec<UpdateFile> = Vec::new();
+    let mut current: Option<UpdateFile> = None;
+    let mut in_files = false;
+    let mut top_path = String::new();
+    let mut top_sha512: Option<String> = None;
+    let mut top_size: Option<u64> = None;
+    for raw in text.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let indented = raw.len() != raw.trim_start().len();
+        if !indented {
+            if let Some((key, value)) = trimmed.split_once(':') {
+                let key = key.trim();
+                let value = unquote(value);
+                if key == "files" {
+                    if let Some(file) = current.take() {
+                        if !file.url.is_empty() {
+                            files.push(file);
+                        }
+                    }
+                    in_files = true;
+                    continue;
+                }
+                if let Some(file) = current.take() {
+                    if !file.url.is_empty() {
+                        files.push(file);
+                    }
+                }
+                in_files = false;
+                match key {
+                    "version" if !value.is_empty() => version = value,
+                    "path" if !value.is_empty() => top_path = value,
+                    "sha512" if !value.is_empty() => top_sha512 = Some(value),
+                    "size" => top_size = value.parse::<u64>().ok(),
+                    _ => {}
+                }
+            }
+            continue;
+        }
+        if !in_files {
+            continue;
+        }
+        let item_text = if let Some(rest) = trimmed.strip_prefix("- ") {
+            if let Some(file) = current.take() {
+                if !file.url.is_empty() {
+                    files.push(file);
+                }
+            }
+            current = Some(UpdateFile::default());
+            rest
+        } else {
+            trimmed
+        };
+        let Some(file) = current.as_mut() else {
+            continue;
+        };
+        if let Some((key, value)) = item_text.split_once(':') {
+            let key = key.trim();
+            let value = unquote(value);
+            match key {
+                "url" if !value.is_empty() => file.url = value,
+                "sha512" if !value.is_empty() => file.sha512 = Some(value),
+                "size" => file.size = value.parse::<u64>().ok(),
+                _ => {}
+            }
+        }
+    }
+    if let Some(file) = current.take() {
+        if !file.url.is_empty() {
+            files.push(file);
+        }
+    }
+    if files.is_empty() && !top_path.is_empty() {
+        files.push(UpdateFile {
+            url: top_path,
+            sha512: top_sha512,
+            size: top_size,
+        });
+    }
+    if version.is_empty() {
+        None
+    } else {
+        Some(UpdateFeed { version, files })
+    }
+}
+
+/// Picks the first Windows installer from the feed, else the first file.
+pub fn update_installer_file(feed: &UpdateFeed) -> Option<&UpdateFile> {
+    feed.files
+        .iter()
+        .find(|file| file.url.to_ascii_lowercase().ends_with(".exe"))
+        .or_else(|| feed.files.first())
+}
+
+/// Turns a relative feed entry into the full release asset URL.
+pub fn update_download_url(feed_base: &str, file_url: &str) -> String {
+    if file_url.starts_with("https://") || file_url.starts_with("http://") {
+        return file_url.to_string();
+    }
+    format!(
+        "{}{}",
+        feed_base,
+        file_url.trim_start_matches('/').replace(' ', "%20")
+    )
+}
+
+/// Safe local file name for a downloaded installer URL.
+pub fn installer_file_name(url: &str) -> String {
+    let path = url.split('?').next().unwrap_or(url);
+    let last = path.rsplit('/').next().unwrap_or("");
+    let decoded = last.replace("%20", " ");
+    let sanitized: String = decoded
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+                ch
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = sanitized.trim_matches('.');
+    if trimmed.is_empty() {
+        "Cove-setup.exe".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Base64 SHA-512 of installer bytes, the format electron-builder writes.
+pub fn sha512_base64(bytes: &[u8]) -> String {
+    let mut hasher = Sha512::new();
+    hasher.update(bytes);
+    base64::engine::general_purpose::STANDARD.encode(hasher.finalize())
+}
+
+pub fn verify_sha512_base64(bytes: &[u8], expected: &str) -> bool {
+    let expected = expected.trim();
+    !expected.is_empty() && sha512_base64(bytes) == expected
+}
+
+/// Silent NSIS installer arguments used when the app quits or restarts.
+pub fn installer_launch_args() -> Vec<String> {
+    vec!["/S".to_string()]
 }
 
 #[cfg(test)]
@@ -688,5 +1037,134 @@ mod tests {
         assert!(text.contains(" checking\n"));
         assert!(text.contains(" current\n"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn notices_are_cleaned_like_the_preload() {
+        let payload = serde_json::json!({
+            "id": "  call-1  ",
+            "title": "  Incoming\n call  ",
+            "body": "  Ada   is calling  ",
+            "kind": "call",
+            "tag": "call:1"
+        });
+        let notice = clean_desktop_notice(&payload).expect("notice");
+        assert_eq!(notice.title, "Incoming call");
+        assert_eq!(notice.body, "Ada is calling");
+        assert!(notice.is_call());
+        assert_eq!(notice.id, "  call-1  ");
+        assert_eq!(notice.tag, "call:1");
+
+        let fallback = clean_desktop_notice(&serde_json::json!({
+            "title": "Incoming",
+            "kind": "call"
+        }))
+        .expect("call");
+        assert!(fallback.id.starts_with("call-"));
+        assert!(clean_desktop_notice(&serde_json::json!({"title": "   "})).is_none());
+        let message = clean_desktop_notice(&serde_json::json!({
+            "title": "Hello",
+            "kind": "other"
+        }))
+        .expect("message");
+        assert_eq!(message.kind, "message");
+        assert_eq!(slice_utf16("a😀b", 3), "a😀");
+    }
+
+    #[test]
+    fn permissions_only_allow_cove_media_notices_and_capture() {
+        assert!(is_cove_origin(
+            "https://covevoice.com",
+            "https://covevoice.com"
+        ));
+        assert!(is_cove_origin(
+            "https://www.covevoice.com",
+            "http://127.0.0.1:8787"
+        ));
+        assert!(!is_cove_origin(
+            "https://evil.test",
+            "https://covevoice.com"
+        ));
+        for kind in ["microphone", "camera", "notifications", "display-capture"] {
+            assert!(permission_allowed(true, kind), "{kind}");
+            assert!(!permission_allowed(false, kind), "{kind}");
+        }
+        assert!(!permission_allowed(true, "geolocation"));
+        assert!(!permission_allowed(true, "clipboard-read"));
+    }
+
+    #[test]
+    fn call_popups_stack_from_bottom_right() {
+        let first = popup_position((0.0, 0.0), (1280.0, 800.0), 0);
+        assert_eq!(first.0, 1280.0 - 356.0 - 16.0);
+        assert_eq!(first.1, 800.0 - 16.0 - 152.0);
+        let second = popup_position((0.0, 0.0), (1280.0, 800.0), 1);
+        assert_eq!(second.1, 800.0 - 16.0 - 152.0 * 2.0);
+        let clamped = popup_position((0.0, 0.0), (1280.0, 200.0), 5);
+        assert_eq!(clamped.1, 8.0);
+    }
+
+    #[test]
+    fn two_factor_forgot_and_reset_checks_match_node() {
+        assert_eq!(
+            prepare_two_factor("", "123456").unwrap_err(),
+            "That sign-in expired. Sign in again."
+        );
+        assert_eq!(
+            prepare_two_factor("c", "12 34").unwrap_err(),
+            "Type the 6-digit code, or a recovery code."
+        );
+        let two = prepare_two_factor("challenge", " 123456 ").expect("two-factor");
+        assert_eq!(two.challenge, "challenge");
+        assert_eq!(two.code, "123456");
+        assert_eq!(
+            prepare_forgot("  ").unwrap_err(),
+            "Type your username or email."
+        );
+        assert_eq!(prepare_forgot(" ada ").unwrap(), "ada");
+        assert_eq!(
+            prepare_reset("ada", "12345", "password1").unwrap_err(),
+            "Type the 6-digit reset code."
+        );
+        assert_eq!(
+            prepare_reset("ada", "123456", "short").unwrap_err(),
+            "Use at least 8 characters for the new password."
+        );
+        let reset = prepare_reset(" ada ", " 654321 ", "longenough").expect("reset");
+        assert_eq!(reset.identifier, "ada");
+        assert_eq!(reset.code, "654321");
+        assert_eq!(reset.password, "longenough");
+    }
+
+    #[test]
+    fn update_feed_reads_installer_hash_and_url() {
+        let yml = "version: 1.0.21\nfiles:\n  - url: Cove-1.0.21-setup.exe\n    sha512: abc==\n    size: 1234\npath: Cove-1.0.21-setup.exe\nsha512: abc==\nreleaseDate: '2026-01-01'\n";
+        let feed = parse_update_feed(yml).expect("feed");
+        assert_eq!(feed.version, "1.0.21");
+        let installer = update_installer_file(&feed).expect("installer");
+        assert_eq!(installer.url, "Cove-1.0.21-setup.exe");
+        assert_eq!(installer.sha512.as_deref(), Some("abc=="));
+        assert_eq!(installer.size, Some(1234));
+        assert_eq!(
+            update_download_url(UPDATE_FEED, &installer.url),
+            "https://github.com/btwfrost/cove/releases/latest/download/Cove-1.0.21-setup.exe"
+        );
+        assert_eq!(
+            installer_file_name("https://example.test/Cove%20Setup.exe?token=1"),
+            "Cove_Setup.exe"
+        );
+        assert_eq!(
+            installer_file_name("https://example.test/"),
+            "Cove-setup.exe"
+        );
+        let bytes = b"installer bytes";
+        let digest = sha512_base64(bytes);
+        assert!(verify_sha512_base64(bytes, &digest));
+        assert!(!verify_sha512_base64(bytes, "wrong"));
+        assert_eq!(installer_launch_args(), vec!["/S".to_string()]);
+        let top = "version: 2.0.0\npath: Cove-2.0.0-setup.exe\nsha512: hash\n";
+        let legacy = parse_update_feed(top).expect("legacy feed");
+        assert_eq!(legacy.files[0].url, "Cove-2.0.0-setup.exe");
+        assert_eq!(legacy.files[0].sha512.as_deref(), Some("hash"));
     }
 }

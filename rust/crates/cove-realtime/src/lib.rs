@@ -6,13 +6,16 @@
 //! caps, the 25-second ping heartbeat with session revalidation, local socket
 //! registry and presence, `ready` snapshot, `heartbeat`, `ping`, `status` and
 //! `typing` frames, and close cleanup. HTTP routes in `cove-server` broadcast
-//! through the same `Hub` (see `cove_server::realtime_bridge`). Voice/RTC
-//! handlers, call rings, the bot gateway (`resume`, `ready` bot frame) and
-//! multi-region bus forwarding are not ported yet.
+//! through the same `Hub` (see `cove_server::realtime_bridge`). Voice rooms,
+//! stage seats, soundboard, WebRTC relay and DM/group/hangout call rings live
+//! in `voice.rs` and share their seats through the same hub. The bot gateway
+//! (`resume`, `ready` bot frame), push notifications for offline ring targets,
+//! the voice drift monitor and multi-region bus forwarding are not ported yet.
 
 mod auth;
 mod hub;
 mod limits;
+mod voice;
 
 pub use auth::{
     authenticate_socket, bot_by_token, bot_token_shape, client_ip, cookie_token, hash_bot_token,
@@ -25,6 +28,7 @@ pub use limits::{
     MAX_MESSAGES_PER_WINDOW, MAX_RTC_PER_WINDOW, MAX_SOCKETS_PER_IP, MAX_SOCKETS_PER_USER,
     MESSAGE_WINDOW_MS, RING_TIMEOUT_MS,
 };
+pub use voice::{Seat, VoiceStore};
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{ConnectInfo, FromRequestParts, State};
@@ -56,6 +60,15 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+fn ring_timeout_from_env() -> u64 {
+    std::env::var("COVE_RING_TIMEOUT_MS")
+        .ok()
+        .and_then(|value| value.trim().parse::<f64>().ok())
+        .filter(|value| value.is_finite() && *value != 0.0)
+        .map(|value| (value as u64).max(100))
+        .unwrap_or(RING_TIMEOUT_MS)
+}
+
 /// Shared state for the realtime router.
 #[derive(Clone)]
 pub struct RealtimeState {
@@ -63,8 +76,10 @@ pub struct RealtimeState {
     site_origin: Option<String>,
     trust_forwarded: bool,
     heartbeat_ms: u64,
+    ring_timeout_ms: u64,
     hub: Arc<Hub>,
     limits: Arc<Limits>,
+    stage_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl RealtimeState {
@@ -78,8 +93,10 @@ impl RealtimeState {
                 .filter(|value| !value.is_empty()),
             trust_forwarded: false,
             heartbeat_ms: DEFAULT_HEARTBEAT_MS,
+            ring_timeout_ms: ring_timeout_from_env(),
             hub: Arc::new(Hub::new()),
             limits: Arc::new(Limits::new()),
+            stage_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -121,6 +138,17 @@ impl RealtimeState {
     pub fn with_heartbeat_ms(mut self, heartbeat_ms: u64) -> Self {
         self.heartbeat_ms = heartbeat_ms.max(1);
         self
+    }
+
+    /// Test seam for the call ring timeout; production reads
+    /// `COVE_RING_TIMEOUT_MS` (default 30 seconds, minimum 100 ms).
+    pub fn with_ring_timeout_ms(mut self, ring_timeout_ms: u64) -> Self {
+        self.ring_timeout_ms = ring_timeout_ms.max(100);
+        self
+    }
+
+    pub(crate) fn ring_timeout_ms(&self) -> u64 {
+        self.ring_timeout_ms
     }
 
     pub fn hub(&self) -> Arc<Hub> {
@@ -510,8 +538,8 @@ async fn handle_frame(
             }
             Vec::new()
         }
-        // Voice rooms, RTC signalling, bot gateway resume and other frames are
-        // not ported in this first Rust realtime slice.
+        "voice:join" | "voice:leave" | "voice:state" | "voice:soundboard" | "voice:stage"
+        | "rtc" => voice::handle_frame(state, auth, message, frame_type).await,
         _ => Vec::new(),
     }
 }
@@ -537,11 +565,15 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
     };
 
     // Local state goes out first, like Node `connection.mjs`.
+    let ready_voice = match &state.db {
+        Some(pool) => voice::ready_voice_snapshot(pool, &state.hub, &user_id).await,
+        None => Vec::new(),
+    };
     let ready = json!({
         "type": "ready",
         "now": opened_at,
         "presences": state.hub.presence_snapshot(&peers, opened_at),
-        "voice": [],
+        "voice": ready_voice,
     });
     let alive = send_json(&mut sink, &ready).await;
     if alive && first {
@@ -630,6 +662,9 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
 
     let last = state.hub.unregister(&user_id, connection_id);
     state.limits.unregister_socket(&user_id, &ip);
+    if last {
+        voice::leave_all_on_close(&state, &user_id).await;
+    }
     if last && !auth.is_bot {
         let left_at = now_ms();
         state.hub.set_presence(&user_id, "offline");

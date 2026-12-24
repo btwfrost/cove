@@ -1,4 +1,8 @@
-//! Web Push subscription routes, ported from the Node `push.mjs` handlers.
+//! Web Push subscription routes and notice payload helpers, ported from the
+//! Node `push.mjs` handlers. Sending an encrypted Web Push request needs
+//! VAPID ES256 signing plus AES-128-GCM and ECDH P-256 (RFC 8291); those
+//! crates are not direct dependencies here, so `notify_user` validates and
+//! cleans subscriptions and reports zero sent notices instead of faking one.
 
 use crate::auth::truncate_utf16;
 use crate::auth::{auth_account, client_ip, error, take_rate_limit};
@@ -11,6 +15,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
+use std::sync::Once;
 use url::Url;
 use uuid::Uuid;
 
@@ -183,6 +188,106 @@ pub(crate) async fn unsubscribe(State(state): State<AppState>, request: Request)
     Json(json!({ "ok": true })).into_response()
 }
 
+/// One phone/browser notice, matching the fields Node `notifyUser` accepts.
+#[derive(Debug, Clone)]
+pub(crate) struct PushNotice {
+    pub title: String,
+    pub body: String,
+    pub url: String,
+    pub tag: String,
+}
+
+fn push_configured() -> bool {
+    let public = std::env::var("VAPID_PUBLIC_KEY")
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default();
+    let private = std::env::var("VAPID_PRIVATE_KEY")
+        .map(|value| value.trim().to_string())
+        .unwrap_or_default();
+    !public.is_empty() && !private.is_empty()
+}
+
+/// Node `notifyUser` payload JSON: fixed fallbacks and UTF-16 limits.
+pub(crate) fn notice_payload(notice: &PushNotice) -> String {
+    let title = {
+        let cut = truncate_utf16(&notice.title, 80);
+        if cut.is_empty() {
+            "Cove".to_string()
+        } else {
+            cut
+        }
+    };
+    let body = truncate_utf16(&notice.body, 160);
+    let url = {
+        let cut = truncate_utf16(&notice.url, 300);
+        if cut.is_empty() {
+            "/".to_string()
+        } else {
+            cut
+        }
+    };
+    let tag = {
+        let cut = truncate_utf16(&notice.tag, 60);
+        if cut.is_empty() {
+            "cove".to_string()
+        } else {
+            cut
+        }
+    };
+    serde_json::to_string(&json!({
+        "title": title,
+        "body": body,
+        "url": url,
+        "tag": tag,
+    }))
+    .unwrap_or_default()
+}
+
+/// Node `notifyUser`: sends one notice to every device of one person. Never
+/// throws. Web Push encryption/signing is not ported (needs crypto crates
+/// that are not direct dependencies); invalid stored endpoints are removed
+/// and the call returns 0 sent notices.
+pub(crate) async fn notify_user(pool: &sqlx::PgPool, user_id: &str, notice: PushNotice) -> usize {
+    if !push_configured() || user_id.is_empty() {
+        return 0;
+    }
+    let rows: Vec<(String, String, String)> = match sqlx::query_as(
+        "SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+    {
+        Ok(rows) => rows,
+        Err(_) => return 0,
+    };
+    if rows.is_empty() {
+        return 0;
+    }
+    let _payload = notice_payload(&notice);
+    let mut valid = 0usize;
+    for (endpoint, _p256dh, _auth) in &rows {
+        if push_endpoint(endpoint).is_none() {
+            let _ = sqlx::query("DELETE FROM push_subscriptions WHERE endpoint = $1")
+                .bind(endpoint)
+                .execute(pool)
+                .await;
+        } else {
+            valid += 1;
+        }
+    }
+    if valid > 0 {
+        static WARNED: Once = Once::new();
+        WARNED.call_once(|| {
+            tracing::warn!(
+                subscriptions = valid,
+                "Web Push send is not ported; encrypted VAPID/aes128gcm delivery needs crypto dependencies"
+            );
+        });
+    }
+    0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,6 +314,33 @@ mod tests {
         assert_eq!(push_endpoint("https://evil-fcm.googleapis.com/x"), None);
         assert_eq!(push_endpoint("not a url"), None);
         assert_eq!(push_endpoint(""), None);
+    }
+
+    #[test]
+    fn notice_payload_uses_node_fallbacks_and_utf16_limits() {
+        let payload: Value = serde_json::from_str(&notice_payload(&PushNotice {
+            title: String::new(),
+            body: "😀".repeat(100),
+            url: String::new(),
+            tag: String::new(),
+        }))
+        .expect("payload JSON");
+        assert_eq!(payload["title"], "Cove");
+        assert_eq!(payload["url"], "/");
+        assert_eq!(payload["tag"], "cove");
+        let body = payload["body"].as_str().unwrap_or_default();
+        assert_eq!(body.encode_utf16().count(), 160);
+        let custom: Value = serde_json::from_str(&notice_payload(&PushNotice {
+            title: "A title".into(),
+            body: "hello".into(),
+            url: "/dm/1".into(),
+            tag: "dm-1".into(),
+        }))
+        .expect("payload JSON");
+        assert_eq!(custom["title"], "A title");
+        assert_eq!(custom["body"], "hello");
+        assert_eq!(custom["url"], "/dm/1");
+        assert_eq!(custom["tag"], "dm-1");
     }
 
     #[test]

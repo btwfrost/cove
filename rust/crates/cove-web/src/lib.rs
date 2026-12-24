@@ -405,6 +405,9 @@ mod tests {
             "data-attach-button",
             "data-composer-file",
             "data-composer-attachments",
+            "data-voice-panel",
+            "data-call-banner",
+            "data-toast-stack",
         ] {
             assert!(html.contains(marker), "missing shell marker: {marker}");
         }

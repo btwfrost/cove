@@ -3,7 +3,7 @@
 # set DATABASE_URL, SITE_ORIGIN, OPERATOR_USERNAME, OPERATOR_NAME, SUPPORT_EMAIL,
 # TURNSTILE_* and CF_TURN_* with `fly secrets set`. See docs/SELF_HOSTING.md.
 app = "covevoice"
-primary_region = "lhr"
+primary_region = "iad"
 
 [build]
 
@@ -38,7 +38,7 @@ primary_region = "lhr"
 
 [[vm]]
   size = "shared-cpu-1x"
-  # Three small machines in three regions beat one big machine: a measured
+  # Two small US machines (iad and sjc) keep the monthly cost down. A measured
   # 256 MB process held 1,500 open sockets at 145 MB. One Node process uses one
   # core, so more RAM helps less than more places.
   memory = "256mb"

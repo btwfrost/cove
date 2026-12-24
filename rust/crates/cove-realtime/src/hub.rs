@@ -1,6 +1,7 @@
 //! Local socket registry and presence, ported from the in-process parts of
 //! Node `hub.mjs`. Multi-region forwarding and bot gateway frames stay in Node.
 
+use crate::voice::VoiceStore;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -29,11 +30,27 @@ pub(crate) fn close_control(code: u16, reason: &str) -> Value {
 #[derive(Default)]
 pub struct Hub {
     inner: Mutex<HubInner>,
+    voice: VoiceStore,
 }
 
 impl Hub {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Local voice and call seats, shared with HTTP routes such as SFU tokens.
+    pub fn voice(&self) -> &VoiceStore {
+        &self.voice
+    }
+
+    /// Voice seats in one room, in Node `roomSnapshot` field order.
+    pub fn voice_seats(&self, room_id: &str) -> Vec<Value> {
+        self.voice.seats(room_id)
+    }
+
+    /// Local voice and call seats across all rooms, without `joinedAt`.
+    pub fn voice_snapshot(&self) -> Vec<Value> {
+        self.voice.snapshot(false)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HubInner> {

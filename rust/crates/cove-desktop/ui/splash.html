@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cove</title>
+    <style>
+      :root {
+        --blurple: #5865f2;
+        --blurple-hi: #7983f5;
+        --text: #f2f3f5;
+        --muted: #949ba4;
+      }
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        background: transparent;
+        overflow: hidden;
+        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-app-region: drag;
+      }
+
+      .card {
+        position: relative;
+        height: 100%;
+        border-radius: 16px;
+        background:
+          radial-gradient(120% 140% at 20% 0%, rgba(88, 101, 242, 0.22), transparent 55%),
+          radial-gradient(120% 140% at 90% 100%, rgba(121, 131, 245, 0.14), transparent 60%),
+          linear-gradient(160deg, #2b2d31 0%, #1e1f22 55%, #111214 100%);
+        border: 1px solid rgba(255, 255, 255, 0.07);
+        box-shadow:
+          0 26px 70px rgba(0, 0, 0, 0.55),
+          inset 0 1px 0 rgba(255, 255, 255, 0.06);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 20px;
+        overflow: hidden;
+      }
+
+      .card::after {
+        content: '';
+        position: absolute;
+        inset: -40% -10% auto -10%;
+        height: 60%;
+        background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.05), transparent);
+        transform: translateY(-60%);
+        animation: sheen 2.8s ease-in-out infinite;
+      }
+
+      @keyframes sheen {
+        0% {
+          transform: translateY(-70%);
+        }
+        60%,
+        100% {
+          transform: translateY(320%);
+        }
+      }
+
+      /* The blurple app mark: a rounded tile with four white bars. */
+      .mark {
+        display: flex;
+        align-items: flex-end;
+        gap: 4px;
+        width: 78px;
+        height: 78px;
+        padding: 18px 17px;
+        border-radius: 20px;
+        background: linear-gradient(180deg, #6570f4, #4752c4);
+        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+      }
+
+      .bar {
+        width: 8px;
+        border-radius: 4px;
+        background: #ffffff;
+        transform-origin: bottom center;
+        animation: tide 1.15s ease-in-out infinite;
+      }
+
+      .bar:nth-child(1) {
+        height: 18px;
+        animation-delay: 0s;
+      }
+      .bar:nth-child(2) {
+        height: 30px;
+        animation-delay: 0.12s;
+      }
+      .bar:nth-child(3) {
+        height: 42px;
+        animation-delay: 0.24s;
+      }
+      .bar:nth-child(4) {
+        height: 24px;
+        animation-delay: 0.36s;
+      }
+
+      @keyframes tide {
+        0%,
+        100% {
+          transform: scaleY(0.55);
+          opacity: 0.75;
+        }
+        45% {
+          transform: scaleY(1);
+          opacity: 1;
+        }
+      }
+
+      h1 {
+        margin: 0;
+        font-size: 28px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        font-weight: 700;
+        color: var(--text);
+      }
+
+      p {
+        margin: 0;
+        font-size: 12.5px;
+        letter-spacing: 0.04em;
+        color: var(--muted);
+        animation: breathe 2s ease-in-out infinite;
+      }
+
+      @keyframes breathe {
+        0%,
+        100% {
+          opacity: 0.55;
+        }
+        50% {
+          opacity: 1;
+        }
+      }
+
+      .track {
+        width: 132px;
+        height: 3px;
+        border-radius: 3px;
+        background: rgba(255, 255, 255, 0.08);
+        overflow: hidden;
+      }
+
+      .track span {
+        display: block;
+        width: 40%;
+        height: 100%;
+        border-radius: 3px;
+        background: linear-gradient(90deg, var(--blurple), var(--blurple-hi));
+        animation: slide 1.5s ease-in-out infinite;
+      }
+
+      @keyframes slide {
+        0% {
+          transform: translateX(-110%);
+        }
+        100% {
+          transform: translateX(360%);
+        }
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        .bar,
+        .track span,
+        p,
+        .card::after {
+          animation: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="mark" aria-hidden="true">
+        <span class="bar"></span>
+        <span class="bar"></span>
+        <span class="bar"></span>
+        <span class="bar"></span>
+      </div>
+      <h1>Cove</h1>
+      <div class="track" aria-hidden="true"><span></span></div>
+      <p>Connecting…</p>
+    </div>
+  </body>
+</html>

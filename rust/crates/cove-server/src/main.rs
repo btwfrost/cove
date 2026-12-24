@@ -32,6 +32,7 @@ async fn main() {
     if let Some(pool) = state.db.clone() {
         cove_server::spawn_media_prune(pool);
     }
+    cove_server::spawn_workers(state.clone());
     let address = format!("{host}:{port}");
     let listener = TcpListener::bind(&address)
         .await

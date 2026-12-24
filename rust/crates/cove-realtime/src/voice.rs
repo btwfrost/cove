@@ -1,0 +1,1713 @@
+//! Voice rooms, stage seats, calls and WebRTC relay, ported from Node
+//! `server/rooms.mjs` and `server/realtime/{voiceHandlers,voiceAdmission,
+//! roomAccess,callRing,voiceAccess,voicePermissions}.mjs`.
+//!
+//! Local room state lives on the shared [`crate::Hub`] so HTTP routes such as
+//! SFU token minting can read the live stage seats. Multi-region peer voice
+//! presence and the background voice drift monitor stay in Node.
+
+use crate::hub::Hub;
+use crate::{now_ms, suspension_active, AuthUser, RealtimeState};
+use serde_json::{json, Value};
+use sqlx::PgPool;
+use std::collections::{BTreeMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+pub const MAX_PARTICIPANTS: usize = 8;
+pub const MAX_STAGE_PARTICIPANTS: usize = 16;
+pub const MAX_STAGE_SPEAKERS: usize = 8;
+const VIEW_CHANNEL_BIT: i64 = 128;
+const MANAGE_CHANNELS_BIT: i64 = 8;
+const MEMBER_BASE_BITS: i64 = 1159;
+const OWNER_ADMIN_BASE_BITS: i64 = 8191;
+
+/// Generates a UUID-shaped id for missed-call rows without adding a crate.
+fn missed_call_id() -> String {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(1);
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0);
+    let seq = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id() as u64;
+    let a = nanos as u32;
+    let b = (nanos >> 32) as u16;
+    let c = (seq as u16 & 0x0fff) | 0x4000;
+    let d = ((pid as u16) & 0x3fff) | 0x8000;
+    let e = seq.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ nanos ^ pid;
+    format!("{a:08x}-{b:04x}-{c:04x}-{d:04x}-{e:012x}")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seat {
+    pub muted: bool,
+    pub deafened: bool,
+    pub joined_at: u64,
+    pub stage_role: Option<String>,
+    pub hand_raised: bool,
+    pub hand_raised_at: Option<u64>,
+}
+
+impl Seat {
+    pub fn voice(muted: bool, deafened: bool, joined_at: u64) -> Self {
+        Self {
+            muted,
+            deafened,
+            joined_at,
+            stage_role: None,
+            hand_raised: false,
+            hand_raised_at: None,
+        }
+    }
+
+    pub fn stage(role: &str, muted: bool, deafened: bool, joined_at: u64) -> Self {
+        Self {
+            muted,
+            deafened,
+            joined_at,
+            stage_role: Some(role.to_string()),
+            hand_raised: false,
+            hand_raised_at: None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct VoiceInner {
+    rooms: BTreeMap<String, Vec<(String, Seat)>>,
+}
+
+/// In-memory voice and call seats per room, like Node `voiceRooms`.
+#[derive(Default)]
+pub struct VoiceStore {
+    inner: Mutex<VoiceInner>,
+}
+
+impl VoiceStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, VoiceInner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Node `joinRoom`: adds or replaces the account's seat in one room.
+    pub fn join(&self, room_id: &str, user_id: &str, seat: Seat) {
+        let mut inner = self.lock();
+        let room = inner.rooms.entry(room_id.to_string()).or_default();
+        if let Some(existing) = room.iter_mut().find(|(id, _)| id == user_id) {
+            existing.1 = seat;
+        } else {
+            room.push((user_id.to_string(), seat));
+        }
+    }
+
+    /// Node `leaveRoom`: removes one seat and drops an empty room.
+    pub fn leave(&self, room_id: &str, user_id: &str) -> bool {
+        let mut inner = self.lock();
+        let Some(room) = inner.rooms.get_mut(room_id) else {
+            return false;
+        };
+        let before = room.len();
+        room.retain(|(id, _)| id != user_id);
+        let removed = room.len() != before;
+        if room.is_empty() {
+            inner.rooms.remove(room_id);
+        }
+        removed
+    }
+
+    /// Changes one seat in place; false when the seat is gone.
+    pub fn update<F: FnOnce(&mut Seat)>(&self, room_id: &str, user_id: &str, change: F) -> bool {
+        let mut inner = self.lock();
+        let Some(room) = inner.rooms.get_mut(room_id) else {
+            return false;
+        };
+        let Some((_, seat)) = room.iter_mut().find(|(id, _)| id == user_id) else {
+            return false;
+        };
+        change(seat);
+        true
+    }
+
+    pub fn seat(&self, room_id: &str, user_id: &str) -> Option<Seat> {
+        let inner = self.lock();
+        inner
+            .rooms
+            .get(room_id)?
+            .iter()
+            .find(|(id, _)| id == user_id)
+            .map(|(_, seat)| seat.clone())
+    }
+
+    /// Node `roomMembers`: accounts in one room in join order.
+    pub fn room_members(&self, room_id: &str) -> Vec<String> {
+        let inner = self.lock();
+        inner
+            .rooms
+            .get(room_id)
+            .map(|room| room.iter().map(|(id, _)| id.clone()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Node `leaveAllRooms`: returns the rooms the account left.
+    pub fn leave_all(&self, user_id: &str) -> Vec<String> {
+        let mut inner = self.lock();
+        let mut left = Vec::new();
+        for (room_id, room) in inner.rooms.iter_mut() {
+            let before = room.len();
+            room.retain(|(id, _)| id != user_id);
+            if room.len() != before {
+                left.push(room_id.clone());
+            }
+        }
+        inner.rooms.retain(|_, room| !room.is_empty());
+        left
+    }
+
+    /// Node `leaveChannelRooms`: empties one room and returns its accounts.
+    pub fn clear_room(&self, room_id: &str) -> Vec<String> {
+        let mut inner = self.lock();
+        inner
+            .rooms
+            .remove(room_id)
+            .map(|room| room.into_iter().map(|(id, _)| id).collect())
+            .unwrap_or_default()
+    }
+
+    /// Node `roomSnapshot(includeJoinedAt)` for the local process.
+    pub fn snapshot(&self, include_joined_at: bool) -> Vec<Value> {
+        let inner = self.lock();
+        let mut out = Vec::new();
+        for (room_id, room) in &inner.rooms {
+            for (user_id, seat) in room {
+                out.push(seat_json(room_id, user_id, seat, include_joined_at));
+            }
+        }
+        out
+    }
+
+    /// One room's seats with the same fields as `roomSnapshot`.
+    pub fn seats(&self, room_id: &str) -> Vec<Value> {
+        let inner = self.lock();
+        inner
+            .rooms
+            .get(room_id)
+            .map(|room| {
+                room.iter()
+                    .map(|(user_id, seat)| seat_json(room_id, user_id, seat, false))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+}
+
+fn seat_json(room_id: &str, user_id: &str, seat: &Seat, include_joined_at: bool) -> Value {
+    let mut value = json!({
+        "channelId": room_id,
+        "userId": user_id,
+        "muted": seat.muted,
+        "deafened": seat.deafened,
+        "stageRole": seat.stage_role,
+        "handRaised": seat.hand_raised,
+        "handRaisedAt": seat.hand_raised_at,
+    });
+    if include_joined_at {
+        if let Some(object) = value.as_object_mut() {
+            object.insert("joinedAt".to_string(), json!(seat.joined_at));
+        }
+    }
+    value
+}
+
+// ---------------------------------------------------------------------------
+// Database rules
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone)]
+struct DmRow {
+    id: String,
+    user_a: Option<String>,
+    user_b: Option<String>,
+    is_group: bool,
+    request_state: String,
+}
+
+impl DmRow {
+    fn other_member(&self, user_id: &str) -> Option<String> {
+        if self.is_group {
+            return None;
+        }
+        if self.user_a.as_deref() == Some(user_id) {
+            self.user_b.clone()
+        } else {
+            self.user_a.clone()
+        }
+    }
+}
+
+type DmTuple = (String, Option<String>, Option<String>, bool, String);
+
+async fn dm_by_id(pool: &PgPool, id: &str) -> Result<Option<DmRow>, sqlx::Error> {
+    let row: Option<DmTuple> =
+        sqlx::query_as("SELECT id, user_a, user_b, is_group, request_state FROM dms WHERE id = $1")
+            .bind(id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(
+        row.map(|(id, user_a, user_b, is_group, request_state)| DmRow {
+            id,
+            user_a,
+            user_b,
+            is_group,
+            request_state,
+        }),
+    )
+}
+
+async fn dm_for_user(
+    pool: &PgPool,
+    dm_id: &str,
+    user_id: &str,
+) -> Result<Option<DmRow>, sqlx::Error> {
+    let row: Option<DmTuple> = sqlx::query_as(
+        "SELECT d.id, d.user_a, d.user_b, d.is_group, d.request_state
+           FROM dms d
+          WHERE d.id = $1
+            AND (d.user_a = $2 OR d.user_b = $2 OR EXISTS
+              (SELECT 1 FROM dm_members m WHERE m.dm_id = d.id AND m.user_id = $2))",
+    )
+    .bind(dm_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(
+        row.map(|(id, user_a, user_b, is_group, request_state)| DmRow {
+            id,
+            user_a,
+            user_b,
+            is_group,
+            request_state,
+        }),
+    )
+}
+
+async fn dm_member_ids(pool: &PgPool, dm_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT user_id FROM dm_members WHERE dm_id = $1 ORDER BY joined_at, user_id",
+    )
+    .bind(dm_id)
+    .fetch_all(pool)
+    .await?;
+    if !rows.is_empty() {
+        return Ok(rows);
+    }
+    let Some(dm) = dm_by_id(pool, dm_id).await? else {
+        return Ok(Vec::new());
+    };
+    Ok([dm.user_a, dm.user_b].into_iter().flatten().collect())
+}
+
+async fn blocked_either(pool: &PgPool, a: &str, b: &str) -> Result<bool, sqlx::Error> {
+    let row: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM blocks
+          WHERE (blocker_id = $1 AND blocked_id = $2)
+             OR (blocker_id = $2 AND blocked_id = $1)
+          LIMIT 1",
+    )
+    .bind(a)
+    .bind(b)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
+}
+
+async fn is_suspended(pool: &PgPool, user_id: &str) -> Result<bool, sqlx::Error> {
+    let row: Option<(Option<i64>, Option<i64>)> =
+        sqlx::query_as("SELECT suspended_at, suspended_until FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(match row {
+        Some((at, until)) => suspension_active(at, until, now_ms() as i64),
+        None => true,
+    })
+}
+
+async fn hangout_member(
+    pool: &PgPool,
+    hangout_id: &str,
+    user_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let row: Option<i32> =
+        sqlx::query_scalar("SELECT 1 FROM hangout_members WHERE hangout_id = $1 AND user_id = $2")
+            .bind(hangout_id)
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.is_some())
+}
+
+async fn hangout_blocked(
+    pool: &PgPool,
+    hangout_id: &str,
+    user_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let row: Option<i32> = sqlx::query_scalar(
+        "SELECT 1
+           FROM hangout_members hm
+           JOIN blocks b
+             ON (b.blocker_id = $2 AND b.blocked_id = hm.user_id)
+             OR (b.blocker_id = hm.user_id AND b.blocked_id = $2)
+          WHERE hm.hangout_id = $1 AND hm.user_id <> $2
+          LIMIT 1",
+    )
+    .bind(hangout_id)
+    .bind(user_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
+}
+
+async fn channel_voice_row(
+    pool: &PgPool,
+    room_id: &str,
+) -> Result<Option<(String, String)>, sqlx::Error> {
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT guild_id, type FROM channels
+          WHERE id = $1 AND type IN ('voice', 'stage')",
+    )
+    .bind(room_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row)
+}
+
+async fn channel_member_role(
+    pool: &PgPool,
+    guild_id: &str,
+    user_id: &str,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar("SELECT role FROM guild_members WHERE guild_id = $1 AND user_id = $2")
+        .bind(guild_id)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+}
+
+fn apply_bits(bits: i64, allow: i64, deny: i64) -> i64 {
+    (bits | allow) & !deny
+}
+
+async fn member_channel_bits(
+    pool: &PgPool,
+    channel_id: &str,
+    guild_id: &str,
+    user_id: &str,
+) -> Result<Option<i64>, sqlx::Error> {
+    let Some(role) = channel_member_role(pool, guild_id, user_id).await? else {
+        return Ok(None);
+    };
+    if role == "owner" || role == "admin" {
+        return Ok(Some(OWNER_ADMIN_BASE_BITS));
+    }
+    let mut bits = MEMBER_BASE_BITS;
+    if let Some((allow, deny)) = sqlx::query_as::<_, (i32, i32)>(
+        "SELECT allow, deny FROM channel_overrides WHERE channel_id = $1 AND role_id = $2",
+    )
+    .bind(channel_id)
+    .bind(&role)
+    .fetch_optional(pool)
+    .await?
+    {
+        bits = apply_bits(bits, allow as i64, deny as i64);
+    }
+    let rows: Vec<(i32, i32)> = sqlx::query_as(
+        "SELECT o.allow, o.deny
+           FROM guild_member_roles mr
+           JOIN guild_roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+           JOIN channel_overrides o ON o.channel_id = $3 AND o.role_id = mr.role_id
+          WHERE mr.guild_id = $1 AND mr.user_id = $2
+          ORDER BY r.position ASC, r.created_at ASC",
+    )
+    .bind(guild_id)
+    .bind(user_id)
+    .bind(channel_id)
+    .fetch_all(pool)
+    .await?;
+    for (allow, deny) in rows {
+        bits = apply_bits(bits, allow as i64, deny as i64);
+    }
+    Ok(Some(bits))
+}
+
+async fn fresh_channel_view(
+    pool: &PgPool,
+    channel_id: &str,
+    guild_id: &str,
+    user_id: &str,
+) -> Result<bool, sqlx::Error> {
+    Ok(matches!(
+        member_channel_bits(pool, channel_id, guild_id, user_id).await?,
+        Some(bits) if bits & VIEW_CHANNEL_BIT != 0
+    ))
+}
+
+async fn can_manage_channels(
+    pool: &PgPool,
+    channel_id: &str,
+    guild_id: &str,
+    user_id: &str,
+) -> Result<bool, sqlx::Error> {
+    Ok(matches!(
+        member_channel_bits(pool, channel_id, guild_id, user_id).await?,
+        Some(bits) if bits & MANAGE_CHANNELS_BIT != 0
+    ))
+}
+
+async fn member_timed_out_now(
+    pool: &PgPool,
+    guild_id: &str,
+    user_id: &str,
+) -> Result<bool, sqlx::Error> {
+    let row: Option<i64> =
+        sqlx::query_scalar("SELECT until FROM guild_timeouts WHERE guild_id = $1 AND user_id = $2")
+            .bind(guild_id)
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await?;
+    Ok(row.unwrap_or(0) > now_ms() as i64)
+}
+
+#[derive(Clone)]
+struct RoomContext {
+    dm: Option<DmRow>,
+    hangout_id: Option<String>,
+    guild_id: Option<String>,
+    channel_type: Option<String>,
+    timeout: bool,
+}
+
+/// Node `roomContext`: who may be in a room right now, fresh from the database.
+async fn room_context(pool: &PgPool, room_id: &str, user_id: &str) -> Option<RoomContext> {
+    if is_suspended(pool, user_id).await.unwrap_or(true) {
+        return None;
+    }
+    if let Some(dm_id) = room_id.strip_prefix("dm:") {
+        let dm = dm_for_user(pool, dm_id, user_id).await.ok()??;
+        if !dm.is_group && dm.request_state != "accepted" {
+            return None;
+        }
+        if !dm.is_group {
+            if let Some(peer) = dm.other_member(user_id) {
+                if blocked_either(pool, user_id, &peer).await.unwrap_or(true) {
+                    return None;
+                }
+            }
+        }
+        return Some(RoomContext {
+            dm: Some(dm),
+            hangout_id: None,
+            guild_id: None,
+            channel_type: None,
+            timeout: false,
+        });
+    }
+    if let Some(hangout_id) = room_id.strip_prefix("hangout:") {
+        if !hangout_member(pool, hangout_id, user_id).await.ok()? {
+            return None;
+        }
+        if hangout_blocked(pool, hangout_id, user_id)
+            .await
+            .unwrap_or(true)
+        {
+            return None;
+        }
+        return Some(RoomContext {
+            dm: None,
+            hangout_id: Some(hangout_id.to_string()),
+            guild_id: None,
+            channel_type: None,
+            timeout: false,
+        });
+    }
+    let (guild_id, channel_type) = channel_voice_row(pool, room_id).await.ok()??;
+    if !fresh_channel_view(pool, room_id, &guild_id, user_id)
+        .await
+        .unwrap_or(false)
+    {
+        return None;
+    }
+    if member_timed_out_now(pool, &guild_id, user_id)
+        .await
+        .unwrap_or(false)
+    {
+        return Some(RoomContext {
+            dm: None,
+            hangout_id: None,
+            guild_id: Some(guild_id),
+            channel_type: Some(channel_type),
+            timeout: true,
+        });
+    }
+    Some(RoomContext {
+        dm: None,
+        hangout_id: None,
+        guild_id: Some(guild_id),
+        channel_type: Some(channel_type),
+        timeout: false,
+    })
+}
+
+struct VoiceAccess {
+    cap: usize,
+    is_stage: bool,
+    dm: Option<DmRow>,
+    member_ids: Vec<String>,
+}
+
+/// Access, capacity and DM data used by one admission decision.
+async fn fresh_room_access(
+    pool: &PgPool,
+    room_id: &str,
+    user_id: &str,
+) -> Result<Option<VoiceAccess>, sqlx::Error> {
+    if room_id.is_empty() || room_id.chars().count() > 200 {
+        return Ok(None);
+    }
+    let Some(context) = room_context(pool, room_id, user_id).await else {
+        return Ok(None);
+    };
+    if context.timeout {
+        return Ok(None);
+    }
+    if let Some(dm) = context.dm {
+        let member_ids = dm_member_ids(pool, &dm.id).await?;
+        let cap = if dm.is_group {
+            member_ids.len().clamp(2, 10)
+        } else {
+            2
+        };
+        return Ok(Some(VoiceAccess {
+            cap,
+            is_stage: false,
+            dm: Some(dm),
+            member_ids,
+        }));
+    }
+    if context.hangout_id.is_some() {
+        return Ok(Some(VoiceAccess {
+            cap: MAX_PARTICIPANTS,
+            is_stage: false,
+            dm: None,
+            member_ids: Vec::new(),
+        }));
+    }
+    let (Some(_guild_id), Some(channel_type)) = (context.guild_id, context.channel_type) else {
+        return Ok(None);
+    };
+    let is_stage = channel_type == "stage";
+    Ok(Some(VoiceAccess {
+        cap: if is_stage {
+            MAX_STAGE_PARTICIPANTS
+        } else {
+            MAX_PARTICIPANTS
+        },
+        is_stage,
+        dm: None,
+        member_ids: Vec::new(),
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Audiences and call state
+// ---------------------------------------------------------------------------
+
+async fn guild_members_who_see(
+    pool: &PgPool,
+    guild_id: &str,
+    channel_id: &str,
+) -> Result<Vec<String>, sqlx::Error> {
+    let members: Vec<String> =
+        sqlx::query_scalar("SELECT user_id FROM guild_members WHERE guild_id = $1")
+            .bind(guild_id)
+            .fetch_all(pool)
+            .await?;
+    let mut allowed = Vec::new();
+    for member in members {
+        if fresh_channel_view(pool, channel_id, guild_id, &member)
+            .await
+            .unwrap_or(false)
+        {
+            allowed.push(member);
+        }
+    }
+    Ok(allowed)
+}
+
+async fn announce(
+    pool: &PgPool,
+    hub: &Hub,
+    room_id: &str,
+    payload: &Value,
+    except_user_id: Option<&str>,
+) {
+    if let Some(dm_id) = room_id.strip_prefix("dm:") {
+        let Ok(Some(dm)) = dm_by_id(pool, dm_id).await else {
+            return;
+        };
+        let Ok(ids) = dm_member_ids(pool, &dm.id).await else {
+            return;
+        };
+        for id in ids {
+            if Some(id.as_str()) != except_user_id {
+                hub.send_to_user(&id, payload);
+            }
+        }
+        return;
+    }
+    if let Some(hangout_id) = room_id.strip_prefix("hangout:") {
+        let actor = payload
+            .get("userId")
+            .and_then(Value::as_str)
+            .or(except_user_id)
+            .unwrap_or("")
+            .to_string();
+        let rows: Vec<(String,)> = if actor.is_empty() {
+            sqlx::query_as("SELECT user_id FROM hangout_members WHERE hangout_id = $1")
+                .bind(hangout_id)
+                .fetch_all(pool)
+                .await
+                .unwrap_or_default()
+        } else {
+            sqlx::query_as(
+                "SELECT hm.user_id FROM hangout_members hm
+                  WHERE hm.hangout_id = $1
+                    AND NOT EXISTS (
+                      SELECT 1 FROM blocks b
+                       WHERE (b.blocker_id = $2 AND b.blocked_id = hm.user_id)
+                          OR (b.blocker_id = hm.user_id AND b.blocked_id = $2)
+                    )",
+            )
+            .bind(hangout_id)
+            .bind(&actor)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default()
+        };
+        for (id,) in rows {
+            if Some(id.as_str()) != except_user_id {
+                hub.send_to_user(&id, payload);
+            }
+        }
+        return;
+    }
+    let Ok(Some((guild_id, _))) = channel_voice_row(pool, room_id).await else {
+        return;
+    };
+    if let Ok(allowed) = guild_members_who_see(pool, &guild_id, room_id).await {
+        let ids: Vec<String> = allowed
+            .into_iter()
+            .filter(|id| Some(id.as_str()) != except_user_id)
+            .collect();
+        hub.send_to_users(&ids, payload);
+    }
+}
+
+async fn end_call_if_empty(pool: &PgPool, hub: &Hub, room_id: &str) {
+    let Some(dm_id) = room_id.strip_prefix("dm:") else {
+        return;
+    };
+    if !hub.voice().room_members(room_id).is_empty() {
+        return;
+    }
+    let Ok(Some(dm)) = dm_by_id(pool, dm_id).await else {
+        return;
+    };
+    let Ok(ids) = dm_member_ids(pool, &dm.id).await else {
+        return;
+    };
+    let payload = json!({ "type": "dm:call-end", "dmId": dm.id });
+    for id in ids {
+        hub.send_to_user(&id, &payload);
+    }
+}
+
+async fn sync_call_active(pool: &PgPool, hub: &Hub, room_id: &str) {
+    let Some(dm_id) = room_id.strip_prefix("dm:") else {
+        return;
+    };
+    let Ok(Some(dm)) = dm_by_id(pool, dm_id).await else {
+        return;
+    };
+    if !dm.is_group {
+        return;
+    }
+    let count = hub.voice().room_members(room_id).len();
+    let payload = json!({
+        "type": "dm:call-active",
+        "dmId": dm.id,
+        "channelId": room_id,
+        "active": count > 0,
+        "count": count,
+    });
+    if let Ok(ids) = dm_member_ids(pool, &dm.id).await {
+        for id in ids {
+            hub.send_to_user(&id, &payload);
+        }
+    }
+}
+
+async fn ring_call_targets(
+    state: &RealtimeState,
+    room_id: &str,
+    dm: &DmRow,
+    targets: &[String],
+    caller: &AuthUser,
+) {
+    let Some(pool) = state.db.clone() else {
+        return;
+    };
+    let hub = state.hub.clone();
+    let statuses: Vec<(String, String)> = if targets.is_empty() {
+        Vec::new()
+    } else {
+        sqlx::query_as("SELECT id, status FROM users WHERE id = ANY($1::text[])")
+            .bind(targets)
+            .fetch_all(&pool)
+            .await
+            .unwrap_or_default()
+    };
+    let status_of = |id: &str| {
+        statuses
+            .iter()
+            .find(|(target, _)| target == id)
+            .map(|(_, status)| status.as_str())
+    };
+    let at = now_ms();
+    for target_id in targets {
+        if status_of(target_id) == Some("dnd") {
+            continue;
+        }
+        let event = json!({
+            "type": "dm:call",
+            "dmId": dm.id,
+            "channelId": room_id,
+            "from": {
+                "id": caller.id,
+                "displayName": caller.display_name,
+                "avatarUrl": caller.avatar_url,
+                "avatarColor": caller.avatar_color,
+            },
+            "at": at,
+        });
+        hub.send_to_user(target_id, &event);
+        // Push notification for an offline phone stays Node-only (`push.mjs`).
+    }
+    if targets.is_empty() {
+        return;
+    }
+    let dm_id = dm.id.clone();
+    let is_group = dm.is_group;
+    let targets: Vec<String> = targets.to_vec();
+    let caller_id = caller.id.clone();
+    let caller_username = caller.username.clone();
+    let caller_display = if caller.display_name.is_empty() {
+        caller.username.clone()
+    } else {
+        caller.display_name.clone()
+    };
+    let caller_color = if caller.avatar_color.is_empty() {
+        "#5865f2".to_string()
+    } else {
+        caller.avatar_color.clone()
+    };
+    let caller_avatar = caller.avatar_url.clone();
+    let ring_joined_at = hub
+        .voice()
+        .seat(room_id, &caller_id)
+        .map(|seat| seat.joined_at)
+        .unwrap_or(0);
+    let room_id = room_id.to_string();
+    let timeout_ms = state.ring_timeout_ms();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(timeout_ms)).await;
+        let present = hub.voice().room_members(&room_id);
+        if present.is_empty() {
+            return;
+        }
+        if ring_joined_at > 0 {
+            let caller_now = hub
+                .voice()
+                .seat(&room_id, &caller_id)
+                .map(|seat| seat.joined_at);
+            if caller_now != Some(ring_joined_at) {
+                return;
+            }
+        }
+        let still_there: HashSet<&str> = present.iter().map(String::as_str).collect();
+        let absent: Vec<String> = targets
+            .iter()
+            .filter(|id| !still_there.contains(id.as_str()))
+            .cloned()
+            .collect();
+        if absent.is_empty() {
+            return;
+        }
+        let members: Vec<String> = sqlx::query_scalar(
+            "SELECT user_id FROM dm_members WHERE dm_id = $1 AND user_id = ANY($2::text[])",
+        )
+        .bind(&dm_id)
+        .bind(&absent)
+        .fetch_all(&pool)
+        .await
+        .unwrap_or_default();
+        let member_set: HashSet<&str> = members.iter().map(String::as_str).collect();
+        let missed_at = now_ms();
+        for target_id in &absent {
+            if !member_set.contains(target_id.as_str()) {
+                continue;
+            }
+            let id = missed_call_id();
+            if let Err(error) = sqlx::query(
+                "INSERT INTO dm_missed_calls (id, dm_id, user_id, caller_id, created_at)
+                 VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind(&id)
+            .bind(&dm_id)
+            .bind(target_id)
+            .bind(&caller_id)
+            .bind(missed_at as i64)
+            .execute(&pool)
+            .await
+            {
+                tracing::warn!(%error, "missed call insert failed");
+                continue;
+            }
+            let _ =
+                sqlx::query("DELETE FROM dm_missed_calls WHERE user_id = $1 AND created_at < $2")
+                    .bind(target_id)
+                    .bind((missed_at as i64) - 7 * 24 * 60 * 60_000)
+                    .execute(&pool)
+                    .await;
+            let event = json!({
+                "type": "dm:missed",
+                "dmId": dm_id,
+                "group": is_group,
+                "missed": {
+                    "id": id,
+                    "dmId": dm_id,
+                    "createdAt": missed_at,
+                    "caller": {
+                        "id": caller_id,
+                        "username": caller_username,
+                        "displayName": caller_display,
+                        "avatarColor": caller_color,
+                        "avatarUrl": caller_avatar,
+                    },
+                },
+            });
+            hub.send_to_user(target_id, &event);
+        }
+        if !is_group {
+            let mut recipients: HashSet<String> =
+                sqlx::query_scalar("SELECT user_id FROM dm_members WHERE dm_id = $1")
+                    .bind(&dm_id)
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .collect();
+            if let Ok(Some(dm_row)) = dm_by_id(&pool, &dm_id).await {
+                if let Some(id) = dm_row.user_a {
+                    recipients.insert(id);
+                }
+                if let Some(id) = dm_row.user_b {
+                    recipients.insert(id);
+                }
+            }
+            let end = json!({ "type": "dm:call-end", "dmId": dm_id, "timeout": true });
+            for recipient in recipients {
+                hub.send_to_user(&recipient, &end);
+            }
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Frame handlers
+// ---------------------------------------------------------------------------
+
+fn js_string(value: Option<&Value>) -> String {
+    match value {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Bool(flag)) => flag.to_string(),
+        Some(Value::Number(number)) => number.to_string(),
+        Some(other) => other.to_string(),
+    }
+}
+
+fn truthy(value: Option<&Value>) -> bool {
+    match value {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0 && !n.is_nan()),
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Array(items)) => !items.is_empty(),
+        Some(Value::Object(map)) => !map.is_empty(),
+    }
+}
+
+async fn voice_error(hub: &Hub, user_id: &str, message: &str) {
+    hub.send_to_user(
+        user_id,
+        &json!({ "type": "voice:error", "message": message }),
+    );
+}
+
+async fn stage_error(hub: &Hub, user_id: &str, message: &str) {
+    hub.send_to_user(
+        user_id,
+        &json!({ "type": "voice:stage-error", "message": message }),
+    );
+}
+
+/// Handles one voice/call frame. Returns direct replies (normally empty:
+/// events go through the shared hub, matching Node `sendToUser`).
+pub(crate) async fn handle_frame(
+    state: &RealtimeState,
+    auth: &AuthUser,
+    message: &Value,
+    frame_type: &str,
+) -> Vec<Value> {
+    let Some(pool) = state.db.as_ref() else {
+        return Vec::new();
+    };
+    match frame_type {
+        "voice:join" => voice_join(state, pool, auth, message).await,
+        "voice:leave" => voice_leave(state, pool, auth, message).await,
+        "voice:state" => voice_state(state, pool, auth, message).await,
+        "voice:soundboard" => voice_soundboard(state, pool, auth, message).await,
+        "voice:stage" => {
+            let _guard = state.stage_lock.lock().await;
+            voice_stage(state, pool, auth, message).await
+        }
+        "rtc" => voice_rtc(state, pool, auth, message).await,
+        _ => Vec::new(),
+    }
+}
+
+async fn voice_join(
+    state: &RealtimeState,
+    pool: &PgPool,
+    auth: &AuthUser,
+    message: &Value,
+) -> Vec<Value> {
+    let hub = &state.hub;
+    let user_id = &auth.id;
+    let room_id = js_string(message.get("channelId"));
+    if !state.limits.take(
+        &format!("voice-join:{user_id}"),
+        15,
+        crate::MESSAGE_WINDOW_MS,
+        now_ms(),
+    ) {
+        voice_error(hub, user_id, "Too many voice joins. Wait a moment.").await;
+        return Vec::new();
+    }
+    if let Ok(Some((guild_id, _))) = channel_voice_row(pool, &room_id).await {
+        if crate::needs_screening(pool, &guild_id, user_id)
+            .await
+            .unwrap_or(false)
+        {
+            voice_error(
+                hub,
+                user_id,
+                "Accept the server rules before joining voice.",
+            )
+            .await;
+            return Vec::new();
+        }
+        if member_timed_out_now(pool, &guild_id, user_id)
+            .await
+            .unwrap_or(false)
+        {
+            voice_error(hub, user_id, "You are timed out in this server.").await;
+            return Vec::new();
+        }
+    }
+    let access = match fresh_room_access(pool, &room_id, user_id).await {
+        Ok(Some(access)) => access,
+        Ok(None) => {
+            if room_id.starts_with("dm:") {
+                voice_error(hub, user_id, "That call is not yours to join.").await;
+            }
+            return Vec::new();
+        }
+        Err(error) => {
+            tracing::warn!(%error, "voice admission lookup failed");
+            voice_error(hub, user_id, "Voice is temporarily unavailable. Try again.").await;
+            return Vec::new();
+        }
+    };
+    let existing_ids = hub.voice().room_members(&room_id);
+    let others: Vec<String> = existing_ids
+        .iter()
+        .filter(|id| *id != user_id)
+        .cloned()
+        .collect();
+    let existing = others.len();
+    if existing >= access.cap {
+        let message = if let Some(dm) = &access.dm {
+            if dm.is_group {
+                "That call is full."
+            } else {
+                "That call already has two people."
+            }
+        } else if access.is_stage {
+            "That stage is full."
+        } else {
+            "That voice room is full (8 people)."
+        };
+        voice_error(hub, user_id, message).await;
+        return Vec::new();
+    }
+
+    let is_stage = access.is_stage;
+    let mut stage_role: Option<String> = None;
+    let mut join_muted = truthy(message.get("muted"));
+    if is_stage {
+        let first_speaker = others.is_empty();
+        stage_role = Some(if first_speaker { "speaker" } else { "listener" }.to_string());
+        if !first_speaker {
+            join_muted = true;
+        }
+    }
+    let deafened = truthy(message.get("deafened"));
+    let prior_seats: Vec<(String, u64)> = hub
+        .voice()
+        .snapshot(true)
+        .into_iter()
+        .filter_map(|entry| {
+            let entry_user = entry.get("userId").and_then(Value::as_str)?;
+            let entry_channel = entry.get("channelId").and_then(Value::as_str)?;
+            if entry_user == user_id && entry_channel != room_id {
+                Some((
+                    entry_channel.to_string(),
+                    entry.get("joinedAt").and_then(Value::as_u64).unwrap_or(0),
+                ))
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    let joined_at = now_ms();
+    let seat = Seat {
+        muted: join_muted,
+        deafened,
+        joined_at,
+        stage_role: stage_role.clone(),
+        hand_raised: false,
+        hand_raised_at: None,
+    };
+    hub.voice().join(&room_id, user_id, seat);
+
+    if !hub.has_sockets(user_id) {
+        hub.voice().leave(&room_id, user_id);
+        return Vec::new();
+    }
+
+    let mut removed_old_rooms = Vec::new();
+    for (old_room, max_joined_at) in prior_seats {
+        let Some(old_seat) = hub.voice().seat(&old_room, user_id) else {
+            continue;
+        };
+        if max_joined_at > 0 && old_seat.joined_at > max_joined_at {
+            continue;
+        }
+        if hub.voice().leave(&old_room, user_id) {
+            removed_old_rooms.push(old_room);
+        }
+    }
+    for old_room in removed_old_rooms {
+        announce(
+            pool,
+            hub,
+            &old_room,
+            &json!({ "type": "voice:leave", "channelId": old_room, "userId": user_id }),
+            None,
+        )
+        .await;
+        end_call_if_empty(pool, hub, &old_room).await;
+        sync_call_active(pool, hub, &old_room).await;
+    }
+
+    let members = hub.voice().room_members(&room_id);
+    if !members.iter().any(|id| id == user_id) || !hub.has_sockets(user_id) {
+        return Vec::new();
+    }
+    let peers: Vec<String> = members
+        .iter()
+        .filter(|id| *id != user_id)
+        .cloned()
+        .collect();
+    let seat_rows: Vec<Value> = if is_stage {
+        hub.voice()
+            .seats(&room_id)
+            .into_iter()
+            .filter(|entry| entry.get("userId").and_then(Value::as_str) != Some(user_id.as_str()))
+            .filter_map(|entry| {
+                Some(json!({
+                    "userId": entry.get("userId")?.clone(),
+                    "muted": entry.get("muted")?.clone(),
+                    "deafened": entry.get("deafened")?.clone(),
+                    "stageRole": entry.get("stageRole")?.clone(),
+                    "handRaised": entry.get("handRaised")?.clone(),
+                    "handRaisedAt": entry.get("handRaisedAt")?.clone(),
+                }))
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    hub.send_to_user(
+        user_id,
+        &json!({
+            "type": "voice:joined",
+            "channelId": room_id,
+            "peers": peers,
+            "stageRole": stage_role,
+            "seats": seat_rows,
+        }),
+    );
+    announce(
+        pool,
+        hub,
+        &room_id,
+        &json!({
+            "type": "voice:join",
+            "channelId": room_id,
+            "userId": user_id,
+            "muted": join_muted,
+            "deafened": deafened,
+            "stageRole": stage_role,
+            "handRaised": false,
+            "handRaisedAt": null,
+        }),
+        Some(user_id),
+    )
+    .await;
+
+    sync_call_active(pool, hub, &room_id).await;
+    if let Some(dm) = access.dm {
+        let room_now = hub.voice().room_members(&room_id);
+        let targets: Vec<String> = if dm.is_group {
+            if existing == 0 {
+                access
+                    .member_ids
+                    .iter()
+                    .filter(|id| id.as_str() != user_id && !room_now.contains(id))
+                    .cloned()
+                    .collect()
+            } else {
+                Vec::new()
+            }
+        } else {
+            dm.other_member(user_id)
+                .filter(|id| id != user_id && !room_now.contains(id))
+                .into_iter()
+                .collect()
+        };
+        if !targets.is_empty() {
+            ring_call_targets(state, &room_id, &dm, &targets, auth).await;
+        }
+    }
+    Vec::new()
+}
+
+async fn voice_leave(
+    state: &RealtimeState,
+    pool: &PgPool,
+    auth: &AuthUser,
+    message: &Value,
+) -> Vec<Value> {
+    let hub = &state.hub;
+    let room_id = js_string(message.get("channelId"));
+    if !hub.voice().room_members(&room_id).contains(&auth.id) {
+        return Vec::new();
+    }
+    hub.voice().leave(&room_id, &auth.id);
+    announce(
+        pool,
+        hub,
+        &room_id,
+        &json!({ "type": "voice:leave", "channelId": room_id, "userId": auth.id }),
+        None,
+    )
+    .await;
+    end_call_if_empty(pool, hub, &room_id).await;
+    sync_call_active(pool, hub, &room_id).await;
+    Vec::new()
+}
+
+async fn voice_state(
+    state: &RealtimeState,
+    pool: &PgPool,
+    auth: &AuthUser,
+    message: &Value,
+) -> Vec<Value> {
+    let hub = &state.hub;
+    let room_id = js_string(message.get("channelId"));
+    let Some(context) = room_context(pool, &room_id, &auth.id).await else {
+        return Vec::new();
+    };
+    if context.timeout {
+        return Vec::new();
+    }
+    if !hub.voice().room_members(&room_id).contains(&auth.id) {
+        return Vec::new();
+    }
+    let mut muted_patch = message.get("muted").and_then(Value::as_bool);
+    let deafened_patch = message.get("deafened").and_then(Value::as_bool);
+    if muted_patch == Some(false) {
+        let role = hub
+            .voice()
+            .seat(&room_id, &auth.id)
+            .and_then(|seat| seat.stage_role);
+        if role.as_deref() == Some("listener") {
+            muted_patch = Some(true);
+        }
+    }
+    if muted_patch.is_none() && deafened_patch.is_none() {
+        return Vec::new();
+    }
+    hub.voice().update(&room_id, &auth.id, |seat| {
+        if let Some(muted) = muted_patch {
+            seat.muted = muted;
+        }
+        if let Some(deafened) = deafened_patch {
+            seat.deafened = deafened;
+        }
+    });
+    let mut payload = json!({
+        "type": "voice:state",
+        "channelId": room_id,
+        "userId": auth.id,
+    });
+    if let Some(object) = payload.as_object_mut() {
+        if let Some(muted) = muted_patch {
+            object.insert("muted".to_string(), json!(muted));
+        }
+        if let Some(deafened) = deafened_patch {
+            object.insert("deafened".to_string(), json!(deafened));
+        }
+    }
+    announce(pool, hub, &room_id, &payload, Some(&auth.id)).await;
+    Vec::new()
+}
+
+async fn voice_soundboard(
+    state: &RealtimeState,
+    pool: &PgPool,
+    auth: &AuthUser,
+    message: &Value,
+) -> Vec<Value> {
+    let hub = &state.hub;
+    let user_id = &auth.id;
+    let room_id = js_string(message.get("channelId"));
+    let sound_id = js_string(message.get("soundId"));
+    if room_id.is_empty() || sound_id.is_empty() {
+        return Vec::new();
+    }
+    let Some(context) = room_context(pool, &room_id, user_id).await else {
+        return Vec::new();
+    };
+    if context.timeout {
+        return Vec::new();
+    }
+    let board_error =
+        |message: &'static str| json!({ "type": "voice:soundboard-error", "message": message });
+    let channel = match channel_voice_row(pool, &room_id).await {
+        Ok(Some(channel)) => channel,
+        _ => {
+            hub.send_to_user(
+                user_id,
+                &board_error("The soundboard only works in server voice rooms and stages."),
+            );
+            return Vec::new();
+        }
+    };
+    let members = hub.voice().room_members(&room_id);
+    if !members.contains(user_id) {
+        hub.send_to_user(user_id, &board_error("Join the voice room first."));
+        return Vec::new();
+    }
+    let sound: Option<(String, String, String)> = sqlx::query_as(
+        "SELECT id, name, media_id FROM guild_sounds WHERE id = $1 AND guild_id = $2",
+    )
+    .bind(&sound_id)
+    .bind(&channel.0)
+    .fetch_optional(pool)
+    .await
+    .ok()
+    .flatten();
+    let Some((id, name, media_id)) = sound else {
+        hub.send_to_user(user_id, &board_error("That sound was removed."));
+        return Vec::new();
+    };
+    if !state
+        .limits
+        .take(&format!("soundboard:{user_id}"), 1, 1500, now_ms())
+    {
+        return Vec::new();
+    }
+    let _ = sqlx::query("UPDATE guild_sounds SET uses = uses + 1 WHERE id = $1")
+        .bind(&id)
+        .execute(pool)
+        .await;
+    let user_name = if auth.display_name.is_empty() {
+        if auth.username.is_empty() {
+            "Someone".to_string()
+        } else {
+            auth.username.clone()
+        }
+    } else {
+        auth.display_name.clone()
+    };
+    let payload = json!({
+        "type": "voice:soundboard",
+        "channelId": room_id,
+        "userId": user_id,
+        "userName": user_name,
+        "sound": { "id": id, "name": name, "url": format!("/api/media/{media_id}") },
+    });
+    hub.send_to_users(&members, &payload);
+    Vec::new()
+}
+
+async fn voice_stage(
+    state: &RealtimeState,
+    pool: &PgPool,
+    auth: &AuthUser,
+    message: &Value,
+) -> Vec<Value> {
+    let hub = &state.hub;
+    let user_id = &auth.id;
+    let room_id = js_string(message.get("channelId"));
+    let action = js_string(message.get("action"));
+    if room_id.is_empty() {
+        return Vec::new();
+    }
+    let channel = match sqlx::query_as::<_, (String, String)>(
+        "SELECT guild_id, type FROM channels WHERE id = $1",
+    )
+    .bind(&room_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some((guild_id, channel_type))) if channel_type == "stage" => (guild_id, channel_type),
+        _ => {
+            stage_error(hub, user_id, "That action only works in a stage channel.").await;
+            return Vec::new();
+        }
+    };
+    let members = hub.voice().room_members(&room_id);
+    if !members.contains(user_id) {
+        stage_error(hub, user_id, "Join the stage first.").await;
+        return Vec::new();
+    }
+    let Some(context) = room_context(pool, &room_id, user_id).await else {
+        return Vec::new();
+    };
+    if context.timeout {
+        return Vec::new();
+    }
+    if action == "hand" {
+        let Some(own) = hub.voice().seat(&room_id, user_id) else {
+            return Vec::new();
+        };
+        if own.stage_role.as_deref().unwrap_or("listener") != "listener" {
+            return Vec::new();
+        }
+        let raise = message.get("raise") != Some(&Value::Bool(false));
+        let hand_at = if raise {
+            match (own.hand_raised, own.hand_raised_at) {
+                (true, Some(at)) => Some(at),
+                _ => Some(now_ms()),
+            }
+        } else {
+            None
+        };
+        hub.voice().update(&room_id, user_id, |seat| {
+            seat.hand_raised = raise;
+            seat.hand_raised_at = hand_at;
+        });
+        announce(
+            pool,
+            hub,
+            &room_id,
+            &json!({
+                "type": "voice:stage",
+                "channelId": room_id,
+                "userId": user_id,
+                "stageRole": "listener",
+                "handRaised": raise,
+                "handRaisedAt": hand_at,
+            }),
+            None,
+        )
+        .await;
+        return Vec::new();
+    }
+    if action != "invite" && action != "audience" {
+        return Vec::new();
+    }
+    if !can_manage_channels(pool, &room_id, &channel.0, user_id)
+        .await
+        .unwrap_or(false)
+    {
+        stage_error(hub, user_id, "Only moderators can move people on stage.").await;
+        return Vec::new();
+    }
+    let target_id = js_string(message.get("targetId"));
+    if target_id.is_empty() || !members.contains(&target_id) {
+        stage_error(hub, user_id, "That person is not on stage.").await;
+        return Vec::new();
+    }
+    let Some(target) = hub.voice().seat(&room_id, &target_id) else {
+        stage_error(hub, user_id, "That person is not on stage.").await;
+        return Vec::new();
+    };
+    let target_role = target.stage_role.as_deref().unwrap_or("listener");
+    if action == "invite" {
+        if target_role == "speaker" {
+            return Vec::new();
+        }
+        let speakers = hub
+            .voice()
+            .seats(&room_id)
+            .iter()
+            .filter(|entry| entry.get("stageRole").and_then(Value::as_str) == Some("speaker"))
+            .count();
+        if speakers >= MAX_STAGE_SPEAKERS {
+            stage_error(hub, user_id, "A stage can have up to 8 speakers.").await;
+            return Vec::new();
+        }
+        hub.voice().update(&room_id, &target_id, |seat| {
+            seat.stage_role = Some("speaker".to_string());
+            seat.hand_raised = false;
+            seat.hand_raised_at = None;
+        });
+        announce(
+            pool,
+            hub,
+            &room_id,
+            &json!({
+                "type": "voice:stage",
+                "channelId": room_id,
+                "userId": target_id,
+                "stageRole": "speaker",
+                "handRaised": false,
+                "handRaisedAt": null,
+            }),
+            None,
+        )
+        .await;
+        return Vec::new();
+    }
+    if target_role != "speaker" {
+        return Vec::new();
+    }
+    hub.voice().update(&room_id, &target_id, |seat| {
+        seat.stage_role = Some("listener".to_string());
+        seat.hand_raised = false;
+        seat.hand_raised_at = None;
+        seat.muted = true;
+    });
+    announce(
+        pool,
+        hub,
+        &room_id,
+        &json!({
+            "type": "voice:stage",
+            "channelId": room_id,
+            "userId": target_id,
+            "stageRole": "listener",
+            "handRaised": false,
+            "handRaisedAt": null,
+            "muted": true,
+        }),
+        None,
+    )
+    .await;
+    Vec::new()
+}
+
+async fn voice_rtc(
+    state: &RealtimeState,
+    pool: &PgPool,
+    auth: &AuthUser,
+    message: &Value,
+) -> Vec<Value> {
+    let hub = &state.hub;
+    let to = js_string(message.get("to"));
+    let room_id = js_string(message.get("channelId"));
+    let Some(data) = message.get("data") else {
+        return Vec::new();
+    };
+    if to.is_empty() || room_id.is_empty() || !truthy(Some(data)) {
+        return Vec::new();
+    }
+    let Some(mine) = room_context(pool, &room_id, &auth.id).await else {
+        return Vec::new();
+    };
+    let Some(theirs) = room_context(pool, &room_id, &to).await else {
+        return Vec::new();
+    };
+    if mine.timeout || theirs.timeout {
+        return Vec::new();
+    }
+    let members = hub.voice().room_members(&room_id);
+    if !members.contains(&auth.id) || !members.contains(&to) {
+        return Vec::new();
+    }
+    hub.send_to_user(
+        &to,
+        &json!({
+            "type": "rtc",
+            "from": auth.id,
+            "channelId": room_id,
+            "data": data,
+        }),
+    );
+    Vec::new()
+}
+
+/// Node close cleanup: `leaveAllRooms`, then announce and update call state.
+pub(crate) async fn leave_all_on_close(state: &RealtimeState, user_id: &str) {
+    let Some(pool) = state.db.as_ref() else {
+        return;
+    };
+    let left = state.hub.voice().leave_all(user_id);
+    for room_id in left {
+        announce(
+            pool,
+            &state.hub,
+            &room_id,
+            &json!({ "type": "voice:leave", "channelId": room_id, "userId": user_id }),
+            None,
+        )
+        .await;
+        end_call_if_empty(pool, &state.hub, &room_id).await;
+        sync_call_active(pool, &state.hub, &room_id).await;
+    }
+}
+
+/// Local seats the account may see in the `ready` frame.
+pub(crate) async fn ready_voice_snapshot(pool: &PgPool, hub: &Hub, user_id: &str) -> Vec<Value> {
+    let guilds: Vec<String> =
+        sqlx::query_scalar("SELECT guild_id FROM guild_members WHERE user_id = $1")
+            .bind(user_id)
+            .fetch_all(pool)
+            .await
+            .unwrap_or_default();
+    let mut visible: HashSet<String> = HashSet::new();
+    for guild_id in guilds {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT id FROM channels WHERE guild_id = $1 AND type IN ('voice', 'stage')",
+        )
+        .bind(&guild_id)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+        for id in rows {
+            if fresh_channel_view(pool, &id, &guild_id, user_id)
+                .await
+                .unwrap_or(false)
+            {
+                visible.insert(id);
+            }
+        }
+    }
+    hub.voice()
+        .snapshot(false)
+        .into_iter()
+        .filter(|entry| {
+            entry
+                .get("channelId")
+                .and_then(Value::as_str)
+                .is_some_and(|id| visible.contains(id))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn seat_store_tracks_join_update_leave_and_snapshot() {
+        let store = VoiceStore::new();
+        store.join("c1", "u1", Seat::stage("speaker", false, false, 100));
+        store.join("c1", "u2", Seat::stage("listener", true, false, 110));
+        store.update("c1", "u2", |seat| {
+            seat.hand_raised = true;
+            seat.hand_raised_at = Some(120);
+        });
+        let members = store.room_members("c1");
+        assert_eq!(members, vec!["u1".to_string(), "u2".to_string()]);
+        let seats = store.seats("c1");
+        assert_eq!(seats.len(), 2);
+        assert_eq!(seats[0]["stageRole"], "speaker");
+        assert_eq!(seats[1]["handRaised"], true);
+        assert_eq!(seats[1]["handRaisedAt"], 120);
+        assert!(seats[0].get("joinedAt").is_none());
+        let with_joined = store.snapshot(true);
+        assert_eq!(with_joined[0]["joinedAt"], 100);
+        assert!(!store.update("c1", "missing", |_| {}));
+        assert!(!store.update("c1", "u3", |_| {}));
+        assert!(store.leave("c1", "u1"));
+        assert_eq!(store.room_members("c1"), vec!["u2".to_string()]);
+        assert!(store.leave("c1", "u2"));
+        assert!(store.room_members("c1").is_empty());
+        assert!(store.seats("c1").is_empty());
+    }
+
+    #[test]
+    fn leave_all_and_clear_room_return_left_rooms() {
+        let store = VoiceStore::new();
+        store.join("c1", "u1", Seat::voice(false, false, 1));
+        store.join("c2", "u1", Seat::voice(false, false, 2));
+        store.join("c2", "u2", Seat::voice(false, false, 3));
+        let mut left = store.leave_all("u1");
+        left.sort();
+        assert_eq!(left, vec!["c1".to_string(), "c2".to_string()]);
+        assert!(store.room_members("c1").is_empty());
+        assert_eq!(store.room_members("c2"), vec!["u2".to_string()]);
+        assert_eq!(store.clear_room("c2"), vec!["u2".to_string()]);
+        assert!(store.room_members("c2").is_empty());
+        assert!(store.clear_room("missing").is_empty());
+    }
+
+    #[test]
+    fn rejoin_keeps_slot_and_replaces_state() {
+        let store = VoiceStore::new();
+        store.join("c1", "u1", Seat::stage("speaker", false, false, 1));
+        store.join("c1", "u2", Seat::stage("listener", true, false, 2));
+        store.join("c1", "u1", Seat::stage("listener", true, false, 3));
+        assert_eq!(
+            store.room_members("c1"),
+            vec!["u1".to_string(), "u2".to_string()]
+        );
+        let seat = store.seat("c1", "u1").expect("seat");
+        assert_eq!(seat.stage_role.as_deref(), Some("listener"));
+        assert_eq!(seat.joined_at, 3);
+    }
+}

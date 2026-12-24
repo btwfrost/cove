@@ -48,6 +48,7 @@ mod r2;
 mod realtime_bridge;
 mod recovery;
 mod register;
+mod renewals;
 mod roles;
 mod rtc;
 mod saved;
@@ -59,6 +60,7 @@ mod two_factor;
 mod user_profile;
 mod util;
 mod webhooks;
+mod workers;
 
 use axum::{
     extract::State,
@@ -70,6 +72,7 @@ use sqlx::postgres::{PgPool, PgPoolOptions};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use media_prune::{prune_media_once, spawn_media_prune};
+pub use workers::spawn_workers;
 
 /// Shared state for the HTTP routes.
 #[derive(Clone)]
