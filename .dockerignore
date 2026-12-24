@@ -15,3 +15,4 @@ desktop/release
 desktop/test-update
 desktop/builds/*.exe
 desktop/builds/*.blockmap
+rust/target
