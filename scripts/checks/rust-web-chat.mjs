@@ -9,7 +9,9 @@
 // - reactions, inline replies, threads with draft preservation, pins, saved
 //   messages, search and jump, and older-history backfill;
 // - polls created through the UI, live public counts for both users, private
-//   vote state, vote removal, and a second vote.
+//   vote state, vote removal, and a second vote;
+// - forwarding a message to another channel through the picker and its
+//   forwarded-from label.
 //
 // Run locally with a local test database:
 //   DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres \
@@ -168,6 +170,7 @@ async function attachPage(browser, base, user, label) {
   });
   const page = await context.newPage();
   const errors = [];
+  const expectedConsole = [];
   page.on('pageerror', (error) => errors.push(`${label}: ${error.message}`));
   page.on('console', (message) => {
     if (message.type() === 'error') {
@@ -177,10 +180,22 @@ async function attachPage(browser, base, user, label) {
       // A signed-out invite link intentionally probes /api/bootstrap once and
       // is sent to the login page before the invite is joined.
       if (text.includes('401') && source.includes('/api/bootstrap')) return;
+      const expectedIndex = expectedConsole.findIndex((pattern) => pattern.test(text));
+      if (expectedIndex !== -1) {
+        expectedConsole.splice(expectedIndex, 1);
+        return;
+      }
       errors.push(`${label} console: ${text}`);
     }
   });
-  return { context, page, errors };
+  return {
+    context,
+    page,
+    errors,
+    expectConsoleError(pattern) {
+      expectedConsole.push(pattern);
+    },
+  };
 }
 
 async function newPage(browser, base, user, label) {
@@ -313,6 +328,15 @@ async function main() {
       await ownerPage.locator('[data-channel-list] .channel-row.active').getAttribute('data-channel-type'),
       'voice',
     );
+    const forwardChannelName = `pw-forward-${suffix}`;
+    await openGuildModal(ownerPage);
+    await modal.locator('[data-guild-channel-create] select[name="type"]').selectOption('text');
+    await modal.locator('[data-guild-channel-create] input[name="name"]').fill(forwardChannelName);
+    await modal.locator('[data-guild-channel-create] button[type="submit"]').click();
+    await modal.waitFor({ state: 'hidden', timeout: 15000 });
+    await waitChannelName(ownerPage, forwardChannelName);
+    note('owner created a second text channel as a forward target');
+
     await selectTextChannel(ownerPage, channelName);
     const channelId = await ownerPage.locator('.channel-row.active').getAttribute('data-channel-id');
     assert.ok(channelId, 'active channel id');
@@ -620,6 +644,85 @@ async function main() {
     );
     assert.match(await ownerPoll.locator('.poll-option').nth(1).getAttribute('class'), /mine/);
     note('second click removes a vote and leaves the other user vote in place');
+
+    // Forward a message through the channel picker and check the source label.
+    await firstMessage.hover();
+    await firstMessage.locator('[data-forward-message]').click();
+    const forwardModal = ownerPage.locator('[data-forward-modal]');
+    await forwardModal.waitFor({ state: 'visible', timeout: 10000 });
+    assert.ok(
+      (await forwardModal.locator('[data-forward-channel]').count()) >= 2,
+      'forward picker lists text channels',
+    );
+    await forwardModal.locator('[data-forward-search]').fill(forwardChannelName);
+    assert.ok(
+      await until(async () => (await forwardModal.locator('[data-forward-channel]').count()) === 1),
+      'forward search filters to the target channel',
+    );
+    const forwardDestination = forwardModal.locator('[data-forward-channel]').first();
+    assert.match(await forwardDestination.textContent(), new RegExp(forwardChannelName));
+    assert.match(await forwardDestination.textContent(), new RegExp(renamedServer));
+    await forwardDestination.click();
+    await forwardModal.waitFor({ state: 'hidden', timeout: 15000 });
+    await ownerPage
+      .locator('[data-toast-stack] .toast')
+      .filter({ hasText: 'Forwarded to #' + forwardChannelName + '.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await sleep(300);
+    assert.equal(
+      await ownerPage.locator('[data-toast-stack] .toast').filter({ hasText: 'Owner Check:' }).count(),
+      0,
+      'own forwarded copy does not add a message notice',
+    );
+    await selectTextChannel(ownerPage, forwardChannelName);
+    const forwardChannelId = await ownerPage
+      .locator('.channel-row.active')
+      .getAttribute('data-channel-id');
+    assert.ok(forwardChannelId, 'forward target channel id');
+    const forwardedMessage = await waitMessage(ownerPage, marker);
+    const forwardedRef = forwardedMessage.locator('.forwarded-ref');
+    await forwardedRef.waitFor({ state: 'visible', timeout: 10000 });
+    const forwardedLabel = await forwardedRef.textContent();
+    assert.match(forwardedLabel, new RegExp('Forwarded from #' + channelName));
+    assert.match(forwardedLabel, new RegExp('in ' + renamedServer));
+    note('owner forwarded a message to another channel and saw its source label');
+
+    await selectTextChannel(memberPage, forwardChannelName);
+    const memberForwarded = await waitMessage(memberPage, marker);
+    const memberForwardedRef = memberForwarded.locator('.forwarded-ref');
+    await memberForwardedRef.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await memberForwardedRef.textContent(), new RegExp('Forwarded from #' + channelName));
+    note('member sees the forwarded copy with its source label');
+
+    const deniedStatus = await ownerPage.evaluate(async (channelId) => {
+      const response = await fetch('/api/channels/' + encodeURIComponent(channelId) + '/permissions', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ roleId: 'member', allow: [], deny: ['sendMessages'] }),
+      });
+      return response.status;
+    }, forwardChannelId);
+    assert.equal(deniedStatus, 200, 'deny member send permission in the forward target');
+    await selectTextChannel(memberPage, channelName);
+    const memberSourceMessage = await waitMessage(memberPage, marker);
+    await memberSourceMessage.hover();
+    await memberSourceMessage.locator('[data-forward-message]').click();
+    const blockedModal = memberPage.locator('[data-forward-modal]');
+    await blockedModal.waitFor({ state: 'visible', timeout: 10000 });
+    await blockedModal.locator('[data-forward-search]').fill(forwardChannelName);
+    assert.ok(
+      await until(async () => (await blockedModal.locator('[data-forward-channel]').count()) === 1),
+      'blocked forward search filters to the target channel',
+    );
+    member.expectConsoleError(/status of 403/);
+    await blockedModal.locator('[data-forward-channel]').first().click();
+    const blockedAlert = blockedModal.locator('[data-forward-alert]');
+    await blockedAlert.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await blockedAlert.textContent(), /cannot post/i);
+    await memberPage.keyboard.press('Escape');
+    await blockedModal.waitFor({ state: 'hidden', timeout: 10000 });
+    note('a member without send permission sees the forward error alert');
 
     // Permission-aware controls: a plain member can invite (the server grants
     // createInvites) but cannot rename or create channels. A member payload

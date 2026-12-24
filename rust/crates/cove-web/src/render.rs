@@ -832,6 +832,19 @@ pub fn render_app_shell(shell: &AppShell) -> String {
       <div class="settings-actions"><button class="button ghost" type="button" data-settings-logout>Sign out</button></div>
     </section>
   </div>"##;
+    let forward_modal = r##"<div class="settings-overlay" data-forward-modal hidden>
+    <section class="settings-panel" role="dialog" aria-modal="true" aria-label="Forward message">
+      <header class="settings-head">
+        <h2>Forward message</h2>
+        <button class="icon-button" type="button" aria-label="Close forward message" data-close-forward-modal>✕</button>
+      </header>
+      <p class="forward-sub">Pick a server text channel. The copy shows where the message came from.</p>
+      <div class="field"><label for="forward-search">Search channels</label><input id="forward-search" type="search" maxlength="100" placeholder="Search channels or servers" data-forward-search></div>
+      <div class="auth-alert error" role="alert" data-forward-alert hidden></div>
+      <div class="forward-list" data-forward-list></div>
+      <div class="settings-actions"><button class="button ghost" type="button" data-close-forward-modal>Cancel</button></div>
+    </section>
+  </div>"##;
     let guild_modal = r##"<div class="settings-overlay" data-guild-modal hidden>
     <section class="settings-panel" role="dialog" aria-modal="true" aria-label="Servers">
       <header class="settings-head">
@@ -901,6 +914,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
   <div class=\"toast-stack\" data-toast-stack aria-live=\"polite\"></div>
   {settings}
   {guild_modal}
+  {forward_modal}
 </div>
 <script src=\"/assets/app.js\" defer></script>
 </body>
@@ -920,6 +934,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         render_composer(channel_name),
         render_member_sidebar(shell),
         guild_modal = guild_modal,
+        forward_modal = forward_modal,
         site = escape_html(&shell.site_name)
     )
 }

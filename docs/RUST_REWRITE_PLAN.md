@@ -69,21 +69,27 @@ preservation on updates and older-history walk (up to eight pages) for
 jump-to-message. Rust poll create and vote broadcasts now match Node (public
 counts without another voter's `myVote`, private voter update), with the
 client keeping its own vote on merge; `tests/polls.rs` passed against
-PostgreSQL. The web client also now has server management: create, rename,
-invite, join and leave a server, create channels and copy an invite link.
+PostgreSQL. The web client now has message forwarding: a Forward action on channel
+messages opens a searchable picker of server text channels, calls the Rust
+forward route, shows a forwarded-from channel and server label, and suppresses
+own-message and forwarded-copy notices like Node. It also has
+server management: create, rename, invite, join and leave a server, create
+channels and copy an invite link.
 Copied `/invite/<code>` and `/i/<code>` links open the app join dialog, and a
 signed-out recipient signs in and returns to it; a new account keeps the
 invite through register and verify-email back to the join dialog. Rename,
 channel-creation and invite controls show only when the member has
 `manageGuild`, `manageChannels` and `createInvites`. The committed Playwright
 check `scripts/checks/rust-web-chat.mjs` starts the built Rust server on a
-throwaway database and passed 23 checks locally with browser sessions: server
+throwaway database and passed 27 checks locally with browser sessions: server
 create/rename/invite/join/leave, text and voice channel creation, a signed-out
 invite link through login, the new-account register/verify-email flow, hidden
 management controls for members without permission, live messages and
 reactions, inline replies, threads with draft preservation, pins, saved
 messages, search with older-history jump, poll creation, public counts, private
-votes, vote removal and no browser errors. That check caught
+votes, vote removal, forwarding through the channel picker with its source
+label, a member seeing the forwarded copy, a member without send permission
+seeing the forward alert, and no browser errors. That check caught
 and fixed poll merge clearing a removed vote when the server sends an explicit
 `myVote: null`. CI's `rust` job installs Chromium and runs this check. Not
 covered there: server settings/roles/moderation, DM search, poll expiry,
@@ -350,10 +356,10 @@ attachments, message edit/delete, group DM management, voice/call/hangout
 controls, soundboard, speaking indicators and SFU-only client mode with the
 LiveKit SDK bundled locally, plus reactions, replies/threads, pins, saved
 messages, message search, polls, and server create/join/rename/leave, channel
-creation and invite links, the new-account invite flow through register and
-verify-email, and permission-gated management controls with the committed
-Playwright check `scripts/checks/rust-web-chat.mjs` (23 checks locally, run in
-CI's `rust` job). Against a real local LiveKit 1.14.1 server, two
+creation and invite links, message forwarding, the new-account invite flow
+through register and verify-email, and permission-gated management controls
+with the committed Playwright check `scripts/checks/rust-web-chat.mjs` (27
+checks locally, run in CI's `rust` job). Against a real local LiveKit 1.14.1 server, two
 browsers both reached SFU connected, published audio, and showed local and
 remote speaking dots toggling with real speech audio. The `cove-desktop` crate
 (version `1.0.20`) builds a Tauri app shell with login/splash/call popups,
@@ -506,10 +512,10 @@ Order by user risk:
      reactions, reaction roles, pins and AutoMod enforcement are ported.
      AutoMod rule management, poll creation, forum flows, search, saved
      messages and media uploads are ported too; thread replies, pins, saved
-     messages, polls and search are in the `cove-web` client, along with
-     server create/join/rename/leave, channel creation and invite links.
-     Server settings, roles and moderation UI, notification inbox, link
-     previews and forwarding are still missing from `cove-web`.
+     messages, polls, search and message forwarding are in the `cove-web`
+     client, along with server create/join/rename/leave, channel creation and
+     invite links. Server settings, roles and moderation UI, the notification
+     inbox and link previews are still missing from `cove-web`.
 3. Direct messages, group DMs, requests, invites, blocks, push subscriptions
    and missed calls.
    - **Started:** push subscriptions, RTC ICE config, drafts,

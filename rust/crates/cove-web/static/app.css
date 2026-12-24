@@ -433,6 +433,18 @@ button, input, textarea { font: inherit; color: inherit; }
 .reply-ref .reply-author { font-weight: 700; color: var(--text-soft); }
 .reply-ref .reply-snippet { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+.forwarded-ref {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-dim);
+  margin-bottom: 3px;
+  min-width: 0;
+}
+.forwarded-ref::before { content: "↪"; color: var(--text-dim); }
+.forwarded-ref .forwarded-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .message-body { color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14.5px; }
 
 .attachments { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
@@ -744,6 +756,29 @@ button, input, textarea { font: inherit; color: inherit; }
 .settings-form select:focus,
 .settings-form textarea:focus { border-color: var(--accent); }
 .settings-actions { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+
+.forward-sub { margin: 0 0 12px; color: var(--text-dim); font-size: 13px; }
+.forward-list { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto; margin-top: 10px; }
+.forward-destination {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  padding: 8px 10px;
+  color: var(--text);
+  cursor: pointer;
+}
+.forward-destination:hover { background: var(--bg-input); border-color: var(--line); }
+.forward-destination:disabled { opacity: 0.55; cursor: default; }
+.forward-destination-name { font-size: 13px; font-weight: 600; }
+.forward-destination-guild { font-size: 11px; color: var(--text-dim); }
+.forward-busy { font-size: 11px; color: var(--accent-strong); }
+.forward-empty { color: var(--text-dim); font-size: 13px; padding: 16px 4px; text-align: center; }
 
 /* Simple theme presets for the appearance setting. */
 body[data-theme="space"] { --bg-rail: #0b0d18; --bg-sidebar: #111427; --bg-chat: #161a30; --bg-panel: #1d2240; --bg-input: #262c4d; --accent: #6aa7ff; --accent-strong: #93c1ff; }

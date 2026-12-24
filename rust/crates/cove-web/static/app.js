@@ -400,6 +400,10 @@
       savedIds: {},
       replyTarget: null,
       reactionPickerFor: null,
+      forwardMessageId: null,
+      forwardSearch: '',
+      forwarding: null,
+      forwardReturnFocus: null,
       sidePanel: null,
       sidePanelError: '',
       pins: null,
@@ -1495,6 +1499,16 @@
       article.appendChild(avatarNode(author, 'large'));
 
       var content = el('div', 'message-content');
+      if (message.forwardedFrom && typeof message.forwardedFrom === 'object') {
+        var forwarded = el('div', 'forwarded-ref');
+        var forwardedText =
+          'Forwarded from #' + (message.forwardedFrom.channelName || 'channel');
+        if (message.forwardedFrom.guildName) {
+          forwardedText += ' in ' + message.forwardedFrom.guildName;
+        }
+        forwarded.appendChild(el('span', 'forwarded-text', forwardedText));
+        content.appendChild(forwarded);
+      }
       if (message.replyTo && typeof message.replyTo === 'object') {
         var reply = el('div', 'reply-ref');
         reply.appendChild(
@@ -1619,6 +1633,11 @@
           replyButton.setAttribute('data-reply-message', message.id);
           replyButton.setAttribute('aria-label', 'Reply to message');
           messageActions.appendChild(replyButton);
+          var forwardButton = el('button', 'message-action', 'Forward');
+          forwardButton.type = 'button';
+          forwardButton.setAttribute('data-forward-message', message.id);
+          forwardButton.setAttribute('aria-label', 'Forward message');
+          messageActions.appendChild(forwardButton);
           if (state.flags.canPin === true) {
             var pinButton = el('button', 'message-action', message.pinned ? 'Unpin' : 'Pin');
             pinButton.type = 'button';
@@ -2594,6 +2613,132 @@
     function closeGuildModal() {
       var modal = $('[data-guild-modal]');
       if (modal) modal.hidden = true;
+    }
+
+    function listForwardDestinations(query) {
+      var text = query === undefined ? state.forwardSearch : query;
+      var needle = String(text || '').trim().toLowerCase();
+      var out = [];
+      state.guilds.forEach(function (guild) {
+        var guildName = guild.name || 'Server';
+        (guild.channels || []).forEach(function (channel) {
+          if (!channel || channel.type !== 'text' || !channel.id) return;
+          var destination = {
+            guildName: guildName,
+            channelId: channel.id,
+            channelName: channel.name || 'unnamed',
+          };
+          if (
+            needle &&
+            destination.channelName.toLowerCase().indexOf(needle) === -1 &&
+            destination.guildName.toLowerCase().indexOf(needle) === -1
+          ) {
+            return;
+          }
+          out.push(destination);
+        });
+      });
+      return out;
+    }
+
+    function showForwardAlert(kind, message) {
+      var box = $('[data-forward-alert]');
+      if (!box) return;
+      box.className = 'auth-alert ' + kind;
+      box.textContent = message || '';
+      box.hidden = !message;
+    }
+
+    function renderForwardList() {
+      var list = $('[data-forward-list]');
+      if (!list) return;
+      list.textContent = '';
+      var destinations = listForwardDestinations();
+      if (!destinations.length) {
+        list.appendChild(el('div', 'forward-empty', 'No text channels match that search.'));
+        return;
+      }
+      destinations.forEach(function (entry) {
+        var button = el('button', 'forward-destination');
+        button.type = 'button';
+        button.setAttribute('data-forward-channel', entry.channelId);
+        button.title = 'Forward to #' + entry.channelName + ' in ' + entry.guildName;
+        button.disabled = Boolean(state.forwarding);
+        button.appendChild(el('span', 'forward-destination-name', '# ' + entry.channelName));
+        button.appendChild(el('span', 'forward-destination-guild', entry.guildName));
+        if (state.forwarding === entry.channelId) {
+          button.appendChild(el('span', 'forward-busy', 'Sending…'));
+        }
+        list.appendChild(button);
+      });
+    }
+
+    function openForwardModal(messageId) {
+      var modal = $('[data-forward-modal]');
+      if (!modal || !messageId) return;
+      state.forwardMessageId = messageId;
+      state.forwardSearch = '';
+      state.forwarding = null;
+      state.forwardReturnFocus = document.activeElement;
+      var search = $('[data-forward-search]', modal);
+      if (search) search.value = '';
+      showForwardAlert('notice', '');
+      renderForwardList();
+      modal.hidden = false;
+      if (search) search.focus();
+    }
+
+    function closeForwardModal() {
+      if (state.forwarding) return;
+      var modal = $('[data-forward-modal]');
+      if (modal) modal.hidden = true;
+      state.forwardMessageId = null;
+      state.forwardSearch = '';
+      var returnFocus = state.forwardReturnFocus;
+      state.forwardReturnFocus = null;
+      showForwardAlert('notice', '');
+      if (returnFocus && document.body && document.body.contains(returnFocus)) {
+        try {
+          returnFocus.focus();
+        } catch (error) {
+          /* the original control may be gone */
+        }
+      }
+    }
+
+    async function forwardMessageTo(channelId) {
+      if (!state.forwardMessageId || state.forwarding || !channelId) return;
+      var messageId = state.forwardMessageId;
+      var targetName = 'channel';
+      var destinations = listForwardDestinations('');
+      for (var i = 0; i < destinations.length; i += 1) {
+        if (destinations[i].channelId === channelId) {
+          targetName = destinations[i].channelName;
+          break;
+        }
+      }
+      state.forwarding = channelId;
+      showForwardAlert('notice', '');
+      renderForwardList();
+      try {
+        var result = await api('/api/messages/' + encodeURIComponent(messageId) + '/forward', {
+          method: 'POST',
+          body: { channelId: channelId },
+        });
+        if (!result || !result.message) throw new Error('Could not forward that message.');
+        upsertMessage(result.message, true);
+        state.forwarding = null;
+        closeForwardModal();
+        pushToast('Forwarded to #' + targetName + '.', 'success');
+      } catch (error) {
+        state.forwarding = null;
+        renderForwardList();
+        if (error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        showForwardAlert('error', error.message || 'Could not forward that message.');
+      }
     }
 
     function extractInviteCode(value) {
@@ -5737,7 +5882,16 @@
       if (data.type === 'message:create') {
         if (data.author) rememberAuthor(data.author);
         if (data.message) {
-          if (!(state.view === 'guild' && data.message.channelId === state.activeChannelId)) {
+          var createdAuthorId =
+            (data.author && data.author.id) || data.message.authorId || '';
+          var createdBySelf = Boolean(
+            state.user && state.user.id && createdAuthorId === state.user.id,
+          );
+          if (
+            !createdBySelf &&
+            !data.message.forwardedFrom &&
+            !(state.view === 'guild' && data.message.channelId === state.activeChannelId)
+          ) {
             var notifyAuthor = data.author || authorFor(data.message);
             notifyIncoming(memberLabel(notifyAuthor), String(data.message.content || '').slice(0, 100) || 'New message');
           }
@@ -6344,6 +6498,28 @@
           setReplyTarget(replyMessageButton.getAttribute('data-reply-message'));
           return;
         }
+        var forwardMessageButton = target.closest('[data-forward-message]');
+        if (forwardMessageButton) {
+          event.preventDefault();
+          openForwardModal(forwardMessageButton.getAttribute('data-forward-message'));
+          return;
+        }
+        var closeForwardModalButton = target.closest('[data-close-forward-modal]');
+        if (closeForwardModalButton) {
+          event.preventDefault();
+          closeForwardModal();
+          return;
+        }
+        var forwardChannelButton = target.closest('[data-forward-channel]');
+        if (forwardChannelButton) {
+          event.preventDefault();
+          forwardMessageTo(forwardChannelButton.getAttribute('data-forward-channel'));
+          return;
+        }
+        if (target.hasAttribute && target.hasAttribute('data-forward-modal')) {
+          closeForwardModal();
+          return;
+        }
         var cancelReplyButton = target.closest('[data-cancel-reply]');
         if (cancelReplyButton) {
           event.preventDefault();
@@ -6758,7 +6934,40 @@
           var form = target.closest('[data-thread-form]');
           if (form) sendThreadReply(form);
         }
+        if (event.key === 'Tab') {
+          var openForward = $('[data-forward-modal]');
+          if (openForward && !openForward.hidden) {
+            var focusable = $all(
+              'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href]',
+              openForward,
+            ).filter(function (node) {
+              return !node.hidden && node.offsetParent !== null;
+            });
+            if (focusable.length) {
+              var firstFocus = focusable[0];
+              var lastFocus = focusable[focusable.length - 1];
+              if (
+                event.shiftKey &&
+                (document.activeElement === firstFocus || !openForward.contains(document.activeElement))
+              ) {
+                event.preventDefault();
+                lastFocus.focus();
+              } else if (
+                !event.shiftKey &&
+                (document.activeElement === lastFocus || !openForward.contains(document.activeElement))
+              ) {
+                event.preventDefault();
+                firstFocus.focus();
+              }
+            }
+          }
+        }
         if (event.key === 'Escape') {
+          var forwardModal = $('[data-forward-modal]');
+          if (forwardModal && !forwardModal.hidden) {
+            closeForwardModal();
+            return;
+          }
           var guildModal = $('[data-guild-modal]');
           if (guildModal && !guildModal.hidden) {
             closeGuildModal();
@@ -6783,6 +6992,10 @@
           if (isFinite(pollOptionIndex) && pollOptionIndex >= 0 && pollOptionIndex < state.pollOptions.length) {
             state.pollOptions[pollOptionIndex] = target.value;
           }
+        }
+        if (target && target.matches && target.matches('[data-forward-search]')) {
+          state.forwardSearch = target.value;
+          renderForwardList();
         }
       });
 
