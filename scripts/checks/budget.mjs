@@ -21,7 +21,9 @@ const LIMITS = {
   // and install page are now lazy chunks, and the largest file is 148.7 KB.
   // Webhook edits, notice expiry and forwarding measured 282.5 KB total and
   // 149.5 KB for the largest file; the forward picker is a lazy chunk.
-  totalKb: 284,
+  // The React SFU audio transport (server voice and stage, with mesh video
+  // and fallback) measured 285.3 KB total; the largest file stayed under 155.
+  totalKb: 286,
   fileKb: 155,
 };
 
