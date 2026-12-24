@@ -265,6 +265,18 @@ pub(crate) async fn set_nickname(
         Some(&note),
     )
     .await;
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({
+            "type": "guild:members",
+            "guildId": &guild_id,
+            "userId": &user_id,
+            "nickname": true,
+        }),
+        None,
+    )
+    .await;
     let bits = permissions_for(&pool, &guild_id, &user_id)
         .await
         .map(|access| access.map(|value| value.bits));
@@ -379,6 +391,18 @@ pub(crate) async fn set_role(
     .await;
     crate::realtime_bridge::evict_denied_voice(&state, &pool, &guild_id, None, Some(&user_id))
         .await;
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({
+            "type": "guild:members",
+            "guildId": &guild_id,
+            "roleChange": true,
+            "userId": &user_id,
+        }),
+        None,
+    )
+    .await;
     let bits = match permissions_for(&pool, &guild_id, &user_id).await {
         Ok(value) => value.map(|access| access.bits),
         Err(db_error) => return db_fail(db_error, "member permission lookup"),
@@ -472,6 +496,18 @@ pub(crate) async fn kick(
     }
     crate::realtime_bridge::leave_user_captured(&state, &captured, &user_id);
     crate::bus_bridge::evict_voice_peers(&guild_id, Some(&user_id), None, None);
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({"type": "guild:members", "guildId": &guild_id}),
+        None,
+    )
+    .await;
+    crate::realtime_bridge::send_to_user(
+        &state,
+        &user_id,
+        &json!({"type": "guild:removed", "guildId": &guild_id}),
+    );
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -586,6 +622,13 @@ pub(crate) async fn timeout(
         Some(&user_id),
         Some(&target.display_name),
         note.as_deref(),
+    )
+    .await;
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({"type": "guild:members", "guildId": &guild_id}),
+        None,
     )
     .await;
     Json(json!({ "ok": true, "timeoutUntil": until })).into_response()
@@ -746,6 +789,18 @@ pub(crate) async fn ban(
     }
     crate::realtime_bridge::leave_user_captured(&state, &captured, &user_id);
     crate::bus_bridge::evict_voice_peers(&guild_id, Some(&user_id), None, None);
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({"type": "guild:members", "guildId": &guild_id}),
+        None,
+    )
+    .await;
+    crate::realtime_bridge::send_to_user(
+        &state,
+        &user_id,
+        &json!({"type": "guild:removed", "guildId": &guild_id}),
+    );
     Json(json!({ "ok": true })).into_response()
 }
 

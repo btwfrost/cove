@@ -430,6 +430,7 @@ fn render_channel_sidebar(shell: &AppShell) -> String {
       <div class=\"guild-meta\" data-guild-meta>{} member{}</div>
     </div>
     <div class=\"guild-header-actions\">
+      <button class=\"icon-button server-settings-button\" type=\"button\" title=\"Server settings\" aria-label=\"Server settings\" aria-haspopup=\"dialog\" data-open-server-settings hidden>⚙</button>
       <button class=\"icon-button inbox-button\" type=\"button\" title=\"Inbox\" aria-label=\"Inbox\" aria-haspopup=\"dialog\" data-open-inbox>🔔<span class=\"inbox-badge\" data-inbox-badge hidden></span></button>
       <button class=\"icon-button guild-menu-button\" type=\"button\" title=\"Server menu\" aria-label=\"Server menu\" data-open-guild-modal>⋯</button>
     </div>
@@ -865,6 +866,23 @@ pub fn render_app_shell(shell: &AppShell) -> String {
       <div class="inbox-content" data-inbox-content></div>
     </section>
   </div>"##;
+    let server_settings_modal = r##"<div class="settings-overlay" data-server-settings-modal hidden>
+    <section class="settings-panel server-settings-panel" role="dialog" aria-modal="true" aria-label="Server settings">
+      <header class="settings-head">
+        <div><h2>Server settings</h2><p class="server-settings-guild" data-server-settings-title></p></div>
+        <button class="icon-button" type="button" aria-label="Close server settings" data-close-server-settings>✕</button>
+      </header>
+      <div class="server-settings-tabs" role="tablist" aria-label="Server settings sections">
+        <button class="server-settings-tab active" type="button" aria-pressed="true" data-server-settings-tab="overview">Overview</button>
+        <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="roles">Roles</button>
+        <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="members">Members</button>
+        <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="bans">Bans</button>
+        <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="audit">Audit log</button>
+      </div>
+      <div class="auth-alert" role="status" data-server-settings-alert hidden></div>
+      <div class="server-settings-content" data-server-settings-content></div>
+    </section>
+  </div>"##;
     let guild_modal = r##"<div class="settings-overlay" data-guild-modal hidden>
     <section class="settings-panel" role="dialog" aria-modal="true" aria-label="Servers">
       <header class="settings-head">
@@ -934,6 +952,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
   <div class=\"toast-stack\" data-toast-stack aria-live=\"polite\"></div>
   {settings}
   {inbox_modal}
+  {server_settings_modal}
   {guild_modal}
   {forward_modal}
 </div>

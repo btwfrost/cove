@@ -72,9 +72,14 @@ searchable text-channel picker, shows the forwarded-from source label and
 suppresses own-message and forwarded-copy notices like Node. The notification
 inbox has a header bell with a badge, Mentions, Replies, Requests and Unread
 tabs, read marking, friend-request actions, live unread updates and Mark all
-read; the badge refreshes friend requests and DMs at boot. Not covered
-there: DM search, DM saved-message panel, forum poll restrictions, poll expiry,
-server settings, link previews and mobile layout.
+read; the badge refreshes friend requests and DMs at boot. Messages show link
+preview cards from `/api/link-preview` with the server image proxy. Server
+settings adds Overview, Roles, Members, Bans and Audit log tabs with role
+create/delete, member role assignment, ban/unban, permission-gated tabs and
+controls, and Escape focus return. Not covered there: DM search, DM saved-message
+panel, forum poll restrictions, poll expiry, the remaining server settings tabs
+(emoji, stickers, soundboard, onboarding, welcome, webhooks, events, invites
+and danger zone), and mobile layout.
 `cove-desktop` now ports the Electron shell's main
 behaviors behind a `gui` feature: local login window with 2FA/forgot/reset,
 Turnstile embed support, cookie session check, splash, native call popups,
@@ -189,7 +194,8 @@ are the Rust replacements in progress.
   with jump-to-message, poll cards with voting and a poll composer, message
   forwarding with a searchable text-channel picker and forwarded-from source
   labels, a notification inbox with mentions, replies, requests and unread
-  tabs, and sidebar tool buttons. Server management adds
+  tabs, link preview cards, server settings (overview, made roles, member role
+  assignment, bans, audit log), and sidebar tool buttons. Server management adds
   create/join/rename/leave server, invite
   links, and text/voice/stage/forum channel creation through the server dialog
   (rail add button and sidebar server menu). Rename, channel creation and
@@ -199,7 +205,7 @@ are the Rust replacements in progress.
   account keeps the invite through register and verify-email back to the join
   dialog. The committed Playwright check
   `scripts/checks/rust-web-chat.mjs` (`npm run check:rust-web`) runs the built
-  Rust server against a throwaway database and passed 34 checks locally with
+  Rust server against a throwaway database and passed 46 checks locally with
   browser sessions: server create/rename/invite/join/leave, text and voice
   channel creation, a signed-out invite link opened through login, the new-
   account register/verify-email flow, hidden management controls for members
@@ -210,7 +216,14 @@ are the Rust replacements in progress.
   send permission seeing the forward alert, the notification inbox with
   mentions, replies, friend-request decline and acceptance, unread channels,
   Mark all read, live unread updates, a direct-message row, Escape focus return
-  and channel and DM jumps, and no browser errors.
+  and channel and DM jumps, link preview cards from a mocked API, null preview
+  results and Giphy GIF-only messages skipping cards, server overview saves
+  with an invalid color rejected, made role creation and deletion, made role
+  assignment, switching a member base role between admin and member, a joining
+  member appearing live in open settings, banning and unbanning a member,
+  kicking a rejoined member, the audit log, server settings Escape focus return,
+  hidden staff server settings tabs and controls for plain members, and no
+  browser errors.
   CI's `rust` job runs this browser check. Poll merge clears `myVote` on an
   explicit null while keeping the local vote when a public update omits it.
   Live Chromium checks earlier passed message edit, voice join, hangout
@@ -533,15 +546,14 @@ configured uploads keep bytes in PostgreSQL and rows that already hold an R2
 key answer 502 as Node does. The base `/api`
 middleware matches Node for security headers and CSP, the cross-site guard,
 per-IP read/write/heavy budgets, `no-store`, JSON charset and the JSON body
-rules, including gzip/deflate inflation before route readers. Guild, role,
-category and channel writes match Node HTTP status, JSON bodies and database
-rows, but they send no socket events (`guild:update`, channel, role or
-membership broadcasts), do not evict voice rooms on channel delete or
-guild leave/delete, and do not write the Node permission-cache invalidation
-keys. Invite and member moderation flows match Node HTTP status, JSON bodies
-and database rows, but they send no socket events (`guild:members`,
-`guild:join`, presence), do not evict voice rooms on kick, ban, timeout or
-transfer, and do not write the Node permission-cache keys. Message routes
+rules, including gzip/deflate inflation before route readers. Guild and role
+writes now send `guild:update` for server updates and `guild:members` for role
+create/edit/delete/order, made-role assignment, base-role changes, nickname
+changes and timeouts; invite joins broadcast `guild:members` and send
+`guild:join` to the joining account; kick and ban broadcast `guild:members`
+and send `guild:removed` to the removed account. Channel/category and guild
+leave/delete socket broadcasts, presence on join, and the Node permission-cache
+invalidation keys are still not ported. Message routes
 match Node HTTP status, JSON bodies and database rows for lists, access,
 replies, sends, edits, deletes, reactions, reaction roles and pins, but they
 do not cover every broadcast, push or metrics side effect; bot slash commands

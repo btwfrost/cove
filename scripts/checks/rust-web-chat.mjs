@@ -956,6 +956,317 @@ async function main() {
     await waitChannelName(ownerPage, channelName);
     note('owner inbox reply row opens the replied channel');
 
+    const previewUrl = `https://preview.example/cove-${suffix}`;
+    const emptyPreviewUrl = `https://preview.example/empty-${suffix}`;
+    const gifPreviewUrl = 'https://media.giphy.com/media/covecheck/giphy.gif';
+    const previewRequests = [];
+    const previewPayload = JSON.stringify({
+      preview: {
+        title: 'Cove preview title',
+        description: 'A short preview description.',
+        siteName: 'Preview Site',
+        imageUrl: 'https://cdn.preview.example/pic.png',
+      },
+    });
+    const onePixel = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=',
+      'base64',
+    );
+    for (const page of [ownerPage, memberPage]) {
+      await page.route(/\/api\/link-preview\?/, (route) => {
+        const requested = new URL(route.request().url()).searchParams.get('url') || '';
+        previewRequests.push(requested);
+        const body = requested === emptyPreviewUrl ? JSON.stringify({ preview: null }) : previewPayload;
+        return route.fulfill({ status: 200, contentType: 'application/json', body });
+      });
+      await page.route(/\/api\/link-preview\/image\?/, (route) =>
+        route.fulfill({ status: 200, contentType: 'image/png', body: onePixel }),
+      );
+    }
+    await sendMessage(ownerPage, `${previewUrl} check this link`);
+    await waitMessage(ownerPage, previewUrl);
+    await waitMessage(memberPage, previewUrl);
+    for (const page of [ownerPage, memberPage]) {
+      const card = page.locator('.message .link-preview').filter({ hasText: 'Cove preview title' });
+      await card.waitFor({ state: 'visible', timeout: 10000 });
+      assert.match(await card.textContent(), /Preview Site/);
+      assert.match(await card.textContent(), /A short preview description\./);
+      assert.match(
+        (await card.locator('img.link-preview-image').getAttribute('src')) || '',
+        /^\/api\/link-preview\/image\?url=/,
+        'preview image uses the server image proxy',
+      );
+    }
+    note('link previews render from the API for both users');
+
+    await sendMessage(ownerPage, `${emptyPreviewUrl} has no preview`);
+    const emptyPreviewMessage = await waitMessage(ownerPage, emptyPreviewUrl);
+    await waitMessage(memberPage, emptyPreviewUrl);
+    await until(async () => previewRequests.includes(emptyPreviewUrl));
+    assert.equal(
+      await emptyPreviewMessage.locator('.link-preview').count(),
+      0,
+      'a null preview result shows no card',
+    );
+    await sendMessage(ownerPage, gifPreviewUrl);
+    const gifMessage = await waitMessage(ownerPage, 'giphy.gif');
+    await waitMessage(memberPage, 'giphy.gif');
+    await sleep(250);
+    assert.equal(
+      await gifMessage.locator('.link-preview-mount').count(),
+      0,
+      'a Giphy GIF-only message skips link previews',
+    );
+    assert.ok(
+      !previewRequests.includes(gifPreviewUrl),
+      'no preview request is made for a Giphy GIF-only message',
+    );
+    note('link previews ignore null results and Giphy GIF-only messages');
+
+    // Server settings: overview, roles, member roles, bans, audit and focus.
+    const settingsGuildId = await ownerPage
+      .locator('[data-guild-rail] .guild-pill.active')
+      .getAttribute('data-guild-id');
+    assert.ok(settingsGuildId, 'owner active guild id');
+    const settingsInviteCode = inviteLink.match(/\/invite\/([0-9a-f]{16})$/)?.[1];
+    assert.ok(settingsInviteCode, 'settings test invite code');
+    const joinDeclined = async () => {
+      const joinApi = await request.newContext({
+        baseURL: base,
+        storageState: declinedUser.state,
+      });
+      try {
+        const joinResponse = await joinApi.post(`/api/invites/${settingsInviteCode}`, { data: {} });
+        assert.ok(
+          joinResponse.ok(),
+          `Request Check join status: ${joinResponse.status()} ${await joinResponse.text()}`,
+        );
+      } finally {
+        await joinApi.dispose().catch(() => undefined);
+      }
+    };
+    const readGuildSnapshot = (guildId) =>
+      ownerPage.evaluate(async (wantedGuild) => {
+        const response = await fetch('/api/bootstrap', { credentials: 'same-origin' });
+        const data = await response.json();
+        const guild = (data.guilds || []).find((entry) => entry.id === wantedGuild);
+        return {
+          iconColor: guild ? guild.iconColor : null,
+          welcomeMessage: guild ? guild.welcomeMessage : null,
+          members: guild
+            ? (guild.members || []).map((member) => ({
+                id: member.id,
+                username: member.username,
+                role: member.role,
+                roleIds: member.roleIds || [],
+                permissions: member.permissions || [],
+              }))
+            : [],
+        };
+      }, guildId);
+    const initialGuild = await readGuildSnapshot(settingsGuildId);
+    const memberCheckId = initialGuild.members.find(
+      (member) => member.username === memberUser.username,
+    )?.id;
+    assert.ok(memberCheckId, 'member account is in the server snapshot');
+
+    const settingsButton = ownerPage.locator('.guild-header [data-open-server-settings]');
+    await settingsButton.waitFor({ state: 'visible', timeout: 10000 });
+    await settingsButton.click();
+    const settingsModal = ownerPage.locator('[data-server-settings-modal]');
+    await settingsModal.waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await settingsModal.locator('[data-server-settings-title]').textContent(), renamedServer);
+    const welcomeMessage = `Welcome to ${renamedServer} ${suffix}`;
+    await settingsModal.locator('[data-server-overview-color]').fill('not-a-color');
+    await settingsModal
+      .locator('[data-server-overview-form] button[type="submit"]')
+      .click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Use a hex color like #5865f2.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(
+      (await readGuildSnapshot(settingsGuildId)).iconColor === '#123abc',
+      false,
+      'invalid color was not saved',
+    );
+    await settingsModal.locator('[data-server-overview-color]').fill('#123abc');
+    await settingsModal.locator('[data-server-overview-welcome]').fill(welcomeMessage);
+    await settingsModal
+      .locator('[data-server-overview-form] button[type="submit"]')
+      .click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Server settings saved.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const overviewGuild = await readGuildSnapshot(settingsGuildId);
+    assert.equal(overviewGuild.iconColor, '#123abc', 'saved server icon color');
+    assert.equal(overviewGuild.welcomeMessage, welcomeMessage, 'saved welcome message');
+    note('owner saves server overview settings');
+
+    await settingsModal.locator('[data-server-settings-tab="roles"]').click();
+    const roleCreateForm = settingsModal.locator('[data-role-create-form]');
+    await roleCreateForm.waitFor({ state: 'visible', timeout: 10000 });
+    await settingsModal.locator('[data-role-new-name]').fill('Helper');
+    await settingsModal.locator('[data-role-new-color]').fill('#22c55e');
+    await settingsModal.locator('[data-role-new-perm="manageMessages"]').check();
+    await roleCreateForm.locator('button[type="submit"]').click();
+    const helperCard = settingsModal
+      .locator('.server-settings-role')
+      .filter({ hasText: 'Helper' });
+    await helperCard.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await helperCard.textContent(), /manageMessages/);
+    await settingsModal.locator('[data-role-new-name]').fill('Temp');
+    await roleCreateForm.locator('button[type="submit"]').click();
+    const tempCard = settingsModal.locator('.server-settings-role').filter({ hasText: 'Temp' });
+    await tempCard.waitFor({ state: 'visible', timeout: 10000 });
+    await tempCard.locator('[data-role-delete]').click();
+    await tempCard.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Role deleted.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const roleList = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/roles`, {
+        credentials: 'same-origin',
+      });
+      return ((await response.json()).roles || []).map((role) => ({
+        id: role.id,
+        name: role.name,
+        permissions: role.permissions || [],
+      }));
+    }, settingsGuildId);
+    const helperRole = roleList.find((role) => role.name === 'Helper');
+    assert.ok(helperRole, 'Helper role stored on the server');
+    assert.deepEqual(helperRole.permissions, ['manageMessages']);
+    assert.ok(!roleList.some((role) => role.name === 'Temp'), 'Temp role removed');
+    note('owner creates and deletes made roles in server settings');
+
+    await settingsModal.locator('[data-server-settings-tab="members"]').click();
+    const memberSettingsRow = settingsModal
+      .locator('.server-settings-member')
+      .filter({ hasText: 'Member Check' });
+    await memberSettingsRow.waitFor({ state: 'visible', timeout: 10000 });
+    await memberSettingsRow
+      .locator(`[data-member-role][data-role-id="${helperRole.id}"]`)
+      .check();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Member roles saved.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await memberSettingsRow.textContent(), /Roles: Helper/);
+    const afterAssign = await readGuildSnapshot(settingsGuildId);
+    const assignedMember = afterAssign.members.find((member) => member.username === memberUser.username);
+    assert.ok(assignedMember && assignedMember.roleIds.includes(helperRole.id), 'made role assigned');
+    note('owner assigns a made role to a member');
+
+    const memberBaseRole = memberSettingsRow.locator(`[data-member-base-role="${memberCheckId}"]`);
+    await memberBaseRole.selectOption('admin');
+    await until(async () => {
+      const snapshot = await readGuildSnapshot(settingsGuildId);
+      return snapshot.members.some((member) => member.id === memberCheckId && member.role === 'admin');
+    });
+    await until(async () =>
+      await settingsModal
+        .locator('.server-settings-member')
+        .filter({ hasText: 'Member Check' })
+        .locator(`[data-member-base-role="${memberCheckId}"]`)
+        .inputValue() === 'admin',
+    );
+    await settingsModal
+      .locator('.server-settings-member')
+      .filter({ hasText: 'Member Check' })
+      .locator(`[data-member-base-role="${memberCheckId}"]`)
+      .selectOption('member');
+    await until(async () => {
+      const snapshot = await readGuildSnapshot(settingsGuildId);
+      return snapshot.members.some((member) => member.id === memberCheckId && member.role === 'member');
+    });
+    note('owner switches a member base role between admin and member');
+
+    await joinDeclined();
+    const requestSettingsRow = settingsModal
+      .locator('.server-settings-member')
+      .filter({ hasText: 'Request Check' });
+    await requestSettingsRow.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await requestSettingsRow.textContent(), new RegExp('@' + declinedUser.username));
+    note('open server settings shows a joining member live');
+
+    const requestedSettingsRow = settingsModal
+      .locator('.server-settings-member')
+      .filter({ hasText: 'Request Check' });
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await requestedSettingsRow.locator('[data-member-ban]').click();
+    await requestedSettingsRow.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Member banned.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await settingsModal.locator('[data-server-settings-tab="bans"]').click();
+    const banRow = settingsModal.locator('.server-settings-ban').filter({ hasText: 'Request Check' });
+    await banRow.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await banRow.textContent(), new RegExp('@' + declinedUser.username));
+    await banRow.locator('[data-ban-unban]').click();
+    await banRow.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('.server-settings-empty')
+      .filter({ hasText: 'No bans yet.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const remainingBans = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/bans`, {
+        credentials: 'same-origin',
+      });
+      return (await response.json()).bans || [];
+    }, settingsGuildId);
+    assert.equal(remainingBans.length, 0, 'ban removed on the server');
+    note('owner bans and unbans a member from server settings');
+
+    await settingsModal.locator('[data-server-settings-tab="members"]').click();
+    await joinDeclined();
+    const rejoinedRow = settingsModal
+      .locator('.server-settings-member')
+      .filter({ hasText: 'Request Check' });
+    await rejoinedRow.waitFor({ state: 'visible', timeout: 10000 });
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await rejoinedRow.locator('[data-member-kick]').click();
+    await rejoinedRow.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Member kicked.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const afterKick = await readGuildSnapshot(settingsGuildId);
+    assert.ok(
+      !afterKick.members.some((member) => member.username === declinedUser.username),
+      'kicked member removed from the server',
+    );
+    note('owner kicks a rejoined member from server settings');
+
+    await settingsModal.locator('[data-server-settings-tab="audit"]').click();
+    await settingsModal
+      .locator('[data-audit-action]')
+      .first()
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const auditText = await settingsModal.locator('[data-server-settings-panel="audit"]').textContent();
+    assert.match(auditText, /Role created/);
+    assert.match(auditText, /Member roles updated/);
+    assert.match(auditText, /Member role updated/);
+    assert.match(auditText, /Member banned/);
+    assert.match(auditText, /Member unbanned/);
+    assert.match(auditText, /Member kicked/);
+    note('server settings audit log lists recent actions');
+
+    await ownerPage.keyboard.press('Escape');
+    await settingsModal.waitFor({ state: 'hidden', timeout: 10000 });
+    assert.ok(
+      await ownerPage.evaluate(
+        () =>
+          document.activeElement ===
+          document.querySelector('.guild-header [data-open-server-settings]'),
+      ),
+      'Escape returns focus to the server settings button',
+    );
+    note('server settings closes with Escape and returns focus');
+
     // Permission-aware controls: a plain member can invite (the server grants
     // createInvites) but cannot rename or create channels. A member payload
     // without any of those permissions sees none of the three controls.
@@ -980,6 +1291,34 @@ async function main() {
     );
     await memberPage.keyboard.press('Escape');
     await memberCheckModal.waitFor({ state: 'hidden', timeout: 10000 });
+    await memberPage.locator('.guild-header [data-open-server-settings]').click();
+    const memberSettings = memberPage.locator('[data-server-settings-modal]');
+    await memberSettings.waitFor({ state: 'visible', timeout: 10000 });
+    assert.ok(
+      await memberSettings.locator('[data-server-settings-tab="roles"]').isHidden(),
+      'plain member cannot see the roles tab',
+    );
+    assert.ok(
+      await memberSettings.locator('[data-server-settings-tab="bans"]').isHidden(),
+      'plain member cannot see the bans tab',
+    );
+    assert.ok(
+      await memberSettings.locator('[data-server-settings-tab="audit"]').isHidden(),
+      'plain member cannot see the audit tab',
+    );
+    assert.equal(
+      await memberSettings.locator('[data-server-overview-form]').count(),
+      0,
+      'plain member sees no server overview form',
+    );
+    await memberSettings.locator('[data-server-settings-tab="members"]').click();
+    await memberSettings.locator('.server-settings-member').first().waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await memberSettings.locator('[data-member-ban]').count(), 0);
+    assert.equal(await memberSettings.locator('[data-member-kick]').count(), 0);
+    assert.equal(await memberSettings.locator('[data-member-role]').count(), 0);
+    await memberPage.keyboard.press('Escape');
+    await memberSettings.waitFor({ state: 'hidden', timeout: 10000 });
+    note('member server settings hides staff tabs and moderation controls');
 
     restricted = await attachPage(browser, base, memberUser, 'restricted');
     await restricted.context.route('**/api/bootstrap*', async (route) => {

@@ -158,6 +158,13 @@ pub(crate) async fn create(
         None,
     )
     .await;
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({"type": "guild:members", "guildId": &guild_id}),
+        None,
+    )
+    .await;
     (
         StatusCode::CREATED,
         Json(json!({ "role": shape_role(&id, &name, &color, bits, position, hoist, 0) })),
@@ -210,6 +217,13 @@ pub(crate) async fn order(
     )
     .await;
     crate::realtime_bridge::evict_denied_voice(&state, &pool, &guild_id, None, None).await;
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({"type": "guild:members", "guildId": &guild_id, "roleChange": true}),
+        None,
+    )
+    .await;
     Json(json!({ "ok": true, "ids": ids })).into_response()
 }
 
@@ -318,6 +332,13 @@ pub(crate) async fn update(
     )
     .await;
     crate::realtime_bridge::evict_denied_voice(&state, &pool, &guild_id, None, None).await;
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({"type": "guild:members", "guildId": &guild_id, "roleChange": true}),
+        None,
+    )
+    .await;
     let used: i64 = match sqlx::query_scalar(
         "SELECT COUNT(*) FROM guild_member_roles WHERE guild_id = $1 AND role_id = $2",
     )
@@ -380,6 +401,13 @@ pub(crate) async fn delete(
     )
     .await;
     crate::realtime_bridge::evict_denied_voice(&state, &pool, &guild_id, None, None).await;
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({"type": "guild:members", "guildId": &guild_id, "roleChange": true}),
+        None,
+    )
+    .await;
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -461,6 +489,18 @@ pub(crate) async fn set_member_roles(
     .await;
     crate::realtime_bridge::evict_denied_voice(&state, &pool, &guild_id, None, Some(&user_id))
         .await;
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({
+            "type": "guild:members",
+            "guildId": &guild_id,
+            "roleChange": true,
+            "userId": &user_id,
+        }),
+        None,
+    )
+    .await;
     Json(json!({ "ok": true, "roleIds": wanted })).into_response()
 }
 

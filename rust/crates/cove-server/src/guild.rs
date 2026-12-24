@@ -731,6 +731,13 @@ pub(crate) async fn update(
         Ok(guild) => guild,
         Err(response) => return response,
     };
+    crate::realtime_bridge::broadcast_guild(
+        &state,
+        &guild_id,
+        json!({"type": "guild:update", "guildId": &guild_id}),
+        None,
+    )
+    .await;
     Json(json!({ "guild": guild })).into_response()
 }
 

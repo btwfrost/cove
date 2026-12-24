@@ -456,6 +456,20 @@ pub(crate) async fn join(
         Ok(None) => return error(StatusCode::NOT_FOUND, "Server not found."),
         Err(db_error) => return db_fail(db_error, "guild payload"),
     };
+    if joined {
+        crate::realtime_bridge::broadcast_guild(
+            &state,
+            &invite.guild_id,
+            json!({"type": "guild:members", "guildId": &invite.guild_id}),
+            None,
+        )
+        .await;
+        crate::realtime_bridge::send_to_user(
+            &state,
+            &user_id,
+            &json!({"type": "guild:join", "guild": &guild}),
+        );
+    }
     Json(json!({ "guild": guild })).into_response()
 }
 

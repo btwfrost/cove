@@ -37,7 +37,7 @@ DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres npm run check:rus
 
 The script uses the built Rust server (`rust/target/debug/cove-server`) and
 builds nothing itself. It starts the server on a free port with its own
-throwaway PostgreSQL database, registers two API users and opens Chromium. It
+throwaway PostgreSQL database, registers API users and opens Chromium. It
 checks server create/rename/invite/leave, channel creation, a signed-out
 recipient opening the invite link through login to join, a new account keeping
 the invite through register and verify-email to the join dialog, hidden
@@ -51,7 +51,11 @@ channel picker with its forwarded-from label, a member viewing the forwarded
 copy, a denied forward showing the modal alert, the notification inbox with
 mentions, replies, friend-request decline and acceptance, unread channels,
 Mark all read, live unread updates, a direct-message row, Escape focus return
-and channel and DM jumps, and no browser errors. CI's `rust` job installs
+and channel and DM jumps, link preview cards from a mocked preview API, null
+and Giphy GIF-only preview skips, server settings overview with invalid color
+rejection, made roles, member role assignment, base-role switches, live member
+joins, bans, kicks and audit log, Escape focus return, hidden staff server
+settings tabs/controls for plain members, and no browser errors. CI's `rust` job installs
 Playwright Chromium and runs it after building `cove-server`. A local Postgres
 URL is used as-is; a remote one needs `COVE_UI_TEST=1`.
 
