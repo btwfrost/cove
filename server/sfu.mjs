@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 
 export const SFU_TOKEN_TTL_SECONDS = 2 * 60 * 60;
 export const SFU_MAX_STAGE_SPEAKERS = 8;
+export const SFU_WEBHOOK_TOLERANCE_SECONDS = 10;
 
 /** Reads the SFU settings from the environment. Disabled when incomplete. */
 export function sfuConfig(env = process.env) {
@@ -108,4 +109,69 @@ export function verifySfuToken(token, secret, now = Date.now()) {
   }
   if (!payload || payload.exp * 1000 <= now) return null;
   return payload;
+}
+
+/**
+ * Verifies a LiveKit webhook request. LiveKit sends a bare or Bearer-prefixed
+ * JWT in Authorization, signed HS256 with the API secret. The token carries
+ * `iss` = API key, an expiry, and `sha256` = standard base64 SHA-256 of the
+ * raw request body. Returns the verified claims, or null.
+ */
+export function verifySfuWebhook(
+  rawBody,
+  authorization,
+  config = sfuConfig(),
+  now = Date.now(),
+) {
+  if (!config?.enabled) return null;
+  let token = String(authorization ?? '').trim();
+  if (/^Bearer\s+/i.test(token)) token = token.replace(/^Bearer\s+/i, '').trim();
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  let header;
+  try {
+    header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (!header || header.alg !== 'HS256') return null;
+  const expected = sign(`${parts[0]}.${parts[1]}`, config.apiSecret);
+  const actualBytes = Buffer.from(parts[2]);
+  const expectedBytes = Buffer.from(expected);
+  if (
+    actualBytes.length !== expectedBytes.length ||
+    !crypto.timingSafeEqual(actualBytes, expectedBytes)
+  ) {
+    return null;
+  }
+  let claims;
+  try {
+    claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (!claims || typeof claims !== 'object') return null;
+  if (claims.iss !== config.apiKey) return null;
+  const nowSeconds = Math.floor(now / 1000);
+  if (typeof claims.exp !== 'number' || !Number.isFinite(claims.exp)) return null;
+  if (claims.exp + SFU_WEBHOOK_TOLERANCE_SECONDS < nowSeconds) return null;
+  if (
+    typeof claims.nbf === 'number' &&
+    claims.nbf > nowSeconds + SFU_WEBHOOK_TOLERANCE_SECONDS
+  ) {
+    return null;
+  }
+  if (typeof claims.sha256 !== 'string' || !claims.sha256) return null;
+  const raw = Buffer.isBuffer(rawBody) ? rawBody : Buffer.from(String(rawBody ?? ''));
+  const expectedHash = crypto.createHash('sha256').update(raw).digest('base64');
+  const claimedHash = Buffer.from(claims.sha256);
+  const expectedHashBytes = Buffer.from(expectedHash);
+  if (
+    claimedHash.length !== expectedHashBytes.length ||
+    !crypto.timingSafeEqual(claimedHash, expectedHashBytes)
+  ) {
+    return null;
+  }
+  return claims;
 }

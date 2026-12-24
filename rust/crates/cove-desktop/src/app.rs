@@ -173,6 +173,26 @@ fn desktop_bridge_script(version: &str) -> String {
       }}
     }}
   }});
+  try {{
+    var mediaDevices = navigator.mediaDevices;
+    if (mediaDevices && typeof mediaDevices.getDisplayMedia === 'function' && !mediaDevices.getDisplayMedia.__coveCapture) {{
+      var originalDisplayMedia = mediaDevices.getDisplayMedia.bind(mediaDevices);
+      var guardedDisplayMedia = function () {{
+        var args = arguments;
+        return invoke('cove_capture_picker', {{ active: true }}).catch(function () {{ return false; }}).then(function (excluded) {{
+          var request;
+          try {{ request = originalDisplayMedia.apply(mediaDevices, args); }}
+          catch (error) {{ request = Promise.reject(error); }}
+          return Promise.resolve(request).finally(function () {{
+            if (excluded === true) invoke('cove_capture_picker', {{ active: false }}).catch(function () {{}});
+          }});
+        }});
+      }};
+      guardedDisplayMedia.__coveCapture = true;
+      try {{ Object.defineProperty(mediaDevices, 'getDisplayMedia', {{ value: guardedDisplayMedia, configurable: true, writable: true }}); }}
+      catch (error) {{ mediaDevices.getDisplayMedia = guardedDisplayMedia; }}
+    }}
+  }} catch (error) {{}}
 }})();"#
     )
 }
@@ -257,8 +277,9 @@ fn popup_bridge_script(id: &str, title: &str, body: &str) -> String {
 
 /// Keeps hidden tray windows responsive like Electron `backgroundThrottling: false`.
 /// WebView2 needs browser switches for this; use the same value for every
-/// webview because they share one data directory.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
+/// webview because they share one data directory. Leave `msWebOOUI` enabled:
+/// disabling the WebView2 browser UI is linked to screen-share picker hangs.
+const BROWSER_ARGS: &str = "--disable-features=msPdfOOUI,msSmartScreenProtection --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
 
 /* -------------------------------------------------------------- window helpers */
 
@@ -271,7 +292,8 @@ fn permission_response(
         .url()
         .map(|url| url.origin().ascii_serialization())
         .unwrap_or_default();
-    if permission_allowed(is_cove_origin(&origin, &config.origin), kind) {
+    let allowed = permission_allowed(is_cove_origin(&origin, &config.origin), kind);
+    if allowed {
         PermissionResponse::Allow
     } else {
         PermissionResponse::Deny
@@ -1342,6 +1364,40 @@ async fn cove_open(app: tauri::AppHandle, which: String) -> bool {
     true
 }
 
+/// While WebView2's screen picker is open it captures thumbnails of host
+/// windows. Printing this window can block the browser UI thread that owns its
+/// webview child windows (`WebView2Feedback` #5763). Exclude the main window
+/// only while a `getDisplayMedia()` request is pending, then restore normal
+/// capture affinity after the request settles.
+fn set_capture_exclusion(window: &WebviewWindow, excluded: bool) -> bool {
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn SetWindowDisplayAffinity(hwnd: *mut std::ffi::c_void, affinity: u32) -> i32;
+        }
+        let Ok(hwnd) = window.hwnd() else {
+            return false;
+        };
+        let affinity = if excluded { 0x11 } else { 0 };
+        // WDA_EXCLUDEFROMCAPTURE = 0x11, WDA_NONE = 0.
+        unsafe { SetWindowDisplayAffinity(hwnd.0, affinity) != 0 }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (window, excluded);
+        false
+    }
+}
+
+#[tauri::command]
+fn cove_capture_picker(window: WebviewWindow, active: bool) -> bool {
+    if window.label() != "main" {
+        return false;
+    }
+    set_capture_exclusion(&window, active)
+}
+
 /* -------------------------------------------------------------- call popups */
 
 fn monitor_work_area_at_cursor(app: &tauri::AppHandle) -> ((f64, f64), (f64, f64)) {
@@ -2072,6 +2128,7 @@ pub fn run() {
             cove_dismiss_call_notice,
             cove_call_popup_action,
             cove_open,
+            cove_capture_picker,
             cove_sign_in,
             cove_two_factor,
             cove_forgot_password,

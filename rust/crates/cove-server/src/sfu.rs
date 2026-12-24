@@ -20,10 +20,11 @@ use axum::Json;
 use base64::Engine;
 use hmac::{Hmac, Mac};
 use serde_json::{json, Value};
-use sha2::Sha256;
+use sha2::{Digest, Sha256};
 
 const SFU_TOKEN_TTL_SECONDS: i64 = 2 * 60 * 60;
 const SFU_MAX_STAGE_SPEAKERS: usize = 8;
+const SFU_WEBHOOK_TOLERANCE_SECONDS: f64 = 10.0;
 
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct SfuConfig {
@@ -190,6 +191,77 @@ pub(crate) fn verify_sfu_token(token: &str, secret: &str, now_ms: u64) -> Option
     Some(payload)
 }
 
+/// Verifies a LiveKit webhook request. LiveKit puts a bare JWT (or a
+/// Bearer-prefixed one behind a proxy) in Authorization: HS256 with the API
+/// secret, `iss` = API key, an expiry, and `sha256` = standard base64 SHA-256
+/// of the raw request body.
+pub(crate) fn verify_sfu_webhook(
+    raw_body: &[u8],
+    authorization: Option<&str>,
+    api_key: &str,
+    api_secret: &str,
+    now_ms: u64,
+) -> Option<Value> {
+    let raw_header = authorization?.trim();
+    let token = if raw_header
+        .as_bytes()
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"Bearer "))
+    {
+        raw_header[7..].trim()
+    } else {
+        raw_header
+    };
+    if token.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = token.split('.').collect();
+    if parts.len() != 3 {
+        return None;
+    }
+    let header_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(parts[0])
+        .ok()?;
+    let header: Value = serde_json::from_slice(&header_bytes).ok()?;
+    if header.get("alg").and_then(Value::as_str) != Some("HS256") {
+        return None;
+    }
+    let expected = sign(&format!("{}.{}", parts[0], parts[1]), api_secret);
+    if !crate::auth::constant_time_equal(parts[2].as_bytes(), expected.as_bytes()) {
+        return None;
+    }
+    let payload_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(parts[1])
+        .ok()?;
+    let claims: Value = serde_json::from_slice(&payload_bytes).ok()?;
+    if !claims.is_object() {
+        return None;
+    }
+    if claims.get("iss").and_then(Value::as_str) != Some(api_key) {
+        return None;
+    }
+    let now_seconds = now_ms as f64 / 1000.0;
+    let exp = claims.get("exp").and_then(Value::as_f64)?;
+    if !exp.is_finite() || exp + SFU_WEBHOOK_TOLERANCE_SECONDS < now_seconds {
+        return None;
+    }
+    if let Some(nbf) = claims.get("nbf") {
+        let nbf = nbf.as_f64()?;
+        if !nbf.is_finite() || nbf > now_seconds + SFU_WEBHOOK_TOLERANCE_SECONDS {
+            return None;
+        }
+    }
+    let claimed_hash = claims.get("sha256").and_then(Value::as_str)?;
+    if claimed_hash.is_empty() {
+        return None;
+    }
+    let expected_hash = base64::engine::general_purpose::STANDARD.encode(Sha256::digest(raw_body));
+    if !crate::auth::constant_time_equal(claimed_hash.as_bytes(), expected_hash.as_bytes()) {
+        return None;
+    }
+    Some(claims)
+}
+
 /// POST `/api/channels/:channelId/voice/sfu-token`.
 pub(crate) async fn sfu_token(
     State(state): State<AppState>,
@@ -339,10 +411,12 @@ pub(crate) async fn sfu_token(
 
 pub(crate) fn routes() -> axum::Router<AppState> {
     use axum::routing::post;
-    axum::Router::new().route(
-        "/api/channels/{channel_id}/voice/sfu-token",
-        post(sfu_token),
-    )
+    axum::Router::new()
+        .route(
+            "/api/channels/{channel_id}/voice/sfu-token",
+            post(sfu_token),
+        )
+        .route("/api/sfu/webhook", post(crate::sfu_webhook::receive))
 }
 
 #[cfg(test)]
@@ -516,6 +590,70 @@ mod tests {
             1_000_000,
             0,
             &disabled
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn webhook_verification_matches_livekit_rules() {
+        let body = br#"{"event":"participant_left"}"#;
+        let now_seconds = 1_800_000_000i64;
+        let secret = "0123456789abcdef";
+        let make = |header: &str, claims: &Value| {
+            let head = b64url(header.as_bytes());
+            let payload = b64url(claims.to_string().as_bytes());
+            let data = format!("{head}.{payload}");
+            format!("{data}.{}", sign(&data, secret))
+        };
+        let claims = json!({
+            "iss": "key",
+            "nbf": now_seconds - 1,
+            "exp": now_seconds + 300,
+            "sha256": base64::engine::general_purpose::STANDARD.encode(Sha256::digest(body)),
+        });
+        let token = make(r#"{"alg":"HS256","typ":"JWT"}"#, &claims);
+        let now_ms = now_seconds as u64 * 1000;
+        assert!(verify_sfu_webhook(body, Some(&token), "key", secret, now_ms).is_some());
+        assert!(verify_sfu_webhook(
+            body,
+            Some(&format!("Bearer {token}")),
+            "key",
+            secret,
+            now_ms
+        )
+        .is_some());
+        assert!(verify_sfu_webhook(body, Some(&token), "other-key", secret, now_ms).is_none());
+        assert!(
+            verify_sfu_webhook(body, Some(&token), "key", "wrong-secret-123", now_ms).is_none()
+        );
+        assert!(
+            verify_sfu_webhook(br#"{"event":"other"}"#, Some(&token), "key", secret, now_ms)
+                .is_none()
+        );
+        assert!(verify_sfu_webhook(
+            body,
+            Some(&token),
+            "key",
+            secret,
+            (now_seconds + 400) as u64 * 1000
+        )
+        .is_none());
+        let mut future = claims.clone();
+        future["nbf"] = json!(now_seconds + 600);
+        assert!(verify_sfu_webhook(
+            body,
+            Some(&make(r#"{"alg":"HS256","typ":"JWT"}"#, &future)),
+            "key",
+            secret,
+            now_ms
+        )
+        .is_none());
+        assert!(verify_sfu_webhook(
+            body,
+            Some(&make(r#"{"alg":"none"}"#, &claims)),
+            "key",
+            secret,
+            now_ms
         )
         .is_none());
     }

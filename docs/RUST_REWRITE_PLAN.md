@@ -20,8 +20,12 @@ presence and voice caches, fresh peer seat admission, private `/internal/*`
 peer routes, peer eviction/revoke/stage calls, peer health and the voice drift
 monitor. A two-server smoke on `iad` and `sjc` with one database passed remote
 presence, chat forwarding, remote voice join and peer eviction, peer session
-revoke, and `/api/status` peer/drift fields. Bot gateway and remote-online bot
-behavior remain unported.
+revoke, and `/api/status` peer/drift fields. Bot gateway sessions, resume/replay,
+intents and message channel dispatch are ported and passed a live test;
+slash-command invocation, component interaction creation and remote-online bot
+presence remain unported. SFU server webhooks are ported in Node and Rust, and
+`/api/status` now returns the Node field set; both passed live checks with real
+LiveKit 1.14.1 delivery and a shared database.
 `/ws` handshake, Origin
 check, per-IP handshake budget, session cookie and bot token auth, socket caps,
 ping heartbeat with session revalidation, local hub presence, `ready`,
@@ -32,8 +36,9 @@ updates, DM create/change/update/delete/read/typing, channel typing, profile
 updates, forwarding, webhook messages, email-invite joins, hangout messages,
 guild directory/welcome/event/onboarding events and moderation socket close,
 message/DM delete, server delete and directory update events. Voice/RTC frames,
-call rings, push delivery and the multi-region bus are ported; bot gateway is
-not.
+call rings, push delivery, the multi-region bus and bot gateway message
+sessions/replay/dispatch are ported; slash-command invocation and component
+interaction creation are not.
 `cove-web` is served by `cove-server` on the same origin as the API and `/ws`:
 login, registration, 2FA, logout, email verification and password reset call
 the Rust auth API; `/app` loads bootstrap and channel messages, sends messages,
@@ -60,11 +65,14 @@ staging, single instance and smoke exit. A live run passed login to the
 signed-in main window, and a real DM call to the hidden debug desktop app
 showed a visible, on-screen, topmost native call popup; Open, Dismiss and
 call-end auto-close passed live. Remote-origin Tauri ACL permissions and lazy
-`__TAURI_INTERNALS__` resolution were fixed for the bridge. Splash runtime,
-notification clicks, real capture and installer install were not visually
-tested; remaining differences are the WebView2 screen picker, normal topmost
-level, native toast for the tray notice and the custom update feed downloader.
-The Electron app remains the production desktop client. `cove-server` merges the
+`__TAURI_INTERNALS__` resolution were fixed for the bridge. The latest NSIS
+installer (`Cove_1.0.20_x64-setup.exe`) installed, ran and uninstalled cleanly;
+in the installed copy the default WebView2 screen picker resolved to a live
+monitor track (`screen:0:0`, 3842x2162, 30 fps), and microphone and camera
+opened live hardware tracks. Splash runtime and notification clicks were not
+rechecked this round; remaining differences are the WebView2 screen picker,
+normal topmost level, native toast for the tray notice and the custom update
+feed downloader. The Electron app remains the production desktop client. `cove-server` merges the
 `/ws` route, the web UI and answers `/api/status`, `/api/health`, `/api/push/key`, `/api/config`,
 `/api/me`, `GET /api/names/policy`, `POST /api/auth/login`,
 `POST /api/auth/2fa`, `POST /api/auth/logout`, `POST /api/auth/register`,
@@ -254,7 +262,9 @@ except daily metrics bumps. Rust guild directory, settings, templates, welcome,
 events, onboarding, moderation reports, contact, operator tools, and bot HTTP
 routes match Node for the expanded stage parity flows; socket broadcasts from
 those routes, permission-cache clears, push/email delivery, voice evictions,
-bot gateway/slash dispatch and R2 bot-media storage are not ported. Privacy,
+slash-command invocation, component interaction creation and remote-online bot
+presence are not ported; bot gateway message dispatch and bot media
+R2-or-PostgreSQL storage are ported. Privacy,
 metrics, link preview, forwarding, SFU, webhooks, email invites, billing,
 hangouts, Discord import, privacy, operator metrics, SFU disabled/configured
 tokens, email invites, billing Stripe-unset errors and the raw Stripe webhook
@@ -263,9 +273,13 @@ validation and webhook CRUD. Real external network calls (link preview fetch,
 Stripe API, Discord API) and the email invite mail-send success path are not
 compared live. Stage SFU tokens use the live Rust voice seats. Multi-region
 bus, peer presence/voice forwarding, peer eviction/revoke and the voice drift
-monitor are ported and passed a two-server `iad`/`sjc` smoke. Bot gateway and
-remote-online bot behavior remain unported, and the public `/api/status` lacks
-Node `data`, `email` and per-region `servers` fields. Rust now implements
+monitor are ported and passed a two-server `iad`/`sjc` smoke. Bot gateway
+message sessions/replay/dispatch is ported and passed a live test; slash-command
+invocation, component interaction creation and remote-online bot presence
+remain unported. The public `/api/status` now returns the Node fields (including
+`data`, `email`, per-region `servers`, `socket`, `peerNetwork` and `voice`),
+and SFU server webhooks are ported and passed live LiveKit delivery on both
+servers. Rust now implements
 encrypted Web Push (VAPID ES256 + RFC 8291 aes128gcm) for mentions, DMs,
 groups/invites, scheduled messages and offline call rings, local voice cleanup
 on channel/guild delete, permission, member, role and timeout changes, and
@@ -280,17 +294,17 @@ remote speaking dots toggling with real speech audio. The `cove-desktop` crate
 (version `1.0.20`) builds a Tauri app shell with login/splash/call popups,
 notifications, menus, Turnstile embed support and update install staging; live
 login passed and a real DM call showed the native popup with verified Open,
-Dismiss and call-end auto-close, while splash runtime, notification clicks,
-capture and installer install were not run and Electron remains the production
-Windows client. Fly.io runs only the two US machines in `iad` and `sjc` (2
+Dismiss and call-end auto-close; the installer plus default screen picker and
+microphone/camera capture passed live in the installed copy, while splash
+runtime and notification clicks were not rechecked and Electron remains the
+production Windows client. Fly.io runs only the two US machines in `iad` and `sjc` (2
 machines, no regions added) with the
 staging app removed, `COVE_REGIONS=iad,sjc`, updated `COVE_PEERS` and
-`primary_region = "iad"`. Still
-Node only are the bot gateway, bot slash commands and remote-online bot
-presence, SFU server webhooks, metrics counters, the Node mail health cache
-and alerts, R2 backup and
-migrate scripts, the canonical www redirect and public page limiter, the Stripe
-webhook exempt route, and the non-API frontend, static and SEO routes. The rest
+`primary_region = "iad"`. Remaining Node-only items are bot slash-command
+invocation and component interaction creation, remote-online bot presence, mail
+failure alert logging/`MAIL_ALERT_WEBHOOK`, R2 backup and migrate scripts, the
+canonical www redirect, the public page limiter, and the non-API frontend,
+static and SEO routes. The rest
 of the API and the later phases
 below are not built yet. The web app is still TypeScript/React, the server
 still runs on Node.js, and the Windows `.exe` is still Electron. No Rust claim

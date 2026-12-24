@@ -69,7 +69,8 @@ async fn security_headers_and_json_headers_match_node() {
     assert!(!csp.contains("upgrade-insecure-requests"));
     assert!(header_str(&headers, "strict-transport-security").is_none());
     let json: Value = serde_json::from_slice(&body).expect("status json");
-    assert_eq!(json["ok"], true);
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["database"], "down");
 }
 
 #[tokio::test]

@@ -2938,7 +2938,58 @@ async function compareMiddlewareFlows(nodePort, rustPort, auth) {
     assert.equal(answer.headers['cache-control'], 'no-store');
     assert.equal(answer.headers['content-type'], 'application/json; charset=utf-8');
   }
-  console.log('ok  middleware status route skips rate limits');
+  const nodeStatusBody = nodeStatus.body;
+  const rustStatusBody = rustStatus.body;
+  const statusKeys = [
+    'checkedAt',
+    'checkedServers',
+    'countsAt',
+    'data',
+    'database',
+    'email',
+    'ok',
+    'peerNetwork',
+    'region',
+    'regionName',
+    'servers',
+    'socket',
+    'totalServers',
+    'uptimeSeconds',
+    'version',
+    'voice',
+    'voiceRooms',
+  ].sort();
+  assert.deepEqual(Object.keys(rustStatusBody).sort(), statusKeys, 'status: Rust fields differ from Node');
+  assert.deepEqual(Object.keys(nodeStatusBody).sort(), statusKeys, 'status: Node fields differ');
+  for (const key of ['ok', 'version', 'region', 'regionName', 'database']) {
+    assert.equal(typeof rustStatusBody[key], typeof nodeStatusBody[key], `status ${key} type differs`);
+  }
+  assert.equal(typeof rustStatusBody.uptimeSeconds, 'number');
+  assert.equal(typeof rustStatusBody.checkedAt, 'number');
+  assert.equal(rustStatusBody.database, nodeStatusBody.database, 'status database differs');
+  assert.deepEqual(rustStatusBody.servers, nodeStatusBody.servers, 'status servers differ');
+  assert.equal(rustStatusBody.checkedServers, nodeStatusBody.checkedServers, 'status checkedServers differs');
+  assert.equal(rustStatusBody.totalServers, nodeStatusBody.totalServers, 'status totalServers differs');
+  assert.equal(rustStatusBody.voiceRooms, nodeStatusBody.voiceRooms, 'status voiceRooms differs');
+  assert.deepEqual(Object.keys(rustStatusBody.socket).sort(), Object.keys(nodeStatusBody.socket).sort(), 'status socket fields differ');
+  assert.equal(typeof rustStatusBody.socket.connections, 'number');
+  assert.equal(typeof rustStatusBody.socket.slowDownCloses, 'number');
+  assert.deepEqual(rustStatusBody.peerNetwork, nodeStatusBody.peerNetwork, 'status peerNetwork differs');
+  assert.deepEqual(Object.keys(rustStatusBody.voice).sort(), Object.keys(nodeStatusBody.voice).sort(), 'status voice fields differ');
+  assert.equal(rustStatusBody.voice.localSeats, nodeStatusBody.voice.localSeats, 'status localSeats differs');
+  assert.deepEqual(Object.keys(rustStatusBody.voice.drift).sort(), Object.keys(nodeStatusBody.voice.drift).sort(), 'status drift fields differ');
+  assert.equal(rustStatusBody.voice.drift.state, nodeStatusBody.voice.drift.state, 'status drift state differs');
+  assert.deepEqual(Object.keys(rustStatusBody.email).sort(), Object.keys(nodeStatusBody.email).sort(), 'status email fields differ');
+  assert.equal(rustStatusBody.email.state, nodeStatusBody.email.state, 'status email state differs');
+  assert.equal(typeof rustStatusBody.email.checkedAt, typeof nodeStatusBody.email.checkedAt);
+  assert.equal(rustStatusBody.data === null, nodeStatusBody.data === null, 'status data presence differs');
+  if (rustStatusBody.data !== null && nodeStatusBody.data !== null) {
+    assert.deepEqual(Object.keys(rustStatusBody.data).sort(), Object.keys(nodeStatusBody.data).sort(), 'status data fields differ');
+    for (const key of ['users', 'guilds', 'messages']) {
+      assert.equal(typeof rustStatusBody.data[key], 'number');
+    }
+  }
+  console.log('ok  middleware status route skips rate limits and matches Node status fields');
 }
 
 async function compareR2Flows(nodePort, rustPort) {

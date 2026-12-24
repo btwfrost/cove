@@ -3,10 +3,226 @@
 use crate::now_ms;
 use crate::util::js_trim;
 use reqwest::header;
+use serde_json::{json, Value};
 use sqlx::PgPool;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 const BREVO_API: &str = "https://api.brevo.com/v3/smtp/email";
+const BREVO_API_BASE: &str = "https://api.brevo.com/v3";
+const FAILURE_WINDOW_MS: u64 = 30 * 60_000;
+const SENDER_CACHE_MS: u64 = 5 * 60_000;
+const SENDER_RETRY_MS: u64 = 60_000;
+const SENDER_TIMEOUT_MS: u64 = 2_500;
+
+fn last_send_slot() -> &'static Mutex<Option<Value>> {
+    static LAST_SEND: OnceLock<Mutex<Option<Value>>> = OnceLock::new();
+    LAST_SEND.get_or_init(|| Mutex::new(None))
+}
+
+type SenderCache = Option<(u64, Option<bool>)>;
+
+fn sender_cache_slot() -> &'static Mutex<SenderCache> {
+    static SENDER_CACHE: OnceLock<Mutex<SenderCache>> = OnceLock::new();
+    SENDER_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+/// Node module-level `lastSend`, used by status even when no database is set.
+pub(crate) fn last_send_memory() -> Option<Value> {
+    last_send_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
+/// Node `mailHealthFallback`: used when the status check times out.
+pub(crate) fn mail_health_fallback() -> Value {
+    json!({ "state": "error", "lastSend": null, "checkedAt": now_ms() })
+}
+
+/// Node `mailState` from `mail-health.mjs`.
+pub(crate) fn mail_state(
+    sender_active: Option<bool>,
+    last_send: Option<&Value>,
+    now: u64,
+) -> &'static str {
+    let recent_failure = last_send.is_some_and(|last| {
+        last.get("ok") == Some(&Value::Bool(false))
+            && last
+                .get("at")
+                .and_then(Value::as_f64)
+                .is_some_and(|at| now.saturating_sub(at.max(0.0) as u64) < FAILURE_WINDOW_MS)
+    });
+    if sender_active == Some(false) {
+        "inactive"
+    } else if recent_failure {
+        "failed"
+    } else if sender_active == Some(true) {
+        "ok"
+    } else {
+        "error"
+    }
+}
+
+/// Node `senderIsActive`: an active exact sender, or an authenticated and
+/// verified domain that covers the From address.
+pub(crate) fn sender_is_active(senders: &[Value], from: &str, domains: &[Value]) -> bool {
+    let address = js_trim(from).to_lowercase();
+    if address.is_empty() {
+        return false;
+    }
+    let domain = address
+        .split_once('@')
+        .map(|(_, domain)| domain)
+        .unwrap_or("");
+    if senders.iter().any(|row| {
+        row.get("active") == Some(&Value::Bool(true))
+            && row
+                .get("email")
+                .and_then(Value::as_str)
+                .map(|email| js_trim(email).to_lowercase())
+                .as_deref()
+                == Some(address.as_str())
+    }) {
+        return true;
+    }
+    if domain.is_empty() {
+        return false;
+    }
+    domains.iter().any(|row| {
+        row.get("authenticated") == Some(&Value::Bool(true))
+            && row.get("verified") == Some(&Value::Bool(true))
+            && row
+                .get("domain_name")
+                .and_then(Value::as_str)
+                .map(|name| js_trim(name).to_lowercase())
+                .as_deref()
+                == Some(domain)
+    })
+}
+
+/// Node `senderReadyFromLists`: null when the Brevo lists cannot answer.
+fn sender_ready_from_lists(
+    from: &str,
+    senders: Option<&Vec<Value>>,
+    domains: Option<&Vec<Value>>,
+) -> Option<bool> {
+    let senders = senders?;
+    let address = js_trim(from).to_lowercase();
+    if senders.iter().any(|row| {
+        row.get("active") == Some(&Value::Bool(true))
+            && row
+                .get("email")
+                .and_then(Value::as_str)
+                .map(|email| js_trim(email).to_lowercase())
+                .as_deref()
+                == Some(address.as_str())
+    }) {
+        return Some(true);
+    }
+    let domains = domains?;
+    Some(sender_is_active(senders, from, domains))
+}
+
+async fn sender_active(config: &MailConfig) -> Option<bool> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_millis(SENDER_TIMEOUT_MS))
+        .build()
+        .ok()?;
+    let senders_url = format!("{BREVO_API_BASE}/senders");
+    let domains_url = format!("{BREVO_API_BASE}/senders/domains");
+    let get = |url: String| {
+        let request = client
+            .get(url)
+            .header("api-key", &config.api_key)
+            .header(header::ACCEPT, "application/json");
+        async move {
+            match request.send().await {
+                Ok(response) if response.status().is_success() => {
+                    response.json::<Value>().await.ok()
+                }
+                _ => None,
+            }
+        }
+    };
+    let (senders_body, domains_body) = tokio::join!(get(senders_url), get(domains_url));
+    let senders: Option<Vec<Value>> = senders_body
+        .as_ref()
+        .and_then(|body| body.get("senders"))
+        .and_then(Value::as_array)
+        .cloned();
+    let domains: Option<Vec<Value>> = domains_body
+        .as_ref()
+        .and_then(|body| body.get("domains"))
+        .and_then(Value::as_array)
+        .cloned();
+    sender_ready_from_lists(&config.from, senders.as_ref(), domains.as_ref())
+}
+
+/// Cached Brevo sender readiness, like Node `senderActive` (5 minute cache,
+/// 60 second retry when the answer is unknown).
+async fn cached_sender_active(config: &MailConfig) -> (Option<bool>, u64) {
+    let now = now_ms();
+    {
+        let cache = sender_cache_slot()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((at, active)) = *cache {
+            let ttl = if active.is_none() {
+                SENDER_RETRY_MS
+            } else {
+                SENDER_CACHE_MS
+            };
+            if now.saturating_sub(at) < ttl {
+                return (active, at);
+            }
+        }
+    }
+    let active = sender_active(config).await;
+    let at = now_ms();
+    *sender_cache_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some((at, active));
+    (active, at)
+}
+
+/// Node `mailHealth`: an unconfigured server reports `off`; otherwise the
+/// sender check decides between `ok`, `inactive`, `failed` and `error`.
+/// The status route passes `skip_shared = true` and uses memory lastSend.
+pub(crate) async fn mail_health(skip_shared: bool, pool: Option<&PgPool>) -> Value {
+    let config = MailConfig::from_env();
+    if !config.configured() {
+        return json!({
+            "state": "off",
+            "lastSend": last_send_memory(),
+            "checkedAt": now_ms(),
+        });
+    }
+    let shared = if skip_shared {
+        None
+    } else {
+        shared_last_send(pool).await
+    };
+    let last = shared.or_else(last_send_memory);
+    let (active, checked_at) = cached_sender_active(&config).await;
+    let state = mail_state(active, last.as_ref(), now_ms());
+    json!({ "state": state, "lastSend": last, "checkedAt": checked_at })
+}
+
+async fn shared_last_send(pool: Option<&PgPool>) -> Option<Value> {
+    let pool = pool?;
+    let row: Option<(bool, i64, Option<String>)> =
+        sqlx::query_as("SELECT last_ok, last_at, last_error FROM mail_health WHERE id = 1")
+            .fetch_optional(pool)
+            .await
+            .ok()?;
+    let (ok, at, error) = row?;
+    let mut value = json!({ "ok": ok, "at": at });
+    if let Some(error) = error.filter(|text| !text.is_empty()) {
+        value["error"] = json!(error);
+    }
+    Some(value)
+}
 
 struct MailConfig {
     api_key: String,
@@ -109,14 +325,25 @@ fn localize(body: MailBody) -> MailBody {
 }
 
 async fn record_send(pool: Option<&PgPool>, ok: bool, error: Option<&str>) {
-    let Some(pool) = pool else {
-        return;
-    };
-    let at = now_ms() as i64;
+    let at = now_ms();
     let message = if ok {
         None
     } else {
-        Some(error.unwrap_or("Send failed."))
+        Some(
+            error
+                .filter(|text| !text.is_empty())
+                .unwrap_or("Send failed."),
+        )
+    };
+    let mut last = json!({ "ok": ok, "at": at });
+    if let Some(message) = message {
+        last["error"] = json!(message);
+    }
+    *last_send_slot()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(last);
+    let Some(pool) = pool else {
+        return;
     };
     let result = sqlx::query(
         "INSERT INTO mail_health (id, last_ok, last_at, last_error)
@@ -127,7 +354,7 @@ async fn record_send(pool: Option<&PgPool>, ok: bool, error: Option<&str>) {
              last_error = EXCLUDED.last_error",
     )
     .bind(ok)
-    .bind(at)
+    .bind(at as i64)
     .bind(message)
     .execute(pool)
     .await;

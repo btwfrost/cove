@@ -6,6 +6,7 @@ commands.allow = [
   "cove_dismiss_call_notice",
   "cove_call_popup_action",
   "cove_open",
+  "cove_capture_picker",
   "cove_sign_in",
   "cove_two_factor",
   "cove_forgot_password",

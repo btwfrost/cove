@@ -73,10 +73,25 @@ SFU, and small calls, continue to work exactly as they do now.
   toggled on and off with real speech audio. This covers one local SFU only;
   production SFU capacity, per-region routing and mesh fallback after the
   SFU-only change were not retested live.
+- SFU webhooks are built in Node and Rust at `POST /api/sfu/webhook`.
+  LiveKit signs the raw body with an HS256 JWT in `Authorization` (bare or
+  `Bearer`), `iss` = `SFU_API_KEY`, required `exp` with 10 s tolerance and
+  optional `nbf`, and `sha256` = base64 SHA-256 of the raw body. The route is
+  mounted before the cross-site guard and JSON reader, answers 503 when SFU
+  settings are missing, 401 for bad auth, 400 for a bad event and 200
+  `{ok:true}` for accepted or duplicate events (event ids deduped 10 minutes),
+  and handles `participant_left` (remove that user's seat) and `room_finished`
+  (clear the room), broadcasting `voice:leave`. A live test with a real local
+  LiveKit 1.14.1 server passed on both Node and Rust: signed webhooks got HTTP
+  200, the seat was removed, `voice:leave` was broadcast and `/api/status`
+  showed `voiceRooms: 0`. Node checks live in `scripts/checks/sfu-webhook.mjs`
+  and Rust tests in `tests/sfu_webhook.rs`. Only `participant_left` and
+  `room_finished` are handled; join/track events and LiveKit server API
+  reconciliation are not built.
 - Not built yet: SFU transport in the Node React web client (mesh stays the
-  default), SFU webhook handling, LiveKit server API calls for kicks/permission
-  changes, per-region URLs, DM/group token routes and the `SFU_DM` flag. Room
-  and stage caps are unchanged.
+  default), LiveKit server API calls for kicks/permission changes, per-region
+  URLs, DM/group token routes and the `SFU_DM` flag. Room and stage caps are
+  unchanged.
 
 ## Recommended architecture
 
@@ -127,7 +142,7 @@ Cove app machine (region iad)  ---- internal bus ----  Cove app machine (region 
   v
 LiveKit SFU (region iad)  <-- WebRTC media (Opus audio, VP8/H264 video, screen) --> Browsers
   |
-  +--> webhook events -> Cove /api/voice/events (participant joined/left, track published)
+  +--> webhook events -> Cove /api/sfu/webhook (participant left, room finished)
 ```
 
 - Each Cove machine talks to the SFU in its own Fly region (`SFU_URL_IAD`,
@@ -209,7 +224,8 @@ kick is routed over the internal bus to the owning machine.
 - Never expose the LiveKit API secret to the browser. The browser receives
   only the signed token and SFU URL.
 - SFU webhooks are verified with the LiveKit webhook signature; reject any
-  event without a valid signature and replay protection.
+  event without a valid signature, require `exp`, and dedupe event ids for
+  10 minutes for replay protection.
 - Participants are identified by Cove user id; the SFU cannot grant
   permissions, only follow `canPublish` in the token.
 - Kick/ban/timeout/role changes revoke access at the SFU immediately; the
@@ -245,7 +261,9 @@ kick is routed over the internal bus to the owning machine.
 - Route voice channels to the SFU when `channels.sfu_mode = 'sfu'` or the
   server default is SFU. Raise the voice room cap (for example 50, then 200)
   behind a server setting.
-- Add SFU webhook handling and reconciliation with `voice_participants`.
+- SFU webhook handling is built (seat cleanup on `participant_left` and
+  `room_finished`); add reconciliation with `voice_participants` for the
+  remaining event types.
 - Extend cross-machine tests: join on two machines, kick across machines,
   SFU webhook cleanup after a dropped browser.
 

@@ -13,6 +13,7 @@ use tokio::sync::mpsc::UnboundedSender;
 struct SocketEntry {
     sender: UnboundedSender<Value>,
     token: Option<String>,
+    is_bot: bool,
 }
 
 #[derive(Default)]
@@ -87,7 +88,7 @@ impl Hub {
 
     /// Adds one socket. The bool is true when it is the account's first one.
     pub fn register(&self, user_id: &str, sender: UnboundedSender<Value>) -> (u64, bool) {
-        self.register_with_token(user_id, sender, None)
+        self.register_with(user_id, sender, None, false)
     }
 
     /// Adds one socket and remembers which session token opened it.
@@ -97,12 +98,31 @@ impl Hub {
         sender: UnboundedSender<Value>,
         token: Option<String>,
     ) -> (u64, bool) {
+        self.register_with(user_id, sender, token, false)
+    }
+
+    /// Adds one socket with the session token and bot flag used by the hub
+    /// delivery path (bot sockets speak the gateway protocol).
+    pub fn register_with(
+        &self,
+        user_id: &str,
+        sender: UnboundedSender<Value>,
+        token: Option<String>,
+        is_bot: bool,
+    ) -> (u64, bool) {
         let mut inner = self.lock();
         inner.next_id += 1;
         let id = inner.next_id;
         let set = inner.sockets.entry(user_id.to_string()).or_default();
         let first = set.is_empty();
-        set.insert(id, SocketEntry { sender, token });
+        set.insert(
+            id,
+            SocketEntry {
+                sender,
+                token,
+                is_bot,
+            },
+        );
         (id, first)
     }
 
@@ -234,7 +254,18 @@ impl Hub {
                 if Some(*connection_id) == skip {
                     continue;
                 }
-                if entry.sender.send(payload.clone()).is_ok() {
+                // Node `hub.mjs` send(): a bot socket speaks the gateway
+                // protocol, not the browser event names. This runs on local
+                // delivery and on events forwarded from other machines.
+                let out = if entry.is_bot && !crate::bot::is_gateway_frame(payload) {
+                    match crate::bot::gateway_frame_for(payload) {
+                        Some(frame) => frame,
+                        None => continue,
+                    }
+                } else {
+                    payload.clone()
+                };
+                if entry.sender.send(out).is_ok() {
                     sent += 1;
                 }
             }
@@ -600,6 +631,39 @@ mod tests {
         assert_eq!(snapshot[0]["status"], "online");
         assert_eq!(snapshot[0]["at"], 500);
         assert_eq!(snapshot[0]["stale"], false);
+    }
+
+    #[test]
+    fn bot_sockets_receive_only_gateway_frames() {
+        let hub = Hub::new();
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        hub.register_with("bot1", tx, None, true);
+
+        let create = json!({
+            "type": "message:create",
+            "message": { "id": "m1", "channelId": "c1", "content": "hi" },
+            "author": { "id": "u1", "username": "alice" },
+        });
+        assert_eq!(hub.send_to_user("bot1", &create), 1);
+        let frame = rx.try_recv().expect("dispatch frame");
+        assert_eq!(frame["type"], "dispatch");
+        assert_eq!(frame["event"], "MESSAGE_CREATE");
+        assert_eq!(frame["data"]["id"], "m1");
+
+        assert_eq!(
+            hub.send_to_user("bot1", &json!({"type": "presence", "userId": "u1"})),
+            0
+        );
+        assert!(rx.try_recv().is_err(), "ignored browser event is dropped");
+
+        let dispatch =
+            json!({"type": "dispatch", "event": "MESSAGE_CREATE", "data": {"id": "m2"}, "seq": 4});
+        assert_eq!(hub.send_to_user("bot1", &dispatch), 1);
+        assert_eq!(rx.try_recv().expect("gateway frame as-is"), dispatch);
+
+        let ready = json!({"type": "ready", "now": 1});
+        assert_eq!(hub.send_to_user("bot1", &ready), 1);
+        assert_eq!(rx.try_recv().expect("ready as-is"), ready);
     }
 
     #[test]

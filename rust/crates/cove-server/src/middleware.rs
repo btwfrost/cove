@@ -201,8 +201,11 @@ fn set_rate_headers(response: &mut Response, limit: u32, remaining: u32) {
 }
 
 pub(crate) async fn api_rate_limit(request: Request, next: Next) -> Response {
-    // Node registers the raw Stripe webhook before the API rate limiter.
-    if request.uri().path() == "/api/stripe/webhook" {
+    // Node registers the raw Stripe and SFU webhooks before the API rate limiter.
+    if matches!(
+        request.uri().path(),
+        "/api/stripe/webhook" | "/api/sfu/webhook"
+    ) {
         return next.run(request).await;
     }
     if !rate_limit_enabled() {
@@ -303,9 +306,9 @@ pub(crate) async fn origin_guard(request: Request, next: Next) -> Response {
     if !is_api_path(path) {
         return next.run(request).await;
     }
-    // Stripe signs raw bytes and sends no browser Origin header; Node mounts
-    // this raw route before the cross-site guard.
-    if path == "/api/stripe/webhook" {
+    // Stripe and LiveKit sign raw bytes and send no browser Origin header;
+    // Node mounts these raw routes before the cross-site guard.
+    if matches!(path, "/api/stripe/webhook" | "/api/sfu/webhook") {
         return next.run(request).await;
     }
     let method = request.method();
@@ -446,7 +449,10 @@ pub(crate) async fn api_json_body(request: Request, next: Next) -> Response {
     let path = request.uri().path().to_string();
     // Node mounts jsonReader on the whole app except the upload route, so
     // keep the same global scope (unknown paths still get the same answer).
-    if upload_path(&path) || path == "/ws" || path == "/api/stripe/webhook" {
+    if upload_path(&path)
+        || path == "/ws"
+        || matches!(path.as_str(), "/api/stripe/webhook" | "/api/sfu/webhook")
+    {
         return next.run(request).await;
     }
     // Node mounts express.urlencoded on this one route, before the JSON

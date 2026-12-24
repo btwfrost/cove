@@ -2,6 +2,7 @@
 // API rate limits, the Stripe raw-body route, CSRF and body parsing.
 import express from 'express';
 import { stripeWebhook } from '../billing.mjs';
+import { sfuWebhook } from '../routes/sfuWebhook.mjs';
 import { take, waitSeconds, remaining } from '../rate.mjs';
 import { visitorAddress } from '../client-ip.mjs';
 import {
@@ -103,6 +104,14 @@ export function installBaseMiddleware(app) {
 }
 
 export function installApiMiddleware(app) {
+  // LiveKit signs the raw webhook bytes with a JWT and sends no browser Origin.
+  // Mount it before the API limiter, cross-site guard and JSON reader.
+  app.post(
+    '/api/sfu/webhook',
+    express.raw({ type: () => true, limit: '1mb' }),
+    sfuWebhook,
+  );
+
   app.use('/api', (req, res, next) => {
     if (!RATE_ENABLED) return next();
     if (req.path === '/status') return next();

@@ -1,6 +1,6 @@
 //! Local realtime delivery for HTTP route writes, matching Node `hub.mjs`
-//! audience rules. Multi-region forwarding and bot gateway frames stay out of
-//! this bridge.
+//! audience rules. Bot channel events become sequenced gateway dispatches for
+//! bots (including bots connected to other machines through the bus).
 
 use crate::access::{channel_access, VIEW_CHANNEL_BIT};
 use crate::bus_bridge;
@@ -82,7 +82,50 @@ pub(crate) async fn broadcast_channel(
     };
     match channel_recipients(pool, channel_id, guild_id, except_user_id).await {
         Ok(ids) => {
-            state.realtime_hub().send_to_users(&ids, &payload);
+            let frame = cove_realtime::bot::gateway_frame_for(&payload);
+            let mut bot_ids: Vec<String> = Vec::new();
+            if frame.is_some() {
+                match sqlx::query_scalar::<_, String>(
+                    "SELECT id FROM users WHERE id = ANY($1::text[]) AND is_bot = TRUE",
+                )
+                .bind(&ids)
+                .fetch_all(pool)
+                .await
+                {
+                    Ok(found) => bot_ids = found,
+                    Err(error) => tracing::warn!(%error, "bot recipient lookup failed"),
+                }
+            }
+            if let Some(frame) = frame.as_ref().filter(|_| !bot_ids.is_empty()) {
+                let event = frame.get("event").and_then(Value::as_str).unwrap_or("");
+                let data = frame.get("data").cloned().unwrap_or_else(|| json!({}));
+                let key = cove_realtime::bot::dedupe_key_for_frame(frame);
+                match cove_realtime::bot::record_bot_dispatch(
+                    pool,
+                    &bot_ids,
+                    event,
+                    &data,
+                    key.as_deref(),
+                )
+                .await
+                {
+                    Ok(entries) => {
+                        for entry in entries {
+                            state
+                                .realtime_hub()
+                                .send_to_user(&entry.bot_id, &entry.frame);
+                        }
+                    }
+                    Err(error) => tracing::warn!(%error, "bot dispatch record failed"),
+                }
+            }
+            let non_bots: Vec<String> = ids
+                .into_iter()
+                .filter(|id| !bot_ids.iter().any(|bot| bot == id))
+                .collect();
+            if !non_bots.is_empty() {
+                state.realtime_hub().send_to_users(&non_bots, &payload);
+            }
         }
         Err(error) => tracing::warn!(%error, "realtime channel broadcast lookup failed"),
     }
@@ -940,5 +983,109 @@ mod tests {
         assert_eq!(voice_leaves(&member_events, &voice), vec![owner]);
         assert_eq!(voice_leaves(&member_events, &stage), vec![member]);
         assert!(voice_leaves(&member_events, &kept).is_empty());
+    }
+
+    #[tokio::test]
+    async fn channel_broadcast_records_bot_dispatch_with_sequence_and_dedupe() {
+        let Some((pool, state)) = cleanup_state().await else {
+            return;
+        };
+        let now = crate::now_ms() as i64;
+        let owner = add_user(&pool, "o", now).await;
+        let bot_user = add_user(&pool, "b", now).await;
+        sqlx::query("UPDATE users SET is_bot = TRUE WHERE id = $1")
+            .bind(&bot_user)
+            .execute(&pool)
+            .await
+            .expect("mark bot user");
+        sqlx::query(
+            "INSERT INTO bots (user_id, owner_id, token_hash, created_at, scopes, intents)
+             VALUES ($1, $2, 'unused-hash', $3, 'read,write', 3)",
+        )
+        .bind(&bot_user)
+        .bind(&owner)
+        .bind(now)
+        .execute(&pool)
+        .await
+        .expect("insert bot row");
+        let guild = add_guild(&pool, &owner, now).await;
+        add_member(&pool, &guild, &owner, "owner", now).await;
+        add_member(&pool, &guild, &bot_user, "member", now).await;
+        let channel = add_channel(&pool, &guild, "text", now).await;
+        cove_realtime::bot::create_bot_session(&pool, &bot_user, crate::now_ms())
+            .await
+            .expect("create bot session");
+
+        let mut owner_rx = watch(&state, &owner);
+        let (bot_tx, mut bot_rx) = tokio::sync::mpsc::unbounded_channel();
+        state
+            .realtime_hub()
+            .register_with(&bot_user, bot_tx, None, true);
+        let payload = serde_json::json!({
+            "type": "message:create",
+            "message": {
+                "id": "m-bot-1",
+                "channelId": channel,
+                "content": "hello bot",
+                "createdAt": now,
+            },
+            "author": { "id": owner, "username": "owner" },
+        });
+        broadcast_channel(&state, &channel, &guild, payload.clone(), None).await;
+        assert_eq!(
+            owner_rx.try_recv().expect("human payload"),
+            payload,
+            "people receive the browser event"
+        );
+        let dispatch = bot_rx.try_recv().expect("bot dispatch");
+        assert_eq!(dispatch["type"], "dispatch");
+        assert_eq!(dispatch["event"], "MESSAGE_CREATE");
+        assert_eq!(dispatch["data"]["id"], "m-bot-1");
+        let first_seq = dispatch["seq"].as_i64().expect("sequence number");
+
+        // The same message id is not recorded or sent twice.
+        broadcast_channel(&state, &channel, &guild, payload.clone(), None).await;
+        assert!(owner_rx.try_recv().is_ok());
+        assert!(bot_rx.try_recv().is_err(), "dedupe skips the bot event");
+        let stored: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM bot_gateway_events
+              WHERE bot_id = $1 AND dedupe_key = 'MESSAGE_CREATE:m-bot-1'",
+        )
+        .bind(&bot_user)
+        .fetch_one(&pool)
+        .await
+        .expect("count bot events");
+        assert_eq!(stored, 1);
+
+        // Updates carry their own state and are never deduplicated.
+        let update = serde_json::json!({
+            "type": "message:update",
+            "message": {
+                "id": "m-bot-1",
+                "channelId": channel,
+                "content": "edited",
+                "editedAt": now + 1,
+            },
+        });
+        for _ in 0..2 {
+            broadcast_channel(&state, &channel, &guild, update.clone(), None).await;
+            assert!(owner_rx.try_recv().is_ok());
+            let frame = bot_rx.try_recv().expect("update dispatch");
+            assert_eq!(frame["event"], "MESSAGE_UPDATE");
+            assert_eq!(frame["data"]["content"], "edited");
+            assert!(frame["seq"].as_i64().expect("seq") > first_seq);
+        }
+
+        // Deletes key on the message id mapped from `messageId`.
+        let delete = serde_json::json!({
+            "type": "message:delete",
+            "messageId": "m-bot-1",
+            "channelId": channel,
+        });
+        broadcast_channel(&state, &channel, &guild, delete, None).await;
+        assert!(owner_rx.try_recv().is_ok());
+        let frame = bot_rx.try_recv().expect("delete dispatch");
+        assert_eq!(frame["event"], "MESSAGE_DELETE");
+        assert_eq!(frame["data"]["id"], "m-bot-1");
     }
 }

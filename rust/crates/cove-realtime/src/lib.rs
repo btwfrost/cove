@@ -11,9 +11,11 @@
 //! in `voice.rs` and share their seats through the same hub. `bus.rs` forwards
 //! events, presence and voice questions to peer machines, keeps the remote
 //! presence/voice caches and health probes, and runs the voice drift monitor.
-//! The bot gateway (`resume`, `ready` bot frame) is not ported yet.
+//! The bot gateway (`bot:ready`, `resume`, durable dispatches and replay) lives
+//! in `bot.rs` and shares the same `/ws` socket and hub.
 
 mod auth;
+pub mod bot;
 pub mod bus;
 mod hub;
 mod limits;
@@ -562,7 +564,7 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
     let (connection_id, first) =
         state
             .hub
-            .register_with_token(&user_id, tx.clone(), auth.token.clone());
+            .register_with(&user_id, tx.clone(), auth.token.clone(), auth.is_bot);
     if first {
         state
             .hub
@@ -587,6 +589,21 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
         "voice": ready_voice,
     });
     let alive = send_json(&mut sink, &ready).await;
+    // Bots get `bot:ready` after `ready`, like Node `connection.mjs`. A failed
+    // session save still sends a null session id and leaves the socket open.
+    let mut bot_session_id: Option<String> = None;
+    let mut alive = alive;
+    if alive && auth.is_bot {
+        if let Some(pool) = &state.db {
+            match bot::bot_ready_payload(pool, &auth, now_ms()).await {
+                Ok((session_id, payload)) => {
+                    bot_session_id = session_id;
+                    alive = send_json(&mut sink, &payload).await;
+                }
+                Err(error) => tracing::warn!(%error, "bot ready lookup failed"),
+            }
+        }
+    }
     // The local frame goes first. The same view with other regions' people
     // and voice seats follows when the peers answer, like Node `ready:regions`.
     if alive && state.hub.bus().is_on() {
@@ -631,10 +648,26 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
                 incoming = stream.next() => {
                     let outcome = match incoming {
                         Some(Ok(Message::Text(text))) => {
-                            process_raw(&state, &auth, &text, &mut frames).await
+                            process_raw(
+                                &state,
+                                &auth,
+                                &text,
+                                &mut frames,
+                                bot_session_id.as_deref(),
+                            )
+                            .await
                         }
                         Some(Ok(Message::Binary(bytes))) => match String::from_utf8(bytes.to_vec()) {
-                            Ok(text) => process_raw(&state, &auth, &text, &mut frames).await,
+                            Ok(text) => {
+                                process_raw(
+                                    &state,
+                                    &auth,
+                                    &text,
+                                    &mut frames,
+                                    bot_session_id.as_deref(),
+                                )
+                                .await
+                            }
                             Err(_) => RawOutcome::default(),
                         },
                         Some(Ok(Message::Close(_))) | None => break,
@@ -653,6 +686,10 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
                         }
                     }
                     if !sent {
+                        break;
+                    }
+                    if let Some((code, reason)) = outcome.close {
+                        send_socket_close(&mut sink, code, &reason).await;
                         break;
                     }
                 }
@@ -728,6 +765,7 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
 struct RawOutcome {
     slow_down: bool,
     replies: Vec<Value>,
+    close: Option<(u16, String)>,
 }
 
 /// Parses one raw frame, applies the per-socket budget and returns the direct
@@ -737,6 +775,7 @@ async fn process_raw(
     auth: &AuthUser,
     raw: &str,
     frames: &mut SocketWindow,
+    bot_session: Option<&str>,
 ) -> RawOutcome {
     let Ok(message) = serde_json::from_str::<Value>(raw) else {
         return RawOutcome::default();
@@ -748,10 +787,30 @@ async fn process_raw(
         return RawOutcome::default();
     }
     match frames.check(frame_type, now_ms()) {
-        FrameVerdict::Allow => RawOutcome {
-            slow_down: false,
-            replies: handle_frame(state, auth, &message, frame_type).await,
-        },
+        FrameVerdict::Allow => {
+            if frame_type == "resume" {
+                if !auth.is_bot {
+                    return RawOutcome::default();
+                }
+                let outcome =
+                    bot::resume_bot_gateway(state.db.as_ref(), &auth.id, &message, now_ms()).await;
+                return RawOutcome {
+                    slow_down: false,
+                    replies: outcome.frames,
+                    close: outcome.close.then(|| (4009, "Invalid session".to_string())),
+                };
+            }
+            if frame_type == "heartbeat" && auth.is_bot {
+                if let (Some(pool), Some(session_id)) = (&state.db, bot_session) {
+                    bot::touch_bot_session(pool, Some(session_id), now_ms()).await;
+                }
+            }
+            RawOutcome {
+                slow_down: false,
+                replies: handle_frame(state, auth, &message, frame_type).await,
+                close: None,
+            }
+        }
         FrameVerdict::DropFrame => RawOutcome::default(),
         FrameVerdict::SlowDown => {
             state.limits.note_slow_down_close();
@@ -759,6 +818,7 @@ async fn process_raw(
             RawOutcome {
                 slow_down: true,
                 replies: Vec::new(),
+                close: None,
             }
         }
     }
