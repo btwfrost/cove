@@ -13,7 +13,11 @@
 // - forwarding a message to another channel through the picker and its
 //   forwarded-from label;
 // - the notification inbox with mentions, replies, friend requests and unread
-//   channels, including mark-all-read and channel navigation.
+//   channels, including mark-all-read and channel navigation;
+// - server settings: Overview, Roles, Emoji, Stickers, Soundboard, Onboarding,
+//   Welcome, Webhooks, Members, Events, Bans, Audit log, Invites and Danger
+//   zone, including live member/event updates, the onboarding review queue,
+//   invite rotation, leave and server delete, and permission-gated controls.
 //
 // Run locally with a local test database:
 //   DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres \
@@ -35,6 +39,31 @@ const LOCAL = /@(localhost|127\.0\.0\.1|\[::1\])(:|\/)/;
 const PASSWORD = 'Cove-rust-web-check-2026';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let checks = 0;
+
+function localDateTime(ms) {
+  const date = new Date(ms);
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function tinyWav() {
+  const samples = 800;
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + samples, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(8000, 24);
+  header.writeUInt32LE(8000, 28);
+  header.writeUInt16LE(1, 32);
+  header.writeUInt16LE(8, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(samples, 40);
+  return Buffer.concat([header, Buffer.alloc(samples, 128)]);
+}
 
 function note(message) {
   checks += 1;
@@ -1320,6 +1349,387 @@ async function main() {
     await memberSettings.waitFor({ state: 'hidden', timeout: 10000 });
     note('member server settings hides staff tabs and moderation controls');
 
+    // Remaining server settings tabs: emoji, stickers, soundboard, onboarding,
+    // welcome, webhooks, events, invites and the danger zone.
+    await settingsButton.click();
+    await settingsModal.waitFor({ state: 'visible', timeout: 10000 });
+    await settingsModal.locator('[data-server-settings-tab="emoji"]').click();
+    const emojiPanel = settingsModal.locator('[data-server-settings-panel="emoji"]');
+    await emojiPanel.locator('[data-emoji-form]').waitFor({ state: 'visible', timeout: 10000 });
+    const emojiOne = `party_${suffix}`;
+    const emojiOneRenamed = `party2_${suffix}`;
+    const emojiTwo = `wave_${suffix}`;
+    await emojiPanel.locator('[data-emoji-name]').fill(emojiOne);
+    await emojiPanel.locator('[data-emoji-file]').setInputFiles({ name: 'emoji.png', mimeType: 'image/png', buffer: onePixel });
+    await emojiPanel.locator('[data-emoji-add]').click();
+    const firstEmojiCard = emojiPanel.locator('.server-settings-emoji').filter({ hasText: `:${emojiOne}:` });
+    await firstEmojiCard.waitFor({ state: 'visible', timeout: 10000 });
+    const firstEmojiId = await firstEmojiCard.getAttribute('data-emoji-id');
+    assert.ok(firstEmojiId, 'first emoji has an id');
+    await firstEmojiCard.locator('[data-emoji-rename]').click();
+    await firstEmojiCard.locator('[data-emoji-rename-input]').fill(emojiOneRenamed);
+    await firstEmojiCard.locator('[data-emoji-rename-save]').click();
+    const renamedEmojiCard = emojiPanel.locator(`.server-settings-emoji[data-emoji-id="${firstEmojiId}"]`);
+    await renamedEmojiCard.filter({ hasText: `:${emojiOneRenamed}:` }).waitFor({ state: 'visible', timeout: 10000 });
+    await emojiPanel.locator('[data-emoji-name]').fill(emojiTwo);
+    await emojiPanel.locator('[data-emoji-file]').setInputFiles({ name: 'emoji2.png', mimeType: 'image/png', buffer: onePixel });
+    await emojiPanel.locator('[data-emoji-add]').click();
+    const secondEmojiCard = emojiPanel.locator('.server-settings-emoji').filter({ hasText: `:${emojiTwo}:` });
+    await secondEmojiCard.waitFor({ state: 'visible', timeout: 10000 });
+    const secondEmojiId = await secondEmojiCard.getAttribute('data-emoji-id');
+    assert.ok(secondEmojiId, 'second emoji has an id');
+    await secondEmojiCard.locator('[data-emoji-up]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Emoji order saved.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const emojiOrder = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/emojis`, {
+        credentials: 'same-origin',
+      });
+      return ((await response.json()).emojis || []).map((emoji) => emoji.id);
+    }, settingsGuildId);
+    assert.equal(emojiOrder[0], secondEmojiId, 'emoji reorder moved the second emoji to the front');
+    const secondEmojiCardAgain = emojiPanel.locator(`.server-settings-emoji[data-emoji-id="${secondEmojiId}"]`);
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await secondEmojiCardAgain.locator('[data-emoji-delete]').click();
+    await secondEmojiCardAgain.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: `:${emojiTwo}: was deleted.` })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const renamedEmojiCardAgain = emojiPanel.locator(`.server-settings-emoji[data-emoji-id="${firstEmojiId}"]`);
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await renamedEmojiCardAgain.locator('[data-emoji-delete]').click();
+    await renamedEmojiCardAgain.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: `:${emojiOneRenamed}: was deleted.` })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    note('owner adds, renames, reorders and deletes custom emoji');
+
+    await settingsModal.locator('[data-server-settings-tab="stickers"]').click();
+    const stickerPanel = settingsModal.locator('[data-server-settings-panel="stickers"]');
+    await stickerPanel.locator('[data-sticker-form]').waitFor({ state: 'visible', timeout: 10000 });
+    const stickerName = `sticker_${suffix}`;
+    await stickerPanel.locator('[data-sticker-name]').fill(stickerName);
+    await stickerPanel.locator('[data-sticker-description]').fill('For checks');
+    await stickerPanel.locator('[data-sticker-file]').setInputFiles({ name: 'sticker.png', mimeType: 'image/png', buffer: onePixel });
+    await stickerPanel.locator('[data-sticker-add]').click();
+    const stickerCard = stickerPanel.locator('.server-settings-sticker').filter({ hasText: stickerName });
+    await stickerCard.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match((await stickerCard.locator('img').getAttribute('src')) || '', /^\/api\/media\//);
+    assert.match(await stickerCard.textContent(), /For checks/);
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await stickerCard.locator('[data-sticker-delete]').click();
+    await stickerCard.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: `Sticker ${stickerName} was deleted.` })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    note('owner adds and deletes a sticker');
+
+    await settingsModal.locator('[data-server-settings-tab="soundboard"]').click();
+    const soundPanel = settingsModal.locator('[data-server-settings-panel="soundboard"]');
+    await soundPanel.locator('[data-sound-form]').waitFor({ state: 'visible', timeout: 10000 });
+    await soundPanel.locator('[data-sound-name]').fill('air horn');
+    await soundPanel.locator('[data-sound-file]').setInputFiles({ name: 'horn.wav', mimeType: 'audio/wav', buffer: tinyWav() });
+    await soundPanel.locator('[data-sound-add]').click();
+    const soundRow = soundPanel.locator('.server-settings-sound').filter({ hasText: 'air horn' });
+    await soundRow.waitFor({ state: 'visible', timeout: 10000 });
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await soundRow.locator('[data-sound-delete]').click();
+    await soundRow.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Sound air horn was deleted.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    note('owner adds and deletes a soundboard clip');
+
+    await settingsModal.locator('[data-server-settings-tab="onboarding"]').click();
+    const onboardingPanel = settingsModal.locator('[data-server-settings-panel="onboarding"]');
+    await onboardingPanel.locator('[data-rule-add]').waitFor({ state: 'visible', timeout: 10000 });
+    await onboardingPanel.locator('[data-rule-add]').click();
+    await onboardingPanel.locator('[data-rule-title]').last().fill('Be kind');
+    assert.equal(
+      await onboardingPanel.locator('[data-rule-description]').last().getAttribute('maxlength'),
+      '200',
+      'rule details use the server limit',
+    );
+    await onboardingPanel.locator('[data-rule-description]').last().fill('Treat everyone with respect.');
+    await onboardingPanel.locator('[data-rules-save]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Server rules saved.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await onboardingPanel.locator('[data-question-add]').click();
+    await onboardingPanel.locator('[data-question-prompt]').last().fill('Why join?');
+    await onboardingPanel.locator('[data-question-options]').last().fill('Friends\nLearning');
+    await onboardingPanel.locator('[data-questions-save]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Join questions saved.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await onboardingPanel
+      .locator('.server-settings-empty')
+      .filter({ hasText: 'No requests are waiting.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const savedOnboarding = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/onboarding`, {
+        credentials: 'same-origin',
+      });
+      const data = await response.json();
+      return {
+        rules: (data.rules || []).map((rule) => ({ title: rule.title, description: rule.description })),
+        questions: (data.questions || []).map((question) => ({ prompt: question.prompt, options: question.options })),
+      };
+    }, settingsGuildId);
+    assert.deepEqual(savedOnboarding.rules, [{ title: 'Be kind', description: 'Treat everyone with respect.' }]);
+    assert.deepEqual(savedOnboarding.questions, [{ prompt: 'Why join?', options: ['Friends', 'Learning'] }]);
+    note('owner saves onboarding rules and join questions');
+
+    await settingsModal.locator('[data-server-settings-tab="welcome"]').click();
+    const welcomePanel = settingsModal.locator('[data-server-settings-panel="welcome"]');
+    await welcomePanel.locator('[data-welcome-form]').waitFor({ state: 'visible', timeout: 10000 });
+    const welcomeChannelId = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch('/api/bootstrap', { credentials: 'same-origin' });
+      const data = await response.json();
+      const guild = (data.guilds || []).find((entry) => entry.id === guildId);
+      const channel = ((guild && guild.channels) || []).find((entry) => entry.type === 'text');
+      return channel ? channel.id : '';
+    }, settingsGuildId);
+    assert.ok(welcomeChannelId, 'welcome channel id');
+    const welcomeDescription = `Welcome to ${renamedServer}`;
+    await welcomePanel.locator('[data-welcome-enabled]').check();
+    await welcomePanel.locator('[data-welcome-description]').fill(welcomeDescription);
+    await welcomePanel.locator(`[data-welcome-channel="${welcomeChannelId}"]`).check();
+    await welcomePanel.locator(`[data-welcome-channel-description="${welcomeChannelId}"]`).fill('Start here');
+    await welcomePanel.locator('[data-welcome-save]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Welcome screen saved.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const savedWelcome = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/welcome`, {
+        credentials: 'same-origin',
+      });
+      return response.json();
+    }, settingsGuildId);
+    assert.equal(savedWelcome.enabled, true, 'welcome screen is on');
+    assert.equal(savedWelcome.description, welcomeDescription, 'welcome description saved');
+    assert.ok(
+      (savedWelcome.channels || []).some(
+        (channel) => channel.id === welcomeChannelId && channel.description === 'Start here',
+      ),
+      'featured channel saved with its note',
+    );
+    note('owner saves the welcome screen and a featured channel');
+
+    await settingsModal.locator('[data-server-settings-tab="webhooks"]').click();
+    const webhookPanel = settingsModal.locator('[data-server-settings-panel="webhooks"]');
+    await webhookPanel.locator('[data-webhook-form]').waitFor({ state: 'visible', timeout: 10000 });
+    await webhookPanel.locator('[data-webhook-channel]').selectOption(welcomeChannelId);
+    await webhookPanel.locator('[data-webhook-name]').fill('Build monitor');
+    await webhookPanel.locator('[data-webhook-create]').click();
+    await webhookPanel.locator('[data-webhook-url-box]').waitFor({ state: 'visible', timeout: 10000 });
+    const firstWebhookUrl = await webhookPanel.locator('[data-webhook-url]').inputValue();
+    assert.match(firstWebhookUrl, /\/api\/webhooks\/[0-9a-f-]+\/[A-Za-z0-9_-]+$/, 'webhook URL is shown with a token');
+    const webhookCard = webhookPanel.locator('.server-settings-webhook').filter({ hasText: 'Build monitor' });
+    await webhookCard.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await webhookCard.textContent(), new RegExp('#'));
+    await webhookCard.locator('[data-webhook-rotate]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Webhook token rotated.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const rotatedWebhookUrl = await webhookPanel.locator('[data-webhook-url]').inputValue();
+    assert.match(rotatedWebhookUrl, /\/api\/webhooks\//, 'rotated webhook URL is shown');
+    assert.notEqual(rotatedWebhookUrl, firstWebhookUrl, 'rotating changes the webhook token');
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    const webhookCardAgain = webhookPanel.locator('.server-settings-webhook').filter({ hasText: 'Build monitor' });
+    await webhookCardAgain.locator('[data-webhook-delete]').click();
+    await webhookCardAgain.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Webhook deleted.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    note('owner creates, rotates and deletes a webhook');
+
+    await settingsModal.locator('[data-server-settings-tab="events"]').click();
+    const eventsPanel = settingsModal.locator('[data-server-settings-panel="events"]');
+    await eventsPanel.locator('[data-event-form]').waitFor({ state: 'visible', timeout: 10000 });
+    const eventStart = new Date(Date.now() + 24 * 3600000);
+    eventStart.setSeconds(0, 0);
+    const eventEnd = new Date(eventStart.getTime() + 3600000);
+    const eventTitle = `Game night ${suffix}`;
+    await eventsPanel.locator('[data-event-title]').fill(eventTitle);
+    await eventsPanel.locator('[data-event-location]').fill('Voice room');
+    await eventsPanel.locator('[data-event-starts]').fill(localDateTime(eventStart.getTime()));
+    await eventsPanel.locator('[data-event-ends]').fill(localDateTime(eventEnd.getTime()));
+    await eventsPanel.locator('[data-event-save]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Event created.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const eventCard = eventsPanel.locator('.server-settings-event').filter({ hasText: eventTitle });
+    await eventCard.waitFor({ state: 'visible', timeout: 10000 });
+    const eventId = await eventCard.getAttribute('data-event-id');
+    assert.ok(eventId, 'event has an id');
+    await eventCard.locator('[data-event-going]').click();
+    await until(async () => /Going 1/.test(await eventsPanel.locator('.server-settings-event').filter({ hasText: eventTitle }).textContent()));
+    const draftEventTitle = `Draft event ${suffix}`;
+    const eventCardForEdit = eventsPanel.locator('.server-settings-event').filter({ hasText: eventTitle });
+    await eventCardForEdit.locator('[data-event-edit]').click();
+    assert.equal(
+      await eventsPanel.locator('[data-event-description]').getAttribute('maxlength'),
+      '500',
+      'event description uses the server limit',
+    );
+    await eventsPanel.locator('[data-event-title]').fill(draftEventTitle);
+    await eventsPanel.locator('[data-event-description]').fill('Draft notes');
+    const assertEventDraftKept = async () => {
+      assert.equal(await eventsPanel.locator('[data-event-title]').inputValue(), draftEventTitle, 'event title draft kept');
+      assert.equal(await eventsPanel.locator('[data-event-description]').inputValue(), 'Draft notes', 'event note draft kept');
+      assert.equal(await eventsPanel.locator('[data-event-form]').getAttribute('data-event-id'), eventId, 'event edit mode kept');
+      assert.equal(await eventsPanel.locator('[data-event-save]').textContent(), 'Save event', 'event save label kept');
+    };
+    await memberPage.locator('.guild-header [data-open-server-settings]').click();
+    const memberEventsModal = memberPage.locator('[data-server-settings-modal]');
+    await memberEventsModal.waitFor({ state: 'visible', timeout: 10000 });
+    await memberEventsModal.locator('[data-server-settings-tab="events"]').click();
+    const memberEventsPanel = memberEventsModal.locator('[data-server-settings-panel="events"]');
+    const memberEventCard = memberEventsPanel.locator('.server-settings-event').filter({ hasText: eventTitle });
+    await memberEventCard.waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await memberEventsPanel.locator('[data-event-form]').count(), 0, 'member sees no event form');
+    await memberEventCard.locator('[data-event-going]').click();
+    await until(async () => /Going 2/.test(await memberEventCard.textContent()));
+    await until(async () => /Going 2/.test(await eventsPanel.locator('.server-settings-event').filter({ hasText: eventTitle }).textContent()));
+    await assertEventDraftKept();
+    await memberEventCard.locator('[data-event-interested]').click();
+    await until(async () => /Interested 1/.test(await memberEventCard.textContent()));
+    await until(async () =>
+      /Interested 1 · Going 1/.test(await eventsPanel.locator('.server-settings-event').filter({ hasText: eventTitle }).textContent()),
+    );
+    await assertEventDraftKept();
+    await memberPage.keyboard.press('Escape');
+    await memberEventsModal.waitFor({ state: 'hidden', timeout: 10000 });
+    const editedEventTitle = `Game night edited ${suffix}`;
+    await eventsPanel.locator('[data-event-title]').fill(editedEventTitle);
+    await eventsPanel.locator('[data-event-save]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Event updated.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const editedEventCard = eventsPanel.locator('.server-settings-event').filter({ hasText: editedEventTitle });
+    await editedEventCard.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await editedEventCard.textContent(), /Where: Voice room/);
+    assert.match(await editedEventCard.textContent(), /Draft notes/);
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await editedEventCard.locator('[data-event-delete]').click();
+    await editedEventCard.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Event deleted.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    note('owner creates an event, RSVPs, edits and deletes it while a member RSVP updates live and keeps the draft');
+
+    const ownerId = initialGuild.members.find((member) => member.username === ownerUser.username)?.id;
+    assert.ok(ownerId, 'owner is in the server snapshot');
+    const seededEmail = `guest_${suffix}@example.test`;
+    const emailSeed = new pg.Client({ connectionString: database.testUrl });
+    await emailSeed.connect();
+    try {
+      await emailSeed.query(
+        'INSERT INTO email_invites (id, guild_id, email, code, invited_by, created_at) VALUES ($1, $2, $3, $4, $5, $6)',
+        [randomUUID(), settingsGuildId, seededEmail, randomUUID().replace(/-/g, '').slice(0, 24), ownerId, Date.now()],
+      );
+    } finally {
+      await emailSeed.end().catch(() => undefined);
+    }
+    await settingsModal.locator('[data-server-settings-tab="invites"]').click();
+    const invitesPanel = settingsModal.locator('[data-server-settings-panel="invites"]');
+    await invitesPanel.locator('[data-invite-form]').waitFor({ state: 'visible', timeout: 10000 });
+    await invitesPanel.locator(`.server-settings-invite[data-invite-code="${settingsInviteCode}"]`).waitFor({ state: 'visible', timeout: 10000 });
+    await invitesPanel.locator('[data-invite-max-uses]').fill('5');
+    await invitesPanel.locator('[data-invite-expires-hours]').fill('2');
+    await invitesPanel.locator('[data-invite-create]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Limited invite made.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const limitedCard = invitesPanel.locator('.server-settings-invite').filter({ hasText: 'Uses: 0 / 5' });
+    await limitedCard.waitFor({ state: 'visible', timeout: 10000 });
+    const limitedCode = await limitedCard.getAttribute('data-invite-code');
+    assert.ok(limitedCode && limitedCode !== settingsInviteCode, 'limited invite has its own code');
+    const inviteSettings = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/settings`, {
+        credentials: 'same-origin',
+      });
+      return response.json();
+    }, settingsGuildId);
+    const storedLimited = (inviteSettings.invites || []).find((invite) => invite.code === limitedCode);
+    assert.ok(storedLimited && storedLimited.maxUses === 5 && storedLimited.expiresAt, 'limited invite stored with limit and end time');
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    const limitedCardAgain = invitesPanel.locator(`.server-settings-invite[data-invite-code="${limitedCode}"]`);
+    await limitedCardAgain.locator('[data-invite-revoke]').click();
+    await limitedCardAgain.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Invite revoked.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const emailRow = invitesPanel.locator('.server-settings-email-row').filter({ hasText: seededEmail });
+    await emailRow.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await emailRow.textContent(), /Pending/);
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await emailRow.locator('[data-email-invite-cancel]').click();
+    await emailRow.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Invitation cancelled.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    note('owner makes and revokes a limited invite and cancels an email invite');
+
+    await settingsModal.locator('[data-server-settings-tab="danger"]').click();
+    const dangerPanel = settingsModal.locator('[data-server-settings-panel="danger"]');
+    await dangerPanel.locator('[data-danger-delete]').waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await dangerPanel.locator('[data-danger-leave]').isDisabled(), true, 'owner cannot leave the server');
+    await ownerPage.keyboard.press('Escape');
+    await settingsModal.waitFor({ state: 'hidden', timeout: 10000 });
+    note('owner sees the danger zone and cannot leave as owner');
+
+    await memberPage.locator('.guild-header [data-open-server-settings]').click();
+    const memberNewTabs = memberPage.locator('[data-server-settings-modal]');
+    await memberNewTabs.waitFor({ state: 'visible', timeout: 10000 });
+    for (const tab of ['emoji', 'stickers', 'soundboard', 'onboarding', 'welcome', 'webhooks', 'events', 'invites', 'danger']) {
+      assert.ok(
+        await memberNewTabs.locator(`[data-server-settings-tab="${tab}"]`).isVisible(),
+        `member can open the ${tab} tab`,
+      );
+    }
+    await memberNewTabs.locator('[data-server-settings-tab="emoji"]').click();
+    await memberNewTabs.locator('[data-server-settings-panel="emoji"] .server-settings-empty, [data-server-settings-panel="emoji"] .server-settings-asset-grid').first().waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await memberNewTabs.locator('[data-emoji-form]').count(), 0, 'member sees no emoji form');
+    await memberNewTabs.locator('[data-server-settings-tab="welcome"]').click();
+    await memberNewTabs.locator('[data-server-settings-panel="welcome"]').filter({ hasText: 'Welcome screen is on.' }).waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await memberNewTabs.locator('[data-welcome-form]').count(), 0, 'member sees no welcome form');
+    await memberNewTabs.locator('[data-server-settings-tab="webhooks"]').click();
+    await memberNewTabs.locator('[data-server-settings-panel="webhooks"]').filter({ hasText: 'Only staff with Manage server' }).waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await memberNewTabs.locator('[data-webhook-form]').count(), 0, 'member sees no webhook form');
+    await memberNewTabs.locator('[data-server-settings-tab="invites"]').click();
+    await memberNewTabs
+      .locator('[data-server-settings-panel="invites"]')
+      .filter({ hasText: 'Only server owners and admins can manage invites.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await memberNewTabs.locator('[data-invite-form]').count(), 0, 'member sees no invite form');
+    await memberNewTabs.locator('[data-server-settings-tab="danger"]').click();
+    const memberDanger = memberNewTabs.locator('[data-server-settings-panel="danger"]');
+    await memberDanger.locator('[data-danger-leave]').waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await memberDanger.locator('[data-danger-delete]').count(), 0, 'member sees no delete server control');
+    assert.equal(await memberDanger.locator('[data-danger-leave]').isDisabled(), false, 'member can leave from the danger zone');
+    await memberPage.keyboard.press('Escape');
+    await memberNewTabs.waitFor({ state: 'hidden', timeout: 10000 });
+    note('member sees the new server settings tabs without staff controls');
+
     restricted = await attachPage(browser, base, memberUser, 'restricted');
     await restricted.context.route('**/api/bootstrap*', async (route) => {
       const response = await route.fetch();
@@ -1478,10 +1888,205 @@ async function main() {
     await newcomerModal.locator('[data-guild-join] button[type="submit"]').click();
     await newcomerModal.waitFor({ state: 'hidden', timeout: 15000 });
     await waitGuildName(newcomerPage, renamedServer);
+    await newcomerPage.locator('.guild-header [data-open-server-settings]').click();
+    const newcomerSettings = newcomerPage.locator('[data-server-settings-modal]');
+    await newcomerSettings.waitFor({ state: 'visible', timeout: 10000 });
+    await newcomerSettings.locator('[data-server-settings-tab="danger"]').click();
+    const newcomerDanger = newcomerSettings.locator('[data-server-settings-panel="danger"]');
+    await newcomerDanger.locator('[data-danger-leave]').waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await newcomerDanger.locator('[data-danger-delete]').count(), 0, 'newcomer sees no delete server control');
+    newcomerPage.once('dialog', (dialog) => dialog.accept());
+    await newcomerDanger.locator('[data-danger-leave]').click();
+    await newcomerSettings.waitFor({ state: 'hidden', timeout: 10000 });
+    await until(async () =>
+      await newcomerPage.evaluate(
+        (leavingName) =>
+          !Array.from(document.querySelectorAll('[data-guild-rail] .guild-pill')).some(
+            (pill) => pill.getAttribute('title') === leavingName,
+          ),
+        renamedServer,
+      ),
+    );
+    await newcomerPage
+      .locator('[data-toast-stack] .toast')
+      .filter({ hasText: 'You left the server.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    note('new member left the server through the danger zone');
     assert.deepEqual(newcomer.errors, [], `newcomer browser errors: ${newcomer.errors.join('; ')}`);
     await newcomer.context.close();
     newcomer = null;
     note('new account kept the invite through register and verify-email to the join dialog');
+
+    // Onboarding review queue: enable screening and review, then approve one
+    // pending member and deny another.
+    await settingsButton.click();
+    await settingsModal.waitFor({ state: 'visible', timeout: 10000 });
+    await settingsModal.locator('[data-server-settings-tab="onboarding"]').click();
+    const reviewOnboardingPanel = settingsModal.locator('[data-server-settings-panel="onboarding"]');
+    await reviewOnboardingPanel.locator('[data-onboarding-review]').waitFor({ state: 'visible', timeout: 10000 });
+    await reviewOnboardingPanel.locator('[data-onboarding-screening]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Membership screening is on.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await until(async () => await reviewOnboardingPanel.locator('[data-onboarding-review]').isEnabled());
+    await reviewOnboardingPanel.locator('[data-onboarding-review]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Join review is on.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const joinAndAcceptOnboarding = async (user) => {
+      const onboardingApi = await request.newContext({ baseURL: base, storageState: user.state });
+      try {
+        const joinResponse = await onboardingApi.post(`/api/invites/${settingsInviteCode}`, { data: {} });
+        assert.ok(
+          joinResponse.ok(),
+          `onboarding join status: ${joinResponse.status()} ${await joinResponse.text()}`,
+        );
+        const configResponse = await onboardingApi.get(`/api/guilds/${settingsGuildId}/onboarding`);
+        const config = await configResponse.json();
+        const answers = (config.questions || []).map((question) => ({
+          questionId: question.id,
+          optionIndex: 0,
+        }));
+        const acceptResponse = await onboardingApi.post(
+          `/api/guilds/${settingsGuildId}/onboarding/accept`,
+          { data: { answers } },
+        );
+        const accepted = await acceptResponse.json();
+        assert.ok(
+          acceptResponse.ok(),
+          `onboarding accept status: ${acceptResponse.status()} ${JSON.stringify(accepted)}`,
+        );
+        return accepted;
+      } finally {
+        await onboardingApi.dispose().catch(() => undefined);
+      }
+    };
+    const pendingAccept = await joinAndAcceptOnboarding(declinedUser);
+    assert.equal(pendingAccept.pending, true, 'screening with review marks the member pending');
+    const pendingReviewRow = reviewOnboardingPanel
+      .locator('[data-onboarding-review-user]')
+      .filter({ hasText: 'Request Check' });
+    await pendingReviewRow.waitFor({ state: 'visible', timeout: 15000 });
+    assert.match(await pendingReviewRow.textContent(), /Why join\?: Friends/);
+    await pendingReviewRow.locator('[data-review-approve]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Request approved.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await pendingReviewRow.waitFor({ state: 'detached', timeout: 10000 });
+    const denyUser = await registerUser(base, `deny_${suffix}`, 'Deny Check');
+    const denyAccept = await joinAndAcceptOnboarding(denyUser);
+    assert.equal(denyAccept.pending, true, 'second pending member waits in the queue');
+    const denyReviewRow = reviewOnboardingPanel
+      .locator('[data-onboarding-review-user]')
+      .filter({ hasText: 'Deny Check' });
+    await denyReviewRow.waitFor({ state: 'visible', timeout: 15000 });
+    await denyReviewRow.locator('[data-review-deny]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Request denied.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await denyReviewRow.waitFor({ state: 'detached', timeout: 10000 });
+    const afterReview = await readGuildSnapshot(settingsGuildId);
+    assert.ok(
+      afterReview.members.some((member) => member.username === declinedUser.username),
+      'approved member stays in the server',
+    );
+    assert.ok(
+      !afterReview.members.some((member) => member.username === denyUser.username),
+      'denied member is removed from the server',
+    );
+    const reviewQueue = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/onboarding/review`, {
+        credentials: 'same-origin',
+      });
+      return (await response.json()).requests || [];
+    }, settingsGuildId);
+    assert.equal(reviewQueue.length, 0, 'review queue is empty after decisions');
+    note('owner enables screening and review, then approves one member and denies another');
+
+    await settingsModal.locator('[data-server-settings-tab="invites"]').click();
+    const rotatePanel = settingsModal.locator('[data-server-settings-panel="invites"]');
+    await rotatePanel.locator('[data-invite-rotate]').waitFor({ state: 'visible', timeout: 10000 });
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await rotatePanel.locator('[data-invite-rotate]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'New invite code made. The old one is dead.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await until(async () => (await rotatePanel.locator('.server-settings-invite').count()) === 1);
+    const rotatedInviteCode = await rotatePanel.locator('.server-settings-invite').first().getAttribute('data-invite-code');
+    assert.ok(rotatedInviteCode && rotatedInviteCode !== settingsInviteCode, 'rotated invite code is new');
+    const rotatedSettings = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/settings`, {
+        credentials: 'same-origin',
+      });
+      return response.json();
+    }, settingsGuildId);
+    assert.ok(
+      (rotatedSettings.invites || []).some((invite) => invite.code === rotatedInviteCode) &&
+        !(rotatedSettings.invites || []).some((invite) => invite.code === settingsInviteCode),
+      'rotated code replaces the old invite on the server',
+    );
+    note('owner rotates the server invite code');
+
+    // A disposable server: rotate its invite, then delete it from the danger zone.
+    const disposeName = `Dispose ${suffix}`;
+    const disposeId = await ownerPage.evaluate(async (name) => {
+      const response = await fetch('/api/guilds', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ name }),
+      });
+      const data = await response.json();
+      return data && data.guild ? data.guild.id : '';
+    }, disposeName);
+    assert.ok(disposeId, 'disposable server created');
+    await ownerPage.reload();
+    await ownerPage.locator('[data-cove-app]').waitFor({ state: 'visible', timeout: 20000 });
+    await ownerPage.locator('[data-guild-name]').waitFor({ state: 'visible', timeout: 20000 });
+    const disposePill = ownerPage.locator(`[data-guild-rail] .guild-pill[title="${disposeName}"]`);
+    await disposePill.waitFor({ state: 'visible', timeout: 15000 });
+    await disposePill.click();
+    await waitGuildName(ownerPage, disposeName);
+    await ownerPage.locator('.guild-header [data-open-server-settings]').click();
+    const disposeSettings = ownerPage.locator('[data-server-settings-modal]');
+    await disposeSettings.waitFor({ state: 'visible', timeout: 10000 });
+    await disposeSettings.locator('[data-server-settings-tab="invites"]').click();
+    const disposeInvites = disposeSettings.locator('[data-server-settings-panel="invites"]');
+    await disposeInvites.locator('[data-invite-form]').waitFor({ state: 'visible', timeout: 10000 });
+    const disposeOldCode = await disposeInvites.locator('.server-settings-invite').first().getAttribute('data-invite-code');
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await disposeInvites.locator('[data-invite-rotate]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'New invite code made. The old one is dead.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await until(async () => {
+      const code = await disposeInvites.locator('.server-settings-invite').first().getAttribute('data-invite-code');
+      return Boolean(code && code !== disposeOldCode);
+    });
+    await disposeSettings.locator('[data-server-settings-tab="danger"]').click();
+    const disposeDanger = disposeSettings.locator('[data-server-settings-panel="danger"]');
+    await disposeDanger.locator('[data-danger-delete]').waitFor({ state: 'visible', timeout: 10000 });
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await disposeDanger.locator('[data-danger-delete]').click();
+    await disposeSettings.waitFor({ state: 'hidden', timeout: 15000 });
+    await until(async () => (await ownerPage.locator(`[data-guild-rail] .guild-pill[title="${disposeName}"]`).count()) === 0);
+    await ownerPage
+      .locator('[data-toast-stack] .toast')
+      .filter({ hasText: 'Server deleted.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const guildsAfterDelete = await ownerPage.evaluate(async () => {
+      const response = await fetch('/api/bootstrap', { credentials: 'same-origin' });
+      const data = await response.json();
+      return (data.guilds || []).map((guild) => guild.id);
+    });
+    assert.ok(!guildsAfterDelete.includes(disposeId), 'disposable server is deleted on the server');
+    note('owner rotates an invite and deletes a disposable server from the danger zone');
 
     assert.deepEqual(owner.errors, [], `owner browser errors: ${owner.errors.join('; ')}`);
     assert.deepEqual(member.errors, [], `member browser errors: ${member.errors.join('; ')}`);

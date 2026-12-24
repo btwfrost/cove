@@ -796,13 +796,15 @@ button, input, textarea { font: inherit; color: inherit; }
 .settings-form textarea:focus { border-color: var(--accent); }
 .settings-actions { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
 
-.server-settings-panel { width: min(760px, 100%); }
+.server-settings-panel { width: min(880px, 100%); max-height: calc(100vh - 72px); display: flex; flex-direction: column; }
+.settings-overlay { overflow-y: auto; }
 .server-settings-guild { margin: 2px 0 0; color: var(--text-dim); font-size: 12px; }
-.server-settings-tabs { display: flex; gap: 4px; overflow-x: auto; border-bottom: 1px solid var(--line); margin: 4px 0 12px; }
-.server-settings-tab { flex: 1; min-height: 38px; padding: 0 12px; background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--text-dim); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.server-settings-tabs { display: flex; flex-wrap: wrap; gap: 2px 4px; overflow-x: auto; border-bottom: 1px solid var(--line); margin: 4px 0 12px; flex: 0 0 auto; }
+.server-settings-tab { flex: 0 0 auto; min-height: 34px; padding: 0 9px; background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--text-dim); font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .server-settings-tab:hover { color: var(--text); background: var(--bg-input); }
 .server-settings-tab.active { color: #fff; border-bottom-color: var(--accent); }
-.server-settings-content { min-height: 220px; }
+.server-settings-tab.danger { color: #ffb3b8; }
+.server-settings-content { min-height: 220px; overflow-y: auto; flex: 1 1 auto; padding-right: 2px; }
 .server-settings-section { display: flex; flex-direction: column; gap: 10px; }
 .server-settings-note { margin: 0; color: var(--text-dim); font-size: 13px; line-height: 1.5; }
 .server-settings-heading { margin: 6px 0 0; font-size: 12px; color: var(--text-soft); text-transform: uppercase; letter-spacing: 0.06em; }
@@ -810,8 +812,40 @@ button, input, textarea { font: inherit; color: inherit; }
 .server-settings-row { display: grid; grid-template-columns: 1fr 160px; gap: 10px; }
 .server-settings-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .server-settings-field > span, .server-settings-field-label { font-size: 11px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.04em; }
-.server-settings-field input, .server-settings-field textarea { width: 100%; background: var(--bg-input); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--text); outline: none; resize: vertical; }
-.server-settings-field input:focus, .server-settings-field textarea:focus { border-color: var(--accent); }
+.server-settings-field input, .server-settings-field textarea, .server-settings-field select { width: 100%; background: var(--bg-input); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--text); outline: none; resize: vertical; }
+.server-settings-field input:focus, .server-settings-field textarea:focus, .server-settings-field select:focus { border-color: var(--accent); }
+.server-settings-field input[type="checkbox"] { width: auto; }
+.server-settings-asset-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.server-settings-asset { display: flex; flex-direction: column; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 9px; padding: 10px 8px; background: rgba(0, 0, 0, 0.16); text-align: center; min-width: 0; }
+.server-settings-asset img { width: 56px; height: 56px; object-fit: contain; border-radius: 6px; }
+.server-settings-asset-name { font-size: 12px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }
+.server-settings-asset-sound-icon { width: 56px; height: 56px; display: grid; place-items: center; font-size: 26px; background: var(--bg-input); border-radius: 8px; }
+.server-settings-asset .server-settings-member-controls { justify-content: center; }
+.server-settings-inline-form { display: flex; flex-wrap: wrap; gap: 4px; justify-content: center; width: 100%; }
+.server-settings-inline-form input, .server-settings-edit-row input, .server-settings-edit-row textarea, .server-settings-email-row input { background: var(--bg-input); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; color: var(--text); outline: none; font: inherit; font-size: 12px; min-width: 0; }
+.server-settings-inline-form input { flex: 1; min-width: 70px; }
+.server-settings-edit-row { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 6px; align-items: start; }
+.server-settings-edit-row textarea { min-height: 58px; resize: vertical; }
+.server-settings-question-row { grid-template-columns: 1fr 1.2fr auto; }
+.server-settings-switch-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; background: rgba(0, 0, 0, 0.14); }
+.server-settings-switch-row p { margin: 0; }
+.server-settings-switch { position: relative; width: 42px; height: 24px; border-radius: 999px; border: 0; background: var(--line); cursor: pointer; flex: 0 0 auto; }
+.server-settings-switch::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: left 0.12s ease; }
+.server-settings-switch[aria-checked="true"] { background: var(--accent); }
+.server-settings-switch[aria-checked="true"]::after { left: 21px; }
+.server-settings-switch:disabled { opacity: 0.5; cursor: default; }
+.server-settings-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.server-settings-url { width: 100%; background: var(--bg-input); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--text); font-family: ui-monospace, monospace; font-size: 12px; }
+.server-settings-banner { border: 1px solid rgba(139, 124, 246, 0.45); background: rgba(139, 124, 246, 0.1); border-radius: 9px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.server-settings-danger-card { border: 1px solid rgba(239, 107, 115, 0.4); background: rgba(239, 107, 115, 0.06); border-radius: 9px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+.server-settings-card-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; justify-content: space-between; }
+.server-settings-event-meta { font-size: 12px; color: var(--text-dim); }
+.server-settings-rsvp { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.server-settings-rsvp .button.active { border-color: var(--accent); color: #fff; background: rgba(139, 124, 246, 0.18); }
+.server-settings-review-item { border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; background: rgba(0, 0, 0, 0.16); }
+.server-settings-welcome-channel { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.server-settings-welcome-channel > label { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text); }
+.server-settings-welcome-channel select { background: var(--bg-input); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; color: var(--text); font-size: 12px; }
 .server-settings-perm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
 .server-settings-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--text-soft); cursor: pointer; }
 .server-settings-list { display: flex; flex-direction: column; gap: 7px; }
@@ -839,6 +873,9 @@ button, input, textarea { font: inherit; color: inherit; }
 @media (max-width: 600px) {
   .server-settings-row { grid-template-columns: 1fr; }
   .server-settings-tab { flex: 0 0 auto; }
+  .server-settings-edit-row, .server-settings-question-row { grid-template-columns: 1fr; }
+  .server-settings-panel { max-height: calc(100vh - 24px); }
+  .settings-overlay { padding: 12px 8px; }
 }
 
 .inbox-panel { width: min(640px, 100%); }

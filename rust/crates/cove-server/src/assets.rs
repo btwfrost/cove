@@ -159,6 +159,16 @@ async fn own_media(
     }))
 }
 
+async fn broadcast_assets(state: &AppState, guild_id: &str, event: &str) {
+    crate::realtime_bridge::broadcast_guild(
+        state,
+        guild_id,
+        json!({"type": event, "guildId": guild_id}),
+        None,
+    )
+    .await;
+}
+
 /* ------------------------------------------------------------------ emojis */
 
 /// GET `/api/guilds/:guildId/emojis`.
@@ -295,6 +305,7 @@ pub(crate) async fn create_emoji(
             "That name is already taken in this server.",
         );
     }
+    broadcast_assets(&state, &guild_id, "guild:emojis").await;
     (
         StatusCode::CREATED,
         Json(
@@ -349,6 +360,7 @@ pub(crate) async fn update_emoji(
             "That name is already taken in this server.",
         );
     }
+    broadcast_assets(&state, &guild_id, "guild:emojis").await;
     Json(json!({ "ok": true, "name": name })).into_response()
 }
 
@@ -408,6 +420,7 @@ pub(crate) async fn order_emojis(
     if let Err(db_error) = saved {
         return db_fail(db_error, "emoji order update");
     }
+    broadcast_assets(&state, &guild_id, "guild:emojis").await;
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -446,6 +459,7 @@ pub(crate) async fn delete_emoji(
         return db_fail(db_error, "emoji delete");
     }
     release_media(&pool, &media_id).await;
+    broadcast_assets(&state, &guild_id, "guild:emojis").await;
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -631,6 +645,7 @@ pub(crate) async fn create_sticker(
         position,
         Some(at as i64),
     );
+    broadcast_assets(&state, &guild_id, "guild:stickers").await;
     (StatusCode::CREATED, Json(json!({ "sticker": sticker }))).into_response()
 }
 
@@ -713,6 +728,7 @@ pub(crate) async fn update_sticker(
         position,
         Some(created_at),
     );
+    broadcast_assets(&state, &guild_id, "guild:stickers").await;
     Json(json!({ "sticker": sticker })).into_response()
 }
 
@@ -762,6 +778,7 @@ pub(crate) async fn delete_sticker(
         None,
     )
     .await;
+    broadcast_assets(&state, &guild_id, "guild:stickers").await;
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -921,6 +938,7 @@ pub(crate) async fn create_sound(
     )
     .await;
     let sound = sound_view(&id, &name, &media_id, 0, position, Some(at as i64));
+    broadcast_assets(&state, &guild_id, "guild:sounds").await;
     (StatusCode::CREATED, Json(json!({ "sound": sound }))).into_response()
 }
 
@@ -986,6 +1004,7 @@ pub(crate) async fn update_sound(
     )
     .await;
     let sound = sound_view(&id, &name, &media_id, uses, position, Some(created_at));
+    broadcast_assets(&state, &guild_id, "guild:sounds").await;
     Json(json!({ "sound": sound })).into_response()
 }
 
@@ -1035,6 +1054,7 @@ pub(crate) async fn delete_sound(
         None,
     )
     .await;
+    broadcast_assets(&state, &guild_id, "guild:sounds").await;
     Json(json!({ "ok": true })).into_response()
 }
 

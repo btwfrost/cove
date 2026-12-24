@@ -422,6 +422,27 @@
       serverSettingsBansError: '',
       serverSettingsAudit: null,
       serverSettingsAuditError: '',
+      serverSettingsEmojis: null,
+      serverSettingsEmojisError: '',
+      serverSettingsStickers: null,
+      serverSettingsStickersError: '',
+      serverSettingsSounds: null,
+      serverSettingsSoundsError: '',
+      serverSettingsOnboarding: null,
+      serverSettingsOnboardingError: '',
+      serverSettingsReview: null,
+      serverSettingsReviewError: '',
+      serverSettingsWelcome: null,
+      serverSettingsWelcomeError: '',
+      serverSettingsWebhooks: null,
+      serverSettingsWebhooksError: '',
+      serverSettingsWebhookUrl: '',
+      serverSettingsEvents: null,
+      serverSettingsEventsError: '',
+      serverSettingsInvites: null,
+      serverSettingsInvitesError: '',
+      serverSettingsEmails: null,
+      serverSettingsEmailsError: '',
       serverSettingsBusy: false,
       sidePanel: null,
       sidePanelError: '',
@@ -2916,6 +2937,24 @@
       return false;
     }
 
+    function memberIsServerOwner(guild) {
+      if (!guild) return false;
+      if (guild.role === 'owner') return true;
+      return Boolean(state.user && guild.ownerId === state.user.id);
+    }
+
+    function memberIsServerAdmin(guild) {
+      if (!guild) return false;
+      if (memberIsServerOwner(guild)) return true;
+      return guild.role === 'admin';
+    }
+
+    function memberCanManageGuild(guild) {
+      if (!guild) return false;
+      if (memberIsServerAdmin(guild)) return true;
+      return memberHasPermission(guild, 'manageGuild');
+    }
+
     function serverSettingsTabAllowed(tab, guild) {
       if (!guild) return false;
       if (tab === 'roles') return memberCanManageRoles(guild);
@@ -2974,6 +3013,27 @@
       state.serverSettingsBansError = '';
       state.serverSettingsAudit = null;
       state.serverSettingsAuditError = '';
+      state.serverSettingsEmojis = null;
+      state.serverSettingsEmojisError = '';
+      state.serverSettingsStickers = null;
+      state.serverSettingsStickersError = '';
+      state.serverSettingsSounds = null;
+      state.serverSettingsSoundsError = '';
+      state.serverSettingsOnboarding = null;
+      state.serverSettingsOnboardingError = '';
+      state.serverSettingsReview = null;
+      state.serverSettingsReviewError = '';
+      state.serverSettingsWelcome = null;
+      state.serverSettingsWelcomeError = '';
+      state.serverSettingsWebhooks = null;
+      state.serverSettingsWebhooksError = '';
+      state.serverSettingsWebhookUrl = '';
+      state.serverSettingsEvents = null;
+      state.serverSettingsEventsError = '';
+      state.serverSettingsInvites = null;
+      state.serverSettingsInvitesError = '';
+      state.serverSettingsEmails = null;
+      state.serverSettingsEmailsError = '';
       showServerSettingsAlert('notice', '');
       modal.hidden = false;
       renderServerSettings();
@@ -2997,8 +3057,18 @@
       showServerSettingsAlert('notice', '');
       renderServerSettings();
       if (tab === 'roles') loadServerSettingsRoles();
+      else if (tab === 'emoji') loadServerSettingsEmojis();
+      else if (tab === 'stickers') loadServerSettingsStickers();
+      else if (tab === 'soundboard') loadServerSettingsSounds();
+      else if (tab === 'onboarding') {
+        loadServerSettingsOnboarding();
+        if (memberCanManageGuild(guild)) loadServerSettingsReview();
+      } else if (tab === 'welcome') loadServerSettingsWelcome();
+      else if (tab === 'webhooks') loadServerSettingsWebhooks();
+      else if (tab === 'events') loadServerSettingsEvents();
       else if (tab === 'bans') loadServerSettingsBans();
       else if (tab === 'audit') loadServerSettingsAudit();
+      else if (tab === 'invites') loadServerSettingsInvites();
     }
 
     function renderServerSettings() {
@@ -3026,9 +3096,18 @@
       if (!content) return;
       content.textContent = '';
       if (state.serverSettingsTab === 'roles') renderServerSettingsRoles(content, guild);
+      else if (state.serverSettingsTab === 'emoji') renderServerSettingsEmojis(content, guild);
+      else if (state.serverSettingsTab === 'stickers') renderServerSettingsStickers(content, guild);
+      else if (state.serverSettingsTab === 'soundboard') renderServerSettingsSounds(content, guild);
+      else if (state.serverSettingsTab === 'onboarding') renderServerSettingsOnboarding(content, guild);
+      else if (state.serverSettingsTab === 'welcome') renderServerSettingsWelcome(content, guild);
+      else if (state.serverSettingsTab === 'webhooks') renderServerSettingsWebhooks(content, guild);
+      else if (state.serverSettingsTab === 'events') renderServerSettingsEvents(content, guild);
       else if (state.serverSettingsTab === 'members') renderServerSettingsMembers(content, guild);
       else if (state.serverSettingsTab === 'bans') renderServerSettingsBans(content, guild);
       else if (state.serverSettingsTab === 'audit') renderServerSettingsAudit(content, guild);
+      else if (state.serverSettingsTab === 'invites') renderServerSettingsInvites(content, guild);
+      else if (state.serverSettingsTab === 'danger') renderServerSettingsDanger(content, guild);
       else renderServerSettingsOverview(content, guild);
     }
 
@@ -3194,6 +3273,2088 @@
         state.serverSettingsAuditError = error.message || 'Could not load the audit log.';
       }
       if (serverSettingsModalOpen()) renderServerSettings();
+    }
+
+    function appendServerSettingsLoadState(section, error, value, loadingText) {
+      if (error) {
+        section.appendChild(el('div', 'server-settings-empty error', error));
+        return true;
+      }
+      if (value === null) {
+        section.appendChild(el('div', 'server-settings-loading', loadingText));
+        return true;
+      }
+      return false;
+    }
+
+    async function uploadServerMedia(file, kind) {
+      var response;
+      try {
+        response = await fetch('/api/media?kind=' + encodeURIComponent(kind), {
+          method: 'POST',
+          headers: { 'Content-Type': file.type || 'application/octet-stream' },
+          body: file,
+          credentials: 'same-origin',
+        });
+      } catch (error) {
+        throw new Error('Could not reach the server.');
+      }
+      var text = await response.text();
+      var data = null;
+      if (text) {
+        try {
+          data = JSON.parse(text);
+        } catch (parseError) {
+          data = null;
+        }
+      }
+      if (!response.ok || !data || !data.media || !data.media.id) {
+        var failure = new Error((data && (data.error || data.message)) || 'Upload failed (' + response.status + ').');
+        failure.status = response.status;
+        throw failure;
+      }
+      return data.media;
+    }
+
+    function copyTextValue(value, successMessage) {
+      function copied() {
+        pushToast(successMessage || 'Copied.', 'success');
+      }
+      function fallback() {
+        var area = document.createElement('textarea');
+        area.value = value;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.appendChild(area);
+        area.select();
+        var ok = false;
+        try {
+          ok = document.execCommand('copy');
+        } catch (error) {
+          ok = false;
+        }
+        document.body.removeChild(area);
+        if (ok) copied();
+        else pushToast('Could not copy. Select the text and copy it.', 'error');
+      }
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(value).then(copied, fallback);
+      } else {
+        fallback();
+      }
+    }
+
+    function datetimeLocalValue(ms) {
+      var date = new Date(Number(ms) || Date.now());
+      function pad(value) {
+        return value < 10 ? '0' + value : String(value);
+      }
+      return (
+        date.getFullYear() +
+        '-' +
+        pad(date.getMonth() + 1) +
+        '-' +
+        pad(date.getDate()) +
+        'T' +
+        pad(date.getHours()) +
+        ':' +
+        pad(date.getMinutes())
+      );
+    }
+
+    function defaultEventTimes() {
+      var start = new Date();
+      start.setMinutes(0, 0, 0);
+      start.setHours(start.getHours() + 1);
+      var end = new Date(start.getTime() + 3600000);
+      return { start: start.getTime(), end: end.getTime() };
+    }
+
+    async function loadServerSettingsEmojis() {
+      var guild = activeGuild();
+      if (!guild) return;
+      var guildId = guild.id;
+      state.serverSettingsEmojis = null;
+      state.serverSettingsEmojisError = '';
+      if (serverSettingsModalOpen()) renderServerSettings();
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/emojis');
+        var current = activeGuild();
+        if (!current || current.id !== guildId) return;
+        state.serverSettingsEmojis = Array.isArray(data.emojis) ? data.emojis : [];
+      } catch (error) {
+        var failed = activeGuild();
+        if (!failed || failed.id !== guildId) return;
+        state.serverSettingsEmojis = [];
+        state.serverSettingsEmojisError = error.message || 'Could not load emoji.';
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+    }
+
+    async function loadServerSettingsStickers() {
+      var guild = activeGuild();
+      if (!guild) return;
+      var guildId = guild.id;
+      state.serverSettingsStickers = null;
+      state.serverSettingsStickersError = '';
+      if (serverSettingsModalOpen()) renderServerSettings();
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/stickers');
+        var current = activeGuild();
+        if (!current || current.id !== guildId) return;
+        state.serverSettingsStickers = Array.isArray(data.stickers) ? data.stickers : [];
+      } catch (error) {
+        var failed = activeGuild();
+        if (!failed || failed.id !== guildId) return;
+        state.serverSettingsStickers = [];
+        state.serverSettingsStickersError = error.message || 'Could not load stickers.';
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+    }
+
+    async function loadServerSettingsSounds() {
+      var guild = activeGuild();
+      if (!guild) return;
+      var guildId = guild.id;
+      state.serverSettingsSounds = null;
+      state.serverSettingsSoundsError = '';
+      if (serverSettingsModalOpen()) renderServerSettings();
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/sounds');
+        var current = activeGuild();
+        if (!current || current.id !== guildId) return;
+        state.serverSettingsSounds = Array.isArray(data.sounds) ? data.sounds : [];
+      } catch (error) {
+        var failed = activeGuild();
+        if (!failed || failed.id !== guildId) return;
+        state.serverSettingsSounds = [];
+        state.serverSettingsSoundsError = error.message || 'Could not load sounds.';
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+    }
+
+    function renderServerSettingsEmojis(content, guild) {
+      var section = el('div', 'server-settings-section');
+      section.setAttribute('data-server-settings-panel', 'emoji');
+      content.appendChild(section);
+      var canEdit = memberIsServerAdmin(guild);
+      section.appendChild(
+        el(
+          'p',
+          'server-settings-note',
+          'Type a name between two colons in a message, like :party_parrot:. A server can hold 50 custom emoji.',
+        ),
+      );
+      if (appendServerSettingsLoadState(section, state.serverSettingsEmojisError, state.serverSettingsEmojis, 'Loading emoji…')) return;
+      var rows = state.serverSettingsEmojis || [];
+      async function moveEmoji(index, delta) {
+        var target = index + delta;
+        if (state.serverSettingsBusy || target < 0 || target >= rows.length) return;
+        var next = rows.slice();
+        var moved = next.splice(index, 1)[0];
+        next.splice(target, 0, moved);
+        state.serverSettingsBusy = true;
+        try {
+          await api('/api/guilds/' + encodeURIComponent(guild.id) + '/emojis/order', {
+            method: 'PUT',
+            body: {
+              ids: next.map(function (item) {
+                return item.id;
+              }),
+            },
+          });
+          await refreshGuildFromServer(guild.id);
+          showServerSettingsAlert('notice', 'Emoji order saved.');
+        } catch (error) {
+          showServerSettingsAlert('error', error.message || 'Could not move that emoji.');
+        } finally {
+          state.serverSettingsBusy = false;
+        }
+      }
+      if (canEdit) {
+        var form = el('form', 'server-settings-form');
+        form.setAttribute('data-emoji-form', '');
+        var row = el('div', 'server-settings-row');
+        var nameInput = document.createElement('input');
+        nameInput.setAttribute('data-emoji-name', '');
+        nameInput.placeholder = 'party_parrot';
+        nameInput.maxLength = 24;
+        var fileInput = document.createElement('input');
+        fileInput.type = 'file';
+        fileInput.accept = 'image/png,image/jpeg,image/webp,image/gif';
+        fileInput.setAttribute('data-emoji-file', '');
+        row.appendChild(serverSettingsField('Emoji name', nameInput));
+        row.appendChild(serverSettingsField('Picture', fileInput));
+        form.appendChild(row);
+        var addButton = el('button', 'button small', 'Add emoji');
+        addButton.type = 'submit';
+        addButton.setAttribute('data-emoji-add', '');
+        form.appendChild(addButton);
+        form.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          if (state.serverSettingsBusy) return;
+          var name = nameInput.value.trim().toLowerCase();
+          if (!/^[a-z0-9_]{2,24}$/.test(name)) {
+            showServerSettingsAlert('error', 'Use 2 to 24 letters, numbers or underscores, like party_parrot.');
+            return;
+          }
+          var file = fileInput.files && fileInput.files[0];
+          if (!file) {
+            showServerSettingsAlert('error', 'Pick a picture first.');
+            return;
+          }
+          state.serverSettingsBusy = true;
+          addButton.disabled = true;
+          try {
+            var media = await uploadServerMedia(file, 'emoji');
+            await api('/api/guilds/' + encodeURIComponent(guild.id) + '/emojis', {
+              method: 'POST',
+              body: { name: name, mediaId: media.id },
+            });
+            await refreshGuildFromServer(guild.id);
+            showServerSettingsAlert('notice', ':' + name + ': is ready.');
+          } catch (error) {
+            showServerSettingsAlert('error', error.message || 'Could not add that emoji.');
+          } finally {
+            state.serverSettingsBusy = false;
+            addButton.disabled = false;
+          }
+        });
+        section.appendChild(form);
+      }
+      if (!rows.length) {
+        section.appendChild(el('div', 'server-settings-empty', canEdit ? 'No emoji yet. Add one above.' : 'No emoji yet.'));
+        return;
+      }
+      var grid = el('div', 'server-settings-asset-grid');
+      rows.forEach(function (emoji, index) {
+        var card = el('div', 'server-settings-asset server-settings-emoji');
+        card.setAttribute('data-emoji-id', emoji.id || '');
+        var image = document.createElement('img');
+        image.src = safeUrl(emoji.url);
+        image.alt = '';
+        image.loading = 'lazy';
+        card.appendChild(image);
+        card.appendChild(el('div', 'server-settings-asset-name', ':' + (emoji.name || '') + ':'));
+        card.appendChild(
+          el(
+            'div',
+            'server-settings-card-meta',
+            emoji.uses ? 'Sent ' + emoji.uses + ' time' + (emoji.uses === 1 ? '' : 's') : 'Not sent yet',
+          ),
+        );
+        if (canEdit) {
+          var renameForm = el('form', 'server-settings-inline-form');
+          renameForm.hidden = true;
+          var renameInput = document.createElement('input');
+          renameInput.setAttribute('data-emoji-rename-input', '');
+          renameInput.setAttribute('aria-label', 'New emoji name');
+          renameInput.maxLength = 24;
+          var renameSave = el('button', 'button small', 'Save');
+          renameSave.type = 'submit';
+          renameSave.setAttribute('data-emoji-rename-save', '');
+          var renameCancel = el('button', 'button ghost small', 'Cancel');
+          renameCancel.type = 'button';
+          renameCancel.setAttribute('data-emoji-rename-cancel', '');
+          renameForm.appendChild(renameInput);
+          renameForm.appendChild(renameSave);
+          renameForm.appendChild(renameCancel);
+          renameForm.addEventListener('submit', async function (event) {
+            event.preventDefault();
+            if (state.serverSettingsBusy) return;
+            var clean = renameInput.value.trim().toLowerCase();
+            if (!/^[a-z0-9_]{2,24}$/.test(clean)) {
+              showServerSettingsAlert('error', 'Use 2 to 24 letters, numbers or underscores.');
+              return;
+            }
+            if (clean === emoji.name) {
+              renameForm.hidden = true;
+              return;
+            }
+            state.serverSettingsBusy = true;
+            renameSave.disabled = true;
+            try {
+              await api(
+                '/api/guilds/' + encodeURIComponent(guild.id) + '/emojis/' + encodeURIComponent(emoji.id),
+                { method: 'PATCH', body: { name: clean } },
+              );
+              await refreshGuildFromServer(guild.id);
+              showServerSettingsAlert('notice', ':' + emoji.name + ': is now :' + clean + ':');
+            } catch (error) {
+              renameSave.disabled = false;
+              showServerSettingsAlert('error', error.message || 'Could not rename that emoji.');
+            } finally {
+              state.serverSettingsBusy = false;
+            }
+          });
+          renameCancel.addEventListener('click', function () {
+            renameForm.hidden = true;
+          });
+          card.appendChild(renameForm);
+          var controls = el('div', 'server-settings-member-controls');
+          var up = el('button', 'button ghost small', 'Up');
+          up.type = 'button';
+          up.disabled = index === 0;
+          up.setAttribute('data-emoji-up', emoji.id || '');
+          up.setAttribute('aria-label', 'Move :' + emoji.name + ': up');
+          up.addEventListener('click', function () {
+            moveEmoji(index, -1);
+          });
+          var down = el('button', 'button ghost small', 'Down');
+          down.type = 'button';
+          down.disabled = index === rows.length - 1;
+          down.setAttribute('data-emoji-down', emoji.id || '');
+          down.setAttribute('aria-label', 'Move :' + emoji.name + ': down');
+          down.addEventListener('click', function () {
+            moveEmoji(index, 1);
+          });
+          var rename = el('button', 'button ghost small', 'Rename');
+          rename.type = 'button';
+          rename.setAttribute('data-emoji-rename', emoji.id || '');
+          rename.setAttribute('aria-label', 'Rename :' + emoji.name + ':');
+          rename.addEventListener('click', function () {
+            renameForm.hidden = false;
+            renameInput.value = emoji.name || '';
+            renameInput.focus();
+          });
+          var del = el('button', 'button ghost small', 'Delete');
+          del.type = 'button';
+          del.setAttribute('data-emoji-delete', emoji.id || '');
+          del.setAttribute('aria-label', 'Delete :' + emoji.name + ':');
+          del.addEventListener('click', async function () {
+            if (state.serverSettingsBusy) return;
+            if (!window.confirm('Delete :' + emoji.name + ':? Messages that already use it keep the text.')) return;
+            state.serverSettingsBusy = true;
+            del.disabled = true;
+            try {
+              await api(
+                '/api/guilds/' + encodeURIComponent(guild.id) + '/emojis/' + encodeURIComponent(emoji.id),
+                { method: 'DELETE' },
+              );
+              await refreshGuildFromServer(guild.id);
+              showServerSettingsAlert('notice', ':' + emoji.name + ': was deleted.');
+            } catch (error) {
+              del.disabled = false;
+              showServerSettingsAlert('error', error.message || 'Could not delete that emoji.');
+            } finally {
+              state.serverSettingsBusy = false;
+            }
+          });
+          controls.appendChild(up);
+          controls.appendChild(down);
+          controls.appendChild(rename);
+          controls.appendChild(del);
+          card.appendChild(controls);
+        }
+        grid.appendChild(card);
+      });
+      section.appendChild(grid);
+    }
+
+    function renderServerSettingsStickers(content, guild) {
+      var section = el('div', 'server-settings-section');
+      section.setAttribute('data-server-settings-panel', 'stickers');
+      content.appendChild(section);
+      var canEdit = memberIsServerAdmin(guild);
+      section.appendChild(
+        el(
+          'p',
+          'server-settings-note',
+          'Stickers send as a large picture on their own. PNG, JPEG, WebP and GIF work, up to 512 by 512 pixels and 1 MB each.',
+        ),
+      );
+      if (appendServerSettingsLoadState(section, state.serverSettingsStickersError, state.serverSettingsStickers, 'Loading stickers…')) return;
+      var rows = state.serverSettingsStickers || [];
+      if (canEdit) {
+        var form = el('form', 'server-settings-form');
+        form.setAttribute('data-sticker-form', '');
+        var row = el('div', 'server-settings-row');
+        var nameInput = document.createElement('input');
+        nameInput.setAttribute('data-sticker-name', '');
+        nameInput.placeholder = 'game_night';
+        nameInput.maxLength = 24;
+        var descInput = document.createElement('input');
+        descInput.setAttribute('data-sticker-description', '');
+        descInput.placeholder = 'For Friday nights';
+        descInput.maxLength = 100;
+        row.appendChild(serverSettingsField('Name', nameInput));
+        row.appendChild(serverSettingsField('Description', descInput));
+        form.appendChild(row);
+        var fileInput = document.createElement('input');
+        fileInput.type = 'file';
+        fileInput.accept = 'image/png,image/jpeg,image/webp,image/gif';
+        fileInput.setAttribute('data-sticker-file', '');
+        form.appendChild(serverSettingsField('Picture', fileInput));
+        var addButton = el('button', 'button small', 'Add sticker');
+        addButton.type = 'submit';
+        addButton.setAttribute('data-sticker-add', '');
+        form.appendChild(addButton);
+        form.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          if (state.serverSettingsBusy) return;
+          var name = nameInput.value.trim().toLowerCase();
+          if (!/^[a-z0-9_]{2,24}$/.test(name)) {
+            showServerSettingsAlert('error', 'Use 2 to 24 letters, numbers or underscores, like game_night.');
+            return;
+          }
+          var file = fileInput.files && fileInput.files[0];
+          if (!file) {
+            showServerSettingsAlert('error', 'Pick a sticker picture first.');
+            return;
+          }
+          if (file.size > 1024 * 1024) {
+            showServerSettingsAlert('error', 'Keep a sticker under 1 MB.');
+            return;
+          }
+          state.serverSettingsBusy = true;
+          addButton.disabled = true;
+          try {
+            var media = await uploadServerMedia(file, 'sticker');
+            await api('/api/guilds/' + encodeURIComponent(guild.id) + '/stickers', {
+              method: 'POST',
+              body: { name: name, description: descInput.value.trim(), mediaId: media.id },
+            });
+            await refreshGuildFromServer(guild.id);
+            showServerSettingsAlert('notice', 'Sticker ' + name + ' is ready.');
+          } catch (error) {
+            showServerSettingsAlert('error', error.message || 'Could not add that sticker.');
+          } finally {
+            state.serverSettingsBusy = false;
+            addButton.disabled = false;
+          }
+        });
+        section.appendChild(form);
+      }
+      if (!rows.length) {
+        section.appendChild(el('div', 'server-settings-empty', canEdit ? 'No stickers yet. Add one above.' : 'No stickers yet.'));
+        return;
+      }
+      var grid = el('div', 'server-settings-asset-grid');
+      rows.forEach(function (sticker) {
+        var card = el('div', 'server-settings-asset server-settings-sticker');
+        card.setAttribute('data-sticker-id', sticker.id || '');
+        var image = document.createElement('img');
+        image.src = safeUrl(sticker.url);
+        image.alt = '';
+        image.loading = 'lazy';
+        card.appendChild(image);
+        card.appendChild(el('div', 'server-settings-asset-name', sticker.name || 'Sticker'));
+        if (sticker.description) {
+          card.appendChild(el('div', 'server-settings-card-meta', sticker.description));
+        }
+        card.appendChild(
+          el(
+            'div',
+            'server-settings-card-meta',
+            sticker.uses ? 'Sent ' + sticker.uses + ' time' + (sticker.uses === 1 ? '' : 's') : 'Not sent yet',
+          ),
+        );
+        if (canEdit) {
+          var del = el('button', 'button ghost small', 'Delete');
+          del.type = 'button';
+          del.setAttribute('data-sticker-delete', sticker.id || '');
+          del.setAttribute('aria-label', 'Delete ' + sticker.name);
+          del.addEventListener('click', async function () {
+            if (state.serverSettingsBusy) return;
+            if (!window.confirm('Delete the sticker ' + sticker.name + '? Messages that already sent it keep the picture.')) return;
+            state.serverSettingsBusy = true;
+            del.disabled = true;
+            try {
+              await api(
+                '/api/guilds/' + encodeURIComponent(guild.id) + '/stickers/' + encodeURIComponent(sticker.id),
+                { method: 'DELETE' },
+              );
+              await refreshGuildFromServer(guild.id);
+              showServerSettingsAlert('notice', 'Sticker ' + sticker.name + ' was deleted.');
+            } catch (error) {
+              del.disabled = false;
+              showServerSettingsAlert('error', error.message || 'Could not delete that sticker.');
+            } finally {
+              state.serverSettingsBusy = false;
+            }
+          });
+          card.appendChild(del);
+        }
+        grid.appendChild(card);
+      });
+      section.appendChild(grid);
+    }
+
+    function renderServerSettingsSounds(content, guild) {
+      var section = el('div', 'server-settings-section');
+      section.setAttribute('data-server-settings-panel', 'soundboard');
+      content.appendChild(section);
+      var canEdit = memberIsServerAdmin(guild);
+      section.appendChild(
+        el(
+          'p',
+          'server-settings-note',
+          'Short clips anyone in a voice room can play. Each clip must be 10 seconds or less and under 1 MB. MP3, OGG, WAV, M4A, WebM and FLAC work.',
+        ),
+      );
+      if (appendServerSettingsLoadState(section, state.serverSettingsSoundsError, state.serverSettingsSounds, 'Loading sounds…')) return;
+      var rows = state.serverSettingsSounds || [];
+      if (canEdit) {
+        var form = el('form', 'server-settings-form');
+        form.setAttribute('data-sound-form', '');
+        var nameInput = document.createElement('input');
+        nameInput.setAttribute('data-sound-name', '');
+        nameInput.placeholder = 'air horn';
+        nameInput.maxLength = 31;
+        form.appendChild(serverSettingsField('Sound name', nameInput));
+        var fileInput = document.createElement('input');
+        fileInput.type = 'file';
+        fileInput.accept = 'audio/mpeg,audio/ogg,audio/wav,audio/mp4,audio/webm,audio/flac,.mp3,.ogg,.wav,.m4a,.webm,.flac';
+        fileInput.setAttribute('data-sound-file', '');
+        form.appendChild(serverSettingsField('Sound file', fileInput));
+        var addButton = el('button', 'button small', 'Add sound');
+        addButton.type = 'submit';
+        addButton.setAttribute('data-sound-add', '');
+        form.appendChild(addButton);
+        form.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          if (state.serverSettingsBusy) return;
+          var name = nameInput.value.trim().toLowerCase().replace(/\s+/g, ' ');
+          if (!/^[a-z0-9][a-z0-9 _-]{1,30}$/.test(name)) {
+            showServerSettingsAlert('error', 'Use 2 to 31 letters, numbers, spaces, dashes or underscores.');
+            return;
+          }
+          var file = fileInput.files && fileInput.files[0];
+          if (!file) {
+            showServerSettingsAlert('error', 'Pick a sound file first.');
+            return;
+          }
+          if (file.size > 1024 * 1024) {
+            showServerSettingsAlert('error', 'Keep a sound under 1 MB.');
+            return;
+          }
+          state.serverSettingsBusy = true;
+          addButton.disabled = true;
+          try {
+            var media = await uploadServerMedia(file, 'sound');
+            await api('/api/guilds/' + encodeURIComponent(guild.id) + '/sounds', {
+              method: 'POST',
+              body: { name: name, mediaId: media.id },
+            });
+            await refreshGuildFromServer(guild.id);
+            showServerSettingsAlert('notice', 'Sound ' + name + ' is ready.');
+          } catch (error) {
+            showServerSettingsAlert('error', error.message || 'Could not add that sound.');
+          } finally {
+            state.serverSettingsBusy = false;
+            addButton.disabled = false;
+          }
+        });
+        section.appendChild(form);
+      }
+      if (!rows.length) {
+        section.appendChild(el('div', 'server-settings-empty', canEdit ? 'No sounds yet. Add one above.' : 'No sounds yet.'));
+        return;
+      }
+      var list = el('div', 'server-settings-list');
+      rows.forEach(function (sound) {
+        var row = el('div', 'server-settings-asset server-settings-sound');
+        row.setAttribute('data-sound-id', sound.id || '');
+        var icon = el('div', 'server-settings-asset-sound-icon', '♪');
+        row.appendChild(icon);
+        row.appendChild(el('div', 'server-settings-asset-name', sound.name || 'Sound'));
+        row.appendChild(
+          el(
+            'div',
+            'server-settings-card-meta',
+            sound.uses ? 'Played ' + sound.uses + ' time' + (sound.uses === 1 ? '' : 's') : 'Not played yet',
+          ),
+        );
+        var controls = el('div', 'server-settings-member-controls');
+        var play = el('button', 'button ghost small', 'Play');
+        play.type = 'button';
+        play.setAttribute('data-sound-play', sound.id || '');
+        play.setAttribute('aria-label', 'Play ' + sound.name);
+        play.addEventListener('click', function () {
+          try {
+            if (typeof Audio !== 'undefined') {
+              var audio = new Audio(safeUrl(sound.url));
+              var started = audio.play();
+              if (started && typeof started.catch === 'function') started.catch(function () {});
+            }
+          } catch (error) {
+            /* playback is optional in this environment */
+          }
+        });
+        controls.appendChild(play);
+        if (canEdit) {
+          var del = el('button', 'button ghost small', 'Delete');
+          del.type = 'button';
+          del.setAttribute('data-sound-delete', sound.id || '');
+          del.setAttribute('aria-label', 'Delete ' + sound.name);
+          del.addEventListener('click', async function () {
+            if (state.serverSettingsBusy) return;
+            if (!window.confirm('Delete the sound ' + sound.name + '?')) return;
+            state.serverSettingsBusy = true;
+            del.disabled = true;
+            try {
+              await api(
+                '/api/guilds/' + encodeURIComponent(guild.id) + '/sounds/' + encodeURIComponent(sound.id),
+                { method: 'DELETE' },
+              );
+              await refreshGuildFromServer(guild.id);
+              showServerSettingsAlert('notice', 'Sound ' + sound.name + ' was deleted.');
+            } catch (error) {
+              del.disabled = false;
+              showServerSettingsAlert('error', error.message || 'Could not delete that sound.');
+            } finally {
+              state.serverSettingsBusy = false;
+            }
+          });
+          controls.appendChild(del);
+        }
+        row.appendChild(controls);
+        list.appendChild(row);
+      });
+      section.appendChild(list);
+    }
+
+    async function loadServerSettingsOnboarding() {
+      var guild = activeGuild();
+      if (!guild) return;
+      var guildId = guild.id;
+      state.serverSettingsOnboarding = null;
+      state.serverSettingsOnboardingError = '';
+      if (serverSettingsModalOpen()) renderServerSettings();
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/onboarding');
+        var current = activeGuild();
+        if (!current || current.id !== guildId) return;
+        state.serverSettingsOnboarding = data || null;
+      } catch (error) {
+        var failed = activeGuild();
+        if (!failed || failed.id !== guildId) return;
+        state.serverSettingsOnboarding = null;
+        state.serverSettingsOnboardingError = error.message || 'Could not load onboarding.';
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+    }
+
+    async function loadServerSettingsReview() {
+      var guild = activeGuild();
+      if (!guild) return;
+      var guildId = guild.id;
+      state.serverSettingsReview = null;
+      state.serverSettingsReviewError = '';
+      if (!memberCanManageGuild(guild)) {
+        state.serverSettingsReview = [];
+        if (serverSettingsModalOpen()) renderServerSettings();
+        return;
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/onboarding/review');
+        var current = activeGuild();
+        if (!current || current.id !== guildId) return;
+        state.serverSettingsReview = Array.isArray(data.requests) ? data.requests : [];
+      } catch (error) {
+        var failed = activeGuild();
+        if (!failed || failed.id !== guildId) return;
+        state.serverSettingsReview = [];
+        state.serverSettingsReviewError = error.message || 'Could not load join requests.';
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+    }
+
+    function serverSettingsRuleRow(rule) {
+      var row = el('div', 'server-settings-edit-row');
+      row.setAttribute('data-rule-row', '');
+      var title = document.createElement('input');
+      title.setAttribute('data-rule-title', '');
+      title.setAttribute('aria-label', 'Rule title');
+      title.placeholder = 'Be kind';
+      title.maxLength = 80;
+      title.value = (rule && rule.title) || '';
+      var description = document.createElement('textarea');
+      description.setAttribute('data-rule-description', '');
+      description.setAttribute('aria-label', 'Rule details');
+      description.placeholder = 'Treat everyone with respect.';
+      description.maxLength = 200;
+      description.value = (rule && rule.description) || '';
+      var remove = el('button', 'button ghost small', 'Remove');
+      remove.type = 'button';
+      remove.setAttribute('data-rule-remove', '');
+      remove.addEventListener('click', function () {
+        if (row.parentNode) row.parentNode.removeChild(row);
+      });
+      row.appendChild(title);
+      row.appendChild(description);
+      row.appendChild(remove);
+      return row;
+    }
+
+    function serverSettingsQuestionRow(question) {
+      var row = el('div', 'server-settings-edit-row server-settings-question-row');
+      row.setAttribute('data-question-row', '');
+      var prompt = document.createElement('input');
+      prompt.setAttribute('data-question-prompt', '');
+      prompt.setAttribute('aria-label', 'Question prompt');
+      prompt.placeholder = 'What brings you here?';
+      prompt.maxLength = 120;
+      prompt.value = (question && question.prompt) || '';
+      var options = document.createElement('textarea');
+      options.setAttribute('data-question-options', '');
+      options.setAttribute('aria-label', 'Question answers');
+      options.placeholder = 'Meeting friends\nLearning\nJust browsing';
+      options.value = question && Array.isArray(question.options) ? question.options.join('\n') : '';
+      var remove = el('button', 'button ghost small', 'Remove');
+      remove.type = 'button';
+      remove.setAttribute('data-question-remove', '');
+      remove.addEventListener('click', function () {
+        if (row.parentNode) row.parentNode.removeChild(row);
+      });
+      row.appendChild(prompt);
+      row.appendChild(options);
+      row.appendChild(remove);
+      return row;
+    }
+
+    async function refreshOnboardingData() {
+      await loadServerSettingsOnboarding();
+      if (state.serverSettingsReview !== null || memberCanManageGuild(activeGuild())) {
+        await loadServerSettingsReview();
+      }
+    }
+
+    function renderServerSettingsOnboarding(content, guild) {
+      var section = el('div', 'server-settings-section');
+      section.setAttribute('data-server-settings-panel', 'onboarding');
+      content.appendChild(section);
+      var canEdit = memberCanManageGuild(guild);
+      section.appendChild(
+        el(
+          'p',
+          'server-settings-note',
+          'New members see these rules and join questions. With membership screening on, plain members must accept the rules before they can post or join voice.',
+        ),
+      );
+      if (appendServerSettingsLoadState(section, state.serverSettingsOnboardingError, state.serverSettingsOnboarding, 'Loading onboarding…')) return;
+      var data = state.serverSettingsOnboarding || {};
+      var screening = Boolean(data.screeningEnabled);
+      var review = Boolean(data.reviewEnabled);
+      async function patchFlags(changes, message) {
+        if (state.serverSettingsBusy || !canEdit) return;
+        state.serverSettingsBusy = true;
+        try {
+          await api('/api/guilds/' + encodeURIComponent(guild.id) + '/onboarding', {
+            method: 'PATCH',
+            body: changes,
+          });
+          await refreshOnboardingData();
+          showServerSettingsAlert('notice', message);
+        } catch (error) {
+          showServerSettingsAlert('error', error.message || 'Could not change screening.');
+        } finally {
+          state.serverSettingsBusy = false;
+        }
+      }
+      function switchRow(attr, titleText, helpText, checked, ariaLabel, disabled, onClick) {
+        var row = el('div', 'server-settings-switch-row');
+        var info = el('div', '');
+        info.appendChild(el('p', 'server-settings-card-title', titleText));
+        info.appendChild(el('p', 'server-settings-card-meta', helpText));
+        var sw = el('button', 'server-settings-switch');
+        sw.type = 'button';
+        sw.setAttribute('role', 'switch');
+        sw.setAttribute('aria-checked', checked ? 'true' : 'false');
+        sw.setAttribute('aria-label', ariaLabel);
+        sw.setAttribute(attr, '');
+        sw.disabled = disabled;
+        sw.addEventListener('click', onClick);
+        row.appendChild(info);
+        row.appendChild(sw);
+        section.appendChild(row);
+        return sw;
+      }
+      switchRow(
+        'data-onboarding-screening',
+        'Require members to accept the rules',
+        'Members can still read channels before they accept.',
+        screening,
+        'Require members to accept the rules',
+        !canEdit,
+        function () {
+          patchFlags(
+            { screeningEnabled: !screening },
+            !screening ? 'Membership screening is on.' : 'Membership screening is off.',
+          );
+        },
+      );
+      switchRow(
+        'data-onboarding-review',
+        'Review new members before they can post',
+        'New members wait for approval from staff.',
+        review,
+        'Review new members before they can post',
+        !canEdit || !screening,
+        function () {
+          patchFlags(
+            { reviewEnabled: !review },
+            !review ? 'Join review is on.' : 'Join requests are approved automatically now.',
+          );
+        },
+      );
+      section.appendChild(el('h3', 'server-settings-heading', 'Join requests'));
+      if (!canEdit) {
+        section.appendChild(el('p', 'server-settings-note', 'Only staff with Manage server can answer join requests.'));
+      } else if (state.serverSettingsReviewError) {
+        section.appendChild(el('div', 'server-settings-empty error', state.serverSettingsReviewError));
+      } else if (state.serverSettingsReview === null) {
+        section.appendChild(el('div', 'server-settings-loading', 'Loading join requests…'));
+      } else if (!state.serverSettingsReview.length) {
+        section.appendChild(el('div', 'server-settings-empty', 'No requests are waiting.'));
+      } else {
+        var reviewList = el('div', 'server-settings-list');
+        state.serverSettingsReview.forEach(function (request) {
+          var item = el('div', 'server-settings-review-item');
+          item.setAttribute('data-onboarding-review-user', request.userId || '');
+          var head = el('div', 'server-settings-card-row');
+          var who = el('div', '');
+          var name = el('div', 'server-settings-card-title', request.displayName || request.username || 'User');
+          if (request.username) name.appendChild(el('span', 'server-settings-username', ' @' + request.username));
+          who.appendChild(name);
+          if (request.createdAt) who.appendChild(el('div', 'server-settings-card-meta', 'Requested ' + formatTime(request.createdAt)));
+          head.appendChild(who);
+          var actions = el('div', 'server-settings-actions');
+          var approve = el('button', 'button small', 'Approve');
+          approve.type = 'button';
+          approve.setAttribute('data-review-approve', request.userId || '');
+          approve.setAttribute('aria-label', 'Approve ' + (request.displayName || request.username || 'request'));
+          var deny = el('button', 'button ghost small', 'Deny');
+          deny.type = 'button';
+          deny.setAttribute('data-review-deny', request.userId || '');
+          deny.setAttribute('aria-label', 'Deny ' + (request.displayName || request.username || 'request'));
+          async function decide(isApprove) {
+            if (state.serverSettingsBusy) return;
+            state.serverSettingsBusy = true;
+            approve.disabled = true;
+            deny.disabled = true;
+            try {
+              await api(
+                '/api/guilds/' +
+                  encodeURIComponent(guild.id) +
+                  '/onboarding/review/' +
+                  encodeURIComponent(request.userId) +
+                  (isApprove ? '/approve' : '/deny'),
+                { method: 'POST', body: {} },
+              );
+              await loadServerSettingsReview();
+              showServerSettingsAlert('notice', isApprove ? 'Request approved.' : 'Request denied.');
+              refreshGuildFromServer(guild.id);
+            } catch (error) {
+              approve.disabled = false;
+              deny.disabled = false;
+              showServerSettingsAlert('error', error.message || 'Could not update the request.');
+            } finally {
+              state.serverSettingsBusy = false;
+            }
+          }
+          approve.addEventListener('click', function () {
+            decide(true);
+          });
+          deny.addEventListener('click', function () {
+            decide(false);
+          });
+          actions.appendChild(approve);
+          actions.appendChild(deny);
+          head.appendChild(actions);
+          item.appendChild(head);
+          var answers = Array.isArray(request.answers) ? request.answers : [];
+          answers.forEach(function (answer) {
+            item.appendChild(
+              el('div', 'server-settings-card-meta', String(answer.prompt || '') + ': ' + (answer.answer || '—')),
+            );
+          });
+          reviewList.appendChild(item);
+        });
+        section.appendChild(reviewList);
+      }
+      appendServerSettingsOnboardingRules(section, guild, data, canEdit);
+      appendServerSettingsOnboardingQuestions(section, guild, data, canEdit);
+    }
+
+    function appendServerSettingsOnboardingRules(section, guild, data, canEdit) {
+      section.appendChild(el('h3', 'server-settings-heading', 'Rules'));
+      var rules = Array.isArray(data.rules) ? data.rules : [];
+      var container = el('div', 'server-settings-list');
+      container.setAttribute('data-onboarding-rules', '');
+      rules.forEach(function (rule) {
+        container.appendChild(serverSettingsRuleRow(rule));
+      });
+      section.appendChild(container);
+      if (!canEdit) {
+        if (!rules.length) section.appendChild(el('div', 'server-settings-empty', 'No rules yet.'));
+        return;
+      }
+      var actions = el('div', 'server-settings-actions');
+      var add = el('button', 'button ghost small', 'Add rule');
+      add.type = 'button';
+      add.setAttribute('data-rule-add', '');
+      add.addEventListener('click', function () {
+        var row = serverSettingsRuleRow({ title: '', description: '' });
+        container.appendChild(row);
+        var input = $('[data-rule-title]', row);
+        if (input) input.focus();
+      });
+      var save = el('button', 'button small', 'Save rules');
+      save.type = 'button';
+      save.setAttribute('data-rules-save', '');
+      save.addEventListener('click', async function () {
+        if (state.serverSettingsBusy) return;
+        var payload = [];
+        var titles = $all('[data-rule-title]', container);
+        var descriptions = $all('[data-rule-description]', container);
+        for (var i = 0; i < titles.length; i += 1) {
+          var title = titles[i].value.trim();
+          if (!title) {
+            showServerSettingsAlert('error', 'Give every rule a title, or remove the empty rule.');
+            return;
+          }
+          payload.push({ title: title, description: descriptions[i] ? descriptions[i].value.trim() : '' });
+        }
+        state.serverSettingsBusy = true;
+        save.disabled = true;
+        try {
+          await api('/api/guilds/' + encodeURIComponent(guild.id) + '/onboarding/rules', {
+            method: 'PUT',
+            body: { rules: payload },
+          });
+          await refreshOnboardingData();
+          showServerSettingsAlert('notice', 'Server rules saved.');
+        } catch (error) {
+          save.disabled = false;
+          showServerSettingsAlert('error', error.message || 'Could not save the rules.');
+        } finally {
+          state.serverSettingsBusy = false;
+        }
+      });
+      actions.appendChild(add);
+      actions.appendChild(save);
+      section.appendChild(actions);
+    }
+
+    function appendServerSettingsOnboardingQuestions(section, guild, data, canEdit) {
+      section.appendChild(el('h3', 'server-settings-heading', 'Join questions'));
+      var questions = Array.isArray(data.questions) ? data.questions : [];
+      var container = el('div', 'server-settings-list');
+      container.setAttribute('data-onboarding-questions', '');
+      questions.forEach(function (question) {
+        container.appendChild(serverSettingsQuestionRow(question));
+      });
+      section.appendChild(container);
+      if (!canEdit) {
+        if (!questions.length) section.appendChild(el('div', 'server-settings-empty', 'No join questions yet.'));
+        return;
+      }
+      var actions = el('div', 'server-settings-actions');
+      var add = el('button', 'button ghost small', 'Add question');
+      add.type = 'button';
+      add.setAttribute('data-question-add', '');
+      add.addEventListener('click', function () {
+        var row = serverSettingsQuestionRow({ prompt: '', options: [] });
+        container.appendChild(row);
+        var input = $('[data-question-prompt]', row);
+        if (input) input.focus();
+      });
+      var save = el('button', 'button small', 'Save questions');
+      save.type = 'button';
+      save.setAttribute('data-questions-save', '');
+      save.addEventListener('click', async function () {
+        if (state.serverSettingsBusy) return;
+        var prompts = $all('[data-question-prompt]', container);
+        var optionBoxes = $all('[data-question-options]', container);
+        var payload = [];
+        for (var i = 0; i < prompts.length; i += 1) {
+          var prompt = prompts[i].value.trim();
+          if (!prompt) {
+            showServerSettingsAlert('error', 'Question ' + (i + 1) + ' needs a prompt.');
+            return;
+          }
+          var options = String(optionBoxes[i] ? optionBoxes[i].value : '')
+            .split(/\r?\n/)
+            .map(function (line) {
+              return line.trim();
+            })
+            .filter(Boolean);
+          if (options.length < 2 || options.length > 6) {
+            showServerSettingsAlert('error', 'Question ' + (i + 1) + ' needs 2 to 6 answers, one per line.');
+            return;
+          }
+          payload.push({ prompt: prompt, options: options });
+        }
+        state.serverSettingsBusy = true;
+        save.disabled = true;
+        try {
+          await api('/api/guilds/' + encodeURIComponent(guild.id) + '/onboarding/questions', {
+            method: 'PUT',
+            body: { questions: payload },
+          });
+          await refreshOnboardingData();
+          showServerSettingsAlert('notice', 'Join questions saved.');
+        } catch (error) {
+          save.disabled = false;
+          showServerSettingsAlert('error', error.message || 'Could not save the questions.');
+        } finally {
+          state.serverSettingsBusy = false;
+        }
+      });
+      actions.appendChild(add);
+      actions.appendChild(save);
+      section.appendChild(actions);
+    }
+
+    async function loadServerSettingsWelcome() {
+      var guild = activeGuild();
+      if (!guild) return;
+      var guildId = guild.id;
+      state.serverSettingsWelcome = null;
+      state.serverSettingsWelcomeError = '';
+      if (serverSettingsModalOpen()) renderServerSettings();
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/welcome');
+        var current = activeGuild();
+        if (!current || current.id !== guildId) return;
+        state.serverSettingsWelcome = data || null;
+      } catch (error) {
+        var failed = activeGuild();
+        if (!failed || failed.id !== guildId) return;
+        state.serverSettingsWelcome = null;
+        state.serverSettingsWelcomeError = error.message || 'Could not load the welcome screen.';
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+    }
+
+    async function loadServerSettingsWebhooks() {
+      var guild = activeGuild();
+      if (!guild) return;
+      var guildId = guild.id;
+      state.serverSettingsWebhooks = null;
+      state.serverSettingsWebhooksError = '';
+      if (!memberCanManageGuild(guild)) {
+        state.serverSettingsWebhooks = [];
+        if (serverSettingsModalOpen()) renderServerSettings();
+        return;
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/webhooks');
+        var current = activeGuild();
+        if (!current || current.id !== guildId) return;
+        state.serverSettingsWebhooks = Array.isArray(data.webhooks) ? data.webhooks : [];
+      } catch (error) {
+        var failed = activeGuild();
+        if (!failed || failed.id !== guildId) return;
+        state.serverSettingsWebhooks = [];
+        state.serverSettingsWebhooksError = error.message || 'Could not load webhooks.';
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+    }
+
+    async function loadServerSettingsEvents() {
+      var guild = activeGuild();
+      if (!guild) return;
+      var guildId = guild.id;
+      state.serverSettingsEvents = null;
+      state.serverSettingsEventsError = '';
+      if (serverSettingsModalOpen()) renderServerSettings();
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/events');
+        var current = activeGuild();
+        if (!current || current.id !== guildId) return;
+        state.serverSettingsEvents = Array.isArray(data.events) ? data.events : [];
+      } catch (error) {
+        var failed = activeGuild();
+        if (!failed || failed.id !== guildId) return;
+        state.serverSettingsEvents = [];
+        state.serverSettingsEventsError = error.message || 'Could not load events.';
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+    }
+
+    async function loadServerSettingsInvites() {
+      var guild = activeGuild();
+      if (!guild) return;
+      var guildId = guild.id;
+      state.serverSettingsInvites = null;
+      state.serverSettingsInvitesError = '';
+      state.serverSettingsEmails = null;
+      state.serverSettingsEmailsError = '';
+      if (!memberIsServerAdmin(guild)) {
+        state.serverSettingsInvites = [];
+        state.serverSettingsEmails = [];
+        if (serverSettingsModalOpen()) renderServerSettings();
+        return;
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/settings');
+        var current = activeGuild();
+        if (!current || current.id !== guildId) return;
+        state.serverSettingsInvites = Array.isArray(data.invites) ? data.invites : [];
+      } catch (error) {
+        var failed = activeGuild();
+        if (!failed || failed.id !== guildId) return;
+        state.serverSettingsInvites = [];
+        state.serverSettingsInvitesError = error.message || 'Could not load invites.';
+      }
+      try {
+        var emails = await api('/api/guilds/' + encodeURIComponent(guildId) + '/email-invites');
+        var still = activeGuild();
+        if (!still || still.id !== guildId) return;
+        state.serverSettingsEmails = Array.isArray(emails.invites) ? emails.invites : [];
+      } catch (error) {
+        var emailFailed = activeGuild();
+        if (!emailFailed || emailFailed.id !== guildId) return;
+        state.serverSettingsEmails = [];
+        state.serverSettingsEmailsError = error.message || 'Could not load email invites.';
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+    }
+
+    function renderServerSettingsWelcome(content, guild) {
+      var section = el('div', 'server-settings-section');
+      section.setAttribute('data-server-settings-panel', 'welcome');
+      content.appendChild(section);
+      section.appendChild(
+        el(
+          'p',
+          'server-settings-note',
+          'The welcome screen greets new members with a short description and up to 8 featured channels.',
+        ),
+      );
+      if (appendServerSettingsLoadState(section, state.serverSettingsWelcomeError, state.serverSettingsWelcome, 'Loading welcome screen…')) return;
+      var data = state.serverSettingsWelcome || {};
+      var canEdit = memberCanManageGuild(guild) && data.canEdit !== false;
+      if (!canEdit) {
+        section.appendChild(el('div', 'server-settings-empty', data.enabled ? 'Welcome screen is on.' : 'Welcome screen is off.'));
+        if (data.description) section.appendChild(el('p', 'server-settings-note', data.description));
+        var shownChannels = Array.isArray(data.channels) ? data.channels : [];
+        if (shownChannels.length) {
+          var shownList = el('div', 'server-settings-list');
+          shownChannels.forEach(function (channel) {
+            shownList.appendChild(
+              el(
+                'div',
+                'server-settings-card',
+                '#' + (channel.name || 'channel') + (channel.description ? ' — ' + channel.description : ''),
+              ),
+            );
+          });
+          section.appendChild(shownList);
+        }
+        section.appendChild(el('p', 'server-settings-note', 'Only staff with Manage server can change this.'));
+        return;
+      }
+      var form = el('form', 'server-settings-form');
+      form.setAttribute('data-welcome-form', '');
+      var toggleLabel = el('label', 'server-settings-check');
+      var enabledInput = document.createElement('input');
+      enabledInput.type = 'checkbox';
+      enabledInput.setAttribute('data-welcome-enabled', '');
+      enabledInput.checked = Boolean(data.enabled);
+      toggleLabel.appendChild(enabledInput);
+      toggleLabel.appendChild(document.createTextNode(' Show the welcome screen'));
+      form.appendChild(toggleLabel);
+      var description = document.createElement('textarea');
+      description.setAttribute('data-welcome-description', '');
+      description.setAttribute('aria-label', 'Welcome description');
+      description.rows = 3;
+      description.maxLength = 300;
+      description.placeholder = 'Tell new members what this server is about.';
+      description.value = data.description || '';
+      form.appendChild(serverSettingsField('Welcome description', description));
+      form.appendChild(el('div', 'server-settings-heading', 'Featured channels'));
+      form.appendChild(el('p', 'server-settings-note', 'Pick up to 8 channels and add a short note for each.'));
+      var picked = {};
+      (Array.isArray(data.channels) ? data.channels : []).forEach(function (channel) {
+        picked[channel.id] = channel.description || '';
+      });
+      var eligible = (guild.channels || []).filter(function (channel) {
+        return channel && ['text', 'forum', 'voice', 'stage'].indexOf(channel.type) !== -1;
+      });
+      if (!eligible.length) {
+        form.appendChild(el('div', 'server-settings-empty', 'This server has no channels to feature yet.'));
+      }
+      var featured = el('div', 'server-settings-list');
+      function syncWelcomeChannelLimit() {
+        var boxes = $all('[data-welcome-channel]', featured);
+        var checkedCount = boxes.filter(function (box) {
+          return box.checked;
+        }).length;
+        boxes.forEach(function (box) {
+          box.disabled = !box.checked && checkedCount >= 8;
+        });
+      }
+      eligible.forEach(function (channel) {
+        var row = el('div', 'server-settings-welcome-channel');
+        var label = el('label', '');
+        var box = document.createElement('input');
+        box.type = 'checkbox';
+        box.setAttribute('data-welcome-channel', channel.id);
+        box.checked = Object.prototype.hasOwnProperty.call(picked, channel.id);
+        label.appendChild(box);
+        label.appendChild(document.createTextNode(' #' + (channel.name || 'channel') + ' (' + (channel.type || 'text') + ')'));
+        row.appendChild(label);
+        var note = document.createElement('input');
+        note.type = 'text';
+        note.setAttribute('data-welcome-channel-description', channel.id);
+        note.setAttribute('aria-label', 'Description for ' + (channel.name || 'channel'));
+        note.maxLength = 120;
+        note.placeholder = 'What happens here?';
+        note.value = picked[channel.id] || '';
+        note.disabled = !box.checked;
+        box.addEventListener('change', function () {
+          note.disabled = !box.checked;
+          if (box.checked) note.focus();
+          syncWelcomeChannelLimit();
+        });
+        row.appendChild(note);
+        featured.appendChild(row);
+      });
+      syncWelcomeChannelLimit();
+      form.appendChild(featured);
+      var save = el('button', 'button small', 'Save welcome screen');
+      save.type = 'submit';
+      save.setAttribute('data-welcome-save', '');
+      form.appendChild(save);
+      form.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        if (state.serverSettingsBusy) return;
+        var channels = [];
+        eligible.forEach(function (channel) {
+          var box = $('[data-welcome-channel="' + channel.id + '"]', form);
+          if (!box || !box.checked) return;
+          var note = $('[data-welcome-channel-description="' + channel.id + '"]', form);
+          channels.push({ channelId: channel.id, description: note ? note.value.trim() : '' });
+        });
+        state.serverSettingsBusy = true;
+        save.disabled = true;
+        try {
+          await api('/api/guilds/' + encodeURIComponent(guild.id) + '/welcome', {
+            method: 'PUT',
+            body: { enabled: enabledInput.checked, description: description.value, channels: channels },
+          });
+          await loadServerSettingsWelcome();
+          showServerSettingsAlert('notice', 'Welcome screen saved.');
+        } catch (error) {
+          save.disabled = false;
+          showServerSettingsAlert('error', error.message || 'Could not save the welcome screen.');
+        } finally {
+          state.serverSettingsBusy = false;
+        }
+      });
+      section.appendChild(form);
+    }
+
+    function renderServerSettingsWebhooks(content, guild) {
+      var section = el('div', 'server-settings-section');
+      section.setAttribute('data-server-settings-panel', 'webhooks');
+      content.appendChild(section);
+      section.appendChild(
+        el(
+          'p',
+          'server-settings-note',
+          'Let other services post messages and embeds into a text channel with a private URL. The token is shown only when you create or rotate it.',
+        ),
+      );
+      if (!memberCanManageGuild(guild)) {
+        section.appendChild(el('div', 'server-settings-empty', 'Only staff with Manage server can manage webhooks.'));
+        return;
+      }
+      if (appendServerSettingsLoadState(section, state.serverSettingsWebhooksError, state.serverSettingsWebhooks, 'Loading webhooks…')) return;
+      var rows = state.serverSettingsWebhooks || [];
+      var textChannels = (guild.channels || []).filter(function (channel) {
+        return channel && channel.type === 'text';
+      });
+      var form = el('form', 'server-settings-form');
+      form.setAttribute('data-webhook-form', '');
+      var nameInput = document.createElement('input');
+      nameInput.setAttribute('data-webhook-name', '');
+      nameInput.setAttribute('aria-label', 'Webhook name');
+      nameInput.maxLength = 80;
+      nameInput.placeholder = 'Build monitor';
+      form.appendChild(serverSettingsField('Webhook name', nameInput));
+      var channelSelect = document.createElement('select');
+      channelSelect.setAttribute('data-webhook-channel', '');
+      channelSelect.setAttribute('aria-label', 'Webhook channel');
+      textChannels.forEach(function (channel) {
+        var option = document.createElement('option');
+        option.value = channel.id;
+        option.textContent = '#' + (channel.name || 'channel');
+        channelSelect.appendChild(option);
+      });
+      if (!textChannels.length) {
+        var none = document.createElement('option');
+        none.value = '';
+        none.textContent = 'No text channels';
+        channelSelect.appendChild(none);
+      }
+      form.appendChild(serverSettingsField('Channel', channelSelect));
+      var createButton = el('button', 'button small', 'Create webhook');
+      createButton.type = 'submit';
+      createButton.setAttribute('data-webhook-create', '');
+      createButton.disabled = !textChannels.length;
+      form.appendChild(createButton);
+      form.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        if (state.serverSettingsBusy) return;
+        var name = nameInput.value.trim();
+        if (!name) {
+          showServerSettingsAlert('error', 'Give the webhook a name.');
+          return;
+        }
+        if (!channelSelect.value) {
+          showServerSettingsAlert('error', 'Make a text channel first.');
+          return;
+        }
+        state.serverSettingsBusy = true;
+        createButton.disabled = true;
+        try {
+          var result = await api('/api/guilds/' + encodeURIComponent(guild.id) + '/webhooks', {
+            method: 'POST',
+            body: { name: name, channelId: channelSelect.value },
+          });
+          state.serverSettingsWebhookUrl = result && result.url ? window.location.origin + result.url : '';
+          await loadServerSettingsWebhooks();
+          showServerSettingsAlert('notice', 'Webhook created.');
+        } catch (error) {
+          showServerSettingsAlert('error', error.message || 'Could not create the webhook.');
+        } finally {
+          state.serverSettingsBusy = false;
+          createButton.disabled = false;
+        }
+      });
+      section.appendChild(form);
+      if (state.serverSettingsWebhookUrl) {
+        var banner = el('div', 'server-settings-banner');
+        banner.setAttribute('data-webhook-url-box', '');
+        banner.appendChild(el('div', 'server-settings-card-title', 'Copy this URL now'));
+        banner.appendChild(el('div', 'server-settings-card-meta', 'The token in the URL is shown only here. Rotate the token to get a new one.'));
+        var urlRow = el('div', 'server-settings-actions');
+        var urlInput = document.createElement('input');
+        urlInput.type = 'text';
+        urlInput.readOnly = true;
+        urlInput.className = 'server-settings-url';
+        urlInput.setAttribute('data-webhook-url', '');
+        urlInput.setAttribute('aria-label', 'Webhook URL');
+        urlInput.value = state.serverSettingsWebhookUrl;
+        urlRow.appendChild(urlInput);
+        var copy = el('button', 'button ghost small', 'Copy');
+        copy.type = 'button';
+        copy.setAttribute('data-webhook-copy', '');
+        copy.addEventListener('click', function () {
+          copyTextValue(urlInput.value, 'Webhook URL copied.');
+        });
+        urlRow.appendChild(copy);
+        banner.appendChild(urlRow);
+        section.appendChild(banner);
+      }
+      section.appendChild(el('h3', 'server-settings-heading', 'Server webhooks'));
+      if (!rows.length) {
+        section.appendChild(el('div', 'server-settings-empty', 'No webhooks yet.'));
+        return;
+      }
+      var list = el('div', 'server-settings-list');
+      rows.forEach(function (webhook) {
+        var card = el('div', 'server-settings-card server-settings-webhook');
+        card.setAttribute('data-webhook-id', webhook.id || '');
+        var head = el('div', 'server-settings-card-head');
+        head.appendChild(el('span', 'server-settings-card-title', webhook.name || 'Webhook'));
+        if (webhook.channelName) head.appendChild(el('span', 'server-settings-tag', '#' + webhook.channelName));
+        card.appendChild(head);
+        card.appendChild(el('div', 'server-settings-card-meta', 'Created ' + (formatTime(webhook.createdAt) || 'recently')));
+        var actions = el('div', 'server-settings-actions');
+        var rotate = el('button', 'button ghost small', 'Rotate token');
+        rotate.type = 'button';
+        rotate.setAttribute('data-webhook-rotate', webhook.id || '');
+        rotate.addEventListener('click', async function () {
+          if (state.serverSettingsBusy) return;
+          state.serverSettingsBusy = true;
+          rotate.disabled = true;
+          try {
+            var result = await api(
+              '/api/guilds/' + encodeURIComponent(guild.id) + '/webhooks/' + encodeURIComponent(webhook.id) + '/rotate',
+              { method: 'POST', body: {} },
+            );
+            state.serverSettingsWebhookUrl = result && result.url ? window.location.origin + result.url : '';
+            renderServerSettings();
+            showServerSettingsAlert('notice', 'Webhook token rotated. The old URL no longer works.');
+          } catch (error) {
+            rotate.disabled = false;
+            showServerSettingsAlert('error', error.message || 'Could not rotate the token.');
+          } finally {
+            state.serverSettingsBusy = false;
+          }
+        });
+        var del = el('button', 'button ghost small', 'Delete');
+        del.type = 'button';
+        del.setAttribute('data-webhook-delete', webhook.id || '');
+        del.addEventListener('click', async function () {
+          if (state.serverSettingsBusy) return;
+          if (!window.confirm('Delete the webhook ' + (webhook.name || '') + '?')) return;
+          state.serverSettingsBusy = true;
+          del.disabled = true;
+          try {
+            await api(
+              '/api/guilds/' + encodeURIComponent(guild.id) + '/webhooks/' + encodeURIComponent(webhook.id),
+              { method: 'DELETE' },
+            );
+            await loadServerSettingsWebhooks();
+            showServerSettingsAlert('notice', 'Webhook deleted.');
+          } catch (error) {
+            del.disabled = false;
+            showServerSettingsAlert('error', error.message || 'Could not delete the webhook.');
+          } finally {
+            state.serverSettingsBusy = false;
+          }
+        });
+        actions.appendChild(rotate);
+        actions.appendChild(del);
+        card.appendChild(actions);
+        list.appendChild(card);
+      });
+      section.appendChild(list);
+    }
+
+    function renderServerSettingsEvents(content, guild) {
+      var section = el('div', 'server-settings-section');
+      section.setAttribute('data-server-settings-panel', 'events');
+      content.appendChild(section);
+      var canManage = memberCanManageGuild(guild);
+      section.appendChild(
+        el(
+          'p',
+          'server-settings-note',
+          'Plan voice calls, watch parties and other times to meet. Members can mark themselves interested or going.',
+        ),
+      );
+      if (appendServerSettingsLoadState(section, state.serverSettingsEventsError, state.serverSettingsEvents, 'Loading events…')) return;
+      var rows = state.serverSettingsEvents || [];
+      var form = null;
+      var titleInput = null;
+      var descInput = null;
+      var startInput = null;
+      var endInput = null;
+      var locationInput = null;
+      var channelSelect = null;
+      var saveButton = null;
+      var cancelButton = null;
+      function resetEventForm() {
+        if (!form) return;
+        form.setAttribute('data-event-id', '');
+        titleInput.value = '';
+        descInput.value = '';
+        locationInput.value = '';
+        channelSelect.value = '';
+        var times = defaultEventTimes();
+        startInput.value = datetimeLocalValue(times.start);
+        endInput.value = datetimeLocalValue(times.end);
+        saveButton.textContent = 'Create event';
+        cancelButton.hidden = true;
+      }
+      if (canManage) {
+        form = el('form', 'server-settings-form');
+        form.setAttribute('data-event-form', '');
+        titleInput = document.createElement('input');
+        titleInput.setAttribute('data-event-title', '');
+        titleInput.placeholder = 'Game night';
+        titleInput.maxLength = 80;
+        form.appendChild(serverSettingsField('Title', titleInput));
+        descInput = document.createElement('textarea');
+        descInput.setAttribute('data-event-description', '');
+        descInput.rows = 2;
+        descInput.maxLength = 500;
+        descInput.placeholder = 'What will you do?';
+        form.appendChild(serverSettingsField('Description', descInput));
+        var timeRow = el('div', 'server-settings-row');
+        startInput = document.createElement('input');
+        startInput.type = 'datetime-local';
+        startInput.setAttribute('data-event-starts', '');
+        endInput = document.createElement('input');
+        endInput.type = 'datetime-local';
+        endInput.setAttribute('data-event-ends', '');
+        timeRow.appendChild(serverSettingsField('Starts', startInput));
+        timeRow.appendChild(serverSettingsField('Ends', endInput));
+        form.appendChild(timeRow);
+        var placeRow = el('div', 'server-settings-row');
+        locationInput = document.createElement('input');
+        locationInput.setAttribute('data-event-location', '');
+        locationInput.placeholder = 'Voice room, lobby or other place';
+        locationInput.maxLength = 120;
+        placeRow.appendChild(serverSettingsField('Place', locationInput));
+        channelSelect = document.createElement('select');
+        channelSelect.setAttribute('data-event-channel', '');
+        var noChannel = document.createElement('option');
+        noChannel.value = '';
+        noChannel.textContent = 'No channel';
+        channelSelect.appendChild(noChannel);
+        (guild.channels || []).forEach(function (channel) {
+          if (!channel || channel.type === 'category') return;
+          var option = document.createElement('option');
+          option.value = channel.id;
+          option.textContent = '#' + (channel.name || 'channel');
+          channelSelect.appendChild(option);
+        });
+        placeRow.appendChild(serverSettingsField('Channel', channelSelect));
+        form.appendChild(placeRow);
+        var actions = el('div', 'server-settings-actions');
+        saveButton = el('button', 'button small', 'Create event');
+        saveButton.type = 'submit';
+        saveButton.setAttribute('data-event-save', '');
+        cancelButton = el('button', 'button ghost small', 'Cancel edit');
+        cancelButton.type = 'button';
+        cancelButton.setAttribute('data-event-cancel', '');
+        cancelButton.hidden = true;
+        cancelButton.addEventListener('click', function () {
+          resetEventForm();
+        });
+        actions.appendChild(saveButton);
+        actions.appendChild(cancelButton);
+        form.appendChild(actions);
+        resetEventForm();
+        form.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          if (state.serverSettingsBusy) return;
+          var titleValue = titleInput.value.trim();
+          if (titleValue.length < 2) {
+            showServerSettingsAlert('error', 'Give the event a title of at least 2 characters.');
+            return;
+          }
+          var start = Date.parse(startInput.value);
+          var end = Date.parse(endInput.value);
+          if (!isFinite(start) || !isFinite(end)) {
+            showServerSettingsAlert('error', 'Pick a start and end time.');
+            return;
+          }
+          if (end <= start) {
+            showServerSettingsAlert('error', 'The event must end after it starts.');
+            return;
+          }
+          var place = locationInput.value.trim();
+          var channelId = channelSelect.value || '';
+          if (!channelId && !place) {
+            showServerSettingsAlert('error', 'Pick a channel, or give a place for the event.');
+            return;
+          }
+          var body = {
+            title: titleValue,
+            description: descInput.value.trim(),
+            location: place,
+            channelId: channelId || null,
+            startsAt: start,
+            endsAt: end,
+          };
+          var editingId = form.getAttribute('data-event-id') || '';
+          state.serverSettingsBusy = true;
+          saveButton.disabled = true;
+          try {
+            if (editingId) {
+              await api(
+                '/api/guilds/' + encodeURIComponent(guild.id) + '/events/' + encodeURIComponent(editingId),
+                { method: 'PATCH', body: body },
+              );
+            } else {
+              await api('/api/guilds/' + encodeURIComponent(guild.id) + '/events', {
+                method: 'POST',
+                body: body,
+              });
+            }
+            await loadServerSettingsEvents();
+            showServerSettingsAlert('notice', editingId ? 'Event updated.' : 'Event created.');
+          } catch (error) {
+            saveButton.disabled = false;
+            showServerSettingsAlert('error', error.message || 'Could not save that event.');
+          } finally {
+            state.serverSettingsBusy = false;
+          }
+        });
+        section.appendChild(form);
+      }
+      section.appendChild(el('h3', 'server-settings-heading', 'Upcoming events'));
+      if (!rows.length) {
+        section.appendChild(el('div', 'server-settings-empty', 'No events yet.'));
+        return;
+      }
+      var list = el('div', 'server-settings-list');
+      rows.forEach(function (entry) {
+        var card = el('div', 'server-settings-card server-settings-event');
+        card.setAttribute('data-event-id', entry.id || '');
+        var head = el('div', 'server-settings-card-head');
+        head.appendChild(el('span', 'server-settings-card-title', entry.title || 'Event'));
+        if (entry.status) head.appendChild(el('span', 'server-settings-tag', entry.status));
+        card.appendChild(head);
+        card.appendChild(
+          el(
+            'div',
+            'server-settings-event-meta',
+            'Starts ' + (formatTime(entry.startsAt) || 'soon') + ' · Ends ' + (formatTime(entry.endsAt) || 'later'),
+          ),
+        );
+        if (entry.description) card.appendChild(el('div', 'server-settings-card-meta', entry.description));
+        var where = [];
+        if (entry.channelName) where.push('#' + entry.channelName);
+        if (entry.location) where.push(entry.location);
+        if (where.length) card.appendChild(el('div', 'server-settings-card-meta', 'Where: ' + where.join(' · ')));
+        card.appendChild(
+          el(
+            'div',
+            'server-settings-card-meta',
+            'Interested ' + Number(entry.interestedCount || 0) + ' · Going ' + Number(entry.goingCount || 0),
+          ),
+        );
+        var actions = el('div', 'server-settings-actions');
+        var rsvpRow = el('div', 'server-settings-rsvp');
+        async function rsvp(status) {
+          if (state.serverSettingsBusy) return;
+          state.serverSettingsBusy = true;
+          try {
+            var result;
+            if (entry.myRsvp === status) {
+              result = await api(
+                '/api/guilds/' + encodeURIComponent(guild.id) + '/events/' + encodeURIComponent(entry.id) + '/rsvp',
+                { method: 'DELETE' },
+              );
+            } else {
+              result = await api(
+                '/api/guilds/' + encodeURIComponent(guild.id) + '/events/' + encodeURIComponent(entry.id) + '/rsvp',
+                { method: 'PUT', body: { status: status } },
+              );
+            }
+            if (result && result.event) {
+              state.serverSettingsEvents = rows.map(function (row) {
+                return row.id === result.event.id ? result.event : row;
+              });
+              renderServerSettings();
+            } else {
+              await loadServerSettingsEvents();
+            }
+          } catch (error) {
+            showServerSettingsAlert('error', error.message || 'Could not save your RSVP.');
+          } finally {
+            state.serverSettingsBusy = false;
+          }
+        }
+        var interested = el('button', 'button ghost small', 'Interested');
+        interested.type = 'button';
+        interested.setAttribute('data-event-interested', entry.id || '');
+        interested.classList.toggle('active', entry.myRsvp === 'interested');
+        interested.addEventListener('click', function () {
+          rsvp('interested');
+        });
+        var going = el('button', 'button ghost small', 'Going');
+        going.type = 'button';
+        going.setAttribute('data-event-going', entry.id || '');
+        going.classList.toggle('active', entry.myRsvp === 'going');
+        going.addEventListener('click', function () {
+          rsvp('going');
+        });
+        rsvpRow.appendChild(interested);
+        rsvpRow.appendChild(going);
+        actions.appendChild(rsvpRow);
+        if (canManage) {
+          var edit = el('button', 'button ghost small', 'Edit');
+          edit.type = 'button';
+          edit.setAttribute('data-event-edit', entry.id || '');
+          edit.addEventListener('click', function () {
+            if (!form) return;
+            form.setAttribute('data-event-id', entry.id || '');
+            titleInput.value = entry.title || '';
+            descInput.value = entry.description || '';
+            locationInput.value = entry.location || '';
+            channelSelect.value = entry.channelId || '';
+            startInput.value = datetimeLocalValue(entry.startsAt);
+            endInput.value = datetimeLocalValue(entry.endsAt);
+            saveButton.textContent = 'Save event';
+            cancelButton.hidden = false;
+            form.scrollIntoView({ block: 'nearest' });
+            titleInput.focus();
+          });
+          var del = el('button', 'button ghost small', 'Delete');
+          del.type = 'button';
+          del.setAttribute('data-event-delete', entry.id || '');
+          del.addEventListener('click', async function () {
+            if (state.serverSettingsBusy) return;
+            if (!window.confirm('Delete "' + (entry.title || 'this event') + '"?')) return;
+            state.serverSettingsBusy = true;
+            del.disabled = true;
+            try {
+              await api(
+                '/api/guilds/' + encodeURIComponent(guild.id) + '/events/' + encodeURIComponent(entry.id),
+                { method: 'DELETE' },
+              );
+              await loadServerSettingsEvents();
+              showServerSettingsAlert('notice', 'Event deleted.');
+            } catch (error) {
+              del.disabled = false;
+              showServerSettingsAlert('error', error.message || 'Could not delete that event.');
+            } finally {
+              state.serverSettingsBusy = false;
+            }
+          });
+          actions.appendChild(edit);
+          actions.appendChild(del);
+        }
+        card.appendChild(actions);
+        list.appendChild(card);
+      });
+      section.appendChild(list);
+    }
+
+    function renderServerSettingsInvites(content, guild) {
+      var section = el('div', 'server-settings-section');
+      section.setAttribute('data-server-settings-panel', 'invites');
+      content.appendChild(section);
+      section.appendChild(
+        el(
+          'p',
+          'server-settings-note',
+          'Anyone with a link can join this server. A code can have a use limit or an end time. Revoke one when it has gone too far.',
+        ),
+      );
+      if (!memberIsServerAdmin(guild)) {
+        section.appendChild(el('div', 'server-settings-empty', 'Only server owners and admins can manage invites.'));
+        return;
+      }
+      if (appendServerSettingsLoadState(section, state.serverSettingsInvitesError, state.serverSettingsInvites, 'Loading invites…')) return;
+      var invites = state.serverSettingsInvites || [];
+      var form = el('form', 'server-settings-form');
+      form.setAttribute('data-invite-form', '');
+      form.appendChild(el('div', 'server-settings-card-title', 'Limited invite'));
+      var row = el('div', 'server-settings-row');
+      var usesInput = document.createElement('input');
+      usesInput.type = 'number';
+      usesInput.min = '0';
+      usesInput.max = '1000';
+      usesInput.value = '10';
+      usesInput.setAttribute('data-invite-max-uses', '');
+      var hoursInput = document.createElement('input');
+      hoursInput.type = 'number';
+      hoursInput.min = '0';
+      hoursInput.max = '720';
+      hoursInput.value = '24';
+      hoursInput.setAttribute('data-invite-expires-hours', '');
+      row.appendChild(serverSettingsField('Uses (0 means no limit)', usesInput));
+      row.appendChild(serverSettingsField('Ends after hours (0 means never)', hoursInput));
+      form.appendChild(row);
+      var formActions = el('div', 'server-settings-actions');
+      var createButton = el('button', 'button small', 'Make limited invite');
+      createButton.type = 'submit';
+      createButton.setAttribute('data-invite-create', '');
+      var rotateButton = el('button', 'button ghost small', 'Make new code');
+      rotateButton.type = 'button';
+      rotateButton.setAttribute('data-invite-rotate', '');
+      formActions.appendChild(createButton);
+      formActions.appendChild(rotateButton);
+      form.appendChild(formActions);
+      form.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        if (state.serverSettingsBusy) return;
+        var uses = Number(usesInput.value);
+        var hours = Number(hoursInput.value);
+        if (!isFinite(uses) || Math.floor(uses) !== uses || uses < 0 || uses > 1000) {
+          showServerSettingsAlert('error', 'Use a limit from 0 to 1000.');
+          return;
+        }
+        if (!isFinite(hours) || hours < 0 || hours > 720) {
+          showServerSettingsAlert('error', 'Use an end time from 0 to 720 hours.');
+          return;
+        }
+        state.serverSettingsBusy = true;
+        createButton.disabled = true;
+        try {
+          var result = await api('/api/guilds/' + encodeURIComponent(guild.id) + '/invites', {
+            method: 'POST',
+            body: { maxUses: uses, expiresInHours: hours },
+          });
+          if (!result || !result.invite) throw new Error('Could not make a code.');
+          state.serverSettingsInvites = [result.invite].concat(invites);
+          renderServerSettings();
+          showServerSettingsAlert('notice', 'Limited invite made.');
+        } catch (error) {
+          createButton.disabled = false;
+          showServerSettingsAlert('error', error.message || 'Could not make a code.');
+        } finally {
+          state.serverSettingsBusy = false;
+        }
+      });
+      rotateButton.addEventListener('click', async function () {
+        if (state.serverSettingsBusy) return;
+        if (!window.confirm('Make a new code? The old one stops working at once.')) return;
+        state.serverSettingsBusy = true;
+        rotateButton.disabled = true;
+        try {
+          var result = await api('/api/guilds/' + encodeURIComponent(guild.id) + '/invite', {
+            method: 'POST',
+            body: { rotate: true },
+          });
+          if (!result || !result.code) throw new Error('Could not make a code.');
+          state.serverSettingsInvites = [
+            { code: result.code, uses: 0, createdAt: Date.now(), maxUses: null, expiresAt: null },
+          ];
+          guild.inviteCode = result.code;
+          renderServerSettings();
+          showServerSettingsAlert('notice', 'New invite code made. The old one is dead.');
+        } catch (error) {
+          rotateButton.disabled = false;
+          showServerSettingsAlert('error', error.message || 'Could not make a code.');
+        } finally {
+          state.serverSettingsBusy = false;
+        }
+      });
+      section.appendChild(form);
+      if (!invites.length) {
+        section.appendChild(el('div', 'server-settings-empty', 'No invite codes yet.'));
+      } else {
+        var list = el('div', 'server-settings-list');
+        invites.forEach(function (invite) {
+          var card = el('div', 'server-settings-card server-settings-invite');
+          card.setAttribute('data-invite-code', invite.code || '');
+          var head = el('div', 'server-settings-card-head');
+          head.appendChild(el('span', 'server-settings-card-title', '/invite/' + (invite.code || '')));
+          card.appendChild(head);
+          var limitText = invite.maxUses ? 'Uses: ' + Number(invite.uses || 0) + ' / ' + invite.maxUses : 'Uses: ' + Number(invite.uses || 0) + ' (no limit)';
+          limitText += invite.expiresAt ? ' · Ends ' + formatTime(invite.expiresAt) : ' · No end time';
+          card.appendChild(el('div', 'server-settings-card-meta', limitText));
+          var actions = el('div', 'server-settings-actions');
+          var copy = el('button', 'button ghost small', 'Copy link');
+          copy.type = 'button';
+          copy.setAttribute('data-invite-copy', invite.code || '');
+          copy.addEventListener('click', function () {
+            copyTextValue(guildInviteLink(invite.code), 'Invite link copied.');
+          });
+          var revoke = el('button', 'button ghost small', 'Revoke');
+          revoke.type = 'button';
+          revoke.setAttribute('data-invite-revoke', invite.code || '');
+          revoke.addEventListener('click', async function () {
+            if (state.serverSettingsBusy) return;
+            if (!window.confirm('Revoke this code? Anyone with the link cannot join with it.')) return;
+            state.serverSettingsBusy = true;
+            revoke.disabled = true;
+            try {
+              await api(
+                '/api/guilds/' + encodeURIComponent(guild.id) + '/invites/' + encodeURIComponent(invite.code),
+                { method: 'DELETE' },
+              );
+              state.serverSettingsInvites = invites.filter(function (entry) {
+                return entry.code !== invite.code;
+              });
+              renderServerSettings();
+              showServerSettingsAlert('notice', 'Invite revoked.');
+            } catch (error) {
+              revoke.disabled = false;
+              showServerSettingsAlert('error', error.message || 'Could not revoke it.');
+            } finally {
+              state.serverSettingsBusy = false;
+            }
+          });
+          actions.appendChild(copy);
+          actions.appendChild(revoke);
+          card.appendChild(actions);
+          list.appendChild(card);
+        });
+        section.appendChild(list);
+      }
+      section.appendChild(el('h3', 'server-settings-heading', 'Invite by email'));
+      section.appendChild(
+        el('p', 'server-settings-note', 'The invitee gets a link. It works once, then it stops. Email needs the mail service on this server.'),
+      );
+      var emailForm = el('form', 'server-settings-form');
+      emailForm.setAttribute('data-email-invite-form', '');
+      var emailInput = document.createElement('input');
+      emailInput.type = 'email';
+      emailInput.setAttribute('data-email-invite-address', '');
+      emailInput.setAttribute('aria-label', 'Email address to invite');
+      emailInput.placeholder = 'name@example.com';
+      emailInput.maxLength = 254;
+      emailForm.appendChild(serverSettingsField('Email address', emailInput));
+      var sendButton = el('button', 'button small', 'Send invite');
+      sendButton.type = 'submit';
+      sendButton.setAttribute('data-email-invite-send', '');
+      emailForm.appendChild(sendButton);
+      emailForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        if (state.serverSettingsBusy) return;
+        var address = emailInput.value.trim();
+        if (!address) return;
+        state.serverSettingsBusy = true;
+        sendButton.disabled = true;
+        try {
+          var result = await api('/api/guilds/' + encodeURIComponent(guild.id) + '/email-invites', {
+            method: 'POST',
+            body: { email: address },
+          });
+          if (!result || !result.invite) throw new Error('Could not send the invitation.');
+          state.serverSettingsEmails = [result.invite].concat(state.serverSettingsEmails || []);
+          renderServerSettings();
+          showServerSettingsAlert('notice', 'Invitation sent to ' + result.invite.email + '.');
+        } catch (error) {
+          sendButton.disabled = false;
+          showServerSettingsAlert('error', error.message || 'Could not send it.');
+        } finally {
+          state.serverSettingsBusy = false;
+        }
+      });
+      section.appendChild(emailForm);
+      if (state.serverSettingsEmailsError) {
+        section.appendChild(el('div', 'server-settings-empty error', state.serverSettingsEmailsError));
+      } else if (state.serverSettingsEmails === null) {
+        section.appendChild(el('div', 'server-settings-loading', 'Loading email invites…'));
+      } else if (!state.serverSettingsEmails.length) {
+        section.appendChild(el('div', 'server-settings-empty', 'No email invitations yet.'));
+      } else {
+        var emailList = el('div', 'server-settings-list');
+        state.serverSettingsEmails.forEach(function (entry) {
+          var emailRow = el('div', 'server-settings-email-row server-settings-card-row');
+          emailRow.setAttribute('data-email-invite-id', entry.id || '');
+          emailRow.appendChild(el('span', 'server-settings-card-meta', entry.email || ''));
+          var status = el('span', 'server-settings-tag', entry.acceptedAt ? 'Joined' : 'Pending');
+          emailRow.appendChild(status);
+          if (!entry.acceptedAt) {
+            var cancel = el('button', 'button ghost small', 'Cancel');
+            cancel.type = 'button';
+            cancel.setAttribute('data-email-invite-cancel', entry.id || '');
+            cancel.addEventListener('click', async function () {
+              if (state.serverSettingsBusy) return;
+              if (!window.confirm('Cancel this invitation? The link stops working.')) return;
+              state.serverSettingsBusy = true;
+              cancel.disabled = true;
+              try {
+                await api(
+                  '/api/guilds/' + encodeURIComponent(guild.id) + '/email-invites/' + encodeURIComponent(entry.id),
+                  { method: 'DELETE' },
+                );
+                state.serverSettingsEmails = state.serverSettingsEmails.filter(function (item) {
+                  return item.id !== entry.id;
+                });
+                renderServerSettings();
+                showServerSettingsAlert('notice', 'Invitation cancelled.');
+              } catch (error) {
+                cancel.disabled = false;
+                showServerSettingsAlert('error', error.message || 'Could not cancel it.');
+              } finally {
+                state.serverSettingsBusy = false;
+              }
+            });
+            emailRow.appendChild(cancel);
+          }
+          emailList.appendChild(emailRow);
+        });
+        section.appendChild(emailList);
+      }
+      section.appendChild(
+        el('p', 'server-settings-note', 'A member can still make a code from the invite dialog. Revoking here stops the old one.'),
+      );
+    }
+
+    function removeGuildLocally(guildId) {
+      var removedGuild = null;
+      state.guilds = state.guilds.filter(function (entry) {
+        if (entry && entry.id === guildId) {
+          removedGuild = entry;
+          return false;
+        }
+        return true;
+      });
+      if (!removedGuild) return null;
+      if (state.activeGuildId === guildId) {
+        state.activeGuildId = null;
+        state.activeChannelId = null;
+        state.messages = [];
+        state.sidePanel = null;
+        if (serverSettingsModalOpen()) closeServerSettings();
+        if (state.guilds.length) {
+          state.view = 'guild';
+          selectGuild(state.guilds[0].id);
+        } else {
+          history.replaceState(null, '', '/app');
+          renderAll();
+        }
+      } else {
+        renderGuildRail();
+        if (serverSettingsModalOpen()) renderServerSettings();
+      }
+      return removedGuild;
+    }
+
+    function renderServerSettingsDanger(content, guild) {
+      var section = el('div', 'server-settings-section');
+      section.setAttribute('data-server-settings-panel', 'danger');
+      content.appendChild(section);
+      var owner = memberIsServerOwner(guild);
+      var leaveCard = el('div', 'server-settings-card server-settings-danger-leave');
+      leaveCard.setAttribute('data-danger-leave-card', '');
+      leaveCard.appendChild(el('div', 'server-settings-card-title', 'Leave this server'));
+      leaveCard.appendChild(
+        el(
+          'div',
+          'server-settings-card-meta',
+          owner
+            ? 'The owner cannot leave. Hand the server to someone else first.'
+            : 'Your messages stay. You need a new invite to come back.',
+        ),
+      );
+      var leave = el('button', 'button ghost small', 'Leave server');
+      leave.type = 'button';
+      leave.setAttribute('data-danger-leave', '');
+      leave.disabled = owner || state.serverSettingsBusy;
+      leave.addEventListener('click', async function () {
+        if (state.serverSettingsBusy || owner) return;
+        if (!window.confirm('Leave ' + (guild.name || 'this server') + '? You can rejoin with an invite.')) return;
+        state.serverSettingsBusy = true;
+        leave.disabled = true;
+        try {
+          await api('/api/guilds/' + encodeURIComponent(guild.id) + '/leave', { method: 'POST', body: {} });
+          removeGuildLocally(guild.id);
+          pushToast('You left the server.', 'info');
+        } catch (error) {
+          leave.disabled = false;
+          showServerSettingsAlert('error', error.message || 'Could not leave.');
+        } finally {
+          state.serverSettingsBusy = false;
+        }
+      });
+      leaveCard.appendChild(leave);
+      section.appendChild(leaveCard);
+      if (owner) {
+        var deleteCard = el('div', 'server-settings-card server-settings-danger-card');
+        deleteCard.setAttribute('data-danger-delete-card', '');
+        deleteCard.appendChild(el('div', 'server-settings-card-title', 'Delete this server'));
+        deleteCard.appendChild(
+          el(
+            'div',
+            'server-settings-card-meta',
+            'Every channel, message, invite and role is removed for everyone. There is no undo and no export.',
+          ),
+        );
+        var destroy = el('button', 'button danger small', 'Delete ' + (guild.name || 'server'));
+        destroy.type = 'button';
+        destroy.setAttribute('data-danger-delete', '');
+        destroy.disabled = state.serverSettingsBusy;
+        destroy.addEventListener('click', async function () {
+          if (state.serverSettingsBusy) return;
+          if (!window.confirm('Delete ' + (guild.name || 'this server') + ' for everyone? All channels and messages go. This cannot be undone.')) return;
+          state.serverSettingsBusy = true;
+          destroy.disabled = true;
+          try {
+            await api('/api/guilds/' + encodeURIComponent(guild.id), { method: 'DELETE' });
+            removeGuildLocally(guild.id);
+            pushToast('Server deleted.', 'info');
+          } catch (error) {
+            destroy.disabled = false;
+            showServerSettingsAlert('error', error.message || 'Could not delete it.');
+          } finally {
+            state.serverSettingsBusy = false;
+          }
+        });
+        deleteCard.appendChild(destroy);
+        section.appendChild(deleteCard);
+      }
     }
 
     function renderServerSettingsRoles(content, guild) {
@@ -7380,9 +9541,119 @@
       }, 4000);
     }
 
-    function refreshGuildFromServer(guildId) {
+    function serverSettingsDraftKey(node, seen) {
+      var type = node.type || node.tagName.toLowerCase();
+      var parts = [];
+      var attributes = node.attributes || [];
+      for (var i = 0; i < attributes.length; i += 1) {
+        var attr = attributes[i];
+        if (attr.name.indexOf('data-') === 0) parts.push(attr.name + '=' + attr.value);
+      }
+      var key = node.tagName + ':' + type + ':' + parts.sort().join('|');
+      seen[key] = (seen[key] || 0) + 1;
+      return key + '#' + seen[key];
+    }
+
+    function captureServerSettingsDraft() {
+      var modal = $('[data-server-settings-modal]');
+      var panel = modal && $('[data-server-settings-panel]', modal);
+      if (!panel) return null;
+      var draft = { fields: {}, eventId: null };
+      var eventForm = $('[data-event-form]', panel);
+      if (eventForm) draft.eventId = eventForm.getAttribute('data-event-id') || '';
+      var seen = {};
+      $all('input, textarea, select', panel).forEach(function (node) {
+        if (node.type === 'file' || node.type === 'hidden') return;
+        var checkable = node.type === 'checkbox' || node.type === 'radio';
+        draft.fields[serverSettingsDraftKey(node, seen)] = {
+          value: checkable ? '' : node.value,
+          checked: Boolean(node.checked),
+        };
+      });
+      return draft;
+    }
+
+    function restoreServerSettingsDraft(draft) {
+      if (!draft) return;
+      var modal = $('[data-server-settings-modal]');
+      var panel = modal && $('[data-server-settings-panel]', modal);
+      if (!panel) return;
+      var seen = {};
+      $all('input, textarea, select', panel).forEach(function (node) {
+        if (node.type === 'file' || node.type === 'hidden') return;
+        var saved = draft.fields[serverSettingsDraftKey(node, seen)];
+        if (!saved) return;
+        if (node.type === 'checkbox' || node.type === 'radio') node.checked = saved.checked;
+        else node.value = saved.value;
+      });
+      var eventForm = $('[data-event-form]', panel);
+      if (eventForm && draft.eventId) {
+        eventForm.setAttribute('data-event-id', draft.eventId);
+        var save = $('[data-event-save]', eventForm);
+        if (save) save.textContent = 'Save event';
+        var cancel = $('[data-event-cancel]', eventForm);
+        if (cancel) cancel.hidden = false;
+      }
+      var channelBoxes = $all('[data-welcome-channel]', panel);
+      if (channelBoxes.length) {
+        var checkedCount = channelBoxes.filter(function (box) {
+          return box.checked;
+        }).length;
+        channelBoxes.forEach(function (box) {
+          var note = $('[data-welcome-channel-description="' + box.getAttribute('data-welcome-channel') + '"]', panel);
+          if (note) note.disabled = !box.checked;
+          box.disabled = !box.checked && checkedCount >= 8;
+        });
+      }
+    }
+
+    async function reloadOpenServerSettingsTab(guildId, eventType, preserveDraft) {
+      if (!serverSettingsModalOpen()) return;
+      var guild = activeGuild();
+      if (!guild || guild.id !== guildId) return;
+      var tab = state.serverSettingsTab;
+      var eventTabs = {
+        'guild:emojis': ['emoji'],
+        'guild:stickers': ['stickers'],
+        'guild:sounds': ['soundboard'],
+        'guild:welcome': ['welcome'],
+        'guild:events': ['events'],
+        'guild:review': ['onboarding'],
+        'guild:screening': ['onboarding'],
+        'guild:review-result': ['onboarding'],
+        'guild:members': ['overview', 'roles', 'members', 'bans', 'audit'],
+        'guild:update': ['overview', 'roles', 'members', 'bans', 'audit'],
+      };
+      if (eventType && eventTabs[eventType] && eventTabs[eventType].indexOf(tab) === -1) return;
+      var draft = preserveDraft ? captureServerSettingsDraft() : null;
+      try {
+        if (tab === 'roles' && state.serverSettingsRoles !== null) await loadServerSettingsRoles();
+        else if (tab === 'emoji' && state.serverSettingsEmojis !== null) await loadServerSettingsEmojis();
+        else if (tab === 'stickers' && state.serverSettingsStickers !== null) await loadServerSettingsStickers();
+        else if (tab === 'soundboard' && state.serverSettingsSounds !== null) await loadServerSettingsSounds();
+        else if (tab === 'onboarding' && state.serverSettingsOnboarding !== null) {
+          await loadServerSettingsOnboarding();
+          await loadServerSettingsReview();
+        } else if (tab === 'welcome' && state.serverSettingsWelcome !== null) await loadServerSettingsWelcome();
+        else if (tab === 'webhooks' && state.serverSettingsWebhooks !== null) await loadServerSettingsWebhooks();
+        else if (tab === 'events' && state.serverSettingsEvents !== null) await loadServerSettingsEvents();
+        else if (tab === 'bans' && state.serverSettingsBans !== null) await loadServerSettingsBans();
+        else if (tab === 'audit' && state.serverSettingsAudit !== null) await loadServerSettingsAudit();
+        else if (tab === 'invites' && state.serverSettingsInvites !== null) await loadServerSettingsInvites();
+        else renderServerSettings();
+      } finally {
+        if (draft) restoreServerSettingsDraft(draft);
+      }
+    }
+
+    function refreshGuildFromServer(guildId, eventType, preserveDraft) {
       if (!guildId) return Promise.resolve();
-      if (state.guildRefreshPending[guildId]) return state.guildRefreshPending[guildId];
+      if (state.guildRefreshPending[guildId]) {
+        if (!eventType) return state.guildRefreshPending[guildId];
+        return state.guildRefreshPending[guildId].then(function () {
+          return refreshGuildFromServer(guildId, eventType, preserveDraft);
+        });
+      }
       var task = api('/api/bootstrap')
         .then(function (data) {
           var guild = (data.guilds || []).find(function (entry) {
@@ -7395,17 +9666,7 @@
           } else {
             renderGuildRail();
           }
-          if (serverSettingsModalOpen() && activeGuild() && activeGuild().id === guildId) {
-            if (state.serverSettingsTab === 'roles' && state.serverSettingsRoles !== null) {
-              loadServerSettingsRoles();
-            } else if (state.serverSettingsTab === 'bans' && state.serverSettingsBans !== null) {
-              loadServerSettingsBans();
-            } else if (state.serverSettingsTab === 'audit' && state.serverSettingsAudit !== null) {
-              loadServerSettingsAudit();
-            } else {
-              renderServerSettings();
-            }
-          }
+          return reloadOpenServerSettingsTab(guildId, eventType, preserveDraft);
         })
         .catch(function () {
           /* a refresh can fail while offline; the next event retries */
@@ -7423,40 +9684,39 @@
         if (data.guild && data.guild.id) {
           adoptGuild(data.guild);
           renderAll();
-          if (serverSettingsModalOpen()) renderServerSettings();
+          if (serverSettingsModalOpen()) {
+            var joinTab = state.serverSettingsTab;
+            if (['overview', 'roles', 'members', 'bans', 'audit'].indexOf(joinTab) !== -1) {
+              renderServerSettings();
+              reloadOpenServerSettingsTab(data.guild.id, 'guild:members', true);
+            }
+          }
         }
         return;
       }
-      if (data.type === 'guild:members' || data.type === 'guild:update') {
-        refreshGuildFromServer(data.guildId);
+      if (
+        data.type === 'guild:emojis' ||
+        data.type === 'guild:stickers' ||
+        data.type === 'guild:sounds' ||
+        data.type === 'guild:welcome' ||
+        data.type === 'guild:events' ||
+        data.type === 'guild:review' ||
+        data.type === 'guild:screening' ||
+        data.type === 'guild:review-result' ||
+        data.type === 'guild:members' ||
+        data.type === 'guild:update'
+      ) {
+        refreshGuildFromServer(data.guildId, data.type, true);
         return;
       }
       if (data.type === 'guild:removed' || data.type === 'guild:delete') {
         var removedGuildId = data.guildId;
         if (!removedGuildId) return;
-        var removedGuild = state.guilds.find(function (entry) {
-          return entry && entry.id === removedGuildId;
-        });
-        state.guilds = state.guilds.filter(function (entry) {
-          return !entry || entry.id !== removedGuildId;
-        });
-        if (state.activeGuildId === removedGuildId) {
-          state.activeGuildId = null;
-          state.activeChannelId = null;
-          state.messages = [];
-          state.sidePanel = null;
-          closeServerSettings();
-          if (state.guilds.length) {
-            state.view = 'guild';
-            selectGuild(state.guilds[0].id);
-          } else {
-            renderAll();
-          }
-        } else {
-          renderGuildRail();
-        }
+        var removedGuild = removeGuildLocally(removedGuildId);
         if (data.type === 'guild:removed' && removedGuild) {
           pushToast('You were removed from ' + (removedGuild.name || 'the server') + '.', 'error');
+        } else if (data.type === 'guild:delete' && removedGuild) {
+          pushToast('That server was deleted.', 'error');
         }
         return;
       }

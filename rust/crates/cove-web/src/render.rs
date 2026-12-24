@@ -875,9 +875,18 @@ pub fn render_app_shell(shell: &AppShell) -> String {
       <div class="server-settings-tabs" role="tablist" aria-label="Server settings sections">
         <button class="server-settings-tab active" type="button" aria-pressed="true" data-server-settings-tab="overview">Overview</button>
         <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="roles">Roles</button>
+        <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="emoji">Emoji</button>
+        <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="stickers">Stickers</button>
+        <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="soundboard">Soundboard</button>
+        <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="onboarding">Onboarding</button>
+        <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="welcome">Welcome</button>
+        <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="webhooks">Webhooks</button>
         <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="members">Members</button>
+        <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="events">Events</button>
         <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="bans">Bans</button>
         <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="audit">Audit log</button>
+        <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="invites">Invites</button>
+        <button class="server-settings-tab danger" type="button" aria-pressed="false" data-server-settings-tab="danger">Danger zone</button>
       </div>
       <div class="auth-alert" role="status" data-server-settings-alert hidden></div>
       <div class="server-settings-content" data-server-settings-content></div>

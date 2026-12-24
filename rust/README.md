@@ -5,7 +5,7 @@ code for Cove, but it does not replace the live Node server yet. The
 `cove-realtime` crate runs the WebSocket gateway with auth, limits, presence,
 voice rooms, stage seats, DM/group/hangout call ringing and WebRTC signaling,
 and HTTP writes share its hub for message, reaction, pin, typing, DM, profile,
-forwarding, webhook, email-invite, hangout, guild-extra and moderation events.
+forwarding, webhook, email-invite, hangout, guild-extra, guild asset and moderation events.
 `cove-server` spawns scheduled-message delivery, renewal reminder, session
 purge and retention prune workers, and now sends encrypted Web Push (VAPID
 ES256 + RFC 8291 aes128gcm) for channel mentions, DMs, group/invite notices,
@@ -74,12 +74,24 @@ inbox has a header bell with a badge, Mentions, Replies, Requests and Unread
 tabs, read marking, friend-request actions, live unread updates and Mark all
 read; the badge refreshes friend requests and DMs at boot. Messages show link
 preview cards from `/api/link-preview` with the server image proxy. Server
-settings adds Overview, Roles, Members, Bans and Audit log tabs with role
-create/delete, member role assignment, ban/unban, permission-gated tabs and
-controls, and Escape focus return. Not covered there: DM search, DM saved-message
-panel, forum poll restrictions, poll expiry, the remaining server settings tabs
-(emoji, stickers, soundboard, onboarding, welcome, webhooks, events, invites
-and danger zone), and mobile layout.
+settings now has all Node tabs except AutoMod, in Node order: Overview, Roles,
+Emoji, Stickers, Soundboard, Onboarding, Welcome, Webhooks, Members, Events,
+Bans, Audit log, Invites and Danger zone. It covers emoji upload/rename/reorder/
+delete, sticker add/delete, soundboard clip add/delete, onboarding rules and
+join questions with screening/review switches and queue approve/deny, welcome
+screen and featured channel notes, webhook create/rotate/delete, event
+create/edit/delete and RSVP, limited/rotated/revoked invites and email invite
+list/cancel, and leave or owner-only server delete. Open tabs reload only for
+matching guild asset, welcome, event, screening, review and member events, and
+socket-triggered reloads keep typed form drafts. Invites and asset editing are
+owner/admin-only, while onboarding, welcome, webhooks and events also accept
+Manage server; staff-only controls are hidden from plain members. The welcome
+screen stops at 8 featured channels, and rule and event text limits match the
+server. Not covered there: DM search, DM saved-message
+panel, forum poll restrictions, poll expiry, AutoMod tab, role edit/reorder,
+nickname/timeout UI, server icons/banners, the member-facing onboarding accept
+screen, email invite send through configured mail, soundboard playback,
+webhook delivery, welcome display on join, and mobile layout.
 `cove-desktop` now ports the Electron shell's main
 behaviors behind a `gui` feature: local login window with 2FA/forgot/reset,
 Turnstile embed support, cookie session check, splash, native call popups,
@@ -194,8 +206,9 @@ are the Rust replacements in progress.
   with jump-to-message, poll cards with voting and a poll composer, message
   forwarding with a searchable text-channel picker and forwarded-from source
   labels, a notification inbox with mentions, replies, requests and unread
-  tabs, link preview cards, server settings (overview, made roles, member role
-  assignment, bans, audit log), and sidebar tool buttons. Server management adds
+  tabs, link preview cards, server settings (overview, made roles, emoji,
+  stickers, soundboard, onboarding, welcome, webhooks, members, events, bans,
+  audit log, invites, danger zone), and sidebar tool buttons. Server management adds
   create/join/rename/leave server, invite
   links, and text/voice/stage/forum channel creation through the server dialog
   (rail add button and sidebar server menu). Rename, channel creation and
@@ -205,7 +218,7 @@ are the Rust replacements in progress.
   account keeps the invite through register and verify-email back to the join
   dialog. The committed Playwright check
   `scripts/checks/rust-web-chat.mjs` (`npm run check:rust-web`) runs the built
-  Rust server against a throwaway database and passed 46 checks locally with
+  Rust server against a throwaway database and passed 60 checks locally with
   browser sessions: server create/rename/invite/join/leave, text and voice
   channel creation, a signed-out invite link opened through login, the new-
   account register/verify-email flow, hidden management controls for members
@@ -222,8 +235,17 @@ are the Rust replacements in progress.
   assignment, switching a member base role between admin and member, a joining
   member appearing live in open settings, banning and unbanning a member,
   kicking a rejoined member, the audit log, server settings Escape focus return,
-  hidden staff server settings tabs and controls for plain members, and no
-  browser errors.
+  hidden staff server settings tabs and controls for plain members, emoji
+  upload/rename/reorder/delete, sticker and soundboard clip add/delete,
+  onboarding rules/questions, welcome screen, webhook create/rotate/delete,
+  events with live member RSVP keeping the edit draft, limited invite create/revoke and seeded email
+  invite cancel, owner danger view, new tabs without staff controls for plain
+  members, leaving through the danger zone, screening and review approval and
+  denial, invite rotation, disposable server delete, and no browser errors.
+  Not covered there: email invite send, soundboard playback, webhook delivery,
+  the member-facing onboarding accept screen, welcome display on join, AutoMod,
+  role edit/reorder, nickname/timeout UI, server icons/banners and mobile
+  layout.
   CI's `rust` job runs this browser check. Poll merge clears `myVote` on an
   explicit null while keeping the local vote when a public update omits it.
   Live Chromium checks earlier passed message edit, voice join, hangout

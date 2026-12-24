@@ -828,6 +828,7 @@ pub(crate) async fn delete(
         );
     }
     let captured = crate::realtime_bridge::capture_guild_voice(&state, &pool, &guild_id).await;
+    let audience = crate::realtime_bridge::guild_members(&state, &guild_id).await;
     if let Err(db_error) = sqlx::query("DELETE FROM guilds WHERE id = $1")
         .bind(&guild_id)
         .execute(&pool)
@@ -838,6 +839,11 @@ pub(crate) async fn delete(
     crate::realtime_bridge::clear_captured_guild(&state, &captured);
     let channel_ids: Vec<String> = captured.iter().map(|room| room.room_id.clone()).collect();
     crate::bus_bridge::evict_voice_peers(&guild_id, None, None, Some(&channel_ids));
+    crate::realtime_bridge::send_to_users(
+        &state,
+        &audience,
+        &json!({"type": "guild:delete", "guildId": &guild_id}),
+    );
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -877,6 +883,7 @@ pub(crate) async fn leave(
         Ok(value) => value,
         Err(db_error) => return db_fail(db_error, "member list"),
     };
+    let audience: Vec<String> = members.iter().map(|(id, _)| id.clone()).collect();
     let people: Vec<String> = members
         .into_iter()
         .filter(|(_, is_bot)| !*is_bot)
@@ -894,6 +901,11 @@ pub(crate) async fn leave(
         crate::realtime_bridge::clear_captured_guild(&state, &captured);
         let channel_ids: Vec<String> = captured.iter().map(|room| room.room_id.clone()).collect();
         crate::bus_bridge::evict_voice_peers(&guild_id, None, None, Some(&channel_ids));
+        crate::realtime_bridge::send_to_users(
+            &state,
+            &audience,
+            &json!({"type": "guild:delete", "guildId": &guild_id}),
+        );
     } else {
         let left = async {
             sqlx::query("DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2")
@@ -930,6 +942,27 @@ pub(crate) async fn leave(
         }
         crate::realtime_bridge::leave_user_captured(&state, &captured, &user_id);
         crate::bus_bridge::evict_voice_peers(&guild_id, Some(&user_id), None, None);
+        crate::realtime_bridge::broadcast_guild(
+            &state,
+            &guild_id,
+            json!({"type": "guild:members", "guildId": &guild_id}),
+            None,
+        )
+        .await;
+        if my_role == ROLE_OWNER {
+            crate::realtime_bridge::broadcast_guild(
+                &state,
+                &guild_id,
+                json!({"type": "guild:update", "guildId": &guild_id}),
+                None,
+            )
+            .await;
+        }
+        crate::realtime_bridge::send_to_user(
+            &state,
+            &user_id,
+            &json!({"type": "guild:removed", "guildId": &guild_id}),
+        );
     }
     Json(json!({ "ok": true })).into_response()
 }

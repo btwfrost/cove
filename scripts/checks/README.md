@@ -55,7 +55,20 @@ and channel and DM jumps, link preview cards from a mocked preview API, null
 and Giphy GIF-only preview skips, server settings overview with invalid color
 rejection, made roles, member role assignment, base-role switches, live member
 joins, bans, kicks and audit log, Escape focus return, hidden staff server
-settings tabs/controls for plain members, and no browser errors. CI's `rust` job installs
+settings tabs/controls for plain members, emoji upload/rename/reorder/delete,
+sticker add/delete, soundboard clip add/delete, onboarding rules and join
+questions, welcome screen and featured channel save, webhook
+create/rotate/delete, events create/RSVP/edit/delete with a live member RSVP
+that keeps the owner's edit draft, limited invite create/revoke and cancel of a
+seeded email invite, owner danger
+zone view, new tabs without staff controls for plain members, a new member
+leaving through the danger zone, onboarding screening and review
+approval/denial, invite rotation, a disposable server deleted through the
+danger zone, and no browser errors. Not checked there: email invite send
+through configured mail, soundboard playback, webhook delivery, the
+member-facing onboarding accept screen, welcome display on join, the AutoMod
+tab (not ported), role edit/reorder, nickname/timeout UI, server icons/banners
+and mobile layout. CI's `rust` job installs
 Playwright Chromium and runs it after building `cove-server`. A local Postgres
 URL is used as-is; a remote one needs `COVE_UI_TEST=1`.
 
