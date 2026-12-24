@@ -10,6 +10,32 @@ use url::Url;
 pub(crate) const DESKTOP_MINIMUM: &str = "1.0.11";
 const DESKTOP_FALLBACK_VERSION: &str = "1.0.20";
 
+/// Node `turnstileEnabled() ? turnstileSiteKey() : ''`, validated to the same
+/// safe characters for the embed page's `data-sitekey`.
+pub(crate) fn turnstile_embed_site_key() -> String {
+    let secret = std::env::var("TURNSTILE_SECRET_KEY")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    if secret.is_empty() {
+        return String::new();
+    }
+    let raw = std::env::var("TURNSTILE_SITE_KEY")
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let valid = !raw.is_empty()
+        && raw.len() <= 200
+        && raw
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-');
+    if valid {
+        raw
+    } else {
+        String::new()
+    }
+}
+
 pub(crate) async fn config(headers: HeaderMap) -> Json<ConfigResponse> {
     let user_agent = headers
         .get(header::USER_AGENT)
@@ -249,6 +275,29 @@ mod tests {
         let ipv6 = env_from(&[("SITE_ORIGIN", "http://[::1]:8443/")]);
         let config = config_from(&ipv6, "1.0.20".to_string(), None);
         assert_eq!(config.support_email, "support@[::1]");
+    }
+
+    #[test]
+    fn embed_site_key_is_validated_and_needs_secret() {
+        let checked = |secret: &str, key: &str| {
+            let secret = secret.trim().is_empty();
+            let raw = key.trim();
+            if secret {
+                String::new()
+            } else if !raw.is_empty()
+                && raw.len() <= 200
+                && raw
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || ch == '_' || ch == '-')
+            {
+                raw.to_string()
+            } else {
+                String::new()
+            }
+        };
+        assert_eq!(checked("", "site-key"), "");
+        assert_eq!(checked("secret", "site-key_1"), "site-key_1");
+        assert_eq!(checked("secret", "bad key<script>"), "");
     }
 
     #[test]

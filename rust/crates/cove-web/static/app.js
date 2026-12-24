@@ -347,8 +347,19 @@
       call: { incoming: null, active: false, dmId: null, roomId: null },
       editingMessage: null,
       dmInvites: [],
+      hangouts: [],
+      hangoutsLoaded: false,
+      activeHangoutId: null,
+      hangoutMessages: [],
+      hangoutLoaded: {},
+      hangoutCreateOpen: false,
+      hangoutCreateName: '',
+      hangoutCreateMembers: {},
+      soundboard: { roomId: null, open: false, loading: false, sounds: [], error: null },
+      speaking: {},
     };
 
+    var speakingAudio = { ctx: null, analysers: {}, sources: {}, timer: null };
     var messageScroll = document.getElementById('message-scroll');
     var noticeBox = $('[data-app-notice]');
 
@@ -467,12 +478,18 @@
       home.setAttribute('aria-label', 'Home');
       home.setAttribute('data-view-guild', '');
       rail.appendChild(home);
-      var dmButton = el('a', 'rail-home rail-dm' + (state.view !== 'guild' ? ' active' : ''), '✉');
+      var dmButton = el('a', 'rail-home rail-dm' + (state.view === 'dms' ? ' active' : ''), '✉');
       dmButton.href = '/app?view=dms';
       dmButton.title = 'Direct messages';
       dmButton.setAttribute('aria-label', 'Direct messages');
       dmButton.setAttribute('data-view-dms', '');
       rail.appendChild(dmButton);
+      var hangoutButton = el('a', 'rail-home rail-hangout' + (state.view === 'hangouts' ? ' active' : ''), '🎉');
+      hangoutButton.href = '/app?view=hangouts';
+      hangoutButton.title = 'Hangouts';
+      hangoutButton.setAttribute('aria-label', 'Hangouts');
+      hangoutButton.setAttribute('data-view-hangouts', '');
+      rail.appendChild(hangoutButton);
       rail.appendChild(el('div', 'rail-divider'));
       state.guilds.forEach(function (guild) {
         var isActive = guild.id === state.activeGuildId;
@@ -559,6 +576,9 @@
       });
       $all('[data-view-friends]').forEach(function (node) {
         node.classList.toggle('active', state.view === 'friends');
+      });
+      $all('[data-view-hangouts]').forEach(function (node) {
+        node.classList.toggle('active', state.view === 'hangouts');
       });
     }
 
@@ -747,6 +767,268 @@
       }
     }
 
+    function findHangout(hangoutId) {
+      for (var i = 0; i < state.hangouts.length; i += 1) {
+        if (state.hangouts[i] && state.hangouts[i].id === hangoutId) return state.hangouts[i];
+      }
+      return null;
+    }
+
+    function activeHangout() {
+      if (!state.activeHangoutId) return null;
+      return findHangout(state.activeHangoutId);
+    }
+
+    async function loadHangouts() {
+      try {
+        var data = await api('/api/hangouts');
+        state.hangouts = Array.isArray(data.hangouts) ? data.hangouts : [];
+        state.hangoutsLoaded = true;
+        state.hangouts.forEach(function (hangout) {
+          (hangout.members || []).forEach(function (member) {
+            rememberUser(member);
+          });
+        });
+        renderChannels();
+        renderChatHeader();
+        renderMembers();
+      } catch (error) {
+        if (error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        state.hangoutsLoaded = true;
+        showNotice(error.message || 'Could not load hangouts.');
+        renderChannels();
+      }
+    }
+
+    function renderHangoutList(list) {
+      var newButton = el('button', 'button small hangout-new', '＋ New hangout');
+      newButton.type = 'button';
+      newButton.setAttribute('data-hangout-new', '');
+      list.appendChild(newButton);
+      if (state.hangoutCreateOpen) {
+        var form = el('form', 'hangout-create');
+        form.setAttribute('data-hangout-create-form', '');
+        var nameInput = document.createElement('input');
+        nameInput.type = 'text';
+        nameInput.maxLength = 60;
+        nameInput.placeholder = 'Hangout name';
+        nameInput.value = state.hangoutCreateName || '';
+        nameInput.setAttribute('data-hangout-name', '');
+        nameInput.setAttribute('aria-label', 'Hangout name');
+        form.appendChild(nameInput);
+        var friends = (state.friends && state.friends.friends) || [];
+        if (!state.friendsLoaded) {
+          form.appendChild(el('div', 'channel-empty', 'Loading friends…'));
+        } else if (!friends.length) {
+          form.appendChild(
+            el('div', 'channel-empty', 'Add a friend first. A hangout needs 1 to 9 friends.'),
+          );
+        } else {
+          var choices = el('div', 'hangout-friend-list');
+          friends.forEach(function (user) {
+            if (!user || !user.id) return;
+            rememberUser(user);
+            var label = el('label', 'hangout-friend');
+            var box = document.createElement('input');
+            box.type = 'checkbox';
+            box.value = user.id;
+            box.checked = !!state.hangoutCreateMembers[user.id];
+            box.setAttribute('data-hangout-friend', '');
+            label.appendChild(box);
+            label.appendChild(el('span', '', memberLabel(user)));
+            choices.appendChild(label);
+          });
+          form.appendChild(choices);
+        }
+        var actions = el('div', 'hangout-create-actions');
+        var cancel = el('button', 'button ghost small', 'Cancel');
+        cancel.type = 'button';
+        cancel.setAttribute('data-hangout-cancel', '');
+        var start = el('button', 'button small', 'Start');
+        start.type = 'submit';
+        start.setAttribute('data-hangout-create', '');
+        actions.appendChild(cancel);
+        actions.appendChild(start);
+        form.appendChild(actions);
+        list.appendChild(form);
+      }
+      if (!state.hangoutsLoaded) {
+        list.appendChild(el('div', 'channel-empty', 'Loading hangouts…'));
+        return;
+      }
+      if (!state.hangouts.length) {
+        list.appendChild(
+          el('div', 'channel-empty', 'No hangouts yet. Start one with your friends.'),
+        );
+        return;
+      }
+      state.hangouts.forEach(function (hangout) {
+        if (!hangout || !hangout.id) return;
+        var row = el(
+          'a',
+          'channel-row hangout-row' + (hangout.id === state.activeHangoutId ? ' active' : ''),
+        );
+        row.href = '/app?view=hangouts&hangout=' + encodeURIComponent(hangout.id);
+        row.setAttribute('data-hangout-id', hangout.id);
+        row.title = hangout.name || 'Hangout';
+        row.appendChild(el('span', 'channel-icon', '🎉'));
+        row.appendChild(el('span', 'channel-name', hangout.name || 'Hangout'));
+        row.appendChild(el('span', 'voice-hint', (hangout.members || []).length + ' members'));
+        list.appendChild(row);
+      });
+    }
+
+    function showHangoutsView() {
+      state.view = 'hangouts';
+      if (state.activeHangoutId) {
+        history.replaceState(
+          null,
+          '',
+          '/app?view=hangouts&hangout=' + encodeURIComponent(state.activeHangoutId),
+        );
+      } else {
+        history.replaceState(null, '', '/app?view=hangouts');
+      }
+      renderAll();
+      var jobs = [];
+      if (!state.hangoutsLoaded) jobs.push(loadHangouts());
+      if (!state.friendsLoaded) jobs.push(loadFriends());
+      if (jobs.length) {
+        Promise.all(jobs).then(function () {
+          if (state.view !== 'hangouts') return;
+          if (state.activeHangoutId && findHangout(state.activeHangoutId)) {
+            openHangout(state.activeHangoutId, false);
+          } else {
+            if (state.activeHangoutId) {
+              state.activeHangoutId = null;
+              history.replaceState(null, '', '/app?view=hangouts');
+            }
+            renderAll();
+          }
+        });
+      }
+    }
+
+    async function loadHangoutMessages(hangoutId) {
+      try {
+        var data = await api('/api/hangouts/' + encodeURIComponent(hangoutId) + '/messages');
+        if (state.activeHangoutId !== hangoutId) return;
+        state.hangoutMessages = Array.isArray(data.messages) ? data.messages : [];
+        state.hangoutLoaded[hangoutId] = true;
+        state.hangoutMessages.forEach(function (message) {
+          if (message && message.author) rememberAuthor(message.author);
+        });
+        renderMessages();
+        renderMembers();
+        renderComposer();
+        scrollToBottom();
+      } catch (error) {
+        if (error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        if (state.activeHangoutId === hangoutId) {
+          state.hangoutLoaded[hangoutId] = true;
+          showNotice(error.message || 'Could not load hangout messages.');
+          renderMessages();
+        }
+      }
+    }
+
+    function openHangout(hangoutId, updateHistory) {
+      if (!hangoutId) return;
+      state.view = 'hangouts';
+      state.activeHangoutId = hangoutId;
+      state.hangoutMessages = [];
+      delete state.hangoutLoaded[hangoutId];
+      if (updateHistory !== false) {
+        history.replaceState(
+          null,
+          '',
+          '/app?view=hangouts&hangout=' + encodeURIComponent(hangoutId),
+        );
+      }
+      setComposerHint('', false);
+      renderAll();
+      loadHangoutMessages(hangoutId);
+    }
+
+    function upsertHangoutMessage(message, scroll) {
+      if (!message || !message.id) return;
+      if (message.author) rememberAuthor(message.author);
+      var index = -1;
+      for (var i = 0; i < state.hangoutMessages.length; i += 1) {
+        if (state.hangoutMessages[i].id === message.id) {
+          index = i;
+          break;
+        }
+      }
+      if (index >= 0) {
+        var merged = {};
+        Object.keys(state.hangoutMessages[index]).forEach(function (key) {
+          merged[key] = state.hangoutMessages[index][key];
+        });
+        Object.keys(message).forEach(function (key) {
+          merged[key] = message[key];
+        });
+        state.hangoutMessages[index] = merged;
+      } else {
+        state.hangoutMessages.push(message);
+      }
+      if (state.view === 'hangouts' && state.activeHangoutId === message.hangoutId) {
+        renderMessages();
+        if (scroll) scrollToBottom();
+      }
+    }
+
+    async function createHangout() {
+      var members = [];
+      Object.keys(state.hangoutCreateMembers).forEach(function (id) {
+        if (state.hangoutCreateMembers[id]) members.push(id);
+      });
+      var nameNode = $('[data-hangout-name]');
+      var name = String(nameNode ? nameNode.value : state.hangoutCreateName || '').trim() || 'Hangout';
+      if (!members.length) {
+        pushToast('Pick at least one friend for the hangout.', 'error');
+        return;
+      }
+      if (members.length > 9) {
+        pushToast('Pick 1 to 9 friends.', 'error');
+        return;
+      }
+      try {
+        var data = await api('/api/hangouts', {
+          method: 'POST',
+          body: { name: name, memberIds: members },
+        });
+        var hangout = data && data.hangout;
+        if (!hangout || !hangout.id) throw new Error('Could not start the hangout.');
+        (hangout.members || []).forEach(function (member) {
+          rememberUser(member);
+        });
+        state.hangouts = [hangout].concat(
+          state.hangouts.filter(function (entry) {
+            return entry.id !== hangout.id;
+          }),
+        );
+        state.hangoutsLoaded = true;
+        state.hangoutCreateOpen = false;
+        state.hangoutCreateName = '';
+        state.hangoutCreateMembers = {};
+        openHangout(hangout.id);
+        pushToast('Hangout started.');
+      } catch (error) {
+        if (error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        pushToast(error.message || 'Could not start the hangout.', 'error');
+      }
+    }
+
     function renderChannels() {
       var nameNode = $('[data-guild-name]');
       var metaNode = $('[data-guild-meta]');
@@ -767,6 +1049,16 @@
         if (metaNode) metaNode.textContent = 'People you talk to';
         if (sectionTitle) sectionTitle.textContent = 'Friends';
         renderFriendsList(list);
+        return;
+      }
+      if (state.view === 'hangouts') {
+        if (nameNode) nameNode.textContent = 'Hangouts';
+        if (metaNode) {
+          metaNode.textContent =
+            state.hangouts.length + ' hangout' + (state.hangouts.length === 1 ? '' : 's');
+        }
+        if (sectionTitle) sectionTitle.textContent = 'Your hangouts';
+        renderHangoutList(list);
         return;
       }
       var guild = activeGuild();
@@ -835,6 +1127,21 @@
         title.appendChild(el('span', 'channel-icon', '👥'));
         title.lastChild.setAttribute('aria-hidden', 'true');
         title.appendChild(el('h2', '', 'Friends'));
+      } else if (state.view === 'hangouts') {
+        var hangout = activeHangout();
+        title.appendChild(el('span', 'channel-icon', '🎉'));
+        title.lastChild.setAttribute('aria-hidden', 'true');
+        title.appendChild(el('h2', '', hangout ? hangout.name || 'Hangout' : 'Hangouts'));
+        if (hangout) {
+          var hangoutMembers = hangout.members || [];
+          title.appendChild(
+            el(
+              'span',
+              'chat-topic',
+              'Hangout · ' + hangoutMembers.length + ' member' + (hangoutMembers.length === 1 ? '' : 's'),
+            ),
+          );
+        }
       } else {
         var channel = activeChannel();
         if (channel) {
@@ -912,6 +1219,38 @@
             header.appendChild(chips);
           }
         }
+      } else if (state.view === 'hangouts') {
+        var currentHangout = activeHangout();
+        if (currentHangout) {
+          var hangoutRoomId = 'hangout:' + currentHangout.id;
+          var inHangoutCall = state.voice && state.voice.roomId === hangoutRoomId;
+          var hangoutCallBtn = el(
+            'button',
+            'button small' + (inHangoutCall ? ' ghost' : ''),
+            inHangoutCall ? 'Leave call' : 'Call',
+          );
+          hangoutCallBtn.type = 'button';
+          hangoutCallBtn.setAttribute(
+            'data-voice-' + (inHangoutCall ? 'leave' : 'join'),
+            hangoutRoomId,
+          );
+          header.appendChild(hangoutCallBtn);
+          if (currentHangout.members && currentHangout.members.length) {
+            var hangoutChips = el('div', 'dm-member-chips');
+            currentHangout.members.forEach(function (member) {
+              if (!member || !member.id) return;
+              rememberUser(member);
+              var chip = el('span', 'dm-member-chip');
+              var isSelf = state.user && member.id === state.user.id;
+              var ownerTag = member.id === currentHangout.ownerId ? ' · Owner' : '';
+              chip.appendChild(
+                el('span', '', memberLabel(member) + ownerTag + (isSelf ? ' (you)' : '')),
+              );
+              hangoutChips.appendChild(chip);
+            });
+            header.appendChild(hangoutChips);
+          }
+        }
       } else if (state.view === 'guild') {
         var activeCh = activeChannel();
         if (activeCh && (activeCh.type === 'voice' || activeCh.type === 'stage')) {
@@ -980,7 +1319,7 @@
       return link;
     }
 
-    function messageNode(message) {
+    function messageNode(message, readOnly) {
       var author = authorFor(message);
       var classes = 'message';
       if (message.pending) classes += ' pending';
@@ -1064,6 +1403,7 @@
         if (reactions.childNodes.length) content.appendChild(reactions);
       }
       if (
+        !readOnly &&
         !editing &&
         state.user &&
         author &&
@@ -1098,6 +1438,35 @@
         messageScroll.appendChild(
           emptyState('Friends', 'Search for people by username, accept requests, or open a conversation.'),
         );
+        return;
+      }
+      if (state.view === 'hangouts') {
+        var hangout = activeHangout();
+        if (!hangout) {
+          messageScroll.appendChild(
+            emptyState(
+              'Hangouts',
+              'Start a small hangout with friends, then chat or jump into a call together.',
+            ),
+          );
+          return;
+        }
+        if (!state.hangoutLoaded[hangout.id]) {
+          messageScroll.appendChild(emptyState(hangout.name || 'Hangout', 'Loading messages…'));
+          return;
+        }
+        if (!state.hangoutMessages.length) {
+          messageScroll.appendChild(
+            emptyState(hangout.name || 'Hangout', 'No messages here yet. Say hello.'),
+          );
+          return;
+        }
+        var hangoutList = el('div', 'message-list');
+        state.hangoutMessages.forEach(function (message) {
+          hangoutList.appendChild(messageNode(message, true));
+        });
+        messageScroll.appendChild(hangoutList);
+        if (wasNearBottom) messageScroll.scrollTop = messageScroll.scrollHeight;
         return;
       }
       if (state.view === 'dms') {
@@ -1187,6 +1556,39 @@
       var sidebar = $('[data-member-sidebar]');
       if (!sidebar) return;
       sidebar.textContent = '';
+      if (state.view === 'hangouts') {
+        var hangout = activeHangout();
+        if (!hangout) {
+          sidebar.appendChild(el('div', 'member-group-title', 'Hangouts'));
+          sidebar.appendChild(el('div', 'channel-empty', 'Pick a hangout to see its members.'));
+          return;
+        }
+        var people = hangout.members || [];
+        sidebar.appendChild(
+          el(
+            'div',
+            'member-group-title',
+            'Members — ' + people.length,
+          ),
+        );
+        people.forEach(function (member) {
+          if (!member || !member.id) return;
+          rememberUser(member);
+          var row = el('div', 'member-row');
+          row.setAttribute('data-member-id', member.id);
+          row.appendChild(avatarNode(member, 'small'));
+          var meta = el('div', 'member-meta');
+          var name = el('div', 'member-name', memberLabel(member));
+          if (member.id === hangout.ownerId) name.appendChild(el('span', 'bot-tag', 'OWNER'));
+          meta.appendChild(name);
+          meta.appendChild(
+            el('div', 'member-role', state.user && member.id === state.user.id ? 'You' : 'Member'),
+          );
+          row.appendChild(meta);
+          sidebar.appendChild(row);
+        });
+        return;
+      }
       var guild = activeGuild();
       var members = guild ? guild.members || [] : [];
       var groups = [
@@ -1274,6 +1676,12 @@
       } else if (state.view === 'friends') {
         usable = false;
         placeholder = 'Pick a conversation or channel to start typing';
+      } else if (state.view === 'hangouts') {
+        var hangout = activeHangout();
+        usable = !!hangout;
+        placeholder = hangout
+          ? 'Message ' + (hangout.name || 'Hangout')
+          : 'Pick or start a hangout to type';
       } else {
         var channel = activeChannel();
         usable = !!(channel && (channel.type === 'text' || channel.type === 'forum'));
@@ -2149,9 +2557,351 @@
 
     function voiceKindForRoom(roomId) {
       if (String(roomId).indexOf('dm:') === 0) return 'dm';
+      if (String(roomId).indexOf('hangout:') === 0) return 'hangout';
       var found = findChannel(roomId);
       if (found && found.channel && found.channel.type === 'stage') return 'stage';
       return 'voice';
+    }
+
+    function soundboardGuildId(roomId) {
+      var found = findChannel(roomId);
+      return found && found.guild ? found.guild.id : null;
+    }
+
+    function soundboardAvailable(roomId) {
+      if (!state.voice || state.voice.roomId !== roomId) return false;
+      if (state.voice.kind === 'dm' || state.voice.kind === 'hangout') return false;
+      var found = findChannel(roomId);
+      return !!(found && found.channel && (found.channel.type === 'voice' || found.channel.type === 'stage'));
+    }
+
+    async function loadSoundboard(roomId) {
+      var guildId = soundboardGuildId(roomId);
+      if (!guildId) return;
+      state.soundboard.loading = true;
+      state.soundboard.error = null;
+      renderVoicePanel();
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/sounds');
+        if (state.voice && state.voice.roomId === roomId) {
+          state.soundboard.sounds = Array.isArray(data.sounds) ? data.sounds : [];
+        }
+      } catch (error) {
+        if (error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        state.soundboard.sounds = [];
+        state.soundboard.error = error.message || 'Could not load sounds.';
+      }
+      state.soundboard.loading = false;
+      if (state.voice && state.voice.roomId === roomId) renderVoicePanel();
+    }
+
+    function toggleSoundboard() {
+      if (!state.voice) return;
+      var roomId = state.voice.roomId;
+      if (!soundboardAvailable(roomId)) return;
+      if (state.soundboard.open && state.soundboard.roomId === roomId) {
+        state.soundboard.open = false;
+        renderVoicePanel();
+        return;
+      }
+      state.soundboard.open = true;
+      state.soundboard.roomId = roomId;
+      state.soundboard.loading = true;
+      state.soundboard.sounds = [];
+      state.soundboard.error = null;
+      renderVoicePanel();
+      loadSoundboard(roomId);
+    }
+
+    function playSoundboardSound(soundId) {
+      if (!soundId || !state.voice) return;
+      if (
+        !sendSocket({
+          type: 'voice:soundboard',
+          channelId: state.voice.roomId,
+          soundId: soundId,
+        })
+      ) {
+        pushToast('The realtime connection is not ready. Try again in a moment.', 'error');
+      }
+    }
+
+    function audioContext() {
+      if (speakingAudio.ctx) return speakingAudio.ctx;
+      try {
+        var Ctor = window.AudioContext || window.webkitAudioContext;
+        if (!Ctor) return null;
+        speakingAudio.ctx = new Ctor();
+        if (speakingAudio.ctx.state === 'suspended' && speakingAudio.ctx.resume) {
+          var resumed = speakingAudio.ctx.resume();
+          if (resumed && resumed.catch) resumed.catch(function () {});
+        }
+      } catch (error) {
+        speakingAudio.ctx = null;
+      }
+      return speakingAudio.ctx;
+    }
+
+    function refreshSpeakingChips() {
+      $all('[data-voice-user]').forEach(function (chip) {
+        var userId = chip.getAttribute('data-voice-user');
+        var on = !!(state.speaking && state.speaking[userId]);
+        chip.classList.toggle('speaking', on);
+        var dot = chip.querySelector('.v-speaking-dot');
+        if (dot) dot.hidden = !on;
+      });
+    }
+
+    function detachVoiceAnalyser(key) {
+      if (!key) return;
+      var source = speakingAudio.sources[key];
+      if (source) {
+        try {
+          source.disconnect();
+        } catch (error) {
+          /* ignore */
+        }
+        delete speakingAudio.sources[key];
+      }
+      var analyser = speakingAudio.analysers[key];
+      if (analyser) {
+        try {
+          analyser.disconnect();
+        } catch (error) {
+          /* ignore */
+        }
+        delete speakingAudio.analysers[key];
+      }
+      if (state.speaking && state.speaking[key]) delete state.speaking[key];
+      refreshSpeakingChips();
+    }
+
+    function attachVoiceAnalyser(key, stream) {
+      if (!key || !stream) return;
+      var ctx = audioContext();
+      if (!ctx) return;
+      try {
+        detachVoiceAnalyser(key);
+        var source = ctx.createMediaStreamSource(stream);
+        var analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        analyser.smoothingTimeConstant = 0.6;
+        source.connect(analyser);
+        speakingAudio.sources[key] = source;
+        speakingAudio.analysers[key] = analyser;
+        startSpeakingLoop();
+      } catch (error) {
+        /* audio level display is optional */
+      }
+    }
+
+    function applySpeaking(next) {
+      var keys = {};
+      Object.keys(state.speaking || {}).forEach(function (key) {
+        keys[key] = true;
+      });
+      Object.keys(next || {}).forEach(function (key) {
+        keys[key] = true;
+      });
+      Object.keys(keys).forEach(function (key) {
+        if (next && next[key]) state.speaking[key] = true;
+        else delete state.speaking[key];
+      });
+      refreshSpeakingChips();
+    }
+
+    function startSpeakingLoop() {
+      if (speakingAudio.timer !== null) return;
+      var buffer = new Uint8Array(512);
+      speakingAudio.timer = window.setInterval(function () {
+        var voice = state.voice;
+        if (!voice) return;
+        var selfId = state.user ? state.user.id : null;
+        var silent = !!voice.muted || !!voice.deafened;
+        var next = {};
+        Object.keys(speakingAudio.analysers).forEach(function (key) {
+          var analyser = speakingAudio.analysers[key];
+          if (!analyser) return;
+          try {
+            analyser.getByteTimeDomainData(buffer);
+          } catch (error) {
+            return;
+          }
+          var sum = 0;
+          for (var i = 0; i < buffer.length; i += 1) {
+            var value = (buffer[i] - 128) / 128;
+            sum += value * value;
+          }
+          var rms = Math.sqrt(sum / buffer.length);
+          if (key === selfId) {
+            if (!silent && rms > 0.035) next[selfId] = true;
+          } else if (rms > 0.035) {
+            next[key] = true;
+          }
+        });
+        applySpeaking(next);
+      }, 110);
+    }
+
+    function stopSpeakingAudio() {
+      if (speakingAudio.timer !== null) {
+        window.clearInterval(speakingAudio.timer);
+        speakingAudio.timer = null;
+      }
+      Object.keys(speakingAudio.sources).forEach(function (key) {
+        try {
+          speakingAudio.sources[key].disconnect();
+        } catch (error) {
+          /* ignore */
+        }
+      });
+      Object.keys(speakingAudio.analysers).forEach(function (key) {
+        try {
+          speakingAudio.analysers[key].disconnect();
+        } catch (error) {
+          /* ignore */
+        }
+      });
+      speakingAudio.sources = {};
+      speakingAudio.analysers = {};
+      try {
+        if (speakingAudio.ctx && speakingAudio.ctx.close) speakingAudio.ctx.close();
+      } catch (error) {
+        /* ignore */
+      }
+      speakingAudio.ctx = null;
+      state.speaking = {};
+      refreshSpeakingChips();
+    }
+
+    var livekitLoader = null;
+    function ensureLivekitClient() {
+      if (window.LivekitClient && typeof window.LivekitClient.Room === 'function') {
+        return Promise.resolve(window.LivekitClient);
+      }
+      if (livekitLoader) return livekitLoader;
+      livekitLoader = new Promise(function (resolve, reject) {
+        var script = document.createElement('script');
+        script.src = '/assets/livekit-client.js';
+        script.async = true;
+        script.onload = function () {
+          if (window.LivekitClient && typeof window.LivekitClient.Room === 'function') {
+            resolve(window.LivekitClient);
+          } else {
+            reject(new Error('LiveKit SDK did not initialize.'));
+          }
+        };
+        script.onerror = function () {
+          reject(new Error('Could not load the LiveKit SDK.'));
+        };
+        document.head.appendChild(script);
+      });
+      return livekitLoader;
+    }
+
+    function startSfuJoin(voice, roomId, kind) {
+      if (!voice || (kind !== 'voice' && kind !== 'stage')) return;
+      if (!findChannel(roomId)) return;
+      voice.sfu = { status: 'checking' };
+      api('/api/channels/' + encodeURIComponent(roomId) + '/voice/sfu-token', {
+        method: 'POST',
+        body: {},
+      })
+        .then(function (data) {
+          if (state.voice !== voice) return;
+          if (!data || !data.enabled || !data.token || !data.url) {
+            voice.sfu = { status: 'mesh' };
+            renderVoicePanel();
+            return;
+          }
+          ensureLivekitClient()
+            .then(function (sdk) {
+              if (state.voice !== voice) return;
+              try {
+                var room = new sdk.Room();
+                voice.sfuRoom = room;
+                room.on('trackSubscribed', function (track, publication, participant) {
+                  var peerId =
+                    participant && participant.identity ? String(participant.identity) : 'sfu';
+                  var stream =
+                    track && track.mediaStreamTrack ? new MediaStream([track.mediaStreamTrack]) : null;
+                  if (!stream || !state.voice) return;
+                  state.remoteStreams[peerId] = stream;
+                  attachVoiceAnalyser(peerId, stream);
+                  renderVoicePanel();
+                });
+                room.on('participantDisconnected', function (participant) {
+                  if (!participant || !participant.identity) return;
+                  closeVoicePeer(String(participant.identity));
+                  renderVoicePanel();
+                });
+                room.on('disconnected', function () {
+                  if (state.voice === voice) {
+                    voice.sfu = { status: 'mesh' };
+                    renderVoicePanel();
+                  }
+                });
+                room
+                  .connect(data.url, data.token)
+                  .then(function () {
+                    if (state.voice !== voice) {
+                      try {
+                        room.disconnect();
+                      } catch (error) {
+                        /* ignore */
+                      }
+                      return;
+                    }
+                    voice.sfu = {
+                      status: 'connected',
+                      token: data.token,
+                      url: data.url,
+                      room: data.room,
+                      canPublish: !!data.canPublish,
+                    };
+                    if (data.canPublish && voice.localStream && room.localParticipant) {
+                      voice.localStream.getTracks().forEach(function (track) {
+                        try {
+                          room.localParticipant.publishTrack(track);
+                        } catch (error) {
+                          /* publish errors leave mesh audio active */
+                        }
+                      });
+                    }
+                    renderVoicePanel();
+                  })
+                  .catch(function () {
+                    if (state.voice === voice) {
+                      voice.sfu = { status: 'mesh' };
+                      renderVoicePanel();
+                    }
+                  });
+              } catch (error) {
+                voice.sfu = { status: 'mesh' };
+                renderVoicePanel();
+              }
+            })
+            .catch(function () {
+              if (state.voice !== voice) return;
+              voice.sfu = {
+                status: 'sdk-missing',
+                token: data.token,
+                url: data.url,
+                room: data.room,
+                canPublish: !!data.canPublish,
+              };
+              renderVoicePanel();
+            });
+          return;
+        })
+        .catch(function () {
+          if (state.voice !== voice) return;
+          voice.sfu = { status: 'mesh' };
+          renderVoicePanel();
+        });
     }
 
     function sendSocket(payload) {
@@ -2183,6 +2933,10 @@
         var entry = findDmEntry(dmId);
         return entry && entry.dm ? dmTitle(entry.dm) : 'Direct call';
       }
+      if (String(roomId).indexOf('hangout:') === 0) {
+        var hangout = findHangout(String(roomId).slice(8));
+        return hangout ? hangout.name || 'Hangout' : 'Hangout';
+      }
       var found = findChannel(roomId);
       if (found && found.channel) return '#' + (found.channel.name || 'voice');
       return 'Voice room';
@@ -2190,6 +2944,7 @@
 
     function closeVoicePeer(peerId) {
       if (!state.voice) return;
+      detachVoiceAnalyser(peerId);
       var pc = state.voice.pcs[peerId];
       if (pc) {
         try {
@@ -2211,6 +2966,13 @@
     function cleanupLocalVoice() {
       var voice = state.voice;
       if (voice) {
+        if (voice.sfuRoom) {
+          try {
+            voice.sfuRoom.disconnect();
+          } catch (error) {
+            /* ignore */
+          }
+        }
         Object.keys(voice.pcs || {}).forEach(function (peerId) {
           try {
             var pc = voice.pcs[peerId];
@@ -2236,6 +2998,15 @@
           state.call = { incoming: null, active: false, dmId: null, roomId: null };
         }
       }
+      Object.keys(state.remoteStreams || {}).forEach(function (peerId) {
+        detachVoiceAnalyser(peerId);
+        delete state.remoteStreams[peerId];
+      });
+      stopSpeakingAudio();
+      state.soundboard.open = false;
+      state.soundboard.sounds = [];
+      state.soundboard.error = null;
+      state.soundboard.roomId = null;
       state.voice = null;
       state.pendingVoiceJoin = null;
     }
@@ -2259,6 +3030,7 @@
         stream.getAudioTracks().forEach(function (track) {
           track.enabled = !voice.muted;
         });
+        if (state.user && state.user.id) attachVoiceAnalyser(state.user.id, stream);
       } catch (error) {
         voice.muted = true;
         if (state.voice === voice) {
@@ -2326,6 +3098,7 @@
             ? event.streams[0]
             : new MediaStream([event.track]);
         state.remoteStreams[peerId] = stream;
+        attachVoiceAnalyser(peerId, stream);
         if (state.voice) {
           var room = voicePresenceFor(state.voice.roomId);
           if (!room[peerId]) room[peerId] = { userId: peerId };
@@ -2470,6 +3243,8 @@
         pcs: {},
         candidates: {},
         peers: [],
+        sfu: { status: 'mesh' },
+        sfuRoom: null,
       };
       var myId = state.user ? state.user.id : '';
       var room = voicePresenceFor(roomId);
@@ -2505,6 +3280,7 @@
       await ensureLocalMedia(expected, false);
       var voice = state.voice;
       if (!voice || voice !== expected || voice.roomId !== roomId) return;
+      startSfuJoin(voice, roomId, kind);
       peers.forEach(function (peerId) {
         voicePeerConnection(peerId);
         if (myId && myId < peerId) startVoiceOffer(peerId);
@@ -2806,6 +3582,8 @@
       if (active) roomId = active.roomId;
       else if (state.view === 'guild' && channel && (channel.type === 'voice' || channel.type === 'stage')) {
         roomId = channel.id;
+      } else if (state.view === 'hangouts' && state.activeHangoutId) {
+        roomId = 'hangout:' + state.activeHangoutId;
       }
       if (!roomId) {
         panel.hidden = true;
@@ -2819,7 +3597,13 @@
       var title = el(
         'div',
         'voice-title',
-        (kind === 'dm' ? 'Call · ' : kind === 'stage' ? 'Stage · ' : 'Voice · ') + voiceRoomTitle(roomId),
+        (kind === 'dm'
+          ? 'Call · '
+          : kind === 'stage'
+            ? 'Stage · '
+            : kind === 'hangout'
+              ? 'Hangout · '
+              : 'Voice · ') + voiceRoomTitle(roomId),
       );
       head.appendChild(title);
       var controls = el('div', 'voice-controls');
@@ -2841,6 +3625,18 @@
         screenBtn.type = 'button';
         screenBtn.setAttribute('data-voice-screen', '');
         controls.appendChild(screenBtn);
+        if (soundboardAvailable(roomId)) {
+          var boardBtn = el(
+            'button',
+            'voice-model' +
+              (state.soundboard.open && state.soundboard.roomId === roomId ? ' on' : ''),
+            'Soundboard',
+          );
+          boardBtn.type = 'button';
+          boardBtn.setAttribute('data-soundboard-toggle', '');
+          boardBtn.setAttribute('aria-label', 'Soundboard');
+          controls.appendChild(boardBtn);
+        }
         if (active.kind === 'stage') {
           if (active.stageRole === 'listener') {
             var handBtn = el('button', 'voice-model' + (active.handRaised ? ' on' : ''), active.handRaised ? 'Lower hand' : 'Raise hand');
@@ -2851,20 +3647,64 @@
           var roleText = active.stageRole === 'speaker' ? 'Speaker' : active.stageRole === 'listener' ? 'Listener' : 'Stage';
           controls.appendChild(el('span', 'voice-hint', roleText));
         }
-        var leaveBtn = el('button', 'voice-model leave', active.kind === 'dm' ? 'End call' : 'Leave');
+        if (active.sfu && active.sfu.status === 'connected') {
+          controls.appendChild(el('span', 'voice-hint live', 'SFU'));
+        }
+        var leaveBtn = el(
+          'button',
+          'voice-model leave',
+          active.kind === 'dm' || active.kind === 'hangout' ? 'End call' : 'Leave',
+        );
         leaveBtn.type = 'button';
         leaveBtn.setAttribute('data-voice-leave', roomId);
         controls.appendChild(leaveBtn);
       } else {
-        var joinBtn = el('button', 'voice-model', kind === 'stage' ? 'Join stage' : 'Join voice');
+        var joinBtn = el(
+          'button',
+          'voice-model',
+          kind === 'stage' ? 'Join stage' : kind === 'hangout' ? 'Join call' : 'Join voice',
+        );
         joinBtn.type = 'button';
         joinBtn.setAttribute('data-voice-join', roomId);
         controls.appendChild(joinBtn);
       }
       head.appendChild(controls);
       panel.appendChild(head);
+      if (joined && soundboardAvailable(roomId) && state.soundboard.open && state.soundboard.roomId === roomId) {
+        var board = el('div', 'voice-soundboard');
+        board.appendChild(el('div', 'soundboard-panel-title', 'Server soundboard'));
+        if (state.soundboard.loading) {
+          board.appendChild(el('div', 'channel-empty', 'Loading sounds…'));
+        } else if (state.soundboard.error) {
+          board.appendChild(el('div', 'channel-empty', state.soundboard.error));
+        } else if (!state.soundboard.sounds.length) {
+          board.appendChild(el('div', 'channel-empty', 'No sounds in this server yet.'));
+        } else {
+          var boardGrid = el('div', 'soundboard-grid');
+          state.soundboard.sounds.forEach(function (sound) {
+            if (!sound || !sound.id) return;
+            var play = el('button', 'soundboard-sound', '🔊 ' + (sound.name || 'Sound'));
+            play.type = 'button';
+            play.setAttribute('data-soundboard-play', sound.id);
+            play.title = 'Play ' + (sound.name || 'sound');
+            boardGrid.appendChild(play);
+          });
+          board.appendChild(boardGrid);
+        }
+        panel.appendChild(board);
+      }
+      if (joined && active && active.sfu && active.sfu.status === 'sdk-missing') {
+        panel.appendChild(
+          el(
+            'div',
+            'voice-sfu-note',
+            'SFU voice is configured on this server. This web client uses mesh voice because the LiveKit browser SDK is not loaded.',
+          ),
+        );
+      }
       var ids = Object.keys(room);
       if (joined && state.user && ids.indexOf(state.user.id) === -1) ids.unshift(state.user.id);
+      var speakingNames = [];
       if (ids.length) {
         var participants = el('div', 'voice-participants');
         ids.sort(function (a, b) {
@@ -2877,10 +3717,20 @@
           var isSelf = state.user && userId === state.user.id;
           if (!joined && isSelf) return;
           var user = voiceUserFor(userId);
-          var chip = el('span', 'voice-participant' + (isSelf ? ' self' : ''));
+          var speakingNow = joined && !!(state.speaking && state.speaking[userId]);
+          if (speakingNow) speakingNames.push(user ? memberLabel(user) : 'User');
+          var chip = el(
+            'span',
+            'voice-participant' + (isSelf ? ' self' : '') + (speakingNow ? ' speaking' : ''),
+          );
           chip.setAttribute('data-voice-user', userId);
           if (info.handRaised) chip.appendChild(el('span', 'v-hand', '✋'));
           chip.appendChild(el('span', 'v-name', (user ? memberLabel(user) : 'User') + (isSelf ? ' (you)' : '')));
+          var speakDot = el('span', 'v-speaking-dot', '●');
+          speakDot.hidden = !speakingNow;
+          speakDot.title = 'Speaking';
+          speakDot.setAttribute('aria-label', 'Speaking');
+          chip.appendChild(speakDot);
           if (active && active.kind === 'stage') {
             var role = info.stageRole === 'speaker' ? 'Speaker' : info.stageRole === 'listener' ? 'Listener' : '';
             if (role) chip.appendChild(el('span', 'v-role', role));
@@ -2910,6 +3760,9 @@
           participants.appendChild(chip);
         });
         panel.appendChild(participants);
+      }
+      if (joined && speakingNames.length) {
+        panel.appendChild(el('div', 'voice-speaking-summary', 'Speaking: ' + speakingNames.join(', ')));
       }
       if (joined) {
         var media = el('div', 'voice-media');
@@ -3191,6 +4044,15 @@
             updateMemberStatus(entry.userId, entry.status || 'online');
           });
         }
+        if (Array.isArray(data.voice)) {
+          data.voice.forEach(function (entry) {
+            if (!entry || !entry.channelId || !entry.userId) return;
+            var room = voicePresenceFor(entry.channelId);
+            room[entry.userId] = Object.assign({}, room[entry.userId] || {}, entry);
+          });
+          renderChannels();
+          renderVoicePanel();
+        }
         return;
       }
       if (data.type === 'presence') {
@@ -3216,6 +4078,21 @@
         removeMessage(data.messageId, data.channelId);
         if (data.channelId && data.latestAt !== undefined) {
           state.channelMeta[data.channelId] = data.latestAt;
+        }
+        return;
+      }
+      if (data.type === 'hangout:message') {
+        if (data.message) {
+          if (data.message.author) rememberAuthor(data.message.author);
+          if (state.view === 'hangouts' && state.activeHangoutId === data.hangoutId) {
+            upsertHangoutMessage(data.message, true);
+          } else {
+            var hangoutAuthor = data.message.author || {};
+            notifyIncoming(
+              memberLabel(hangoutAuthor),
+              String(data.message.content || '').slice(0, 100) || 'New message',
+            );
+          }
         }
         return;
       }
@@ -3419,7 +4296,13 @@
         return;
       }
       if (data.type === 'voice:soundboard') {
-        if (data.sound && data.sound.url) {
+        if (
+          data.sound &&
+          data.sound.url &&
+          state.voice &&
+          state.voice.roomId === data.channelId &&
+          !state.voice.deafened
+        ) {
           try {
             var soundClip = new Audio(safeUrl(data.sound.url));
             var soundPlay = soundClip.play();
@@ -3555,6 +4438,35 @@
       var mediaIds = state.uploads.map(function (item) {
         return item.id;
       });
+      if (state.view === 'hangouts') {
+        if (!state.activeHangoutId) {
+          setComposerHint('Pick or start a hangout to type.', true);
+          return;
+        }
+        if (!content.trim()) {
+          setComposerHint('Write a message first.', true);
+          return;
+        }
+        setComposerHint('Sending…', false);
+        try {
+          var hangoutResult = await api(
+            '/api/hangouts/' + encodeURIComponent(state.activeHangoutId) + '/messages',
+            { method: 'POST', body: { content: content } },
+          );
+          input.value = '';
+          state.uploads = [];
+          renderUploads();
+          setComposerHint('', false);
+          if (hangoutResult && hangoutResult.message) upsertHangoutMessage(hangoutResult.message, true);
+        } catch (error) {
+          if (error.status === 401) {
+            window.location.href = '/login';
+            return;
+          }
+          setComposerHint(error.message || 'Could not send the message.', true);
+        }
+        return;
+      }
       if (state.view === 'dms') {
         if (!state.activeDmId) {
           setComposerHint('Pick a conversation to start typing.', true);
@@ -3785,6 +4697,49 @@
           showFriendsView();
           return;
         }
+        var hangoutsView = target.closest('[data-view-hangouts]');
+        if (hangoutsView && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+          event.preventDefault();
+          showHangoutsView();
+          return;
+        }
+        var hangoutNew = target.closest('[data-hangout-new]');
+        if (hangoutNew) {
+          event.preventDefault();
+          state.hangoutCreateOpen = !state.hangoutCreateOpen;
+          if (state.hangoutCreateOpen && !state.friendsLoaded) loadFriends();
+          renderChannels();
+          var hangoutNameInput = $('[data-hangout-name]');
+          if (hangoutNameInput) hangoutNameInput.focus();
+          return;
+        }
+        var hangoutCancel = target.closest('[data-hangout-cancel]');
+        if (hangoutCancel) {
+          event.preventDefault();
+          state.hangoutCreateOpen = false;
+          state.hangoutCreateName = '';
+          state.hangoutCreateMembers = {};
+          renderChannels();
+          return;
+        }
+        var hangoutLink = target.closest('[data-hangout-id]');
+        if (hangoutLink && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
+          event.preventDefault();
+          openHangout(hangoutLink.getAttribute('data-hangout-id'));
+          return;
+        }
+        var soundboardToggle = target.closest('[data-soundboard-toggle]');
+        if (soundboardToggle) {
+          event.preventDefault();
+          toggleSoundboard();
+          return;
+        }
+        var soundboardPlay = target.closest('[data-soundboard-play]');
+        if (soundboardPlay) {
+          event.preventDefault();
+          playSoundboardSound(soundboardPlay.getAttribute('data-soundboard-play'));
+          return;
+        }
         var dmLink = target.closest('[data-dm-id]');
         if (dmLink && !event.metaKey && !event.ctrlKey && !event.shiftKey) {
           event.preventDefault();
@@ -3895,6 +4850,25 @@
         if (form && form.closest && form.closest('[data-message-edit-form]')) {
           event.preventDefault();
           saveEditingMessage();
+          return;
+        }
+        if (form && form.closest && form.closest('[data-hangout-create-form]')) {
+          event.preventDefault();
+          createHangout();
+        }
+      });
+
+      document.addEventListener('input', function (event) {
+        var target = event.target;
+        if (target && target.matches && target.matches('[data-hangout-name]')) {
+          state.hangoutCreateName = target.value;
+        }
+      });
+
+      document.addEventListener('change', function (event) {
+        var target = event.target;
+        if (target && target.matches && target.matches('[data-hangout-friend]')) {
+          state.hangoutCreateMembers[target.value] = !!target.checked;
         }
       });
 
@@ -4002,6 +4976,7 @@
       var wantedDm = bootParams.get('dm');
       var wantedView = bootParams.get('view');
       var target = pickInitialTarget();
+      var wantedHangout = bootParams.get('hangout');
       if (wantedDm) {
         state.view = 'dms';
         state.activeDmId = wantedDm;
@@ -4009,6 +4984,9 @@
         state.view = 'dms';
       } else if (wantedView === 'friends') {
         state.view = 'friends';
+      } else if (wantedView === 'hangouts') {
+        state.view = 'hangouts';
+        if (wantedHangout) state.activeHangoutId = wantedHangout;
       }
       renderAll();
       if (state.view === 'dms') {
@@ -4032,6 +5010,18 @@
       } else if (state.view === 'friends') {
         await loadFriends();
         renderAll();
+      } else if (state.view === 'hangouts') {
+        var hangoutJobs = [];
+        if (!state.hangoutsLoaded) hangoutJobs.push(loadHangouts());
+        if (!state.friendsLoaded) hangoutJobs.push(loadFriends());
+        if (hangoutJobs.length) await Promise.all(hangoutJobs);
+        if (state.view === 'hangouts') {
+          renderAll();
+          if (state.activeHangoutId) {
+            if (findHangout(state.activeHangoutId)) openHangout(state.activeHangoutId, false);
+            else state.activeHangoutId = null;
+          }
+        }
       } else if (state.activeChannelId) {
         markRead(state.activeChannelId);
         if (!target.loaded) await loadMessages(state.activeChannelId);

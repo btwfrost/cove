@@ -442,6 +442,7 @@ pub(crate) async fn create_post(
         );
     }
     match enforce_automod(
+        &state,
         &pool,
         &channel.guild_id,
         &channel.id,
@@ -505,7 +506,16 @@ pub(crate) async fn create_post(
         return db_fail(db_error, "forum post insert");
     }
     crate::insights::bump_once(&pool, "first_message", &user_id, true).await;
-    deliver_mentions(&pool, &channel, &user_id, &id, &content, time as i64).await;
+    deliver_mentions(
+        &state,
+        &pool,
+        &channel,
+        &user_id,
+        &id,
+        &content,
+        time as i64,
+    )
+    .await;
     let row = match load_message(&pool, &id).await {
         Ok(Some(row)) => row,
         Ok(None) => {
@@ -647,6 +657,7 @@ pub(crate) async fn update_meta(
         };
         let combined = format!("{title}\n{}", row.content);
         match enforce_automod(
+            &state,
             &pool,
             &channel.guild_id,
             &channel.id,

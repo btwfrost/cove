@@ -377,6 +377,8 @@ pub(crate) async fn set_role(
         Some(&note),
     )
     .await;
+    crate::realtime_bridge::evict_denied_voice(&state, &pool, &guild_id, None, Some(&user_id))
+        .await;
     let bits = match permissions_for(&pool, &guild_id, &user_id).await {
         Ok(value) => value.map(|access| access.bits),
         Err(db_error) => return db_fail(db_error, "member permission lookup"),
@@ -438,6 +440,7 @@ pub(crate) async fn kick(
             Ok(value) => value,
             Err(db_error) => return db_fail(db_error, "target name lookup"),
         };
+    let captured = crate::realtime_bridge::capture_guild_voice(&state, &pool, &guild_id).await;
     if let Err(db_error) =
         sqlx::query("DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2")
             .bind(&guild_id)
@@ -467,6 +470,7 @@ pub(crate) async fn kick(
     {
         return db_fail(db_error, "member role cleanup");
     }
+    crate::realtime_bridge::leave_user_captured(&state, &captured, &user_id);
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -543,6 +547,10 @@ pub(crate) async fn timeout(
     .await;
     if let Err(db_error) = changed {
         return db_fail(db_error, "timeout transaction");
+    }
+    if until.is_some() {
+        crate::realtime_bridge::evict_user_from_guild_voice(&state, &pool, &guild_id, &user_id)
+            .await;
     }
     let reason = match body.get("reason") {
         Some(Value::String(text)) => {
@@ -685,6 +693,7 @@ pub(crate) async fn ban(
         }
         _ => None,
     };
+    let captured = crate::realtime_bridge::capture_guild_voice(&state, &pool, &guild_id).await;
     let banned = async {
         sqlx::query(
             "INSERT INTO guild_bans (guild_id, user_id, banned_by, reason, created_at)
@@ -734,6 +743,7 @@ pub(crate) async fn ban(
     {
         return db_fail(db_error, "banned member role cleanup");
     }
+    crate::realtime_bridge::leave_user_captured(&state, &captured, &user_id);
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -987,6 +997,7 @@ pub(crate) async fn transfer(
         None,
     )
     .await;
+    crate::realtime_bridge::evict_denied_voice(&state, &pool, &guild_id, None, None).await;
     let guild = match guild_payload(&pool, &guild_id, &actor_id).await {
         Ok(Some(guild)) => guild,
         Ok(None) => return error(StatusCode::NOT_FOUND, "Server not found."),

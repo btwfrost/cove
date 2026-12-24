@@ -343,7 +343,7 @@ fn render_avatar(user: &User, size: &str) -> String {
 
 fn render_guild_rail(shell: &AppShell) -> String {
     let mut out = String::from(
-        "<nav class=\"guild-rail\" aria-label=\"Servers\" data-guild-rail>\n  <a class=\"rail-home\" href=\"/app\" title=\"Home\" aria-label=\"Home\" data-view-guild>C</a>\n  <button class=\"rail-home rail-dm\" type=\"button\" title=\"Direct messages\" aria-label=\"Direct messages\" data-view-dms>✉</button>\n  <div class=\"rail-divider\"></div>\n",
+        "<nav class=\"guild-rail\" aria-label=\"Servers\" data-guild-rail>\n  <a class=\"rail-home\" href=\"/app\" title=\"Home\" aria-label=\"Home\" data-view-guild>C</a>\n  <button class=\"rail-home rail-dm\" type=\"button\" title=\"Direct messages\" aria-label=\"Direct messages\" data-view-dms>✉</button>\n  <button class=\"rail-home rail-hangout\" type=\"button\" title=\"Hangouts\" aria-label=\"Hangouts\" data-view-hangouts>🎉</button>\n  <div class=\"rail-divider\"></div>\n",
     );
     let active_id = shell.active_guild.as_ref().map(|guild| guild.id.as_str());
     for guild in &shell.guilds {
@@ -434,6 +434,7 @@ fn render_channel_sidebar(shell: &AppShell) -> String {
     <button type=\"button\" class=\"sidebar-nav-button active\" data-view-guild>Servers</button>
     <button type=\"button\" class=\"sidebar-nav-button\" data-view-dms>Direct messages</button>
     <button type=\"button\" class=\"sidebar-nav-button\" data-view-friends>Friends</button>
+    <button type=\"button\" class=\"sidebar-nav-button\" data-view-hangouts>Hangouts</button>
   </div>
   <div class=\"channel-scroll\">
     <div class=\"channel-section-title\"><span data-channel-section-title>Channels</span></div>

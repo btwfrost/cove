@@ -209,6 +209,7 @@ pub(crate) async fn order(
         Some(&format!("{} made roles", ids.len())),
     )
     .await;
+    crate::realtime_bridge::evict_denied_voice(&state, &pool, &guild_id, None, None).await;
     Json(json!({ "ok": true, "ids": ids })).into_response()
 }
 
@@ -316,6 +317,7 @@ pub(crate) async fn update(
         None,
     )
     .await;
+    crate::realtime_bridge::evict_denied_voice(&state, &pool, &guild_id, None, None).await;
     let used: i64 = match sqlx::query_scalar(
         "SELECT COUNT(*) FROM guild_member_roles WHERE guild_id = $1 AND role_id = $2",
     )
@@ -377,6 +379,7 @@ pub(crate) async fn delete(
         None,
     )
     .await;
+    crate::realtime_bridge::evict_denied_voice(&state, &pool, &guild_id, None, None).await;
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -456,6 +459,8 @@ pub(crate) async fn set_member_roles(
         Some(&note),
     )
     .await;
+    crate::realtime_bridge::evict_denied_voice(&state, &pool, &guild_id, None, Some(&user_id))
+        .await;
     Json(json!({ "ok": true, "roleIds": wanted })).into_response()
 }
 

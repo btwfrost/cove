@@ -222,6 +222,7 @@ pub(crate) async fn forward(
         Err(db_error) => return db_fail(db_error, "forward new member pause"),
     }
     match enforce_automod(
+        &state,
         &pool,
         &target.guild_id,
         &target.id,

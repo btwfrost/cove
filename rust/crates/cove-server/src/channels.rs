@@ -603,6 +603,16 @@ pub(crate) async fn put_permissions(
     if let Err(db_error) = save_override(&pool, &channel.id, &role_id, allow, deny).await {
         return db_fail(db_error, "override save");
     }
+    if is_voice_like(&channel.kind) {
+        crate::realtime_bridge::evict_denied_voice(
+            &state,
+            &pool,
+            &channel.guild_id,
+            Some(&channel.id),
+            None,
+        )
+        .await;
+    }
     Json(json!({
         "override": { "roleId": role_id, "allow": allow_names, "deny": deny_names },
     }))
@@ -687,6 +697,14 @@ pub(crate) async fn delete_channel(
         Ok(value) => value,
         Err(db_error) => return db_fail(db_error, "channel name lookup"),
     };
+    let captured = if is_voice_like(&channel.kind) {
+        Some(
+            crate::realtime_bridge::capture_voice_channel(&state, &channel.id, &channel.guild_id)
+                .await,
+        )
+    } else {
+        None
+    };
     let removed = async {
         sqlx::query(
             "UPDATE guild_events
@@ -709,6 +727,9 @@ pub(crate) async fn delete_channel(
     .await;
     if let Err(db_error) = removed {
         return db_fail(db_error, "channel delete");
+    }
+    if let Some(capture) = &captured {
+        crate::realtime_bridge::clear_voice_channel(&state, capture);
     }
     audit_log(
         &pool,

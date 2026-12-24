@@ -1,7 +1,8 @@
 //! Channel messages, reactions, reaction roles and pins, ported from Node
 //! `routes/messages/*`, `messagePage.mjs`, `channelDelivery.mjs` and
 //! `api/messages.mjs`. Channel realtime broadcasts run through the local Rust
-//! hub; push delivery, bot slash commands and metrics counters stay in Node.
+//! hub and mention pushes use the shared Web Push helper; bot slash commands
+//! and metrics counters stay in Node.
 
 use crate::access::{
     channel_access, channel_allows, channel_for, is_blocked_either, member_timeout,
@@ -1053,6 +1054,7 @@ pub(crate) async fn send(
         );
     }
     match enforce_automod(
+        &state,
         &pool,
         &channel.guild_id,
         &channel.id,
@@ -1266,7 +1268,16 @@ pub(crate) async fn send(
             tracing::warn!(%db_error, "sticker use count failed");
         }
     }
-    deliver_mentions(&pool, &channel, &user_id, &id, &content, time as i64).await;
+    deliver_mentions(
+        &state,
+        &pool,
+        &channel,
+        &user_id,
+        &id,
+        &content,
+        time as i64,
+    )
+    .await;
     let fresh = match load_message(&pool, &id).await {
         Ok(Some(row)) => row,
         Ok(None) => {
@@ -1312,9 +1323,53 @@ pub(crate) async fn send(
     (StatusCode::CREATED, Json(json!({ "message": message }))).into_response()
 }
 
-/// Node `deliverChannelMentions`: writes inbox mention rows. Push delivery
-/// stays in the Node worker.
+/// Node `notificationLevel`: channel row wins over server row, expired rows
+/// are ignored, and no active row means `all`.
+async fn notification_level(
+    pool: &PgPool,
+    user_id: &str,
+    guild_id: &str,
+    channel_id: &str,
+    at: i64,
+) -> String {
+    if user_id.is_empty() || guild_id.is_empty() {
+        return "all".to_string();
+    }
+    let rows: Vec<(String, String, Option<i64>)> = sqlx::query_as(
+        "SELECT channel_id, level, expires_at FROM notification_prefs
+          WHERE user_id = $1 AND guild_id = $2",
+    )
+    .bind(user_id)
+    .bind(guild_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    pick_notification_level(&rows, channel_id, at)
+}
+
+fn pick_notification_level(
+    rows: &[(String, String, Option<i64>)],
+    channel_id: &str,
+    at: i64,
+) -> String {
+    let active = |expires_at: Option<i64>| expires_at.is_none_or(|value| value > at);
+    if let Some((_, level, expires_at)) = rows.iter().find(|(id, _, _)| id == channel_id) {
+        if active(*expires_at) {
+            return level.clone();
+        }
+    }
+    if let Some((_, level, expires_at)) = rows.iter().find(|(id, _, _)| id.is_empty()) {
+        if active(*expires_at) {
+            return level.clone();
+        }
+    }
+    "all".to_string()
+}
+
+/// Node `deliverChannelMentions`: writes inbox mention rows and pushes to
+/// mentioned people who have no open socket.
 pub(crate) async fn deliver_mentions(
+    state: &AppState,
     pool: &PgPool,
     channel: &crate::access::Channel,
     author_id: &str,
@@ -1326,6 +1381,27 @@ pub(crate) async fn deliver_mentions(
     if handles.is_empty() {
         return;
     }
+    let author_name: String = match sqlx::query_as::<_, (String, String)>(
+        "SELECT username, display_name FROM users WHERE id = $1",
+    )
+    .bind(author_id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(Some((username, display_name))) => {
+            if display_name.is_empty() {
+                username
+            } else {
+                display_name
+            }
+        }
+        _ => "Someone".to_string(),
+    };
+    let push_body = if content.is_empty() {
+        "Sent a file.".to_string()
+    } else {
+        truncate_utf16(content, 80)
+    };
     let candidates: Vec<String> = match sqlx::query_scalar(
         "SELECT u.id
            FROM guild_members gm
@@ -1379,6 +1455,24 @@ pub(crate) async fn deliver_mentions(
         {
             tracing::warn!(%db_error, "mention row failed");
         }
+        if notification_level(pool, &person, &channel.guild_id, &channel.id, at).await == "none" {
+            continue;
+        }
+        if state.realtime_hub().has_sockets(&person) {
+            continue;
+        }
+        let notice = crate::push::PushNotice {
+            title: author_name.clone(),
+            body: push_body.clone(),
+            url: format!("/g/{}/{}", channel.guild_id, channel.id),
+            tag: format!("mention-{message_id}"),
+        };
+        let pool = pool.clone();
+        let target = person.clone();
+        tokio::spawn(async move {
+            let sent = crate::push::notify_user(&pool, &target, notice).await;
+            tracing::info!(user_id = %target, sent, "mention push");
+        });
     }
 }
 
@@ -1479,6 +1573,7 @@ pub(crate) async fn edit(
         Err(db_error) => return db_fail(db_error, "bot lookup"),
     };
     match enforce_automod(
+        &state,
         &pool,
         &channel.guild_id,
         &channel.id,
@@ -2314,6 +2409,22 @@ mod tests {
             mention_handles("hi @Ada @ada @everyone @bob-1 and mail a@bc"),
             vec!["ada".to_string(), "bob-1".to_string(), "bc".to_string()]
         );
+    }
+
+    #[test]
+    fn notification_level_channel_row_wins_and_expiry_falls_back() {
+        let rows = vec![
+            (String::new(), "none".to_string(), None),
+            ("c1".to_string(), "mentions".to_string(), Some(200)),
+            ("c2".to_string(), "none".to_string(), Some(50)),
+        ];
+        assert_eq!(pick_notification_level(&rows, "c1", 100), "mentions");
+        // Expired channel row falls back to the server-level row.
+        assert_eq!(pick_notification_level(&rows, "c1", 300), "none");
+        assert_eq!(pick_notification_level(&rows, "c2", 100), "none");
+        assert_eq!(pick_notification_level(&rows, "c3", 100), "none");
+        let empty: Vec<(String, String, Option<i64>)> = Vec::new();
+        assert_eq!(pick_notification_level(&empty, "c1", 100), "all");
     }
 
     #[test]

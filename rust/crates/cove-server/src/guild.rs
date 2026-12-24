@@ -820,6 +820,7 @@ pub(crate) async fn delete(
             "Only the owner can delete this server.",
         );
     }
+    let captured = crate::realtime_bridge::capture_guild_voice(&state, &pool, &guild_id).await;
     if let Err(db_error) = sqlx::query("DELETE FROM guilds WHERE id = $1")
         .bind(&guild_id)
         .execute(&pool)
@@ -827,6 +828,7 @@ pub(crate) async fn delete(
     {
         return db_fail(db_error, "guild delete");
     }
+    crate::realtime_bridge::clear_captured_guild(&state, &captured);
     Json(json!({ "ok": true })).into_response()
 }
 
@@ -871,6 +873,7 @@ pub(crate) async fn leave(
         .filter(|(_, is_bot)| !*is_bot)
         .map(|(id, _)| id)
         .collect();
+    let captured = crate::realtime_bridge::capture_guild_voice(&state, &pool, &guild_id).await;
     if people.len() <= 1 {
         if let Err(db_error) = sqlx::query("DELETE FROM guilds WHERE id = $1")
             .bind(&guild_id)
@@ -879,6 +882,7 @@ pub(crate) async fn leave(
         {
             return db_fail(db_error, "guild delete on leave");
         }
+        crate::realtime_bridge::clear_captured_guild(&state, &captured);
     } else {
         let left = async {
             sqlx::query("DELETE FROM guild_members WHERE guild_id = $1 AND user_id = $2")
@@ -913,6 +917,7 @@ pub(crate) async fn leave(
         if let Err(db_error) = left {
             return db_fail(db_error, "guild leave");
         }
+        crate::realtime_bridge::leave_user_captured(&state, &captured, &user_id);
     }
     Json(json!({ "ok": true })).into_response()
 }

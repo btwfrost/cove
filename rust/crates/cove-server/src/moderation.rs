@@ -1730,6 +1730,7 @@ pub(crate) async fn admin_delete_server(
     );
     let detail = format!("Owner @{owner_username}, {members} member(s)");
     let member_ids = crate::realtime_bridge::guild_members(&state, &id).await;
+    let captured = crate::realtime_bridge::capture_guild_voice(&state, &caller.pool, &id).await;
     let at = now_ms() as i64;
     let done = async {
         let mut tx = caller.pool.begin().await?;
@@ -1757,6 +1758,7 @@ pub(crate) async fn admin_delete_server(
     if let Err(db_error) = done {
         return db_fail(db_error, "admin server delete");
     }
+    crate::realtime_bridge::clear_captured_guild(&state, &captured);
     crate::realtime_bridge::send_to_users(
         &state,
         &member_ids,

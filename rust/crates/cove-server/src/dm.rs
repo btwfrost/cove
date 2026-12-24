@@ -5,7 +5,7 @@
 
 use crate::access::{is_blocked_either, signed_user};
 use crate::account::media_url;
-use crate::auth::{error, public_user, take_rate_limit};
+use crate::auth::{error, public_user, take_rate_limit, truncate_utf16};
 use crate::gif::fetch_gif;
 use crate::guild::db_fail;
 use crate::media::{query_value, save_gif_media};
@@ -1908,6 +1908,17 @@ pub(crate) async fn send_message(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    let sender_name = if display_name.is_empty() {
+        author_value
+            .get("username")
+            .and_then(Value::as_str)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("Someone")
+            .to_string()
+    } else {
+        display_name.clone()
+    };
+    let push_body = truncate_utf16(&content, 80);
     let lower_content = content.to_lowercase();
     let map = match media_map(&pool, &media_ids).await {
         Ok(map) => map,
@@ -2004,6 +2015,7 @@ pub(crate) async fn send_message(
                 });
             let muted = level == "none";
             let silent = muted || !sound || (level == "mentions" && !mentioned);
+            let push_wanted = !muted && sound && (level != "mentions" || mentioned);
             crate::realtime_bridge::send_to_user(
                 &state,
                 &member_id,
@@ -2017,6 +2029,24 @@ pub(crate) async fn send_message(
                     "silent": silent,
                 }),
             );
+            if member_id != user_id && push_wanted && !state.realtime_hub().has_sockets(&member_id)
+            {
+                let title = match dm.name.as_deref().filter(|value| !value.is_empty()) {
+                    Some(name) => format!("{sender_name} · {name}"),
+                    None => sender_name.clone(),
+                };
+                let notice = crate::push::PushNotice {
+                    title,
+                    body: push_body.clone(),
+                    url: format!("/dm/{}", dm.id),
+                    tag: format!("dm-{}", dm.id),
+                };
+                let pool = pool.clone();
+                let target = member_id.clone();
+                tokio::spawn(async move {
+                    crate::push::notify_user(&pool, &target, notice).await;
+                });
+            }
         }
     } else {
         let base = json!({
@@ -2046,6 +2076,19 @@ pub(crate) async fn send_message(
                 }
             } else {
                 crate::realtime_bridge::send_to_user(&state, &peer_id, &base);
+                if !state.realtime_hub().has_sockets(&peer_id) {
+                    let notice = crate::push::PushNotice {
+                        title: sender_name.clone(),
+                        body: push_body.clone(),
+                        url: format!("/dm/{}", dm.id),
+                        tag: format!("dm-{}", dm.id),
+                    };
+                    let pool = pool.clone();
+                    let target = peer_id.clone();
+                    tokio::spawn(async move {
+                        crate::push::notify_user(&pool, &target, notice).await;
+                    });
+                }
             }
         }
     }
@@ -2509,6 +2552,27 @@ pub(crate) async fn create_group(
         }
         Err(db_error) => return db_fail(db_error, "group reload"),
     };
+    let creator_name = display_name_of(&pool, &user_id).await;
+    let added_body = match dm.name.as_deref().filter(|value| !value.is_empty()) {
+        Some(name) => format!("Added you to {name}."),
+        None => "Started a group message with you.".to_string(),
+    };
+    for target in &user_ids {
+        if state.realtime_hub().has_sockets(target) {
+            continue;
+        }
+        let notice = crate::push::PushNotice {
+            title: creator_name.clone(),
+            body: added_body.clone(),
+            url: format!("/dm/{}", dm.id),
+            tag: format!("dm-{}", dm.id),
+        };
+        let pool = pool.clone();
+        let target = target.clone();
+        tokio::spawn(async move {
+            crate::push::notify_user(&pool, &target, notice).await;
+        });
+    }
     match dm_payload(&pool, &dm, &user_id).await {
         Ok(payload) => (StatusCode::CREATED, Json(payload)).into_response(),
         Err(db_error) => db_fail(db_error, "group payload"),
@@ -2806,6 +2870,27 @@ pub(crate) async fn add_group_members(
         Ok(None) => return error(StatusCode::NOT_FOUND, "Conversation not found."),
         Err(db_error) => return db_fail(db_error, "group reload"),
     };
+    let adder_name = display_name_of(&pool, &user_id).await;
+    let added_body = match updated.name.as_deref().filter(|value| !value.is_empty()) {
+        Some(name) => format!("Added you to {name}."),
+        None => "Added you to a group message.".to_string(),
+    };
+    for target in &fresh {
+        if state.realtime_hub().has_sockets(target) {
+            continue;
+        }
+        let notice = crate::push::PushNotice {
+            title: adder_name.clone(),
+            body: added_body.clone(),
+            url: format!("/dm/{}", updated.id),
+            tag: format!("dm-{}", updated.id),
+        };
+        let pool = pool.clone();
+        let target = target.clone();
+        tokio::spawn(async move {
+            crate::push::notify_user(&pool, &target, notice).await;
+        });
+    }
     match dm_payload(&pool, &updated, &user_id).await {
         Ok(payload) => Json(payload).into_response(),
         Err(db_error) => db_fail(db_error, "group payload"),
@@ -3154,6 +3239,13 @@ pub(crate) async fn create_invite(
         Ok(value) => value.unwrap_or(Value::Null),
         Err(db_error) => return db_fail(db_error, "invite inviter lookup"),
     };
+    let inviter_name = inviter
+        .get("displayName")
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .or_else(|| inviter.get("username").and_then(Value::as_str))
+        .unwrap_or("Someone")
+        .to_string();
     let invite = json!({
         "id": id,
         "dmId": dm.id,
@@ -3161,6 +3253,28 @@ pub(crate) async fn create_invite(
         "createdAt": at_i,
         "inviter": inviter,
     });
+    crate::realtime_bridge::send_to_user(
+        &state,
+        &target_id,
+        &json!({ "type": "dm:invite", "invite": &invite }),
+    );
+    if !state.realtime_hub().has_sockets(&target_id) {
+        let body = match dm.name.as_deref().filter(|value| !value.is_empty()) {
+            Some(name) => format!("Invited you to {name}."),
+            None => "Invited you to a group.".to_string(),
+        };
+        let notice = crate::push::PushNotice {
+            title: inviter_name,
+            body,
+            url: "/dm".to_string(),
+            tag: format!("dm-invite-{id}"),
+        };
+        let pool = pool.clone();
+        let target = target_id.clone();
+        tokio::spawn(async move {
+            crate::push::notify_user(&pool, &target, notice).await;
+        });
+    }
     (
         StatusCode::CREATED,
         Json(json!({ "ok": true, "inviteId": id, "invite": invite })),

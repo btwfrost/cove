@@ -58,10 +58,17 @@ SFU, and small calls, continue to work exactly as they do now.
   to 60 tokens per minute per user.
 - The pure minter and verifier live in `server/sfu.mjs` and are covered by
   `scripts/checks/sfu-token.mjs` and the `sfu.mjs` feature check.
-- Not built yet: browser SFU transport (mesh stays the default), SFU webhook
-  handling, LiveKit server API calls for kicks/permission changes, per-region
-  URLs, DM/group token routes and the `SFU_DM` flag. Room and stage caps are
-  unchanged.
+- Rust web UI (not Node React yet): optional browser SFU transport in
+  `rust/crates/cove-web/static/app.js`, with the LiveKit browser SDK bundled at
+  `/assets/livekit-client.js` (Apache-2.0), loaded only when
+  `/api/channels/:id/voice/sfu-token` returns enabled, mesh fallback when no
+  SFU is configured or connecting fails, and the configured `SFU_URL` origin
+  added to the page `connect-src` CSP. Not live-tested against a real LiveKit
+  server yet.
+- Not built yet: SFU transport in the Node React web client (mesh stays the
+  default), SFU webhook handling, LiveKit server API calls for kicks/permission
+  changes, per-region URLs, DM/group token routes and the `SFU_DM` flag. Room
+  and stage caps are unchanged.
 
 ## Recommended architecture
 

@@ -556,7 +556,16 @@ async fn webhook_post(
             kind: "text".to_string(),
             slowmode_seconds: 0,
         };
-        deliver_mentions(&pool, &channel, &sender.actor_id, &id, &content, created_at).await;
+        deliver_mentions(
+            &state,
+            &pool,
+            &channel,
+            &sender.actor_id,
+            &id,
+            &content,
+            created_at,
+        )
+        .await;
     }
     let author = match sqlx::query("SELECT * FROM users WHERE id = $1")
         .bind(&sender.actor_id)
@@ -678,6 +687,7 @@ async fn webhook_edit(
         Err(db_error) => return db_fail(db_error, "webhook screening lookup"),
     }
     match enforce_automod(
+        &state,
         &pool,
         &webhook.guild_id,
         &webhook.channel_id,

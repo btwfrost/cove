@@ -176,6 +176,7 @@ fn action_rank(action: &str) -> u8 {
 /// status and message when AutoMod refuses it, or `None` when it passes.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn enforce_automod(
+    state: &AppState,
     pool: &PgPool,
     guild_id: &str,
     channel_id: &str,
@@ -291,6 +292,10 @@ pub(crate) async fn enforce_automod(
             .bind(at as i64)
             .execute(pool)
             .await?;
+            // Node `automod.mjs` evicts a timed-out member from this server's
+            // voice and stage rooms, like a moderator timeout does.
+            crate::realtime_bridge::evict_user_from_guild_voice(state, pool, guild_id, user_id)
+                .await;
             audit_log_as(
                 pool,
                 guild_id,

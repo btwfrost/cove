@@ -86,6 +86,18 @@ pub fn router() -> Router {
                 )
             }),
         )
+        .route(
+            "/assets/livekit-client.js",
+            get(|| async {
+                (
+                    [(
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static("text/javascript; charset=utf-8"),
+                    )],
+                    assets::LIVEKIT_JS,
+                )
+            }),
+        )
 }
 
 /// A convenience handler for a page fed by a real shell model.
@@ -423,6 +435,7 @@ mod tests {
         for marker in [
             "data-cove-app",
             "data-guild-rail",
+            "data-view-hangouts",
             "data-channel-list",
             "data-chat-header",
             "data-user-panel",

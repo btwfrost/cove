@@ -889,6 +889,82 @@ body[data-theme="glass"] { --bg-rail: #0b1017; --bg-sidebar: #121a24; --bg-chat:
 .voice-hint.live { color: var(--green); }
 .dm-presence-line { font-size: 12px; color: var(--text-dim); margin: 4px 0 0; }
 
+/* ---------- Hangouts, soundboard, speaking and SFU status ---------- */
+.rail-home.rail-hangout { background: linear-gradient(135deg, #f59e0b, #ec4899); }
+.sidebar-nav { flex-wrap: wrap; }
+.sidebar-nav-button { min-width: 44px; }
+.hangout-new { width: calc(100% - 8px); margin: 4px; }
+.hangout-create {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 4px;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(139, 124, 246, 0.09);
+}
+.hangout-create input[type="text"] {
+  width: 100%;
+  background: var(--bg-input);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 7px 8px;
+  font-size: 12px;
+  color: var(--text);
+  outline: none;
+}
+.hangout-create input[type="text"]:focus { border-color: var(--accent); }
+.hangout-friend-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 170px;
+  overflow-y: auto;
+}
+.hangout-friend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-soft);
+  cursor: pointer;
+  padding: 3px 4px;
+  border-radius: 6px;
+}
+.hangout-friend:hover { background: rgba(255, 255, 255, 0.05); }
+.hangout-friend input { accent-color: var(--accent); }
+.hangout-create-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.hangout-create-actions .button { padding: 5px 10px; font-size: 12px; }
+.hangout-row .voice-hint { font-size: 10px; color: var(--text-dim); }
+
+.voice-soundboard {
+  margin-top: 8px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(18, 20, 28, 0.72);
+}
+.soundboard-panel-title { font-size: 11px; font-weight: 700; color: var(--text-soft); margin-bottom: 6px; }
+.soundboard-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+.soundboard-sound {
+  background: var(--bg-input);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--text-soft);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 4px 9px;
+}
+.soundboard-sound:hover { border-color: var(--accent); color: #fff; }
+.voice-participant .v-speaking-dot {
+  color: var(--green);
+  font-size: 9px;
+  line-height: 1;
+}
+.voice-speaking-summary { margin-top: 6px; font-size: 11px; color: var(--green); }
+.voice-sfu-note { margin-top: 6px; font-size: 10px; color: var(--text-dim); }
+
 .toast-stack {
   position: fixed;
   right: 18px;

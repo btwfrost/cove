@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const MAX_PARTICIPANTS: usize = 8;
@@ -79,15 +79,48 @@ struct VoiceInner {
     rooms: BTreeMap<String, Vec<(String, Seat)>>,
 }
 
+/// Raw notice handed to the server-side Web Push sender for an offline call
+/// target. The realtime crate has no push dependency; the server registers a
+/// hook on the shared [`VoiceStore`].
+pub struct RingPushNotice {
+    pub user_id: String,
+    pub title: String,
+    pub body: String,
+    pub url: String,
+    pub tag: String,
+}
+
+pub type RingPushHook = Arc<dyn Fn(RingPushNotice) + Send + Sync>;
+
 /// In-memory voice and call seats per room, like Node `voiceRooms`.
 #[derive(Default)]
 pub struct VoiceStore {
     inner: Mutex<VoiceInner>,
+    ring_push: Mutex<Option<RingPushHook>>,
 }
 
 impl VoiceStore {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Installs (or clears) the callback used for offline call-target pushes.
+    pub fn set_ring_push_hook(&self, hook: Option<RingPushHook>) {
+        *self
+            .ring_push
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
+    }
+
+    fn notify_ring_push(&self, notice: RingPushNotice) {
+        let hook = self
+            .ring_push
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(hook) = hook {
+            hook(notice);
+        }
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, VoiceInner> {
@@ -108,6 +141,11 @@ impl VoiceStore {
     }
 
     /// Node `leaveRoom`: removes one seat and drops an empty room.
+    pub fn leave_room(&self, room_id: &str, user_id: &str) -> bool {
+        self.leave(room_id, user_id)
+    }
+
+    /// Removes one seat and drops an empty room.
     pub fn leave(&self, room_id: &str, user_id: &str) -> bool {
         let mut inner = self.lock();
         let Some(room) = inner.rooms.get_mut(room_id) else {
@@ -807,7 +845,22 @@ async fn ring_call_targets(
             "at": at,
         });
         hub.send_to_user(target_id, &event);
-        // Push notification for an offline phone stays Node-only (`push.mjs`).
+        // A closed tab or phone still rings. A tab with an open socket
+        // already shows the call card, so it does not get a second alert.
+        if !hub.has_sockets(target_id) {
+            let caller_name = if caller.display_name.is_empty() {
+                caller.username.clone()
+            } else {
+                caller.display_name.clone()
+            };
+            hub.voice().notify_ring_push(RingPushNotice {
+                user_id: target_id.clone(),
+                title: "Incoming call".to_string(),
+                body: format!("{caller_name} is calling you"),
+                url: format!("/dm/{}", dm.id),
+                tag: format!("call-{}", dm.id),
+            });
+        }
     }
     if targets.is_empty() {
         return;
@@ -1694,6 +1747,13 @@ mod tests {
         assert_eq!(store.clear_room("c2"), vec!["u2".to_string()]);
         assert!(store.room_members("c2").is_empty());
         assert!(store.clear_room("missing").is_empty());
+        store.join("c3", "u3", Seat::voice(false, false, 4));
+        store.join("c3", "u4", Seat::voice(false, false, 5));
+        assert!(store.leave_room("c3", "u3"));
+        assert!(!store.leave_room("c3", "u3"));
+        assert_eq!(store.room_members("c3"), vec!["u4".to_string()]);
+        assert!(store.leave_room("c3", "u4"));
+        assert!(store.room_members("c3").is_empty());
     }
 
     #[test]
@@ -1709,5 +1769,49 @@ mod tests {
         let seat = store.seat("c1", "u1").expect("seat");
         assert_eq!(seat.stage_role.as_deref(), Some("listener"));
         assert_eq!(seat.joined_at, 3);
+    }
+
+    #[test]
+    fn ring_push_hook_receives_notice_and_can_be_cleared() {
+        let store = VoiceStore::new();
+        let seen: Arc<Mutex<Vec<(String, String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        store.set_ring_push_hook(Some(Arc::new(move |notice| {
+            sink.lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push((notice.user_id, notice.title, notice.tag));
+        })));
+        store.notify_ring_push(RingPushNotice {
+            user_id: "u1".into(),
+            title: "Incoming call".into(),
+            body: "Ada is calling you".into(),
+            url: "/dm/d1".into(),
+            tag: "call-d1".into(),
+        });
+        {
+            let items = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            assert_eq!(
+                items.as_slice(),
+                &[(
+                    "u1".to_string(),
+                    "Incoming call".to_string(),
+                    "call-d1".to_string()
+                )]
+            );
+        }
+        store.set_ring_push_hook(None);
+        store.notify_ring_push(RingPushNotice {
+            user_id: "u2".into(),
+            title: "Incoming call".into(),
+            body: "Ada is calling you".into(),
+            url: "/dm/d1".into(),
+            tag: "call-d1".into(),
+        });
+        assert_eq!(
+            seen.lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .len(),
+            1
+        );
     }
 }

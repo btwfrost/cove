@@ -62,14 +62,34 @@ fn analytics_enabled_from(env: impl Fn(&str) -> Option<String>) -> bool {
         .is_some_and(|host| host == "covevoice.com" || host == "www.covevoice.com")
 }
 
-fn csp_value(analytics: bool, secure: bool) -> String {
+fn sfu_origin_from_env() -> String {
+    let raw = std::env::var("SFU_URL").unwrap_or_default();
+    sfu_origin(&raw)
+}
+
+fn sfu_origin(raw: &str) -> String {
+    let Ok(url) = Url::parse(raw.trim()) else {
+        return String::new();
+    };
+    if url.scheme() != "http" && url.scheme() != "https" || url.host_str().is_none() {
+        return String::new();
+    }
+    url.origin().ascii_serialization()
+}
+
+fn csp_value(analytics: bool, secure: bool, sfu: &str) -> String {
     let analytics = if analytics {
         format!(" {ANALYTICS_ORIGIN}")
     } else {
         String::new()
     };
+    let sfu = if sfu.is_empty() {
+        String::new()
+    } else {
+        format!(" {sfu}")
+    };
     let csp = format!(
-        "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://static.cloudflareinsights.com{analytics}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' ws: wss: https://challenges.cloudflare.com https://cloudflareinsights.com{analytics}; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+        "default-src 'self'; script-src 'self' https://challenges.cloudflare.com https://static.cloudflareinsights.com{analytics}; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob:; connect-src 'self' ws: wss: https://challenges.cloudflare.com https://cloudflareinsights.com{analytics}{sfu}; frame-src https://challenges.cloudflare.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     );
     if secure {
         format!("{csp}; upgrade-insecure-requests")
@@ -103,10 +123,18 @@ fn normalize_json_content_type(headers: &mut HeaderMap) {
 pub(crate) async fn security_headers(request: Request, next: Next) -> Response {
     let secure = secure_request(request.headers());
     let analytics = analytics_enabled();
+    let embed = matches!(
+        request.uri().path(),
+        "/turnstile-embed" | "/turnstile-embed.js"
+    );
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     insert_if_missing(headers, "x-content-type-options", "nosniff");
-    insert_if_missing(headers, "x-frame-options", "DENY");
+    // Node removes X-Frame-Options from the embed page so the desktop login
+    // window can frame it. Its own CSP names the allowed ancestors.
+    if !embed {
+        insert_if_missing(headers, "x-frame-options", "DENY");
+    }
     insert_if_missing(
         headers,
         "referrer-policy",
@@ -120,7 +148,7 @@ pub(crate) async fn security_headers(request: Request, next: Next) -> Response {
         "permissions-policy",
         "microphone=(self), display-capture=(self), camera=(self), geolocation=(), payment=(), usb=()",
     );
-    let csp = csp_value(analytics, secure);
+    let csp = csp_value(analytics, secure, &sfu_origin_from_env());
     insert_if_missing(headers, "content-security-policy", &csp);
     if secure {
         insert_if_missing(
@@ -543,15 +571,27 @@ mod tests {
         assert!(!analytics_enabled_from(custom));
         let forced = |name: &str| (name == "COVE_ANALYTICS").then(|| "YES".to_string());
         assert!(analytics_enabled_from(forced));
-        let plain = csp_value(true, false);
+        let plain = csp_value(true, false, "");
         assert!(
             plain.contains("https://static.cloudflareinsights.com https://stats.pastesite.com;")
         );
         assert!(plain.contains("https://cloudflareinsights.com https://stats.pastesite.com;"));
         assert!(!plain.contains("upgrade-insecure-requests"));
-        let secure = csp_value(false, true);
+        let secure = csp_value(false, true, "");
         assert!(!secure.contains("stats.pastesite.com"));
         assert!(secure.ends_with("; upgrade-insecure-requests"));
+        let sfu = csp_value(false, false, "https://sfu.example");
+        assert!(sfu.contains("https://cloudflareinsights.com https://sfu.example;"));
+        assert_eq!(
+            sfu_origin("https://sfu.example/path"),
+            "https://sfu.example"
+        );
+        assert_eq!(
+            sfu_origin("http://127.0.0.1:7880/"),
+            "http://127.0.0.1:7880"
+        );
+        assert_eq!(sfu_origin("javascript:alert(1)"), "");
+        assert_eq!(sfu_origin(""), "");
     }
 
     #[test]

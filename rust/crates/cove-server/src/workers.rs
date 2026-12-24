@@ -1,7 +1,6 @@
 //! Background workers ported from Node `scheduled.mjs`, `renewals.mjs`,
-//! `index.mjs` session purge and `policy.mjs` message retention. Push notice
-//! delivery is limited to validation/cleanup in `push.rs`; encrypted Web Push
-//! send needs crypto crates that are not direct dependencies.
+//! `index.mjs` session purge and `policy.mjs` message retention. Scheduled
+//! channel mentions and DMs send encrypted Web Push notices through `push.rs`.
 
 use crate::access::{
     channel_access, channel_allows, channel_for, dm_for_user, is_blocked_either, member_timeout,
@@ -244,6 +243,7 @@ async fn deliver_channel_scheduled(
     }
     let is_bot = is_bot_row(user_row);
     if let Some((_status, error)) = crate::automod::enforce_automod(
+        state,
         pool,
         &channel.guild_id,
         &channel.id,
@@ -281,7 +281,8 @@ async fn deliver_channel_scheduled(
         "author": author,
     });
     broadcast_channel(state, &channel.id, &channel.guild_id, payload, None).await;
-    crate::messages::deliver_mentions(pool, &channel, &item.user_id, &id, &item.content, at).await;
+    crate::messages::deliver_mentions(state, pool, &channel, &item.user_id, &id, &item.content, at)
+        .await;
     Ok(())
 }
 

@@ -56,6 +56,7 @@ mod scheduled;
 mod sessions;
 mod sfu;
 mod stripe_webhook;
+mod turnstile_embed;
 mod two_factor;
 mod user_profile;
 mod util;
@@ -93,6 +94,28 @@ impl AppState {
         vapid_public_key: Option<String>,
     ) -> Self {
         let database_configured = db.is_some();
+        let realtime_hub = std::sync::Arc::new(cove_realtime::Hub::new());
+        if let Some(pool) = db.clone() {
+            let push_pool = pool.clone();
+            realtime_hub
+                .voice()
+                .set_ring_push_hook(Some(std::sync::Arc::new(move |notice| {
+                    let pool = push_pool.clone();
+                    tokio::spawn(async move {
+                        crate::push::notify_user(
+                            &pool,
+                            &notice.user_id,
+                            crate::push::PushNotice {
+                                title: notice.title,
+                                body: notice.body,
+                                url: notice.url,
+                                tag: notice.tag,
+                            },
+                        )
+                        .await;
+                    });
+                })));
+        }
         Self {
             version: version.into(),
             started: Instant::now(),
@@ -100,7 +123,7 @@ impl AppState {
             database_configured,
             vapid_public_key,
             push_enabled: false,
-            realtime_hub: std::sync::Arc::new(cove_realtime::Hub::new()),
+            realtime_hub,
         }
     }
 
@@ -550,6 +573,7 @@ pub fn app(state: AppState) -> Router {
         .merge(email_invites::routes())
         .merge(billing::routes())
         .merge(hangouts::routes())
+        .merge(turnstile_embed::routes())
         .merge(discord_import::routes())
         .merge(stripe_webhook::routes())
         .with_state(state);
