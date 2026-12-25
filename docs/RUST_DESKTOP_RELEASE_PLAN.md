@@ -59,6 +59,10 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
   call popup (Open, Dismiss, call-end close), screen/mic/camera capture from
   an installed NSIS build, and clean install/run/uninstall of the previous
   `Cove_1.0.20_x64-setup.exe`.
+- GitHub Actions run 51723796479 (`rust-desktop-windows.yml`, windows-latest)
+  passed every step on 25 December 2026: format, clippy, GUI tests, NSIS
+  build, desktop smoke, release prep and upload of the unsigned
+  `cove-desktop-rust-windows` artifact (3,991,252 bytes zipped).
 
 ## Latest release check (25 December 2026)
 

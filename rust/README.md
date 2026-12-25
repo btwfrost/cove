@@ -156,7 +156,8 @@ checks with a temp profile and local HTTP stub, and
 format, clippy, 20 `cargo test -p cove-desktop --features gui` tests, the
 Tauri release NSIS build, all five smoke checks and release preparation passed
 locally; `.github/workflows/rust-desktop-windows.yml` now runs the same smoke
-and release prep and uploads the unsigned exe and manifest. The desktop still
+and release prep, and its windows-latest run 51723796479 passed all steps and
+uploaded the unsigned exe and manifest. The desktop still
 differs from Electron in screen capture (WebView2 picker), popup topmost level
 (boolean always-on-top, not screen-saver), tray notice (native toast, not
 `displayBalloon`), menus (always visible, no auto-hide or login menu) and
