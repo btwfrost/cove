@@ -85,6 +85,8 @@ button, input, textarea { font: inherit; color: inherit; }
 
 .field { display: grid; gap: 6px; }
 .field label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-soft); }
+.field select { width: 100%; background: var(--bg-input); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--text); outline: none; }
+.field select:focus { border-color: var(--accent); }
 .field input {
   width: 100%;
   background: var(--bg-input);

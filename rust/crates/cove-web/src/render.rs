@@ -1085,6 +1085,11 @@ pub fn render_app_shell(shell: &AppShell) -> String {
             <div data-settings-blocked>Loading…</div>
           </div>
           <div class="settings-card">
+            <h3>Your reports</h3>
+            <p class="settings-help">Reports you send to the operator. Only you and the operator can see them.</p>
+            <div data-settings-reports>Loading…</div>
+          </div>
+          <div class="settings-card">
             <h3>How your account is kept safe</h3>
             <ul class="settings-help">
               <li>Your password is stored as a bcrypt hash. Nobody can read it back.</li>
@@ -1170,6 +1175,21 @@ pub fn render_app_shell(shell: &AppShell) -> String {
       </div>
       <div class="auth-alert error" role="alert" data-inbox-alert hidden></div>
       <div class="inbox-content" data-inbox-content></div>
+    </section>
+  </div>"##;
+    let report_modal = r##"<div class="settings-overlay" data-report-modal hidden>
+    <section class="settings-panel" role="dialog" aria-modal="true" aria-label="Report">
+      <header class="settings-head">
+        <div><h2>Report</h2><p class="server-settings-guild" data-report-label></p></div>
+        <button class="icon-button" type="button" aria-label="Close report" data-close-report-modal>✕</button>
+      </header>
+      <form class="settings-form" data-report-form>
+        <div class="field"><label for="report-reason">Reason</label><select id="report-reason" data-report-reason><option value="spam">Spam or advertising</option><option value="harassment">Harassment or bullying</option><option value="hate">Hate speech</option><option value="sexual">Sexual content</option><option value="violence">Violence or threats</option><option value="scam">Scam or phishing</option><option value="other">Something else</option></select></div>
+        <div class="field"><label for="report-note">Anything else</label><textarea id="report-note" rows="3" maxlength="500" placeholder="Optional. Times, names, what happened." data-report-note></textarea></div>
+        <p class="settings-help">Five reports an hour is the limit. Abuse of this button breaks the rules.</p>
+        <div class="auth-alert error" role="alert" data-report-alert hidden></div>
+        <div class="settings-actions"><button class="button ghost" type="button" data-close-report-modal>Cancel</button><button class="button" type="submit" data-report-submit>Send report</button></div>
+      </form>
     </section>
   </div>"##;
     let server_settings_modal = r##"<div class="settings-overlay" data-server-settings-modal hidden>
@@ -1279,6 +1299,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
   {onboarding_gate}
   {guild_modal}
   {forward_modal}
+  {report_modal}
 </div>
 <script src=\"/assets/app.js\" defer></script>
 </body>
@@ -1302,6 +1323,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         welcome_modal = welcome_modal,
         guild_modal = guild_modal,
         forward_modal = forward_modal,
+        report_modal = report_modal,
         site = escape_html(&shell.site_name)
     )
 }

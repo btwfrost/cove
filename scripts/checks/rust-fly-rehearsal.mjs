@@ -13,6 +13,7 @@ if (!/cove-rust-rehearsal/.test(base) && !/localhost|127\.0\.0\.1/.test(base)) {
 }
 const PASSWORD = 'Rehearsal-Pass-2026!';
 const OPERATOR = process.env.COVE_REHEARSAL_OPERATOR || 'rehearsal_operator';
+const OPERATOR_PASSWORD = process.env.COVE_REHEARSAL_OPERATOR_PASSWORD || PASSWORD;
 const suffix = randomBytes(3).toString('hex');
 const memberName = `reh_m_${suffix}`;
 let passed = 0;
@@ -21,9 +22,9 @@ const note = (text) => {
   console.log(`ok ${passed} - ${text}`);
 };
 
-async function registerOrLogin(context, username) {
+async function registerOrLogin(context, username, password = PASSWORD) {
   let response = await context.post('/api/auth/register', {
-    data: { username, displayName: username, email: `${username}@example.test`, password: PASSWORD },
+    data: { username, displayName: username, email: `${username}@example.test`, password },
   });
   if (response.ok()) {
     const body = await response.json();
@@ -37,7 +38,7 @@ async function registerOrLogin(context, username) {
     return;
   }
   assert.equal(response.status(), 409, `register ${username}: ${response.status()}`);
-  response = await context.post('/api/auth/login', { data: { username, password: PASSWORD } });
+  response = await context.post('/api/auth/login', { data: { username, password } });
   assert.ok(response.ok(), `login ${username}: ${response.status()}`);
 }
 
@@ -98,7 +99,7 @@ async function main() {
   let operatorUser = null;
   let memberUser = null;
   try {
-    await registerOrLogin(operator, OPERATOR);
+    await registerOrLogin(operator, OPERATOR, OPERATOR_PASSWORD);
     const operatorMe = await (await operator.get('/api/me')).json();
     operatorUser = operatorMe.user || operatorMe;
     assert.equal(operatorUser.username, OPERATOR, 'operator login works');

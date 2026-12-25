@@ -429,6 +429,11 @@
       forwardSearch: '',
       forwarding: null,
       forwardReturnFocus: null,
+      reportTarget: null,
+      reportReturnFocus: null,
+      reportBusy: false,
+      myReports: null,
+      myReportsError: '',
       inboxTab: 'mentions',
       inboxMentions: null,
       inboxMentionsError: '',
@@ -1493,6 +1498,13 @@
             callBtn.setAttribute('data-dm-call', dmObj.id);
             dmActions.appendChild(callBtn);
           }
+          if (!dmObj.isGroup && dmObj.peer) {
+            var reportPersonBtn = el('button', 'button ghost small', 'Report');
+            reportPersonBtn.type = 'button';
+            reportPersonBtn.setAttribute('data-dm-report', dmObj.id);
+            reportPersonBtn.setAttribute('aria-label', 'Report this person');
+            dmActions.appendChild(reportPersonBtn);
+          }
           if (dmObj.isGroup) {
             var renameBtn = el('button', 'button ghost small', 'Rename');
             renameBtn.type = 'button';
@@ -1510,6 +1522,11 @@
             linkBtn.type = 'button';
             linkBtn.setAttribute('data-dm-invite-link', dmObj.id);
             dmActions.appendChild(linkBtn);
+            var reportGroupBtn = el('button', 'button ghost small', 'Report');
+            reportGroupBtn.type = 'button';
+            reportGroupBtn.setAttribute('data-dm-report-group', dmObj.id);
+            reportGroupBtn.setAttribute('aria-label', 'Report this group');
+            dmActions.appendChild(reportGroupBtn);
           }
           if (dmActions.childNodes.length) header.appendChild(dmActions);
           if (dmObj.isGroup && Array.isArray(dmObj.members) && dmObj.members.length) {
@@ -1968,6 +1985,13 @@
         saveButton.setAttribute('data-toggle-save', message.id);
         saveButton.setAttribute('aria-label', state.savedIds[message.id] ? 'Remove from saved' : 'Save message');
         messageActions.appendChild(saveButton);
+        if (!own) {
+          var reportButton = el('button', 'message-action', 'Report');
+          reportButton.type = 'button';
+          reportButton.setAttribute('data-report-message', message.id);
+          reportButton.setAttribute('aria-label', 'Report message');
+          messageActions.appendChild(reportButton);
+        }
         if (!dmContext) {
           var replyButton = el('button', 'message-action', 'Reply');
           replyButton.type = 'button';
@@ -4087,6 +4111,7 @@
     async function loadSettingsData(request) {
       loadSettingsBilling();
       loadSettingsBlocked();
+      loadMyReports();
       loadSettingsConfig();
       loadSettingsVoiceDevices();
       try {
@@ -4142,6 +4167,8 @@
       state.settingsBlocked = null;
       state.settingsBlockedError = '';
       state.settingsBlockedBusy = '';
+      state.myReports = null;
+      state.myReportsError = '';
       stopSettingsMic();
       var user = state.user || {};
       var profile = $('[data-settings-profile]', modal);
@@ -4169,6 +4196,7 @@
       renderSettingsAccount();
       renderSettingsBilling();
       renderSettingsBlocked();
+      renderMyReports();
       renderSettingsLegal();
       renderSettingsVoice();
       renderSettingsNotifications();
@@ -8561,6 +8589,162 @@
       });
     }
 
+    function reportReasonLabel(value) {
+      var labels = {
+        spam: 'Spam or advertising',
+        harassment: 'Harassment or bullying',
+        hate: 'Hate speech',
+        sexual: 'Sexual content',
+        violence: 'Violence or threats',
+        scam: 'Scam or phishing',
+        other: 'Something else',
+      };
+      return labels[value] || value || 'Report';
+    }
+
+    async function loadMyReports() {
+      state.myReportsError = '';
+      try {
+        var data = await api('/api/reports/mine');
+        state.myReports = data && typeof data === 'object' ? data : { reports: [] };
+      } catch (error) {
+        if (error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        state.myReportsError = error.message || 'Could not load your reports.';
+      }
+      renderMyReports();
+    }
+
+    function renderMyReports() {
+      var box = $('[data-settings-reports]');
+      if (!box) return;
+      box.textContent = '';
+      if (state.myReportsError) {
+        box.appendChild(el('p', 'settings-help', state.myReportsError));
+        return;
+      }
+      if (!state.myReports) {
+        box.appendChild(el('p', 'settings-help', 'Loading reports…'));
+        return;
+      }
+      var reports = Array.isArray(state.myReports.reports) ? state.myReports.reports : [];
+      if (!reports.length) {
+        box.appendChild(el('p', 'settings-help', 'You have not sent any reports.'));
+        return;
+      }
+      reports.forEach(function (report) {
+        var row = el('div', 'settings-blocked-row');
+        var info = el('div', 'settings-blocked-info');
+        info.appendChild(el('div', 'settings-device-name', reportReasonLabel(report.reason)));
+        info.appendChild(
+          el(
+            'div',
+            'settings-device-meta',
+            'Status: ' + (report.status === 'handled' ? 'Handled' : 'Received') + (formatTime(report.createdAt) ? ' · ' + formatTime(report.createdAt) : ''),
+          ),
+        );
+        row.appendChild(info);
+        box.appendChild(row);
+      });
+    }
+
+    function openReportModal(target) {
+      var modal = $('[data-report-modal]');
+      if (!modal || !target) return;
+      state.reportTarget = target;
+      state.reportBusy = false;
+      state.reportReturnFocus = document.activeElement;
+      var label = $('[data-report-label]', modal);
+      if (label) {
+        label.textContent = 'Tell the operator what is wrong with ' + (target.label || 'this') + '. This is private.';
+      }
+      var select = $('[data-report-reason]', modal);
+      if (select) select.value = 'spam';
+      var note = $('[data-report-note]', modal);
+      if (note) note.value = '';
+      var submit = $('[data-report-submit]', modal);
+      if (submit) {
+        submit.disabled = false;
+        submit.textContent = 'Send report';
+      }
+      var alert = $('[data-report-alert]', modal);
+      if (alert) {
+        alert.hidden = true;
+        alert.textContent = '';
+      }
+      modal.hidden = false;
+      if (select) select.focus();
+    }
+
+    function closeReportModal() {
+      if (state.reportBusy) return;
+      var modal = $('[data-report-modal]');
+      if (modal) modal.hidden = true;
+      state.reportTarget = null;
+      var returnFocus = state.reportReturnFocus;
+      state.reportReturnFocus = null;
+      if (returnFocus && document.body && document.body.contains(returnFocus)) {
+        try {
+          returnFocus.focus();
+        } catch (error) {
+          /* the original control may be gone */
+        }
+      }
+      renderWelcomeScreen();
+    }
+
+    async function submitReport(event) {
+      if (event) event.preventDefault();
+      if (state.reportBusy || !state.reportTarget) return;
+      var modal = $('[data-report-modal]');
+      if (!modal) return;
+      var reasonSelect = $('[data-report-reason]', modal);
+      var noteInput = $('[data-report-note]', modal);
+      var submit = $('[data-report-submit]', modal);
+      var alert = $('[data-report-alert]', modal);
+      var target = state.reportTarget;
+      var body = {
+        reason: (reasonSelect && reasonSelect.value) || 'spam',
+        note: ((noteInput && noteInput.value) || '').trim() || undefined,
+      };
+      if (target.userId) body.userId = target.userId;
+      if (target.messageId) body.messageId = target.messageId;
+      if (target.dmMessageId) body.dmMessageId = target.dmMessageId;
+      if (target.dmId) body.dmId = target.dmId;
+      state.reportBusy = true;
+      if (submit) {
+        submit.disabled = true;
+        submit.textContent = 'Sending…';
+      }
+      if (alert) {
+        alert.hidden = true;
+        alert.textContent = '';
+      }
+      try {
+        await api('/api/reports', { method: 'POST', body: body });
+        state.reportBusy = false;
+        closeReportModal();
+        pushToast('Report sent. The operator will see it.', 'success');
+        loadMyReports();
+      } catch (error) {
+        state.reportBusy = false;
+        if (submit) {
+          submit.disabled = false;
+          submit.textContent = 'Send report';
+        }
+        if (error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        if (alert) {
+          alert.textContent = error.message || 'Could not send the report.';
+          alert.hidden = false;
+        }
+      }
+    }
+
     function openForwardModal(messageId) {
       var modal = $('[data-forward-modal]');
       if (!modal || !messageId) return;
@@ -12293,7 +12477,7 @@
       var screen = state.welcomeScreen;
       var guild = state.view === 'guild' ? activeGuild() : null;
       var data = screen.data;
-      var blocked = Boolean($('[data-onboarding-gate]:not([hidden]), [data-settings-modal]:not([hidden]), [data-server-settings-modal]:not([hidden]), [data-guild-modal]:not([hidden]), [data-inbox-modal]:not([hidden]), [data-forward-modal]:not([hidden])'));
+      var blocked = Boolean($('[data-onboarding-gate]:not([hidden]), [data-settings-modal]:not([hidden]), [data-server-settings-modal]:not([hidden]), [data-guild-modal]:not([hidden]), [data-inbox-modal]:not([hidden]), [data-forward-modal]:not([hidden]), [data-report-modal]:not([hidden])'));
       var show = Boolean(guild && guild.id === screen.guildId && data && data.enabled && !screen.dismissed && !blocked);
       var wasVisible = !overlay.hidden;
       overlay.hidden = !show;
@@ -13834,6 +14018,46 @@
           openForwardModal(forwardMessageButton.getAttribute('data-forward-message'));
           return;
         }
+        var reportMessageButton = target.closest('[data-report-message]');
+        if (reportMessageButton) {
+          event.preventDefault();
+          var reportMessageId = reportMessageButton.getAttribute('data-report-message');
+          if (state.view === 'dms') {
+            openReportModal({ dmMessageId: reportMessageId, label: 'this message' });
+          } else {
+            openReportModal({ messageId: reportMessageId, label: 'this message' });
+          }
+          return;
+        }
+        var dmReportButton = target.closest('[data-dm-report]');
+        if (dmReportButton) {
+          event.preventDefault();
+          var reportDmEntry = findDmEntry(dmReportButton.getAttribute('data-dm-report'));
+          var reportPeer = reportDmEntry && reportDmEntry.dm ? reportDmEntry.dm.peer : null;
+          if (reportPeer && reportPeer.id) {
+            openReportModal({
+              userId: reportPeer.id,
+              label: '@' + (reportPeer.username || memberLabel(reportPeer)),
+            });
+          }
+          return;
+        }
+        var dmReportGroupButton = target.closest('[data-dm-report-group]');
+        if (dmReportGroupButton) {
+          event.preventDefault();
+          openReportModal({ dmId: dmReportGroupButton.getAttribute('data-dm-report-group'), label: 'this group' });
+          return;
+        }
+        var closeReportModalButton = target.closest('[data-close-report-modal]');
+        if (closeReportModalButton) {
+          event.preventDefault();
+          closeReportModal();
+          return;
+        }
+        if (target.hasAttribute && target.hasAttribute('data-report-modal')) {
+          closeReportModal();
+          return;
+        }
         var closeForwardModalButton = target.closest('[data-close-forward-modal]');
         if (closeForwardModalButton) {
           event.preventDefault();
@@ -14323,6 +14547,11 @@
           sendThreadReply(form);
           return;
         }
+        if (form && form.closest && form.closest('[data-report-form]')) {
+          event.preventDefault();
+          submitReport(event);
+          return;
+        }
         if (form && form.closest && form.closest('[data-poll-form]')) {
           event.preventDefault();
           submitPoll(form);
@@ -14355,6 +14584,8 @@
           }
           var openForward = $('[data-forward-modal]');
           if (openForward && !openForward.hidden) trapModalFocus(event, openForward);
+          var openReport = $('[data-report-modal]');
+          if (openReport && !openReport.hidden) trapModalFocus(event, openReport);
           var openInbox = $('[data-inbox-modal]');
           if (openInbox && !openInbox.hidden) trapModalFocus(event, openInbox);
           var openServerSettingsModal = $('[data-server-settings-modal]');
@@ -14375,6 +14606,11 @@
           var forwardModal = $('[data-forward-modal]');
           if (forwardModal && !forwardModal.hidden) {
             closeForwardModal();
+            return;
+          }
+          var reportModal = $('[data-report-modal]');
+          if (reportModal && !reportModal.hidden) {
+            closeReportModal();
             return;
           }
           var serverSettingsModal = $('[data-server-settings-modal]');

@@ -1,6 +1,6 @@
 # Rust Fly cutover rehearsal
 
-Status: **first isolated rehearsal run completed; production cutover not done**.
+Status: **two isolated rehearsal runs completed, including browser, backup/restore and Node rollback drills; production cutover not done**.
 Production still runs the Node app described by root `fly.toml` and `Dockerfile`
 (`node server/index.mjs`). Do not change production DNS, secrets, machines or
 database from this plan without a separate change window and operator approval.
@@ -279,6 +279,104 @@ was changed.
 - The isolated Fly app and Neon branch were removed after the run to avoid
   ongoing cost. Recreate them with `fly.rust-rehearsal.toml` and the steps
   above.
+
+### Second rehearsal run (25 December 2026)
+
+Run log for the isolated rehearsal with the report, tone/voice and desktop smoke
+changes. No production app, database, DNS or secret was changed.
+
+**Resources**
+
+- Fly app: `cove-rust-rehearsal` (personal org), `fly.rust-rehearsal.toml`,
+  image built remotely from the working tree with `Dockerfile.rust` and label
+  `COVE_BUILD=rehearsal-r2`, 34 MB,
+  `registry.fly.io/cove-rust-rehearsal:deployment-01MANHWPMTCKM9NQB1H5VBT78E`.
+  Machines `874549db663748` (`iad`) and `891261c63d6178` (`sjc`),
+  `shared-cpu-1x`, 256 MB.
+- Database: Neon branch `rust-rehearsal-2`
+  (`br-wild-lab-bj5z5o2o`, endpoint `ep-wild-mountain-bj9w0iin`) in
+  `damp-cloud-14343709` (`cove-staging`), copied from staging `main`. No
+  production data was copied. Staging `main` stayed at 0 users, 0 servers and
+  13 migration rows.
+- Secrets: isolated database URL, `SITE_ORIGIN=https://cove-rust-rehearsal.fly.dev`,
+  `OPERATOR_USERNAME=rehearsal_op_3k8q`, `COVE_EMAIL_DEBUG=1`, fresh random
+  `COVE_BUS_SECRET` and `COVE_PEERS` for the two machines. No live Stripe,
+  Brevo, R2, VAPID, Turnstile, TURN or LiveKit secrets were used.
+- Two-region status: `iad:up`, `sjc:up`; peer network
+  `{"answered":2,"configured":2,"enabled":true,"failed":0}`.
+
+**Results**
+
+- `scripts/checks/rust-fly-rehearsal.mjs` printed all 8 checks passed against
+  the Fly URL (health; public/admin/PWA routes and service worker; two-region
+  status and peers; register/login with debug mail; operator access and member
+  403; directory join; message send; WebSocket `ready`). Its final test-account
+  cleanup did not finish within 90 s and was stopped after the checks printed.
+- `scripts/checks/rust-rehearsal-browser.mjs` passed **9 checks on Fly** against
+  `https://cove-rust-rehearsal.fly.dev` with owner `own_my2f1xn5954`, member
+  `mem_my2f1xn5954` and operator `rehearsal_op_3k8q`: account registration;
+  server plus text/voice channel creation; 660/720/880 Hz settings tones with
+  master and per-sound switches; microphone test meter and saved voice prefs;
+  incoming channel/mention 660/880 Hz tones; voice join with fake mic, Space
+  push-to-talk and two-user presence; report dialog plus Privacy report
+  history; operator mark handled, save note, delete message and users CSV; no
+  browser page errors. Owner and member sessions exchanged live typing and
+  message events through the Fly URL across regions.
+- The same browser script passed **9 checks locally** against a throwaway
+  Postgres database in the same pass. The existing `rust-web-chat.mjs` suite
+  passed **83 checks** after the report/UI edits.
+- Windows smoke with the final release `rust/target/release/cove-desktop.exe`:
+  `COVE_URL=https://cove-rust-rehearsal.fly.dev ... --smoke` exited 0 and loaded
+  the real app URL (redirecting to the sign-in page without a session);
+  `--smoke-call` showed, checked and closed the always-on-top call popup and
+  exited 0. The smoke URL now points at the configured app URL instead of the
+  local placeholder. The NSIS installer was not rebuilt in this pass.
+- Backup/restore drill (no `pg_dump`/`psql` on this machine, so Neon branches
+  were used): after scaling Fly to zero, branch `rust-rehearsal-2-backup`
+  (`br-misty-resonance-bjfiw52c`) was created at 03:16:52Z from the final
+  rehearsal state, and branch `rust-rehearsal-2-restore`
+  (`br-shy-glade-bjsardm2`, endpoint `ep-holy-resonance-bjv402r5`) was created
+  from it at 03:16:59Z; the endpoint existed at 03:17:07Z and the first query
+  connected in 775 ms. Counts matched the original exactly: 11 users, 15
+  guilds, 18 members, 49 channels, 9 messages, 1 report, 27 sessions and 13
+  migrations; the handled report note and both rehearsal users were present.
+  Approximate restore RTO to a readable database was under 20 s; RPO was the
+  zero writes after Fly was scaled to zero (snapshot LSN `0/22F7668`).
+- Node rollback read check against the restored branch: local Node
+  `server/index.mjs` with `OPERATOR_USERNAME=rehearsal_op_3k8q` served the
+  restored branch; `scripts/checks/rust-node-rollback.mjs` passed **5 checks
+  in 5084 ms** (health, login and `/api/me`, bootstrap and history including the
+  Rust-written message, operator `/api/reports` list and users CSV, WebSocket
+  `ready`).
+- Node rollback drill on the original rehearsal branch: with Fly at zero,
+  `COVE_MIGRATION_TEST=1 DATABASE_URL=... node scripts/checks/rust-migrations.mjs`
+  reported `Rust-migrated database matches Node migrations (13 versions,
+  checksums equal, 0 new)`. Local Node served the original branch and the same
+  rollback check passed **5 checks in 5110 ms**; users, guilds, messages,
+  reports and migrations stayed at 11, 15, 9, 1 and 13. The rollback script was
+  corrected to use the Node/Rust reports path `/api/reports`.
+- Cleanup: Fly app `cove-rust-rehearsal` was destroyed; Neon branches
+  `rust-rehearsal-2`, `rust-rehearsal-2-backup` and `rust-rehearsal-2-restore`
+  were hard-deleted. Only staging `main` remains, still with 0 users, 0 servers
+  and 13 migrations. Production Fly app `covevoice` was not changed.
+
+**Gaps and observations from this run**
+
+- The Neon rehearsal branch is in `eu-west-2` while the Fly machines were in
+  `iad`/`sjc`; API calls took roughly 2-6 s and browser checks needed 30-45 s
+  waits. This is rehearsal latency, not a production placement.
+- No production data copy, anonymisation pass or live vendor test: Stripe,
+  Brevo, R2, VAPID/push, Turnstile, TURN and LiveKit SFU were not exercised.
+  Voice used the mesh/fake-mic path; the SFU returned 503 when unconfigured and
+  the client fell back to mesh.
+- The Fly browser check is functional browser coverage, not a full replacement
+  for every existing `rust-web-chat.mjs` screen on Fly. Node rollback was
+  read-only: it did not run a Node browser UI walk or Node write flows after
+  the switch.
+- The `rust-fly-rehearsal.mjs` cleanup hang after its 8 passing checks was not
+  fixed. The Fly app limits sign-ups to 10 accounts per IP per hour; repeated
+  failed runs use that quota, and restarting the machines cleared the in-memory
+  bucket during this rehearsal.
 
 ## 8. Exit criteria
 

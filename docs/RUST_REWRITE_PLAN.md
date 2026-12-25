@@ -113,15 +113,20 @@ sessions/sign-out-others, plan cards/terms and checkout/portal actions, desktop
 notices and push subscribe/unsubscribe, per-sound controls, blocked people
 with Unblock, legal/about links, voice preferences and microphone level test,
 background upload/dim/remove, export and account deletion. The separate
-Rust `/admin` operator inbox page now covers reports, private contact messages,
+The Rust web client now has a user report dialog on channel and DM messages
+with Privacy report history, and the `/admin` operator inbox can mark reports
+handled, save a note, delete a reported message and download the users CSV.
+The Rust `/admin` operator inbox page also covers reports, private contact messages,
 public directory remove/restore, server search/takedown, people search with
 suspend/unsuspend, the operator audit log and 14-day numbers; its APIs keep the
 existing operator check. Remaining gaps are mapped in `docs/RUST_PARITY.md`;
-they include bot developer/OAuth UI, the user report dialog, server directory
-listing controls, download cache streaming, mobile and voice verification and
-desktop parity. The isolated two-region Fly rehearsal for the Rust image passed
-(see the run log in `docs/RUST_CUTOVER_REHEARSAL.md`); production cutover,
-backup/restore and rollback drills remain.
+they include bot developer/OAuth UI, server directory listing controls,
+download cache streaming, live vendor and SFU verification, mobile and desktop
+parity. The isolated two-region Fly rehearsal for the Rust image passed two
+rounds, including a 9-check browser tone/voice/report/admin run, Windows
+desktop smoke, backup/restore and a read-only Node rollback drill (see the run
+log in `docs/RUST_CUTOVER_REHEARSAL.md`); production data copy, live vendor
+checks and production cutover remain.
 Invite and asset controls are owner/admin-only, while onboarding, welcome,
 webhooks and events also accept Manage server. Open tabs reload only for
 matching guild events, socket-triggered reloads keep typed form drafts, the

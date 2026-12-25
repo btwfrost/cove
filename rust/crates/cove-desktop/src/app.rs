@@ -404,13 +404,13 @@ fn create_main_window(
         }
         return Ok(());
     }
-    // Smoke runs use a local placeholder first and only load the real app once
-    // the session check picks the window, like Electron's smoke path.
-    let initial = if config.options.smoke {
-        WebviewUrl::App(PathBuf::from("index.html"))
-    } else {
-        WebviewUrl::External(url::Url::parse(&config.app_url()).map_err(|error| error.to_string())?)
-    };
+    // A smoke run loads the real app URL so its page-load event proves the
+    // rendered shell is reachable. The placeholder shell is not used for
+    // smoke: it sits on tauri://localhost and is intentionally ignored by the
+    // smoke page-load check.
+    let initial = WebviewUrl::External(
+        url::Url::parse(&config.app_url()).map_err(|error| error.to_string())?,
+    );
     let guard_config = config.clone();
     let popup_config = config.clone();
     let popup_handle = app.clone();
@@ -617,7 +617,9 @@ fn create_login_window(app: &tauri::AppHandle, config: &DesktopConfig) -> Result
             .inner_size(LOGIN_WIDTH, LOGIN_HEIGHT)
             .min_inner_size(LOGIN_MIN_WIDTH, LOGIN_MIN_HEIGHT)
             .center()
-            .visible(false)
+            // The smoke run must load a visible page: WebView2 can defer
+            // page-load events for a window that never becomes visible.
+            .visible(config.options.smoke)
             .background_color((0x1e, 0x1f, 0x22, 0xff).into())
             .devtools(!packaged())
             .additional_browser_args(BROWSER_ARGS)
@@ -2248,7 +2250,9 @@ pub fn run() {
                     log_failure(&handle, "splash failed", &error);
                 }
             }
-            create_main_window(&handle, &config, false).map_err(std::io::Error::other)?;
+            // Smoke must show the shell window so WebView2 delivers its
+            // page-load event; a never-visible window can stay unloaded.
+            create_main_window(&handle, &config, smoke).map_err(std::io::Error::other)?;
             let startup_handle = handle.clone();
             tauri::async_runtime::spawn(async move {
                 startup_window_flow(startup_handle, startup_hidden).await;

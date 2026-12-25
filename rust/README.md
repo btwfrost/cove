@@ -113,9 +113,14 @@ deletion. The committed browser check passes 83 checks, including the operator
 `/admin` inbox. `docs/RUST_PARITY.md` records what is still missing, including
 bot management/OAuth UI, server directory listing controls, download streaming,
 full voice/call verification and production cutover steps. The isolated Fly
-rehearsal passed for the Rust image (`Dockerfile.rust`,
-`fly.rust-rehearsal.toml`, `scripts/checks/rust-fly-rehearsal.mjs`); the run log
-is in `docs/RUST_CUTOVER_REHEARSAL.md`.
+rehearsal passed twice for the Rust image (`Dockerfile.rust`,
+`fly.rust-rehearsal.toml`, `scripts/checks/rust-fly-rehearsal.mjs`). The second
+run added `scripts/checks/rust-rehearsal-browser.mjs` (9 checks locally and on
+Fly: report dialog/history, operator report handling, 660/720/880 Hz tones,
+microphone test, voice join/PTT/presence), Windows desktop `--smoke` and
+`--smoke-call`, a Neon branch backup/restore drill and read-only Node rollback
+checks with `scripts/checks/rust-node-rollback.mjs`; the run log is in
+`docs/RUST_CUTOVER_REHEARSAL.md`.
 `cove-desktop` now ports the Electron shell's main
 behaviors behind a `gui` feature: local login window with 2FA/forgot/reset,
 Turnstile embed support, cookie session check, splash, native call popups,
