@@ -92,24 +92,6 @@ export function registerMessages(router, ctx) {
     // the pushed copy are the same message.
     const requested = String(req.body?.id ?? '');
     const id = /^[a-zA-Z0-9-]{8,64}$/.test(requested) ? requested : crypto.randomUUID();
-    if (await one('SELECT 1 AS sent FROM dm_messages WHERE id = $1', [id])) {
-      return fail(res, 409, 'Message already sent.');
-    }
-
-    // Replying to a request accepts it before the message is delivered, so
-    // both people see a normal conversation with no request banner.
-    let autoAccepted = false;
-    if (recipientReplying) {
-      const accepted = await one(
-        `UPDATE dms SET request_state = 'accepted', requested_by = NULL, requested_at = NULL
-          WHERE id = $1 AND request_state = 'pending' RETURNING *`,
-        [dm.id],
-      );
-      if (!accepted) return fail(res, 404, 'Conversation not found.');
-      dm = accepted;
-      autoAccepted = true;
-    }
-
     const row = {
       id,
       dm_id: dm.id,
@@ -120,39 +102,32 @@ export function registerMessages(router, ctx) {
       media_id: mediaId,
       media_ids: mediaIds,
     };
-    await run(
-      'INSERT INTO dm_messages (id, dm_id, author_id, content, created_at, media_id, media_ids) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+    // The insert is also the duplicate check: a repeated id stores no row.
+    const inserted = await run(
+      `INSERT INTO dm_messages (id, dm_id, author_id, content, created_at, media_id, media_ids)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       ON CONFLICT (id) DO NOTHING`,
       [row.id, dm.id, req.user.id, content, row.created_at, mediaId, mediaIds],
     );
-    if (autoAccepted) {
-      for (const memberId of await dmMemberIds(dm.id)) {
-        const view = await dmPayload(dm, memberId);
-        sendToUser(memberId, {
-          type: 'dm:change',
-          dmId: dm.id,
-          dm: view.dm,
-          unread: view.unread,
-        });
+    if (inserted === 0) return fail(res, 409, 'Message already sent.');
+
+    // Replying to a request accepts it before the message is delivered, so
+    // both people see a normal conversation with no request banner.
+    let autoAccepted = false;
+    if (recipientReplying) {
+      const accepted = await one(
+        `UPDATE dms SET request_state = 'accepted', requested_by = NULL, requested_at = NULL
+          WHERE id = $1 AND request_state = 'pending' RETURNING *`,
+        [dm.id],
+      );
+      if (!accepted) {
+        await run('DELETE FROM dm_messages WHERE id = $1', [row.id]);
+        return fail(res, 404, 'Conversation not found.');
       }
+      dm = accepted;
+      autoAccepted = true;
     }
     void bumpOnce('first_message', req.user.id, { lifetime: true });
-
-    // A sent message ends the typing label at once, before the message arrives.
-    const typingStop = {
-      type: 'dm:typing',
-      dmId: dm.id,
-      userId: req.user.id,
-      displayName: req.user.displayName,
-      stop: true,
-    };
-    if (dm.is_group) {
-      for (const memberId of await dmOtherMemberIds(dm.id, req.user.id)) {
-        sendToUser(memberId, typingStop);
-      }
-    } else {
-      const peerId = otherMember(dm, req.user.id);
-      if (peerId) sendToUser(peerId, typingStop);
-    }
 
     const author = publicUserFromSession(req.user);
     const message = shapeDmMessage(row, await mediaItemsFor(mediaIds), author);
@@ -161,7 +136,28 @@ export function registerMessages(router, ctx) {
       : message.mediaType === 'file'
         ? 'Sent a file.'
         : 'Sent a picture.';
-    await deliverDmMessage({ dm, sender: req.user, author, message, pushBody });
+    // Tell every open tab before the sender's answer returns, so a follow-up
+    // edit or delete can never arrive before the message it changes.
+    if (autoAccepted) {
+      const memberIds = await dmMemberIds(dm.id);
+      const views = await Promise.all(memberIds.map((memberId) => dmPayload(dm, memberId)));
+      for (let index = 0; index < memberIds.length; index += 1) {
+        sendToUser(memberIds[index], {
+          type: 'dm:change',
+          dmId: dm.id,
+          dm: views[index].dm,
+          unread: views[index].unread,
+        });
+      }
+    }
+    await deliverDmMessage({
+      dm,
+      sender: req.user,
+      author,
+      message,
+      pushBody,
+      stopTyping: true,
+    });
     res.status(201).json({ message });
   });
 

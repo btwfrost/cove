@@ -209,6 +209,60 @@ export async function dmPayload(dm, viewerId) {
   };
 }
 
+/**
+ * Per-member views for a group fan-out: one member list, one newest message
+ * and one unread read for the whole group, instead of a full dmPayload each.
+ */
+export async function dmGroupViews(dm, memberIds) {
+  const ids = [...new Set(memberIds)].filter(Boolean);
+  const views = new Map();
+  if (!ids.length) return views;
+  const [last, members, counts] = await Promise.all([
+    one('SELECT * FROM dm_messages WHERE dm_id = $1 ORDER BY created_at DESC LIMIT 1', [dm.id]),
+    dmMembers(dm),
+    all(
+      `SELECT ids.user_id,
+              COALESCE(r.last_read_at, 0) AS last_read_at,
+              (SELECT count(*)::int
+                 FROM dm_messages msg
+                WHERE msg.dm_id = $1 AND msg.author_id <> ids.user_id
+                  AND msg.created_at > COALESCE(r.last_read_at, 0)) AS unread
+         FROM unnest($2::text[]) AS ids(user_id)
+         LEFT JOIN dm_reads r ON r.dm_id = $1 AND r.user_id = ids.user_id`,
+      [dm.id, ids],
+    ),
+  ]);
+  const [lastItems, lastAuthor] = last
+    ? await Promise.all([
+        mediaItemsFor(mediaIdsOf(last)),
+        one('SELECT * FROM users WHERE id = $1', [last.author_id]),
+      ])
+    : [[], null];
+  const lastMessage = last
+    ? shapeDmMessage(last, lastItems, lastAuthor ? publicUser(lastAuthor) : null)
+    : null;
+  const byUser = new Map(counts.map((row) => [row.user_id, row]));
+  for (const memberId of ids) {
+    const row = byUser.get(memberId);
+    views.set(memberId, {
+      dm: {
+        id: dm.id,
+        isGroup: true,
+        name: dm.name ?? null,
+        lastReadAt: row?.last_read_at ?? 0,
+        requestState: 'accepted',
+        requestedBy: null,
+        requestedAt: null,
+        lastMessage,
+        peer: null,
+        members,
+      },
+      unread: row?.unread ?? 0,
+    });
+  }
+  return views;
+}
+
 export async function dmList(userId) {
   // One read for the whole list: peer, read marker, last message and unread
   // count come back together. Groups use dm_members and load their member

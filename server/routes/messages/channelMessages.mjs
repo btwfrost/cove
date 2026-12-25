@@ -29,7 +29,7 @@ export function registerChannelMessages(router, ctx) {
     now,
     channelVisible,
     memberIsTimedOut,
-    newMemberPause,
+    memberWriteState,
     withMedia,
     withPolls,
     MAX_MESSAGE,
@@ -149,10 +149,11 @@ export function registerChannelMessages(router, ctx) {
     if (channel.type !== 'text' && channel.type !== 'forum') {
       return fail(res, 400, 'You can only write in text or forum channels.');
     }
-    if (await memberIsTimedOut(channel, req.user.id)) {
+    const state = await memberWriteState(channel, req.user);
+    if (state.timedOut) {
       return fail(res, 403, 'You are timed out in this server.');
     }
-    if (await needsScreening(channel.guild_id, req.user.id)) {
+    if (state.screening) {
       return fail(res, 403, 'Accept the server rules before posting.');
     }
 
@@ -217,7 +218,10 @@ export function registerChannelMessages(router, ctx) {
     // the pause ends on its own. Owners, admins and private servers are not
     // slowed down, because they are not the raid path. The pause is one per
     // server, not one per channel.
-    if (await newMemberPause(channel, req.user)) {
+    if (
+      state.newMember &&
+      !rateLimit(`new-member:${req.user.id}:${channel.guild_id}`, 1, 5000)
+    ) {
       return fail(res, 429, 'New members wait five seconds between messages.');
     }
 
@@ -232,6 +236,7 @@ export function registerChannelMessages(router, ctx) {
       channel,
       user: { ...req.user, is_bot: req.user.isBot === true || req.user.is_bot === true },
       content,
+      rules: state.automodRules,
     });
     if (verdict) return fail(res, verdict.status, verdict.error);
 
@@ -259,9 +264,6 @@ export function registerChannelMessages(router, ctx) {
 
     const requested = String(req.body?.id ?? '');
     const id = /^[a-zA-Z0-9-]{8,64}$/.test(requested) ? requested : crypto.randomUUID();
-    if (await one('SELECT 1 AS sent FROM messages WHERE id = $1', [id])) {
-      return fail(res, 409, 'Message already sent.');
-    }
 
     // A reply sticks to a message in the same channel, and only to that.
     let parentId = null;
@@ -269,8 +271,13 @@ export function registerChannelMessages(router, ctx) {
     let replyTo = null;
     if (replyToRequested) {
       const parent = await one(
-        'SELECT id, channel_id, content, author_id, parent_id, forum_locked, sticker_id FROM messages WHERE id = $1',
-        [replyToRequested],
+        `SELECT m.id, m.channel_id, m.content, m.author_id, m.parent_id, m.forum_locked, m.sticker_id,
+                COALESCE(NULLIF(gm.nickname, ''), u.display_name) AS parent_author_name
+           FROM messages m
+           LEFT JOIN users u ON u.id = m.author_id
+           LEFT JOIN guild_members gm ON gm.guild_id = $2 AND gm.user_id = m.author_id
+          WHERE m.id = $1`,
+        [replyToRequested, channel.guild_id],
       );
       if (!parent || parent.channel_id !== channel.id) {
         return fail(res, 400, 'You can only reply to a message in this channel.');
@@ -281,19 +288,11 @@ export function registerChannelMessages(router, ctx) {
         }
         if (parent.forum_locked) return fail(res, 403, 'This forum post is locked.');
       }
-      const parentAuthor = await one(
-        `SELECT COALESCE(NULLIF(gm.nickname, ''), u.display_name) AS display_name
-           FROM messages m
-           JOIN users u ON u.id = m.author_id
-           LEFT JOIN guild_members gm ON gm.guild_id = $2 AND gm.user_id = m.author_id
-          WHERE m.id = $1`,
-        [parent.id, channel.guild_id],
-      );
       parentId = parent.id;
       parentAuthorId = parent.author_id;
       replyTo = {
         id: parent.id,
-        authorName: parentAuthor?.display_name ?? 'Someone',
+        authorName: parent.parent_author_name ?? 'Someone',
         content: String(parent.content || (parent.sticker_id ? 'Sticker' : '')).slice(0, 80),
       };
     }
@@ -308,6 +307,14 @@ export function registerChannelMessages(router, ctx) {
     // duplicate and reply checks, so a refused request does not start the
     // clock or skip the wait by sending only files.
     const slowmode = Number(channel.slowmode_seconds ?? 0);
+    // A repeated id in a slow-mode channel or with a GIF must still answer as
+    // a duplicate before it takes a slow-mode slot or stores a second GIF.
+    if (
+      (slowmode > 0 || (gifIn && !mediaId)) &&
+      (await one('SELECT 1 AS sent FROM messages WHERE id = $1', [id]))
+    ) {
+      return fail(res, 409, 'Message already sent.');
+    }
     if (slowmode > 0) {
       const key = `slow:${req.user.id}:${channel.id}`;
       if (!take(key, 1, slowmode * 1000)) {
@@ -328,10 +335,14 @@ export function registerChannelMessages(router, ctx) {
     }
 
     const time = now();
-    await run(
-      'INSERT INTO messages (id, channel_id, author_id, content, parent_id, created_at, media_id, media_ids, sticker_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)',
+    // The insert is also the duplicate check: a repeated id stores no row.
+    const inserted = await run(
+      `INSERT INTO messages (id, channel_id, author_id, content, parent_id, created_at, media_id, media_ids, sticker_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       ON CONFLICT (id) DO NOTHING`,
       [id, channel.id, req.user.id, content, parentId, time, mediaId, mediaIds, stickerId],
     );
+    if (inserted === 0) return fail(res, 409, 'Message already sent.');
     // A direct reply is its own inbox alert. The parent author must still see
     // the channel, and a block stops the alert in both directions.
     if (parentId && parentAuthorId && parentAuthorId !== req.user.id) {
@@ -403,25 +414,29 @@ export function registerChannelMessages(router, ctx) {
     };
     await withMedia([fresh]);
     const message = shapeMessage(fresh, [], { replyTo, replyCount: 0 });
-    await broadcastChannel(channel.id, channel.guild_id, {
-      type: 'message:create',
-      message,
-      author: publicUserFromSession(req.user),
-    });
-
-    // `@name` reaches a person who has no tab open. The shared helper also
-    // writes inbox mention rows for the scheduled path.
-    await deliverChannelMentions({
-      channel,
-      author: {
-        id: req.user.id,
-        username: req.user.username,
-        displayName: req.user.displayName,
-      },
-      messageId: id,
-      content,
-      at: time,
-    });
+    // The message event and the mention rows finish before the sender's answer,
+    // so a quick edit or delete can never reach a tab before the create event.
+    await Promise.all([
+      broadcastChannel(channel.id, channel.guild_id, {
+        type: 'message:create',
+        message,
+        author: publicUserFromSession(req.user),
+      }),
+      // `@name` reaches a person who has no tab open. The shared helper also
+      // writes inbox mention rows for the scheduled path. Plain text returns
+      // here without a database read.
+      deliverChannelMentions({
+        channel,
+        author: {
+          id: req.user.id,
+          username: req.user.username,
+          displayName: req.user.displayName,
+        },
+        messageId: id,
+        content,
+        at: time,
+      }),
+    ]);
 
     res.status(201).json({ message });
   });

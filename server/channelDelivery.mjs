@@ -45,12 +45,12 @@ async function mentionPeople(channel, content, authorId) {
   // A name in a hidden channel is not a mention for someone who cannot see
   // that channel. Filter before the row and before any push, or the push
   // text would carry private-channel content out of the room.
-  const people = [];
-  for (const person of candidates) {
-    const view = await channelAccess(channel.id, channel.guild_id, person.id, 'viewChannel');
-    if (view.ok) people.push(person);
-  }
-  return people;
+  const views = await Promise.all(
+    candidates.map((person) =>
+      channelAccess(channel.id, channel.guild_id, person.id, 'viewChannel'),
+    ),
+  );
+  return candidates.filter((_, index) => views[index].ok);
 }
 
 /**
@@ -77,19 +77,21 @@ export async function deliverChannelMentions({ channel, author, messageId, conte
   }
   const authorName = author.displayName || author.username;
   const pushBody = content ? String(content).slice(0, 80) : 'Sent a file.';
-  for (const person of people) {
-    // A server or channel set to "none" sends no phone notice. The mention
-    // still appears in the inbox, so the person can read it later.
-    if ((await notificationLevel(person.id, channel.guild_id, channel.id)) === 'none') {
-      continue;
-    }
-    if (hasSockets(person.id)) continue;
-    // One line per mention, so an operator can see the push was tried.
-    void notifyUser(person.id, {
-      title: authorName,
-      body: pushBody,
-      url: `/g/${channel.guild_id}/${channel.id}`,
-      tag: `mention-${messageId}`,
-    }).then((sent) => console.log(`[mention] ${person.id} push sent to ${sent}`));
-  }
+  await Promise.all(
+    people.map(async (person) => {
+      // A server or channel set to "none" sends no phone notice. The mention
+      // still appears in the inbox, so the person can read it later.
+      if ((await notificationLevel(person.id, channel.guild_id, channel.id)) === 'none') {
+        return;
+      }
+      if (hasSockets(person.id)) return;
+      // One line per mention, so an operator can see the push was tried.
+      void notifyUser(person.id, {
+        title: authorName,
+        body: pushBody,
+        url: `/g/${channel.guild_id}/${channel.id}`,
+        tag: `mention-${messageId}`,
+      }).then((sent) => console.log(`[mention] ${person.id} push sent to ${sent}`));
+    }),
+  );
 }

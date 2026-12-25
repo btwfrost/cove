@@ -166,16 +166,20 @@ export async function applyAutoModTimeout(guildId, userId, minutes, ruleName) {
  * Checks the guild's enabled rules against one message. Returns null when the
  * message may pass, or `{ status, error }` when AutoMod refused it.
  */
-export async function enforceAutoMod({ channel, user, content, targetName = null }) {
+export async function enforceAutoMod({ channel, user, content, targetName = null, rules = null }) {
   if (!channel || !channel.guild_id || !String(content ?? '').trim()) return null;
   if (user?.is_bot === true || user?.isBot === true) return null;
   const staff = await channelAccess(channel.id, channel.guild_id, user.id, 'manageMessages');
   if (staff.ok) return null;
 
-  const rows = await all(
-    'SELECT * FROM guild_automod_rules WHERE guild_id = $1 AND enabled = TRUE ORDER BY created_at ASC',
-    [channel.guild_id],
-  );
+  // A channel post loads the guild's rules with its other member checks and
+  // passes them in, so the same rows need no second database read.
+  const rows = Array.isArray(rules)
+    ? rules
+    : await all(
+        'SELECT * FROM guild_automod_rules WHERE guild_id = $1 AND enabled = TRUE ORDER BY created_at ASC',
+        [channel.guild_id],
+      );
   if (!rows.length) return null;
   const rule = pickMatchingRule(rows, content);
   if (!rule) return null;

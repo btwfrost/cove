@@ -1,6 +1,15 @@
 // Membership screening: does this member still need to accept the server rules?
 import { one } from './db.mjs';
 
+/** The screening test for a member row that already carries these fields. */
+export function screeningBlocked(row) {
+  return Boolean(
+    row &&
+      row.role === 'member' &&
+      (row.pending_review || (row.screening_enabled && !row.accepted)),
+  );
+}
+
 /**
  * True when the server has screening on and this plain member has not accepted
  * the current rules, or when their join request is waiting for review. Owners
@@ -19,9 +28,5 @@ export async function needsScreening(guildId, userId) {
       WHERE g.id = $1`,
     [guildId, userId],
   );
-  return Boolean(
-    row &&
-      row.role === 'member' &&
-      (row.pending_review || (row.screening_enabled && !row.accepted)),
-  );
+  return screeningBlocked(row);
 }

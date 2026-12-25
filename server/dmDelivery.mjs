@@ -6,34 +6,54 @@
 import { all } from './db.mjs';
 import { hasSockets, sendToUser } from './hub.mjs';
 import { notifyUser } from './push.mjs';
-import { dmMemberIds, dmPayload, otherMember } from './dm.mjs';
+import { dmGroupViews, dmMemberIds, dmPayload, otherMember } from './dm.mjs';
 
 /**
  * Sends a stored DM message to open tabs, and pushes to people with no open
  * tab. A muted group sends no sound and no push. Turning sound off also stops
  * the phone push, because the switch covers both alerts.
  */
-export async function deliverDmMessage({ dm, sender, author, message, pushBody }) {
+export async function deliverDmMessage({
+  dm,
+  sender,
+  author,
+  message,
+  pushBody,
+  stopTyping = false,
+}) {
   const senderName = sender.displayName || sender.display_name || sender.username;
   const body = pushBody ?? String(message.content ?? '').slice(0, 80);
   const payload = { type: 'dm:create', dmId: dm.id, message, author };
+  const typingStop = stopTyping
+    ? {
+        type: 'dm:typing',
+        dmId: dm.id,
+        userId: sender.id,
+        displayName: sender.displayName,
+        stop: true,
+      }
+    : null;
   if (dm.is_group) {
     const memberIds = await dmMemberIds(dm.id);
-    const prefs = new Map(
-      (
-        await all('SELECT user_id, level, sound FROM dm_notify_prefs WHERE dm_id = $1', [dm.id])
-      ).map((pref) => [pref.user_id, pref]),
-    );
-    const people = new Map(
-      (
-        await all('SELECT id, username, display_name FROM users WHERE id = ANY($1::text[])', [
-          memberIds,
-        ])
-      ).map((person) => [person.id, person]),
-    );
+    if (typingStop) {
+      for (const memberId of memberIds) {
+        if (memberId !== sender.id) sendToUser(memberId, typingStop);
+      }
+    }
+    // Notice choices and names do not need each other, so they share one wait.
+    const [prefRows, personRows] = await Promise.all([
+      all('SELECT user_id, level, sound FROM dm_notify_prefs WHERE dm_id = $1', [dm.id]),
+      all('SELECT id, username, display_name FROM users WHERE id = ANY($1::text[])', [
+        memberIds,
+      ]),
+    ]);
+    const prefs = new Map(prefRows.map((pref) => [pref.user_id, pref]));
+    const people = new Map(personRows.map((person) => [person.id, person]));
     const lower = String(message.content ?? '').toLowerCase();
+    // One shared member list, newest message and unread read for the room.
+    const views = await dmGroupViews(dm, memberIds);
     for (const memberId of memberIds) {
-      const view = await dmPayload(dm, memberId);
+      const view = views.get(memberId);
       const pref = prefs.get(memberId) ?? { level: 'all', sound: true };
       const person = people.get(memberId);
       const mentioned = Boolean(
@@ -56,8 +76,9 @@ export async function deliverDmMessage({ dm, sender, author, message, pushBody }
       }
     }
   } else {
-    sendToUser(sender.id, payload);
     const peerId = otherMember(dm, sender.id);
+    if (typingStop && peerId) sendToUser(peerId, typingStop);
+    sendToUser(sender.id, payload);
     if (!peerId) return;
     if (dm.request_state === 'pending') {
       // The first message creates the request quietly. No push, no sound,

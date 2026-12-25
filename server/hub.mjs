@@ -227,13 +227,13 @@ export async function broadcastGuild(guildId, payload, exceptUserId) {
  * hidden channel never leaks a message, a reaction or a typing line.
  */
 export async function broadcastChannel(channelId, guildId, payload, exceptUserId) {
-  const ids = await guildMemberIds(guildId);
-  const allowed = [];
-  for (const id of ids) {
-    if (id === exceptUserId) continue;
-    const access = await channelAccess(channelId, guildId, id, 'viewChannel');
-    if (access.ok) allowed.push(id);
-  }
+  const ids = (await guildMemberIds(guildId)).filter((id) => id !== exceptUserId);
+  // The permission reads are independent, so they share one wait instead of
+  // one full round trip per member. A warm cache answers without a query.
+  const grants = await Promise.all(
+    ids.map((id) => channelAccess(channelId, guildId, id, 'viewChannel')),
+  );
+  const allowed = ids.filter((_, index) => grants[index].ok);
   // Bots with an active gateway session get a sequenced copy that survives a
   // short disconnect, so a resumed socket can replay this event.
   const frame = gatewayFrameFor(payload);
