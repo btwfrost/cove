@@ -30,7 +30,8 @@ The workflow has four safeguards:
 - Set the Windows pair and the Tauri private key together. The Tauri key
   password is optional. With none set it prints a skip notice and does not
   build, sign or publish. A partial set fails before the build.
-- The tag input must already exist and must equal `v<version>` from
+- The tag input must already exist. When signing is configured, the tag must
+  contain the Rust desktop crate and equal `v<version>` from
   `rust/crates/cove-desktop/tauri.conf.json`. Bump `tauri.conf.json` and
   `Cargo.toml` together before a new release.
 - With `publish=false` (the default), it runs format, clippy and GUI tests,

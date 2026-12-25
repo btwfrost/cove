@@ -53,12 +53,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          $tauri = Get-Content -Raw rust/crates/cove-desktop/tauri.conf.json | ConvertFrom-Json
-          $version = [string]$tauri.version
           $tag = $env:RELEASE_TAG.Trim()
-          if ($tag -ne "v$version") {
-            throw "Release tag '$tag' does not match v$version in tauri.conf.json. Bump the desktop version before signing a release."
-          }
+          if (-not $tag) { throw 'The release tag input is required.' }
 
           $certificate = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE)
           $certificatePassword = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)
@@ -75,12 +71,23 @@ jobs:
             throw 'Signing is partially configured. Set the Windows Authenticode pair (WINDOWS_CERTIFICATE, WINDOWS_CERTIFICATE_PASSWORD) and Tauri updater signing (TAURI_SIGNING_PRIVATE_KEY, optional TAURI_SIGNING_PRIVATE_KEY_PASSWORD), or set none of them.'
           }
 
-          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version" -Encoding utf8
           if (-not $windowsSigning) {
             Add-Content -Path $env:GITHUB_OUTPUT -Value "ready=false" -Encoding utf8
             Write-Host "Signing secrets are not configured; skipping the signed build and publish."
             exit 0
           }
+
+          $configPath = 'rust/crates/cove-desktop/tauri.conf.json'
+          if (-not (Test-Path $configPath)) {
+            throw "Release tag '$tag' does not contain the Rust desktop crate ($configPath). Bump the desktop version and push a new tag before signing a release."
+          }
+          $tauri = Get-Content -Raw $configPath | ConvertFrom-Json
+          $version = [string]$tauri.version
+          if ($tag -ne "v$version") {
+            throw "Release tag '$tag' does not match v$version in tauri.conf.json. Bump the desktop version before signing a release."
+          }
+
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version" -Encoding utf8
           Add-Content -Path $env:GITHUB_OUTPUT -Value "ready=true" -Encoding utf8
           Write-Host "Signing secrets are configured for Cove $version; tag $tag."
 

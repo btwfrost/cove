@@ -46,9 +46,10 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
   matches both the Rust updater parser and the existing release feed layout.
   `--require-signature` fails when a non-empty `.sig` is missing.
 - `.github/workflows/rust-desktop-release.yml` is the manual guarded signing and
-  publish workflow. It checks out the input tag and requires `tag == v<version>`.
-  With no signing secrets it skips the build and publish; a partial set fails
-  before the build. With `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD`,
+  publish workflow. It checks out the input tag; with signing secrets configured
+  it requires the tag to contain the Rust desktop crate and equal
+  `v<version>`. With no signing secrets it skips the build and publish; a
+  partial set fails before the build. With `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD`,
   `TAURI_SIGNING_PRIVATE_KEY` and optional `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
   it imports the PFX, builds the NSIS installer with Authenticode signing and a
   timestamp, runs the desktop smoke checks, prepares the renamed installer and
