@@ -1,0 +1,60 @@
+name: Live vendor checks
+
+# Manual live vendor checks using repository secrets. Does not deploy or change
+# production. Brevo optionally sends one test email when brevo_test_to is set.
+on:
+  workflow_dispatch:
+    inputs:
+      brevo_test_to:
+        description: Optional recipient for one Brevo test email
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  brevo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check live Brevo account, sender and optional test email
+        env:
+          BREVO_API_KEY: ${{ secrets.BREVO_API }}
+          BREVO_TEST_TO: ${{ inputs.brevo_test_to }}
+          MAIL_FROM: ${{ vars.MAIL_FROM || 'no-reply@covevoice.com' }}
+          MAIL_FROM_NAME: Cove
+        run: node scripts/checks/brevo.mjs
+
+  r2:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Put, read back and delete one temporary R2 object
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+        run: node scripts/checks/r2-live.mjs
+
+  stripe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Read-only Stripe account and webhook check
+        env:
+          STRIPE_API: ${{ secrets.STRIPE_API }}
+        run: node scripts/checks/stripe-live.mjs
