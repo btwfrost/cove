@@ -71,13 +71,14 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
   `scripts/checks/rust-desktop-signing-dry-run.mjs`. The dry-run script creates
   temporary Tauri keys in the system temp folder, signs a temporary copy of the
   prepared installer, verifies the `.sig` with the public key, file name and
-  app version, rejects a wrong version, wrong key and tampered installer, checks
-  `latest.yml` SHA-512 and deletes the temp files. The workflow then uploads
+  app version, rejects a wrong version, wrong key, tampered installer and
+  renamed installer, checks `latest.yml` SHA-512 and deletes the temp files. The workflow then uploads
   only the unsigned artifacts. It does not use repository signing secrets,
   publish, or replace Electron release jobs.
 - Local checks on 25 December 2026 passed: `cargo fmt --all -- --check`,
   `cargo clippy -p cove-desktop --features gui --all-targets -- -D warnings`,
-  20 GUI tests (including missing-checksum rejection), the Tauri release NSIS
+  20 GUI tests (including missing-checksum rejection), 5 verifier unit tests,
+  the Tauri release NSIS
   build, all six desktop smoke checks (`--smoke`, `--smoke-call`, `--smoke-tray`,
   good, wrong-hash and missing-checksum `--smoke-update`), release preparation
   with a temporary `.sig` rename and `--require-signature` failure check, and the
@@ -86,8 +87,8 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
 - Local signing dry run on 25 December 2026 passed end to end against the built
   `Cove-1.0.20-setup.exe`: generated temporary Tauri keys in the system temp
   folder, signed a copy, verified the signature with the public key, signed file
-  name and version, rejected wrong version, wrong key and tampered bytes, checked
-  `latest.yml` SHA-512, and removed the temp folder. The dry-run keys were
+  name and version, rejected wrong version, wrong key, tampered bytes and a
+  renamed copy, checked `latest.yml` SHA-512, and removed the temp folder. The dry-run keys were
   temporary and no repository or GitHub secrets were added.
 - Earlier manual Windows checks recorded login to the main window, a live DM
   call popup (Open, Dismiss, call-end close), screen/mic/camera capture from

@@ -50,15 +50,17 @@ The app updater requires the base64 SHA-512 in `latest.yml` and always checks
 it before staging an update. The workflow verifies the `.sig` file with
 `rust/crates/cove-desktop/examples/verify-tauri-signature.rs`
 (`minisign-verify`): it checks the installer bytes, the public key, the signed
-file name and `version:<version>` in the trusted comment. The current custom
-updater does not read `.sig`; it relies on the `latest.yml` SHA-512.
+file name and `version:<version>` in the trusted comment. The verifier requires
+`--version`; the workflow passes the release version. The current custom updater
+does not read `.sig`; it relies on the `latest.yml` SHA-512.
 
 `scripts/checks/rust-desktop-signing-dry-run.mjs` dry-runs the Tauri signing
 path without repository secrets. It generates two temporary Tauri key pairs
 outside the repository, signs a temporary copy of the prepared installer with
 `tauri signer sign --app-version`, runs the verifier, rejects a wrong version,
-wrong key and tampered installer, checks `latest.yml` SHA-512 and removes the
-temporary folder. It runs in `rust-desktop-windows.yml`; it never publishes.
+wrong key, tampered installer and renamed installer, checks `latest.yml`
+SHA-512 and removes the temporary folder. It runs in `rust-desktop-windows.yml`
+without repository secrets and never publishes.
 
 Run the signing workflow from **Actions → Release Rust desktop installer → Run
 workflow**. With no signing secrets configured it exits successfully after the

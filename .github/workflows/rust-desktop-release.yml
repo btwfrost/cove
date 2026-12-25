@@ -131,7 +131,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'cargo fmt failed' }
           cargo clippy -p cove-desktop --features gui --all-targets -- -D warnings
           if ($LASTEXITCODE -ne 0) { throw 'cargo clippy failed' }
-          cargo test -p cove-desktop --features gui
+          cargo test -p cove-desktop --features gui --all-targets
           if ($LASTEXITCODE -ne 0) { throw 'cargo test failed' }
 
       - name: Import Windows signing certificate and write Tauri override

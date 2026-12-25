@@ -155,7 +155,7 @@ runs `--smoke`, `--smoke-call`, `--smoke-tray` and good/wrong-hash/missing-check
 `scripts/prepare-rust-desktop-release.mjs` renames the Tauri NSIS output to
 `Cove-<version>-setup.exe`, renames an optional `.sig`, writes a matching
 `latest.yml`, and supports `--require-signature`. On 25 December 2026 format,
-clippy, 20 `cargo test -p cove-desktop --features gui` tests, the Tauri release
+clippy, 20 GUI tests and 5 verifier unit tests (`cargo test -p cove-desktop --features gui --all-targets`), the Tauri release
 NSIS build, all six smoke checks and release preparation passed locally;
 `.github/workflows/rust-desktop-windows.yml` run 51723796479 passed all steps
 and uploaded the unsigned exe and manifest. New
@@ -171,8 +171,8 @@ manual no-secrets guard dispatch (`v1.0.20`, `publish=false`) passed in GitHub
 Actions run 51726607707 and skipped the build, sign, upload and publish steps.
 `scripts/checks/rust-desktop-signing-dry-run.mjs` passed locally against the
 built installer: temporary Tauri keys signed a copy, the verifier accepted the
-valid signature and rejected wrong version, wrong key and tampered bytes, the
-feed SHA-512 matched, and temp files were removed. It now runs in
+valid signature and rejected wrong version, wrong key, tampered bytes and a
+renamed copy, the feed SHA-512 matched, and temp files were removed. It now runs in
 `rust-desktop-windows.yml` to dry-run this path on every build. The desktop still
 differs from Electron in screen capture (WebView2 picker), popup topmost level
 (boolean always-on-top, not screen-saver), tray notice (native toast, not

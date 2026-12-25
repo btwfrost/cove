@@ -1,4 +1,4 @@
-//! Verifies a Tauri updater `.sig` against an installer and public key.
+//! Verifies a Tauri updater `.sig` against an installer, public key and version.
 //!
 //! The public key is the content of the `.key.pub` file from
 //! `tauri signer generate`, or a path to that file. Pass it in
@@ -50,6 +50,7 @@ fn run() -> Result<String, String> {
 
     let file = file.ok_or("missing --file")?;
     let signature_path = signature_path.ok_or("missing --signature")?;
+    let expected_version = version.ok_or("missing --version")?;
     let public_key_raw = public_key_arg.or_else(|| env::var("TAURI_SIGNING_PUBLIC_KEY").ok());
     let public_key_raw = match public_key_raw {
         Some(value) if !value.trim().is_empty() => value,
@@ -80,27 +81,33 @@ fn run() -> Result<String, String> {
         .verify(&bytes, &signature, true)
         .map_err(|error| format!("Tauri signature verification failed: {error}"))?;
 
-    let trusted_comment = signature.trusted_comment();
     let file_name = file
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or("file name is not valid UTF-8")?;
-    let signed_file = single_field(trusted_comment, "file:")?;
-    if signed_file != file_name {
-        return Err(format!("signature is for {signed_file}, not {file_name}"));
-    }
-    if let Some(expected_version) = version.as_deref() {
-        let signed_version = single_field(trusted_comment, "version:")?;
-        if signed_version != expected_version {
-            return Err(format!(
-                "signature version {signed_version} does not match expected {expected_version}"
-            ));
-        }
-    }
+    check_trusted_comment(signature.trusted_comment(), file_name, &expected_version)?;
 
     Ok(format!(
         "Tauri signature is valid for {file_name} (key, file name and trusted comment match)."
     ))
+}
+
+fn check_trusted_comment(
+    trusted_comment: &str,
+    file_name: &str,
+    expected_version: &str,
+) -> Result<(), String> {
+    let signed_file = single_field(trusted_comment, "file:")?;
+    if signed_file != file_name {
+        return Err(format!("signature is for {signed_file}, not {file_name}"));
+    }
+    let signed_version = single_field(trusted_comment, "version:")?;
+    if signed_version != expected_version {
+        return Err(format!(
+            "signature version {signed_version} does not match expected {expected_version}"
+        ));
+    }
+    Ok(())
 }
 
 fn next_arg(args: &mut impl Iterator<Item = String>, name: &str) -> Result<String, String> {
@@ -137,4 +144,63 @@ fn single_field<'a>(trusted_comment: &'a str, prefix: &str) -> Result<&'a str, S
         return Err(format!("trusted comment has more than one {prefix} field"));
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VALID: &str = "timestamp:1\tfile:Cove-1.0.20-setup.exe\tversion:1.0.20";
+
+    #[test]
+    fn trusted_comment_accepts_matching_file_and_version() {
+        assert!(check_trusted_comment(VALID, "Cove-1.0.20-setup.exe", "1.0.20").is_ok());
+    }
+
+    #[test]
+    fn trusted_comment_rejects_renamed_file() {
+        let error = check_trusted_comment(VALID, "renamed-setup.exe", "1.0.20").unwrap_err();
+        assert!(error.contains("signature is for Cove-1.0.20-setup.exe"));
+    }
+
+    #[test]
+    fn trusted_comment_rejects_wrong_version() {
+        let error = check_trusted_comment(VALID, "Cove-1.0.20-setup.exe", "1.0.21").unwrap_err();
+        assert!(error.contains("does not match expected 1.0.21"));
+    }
+
+    #[test]
+    fn trusted_comment_rejects_missing_and_duplicate_fields() {
+        let missing = "timestamp:1\tfile:Cove-1.0.20-setup.exe";
+        assert!(
+            check_trusted_comment(missing, "Cove-1.0.20-setup.exe", "1.0.20")
+                .unwrap_err()
+                .contains("no version: field")
+        );
+        let duplicate = "file:a\texe\tfile:Cove-1.0.20-setup.exe\tversion:1.0.20\tversion:1.0.20";
+        assert!(
+            check_trusted_comment(duplicate, "Cove-1.0.20-setup.exe", "1.0.20")
+                .unwrap_err()
+                .contains("more than one file: field")
+        );
+        let duplicate_version = "file:Cove-1.0.20-setup.exe\tversion:1.0.20\tversion:1.0.20";
+        assert!(
+            check_trusted_comment(duplicate_version, "Cove-1.0.20-setup.exe", "1.0.20")
+                .unwrap_err()
+                .contains("more than one version: field")
+        );
+    }
+
+    #[test]
+    fn parsing_errors_are_clear() {
+        assert!(decode_base64_text("not base64!!", "public key")
+            .unwrap_err()
+            .contains("invalid base64 in public key"));
+        assert!(parse_public_key("untrusted comment: no key line")
+            .unwrap_err()
+            .contains("no key line"));
+        assert!(parse_public_key("untrusted comment: x\nnot-a-key")
+            .unwrap_err()
+            .contains("could not parse Tauri public key"));
+    }
 }
