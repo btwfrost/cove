@@ -21,7 +21,8 @@ try {
   console.log(`ok   R2 put and get (${payload.length} bytes)`);
 } finally {
   if (uploaded) {
-    await deleteObject(key);
+    const deleted = await deleteObject(key);
+    assert.equal(deleted, true, 'R2 cleanup delete failed');
     console.log('ok   R2 cleanup delete');
   }
 }

@@ -310,16 +310,24 @@ try {
   );
   accountDeleted = true;
   let objectGone = false;
+  let lastR2Error = '';
   const removed = await until(async () => {
     try {
       await getObjectBytes(mediaKey);
+      lastR2Error = 'object still readable (HTTP 200)';
       return false;
     } catch (error) {
+      lastR2Error = `status=${error?.status ?? 'none'}`;
       objectGone = error?.status === 404;
       return objectGone;
     }
   }, 10000, 500);
-  assert.ok(removed && objectGone, 'Rust account deletion did not delete the R2 object');
+  const rowAfter = await db.query('SELECT 1 FROM media WHERE id = $1', [mediaId]);
+  const userAfter = await db.query('SELECT 1 FROM users WHERE username = $1', [username]);
+  assert.ok(
+    removed && objectGone,
+    `Rust account deletion did not delete the R2 object (mediaRow=${rowAfter.rowCount}, userRow=${userAfter.rowCount}, lastR2=${lastR2Error})`,
+  );
   note('Rust account deletion removed the R2 object');
   mediaKey = '';
 } finally {
