@@ -536,6 +536,10 @@ button, input, textarea { font: inherit; color: inherit; }
   transition: border-color 0.15s ease;
 }
 .composer:focus-within { border-color: rgba(139, 124, 246, 0.65); }
+.composer.disabled { opacity: 0.65; }
+.composer.disabled textarea { cursor: not-allowed; }
+.composer .composer-button:disabled { opacity: 0.45; cursor: not-allowed; }
+.composer .composer-button:disabled:hover { background: transparent; color: var(--text-soft); }
 .composer textarea {
   flex: 1;
   resize: none;
@@ -876,6 +880,46 @@ button, input, textarea { font: inherit; color: inherit; }
   .server-settings-edit-row, .server-settings-question-row { grid-template-columns: 1fr; }
   .server-settings-panel { max-height: calc(100vh - 24px); }
   .settings-overlay { padding: 12px 8px; }
+}
+
+.server-settings-tag.warn { color: #f0b56b; border-color: rgba(224, 164, 88, 0.65); }
+.server-settings-tag.danger { color: #ffb3b8; border-color: rgba(239, 107, 115, 0.65); }
+[data-member-search] { width: 100%; background: var(--bg-input); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; color: var(--text); outline: none; }
+[data-member-search]:focus { border-color: var(--accent); }
+.server-settings-members-list .server-settings-member[hidden] { display: none; }
+.server-settings-role-actions { margin-top: 6px; padding-top: 0; border-top: 0; }
+.server-settings-role-edit { margin-top: 6px; }
+.server-settings-hoist { margin-top: 4px; }
+.server-settings-automod-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.server-settings-automod { align-items: stretch; }
+.server-settings-automod .server-settings-member-controls { justify-content: flex-end; }
+.server-settings-automod-form .auth-alert { margin: 0; }
+.chat-lock-banner { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; padding: 8px 11px; border: 1px solid rgba(224, 164, 88, 0.45); background: rgba(224, 164, 88, 0.1); border-radius: 9px; font-size: 12.5px; color: #f4d7b1; }
+.chat-lock-banner .button { padding: 5px 10px; font-size: 12px; }
+.onboarding-gate { z-index: 120; align-items: center; }
+.onboarding-gate-panel { width: min(560px, 100%); max-height: calc(100vh - 48px); overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+.onboarding-gate-panel:focus { outline: none; }
+.onboarding-gate-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.onboarding-gate-head h2 { margin: 2px 0 0; font-size: 21px; }
+.onboarding-gate-head .icon-button { background: transparent; border: 0; color: var(--text-soft); cursor: pointer; font-size: 16px; padding: 5px 8px; border-radius: 7px; }
+.onboarding-gate-head .icon-button:hover { background: var(--bg-input); color: #fff; }
+.onboarding-eyebrow { font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--accent-strong); font-weight: 700; }
+.onboarding-gate-copy { margin: 0; color: var(--text-soft); font-size: 13.5px; line-height: 1.55; }
+.onboarding-gate-body { display: flex; flex-direction: column; gap: 10px; }
+.onboarding-rule-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text); }
+.onboarding-rule strong { display: block; font-weight: 600; }
+.onboarding-rule-text { color: var(--text-dim); font-size: 12px; }
+.onboarding-question { border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.onboarding-question legend { padding: 0 4px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+.onboarding-option { display: flex; align-items: center; gap: 7px; font-size: 13px; color: var(--text-soft); cursor: pointer; padding: 4px 2px; }
+.onboarding-option input { accent-color: var(--accent); }
+.onboarding-gate-error { margin: 0; }
+.onboarding-gate-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.onboarding-gate-actions .button { padding: 8px 14px; font-size: 13px; }
+.onboarding-gate-pending { border: 1px solid rgba(139, 124, 246, 0.4); background: rgba(139, 124, 246, 0.08); border-radius: 9px; padding: 12px; }
+@media (max-width: 600px) {
+  .server-settings-automod-form .server-settings-row { grid-template-columns: 1fr; }
+  .server-settings-role-actions { width: 100%; }
 }
 
 .inbox-panel { width: min(640px, 100%); }

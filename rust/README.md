@@ -74,24 +74,26 @@ inbox has a header bell with a badge, Mentions, Replies, Requests and Unread
 tabs, read marking, friend-request actions, live unread updates and Mark all
 read; the badge refreshes friend requests and DMs at boot. Messages show link
 preview cards from `/api/link-preview` with the server image proxy. Server
-settings now has all Node tabs except AutoMod, in Node order: Overview, Roles,
-Emoji, Stickers, Soundboard, Onboarding, Welcome, Webhooks, Members, Events,
-Bans, Audit log, Invites and Danger zone. It covers emoji upload/rename/reorder/
-delete, sticker add/delete, soundboard clip add/delete, onboarding rules and
-join questions with screening/review switches and queue approve/deny, welcome
-screen and featured channel notes, webhook create/rotate/delete, event
-create/edit/delete and RSVP, limited/rotated/revoked invites and email invite
-list/cancel, and leave or owner-only server delete. Open tabs reload only for
+settings now has all Node tabs in Node order: Overview, Roles, Emoji, Stickers,
+Soundboard, Onboarding, Welcome, Webhooks, Members, Events, AutoMod, Bans,
+Audit log, Invites and Danger zone. It covers emoji upload/rename/reorder/
+delete, sticker add/delete, soundboard clip add/play/delete, onboarding rules and
+join questions with screening/review switches and queue approve/deny plus the
+member-facing onboarding gate (rules, questions, pending review, banner and
+live unlock after approval), welcome screen and featured channel notes, webhook
+create/rotate/delete, event create/edit/delete and RSVP, AutoMod rule
+add/pause/resume/delete and enforcement, role edit/reorder/delete and show-
+separately, member search, nickname, timeout/clear, ownership transfer, ban
+reason, limited/rotated/revoked invites and email invite list/cancel/send
+(checked against a local Brevo mock), and leave or owner-only server delete. Open tabs reload only for
 matching guild asset, welcome, event, screening, review and member events, and
 socket-triggered reloads keep typed form drafts. Invites and asset editing are
 owner/admin-only, while onboarding, welcome, webhooks and events also accept
 Manage server; staff-only controls are hidden from plain members. The welcome
 screen stops at 8 featured channels, and rule and event text limits match the
-server. Not covered there: DM search, DM saved-message
-panel, forum poll restrictions, poll expiry, AutoMod tab, role edit/reorder,
-nickname/timeout UI, server icons/banners, the member-facing onboarding accept
-screen, email invite send through configured mail, soundboard playback,
-webhook delivery, welcome display on join, and mobile layout.
+server. Not covered there: DM search, DM saved-message panel, forum poll
+restrictions, poll expiry, server icons/banners, webhook delivery, welcome
+display on join, voice-room soundboard socket playback, and mobile layout.
 `cove-desktop` now ports the Electron shell's main
 behaviors behind a `gui` feature: local login window with 2FA/forgot/reset,
 Turnstile embed support, cookie session check, splash, native call popups,
@@ -218,7 +220,7 @@ are the Rust replacements in progress.
   account keeps the invite through register and verify-email back to the join
   dialog. The committed Playwright check
   `scripts/checks/rust-web-chat.mjs` (`npm run check:rust-web`) runs the built
-  Rust server against a throwaway database and passed 60 checks locally with
+  Rust server against a throwaway database and passed 66 checks locally with
   browser sessions: server create/rename/invite/join/leave, text and voice
   channel creation, a signed-out invite link opened through login, the new-
   account register/verify-email flow, hidden management controls for members
@@ -242,9 +244,13 @@ are the Rust replacements in progress.
   invite cancel, owner danger view, new tabs without staff controls for plain
   members, leaving through the danger zone, screening and review approval and
   denial, invite rotation, disposable server delete, and no browser errors.
-  Not covered there: email invite send, soundboard playback, webhook delivery,
-  the member-facing onboarding accept screen, welcome display on join, AutoMod,
-  role edit/reorder, nickname/timeout UI, server icons/banners and mobile
+  Also checked: AutoMod rule create/pause/resume/delete and blocking a member
+  message, role edit/show separately/reorder/delete, member search/nickname/
+  timeout/clear, ban reason, ownership transfer, the member onboarding gate
+  through pending review and live approval, soundboard playback via a mocked
+  Audio object, and mail invite send through a local Brevo mock with preview
+  and accept. Not covered there: webhook delivery, welcome display on join,
+  voice-room soundboard socket playback, server icons/banners and mobile
   layout.
   CI's `rust` job runs this browser check. Poll merge clears `myVote` on an
   explicit null while keeping the local vote when a public update omits it.

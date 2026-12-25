@@ -76,17 +76,20 @@ own-message and forwarded-copy notices like Node. A notification inbox in the
 sidebar header has Mentions, Replies, Requests and Unread tabs with read
 marking, friend-request actions, live unread updates and Mark all read.
 Messages show link preview cards from the Rust preview API with the server image
-proxy. Server settings has all Node tabs except AutoMod, in Node order:
-Overview, Roles, Emoji, Stickers, Soundboard, Onboarding, Welcome, Webhooks,
-Members, Events, Bans, Audit log, Invites and Danger zone. It has overview
-edits, made role create/delete, member role assignment, base role changes,
-live member refreshes, ban/unban, kick, audit entries, emoji
-upload/rename/reorder/delete, sticker and soundboard clip add/delete,
+proxy. Server settings has all Node tabs in Node order: Overview, Roles, Emoji,
+Stickers, Soundboard, Onboarding, Welcome, Webhooks, Members, Events, AutoMod,
+Bans, Audit log, Invites and Danger zone. It has overview edits, made role
+create/edit/reorder/delete and show separately, member role assignment, base
+role changes, member search, nickname, timeout/clear, ownership transfer, ban
+reason, live member refreshes, ban/unban, kick, audit entries, emoji
+upload/rename/reorder/delete, sticker and soundboard clip add/play/delete,
 onboarding rules and join questions with screening/review switches and queue
-approve/deny, welcome switch/description/featured channels, webhook
-create/rotate/delete, event create/edit/delete and RSVP, limited/rotated/
-revoked invites and email invite list/cancel, leave, owner-only server delete,
-Escape focus return, and hidden staff tabs and controls for plain members.
+approve/deny plus the member-facing onboarding gate, welcome
+switch/description/featured channels, webhook create/rotate/delete, event
+create/edit/delete and RSVP, AutoMod rule create/pause/resume/delete and
+enforcement, limited/rotated/revoked invites and email invite list/cancel/send,
+leave, owner-only server delete, Escape focus return, and hidden staff tabs and
+controls for plain members.
 Invite and asset controls are owner/admin-only, while onboarding, welcome,
 webhooks and events also accept Manage server. Open tabs reload only for
 matching guild events, socket-triggered reloads keep typed form drafts, the
@@ -99,7 +102,7 @@ invite through register and verify-email back to the join dialog. Rename,
 channel-creation and invite controls show only when the member has
 `manageGuild`, `manageChannels` and `createInvites`. The committed Playwright
 check `scripts/checks/rust-web-chat.mjs` starts the built Rust server on a
-throwaway database and passed 60 checks locally with browser sessions: server
+throwaway database and passed 66 checks locally with browser sessions: server
 create/rename/invite/join/leave, text and voice channel creation, a signed-out
 invite link through login, the new-account register/verify-email flow, hidden
 management controls for members without permission, live messages and
@@ -118,12 +121,14 @@ open settings, banning and unbanning a member, kicking a rejoined member, the
 audit log, server settings Escape focus return, hidden staff server settings tabs and controls for plain members, custom emoji upload/rename/reorder/delete, sticker add/delete, soundboard clip add/delete, onboarding rules and join questions, welcome screen and featured channel save, webhook create/rotate/delete, events create/RSVP/edit/delete with a live member RSVP keeping the edit draft, limited invite create/revoke and email invite cancel, owner danger zone view, the new tabs without staff controls for plain members, a new member leaving through the danger zone, onboarding screening and review approval/denial, invite rotation, a disposable server deleted through the danger zone, and no browser errors. That check caught
 and fixed poll merge clearing a removed vote when the server sends an explicit
 `myVote: null`. CI's `rust` job installs Chromium and runs this check. Not
-covered there: server icons/banners, the AutoMod tab (not ported), role
-edit/reorder, nickname/timeout UI, email invite send through configured mail
-(the pending list and cancel are checked with a seeded row), soundboard
-playback, webhook delivery, the member-facing onboarding accept screen (the
-check calls `/onboarding/accept` directly), welcome display on member join, DM
-search, poll expiry, forum poll restrictions and mobile layout. Against a real local LiveKit 1.14.1
+covered there: server icons/banners, webhook delivery, welcome display on
+member join, voice-room soundboard socket playback, DM search, poll expiry,
+forum poll restrictions and mobile layout. The check also covers the member
+onboarding gate UI through pending review and live approval, AutoMod rule CRUD
+and blocking, role edit/show separately/reorder, member search/nickname/
+timeout/clear, ban reason, ownership transfer, soundboard playback through a
+mocked Audio object, and email invite send/preview/accept through a local
+Brevo mock server. Against a real local LiveKit 1.14.1
 server, two browser participants both reached `SFU` connected, opened one
 WebRTC connection each, published audio tracks to LiveKit, and showed local
 and remote speaking indicators toggling with real speech audio. The Node React
@@ -389,8 +394,8 @@ messages, message search, polls, and server create/join/rename/leave, channel
 creation and invite links, message forwarding, the notification inbox, the
 new-account invite flow through register and verify-email, and permission-gated
 management controls, link previews and server settings/roles/moderation UI
-(all Node tabs except AutoMod) with the committed Playwright check
-`scripts/checks/rust-web-chat.mjs` (60 checks locally, run in CI's `rust` job). Against a real local LiveKit 1.14.1 server, two
+(all Node tabs, including AutoMod) with the committed Playwright check
+`scripts/checks/rust-web-chat.mjs` (66 checks locally, run in CI's `rust` job). Against a real local LiveKit 1.14.1 server, two
 browsers both reached SFU connected, published audio, and showed local and
 remote speaking dots toggling with real speech audio. The `cove-desktop` crate
 (version `1.0.20`) builds a Tauri app shell with login/splash/call popups,

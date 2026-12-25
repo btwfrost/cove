@@ -443,6 +443,10 @@
       serverSettingsInvitesError: '',
       serverSettingsEmails: null,
       serverSettingsEmailsError: '',
+      serverSettingsAutomod: null,
+      serverSettingsAutomodError: '',
+      serverSettingsMemberQuery: '',
+      serverSettingsRoleEditing: null,
       serverSettingsBusy: false,
       sidePanel: null,
       sidePanelError: '',
@@ -474,9 +478,21 @@
       hangoutCreateName: '',
       hangoutCreateMembers: {},
       soundboard: { roomId: null, open: false, loading: false, sounds: [], error: null },
+      onboardingGate: {
+        open: false,
+        guildId: null,
+        lastRequired: false,
+        data: null,
+        dataGuildId: null,
+        loading: false,
+        error: '',
+        busy: false,
+        answers: {},
+      },
       linkPreviews: {},
       linkPreviewPending: {},
       guildRefreshPending: {},
+      chatLockClock: null,
       speaking: {},
     };
 
@@ -502,6 +518,46 @@
         if (state.guilds[i].id === state.activeGuildId) return state.guilds[i];
       }
       return null;
+    }
+
+    function ownGuildMember(guild) {
+      if (!guild || !state.user || !state.user.id) return null;
+      var members = guild.members || [];
+      for (var i = 0; i < members.length; i += 1) {
+        if (members[i] && members[i].id === state.user.id) return members[i];
+      }
+      return null;
+    }
+
+    function memberTimeoutActive(member) {
+      return Boolean(member && member.timeoutUntil && Number(member.timeoutUntil) > Date.now());
+    }
+
+    function guildPostingLocked(guild) {
+      if (!guild) return false;
+      if (guild.screeningRequired) return true;
+      return memberTimeoutActive(ownGuildMember(guild));
+    }
+
+    function refreshChatLockClock() {
+      var previous = state.chatLockClock;
+      var guild = state.view === 'guild' ? activeGuild() : null;
+      var locked = Boolean(guild && guildPostingLocked(guild));
+      if (locked === previous) return;
+      state.chatLockClock = locked;
+      renderComposer();
+      renderChatLockBanner();
+      if (previous === true && !locked) {
+        var channel = activeChannel();
+        if (
+          state.view === 'guild' &&
+          state.activeChannelId &&
+          channel &&
+          (channel.type === 'text' || channel.type === 'forum')
+        ) {
+          loadMessages(state.activeChannelId);
+        }
+      }
     }
 
     function memberHasPermission(guild, permission) {
@@ -2211,12 +2267,17 @@
         } else if (usable) {
           placeholder = 'Message #' + (channel.name || 'channel');
         }
-        disabledByFlags = state.flags.canSend === false;
+        disabledByFlags = state.flags.canSend === false || guildPostingLocked(activeGuild());
       }
-      input.disabled = !usable;
+      var composerDisabled = !usable || disabledByFlags;
+      input.disabled = composerDisabled;
       input.placeholder = placeholder;
       input.setAttribute('aria-label', placeholder);
-      if (!usable || disabledByFlags) {
+      var composerButtons = panel.querySelectorAll('button');
+      for (var buttonIndex = 0; buttonIndex < composerButtons.length; buttonIndex += 1) {
+        composerButtons[buttonIndex].disabled = composerDisabled;
+      }
+      if (composerDisabled) {
         panel.classList.add('disabled');
       } else {
         panel.classList.remove('disabled');
@@ -2895,6 +2956,41 @@
       { id: 'manageMessages', label: 'Manage messages' },
       { id: 'pinMessages', label: 'Pin messages' },
     ];
+    var MEMBER_TIMEOUT_CHOICES = [
+      { minutes: 60, label: '1 hour' },
+      { minutes: 300, label: '5 hours' },
+      { minutes: 1440, label: '1 day' },
+      { minutes: 10080, label: '1 week' },
+      { minutes: 40320, label: '4 weeks' },
+    ];
+    var AUTOMOD_KINDS = [
+      { value: 'keyword', label: 'Keyword or phrase' },
+      { value: 'invite', label: 'Invite links' },
+      { value: 'mentions', label: 'Mass mentions' },
+      { value: 'link', label: 'Any link' },
+    ];
+    var AUTOMOD_ACTIONS = [
+      { value: 'block', label: 'Block the message' },
+      { value: 'timeout', label: 'Block and time out' },
+      { value: 'alert', label: 'Alert in the audit log only' },
+    ];
+    var AUTOMOD_TIMEOUTS = [
+      { minutes: 60, label: '1 hour' },
+      { minutes: 300, label: '5 hours' },
+      { minutes: 1440, label: '1 day' },
+      { minutes: 10080, label: '1 week' },
+    ];
+    var AUTOMOD_KIND_LABELS = {
+      keyword: 'Keyword',
+      invite: 'Invite links',
+      mentions: 'Mass mentions',
+      link: 'Links',
+    };
+    var AUTOMOD_ACTION_LABELS = {
+      alert: 'Audit alert',
+      block: 'Block',
+      timeout: 'Block + timeout',
+    };
     var AUDIT_ACTION_LABELS = {
       role_create: 'Role created',
       role_edit: 'Role edited',
@@ -2958,6 +3054,7 @@
     function serverSettingsTabAllowed(tab, guild) {
       if (!guild) return false;
       if (tab === 'roles') return memberCanManageRoles(guild);
+      if (tab === 'automod') return memberIsServerAdmin(guild);
       if (tab === 'bans') return memberHasPermission(guild, 'banMembers');
       if (tab === 'audit') return memberHasPermission(guild, 'manageGuild');
       return true;
@@ -3034,6 +3131,10 @@
       state.serverSettingsInvitesError = '';
       state.serverSettingsEmails = null;
       state.serverSettingsEmailsError = '';
+      state.serverSettingsAutomod = null;
+      state.serverSettingsAutomodError = '';
+      state.serverSettingsMemberQuery = '';
+      state.serverSettingsRoleEditing = null;
       showServerSettingsAlert('notice', '');
       modal.hidden = false;
       renderServerSettings();
@@ -3066,6 +3167,7 @@
       } else if (tab === 'welcome') loadServerSettingsWelcome();
       else if (tab === 'webhooks') loadServerSettingsWebhooks();
       else if (tab === 'events') loadServerSettingsEvents();
+      else if (tab === 'automod') loadServerSettingsAutomod();
       else if (tab === 'bans') loadServerSettingsBans();
       else if (tab === 'audit') loadServerSettingsAudit();
       else if (tab === 'invites') loadServerSettingsInvites();
@@ -3103,6 +3205,7 @@
       else if (state.serverSettingsTab === 'welcome') renderServerSettingsWelcome(content, guild);
       else if (state.serverSettingsTab === 'webhooks') renderServerSettingsWebhooks(content, guild);
       else if (state.serverSettingsTab === 'events') renderServerSettingsEvents(content, guild);
+      else if (state.serverSettingsTab === 'automod') renderServerSettingsAutomod(content, guild);
       else if (state.serverSettingsTab === 'members') renderServerSettingsMembers(content, guild);
       else if (state.serverSettingsTab === 'bans') renderServerSettingsBans(content, guild);
       else if (state.serverSettingsTab === 'audit') renderServerSettingsAudit(content, guild);
@@ -3911,6 +4014,303 @@
         }
         row.appendChild(controls);
         list.appendChild(row);
+      });
+      section.appendChild(list);
+    }
+
+    async function loadServerSettingsAutomod() {
+      var guild = activeGuild();
+      if (!guild) return;
+      var guildId = guild.id;
+      state.serverSettingsAutomod = null;
+      state.serverSettingsAutomodError = '';
+      if (!memberIsServerAdmin(guild)) {
+        state.serverSettingsAutomod = [];
+        if (serverSettingsModalOpen()) renderServerSettings();
+        return;
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/automod');
+        var current = activeGuild();
+        if (!current || current.id !== guildId) return;
+        state.serverSettingsAutomod = Array.isArray(data.rules) ? data.rules : [];
+      } catch (error) {
+        var failed = activeGuild();
+        if (!failed || failed.id !== guildId) return;
+        state.serverSettingsAutomod = [];
+        state.serverSettingsAutomodError = error.message || 'Could not load AutoMod rules.';
+      }
+      if (serverSettingsModalOpen()) renderServerSettings();
+    }
+
+    function automodRuleSummary(rule) {
+      if (rule.kind === 'keyword') {
+        var words = Array.isArray(rule.words) ? rule.words : [];
+        var list = words.slice(0, 3).join(', ');
+        return words.length + ' ' + (words.length === 1 ? 'phrase' : 'phrases') + ': ' + list + (words.length > 3 ? '…' : '');
+      }
+      if (rule.kind === 'mentions') return (rule.threshold || 5) + ' or more mentions in one message';
+      if (rule.kind === 'invite') return 'Server invite links';
+      return 'Any web link';
+    }
+
+    function renderServerSettingsAutomod(content, guild) {
+      var section = el('div', 'server-settings-section');
+      section.setAttribute('data-server-settings-panel', 'automod');
+      content.appendChild(section);
+      var head = el('div', 'server-settings-card-row');
+      var intro = el('div', '');
+      intro.appendChild(el('h3', 'server-settings-heading', 'AutoMod'));
+      intro.appendChild(
+        el(
+          'p',
+          'server-settings-note',
+          'Rules run before a message is saved in a text channel or forum. Owners, admins, moderators with Manage messages, and bots are exempt. Every block and timeout is written to the audit log.',
+        ),
+      );
+      head.appendChild(intro);
+      var refresh = el('button', 'button ghost small', 'Refresh');
+      refresh.type = 'button';
+      refresh.setAttribute('data-automod-refresh', '');
+      refresh.addEventListener('click', function () {
+        loadServerSettingsAutomod();
+      });
+      head.appendChild(refresh);
+      section.appendChild(head);
+      if (!memberIsServerAdmin(guild)) {
+        section.appendChild(el('div', 'server-settings-empty', 'Only the owner and admins can manage AutoMod.'));
+        return;
+      }
+      if (state.serverSettingsAutomodError) {
+        var errBox = el('div', 'server-settings-empty error', state.serverSettingsAutomodError);
+        errBox.setAttribute('role', 'alert');
+        errBox.setAttribute('data-automod-error', '');
+        section.appendChild(errBox);
+      }
+      if (state.serverSettingsAutomod === null) {
+        section.appendChild(el('div', 'server-settings-loading', 'Loading AutoMod rules…'));
+        return;
+      }
+      var form = el('form', 'server-settings-form server-settings-automod-form');
+      form.setAttribute('data-automod-form', '');
+      form.appendChild(el('h3', 'server-settings-heading', 'Add a rule'));
+      var topRow = el('div', 'server-settings-row');
+      var nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.maxLength = 60;
+      nameInput.required = true;
+      nameInput.placeholder = 'Block spoilers';
+      nameInput.setAttribute('data-automod-name', '');
+      topRow.appendChild(serverSettingsField('Rule name', nameInput));
+      var kindSelect = document.createElement('select');
+      kindSelect.setAttribute('data-automod-kind', '');
+      AUTOMOD_KINDS.forEach(function (entry) {
+        var option = document.createElement('option');
+        option.value = entry.value;
+        option.textContent = entry.label;
+        kindSelect.appendChild(option);
+      });
+      topRow.appendChild(serverSettingsField('Rule type', kindSelect));
+      form.appendChild(topRow);
+      var keywordField = document.createElement('div');
+      keywordField.setAttribute('data-automod-keyword-field', '');
+      var wordsInput = document.createElement('textarea');
+      wordsInput.rows = 3;
+      wordsInput.maxLength = 1200;
+      wordsInput.placeholder = 'spoiler\nleaked ending';
+      wordsInput.setAttribute('data-automod-words', '');
+      keywordField.appendChild(serverSettingsField('Words or phrases (one per line or comma separated, up to 30)', wordsInput));
+      form.appendChild(keywordField);
+      var mentionsField = document.createElement('div');
+      mentionsField.setAttribute('data-automod-mentions-field', '');
+      mentionsField.hidden = true;
+      var thresholdInput = document.createElement('input');
+      thresholdInput.type = 'number';
+      thresholdInput.min = '2';
+      thresholdInput.max = '25';
+      thresholdInput.value = '5';
+      thresholdInput.setAttribute('data-automod-threshold', '');
+      mentionsField.appendChild(serverSettingsField('Mention count', thresholdInput));
+      form.appendChild(mentionsField);
+      var actionRow = el('div', 'server-settings-row');
+      var actionSelect = document.createElement('select');
+      actionSelect.setAttribute('data-automod-action', '');
+      AUTOMOD_ACTIONS.forEach(function (entry) {
+        var option = document.createElement('option');
+        option.value = entry.value;
+        option.textContent = entry.label;
+        actionSelect.appendChild(option);
+      });
+      actionRow.appendChild(serverSettingsField('Action', actionSelect));
+      var timeoutField = document.createElement('div');
+      timeoutField.setAttribute('data-automod-timeout-field', '');
+      timeoutField.hidden = true;
+      var timeoutSelect = document.createElement('select');
+      timeoutSelect.setAttribute('data-automod-timeout', '');
+      AUTOMOD_TIMEOUTS.forEach(function (entry) {
+        var option = document.createElement('option');
+        option.value = String(entry.minutes);
+        option.textContent = entry.label;
+        timeoutSelect.appendChild(option);
+      });
+      timeoutField.appendChild(serverSettingsField('Timeout length', timeoutSelect));
+      actionRow.appendChild(timeoutField);
+      form.appendChild(actionRow);
+      kindSelect.addEventListener('change', function () {
+        keywordField.hidden = kindSelect.value !== 'keyword';
+        mentionsField.hidden = kindSelect.value !== 'mentions';
+      });
+      actionSelect.addEventListener('change', function () {
+        timeoutField.hidden = actionSelect.value !== 'timeout';
+      });
+      var formError = el('div', 'auth-alert error');
+      formError.setAttribute('role', 'alert');
+      formError.setAttribute('data-automod-form-error', '');
+      formError.hidden = true;
+      form.appendChild(formError);
+      var addButton = el('button', 'button small', 'Add rule');
+      addButton.type = 'submit';
+      addButton.setAttribute('data-automod-create', '');
+      form.appendChild(addButton);
+      form.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        if (state.serverSettingsBusy) return;
+        formError.hidden = true;
+        var name = nameInput.value.trim();
+        if (!name) {
+          formError.textContent = 'Give the rule a name.';
+          formError.hidden = false;
+          return;
+        }
+        var wordList = wordsInput.value
+          .split(/[\n,]+/)
+          .map(function (entry) {
+            return entry.trim();
+          })
+          .filter(Boolean);
+        if (kindSelect.value === 'keyword' && !wordList.length) {
+          formError.textContent = 'Add at least one word or phrase.';
+          formError.hidden = false;
+          return;
+        }
+        var payload = {
+          name: name,
+          kind: kindSelect.value,
+          action: actionSelect.value,
+        };
+        if (kindSelect.value === 'keyword') payload.words = wordList;
+        if (kindSelect.value === 'mentions') payload.threshold = Number(thresholdInput.value);
+        if (actionSelect.value === 'timeout') payload.timeoutMinutes = Number(timeoutSelect.value);
+        state.serverSettingsBusy = true;
+        addButton.disabled = true;
+        try {
+          var result = await api('/api/guilds/' + encodeURIComponent(guild.id) + '/automod', {
+            method: 'POST',
+            body: payload,
+          });
+          if (!result || !result.rule) throw new Error('Could not add that rule.');
+          state.serverSettingsAutomod = (state.serverSettingsAutomod || []).concat([result.rule]);
+          state.serverSettingsAutomodError = '';
+          renderServerSettings();
+          showServerSettingsAlert('notice', 'AutoMod rule added.');
+        } catch (error) {
+          addButton.disabled = false;
+          formError.textContent = error.message || 'Could not add that rule.';
+          formError.hidden = false;
+        } finally {
+          state.serverSettingsBusy = false;
+        }
+      });
+      section.appendChild(form);
+      var rules = state.serverSettingsAutomod || [];
+      if (!rules.length) {
+        section.appendChild(el('div', 'server-settings-empty', 'No AutoMod rules yet. Add a rule above to screen keywords, invites, links or mass mentions.'));
+        return;
+      }
+      var list = el('div', 'server-settings-list');
+      rules.forEach(function (rule) {
+        var card = el('div', 'server-settings-card server-settings-automod');
+        card.setAttribute('data-automod-rule', rule.id || '');
+        var info = el('div', 'server-settings-automod-info');
+        var line = el('div', 'server-settings-card-head');
+        line.appendChild(el('span', 'server-settings-card-title', rule.name || 'Rule'));
+        line.appendChild(el('span', 'server-settings-tag', AUTOMOD_KIND_LABELS[rule.kind] || rule.kind || 'Rule'));
+        var actionText = AUTOMOD_ACTION_LABELS[rule.action] || rule.action || 'Block';
+        if (rule.action === 'timeout' && rule.timeoutMinutes) {
+          var timeoutLabel = '';
+          AUTOMOD_TIMEOUTS.forEach(function (entry) {
+            if (entry.minutes === Number(rule.timeoutMinutes)) timeoutLabel = entry.label;
+          });
+          actionText += ' · ' + (timeoutLabel || rule.timeoutMinutes + ' min');
+        }
+        line.appendChild(el('span', 'server-settings-tag ' + (rule.action === 'alert' ? 'warn' : 'danger'), actionText));
+        info.appendChild(line);
+        info.appendChild(el('div', 'server-settings-card-meta', automodRuleSummary(rule)));
+        card.appendChild(info);
+        var controls = el('div', 'server-settings-member-controls');
+        var toggle = el('button', 'button ghost small', rule.enabled ? 'On' : 'Paused');
+        toggle.type = 'button';
+        toggle.setAttribute('data-automod-toggle', rule.id || '');
+        toggle.setAttribute('aria-pressed', rule.enabled ? 'true' : 'false');
+        toggle.addEventListener('click', async function () {
+          if (state.serverSettingsBusy) return;
+          state.serverSettingsBusy = true;
+          toggle.disabled = true;
+          try {
+            var updated = await api(
+              '/api/guilds/' + encodeURIComponent(guild.id) + '/automod/' + encodeURIComponent(rule.id),
+              { method: 'PATCH', body: { enabled: !rule.enabled } },
+            );
+            if (!updated || !updated.rule) throw new Error('Could not change that rule.');
+            state.serverSettingsAutomod = (state.serverSettingsAutomod || []).map(function (entry) {
+              return entry.id === rule.id ? updated.rule : entry;
+            });
+            state.serverSettingsAutomodError = '';
+            renderServerSettings();
+            showServerSettingsAlert('notice', updated.rule.enabled ? 'Rule turned on.' : 'Rule paused.');
+          } catch (error) {
+            toggle.disabled = false;
+            state.serverSettingsAutomodError = error.message || 'Could not change that rule.';
+            renderServerSettings();
+            showServerSettingsAlert('error', state.serverSettingsAutomodError);
+          } finally {
+            state.serverSettingsBusy = false;
+          }
+        });
+        controls.appendChild(toggle);
+        var del = el('button', 'button ghost small danger', 'Delete');
+        del.type = 'button';
+        del.setAttribute('data-automod-delete', rule.id || '');
+        del.setAttribute('aria-label', 'Delete ' + (rule.name || 'rule'));
+        del.addEventListener('click', async function () {
+          if (state.serverSettingsBusy) return;
+          if (!window.confirm('Delete the AutoMod rule “' + (rule.name || 'rule') + '”?')) return;
+          state.serverSettingsBusy = true;
+          del.disabled = true;
+          try {
+            await api(
+              '/api/guilds/' + encodeURIComponent(guild.id) + '/automod/' + encodeURIComponent(rule.id),
+              { method: 'DELETE' },
+            );
+            state.serverSettingsAutomod = (state.serverSettingsAutomod || []).filter(function (entry) {
+              return entry.id !== rule.id;
+            });
+            state.serverSettingsAutomodError = '';
+            renderServerSettings();
+            showServerSettingsAlert('notice', 'AutoMod rule deleted.');
+          } catch (error) {
+            del.disabled = false;
+            state.serverSettingsAutomodError = error.message || 'Could not delete that rule.';
+            renderServerSettings();
+            showServerSettingsAlert('error', state.serverSettingsAutomodError);
+          } finally {
+            state.serverSettingsBusy = false;
+          }
+        });
+        controls.appendChild(del);
+        card.appendChild(controls);
+        list.appendChild(card);
       });
       section.appendChild(list);
     }
@@ -5374,8 +5774,42 @@
       var builtIn = roles.filter(function (role) {
         return role && (role.id === 'owner' || role.id === 'admin' || role.id === 'member');
       });
-      var made = serverSettingsCustomRoles(roles);
+      var made = serverSettingsCustomRoles(roles).sort(function (left, right) {
+        return Number(right.position || 0) - Number(left.position || 0);
+      });
       var canManageRoles = memberCanManageRoles(guild);
+      async function moveMadeRole(role, step) {
+        if (state.serverSettingsBusy) return;
+        var index = -1;
+        for (var mi = 0; mi < made.length; mi += 1) {
+          if (made[mi].id === role.id) {
+            index = mi;
+            break;
+          }
+        }
+        var other = index + step;
+        if (index < 0 || other < 0 || other >= made.length) return;
+        var ids = made.map(function (entry) {
+          return entry.id;
+        });
+        var swap = ids[index];
+        ids[index] = ids[other];
+        ids[other] = swap;
+        state.serverSettingsBusy = true;
+        renderServerSettings();
+        try {
+          await api('/api/guilds/' + encodeURIComponent(guild.id) + '/roles/order', {
+            method: 'PUT',
+            body: { ids: ids },
+          });
+          await loadServerSettingsRoles();
+          showServerSettingsAlert('notice', 'Role order saved.');
+        } catch (error) {
+          showServerSettingsAlert('error', error.message || 'Could not move that role.');
+        } finally {
+          state.serverSettingsBusy = false;
+        }
+      }
       section.appendChild(
         el(
           'p',
@@ -5412,7 +5846,7 @@
         var nameInput = document.createElement('input');
         nameInput.type = 'text';
         nameInput.name = 'roleName';
-        nameInput.maxLength = 40;
+        nameInput.maxLength = 24;
         nameInput.placeholder = 'Role name';
         nameInput.required = true;
         nameInput.setAttribute('data-role-new-name', '');
@@ -5483,7 +5917,7 @@
         section.appendChild(el('div', 'server-settings-empty', 'No made roles yet.'));
       } else {
         var madeList = el('div', 'server-settings-list');
-        made.forEach(function (role) {
+        made.forEach(function (role, index) {
           var card = el('div', 'server-settings-card server-settings-role');
           card.setAttribute('data-role-id', role.id);
           var head = el('div', 'server-settings-card-head');
@@ -5498,7 +5932,118 @@
           var perms = Array.isArray(role.permissions) ? role.permissions : [];
           card.appendChild(el('div', 'server-settings-perms', perms.length ? perms.join(', ') : 'No extra permissions'));
           if (canManageRoles) {
-            var del = el('button', 'button ghost small', 'Delete');
+            if (state.serverSettingsRoleEditing === role.id) {
+              var editForm = el('form', 'server-settings-form server-settings-role-edit');
+              editForm.setAttribute('data-role-edit-form', role.id);
+              var editRow = el('div', 'server-settings-row');
+              var editName = document.createElement('input');
+              editName.type = 'text';
+              editName.maxLength = 24;
+              editName.required = true;
+              editName.value = role.name || '';
+              editName.setAttribute('data-role-edit-name', '');
+              var editColor = document.createElement('input');
+              editColor.type = 'text';
+              editColor.maxLength = 9;
+              editColor.placeholder = '#5865f2';
+              editColor.value = role.color || '#5865f2';
+              editColor.setAttribute('data-role-edit-color', '');
+              editRow.appendChild(serverSettingsField('Role name', editName));
+              editRow.appendChild(serverSettingsField('Role color', editColor));
+              editForm.appendChild(editRow);
+              editForm.appendChild(el('div', 'server-settings-field-label', 'Powers'));
+              var editGrid = el('div', 'server-settings-perm-grid');
+              ROLE_PERMISSION_OPTIONS.forEach(function (option) {
+                var editLabel = el('label', 'server-settings-check');
+                var editBox = document.createElement('input');
+                editBox.type = 'checkbox';
+                editBox.value = option.id;
+                editBox.checked = perms.indexOf(option.id) !== -1;
+                editBox.setAttribute('data-role-edit-perm', option.id);
+                editLabel.appendChild(editBox);
+                editLabel.appendChild(document.createTextNode(' ' + option.label));
+                editGrid.appendChild(editLabel);
+              });
+              editForm.appendChild(editGrid);
+              var editActions = el('div', 'server-settings-actions');
+              var editSave = el('button', 'button small', 'Save role');
+              editSave.type = 'submit';
+              editSave.setAttribute('data-role-edit-save', '');
+              var editCancel = el('button', 'button ghost small', 'Cancel');
+              editCancel.type = 'button';
+              editCancel.setAttribute('data-role-edit-cancel', '');
+              editCancel.addEventListener('click', function () {
+                state.serverSettingsRoleEditing = null;
+                renderServerSettings();
+              });
+              editActions.appendChild(editSave);
+              editActions.appendChild(editCancel);
+              editForm.appendChild(editActions);
+              editForm.addEventListener('submit', async function (event) {
+                event.preventDefault();
+                if (state.serverSettingsBusy) return;
+                var editNameValue = editName.value.trim();
+                if (!editNameValue) {
+                  showServerSettingsAlert('error', 'Give the role a name.');
+                  return;
+                }
+                var editColorValue = editColor.value.trim();
+                if (!/^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(editColorValue)) {
+                  showServerSettingsAlert('error', 'Pick a role color like #5865f2.');
+                  return;
+                }
+                var editPerms = $all('[data-role-edit-perm]', editForm)
+                  .filter(function (box) {
+                    return box.checked;
+                  })
+                  .map(function (box) {
+                    return box.getAttribute('data-role-edit-perm');
+                  });
+                state.serverSettingsBusy = true;
+                editSave.disabled = true;
+                try {
+                  await api(
+                    '/api/guilds/' + encodeURIComponent(guild.id) + '/roles/' + encodeURIComponent(role.id),
+                    { method: 'PATCH', body: { name: editNameValue, color: editColorValue, permissions: editPerms } },
+                  );
+                  state.serverSettingsRoleEditing = null;
+                  await loadServerSettingsRoles();
+                  showServerSettingsAlert('notice', 'Role saved.');
+                } catch (error) {
+                  editSave.disabled = false;
+                  showServerSettingsAlert('error', error.message || 'Could not save the role.');
+                } finally {
+                  state.serverSettingsBusy = false;
+                }
+              });
+              card.appendChild(editForm);
+            }
+            var roleActions = el('div', 'server-settings-actions server-settings-role-actions');
+            var moveUp = el('button', 'button ghost small', 'Move up');
+            moveUp.type = 'button';
+            moveUp.disabled = index === 0;
+            moveUp.setAttribute('data-role-move-up', role.id);
+            moveUp.setAttribute('aria-label', 'Move ' + (role.name || 'role') + ' up');
+            moveUp.addEventListener('click', function () {
+              moveMadeRole(role, -1);
+            });
+            var moveDown = el('button', 'button ghost small', 'Move down');
+            moveDown.type = 'button';
+            moveDown.disabled = index === made.length - 1;
+            moveDown.setAttribute('data-role-move-down', role.id);
+            moveDown.setAttribute('aria-label', 'Move ' + (role.name || 'role') + ' down');
+            moveDown.addEventListener('click', function () {
+              moveMadeRole(role, 1);
+            });
+            var edit = el('button', 'button ghost small', 'Edit');
+            edit.type = 'button';
+            edit.setAttribute('data-role-edit', role.id);
+            edit.setAttribute('aria-label', 'Edit ' + (role.name || 'role'));
+            edit.addEventListener('click', function () {
+              state.serverSettingsRoleEditing = state.serverSettingsRoleEditing === role.id ? null : role.id;
+              renderServerSettings();
+            });
+            var del = el('button', 'button ghost small danger', 'Delete');
             del.type = 'button';
             del.setAttribute('data-role-delete', role.id);
             del.addEventListener('click', async function () {
@@ -5519,7 +6064,46 @@
                 state.serverSettingsBusy = false;
               }
             });
-            card.appendChild(del);
+            roleActions.appendChild(moveUp);
+            roleActions.appendChild(moveDown);
+            roleActions.appendChild(edit);
+            roleActions.appendChild(del);
+            card.appendChild(roleActions);
+            var hoistLabel = el('label', 'server-settings-check server-settings-hoist');
+            var hoistBox = document.createElement('input');
+            hoistBox.type = 'checkbox';
+            hoistBox.checked = Boolean(role.hoist);
+            hoistBox.setAttribute('data-role-hoist', role.id);
+            hoistBox.addEventListener('change', async function () {
+              if (state.serverSettingsBusy) {
+                hoistBox.checked = Boolean(role.hoist);
+                return;
+              }
+              state.serverSettingsBusy = true;
+              hoistBox.disabled = true;
+              try {
+                await api(
+                  '/api/guilds/' + encodeURIComponent(guild.id) + '/roles/' + encodeURIComponent(role.id),
+                  { method: 'PATCH', body: { hoist: hoistBox.checked } },
+                );
+                await loadServerSettingsRoles();
+                showServerSettingsAlert(
+                  'notice',
+                  hoistBox.checked
+                    ? (role.name || 'Role') + ' shows on its own.'
+                    : (role.name || 'Role') + ' is back in its base group.',
+                );
+              } catch (error) {
+                hoistBox.checked = Boolean(role.hoist);
+                hoistBox.disabled = false;
+                showServerSettingsAlert('error', error.message || 'Could not change that switch.');
+              } finally {
+                state.serverSettingsBusy = false;
+              }
+            });
+            hoistLabel.appendChild(hoistBox);
+            hoistLabel.appendChild(document.createTextNode(' Show separately'));
+            card.appendChild(hoistLabel);
           }
           madeList.appendChild(card);
         });
@@ -5532,27 +6116,69 @@
       var section = el('div', 'server-settings-section');
       section.setAttribute('data-server-settings-panel', 'members');
       section.appendChild(
-        el('p', 'server-settings-note', 'Manage base roles, made roles, kicks and bans for this server.'),
+        el('p', 'server-settings-note', 'Find members, set base and made roles, time people out, hand over ownership, kick or ban.'),
       );
-      var members = (guild.members || []).slice();
+      var allMembers = (guild.members || []).slice();
       var madeRoles = serverSettingsCustomRoles(guild.roles);
       var canManageRoles = memberCanManageRoles(guild);
       var canKick = memberHasPermission(guild, 'kickMembers');
       var canBan = memberHasPermission(guild, 'banMembers');
-      if (!members.length) {
+      var canTimeout = memberHasPermission(guild, 'timeoutMembers');
+      var isOwner = memberIsServerOwner(guild);
+      var isAdmin = guild.role === 'admin';
+      if (!allMembers.length) {
         section.appendChild(el('div', 'server-settings-empty', 'No members in this server.'));
         content.appendChild(section);
         return;
       }
-      members.forEach(function (member) {
+      var searchInput = document.createElement('input');
+      searchInput.type = 'search';
+      searchInput.placeholder = 'Find a member';
+      searchInput.maxLength = 40;
+      searchInput.value = String(state.serverSettingsMemberQuery || '');
+      searchInput.setAttribute('data-member-search', '');
+      searchInput.setAttribute('aria-label', 'Find a member');
+      var list = el('div', 'server-settings-list server-settings-members-list');
+      var emptyNote = el('div', 'server-settings-empty', 'No members match that search.');
+      emptyNote.hidden = true;
+      var initialNeedle = searchInput.value.trim().toLowerCase();
+      var initialShown = 0;
+      searchInput.addEventListener('input', function () {
+        state.serverSettingsMemberQuery = searchInput.value;
+        var needle = searchInput.value.trim().toLowerCase();
+        var shown = 0;
+        $all('[data-member-search-row]', list).forEach(function (row) {
+          var match = !needle || row.getAttribute('data-member-search-row').indexOf(needle) !== -1;
+          row.hidden = !match;
+          if (match) shown += 1;
+        });
+        emptyNote.hidden = shown > 0;
+      });
+      allMembers.forEach(function (member) {
+        var self = state.user && member.id === state.user.id;
+        var targetOwner = member.role === 'owner';
+        var mayTarget = !self && !targetOwner && (isOwner || member.role === 'member');
+        var canKickTarget = mayTarget && (isOwner || isAdmin || canKick);
+        var canTimeoutTarget = mayTarget && (isOwner || isAdmin || canTimeout);
+        var canBanTarget = mayTarget && (isOwner || isAdmin || canBan);
+        var canTransfer = isOwner && !self && !targetOwner && !member.isBot;
+        var canEditNickname = self || (!self && !targetOwner && memberCanManageGuild(guild));
+        var timedOut = memberTimeoutActive(member);
         var row = el('div', 'server-settings-member');
         row.setAttribute('data-settings-member', member.id || '');
+        row.setAttribute('data-member-search-row', ((member.displayName || '') + ' ' + (member.username || '') + ' ' + (member.nickname || '')).toLowerCase());
+        if (initialNeedle && row.getAttribute('data-member-search-row').indexOf(initialNeedle) === -1) {
+          row.hidden = true;
+        } else {
+          initialShown += 1;
+        }
         row.appendChild(avatarNode(member, 'small'));
         var info = el('div', 'server-settings-member-info');
         var nameLine = el('div', 'server-settings-member-name', memberLabel(member));
         if (member.username) nameLine.appendChild(el('span', 'server-settings-username', ' @' + member.username));
-        if (state.user && member.id === state.user.id) nameLine.appendChild(el('span', 'server-settings-tag', 'you'));
+        if (self) nameLine.appendChild(el('span', 'server-settings-tag', 'you'));
         if (member.role === 'owner') nameLine.appendChild(el('span', 'server-settings-tag', 'owner'));
+        if (timedOut) nameLine.appendChild(el('span', 'server-settings-tag warn', 'timed out'));
         info.appendChild(nameLine);
         var roleNames = madeRoles
           .filter(function (role) {
@@ -5564,13 +6190,11 @@
         var meta = 'Base role: ' + (member.role || 'member');
         if (roleNames.length) meta += ' · Roles: ' + roleNames.join(', ');
         info.appendChild(el('div', 'server-settings-member-meta', meta));
-        if (member.timeoutUntil && Number(member.timeoutUntil) > Date.now()) {
+        if (timedOut) {
           info.appendChild(el('div', 'server-settings-member-meta', 'Timed out until ' + formatTime(member.timeoutUntil)));
         }
         row.appendChild(info);
         var controls = el('div', 'server-settings-member-controls');
-        var self = state.user && member.id === state.user.id;
-        var targetOwner = member.role === 'owner';
         if (canManageRoles && !self && !targetOwner) {
           var roleSelect = document.createElement('select');
           roleSelect.setAttribute('data-member-base-role', member.id || '');
@@ -5603,108 +6227,223 @@
             }
           });
           controls.appendChild(roleSelect);
-          if (madeRoles.length) {
-            var roleChecks = el('div', 'server-settings-member-roles');
-            madeRoles.forEach(function (role) {
-              var label = el('label', 'server-settings-check');
-              var box = document.createElement('input');
-              box.type = 'checkbox';
-              box.setAttribute('data-member-role', member.id || '');
-              box.setAttribute('data-role-id', role.id);
-              box.checked = (member.roleIds || []).indexOf(role.id) !== -1;
-              box.addEventListener('change', async function () {
-                if (state.serverSettingsBusy) {
-                  box.checked = !box.checked;
-                  return;
-                }
-                state.serverSettingsBusy = true;
-                var roleIds = [];
-                $all('[data-member-role]', row).forEach(function (other) {
-                  if (other.checked) roleIds.push(other.getAttribute('data-role-id'));
-                });
-                try {
-                  var result = await api(
-                    '/api/guilds/' + encodeURIComponent(guild.id) + '/members/' + encodeURIComponent(member.id) + '/roles',
-                    { method: 'PUT', body: { roleIds: roleIds } },
-                  );
-                  member.roleIds = result && Array.isArray(result.roleIds) ? result.roleIds : roleIds;
-                  state.membersById[member.id] = member;
-                  renderAll();
-                  renderServerSettings();
-                  showServerSettingsAlert('notice', 'Member roles saved.');
-                } catch (error) {
-                  box.checked = !box.checked;
-                  showServerSettingsAlert('error', error.message || 'Could not save member roles.');
-                } finally {
-                  state.serverSettingsBusy = false;
-                }
-              });
-              label.appendChild(box);
-              label.appendChild(document.createTextNode(' ' + (role.name || 'Role')));
-              roleChecks.appendChild(label);
-            });
-            controls.appendChild(roleChecks);
-          }
         }
-        if (!self && !targetOwner) {
-          if (canKick) {
-            var kick = el('button', 'button ghost small', 'Kick');
-            kick.type = 'button';
-            kick.setAttribute('data-member-kick', member.id || '');
-            kick.addEventListener('click', async function () {
-              if (state.serverSettingsBusy) return;
-              if (!window.confirm('Kick ' + memberLabel(member) + ' from this server?')) return;
+        if (canEditNickname) {
+          var nick = el('button', 'button ghost small', 'Nickname');
+          nick.type = 'button';
+          nick.setAttribute('data-member-nickname', member.id || '');
+          nick.setAttribute('aria-label', 'Change nickname for ' + memberLabel(member));
+          nick.addEventListener('click', async function () {
+            if (state.serverSettingsBusy) return;
+            var value = window.prompt('Nickname for ' + memberLabel(member) + ' (leave empty to clear)', member.nickname || '');
+            if (value === null) return;
+            state.serverSettingsBusy = true;
+            nick.disabled = true;
+            try {
+              var result = await api(
+                '/api/guilds/' + encodeURIComponent(guild.id) + '/members/' + encodeURIComponent(member.id) + '/nickname',
+                { method: 'PATCH', body: { nickname: value } },
+              );
+              if (result && result.member) replaceGuildMember(guild, result.member);
+              renderAll();
+              renderServerSettings();
+              showServerSettingsAlert('notice', 'Nickname saved.');
+            } catch (error) {
+              nick.disabled = false;
+              showServerSettingsAlert('error', error.message || 'Could not save the nickname.');
+            } finally {
+              state.serverSettingsBusy = false;
+            }
+          });
+          controls.appendChild(nick);
+        }
+        if (canTimeoutTarget) {
+          var timeoutSelect = document.createElement('select');
+          timeoutSelect.setAttribute('data-member-timeout', member.id || '');
+          timeoutSelect.setAttribute('aria-label', 'Timeout ' + memberLabel(member));
+          var timeoutPlaceholder = document.createElement('option');
+          timeoutPlaceholder.value = '';
+          timeoutPlaceholder.disabled = true;
+          timeoutPlaceholder.textContent = 'Timeout';
+          timeoutSelect.appendChild(timeoutPlaceholder);
+          MEMBER_TIMEOUT_CHOICES.forEach(function (choice) {
+            var option = document.createElement('option');
+            option.value = String(choice.minutes);
+            option.textContent = choice.label;
+            timeoutSelect.appendChild(option);
+          });
+          if (timedOut) {
+            var clearOption = document.createElement('option');
+            clearOption.value = '0';
+            clearOption.textContent = 'Clear timeout';
+            timeoutSelect.appendChild(clearOption);
+          }
+          timeoutSelect.value = '';
+          timeoutSelect.addEventListener('change', async function () {
+            if (state.serverSettingsBusy) return;
+            var minutes = Number(timeoutSelect.value);
+            if (!Number.isFinite(minutes)) return;
+            state.serverSettingsBusy = true;
+            timeoutSelect.disabled = true;
+            try {
+              var result = await api(
+                '/api/guilds/' + encodeURIComponent(guild.id) + '/members/' + encodeURIComponent(member.id) + '/timeout',
+                { method: 'PATCH', body: { minutes: minutes } },
+              );
+              var updated = Object.assign({}, member, {
+                timeoutUntil: result && result.timeoutUntil ? result.timeoutUntil : null,
+              });
+              replaceGuildMember(guild, updated);
+              state.membersById[updated.id] = updated;
+              renderAll();
+              renderServerSettings();
+              showServerSettingsAlert(
+                'notice',
+                minutes === 0 ? memberLabel(member) + ' can speak again.' : memberLabel(member) + ' is timed out.',
+              );
+            } catch (error) {
+              timeoutSelect.value = '';
+              timeoutSelect.disabled = false;
+              showServerSettingsAlert('error', error.message || 'Could not time them out.');
+            } finally {
+              state.serverSettingsBusy = false;
+            }
+          });
+          controls.appendChild(timeoutSelect);
+        }
+        if (canTransfer) {
+          var transfer = el('button', 'button ghost small', 'Make owner');
+          transfer.type = 'button';
+          transfer.title = 'Hand over the server';
+          transfer.setAttribute('data-member-transfer', member.id || '');
+          transfer.setAttribute('aria-label', 'Make ' + memberLabel(member) + ' the owner');
+          transfer.addEventListener('click', async function () {
+            if (state.serverSettingsBusy) return;
+            if (!window.confirm('Make ' + memberLabel(member) + ' the owner? You become an admin and cannot undo this yourself.')) return;
+            state.serverSettingsBusy = true;
+            transfer.disabled = true;
+            try {
+              var result = await api('/api/guilds/' + encodeURIComponent(guild.id) + '/transfer', {
+                method: 'POST',
+                body: { userId: member.id },
+              });
+              if (result && result.guild) adoptGuild(result.guild);
+              renderAll();
+              renderServerSettings();
+              showServerSettingsAlert('notice', memberLabel(member) + ' now owns ' + (guild.name || 'the server') + '.');
+            } catch (error) {
+              transfer.disabled = false;
+              showServerSettingsAlert('error', error.message || 'Could not hand over the server.');
+            } finally {
+              state.serverSettingsBusy = false;
+            }
+          });
+          controls.appendChild(transfer);
+        }
+        if (canBanTarget) {
+          var ban = el('button', 'button ghost small danger', 'Ban');
+          ban.type = 'button';
+          ban.setAttribute('data-member-ban', member.id || '');
+          ban.addEventListener('click', async function () {
+            if (state.serverSettingsBusy) return;
+            var reason = window.prompt('Why ban ' + memberLabel(member) + '? This is optional.', '');
+            if (reason === null) return;
+            state.serverSettingsBusy = true;
+            ban.disabled = true;
+            try {
+              await api(
+                '/api/guilds/' + encodeURIComponent(guild.id) + '/bans/' + encodeURIComponent(member.id),
+                { method: 'PUT', body: { reason: reason } },
+              );
+              removeGuildMember(guild, member.id);
+              renderAll();
+              renderServerSettings();
+              showServerSettingsAlert('notice', 'Member banned.');
+            } catch (error) {
+              ban.disabled = false;
+              showServerSettingsAlert('error', error.message || 'Could not ban that member.');
+            } finally {
+              state.serverSettingsBusy = false;
+            }
+          });
+          controls.appendChild(ban);
+        }
+        if (canKickTarget) {
+          var kick = el('button', 'button ghost small', 'Kick');
+          kick.type = 'button';
+          kick.setAttribute('data-member-kick', member.id || '');
+          kick.addEventListener('click', async function () {
+            if (state.serverSettingsBusy) return;
+            if (!window.confirm('Kick ' + memberLabel(member) + ' from this server?')) return;
+            state.serverSettingsBusy = true;
+            kick.disabled = true;
+            try {
+              await api(
+                '/api/guilds/' + encodeURIComponent(guild.id) + '/members/' + encodeURIComponent(member.id),
+                { method: 'DELETE' },
+              );
+              removeGuildMember(guild, member.id);
+              renderAll();
+              renderServerSettings();
+              showServerSettingsAlert('notice', 'Member kicked.');
+            } catch (error) {
+              kick.disabled = false;
+              showServerSettingsAlert('error', error.message || 'Could not kick that member.');
+            } finally {
+              state.serverSettingsBusy = false;
+            }
+          });
+          controls.appendChild(kick);
+        }
+        if (canManageRoles && !self && !targetOwner && madeRoles.length) {
+          var roleChecks = el('div', 'server-settings-member-roles');
+          madeRoles.forEach(function (role) {
+            var label = el('label', 'server-settings-check');
+            var box = document.createElement('input');
+            box.type = 'checkbox';
+            box.setAttribute('data-member-role', member.id || '');
+            box.setAttribute('data-role-id', role.id);
+            box.checked = (member.roleIds || []).indexOf(role.id) !== -1;
+            box.addEventListener('change', async function () {
+              if (state.serverSettingsBusy) {
+                box.checked = !box.checked;
+                return;
+              }
               state.serverSettingsBusy = true;
-              kick.disabled = true;
+              var roleIds = [];
+              $all('[data-member-role]', row).forEach(function (other) {
+                if (other.checked) roleIds.push(other.getAttribute('data-role-id'));
+              });
               try {
-                await api(
-                  '/api/guilds/' + encodeURIComponent(guild.id) + '/members/' + encodeURIComponent(member.id),
-                  { method: 'DELETE' },
+                var result = await api(
+                  '/api/guilds/' + encodeURIComponent(guild.id) + '/members/' + encodeURIComponent(member.id) + '/roles',
+                  { method: 'PUT', body: { roleIds: roleIds } },
                 );
-                removeGuildMember(guild, member.id);
+                member.roleIds = result && Array.isArray(result.roleIds) ? result.roleIds : roleIds;
+                state.membersById[member.id] = member;
                 renderAll();
                 renderServerSettings();
-                showServerSettingsAlert('notice', 'Member kicked.');
+                showServerSettingsAlert('notice', 'Member roles saved.');
               } catch (error) {
-                kick.disabled = false;
-                showServerSettingsAlert('error', error.message || 'Could not kick that member.');
+                box.checked = !box.checked;
+                showServerSettingsAlert('error', error.message || 'Could not save member roles.');
               } finally {
                 state.serverSettingsBusy = false;
               }
             });
-            controls.appendChild(kick);
-          }
-          if (canBan) {
-            var ban = el('button', 'button ghost small danger', 'Ban');
-            ban.type = 'button';
-            ban.setAttribute('data-member-ban', member.id || '');
-            ban.addEventListener('click', async function () {
-              if (state.serverSettingsBusy) return;
-              if (!window.confirm('Ban ' + memberLabel(member) + ' from this server?')) return;
-              state.serverSettingsBusy = true;
-              ban.disabled = true;
-              try {
-                await api(
-                  '/api/guilds/' + encodeURIComponent(guild.id) + '/bans/' + encodeURIComponent(member.id),
-                  { method: 'PUT', body: { reason: '' } },
-                );
-                removeGuildMember(guild, member.id);
-                renderAll();
-                renderServerSettings();
-                showServerSettingsAlert('notice', 'Member banned.');
-              } catch (error) {
-                ban.disabled = false;
-                showServerSettingsAlert('error', error.message || 'Could not ban that member.');
-              } finally {
-                state.serverSettingsBusy = false;
-              }
-            });
-            controls.appendChild(ban);
-          }
+            label.appendChild(box);
+            label.appendChild(document.createTextNode(' ' + (role.name || 'Role')));
+            roleChecks.appendChild(label);
+          });
+          controls.appendChild(roleChecks);
         }
         if (controls.childNodes.length) row.appendChild(controls);
-        section.appendChild(row);
+        list.appendChild(row);
       });
+      emptyNote.hidden = initialShown > 0;
+      section.appendChild(searchInput);
+      section.appendChild(emptyNote);
+      section.appendChild(list);
       content.appendChild(section);
     }
 
@@ -8883,7 +9622,7 @@
         return;
       }
       if (state.sidePanel !== 'thread' || !state.threadParentId || !state.activeChannelId) return;
-      if (state.flags.canSend === false) {
+      if (state.flags.canSend === false || guildPostingLocked(activeGuild())) {
         pushToast('You cannot send messages in this channel.', 'error');
         return;
       }
@@ -9263,6 +10002,7 @@
     }
 
     function renderAll() {
+      syncOnboardingGate(false);
       renderGuildRail();
       renderChannels();
       renderChatHeader();
@@ -9270,10 +10010,348 @@
       renderMembers();
       renderUser();
       renderComposer();
+      renderChatLockBanner();
+      renderOnboardingGate();
       renderUploads();
       renderSidePanel();
       renderVoicePanel();
       renderCallBanner();
+    }
+
+    function renderChatLockBanner() {
+      var banner = $('[data-chat-lock-banner]');
+      if (!banner) return;
+      banner.textContent = '';
+      var guild = state.view === 'guild' ? activeGuild() : null;
+      if (!guild) {
+        banner.hidden = true;
+        return;
+      }
+      var member = ownGuildMember(guild);
+      var pending = Boolean(guild.reviewPending);
+      var timedOut = memberTimeoutActive(member);
+      state.chatLockClock = Boolean(guild.screeningRequired || timedOut);
+      if (!guild.screeningRequired && !timedOut) {
+        banner.hidden = true;
+        return;
+      }
+      banner.hidden = false;
+      var copy = el('span', 'chat-lock-copy');
+      if (guild.screeningRequired) {
+        copy.textContent = pending
+          ? 'Your join request is waiting for approval from the moderators.'
+          : 'Read and accept the server rules before you post or join voice.';
+      } else {
+        copy.textContent =
+          'You are timed out in this server until ' + formatTime(member.timeoutUntil) + '. You can read, but not post or join voice.';
+      }
+      banner.appendChild(copy);
+      if (guild.screeningRequired) {
+        var openButton = el('button', 'button small', pending ? 'View status' : 'View rules');
+        openButton.type = 'button';
+        openButton.setAttribute('data-chat-lock-open', '');
+        openButton.addEventListener('click', openOnboardingGate);
+        banner.appendChild(openButton);
+      }
+    }
+
+    function syncOnboardingGate(reload) {
+      var gate = state.onboardingGate;
+      var guild = state.view === 'guild' ? activeGuild() : null;
+      var required = Boolean(guild && guild.screeningRequired);
+      if (!required) {
+        gate.open = false;
+        gate.guildId = null;
+        gate.lastRequired = false;
+        gate.data = null;
+        gate.dataGuildId = null;
+        gate.loading = false;
+        gate.error = '';
+        gate.busy = false;
+        gate.answers = {};
+        return;
+      }
+      if (gate.guildId !== guild.id || !gate.lastRequired) {
+        if (gate.guildId !== guild.id) {
+          gate.data = null;
+          gate.dataGuildId = null;
+          gate.loading = false;
+          gate.answers = {};
+        }
+        gate.guildId = guild.id;
+        gate.lastRequired = true;
+        gate.open = true;
+        gate.error = '';
+      }
+      if (gate.open && !gate.loading && (gate.dataGuildId !== guild.id || reload)) {
+        loadOnboardingGate(guild.id);
+      }
+    }
+
+    async function loadOnboardingGate(guildId) {
+      var gate = state.onboardingGate;
+      if (gate.guildId !== guildId) return;
+      gate.loading = true;
+      gate.error = '';
+      renderOnboardingGate();
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/onboarding');
+        if (gate.guildId !== guildId || !onboardingGateRequired()) return;
+        gate.data = data || {};
+        gate.dataGuildId = guildId;
+        gate.answers = {};
+        var questions = Array.isArray(gate.data.questions) ? gate.data.questions : [];
+        var saved = gate.data.answers && typeof gate.data.answers === 'object' ? gate.data.answers : {};
+        questions.forEach(function (question) {
+          if (question && saved[question.id] !== undefined && saved[question.id] !== null) {
+            gate.answers[question.id] = Number(saved[question.id]);
+          }
+        });
+        gate.loading = false;
+      } catch (error) {
+        if (gate.guildId !== guildId) return;
+        gate.loading = false;
+        gate.data = null;
+        gate.dataGuildId = null;
+        gate.error = error.message || 'Could not load server onboarding.';
+      }
+      renderOnboardingGate();
+      renderChatLockBanner();
+    }
+
+    function onboardingGateRequired() {
+      var guild = state.view === 'guild' ? activeGuild() : null;
+      return Boolean(guild && guild.screeningRequired);
+    }
+
+    function closeOnboardingGate() {
+      state.onboardingGate.open = false;
+      renderOnboardingGate();
+    }
+
+    function openOnboardingGate() {
+      var guild = state.view === 'guild' ? activeGuild() : null;
+      if (!guild || !guild.screeningRequired) return;
+      var gate = state.onboardingGate;
+      gate.guildId = guild.id;
+      gate.lastRequired = true;
+      gate.open = true;
+      if (!gate.data || gate.dataGuildId !== guild.id) {
+        if (!gate.loading) loadOnboardingGate(guild.id);
+      }
+      renderOnboardingGate();
+    }
+
+    async function acceptOnboardingRules() {
+      var guild = state.view === 'guild' ? activeGuild() : null;
+      var gate = state.onboardingGate;
+      if (!guild || !gate.data || gate.busy) return;
+      var data = gate.data;
+      var questions = Array.isArray(data.questions) ? data.questions : [];
+      var answers = [];
+      for (var i = 0; i < questions.length; i += 1) {
+        var choice = gate.answers[questions[i].id];
+        if (choice === undefined || choice === null) return;
+        answers.push({ questionId: questions[i].id, optionIndex: Number(choice) });
+      }
+      gate.busy = true;
+      gate.error = '';
+      renderOnboardingGate();
+      try {
+        var result = await api(
+          '/api/guilds/' + encodeURIComponent(guild.id) + '/onboarding/accept',
+          { method: 'POST', body: { answers: answers } },
+        );
+        if (state.onboardingGate.guildId !== guild.id) return;
+        gate.busy = false;
+        if (result && result.pending) {
+          guild.reviewPending = true;
+          gate.data = Object.assign({}, data, { accepted: false, pending: true });
+          renderAll();
+          pushToast('Join request sent. A moderator will review your answers.', 'success');
+          return;
+        }
+        guild.screeningRequired = false;
+        guild.reviewPending = false;
+        gate.open = false;
+        gate.lastRequired = false;
+        gate.data = null;
+        gate.dataGuildId = null;
+        gate.answers = {};
+        renderAll();
+        pushToast('Rules accepted. You can post now.', 'success');
+        var channel = activeChannel();
+        if (state.view === 'guild' && state.activeChannelId && channel && (channel.type === 'text' || channel.type === 'forum')) {
+          loadMessages(state.activeChannelId);
+        }
+      } catch (error) {
+        gate.busy = false;
+        gate.error = error.message || 'Could not send your answers.';
+        renderOnboardingGate();
+      }
+    }
+
+    function renderOnboardingGate() {
+      var overlay = $('[data-onboarding-gate]');
+      if (!overlay) return;
+      var panel = $('[data-onboarding-gate-dialog]', overlay);
+      if (!panel) return;
+      var gate = state.onboardingGate;
+      var guild = state.view === 'guild' ? activeGuild() : null;
+      var show = Boolean(guild && guild.screeningRequired && gate.open);
+      overlay.hidden = !show;
+      panel.textContent = '';
+      if (!show || !guild) return;
+      panel.setAttribute('aria-label', 'Server onboarding for ' + (guild.name || 'server'));
+      panel.tabIndex = -1;
+      var data = gate.data && gate.dataGuildId === guild.id ? gate.data : null;
+      var pending = Boolean(guild.reviewPending) || Boolean(data && data.pending && !data.accepted);
+      var head = el('div', 'onboarding-gate-head');
+      var heading = el('div', '');
+      heading.appendChild(
+        el('div', 'onboarding-eyebrow', (guild.name || 'Server') + ' · ' + (pending ? 'Membership review' : 'Server onboarding')),
+      );
+      var title = el('h2', '', pending ? 'Waiting for approval' : 'Welcome to ' + (guild.name || 'the server'));
+      title.setAttribute('data-onboarding-gate-title', '');
+      heading.appendChild(title);
+      head.appendChild(heading);
+      var closeX = el('button', 'icon-button', '✕');
+      closeX.type = 'button';
+      closeX.setAttribute('aria-label', 'Close onboarding');
+      closeX.setAttribute('data-onboarding-close', '');
+      closeX.addEventListener('click', closeOnboardingGate);
+      head.appendChild(closeX);
+      panel.appendChild(head);
+      if (pending) {
+        var pendingBox = el('div', 'onboarding-gate-pending');
+        pendingBox.setAttribute('data-onboarding-pending', '');
+        pendingBox.appendChild(
+          el(
+            'p',
+            'onboarding-gate-copy',
+            'Your answers went to the moderators of ' + (guild.name || 'this server') + '. You can read channels while you wait.',
+          ),
+        );
+        panel.appendChild(pendingBox);
+        var closeButton = el('button', 'button', 'Close');
+        closeButton.type = 'button';
+        closeButton.setAttribute('data-onboarding-dismiss', '');
+        closeButton.addEventListener('click', closeOnboardingGate);
+        panel.appendChild(el('div', 'onboarding-gate-actions', '')).appendChild(closeButton);
+        return;
+      }
+      panel.appendChild(
+        el(
+          'p',
+          'onboarding-gate-copy',
+          'Read the rules and answer the questions. Then accept the rules to join the conversation.',
+        ),
+      );
+      if (data) {
+        var rules = Array.isArray(data.rules) ? data.rules : [];
+        var questions = Array.isArray(data.questions) ? data.questions : [];
+        var body = el('div', 'onboarding-gate-body');
+        if (rules.length) {
+          body.appendChild(el('h3', 'server-settings-heading', 'Server rules'));
+          var list = el('ol', 'onboarding-rule-list');
+          rules.forEach(function (rule) {
+            var item = el('li', 'onboarding-rule');
+            item.setAttribute('data-onboarding-rule', rule.id || '');
+            item.appendChild(el('strong', '', rule.title || 'Rule'));
+            if (rule.description) item.appendChild(el('span', 'onboarding-rule-text', rule.description));
+            list.appendChild(item);
+          });
+          body.appendChild(list);
+        }
+        if (questions.length) {
+          body.appendChild(el('h3', 'server-settings-heading', 'Join questions'));
+          questions.forEach(function (question, questionIndex) {
+            var fieldset = el('fieldset', 'onboarding-question');
+            fieldset.setAttribute('data-onboarding-question', question.id || '');
+            fieldset.appendChild(el('legend', '', question.prompt || 'Question ' + (questionIndex + 1)));
+            var options = Array.isArray(question.options) ? question.options : [];
+            options.forEach(function (option, optionIndex) {
+              var label = el('label', 'onboarding-option');
+              var radio = document.createElement('input');
+              radio.type = 'radio';
+              radio.name = 'onboarding-answer-' + questionIndex;
+              radio.value = String(optionIndex);
+              radio.setAttribute('data-onboarding-answer', (question.id || '') + ':' + optionIndex);
+              radio.checked = Number(gate.answers[question.id]) === optionIndex;
+              radio.addEventListener('change', function () {
+                if (!radio.checked) return;
+                gate.answers[question.id] = optionIndex;
+                refreshAcceptState();
+              });
+              label.appendChild(radio);
+              label.appendChild(document.createTextNode(' ' + String(option || '')));
+              fieldset.appendChild(label);
+            });
+            body.appendChild(fieldset);
+          });
+        }
+        if (!rules.length) {
+          body.appendChild(el('div', 'server-settings-empty', 'This server has no rules to accept yet.'));
+        }
+        panel.appendChild(body);
+      } else if (gate.loading) {
+        panel.appendChild(el('div', 'server-settings-loading', 'Loading server rules…'));
+      }
+      if (gate.error) {
+        var errorBox = el('div', 'auth-alert error onboarding-gate-error', gate.error);
+        errorBox.setAttribute('role', 'alert');
+        errorBox.setAttribute('data-onboarding-gate-error', '');
+        panel.appendChild(errorBox);
+      }
+      var actions = el('div', 'onboarding-gate-actions');
+      var dismiss = el('button', 'button ghost', 'Not now');
+      dismiss.type = 'button';
+      dismiss.setAttribute('data-onboarding-dismiss', '');
+      dismiss.addEventListener('click', closeOnboardingGate);
+      actions.appendChild(dismiss);
+      var retry = null;
+      if (!data && !gate.loading && gate.error) {
+        retry = el('button', 'button ghost', 'Try again');
+        retry.type = 'button';
+        retry.setAttribute('data-onboarding-retry', '');
+        retry.addEventListener('click', function () {
+          loadOnboardingGate(guild.id);
+        });
+        actions.appendChild(retry);
+      }
+      var acceptButton = el('button', 'button', gate.busy ? 'Sending…' : 'Accept rules');
+      acceptButton.type = 'button';
+      acceptButton.setAttribute('data-onboarding-accept', '');
+      function refreshAcceptState() {
+        var ready = false;
+        if (data) {
+          var rules = Array.isArray(data.rules) ? data.rules : [];
+          var questions = Array.isArray(data.questions) ? data.questions : [];
+          ready = rules.length > 0;
+          questions.forEach(function (question) {
+            var choice = gate.answers[question.id];
+            var options = Array.isArray(question.options) ? question.options : [];
+            var value = Number(choice);
+            if (choice === undefined || choice === null || !Number.isFinite(value) || value < 0 || value >= options.length) {
+              ready = false;
+            }
+          });
+        }
+        acceptButton.disabled = Boolean(gate.busy || !ready);
+      }
+      acceptButton.addEventListener('click', function () {
+        acceptOnboardingRules();
+      });
+      actions.appendChild(acceptButton);
+      panel.appendChild(actions);
+      refreshAcceptState();
+      if (!panel.contains(document.activeElement)) {
+        try {
+          panel.focus({ preventScroll: true });
+        } catch (error) {
+          panel.focus();
+        }
+      }
     }
 
     function updateMemberStatus(userId, status) {
@@ -9660,9 +10738,23 @@
             return entry && entry.id === guildId;
           });
           if (!guild) return;
+          var previous = null;
+          for (var gi = 0; gi < state.guilds.length; gi += 1) {
+            if (state.guilds[gi] && state.guilds[gi].id === guildId) {
+              previous = state.guilds[gi];
+              break;
+            }
+          }
+          var wasScreening = Boolean(previous && previous.screeningRequired);
+          var wasTimedOut = memberTimeoutActive(ownGuildMember(previous));
           adoptGuild(guild);
           if (state.view === 'guild' && state.activeGuildId === guildId) {
             renderAll();
+            var unlocked = (wasScreening && !guild.screeningRequired) || (wasTimedOut && !memberTimeoutActive(ownGuildMember(guild)));
+            var currentChannel = activeChannel();
+            if (unlocked && currentChannel && (currentChannel.type === 'text' || currentChannel.type === 'forum') && state.activeChannelId) {
+              loadMessages(state.activeChannelId);
+            }
           } else {
             renderGuildRail();
           }
@@ -9694,6 +10786,27 @@
         }
         return;
       }
+      if (data.type === 'guild:screening') {
+        state.onboardingGate.data = null;
+        state.onboardingGate.dataGuildId = null;
+        state.onboardingGate.loading = false;
+        refreshGuildFromServer(data.guildId, data.type, true);
+        return;
+      }
+      if (data.type === 'guild:review-result') {
+        var reviewName = data.guildName || 'the server';
+        pushToast(
+          data.approved
+            ? 'Your request to join ' + reviewName + ' was approved.'
+            : 'Your request to join ' + reviewName + ' was declined.',
+          data.approved ? 'success' : 'error',
+        );
+        state.onboardingGate.data = null;
+        state.onboardingGate.dataGuildId = null;
+        state.onboardingGate.loading = false;
+        refreshGuildFromServer(data.guildId, data.type, true);
+        return;
+      }
       if (
         data.type === 'guild:emojis' ||
         data.type === 'guild:stickers' ||
@@ -9701,8 +10814,6 @@
         data.type === 'guild:welcome' ||
         data.type === 'guild:events' ||
         data.type === 'guild:review' ||
-        data.type === 'guild:screening' ||
-        data.type === 'guild:review-result' ||
         data.type === 'guild:members' ||
         data.type === 'guild:update'
       ) {
@@ -10163,6 +11274,10 @@
       event.preventDefault();
       var input = $('[data-composer-input]');
       if (!input) return;
+      if (state.view === 'guild' && guildPostingLocked(activeGuild())) {
+        setComposerHint('Read and accept the server rules, or wait for your timeout to end, before posting.', true);
+        return;
+      }
       if (state.uploading) {
         setComposerHint('Wait for the upload to finish.', true);
         return;
@@ -10878,6 +11993,11 @@
           if (form) sendThreadReply(form);
         }
         if (event.key === 'Tab') {
+          var openGate = $('[data-onboarding-gate]');
+          if (openGate && !openGate.hidden) {
+            trapModalFocus(event, openGate);
+            return;
+          }
           var openForward = $('[data-forward-modal]');
           if (openForward && !openForward.hidden) trapModalFocus(event, openForward);
           var openInbox = $('[data-inbox-modal]');
@@ -10888,6 +12008,8 @@
           }
         }
         if (event.key === 'Escape') {
+          var gateModal = $('[data-onboarding-gate]');
+          if (gateModal && !gateModal.hidden) return;
           var inboxModal = $('[data-inbox-modal]');
           if (inboxModal && !inboxModal.hidden) {
             closeInbox();
@@ -10986,6 +12108,7 @@
       window.addEventListener('pagehide', function () {
         state.closed = true;
         if (state.heartbeatTimer) clearInterval(state.heartbeatTimer);
+        if (state.lockTimer) clearInterval(state.lockTimer);
         if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
         cleanupLocalVoice();
         if (state.socket) {
@@ -11118,6 +12241,7 @@
       wireSettings();
       connectSocket();
       state.heartbeatTimer = setInterval(sendHeartbeat, 25000);
+      state.lockTimer = setInterval(refreshChatLockClock, 5000);
     }
 
     boot();

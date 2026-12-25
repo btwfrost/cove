@@ -221,8 +221,9 @@ async fn sender_active(config: &MailConfig) -> Option<bool> {
         .timeout(Duration::from_millis(SENDER_TIMEOUT_MS))
         .build()
         .ok()?;
-    let senders_url = format!("{BREVO_API_BASE}/senders");
-    let domains_url = format!("{BREVO_API_BASE}/senders/domains");
+    let base = brevo_api_base();
+    let senders_url = format!("{base}/senders");
+    let domains_url = format!("{base}/senders/domains");
     let get = |url: String| {
         let request = client
             .get(url)
@@ -362,6 +363,29 @@ fn env_trim(name: &str) -> String {
     }
 }
 
+/// Brevo API base. Tests can point this at a local mock server.
+fn brevo_api_base() -> String {
+    let custom = env_trim("BREVO_API_BASE");
+    if custom.is_empty() {
+        BREVO_API_BASE.to_string()
+    } else {
+        custom.trim_end_matches('/').to_string()
+    }
+}
+
+/// Send endpoint. `BREVO_API_URL` wins, then a custom `BREVO_API_BASE`.
+fn brevo_send_endpoint() -> String {
+    let direct = env_trim("BREVO_API_URL");
+    if !direct.is_empty() {
+        return direct;
+    }
+    if env_trim("BREVO_API_BASE").is_empty() {
+        BREVO_API.to_string()
+    } else {
+        format!("{}/smtp/email", brevo_api_base())
+    }
+}
+
 pub(crate) fn mail_configured() -> bool {
     MailConfig::from_env().configured()
 }
@@ -476,7 +500,8 @@ pub(crate) async fn send_mail(
             error: Some("Email is not set up.".to_string()),
         };
     }
-    send_mail_at(pool, &config, BREVO_API, to, subject, body).await
+    let endpoint = brevo_send_endpoint();
+    send_mail_at(pool, &config, &endpoint, to, subject, body).await
 }
 
 async fn send_mail_at(

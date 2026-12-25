@@ -15,9 +15,12 @@
 // - the notification inbox with mentions, replies, friend requests and unread
 //   channels, including mark-all-read and channel navigation;
 // - server settings: Overview, Roles, Emoji, Stickers, Soundboard, Onboarding,
-//   Welcome, Webhooks, Members, Events, Bans, Audit log, Invites and Danger
-//   zone, including live member/event updates, the onboarding review queue,
-//   invite rotation, leave and server delete, and permission-gated controls.
+//   Welcome, Webhooks, Members, Events, AutoMod, Bans, Audit log, Invites and
+//   Danger zone, including role edit/reorder/show-separately, member search,
+//   nickname, timeout/clear, ban reason, ownership transfer, AutoMod CRUD and
+//   blocking, soundboard playback, mail invite send through a local mock, the
+//   member onboarding gate, live member/event updates, the onboarding review
+//   queue, invite rotation, leave and server delete, and permission controls.
 //
 // Run locally with a local test database:
 //   DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres \
@@ -28,6 +31,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium, request } from 'playwright';
@@ -97,7 +101,49 @@ async function createThrowawayDatabase() {
   return { admin, dbName, testUrl: testUrl.toString() };
 }
 
-async function startRustServer(testUrl) {
+async function startMailMock() {
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => {
+      raw += String(chunk);
+    });
+    req.on('end', () => {
+      let body = null;
+      try {
+        body = raw ? JSON.parse(raw) : null;
+      } catch {
+        body = null;
+      }
+      requests.push({ method: req.method || '', url: req.url || '', headers: req.headers, raw, body });
+      res.setHeader('content-type', 'application/json');
+      const url = req.url || '';
+      if (url.endsWith('/smtp/email')) {
+        res.statusCode = 201;
+        res.end(JSON.stringify({ messageId: 'mock-mail' }));
+      } else if (url.endsWith('/senders')) {
+        res.statusCode = 200;
+        res.end(JSON.stringify({ senders: [{ email: 'no-reply@example.test', active: true }] }));
+      } else if (url.endsWith('/senders/domains')) {
+        res.statusCode = 200;
+        res.end(JSON.stringify({ domains: [] }));
+      } else {
+        res.statusCode = 200;
+        res.end('{}');
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  return {
+    requests,
+    base: `http://127.0.0.1:${port}`,
+    close: () => new Promise((resolve) => server.close(resolve)),
+  };
+}
+
+async function startRustServer(testUrl, envOverrides = {}) {
   const binary = serverBinary();
   if (!fs.existsSync(binary)) {
     throw new Error(`Rust server binary not found: ${binary}. Run cargo build -p cove-server first.`);
@@ -121,6 +167,7 @@ async function startRustServer(testUrl) {
       TURNSTILE_SECRET_KEY: '',
       TURNSTILE_SITE_KEY: '',
       COVE_RATE_LIMIT: 'off',
+      ...envOverrides,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -169,7 +216,7 @@ async function stopAll(server, database) {
   }
 }
 
-async function registerUser(base, username, displayName) {
+async function registerUser(base, username, displayName, mailMock = null) {
   const api = await request.newContext({ baseURL: base });
   const email = `${username}@example.test`;
   let response = await api.post('/api/auth/register', {
@@ -180,8 +227,22 @@ async function registerUser(base, username, displayName) {
     throw new Error(`register ${username} failed (${response.status()}): ${JSON.stringify(body)}`);
   }
   if (body.verify) {
+    let code = body.debugCode;
+    if (!code && mailMock) {
+      for (let index = mailMock.requests.length - 1; index >= 0; index -= 1) {
+        const sent = mailMock.requests[index];
+        if (!sent.url.endsWith('/smtp/email') || !sent.body) continue;
+        const to = Array.isArray(sent.body.to) ? sent.body.to : [];
+        if (!to.some((entry) => String(entry.email || '').toLowerCase() === email)) continue;
+        const text = `${sent.body.textContent || ''} ${sent.body.htmlContent || ''}`;
+        const match = text.match(/\b(\d{6})\b/);
+        if (match) code = match[1];
+        break;
+      }
+    }
+    if (!code) throw new Error(`no verification code for ${username}`);
     response = await api.post('/api/auth/verify-email', {
-      data: { username, code: body.debugCode },
+      data: { username, code },
     });
     body = await response.json();
     if (!response.ok()) {
@@ -316,6 +377,7 @@ async function main() {
   let member = null;
   let restricted = null;
   let newcomer = null;
+  let gate = null;
   try {
     server = await startRustServer(database.testUrl);
     const base = server.base;
@@ -1171,6 +1233,75 @@ async function main() {
     assert.ok(!roleList.some((role) => role.name === 'Temp'), 'Temp role removed');
     note('owner creates and deletes made roles in server settings');
 
+    await settingsModal.locator('[data-role-new-name]').fill('Sorter');
+    await settingsModal.locator('[data-role-new-color]').fill('#f97316');
+    await settingsModal.locator('[data-role-new-perm="pinMessages"]').check();
+    await roleCreateForm.locator('button[type="submit"]').click();
+    const sorterCard = settingsModal.locator('.server-settings-role').filter({ hasText: 'Sorter' });
+    await sorterCard.waitFor({ state: 'visible', timeout: 10000 });
+    const helperEditCard = settingsModal.locator('.server-settings-role').filter({ hasText: 'Helper' });
+    await helperEditCard.locator('[data-role-edit]').click();
+    await settingsModal.locator('[data-role-edit-name]').fill('Helper Plus');
+    await settingsModal.locator('[data-role-edit-color]').fill('#38bdf8');
+    await settingsModal.locator('[data-role-edit-perm="pinMessages"]').check();
+    await settingsModal.locator('[data-role-edit-save]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Role saved.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const editedHelperCard = settingsModal.locator('.server-settings-role').filter({ hasText: 'Helper Plus' });
+    await editedHelperCard.waitFor({ state: 'visible', timeout: 10000 });
+    await editedHelperCard.locator('[data-role-hoist]').check();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Helper Plus shows on its own.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const orderBefore = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/roles`, {
+        credentials: 'same-origin',
+      });
+      const roles = (await response.json()).roles || [];
+      return roles
+        .filter((role) => !['owner', 'admin', 'member'].includes(role.id))
+        .sort((left, right) => Number(right.position || 0) - Number(left.position || 0))
+        .map((role) => role.id);
+    }, settingsGuildId);
+    const helperInOrder = settingsModal.locator('.server-settings-role').filter({ hasText: 'Helper Plus' });
+    if (await helperInOrder.locator('[data-role-move-up]').isEnabled()) {
+      await helperInOrder.locator('[data-role-move-up]').click();
+    } else {
+      await helperInOrder.locator('[data-role-move-down]').click();
+    }
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Role order saved.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const roleDetails = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/roles`, {
+        credentials: 'same-origin',
+      });
+      return (await response.json()).roles || [];
+    }, settingsGuildId);
+    const savedHelper = roleDetails.find((role) => role.id === helperRole.id);
+    assert.ok(savedHelper, 'edited Helper role still exists');
+    assert.equal(savedHelper.name, 'Helper Plus', 'role name saved');
+    assert.equal(savedHelper.hoist, true, 'show separately saved');
+    assert.ok(savedHelper.permissions.includes('pinMessages'), 'role edit added pinMessages');
+    assert.ok(savedHelper.permissions.includes('manageMessages'), 'role edit kept manageMessages');
+    const orderAfter = roleDetails
+      .filter((role) => !['owner', 'admin', 'member'].includes(role.id))
+      .sort((left, right) => Number(right.position || 0) - Number(left.position || 0))
+      .map((role) => role.id);
+    assert.notDeepEqual(orderAfter, orderBefore, 'role reorder changed the saved order');
+    const sorterAgain = settingsModal.locator('.server-settings-role').filter({ hasText: 'Sorter' });
+    await sorterAgain.locator('[data-role-delete]').click();
+    await sorterAgain.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Role deleted.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    note('owner edits a role, turns on show separately, reorders roles and deletes one');
+
     await settingsModal.locator('[data-server-settings-tab="members"]').click();
     const memberSettingsRow = settingsModal
       .locator('.server-settings-member')
@@ -1213,6 +1344,63 @@ async function main() {
     });
     note('owner switches a member base role between admin and member');
 
+    const memberRowLive = settingsModal.locator(
+      `.server-settings-member[data-settings-member="${memberCheckId}"]`,
+    );
+    const memberSearch = settingsModal.locator('[data-member-search]');
+    await memberSearch.fill('no-such-member-xyz');
+    await settingsModal
+      .locator('.server-settings-empty')
+      .filter({ hasText: 'No members match that search.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await memberRowLive.isVisible(), false, 'search hides other members');
+    await memberSearch.fill('member check');
+    await memberRowLive.waitFor({ state: 'visible', timeout: 10000 });
+    assert.ok(await memberRowLive.isVisible(), 'search shows the matching member');
+    await memberSearch.fill('');
+    ownerPage.once('dialog', (dialog) => dialog.accept('Nick Check'));
+    await memberRowLive.locator('[data-member-nickname]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Nickname saved.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await until(async () => /Nick Check/.test(await memberRowLive.textContent()));
+    ownerPage.once('dialog', (dialog) => dialog.accept(''));
+    await memberRowLive.locator('[data-member-nickname]').click();
+    await until(async () => /Member Check/.test(await memberRowLive.textContent()));
+    await memberRowLive
+      .locator(`[data-member-timeout="${memberCheckId}"]`)
+      .selectOption('60');
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Member Check is timed out.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await until(async () => /timed out/i.test(await memberRowLive.textContent()));
+    await memberPage
+      .locator('[data-chat-lock-banner]')
+      .filter({ hasText: 'You are timed out in this server' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(
+      await memberPage.locator('[data-composer-input]').isDisabled(),
+      true,
+      'composer input is disabled during a timeout',
+    );
+    await memberRowLive
+      .locator(`[data-member-timeout="${memberCheckId}"]`)
+      .selectOption('0');
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Member Check can speak again.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await until(async () => !/timed out/i.test(await memberRowLive.textContent()));
+    await memberPage.locator('[data-chat-lock-banner]').waitFor({ state: 'hidden', timeout: 10000 });
+    assert.equal(
+      await memberPage.locator('[data-composer-input]').isDisabled(),
+      false,
+      'composer input is enabled after the timeout is cleared',
+    );
+    note('owner searches members, changes a nickname, times out a member and clears it');
+
     await joinDeclined();
     const requestSettingsRow = settingsModal
       .locator('.server-settings-member')
@@ -1224,7 +1412,7 @@ async function main() {
     const requestedSettingsRow = settingsModal
       .locator('.server-settings-member')
       .filter({ hasText: 'Request Check' });
-    ownerPage.once('dialog', (dialog) => dialog.accept());
+    ownerPage.once('dialog', (dialog) => dialog.accept('Repeated spam'));
     await requestedSettingsRow.locator('[data-member-ban]').click();
     await requestedSettingsRow.waitFor({ state: 'detached', timeout: 10000 });
     await settingsModal
@@ -1235,6 +1423,7 @@ async function main() {
     const banRow = settingsModal.locator('.server-settings-ban').filter({ hasText: 'Request Check' });
     await banRow.waitFor({ state: 'visible', timeout: 10000 });
     assert.match(await banRow.textContent(), new RegExp('@' + declinedUser.username));
+    assert.match(await banRow.textContent(), /Reason: Repeated spam/, 'ban reason saved from the prompt');
     await banRow.locator('[data-ban-unban]').click();
     await banRow.waitFor({ state: 'detached', timeout: 10000 });
     await settingsModal
@@ -1334,6 +1523,10 @@ async function main() {
     assert.ok(
       await memberSettings.locator('[data-server-settings-tab="audit"]').isHidden(),
       'plain member cannot see the audit tab',
+    );
+    assert.ok(
+      await memberSettings.locator('[data-server-settings-tab="automod"]').isHidden(),
+      'plain member cannot see the AutoMod tab',
     );
     assert.equal(
       await memberSettings.locator('[data-server-overview-form]').count(),
@@ -1437,6 +1630,26 @@ async function main() {
     await soundPanel.locator('[data-sound-add]').click();
     const soundRow = soundPanel.locator('.server-settings-sound').filter({ hasText: 'air horn' });
     await soundRow.waitFor({ state: 'visible', timeout: 10000 });
+    await ownerPage.evaluate(() => {
+      window.__playedSounds = [];
+      window.Audio = class MockAudio {
+        constructor(src) {
+          this.src = String(src || '');
+        }
+        play() {
+          window.__playedSounds.push(this.src);
+          return Promise.resolve();
+        }
+      };
+    });
+    await soundRow.locator('[data-sound-play]').click();
+    assert.ok(
+      await until(async () => {
+        const played = await ownerPage.evaluate(() => window.__playedSounds || []);
+        return played.some((src) => /^\/api\/media\/[^/]+$/.test(src));
+      }),
+      'soundboard Play starts audio from the media route',
+    );
     ownerPage.once('dialog', (dialog) => dialog.accept());
     await soundRow.locator('[data-sound-delete]').click();
     await soundRow.waitFor({ state: 'detached', timeout: 10000 });
@@ -1444,7 +1657,7 @@ async function main() {
       .locator('[data-server-settings-alert]')
       .filter({ hasText: 'Sound air horn was deleted.' })
       .waitFor({ state: 'visible', timeout: 10000 });
-    note('owner adds and deletes a soundboard clip');
+    note('owner adds, plays and deletes a soundboard clip');
 
     await settingsModal.locator('[data-server-settings-tab="onboarding"]').click();
     const onboardingPanel = settingsModal.locator('[data-server-settings-panel="onboarding"]');
@@ -1633,6 +1846,93 @@ async function main() {
       .waitFor({ state: 'visible', timeout: 10000 });
     note('owner creates an event, RSVPs, edits and deletes it while a member RSVP updates live and keeps the draft');
 
+    await settingsModal.locator('[data-server-settings-tab="members"]').click();
+    const automodMemberRow = settingsModal.locator(
+      `.server-settings-member[data-settings-member="${memberCheckId}"]`,
+    );
+    await automodMemberRow.waitFor({ state: 'visible', timeout: 10000 });
+    const automodHelperBox = automodMemberRow.locator(
+      `[data-member-role][data-role-id="${helperRole.id}"]`,
+    );
+    if (await automodHelperBox.isChecked()) {
+      await automodHelperBox.uncheck();
+      await settingsModal
+        .locator('[data-server-settings-alert]')
+        .filter({ hasText: 'Member roles saved.' })
+        .waitFor({ state: 'visible', timeout: 10000 });
+    }
+    await settingsModal.locator('[data-server-settings-tab="automod"]').click();
+    const automodPanel = settingsModal.locator('[data-server-settings-panel="automod"]');
+    await automodPanel.locator('[data-automod-form]').waitFor({ state: 'visible', timeout: 10000 });
+    await automodPanel.locator('[data-automod-name]').fill('No spoilers');
+    await automodPanel.locator('[data-automod-words]').fill('spoilerword');
+    await automodPanel.locator('[data-automod-create]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'AutoMod rule added.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const automodCard = automodPanel.locator('.server-settings-automod').filter({ hasText: 'No spoilers' });
+    await automodCard.waitFor({ state: 'visible', timeout: 10000 });
+    const automodRuleId = await automodCard.getAttribute('data-automod-rule');
+    assert.ok(automodRuleId, 'AutoMod rule has an id');
+    assert.match(await automodCard.textContent(), /1 phrase: spoilerword/);
+    await automodCard.locator('[data-automod-toggle]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Rule paused.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await until(async () => (await automodCard.locator('[data-automod-toggle]').textContent()).trim() === 'Paused');
+    await automodCard.locator('[data-automod-toggle]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Rule turned on.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    await until(async () => (await automodCard.locator('[data-automod-toggle]').textContent()).trim() === 'On');
+    await selectTextChannel(memberPage, channelName);
+    member.expectConsoleError(/status of 403/);
+    const blockedText = `spoilerword leak ${suffix}`;
+    await memberPage.locator('[data-composer-input]').fill(blockedText);
+    await memberPage.locator('[data-composer] [data-send-button]').click();
+    await memberPage
+      .locator('.composer-hint.error')
+      .filter({ hasText: 'AutoMod blocked this message: No spoilers.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(
+      await memberPage.locator('.message').filter({ hasText: blockedText }).count(),
+      0,
+      'blocked AutoMod message is not shown',
+    );
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await automodCard.locator('[data-automod-delete]').click();
+    await automodCard.waitFor({ state: 'detached', timeout: 10000 });
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'AutoMod rule deleted.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const automodAfter = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/automod`, {
+        credentials: 'same-origin',
+      });
+      return (await response.json()).rules || [];
+    }, settingsGuildId);
+    assert.ok(!automodAfter.some((rule) => rule.id === automodRuleId), 'AutoMod rule removed on the server');
+    await settingsModal.locator('[data-server-settings-tab="members"]').click();
+    const restoreMemberRow = settingsModal.locator(
+      `.server-settings-member[data-settings-member="${memberCheckId}"]`,
+    );
+    await restoreMemberRow.waitFor({ state: 'visible', timeout: 10000 });
+    const restoreHelperBox = restoreMemberRow.locator(
+      `[data-member-role][data-role-id="${helperRole.id}"]`,
+    );
+    if (!(await restoreHelperBox.isChecked())) {
+      await restoreHelperBox.check();
+      await settingsModal
+        .locator('[data-server-settings-alert]')
+        .filter({ hasText: 'Member roles saved.' })
+        .waitFor({ state: 'visible', timeout: 10000 });
+    }
+    note('owner adds, pauses, turns on and deletes AutoMod, and AutoMod blocks a member message');
+
     const ownerId = initialGuild.members.find((member) => member.username === ownerUser.username)?.id;
     assert.ok(ownerId, 'owner is in the server snapshot');
     const seededEmail = `guest_${suffix}@example.test`;
@@ -1688,6 +1988,95 @@ async function main() {
       .filter({ hasText: 'Invitation cancelled.' })
       .waitFor({ state: 'visible', timeout: 10000 });
     note('owner makes and revokes a limited invite and cancels an email invite');
+
+    // Mail flow against a local Brevo mock and a second Rust server with mail configured.
+    const mailMock = await startMailMock();
+    let mailServer = null;
+    let mailSession = null;
+    try {
+      mailServer = await startRustServer(database.testUrl, {
+        BREVO_API_KEY: 'test-key',
+        MAIL_FROM: 'no-reply@example.test',
+        MAIL_FROM_NAME: 'Cove Test',
+        BREVO_API_BASE: `${mailMock.base}/v3`,
+        COVE_EMAIL_DEBUG: '0',
+      });
+      mailSession = await attachPage(browser, mailServer.base, null, 'mail');
+      const mailPage = mailSession.page;
+      await mailPage.goto('/login');
+      await mailPage
+        .locator('[data-auth-form][data-auth-mode="login"]')
+        .waitFor({ state: 'visible', timeout: 15000 });
+      await mailPage.locator('[data-auth-form] input[name="username"]').fill(ownerUser.username);
+      await mailPage.locator('[data-auth-form] input[name="password"]').fill(PASSWORD);
+      await mailPage.locator('[data-auth-form] button[type="submit"]').click();
+      await mailPage.waitForURL((url) => url.pathname === '/app', { timeout: 15000 });
+      await mailPage.locator('[data-cove-app]').waitFor({ state: 'visible', timeout: 20000 });
+      await mailPage.locator('[data-guild-name]').waitFor({ state: 'visible', timeout: 20000 });
+      const mailGuildPill = mailPage.locator(`[data-guild-rail] .guild-pill[title="${renamedServer}"]`);
+      await mailGuildPill.waitFor({ state: 'visible', timeout: 15000 });
+      await mailGuildPill.click();
+      await waitGuildName(mailPage, renamedServer);
+      await mailPage.locator('.guild-header [data-open-server-settings]').click();
+      const mailSettings = mailPage.locator('[data-server-settings-modal]');
+      await mailSettings.waitFor({ state: 'visible', timeout: 10000 });
+      await mailSettings.locator('[data-server-settings-tab="invites"]').click();
+      const mailInvites = mailSettings.locator('[data-server-settings-panel="invites"]');
+      await mailInvites.locator('[data-email-invite-form]').waitFor({ state: 'visible', timeout: 10000 });
+      const mailAddress = `mailcheck_${suffix}@example.test`;
+      await mailInvites.locator('[data-email-invite-address]').fill(mailAddress);
+      await mailInvites.locator('[data-email-invite-send]').click();
+      await mailSettings
+        .locator('[data-server-settings-alert]')
+        .filter({ hasText: `Invitation sent to ${mailAddress}.` })
+        .waitFor({ state: 'visible', timeout: 10000 });
+      const sentInviteRow = mailInvites.locator('.server-settings-email-row').filter({ hasText: mailAddress });
+      await sentInviteRow.waitFor({ state: 'visible', timeout: 10000 });
+      assert.match(await sentInviteRow.textContent(), /Pending/);
+      const sentMail = [...mailMock.requests]
+        .reverse()
+        .find(
+          (entry) =>
+            entry.url.endsWith('/smtp/email') &&
+            entry.body &&
+            Array.isArray(entry.body.to) &&
+            entry.body.to.some((to) => String(to.email || '').toLowerCase() === mailAddress),
+        );
+      assert.ok(sentMail, 'mock mail server received the invitation email');
+      assert.equal(sentMail.headers['api-key'], 'test-key', 'mail request uses the Brevo API key header');
+      assert.ok(String(sentMail.body.subject || '').includes(renamedServer), 'mail subject names the server');
+      assert.ok(String(sentMail.body.htmlContent || '').includes('/invite/'), 'mail HTML has an invite link');
+      const mailBodyText = `${sentMail.body.textContent || ''}\n${sentMail.body.htmlContent || ''}`;
+      const mailCodeMatch = mailBodyText.match(/\/invite\/([0-9a-f]{24})/);
+      assert.ok(mailCodeMatch, 'invitation email has a 24 hex invite code');
+      const emailInviteCode = mailCodeMatch[1];
+      const mailPreviewApi = await request.newContext({ baseURL: mailServer.base });
+      try {
+        const previewResponse = await mailPreviewApi.get(`/api/invite-email/${emailInviteCode}`);
+        assert.ok(previewResponse.ok(), `email invite preview status: ${previewResponse.status()}`);
+        assert.equal((await previewResponse.json()).guildName, renamedServer, 'email invite preview names the server');
+      } finally {
+        await mailPreviewApi.dispose().catch(() => undefined);
+      }
+      const mailInvitee = await registerUser(mailServer.base, `mailcheck_${suffix}`, 'Mail Check', mailMock);
+      const mailAcceptApi = await request.newContext({ baseURL: mailServer.base, storageState: mailInvitee.state });
+      try {
+        const acceptResponse = await mailAcceptApi.post(`/api/invite-email/${emailInviteCode}/accept`, { data: {} });
+        const acceptText = await acceptResponse.text();
+        assert.ok(acceptResponse.ok(), `email invite accept status: ${acceptResponse.status()} ${acceptText}`);
+        const accepted = JSON.parse(acceptText);
+        assert.equal(accepted.guild && accepted.guild.id, settingsGuildId, 'email invite joins the right server');
+      } finally {
+        await mailAcceptApi.dispose().catch(() => undefined);
+      }
+      await mailSettings.locator('[data-server-settings-tab="invites"]').click();
+      await until(async () => /Joined/.test(await sentInviteRow.textContent()));
+      note('mail invite sends through Brevo mock, shows in the UI, previews and joins the server');
+    } finally {
+      if (mailSession?.context) await mailSession.context.close().catch(() => undefined);
+      if (mailServer) await stopAll(mailServer, null);
+      await mailMock.close().catch(() => undefined);
+    }
 
     await settingsModal.locator('[data-server-settings-tab="danger"]').click();
     const dangerPanel = settingsModal.locator('[data-server-settings-panel="danger"]');
@@ -1931,10 +2320,89 @@ async function main() {
       .waitFor({ state: 'visible', timeout: 10000 });
     await until(async () => await reviewOnboardingPanel.locator('[data-onboarding-review]').isEnabled());
     await reviewOnboardingPanel.locator('[data-onboarding-review]').click();
+          await settingsModal
+        .locator('[data-server-settings-alert]')
+        .filter({ hasText: 'Join review is on.' })
+        .waitFor({ state: 'visible', timeout: 10000 });
+    const gateUser = await registerUser(base, `gate_${suffix}`, 'Gate Check');
+    const gateJoinApi = await request.newContext({ baseURL: base, storageState: gateUser.state });
+    try {
+      const joinResponse = await gateJoinApi.post(`/api/invites/${settingsInviteCode}`, { data: {} });
+      assert.ok(joinResponse.ok(), `gate user join status: ${joinResponse.status()}`);
+    } finally {
+      await gateJoinApi.dispose().catch(() => undefined);
+    }
+    gate = await newPage(browser, base, gateUser, 'gate');
+    const gatePage = gate.page;
+    const gatePill = gatePage.locator(`[data-guild-rail] .guild-pill[title="${renamedServer}"]`);
+    await gatePill.waitFor({ state: 'visible', timeout: 15000 });
+    await gatePill.click();
+    await waitGuildName(gatePage, renamedServer);
+    const gateOverlay = gatePage.locator('[data-onboarding-gate]');
+    await gateOverlay.waitFor({ state: 'visible', timeout: 15000 });
+    assert.match(await gateOverlay.textContent(), /Welcome to/, 'member gate title');
+    assert.equal(
+      await gatePage.locator('[data-composer-input]').isDisabled(),
+      true,
+      'composer input is disabled while onboarding is required',
+    );
+    assert.match(await gateOverlay.textContent(), /Be kind/, 'member gate shows the rule');
+    assert.match(await gateOverlay.textContent(), /Why join\?/, 'member gate shows the join question');
+    assert.equal(
+      await gateOverlay.locator('[data-onboarding-accept]').isDisabled(),
+      true,
+      'accept is disabled until every question has an answer',
+    );
+    await gateOverlay.locator('[data-onboarding-dismiss]').click();
+    await gateOverlay.waitFor({ state: 'hidden', timeout: 10000 });
+    const gateBanner = gatePage.locator('[data-chat-lock-banner]');
+    await gateBanner.filter({ hasText: 'Read and accept the server rules' }).waitFor({ state: 'visible', timeout: 10000 });
+    await gateBanner.locator('[data-chat-lock-open]').click();
+    await gateOverlay.waitFor({ state: 'visible', timeout: 10000 });
+    await gateOverlay.locator('[data-onboarding-question] input[type="radio"]').first().check();
+    assert.equal(
+      await gateOverlay.locator('[data-onboarding-accept]').isEnabled(),
+      true,
+      'accept is enabled after the question is answered',
+    );
+    await gateOverlay.locator('[data-onboarding-accept]').click();
+    await gateOverlay.locator('[data-onboarding-pending]').waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await gateOverlay.textContent(), /Waiting for approval/, 'gate shows the pending state');
+    assert.match(await gateBanner.textContent(), /waiting for approval/i, 'banner shows the pending state');
+    await gateOverlay.locator('[data-onboarding-dismiss]').click();
+    await gateOverlay.waitFor({ state: 'hidden', timeout: 10000 });
+    await gateBanner.locator('[data-chat-lock-open]').click();
+    await gateOverlay.locator('[data-onboarding-pending]').waitFor({ state: 'visible', timeout: 10000 });
+    const gateReviewRow = reviewOnboardingPanel
+      .locator('[data-onboarding-review-user]')
+      .filter({ hasText: 'Gate Check' });
+    await gateReviewRow.waitFor({ state: 'visible', timeout: 15000 });
+    await gateReviewRow.locator('[data-review-approve]').click();
     await settingsModal
       .locator('[data-server-settings-alert]')
-      .filter({ hasText: 'Join review is on.' })
+      .filter({ hasText: 'Request approved.' })
       .waitFor({ state: 'visible', timeout: 10000 });
+    await gateReviewRow.waitFor({ state: 'detached', timeout: 10000 });
+    await gatePage
+      .locator('[data-toast-stack] .toast')
+      .filter({ hasText: `Your request to join ${renamedServer} was approved.` })
+      .waitFor({ state: 'visible', timeout: 15000 });
+    await gateOverlay.waitFor({ state: 'hidden', timeout: 10000 });
+    await gateBanner.waitFor({ state: 'hidden', timeout: 10000 });
+    assert.ok(
+      await until(async () => {
+        const cls = (await gatePage.locator('[data-composer]').getAttribute('class')) || '';
+        return !cls.includes('disabled') && !(await gatePage.locator('[data-composer-input]').isDisabled());
+      }),
+      'composer unlocks after the join request is approved',
+    );
+    const gateMessage = `gate-message-${suffix}`;
+    await sendMessage(gatePage, gateMessage);
+    await waitMessage(gatePage, gateMessage);
+    assert.deepEqual(gate.errors, [], `gate browser errors: ${gate.errors.join('; ')}`);
+    await gate.context.close();
+    gate = null;
+    note('member onboarding gate takes answers, waits for review and unlocks after approval');
     const joinAndAcceptOnboarding = async (user) => {
       const onboardingApi = await request.newContext({ baseURL: base, storageState: user.state });
       try {
@@ -2088,6 +2556,78 @@ async function main() {
     assert.ok(!guildsAfterDelete.includes(disposeId), 'disposable server is deleted on the server');
     note('owner rotates an invite and deletes a disposable server from the danger zone');
 
+    const transferName = `Transfer ${suffix}`;
+    const transferId = await ownerPage.evaluate(async (name) => {
+      const response = await fetch('/api/guilds', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin',
+        body: JSON.stringify({ name }),
+      });
+      const data = await response.json();
+      return data && data.guild ? data.guild.id : '';
+    }, transferName);
+    assert.ok(transferId, 'transfer test server created');
+    const transferCode = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch(`/api/guilds/${encodeURIComponent(guildId)}/settings`, {
+        credentials: 'same-origin',
+      });
+      const data = await response.json();
+      return (data.invites && data.invites[0] && data.invites[0].code) || '';
+    }, transferId);
+    assert.ok(transferCode, 'transfer test invite code');
+    const transferJoinApi = await request.newContext({ baseURL: base, storageState: memberUser.state });
+    try {
+      const joinResponse = await transferJoinApi.post(`/api/invites/${transferCode}`, { data: {} });
+      assert.ok(joinResponse.ok(), `transfer join status: ${joinResponse.status()}`);
+    } finally {
+      await transferJoinApi.dispose().catch(() => undefined);
+    }
+    await ownerPage.reload();
+    await ownerPage.locator('[data-cove-app]').waitFor({ state: 'visible', timeout: 20000 });
+    await ownerPage.locator('[data-guild-name]').waitFor({ state: 'visible', timeout: 20000 });
+    const transferPill = ownerPage.locator(`[data-guild-rail] .guild-pill[title="${transferName}"]`);
+    await transferPill.waitFor({ state: 'visible', timeout: 15000 });
+    await transferPill.click();
+    await waitGuildName(ownerPage, transferName);
+    await ownerPage.locator('.guild-header [data-open-server-settings]').click();
+    const transferSettings = ownerPage.locator('[data-server-settings-modal]');
+    await transferSettings.waitFor({ state: 'visible', timeout: 10000 });
+    await transferSettings.locator('[data-server-settings-tab="members"]').click();
+    const transferPanel = transferSettings.locator('[data-server-settings-panel="members"]');
+    const transferRow = transferPanel.locator(
+      `.server-settings-member[data-settings-member="${memberCheckId}"]`,
+    );
+    await transferRow.locator(`[data-member-transfer="${memberCheckId}"]`).waitFor({ state: 'visible', timeout: 10000 });
+    ownerPage.once('dialog', (dialog) => dialog.accept());
+    await transferRow.locator(`[data-member-transfer="${memberCheckId}"]`).click();
+    await transferSettings
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: `Member Check now owns ${transferName}.` })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    const afterTransfer = await ownerPage.evaluate(async (guildId) => {
+      const response = await fetch('/api/bootstrap', { credentials: 'same-origin' });
+      const data = await response.json();
+      const guild = (data.guilds || []).find((entry) => entry.id === guildId);
+      return {
+        role: guild ? guild.role : null,
+        members: guild
+          ? (guild.members || []).map((member) => ({ id: member.id, role: member.role }))
+          : [],
+      };
+    }, transferId);
+    assert.equal(
+      afterTransfer.members.find((member) => member.id === memberCheckId)?.role,
+      'owner',
+      'target member becomes the server owner',
+    );
+    assert.equal(
+      afterTransfer.members.find((member) => member.id === ownerId)?.role,
+      'admin',
+      'old owner becomes an admin',
+    );
+    note('owner hands over a server to another member from Members settings');
+
     assert.deepEqual(owner.errors, [], `owner browser errors: ${owner.errors.join('; ')}`);
     assert.deepEqual(member.errors, [], `member browser errors: ${member.errors.join('; ')}`);
     note('no browser page errors in any session');
@@ -2097,6 +2637,7 @@ async function main() {
     if (member?.context) await member.context.close().catch(() => undefined);
     if (restricted?.context) await restricted.context.close().catch(() => undefined);
     if (newcomer?.context) await newcomer.context.close().catch(() => undefined);
+    if (gate?.context) await gate.context.close().catch(() => undefined);
     if (browser) await browser.close().catch(() => undefined);
     await stopAll(server, database);
   }

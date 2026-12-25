@@ -691,6 +691,7 @@ fn render_composer(channel_name: Option<&str>) -> String {
     };
     format!(
         r#"<div class="composer-wrap">
+  <div class="chat-lock-banner" role="status" data-chat-lock-banner hidden></div>
   <div class="reply-preview" data-reply-preview hidden></div>
   <div class="poll-builder" data-poll-builder hidden></div>
   <div class="composer-attachments" data-composer-attachments hidden></div>
@@ -883,6 +884,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="webhooks">Webhooks</button>
         <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="members">Members</button>
         <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="events">Events</button>
+        <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="automod">AutoMod</button>
         <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="bans">Bans</button>
         <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="audit">Audit log</button>
         <button class="server-settings-tab" type="button" aria-pressed="false" data-server-settings-tab="invites">Invites</button>
@@ -891,6 +893,9 @@ pub fn render_app_shell(shell: &AppShell) -> String {
       <div class="auth-alert" role="status" data-server-settings-alert hidden></div>
       <div class="server-settings-content" data-server-settings-content></div>
     </section>
+  </div>"##;
+    let onboarding_gate = r##"<div class="settings-overlay onboarding-gate" data-onboarding-gate hidden>
+    <section class="settings-panel onboarding-gate-panel" role="dialog" aria-modal="true" aria-label="Server onboarding" data-onboarding-gate-dialog></section>
   </div>"##;
     let guild_modal = r##"<div class="settings-overlay" data-guild-modal hidden>
     <section class="settings-panel" role="dialog" aria-modal="true" aria-label="Servers">
@@ -962,6 +967,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
   {settings}
   {inbox_modal}
   {server_settings_modal}
+  {onboarding_gate}
   {guild_modal}
   {forward_modal}
 </div>
@@ -983,6 +989,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         render_composer(channel_name),
         render_member_sidebar(shell),
         inbox_modal = inbox_modal,
+        onboarding_gate = onboarding_gate,
         guild_modal = guild_modal,
         forward_modal = forward_modal,
         site = escape_html(&shell.site_name)
