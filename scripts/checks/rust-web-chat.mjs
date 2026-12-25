@@ -5,7 +5,8 @@
 // - creating, renaming, inviting to, joining, and leaving a server;
 // - a new account keeping the invite through register and verify-email;
 // - hiding rename, channel and invite controls from members without permission;
-// - creating a channel and sending messages between two users;
+// - creating a channel, setting/clearing slow mode in channel settings, and
+//   sending messages between two users;
 // - reactions, inline replies, threads with draft preservation, pins, saved
 //   messages, search and jump, and older-history backfill;
 // - polls created through the UI, live public counts for both users, private
@@ -26,8 +27,9 @@
 //   banner upload/removal, AutoMod CRUD and blocking, soundboard playback,
 //   mail invite send through a local mock, the
 //   member onboarding gate, welcome screen on join with channel links,
-//   live member/event updates, the onboarding review
-//   queue, invite rotation, leave and server delete, and permission controls.
+//   live member/event updates, message retention controls, the onboarding
+//   review queue, invite rotation, leave and server delete, and permission
+//   controls.
 //
 // Run locally with a local test database:
 //   DATABASE_URL=postgres://postgres:test@127.0.0.1:55433/postgres \
@@ -438,6 +440,10 @@ async function main() {
       await ownerPage.locator('[data-channel-list] .channel-row.active').getAttribute('data-channel-type'),
       'voice',
     );
+    assert.ok(
+      await ownerPage.locator('[data-open-channel-settings]').isHidden(),
+      'voice channels have no slow mode control',
+    );
     const forwardChannelName = `pw-forward-${suffix}`;
     await openGuildModal(ownerPage);
     await modal.locator('[data-guild-channel-create] select[name="type"]').selectOption('text');
@@ -451,6 +457,75 @@ async function main() {
     const channelId = await ownerPage.locator('.channel-row.active').getAttribute('data-channel-id');
     assert.ok(channelId, 'active channel id');
     note('owner created a voice channel and returned to the text channel');
+
+    const readSlowmode = () =>
+      ownerPage.evaluate(async (id) => {
+        const response = await fetch(`/api/channels/${id}/slowmode`, { credentials: 'same-origin' });
+        return (await response.json()).slowmodeSeconds;
+      }, channelId);
+    await ownerPage.locator('[data-open-channel-settings]').click();
+    const channelSettings = ownerPage.locator('[data-channel-settings-modal]');
+    await channelSettings.waitFor({ state: 'visible', timeout: 10000 });
+    assert.match(await channelSettings.locator('[data-channel-settings-title]').textContent(), new RegExp(channelName));
+    const slowSelect = channelSettings.locator('[data-channel-settings-slowmode]');
+    await until(async () => slowSelect.isEnabled());
+    assert.equal(await slowSelect.inputValue(), '0', 'slow mode starts off');
+    await slowSelect.selectOption('5');
+    await channelSettings.locator('[data-channel-settings-save]').click();
+    await channelSettings.waitFor({ state: 'hidden', timeout: 10000 });
+    assert.equal(await readSlowmode(), 5, 'slow mode is saved');
+    await ownerPage.locator('[data-open-channel-settings]').click();
+    await channelSettings.waitFor({ state: 'visible', timeout: 10000 });
+    await until(async () => slowSelect.isEnabled());
+    assert.equal(await slowSelect.inputValue(), '5', 'slow mode is loaded back');
+    await slowSelect.selectOption('0');
+    await channelSettings.locator('[data-channel-settings-save]').click();
+    await channelSettings.waitFor({ state: 'hidden', timeout: 10000 });
+    assert.equal(await readSlowmode(), 0, 'slow mode is cleared');
+    await ownerPage.route('**/api/channels/*/slowmode', async (route) => {
+      if (route.request().method() === 'PATCH') {
+        await route.fulfill({
+          status: 403,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Only admins can change channels.' }),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+    await ownerPage.locator('[data-open-channel-settings]').click();
+    await channelSettings.waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(
+      await ownerPage.evaluate(() =>
+        Boolean(document.querySelector('[data-channel-settings-modal]')?.contains(document.activeElement)),
+      ),
+      true,
+      'channel settings moves focus into the dialog',
+    );
+    await until(async () => slowSelect.isEnabled());
+    await slowSelect.selectOption('10');
+    owner.expectConsoleError(/status of 403/);
+    await channelSettings.locator('[data-channel-settings-save]').click();
+    await channelSettings
+      .locator('[data-channel-settings-alert]')
+      .filter({ hasText: 'Only admins can change channels.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await channelSettings.isVisible(), true, 'channel settings stays open on save error');
+    assert.equal(await readSlowmode(), 0, 'failed slow mode save does not change the server');
+    await ownerPage.unroute('**/api/channels/*/slowmode');
+    await channelSettings.locator('[data-close-channel-settings]').first().click();
+    await channelSettings.waitFor({ state: 'hidden', timeout: 10000 });
+    assert.equal(
+      await ownerPage.evaluate(() =>
+        Boolean(
+          document.activeElement &&
+            document.activeElement.hasAttribute('data-open-channel-settings'),
+        ),
+      ),
+      true,
+      'cancelling channel settings returns focus to its button',
+    );
+    note('owner sets and clears slow mode in channel settings');
 
     await openGuildModal(ownerPage);
     await modal.locator('[data-guild-rename] input[name="name"]').fill(renamedServer);
@@ -1216,6 +1291,75 @@ async function main() {
     assert.equal(await settingsModal.locator('[data-server-picture-upload="server-banner"]').isEnabled(), true, 'banner upload remains enabled after saving overview');
     note('owner saves server overview settings');
 
+    const readRetention = () =>
+      ownerPage.evaluate(async (id) => {
+        const response = await fetch(`/api/guilds/${id}/retention`, { credentials: 'same-origin' });
+        return (await response.json()).retentionDays;
+      }, settingsGuildId);
+    const retention30 = settingsModal.locator('[data-server-retention="30"]');
+    await retention30.waitFor({ state: 'visible', timeout: 10000 });
+    await until(async () => retention30.isEnabled());
+    const retentionDraftName = `${renamedServer} keep`;
+    await settingsModal.locator('[data-server-overview-name]').fill(retentionDraftName);
+    await retention30.click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Old messages go after 30 days.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await readRetention(), 30, 'retention is saved');
+    assert.equal(
+      await settingsModal.locator('[data-server-retention="30"]').getAttribute('aria-pressed'),
+      'true',
+      '30 day retention is selected',
+    );
+    assert.equal(
+      await settingsModal.locator('[data-server-overview-name]').inputValue(),
+      retentionDraftName,
+      'retention save preserves overview draft',
+    );
+    await settingsModal.locator('[data-server-retention="0"]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Messages are kept for ever.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await readRetention(), 0, 'retention is cleared');
+    assert.equal(
+      await settingsModal.locator('[data-server-retention="0"]').getAttribute('aria-pressed'),
+      'true',
+      'keep for ever is selected',
+    );
+    assert.equal(
+      await settingsModal.locator('[data-server-overview-name]').inputValue(),
+      retentionDraftName,
+      'retention clear preserves overview draft',
+    );
+    await ownerPage.route('**/api/guilds/*/retention', async (route) => {
+      if (route.request().method() === 'PATCH') {
+        await route.fulfill({
+          status: 403,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'Only admins can change server settings.' }),
+        });
+      } else {
+        await route.continue();
+      }
+    });
+    owner.expectConsoleError(/status of 403/);
+    await settingsModal.locator('[data-server-retention="90"]').click();
+    await settingsModal
+      .locator('[data-server-settings-alert]')
+      .filter({ hasText: 'Only admins can change server settings.' })
+      .waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await readRetention(), 0, 'failed retention save does not change the server');
+    assert.equal(
+      await settingsModal.locator('[data-server-retention="0"]').getAttribute('aria-pressed'),
+      'true',
+      'failed retention save keeps the old selection',
+    );
+    await ownerPage.unroute('**/api/guilds/*/retention');
+    await settingsModal.locator('[data-server-overview-name]').fill(renamedServer);
+    note('owner sets and clears message retention in server overview');
+
     const imageData = await ownerPage.evaluate(() => {
       const canvas = document.createElement('canvas');
       canvas.width = 8;
@@ -1589,6 +1733,13 @@ async function main() {
       0,
       'plain member sees no server overview form',
     );
+    const memberRetention = memberSettings.locator('[data-server-retention="30"]');
+    await memberRetention.waitFor({ state: 'visible', timeout: 10000 });
+    await until(async () => {
+      const card = memberSettings.locator('[data-server-retention-card]');
+      return (await card.count()) > 0 && !(await card.textContent()).includes('Loading retention');
+    });
+    assert.equal(await memberRetention.isDisabled(), true, 'plain member cannot change message retention');
     await memberSettings.locator('[data-server-settings-tab="members"]').click();
     await memberSettings.locator('.server-settings-member').first().waitFor({ state: 'visible', timeout: 10000 });
     assert.equal(await memberSettings.locator('[data-member-ban]').count(), 0);
@@ -2220,6 +2371,10 @@ async function main() {
     const restrictedWelcome = restricted.page.locator('[data-welcome-modal]');
     await restrictedWelcome.waitFor({ state: 'visible', timeout: 10000 });
     await restrictedWelcome.locator('[data-welcome-continue]').click();
+    assert.ok(
+      await restricted.page.locator('[data-open-channel-settings]').isHidden(),
+      'restricted member cannot see channel settings',
+    );
     await restricted.page.locator('.guild-header [data-open-guild-modal]').click();
     const restrictedModal = restricted.page.locator('[data-guild-modal]');
     await restrictedModal.waitFor({ state: 'visible', timeout: 10000 });

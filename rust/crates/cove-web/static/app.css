@@ -376,6 +376,20 @@ button, input, textarea { font: inherit; color: inherit; }
   display: none;
 }
 .chat-toggle-members:hover { color: #fff; background: var(--bg-panel); }
+.chat-channel-settings {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--text-soft);
+  border-radius: 8px;
+  padding: 6px 9px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  font: inherit;
+  font-size: 12px;
+}
+.chat-channel-settings:hover { color: #fff; background: var(--bg-panel); }
 
 .notice {
   margin: 12px 18px 0;
@@ -948,6 +962,9 @@ body.cove-has-background .chat-pane { background: transparent; }
 .server-settings-card-title { font-size: 13px; font-weight: 600; color: var(--text); }
 .server-settings-card-meta, .server-settings-perms, .server-settings-member-meta { font-size: 12px; color: var(--text-dim); overflow-wrap: anywhere; }
 .server-settings-card .button { align-self: flex-start; margin-top: 4px; }
+.server-settings-retention-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.server-settings-retention-options .button { margin-top: 0; }
+.server-settings-retention-error { color: #ffb3b8; }
 .server-settings-member { align-items: flex-start; }
 .server-settings-member-info { flex: 1; min-width: 150px; display: flex; flex-direction: column; gap: 2px; }
 .server-settings-member-name { font-size: 13px; font-weight: 600; color: var(--text); overflow-wrap: anywhere; }

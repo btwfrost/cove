@@ -486,6 +486,14 @@
       serverSettingsMemberQuery: '',
       serverSettingsRoleEditing: null,
       serverSettingsBusy: false,
+      serverRetentionDays: null,
+      serverRetentionError: '',
+      serverRetentionBusy: false,
+      serverRetentionRequest: 0,
+      channelSettingsChannelId: null,
+      channelSettingsReturnFocus: null,
+      channelSettingsBusy: false,
+      channelSettingsRequest: 0,
       sidePanel: null,
       sidePanelError: '',
       pins: null,
@@ -1603,6 +1611,17 @@
           voiceToggle.setAttribute('data-voice-' + (inThisRoom ? 'leave' : 'join'), activeCh.id);
           header.appendChild(voiceToggle);
         }
+        var channelSettingsButton = el('button', 'chat-channel-settings', 'Channel settings');
+        channelSettingsButton.type = 'button';
+        channelSettingsButton.setAttribute('data-open-channel-settings', '');
+        channelSettingsButton.setAttribute('aria-haspopup', 'dialog');
+        channelSettingsButton.setAttribute('aria-label', 'Channel settings');
+        channelSettingsButton.hidden = !(
+          activeCh &&
+          activeCh.type === 'text' &&
+          memberHasPermission(activeGuild(), 'manageChannels')
+        );
+        header.appendChild(channelSettingsButton);
       }
       header.appendChild(el('div', 'chat-spacer'));
       var addTool = function (kind, label, title) {
@@ -4527,17 +4546,23 @@
       state.serverSettingsAutomodError = '';
       state.serverSettingsMemberQuery = '';
       state.serverSettingsRoleEditing = null;
+      state.serverRetentionDays = null;
+      state.serverRetentionError = '';
+      state.serverRetentionBusy = false;
       showServerSettingsAlert('notice', '');
       modal.hidden = false;
       renderServerSettings();
       var first = $('[data-server-settings-tab][aria-pressed="true"]', modal);
       if (first) first.focus();
+      loadServerRetention();
     }
 
     function closeServerSettings() {
       var modal = $('[data-server-settings-modal]');
       if (!modal || modal.hidden) return;
       modal.hidden = true;
+      state.serverRetentionRequest += 1;
+      state.serverRetentionBusy = false;
       var target = state.serverSettingsReturnFocus;
       state.serverSettingsReturnFocus = null;
       if (target && target.isConnected && typeof target.focus === 'function') target.focus();
@@ -4550,7 +4575,9 @@
       state.serverSettingsTab = tab;
       showServerSettingsAlert('notice', '');
       renderServerSettings();
-      if (tab === 'roles') loadServerSettingsRoles();
+      if (tab === 'overview') {
+        if (!state.serverRetentionBusy) loadServerRetention();
+      } else if (tab === 'roles') loadServerSettingsRoles();
       else if (tab === 'emoji') loadServerSettingsEmojis();
       else if (tab === 'stickers') loadServerSettingsStickers();
       else if (tab === 'soundboard') loadServerSettingsSounds();
@@ -4747,10 +4774,128 @@
       });
     }
 
+    function rerenderServerSettingsPreservingDraft() {
+      var draft = serverSettingsModalOpen() ? captureServerSettingsDraft() : null;
+      renderServerSettings();
+      if (draft) restoreServerSettingsDraft(draft);
+    }
+
+    async function loadServerRetention() {
+      var guild = activeGuild();
+      if (!guild) return;
+      var guildId = guild.id;
+      var request = ++state.serverRetentionRequest;
+      state.serverRetentionError = '';
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/retention');
+        if (state.serverRetentionRequest !== request) return;
+        var current = activeGuild();
+        if (!current || current.id !== guildId) return;
+        state.serverRetentionDays = Number((data && data.retentionDays) || 0);
+      } catch (error) {
+        if (state.serverRetentionRequest !== request) return;
+        var failed = activeGuild();
+        if (!failed || failed.id !== guildId) return;
+        state.serverRetentionDays = null;
+        state.serverRetentionError = error.message || 'Could not load message retention.';
+      }
+      if (state.serverRetentionRequest !== request) return;
+      if (serverSettingsModalOpen() && state.serverSettingsTab === 'overview') {
+        rerenderServerSettingsPreservingDraft();
+      }
+    }
+
+    function serverRetentionCard(canEdit) {
+      var card = el('div', 'server-settings-card server-settings-retention');
+      card.setAttribute('data-server-retention-card', '');
+      card.appendChild(el('div', 'server-settings-card-title', 'Old messages'));
+      card.appendChild(
+        el(
+          'div',
+          'server-settings-card-meta',
+          'Messages older than this are deleted. Files stay, text goes.',
+        ),
+      );
+      if (state.serverRetentionError) {
+        card.appendChild(
+          el(
+            'div',
+            'server-settings-card-meta server-settings-retention-error',
+            state.serverRetentionError,
+          ),
+        );
+      } else if (state.serverRetentionDays === null) {
+        card.appendChild(el('div', 'server-settings-card-meta', 'Loading retention…'));
+      }
+      var options = el('div', 'server-settings-retention-options');
+      [
+        { value: 0, label: 'Keep for ever' },
+        { value: 30, label: '30 days' },
+        { value: 90, label: '90 days' },
+        { value: 365, label: 'One year' },
+      ].forEach(function (option) {
+        var selected = state.serverRetentionDays === option.value;
+        var button = el('button', 'button small' + (selected ? '' : ' ghost'), option.label);
+        button.type = 'button';
+        button.setAttribute('data-server-retention', String(option.value));
+        button.setAttribute('aria-pressed', selected ? 'true' : 'false');
+        button.disabled =
+          !canEdit || state.serverRetentionBusy || state.serverRetentionDays === null;
+        button.addEventListener('click', function () {
+          setServerRetention(option.value);
+        });
+        options.appendChild(button);
+      });
+      card.appendChild(options);
+      return card;
+    }
+
+    async function setServerRetention(days) {
+      var guild = activeGuild();
+      if (
+        !guild ||
+        !memberHasPermission(guild, 'manageGuild') ||
+        state.serverRetentionBusy ||
+        state.serverRetentionDays === days
+      ) {
+        return;
+      }
+      var guildId = guild.id;
+      var request = ++state.serverRetentionRequest;
+      state.serverRetentionBusy = true;
+      rerenderServerSettingsPreservingDraft();
+      try {
+        await api('/api/guilds/' + encodeURIComponent(guildId) + '/retention', {
+          method: 'PATCH',
+          body: { days: days },
+        });
+        if (state.serverRetentionRequest !== request) return;
+        var current = activeGuild();
+        if (!current || current.id !== guildId) return;
+        state.serverRetentionDays = days;
+        state.serverRetentionError = '';
+        showServerSettingsAlert(
+          'notice',
+          days === 0 ? 'Messages are kept for ever.' : 'Old messages go after ' + days + ' days.',
+        );
+      } catch (error) {
+        if (state.serverRetentionRequest !== request) return;
+        showServerSettingsAlert('error', error.message || 'Could not save message retention.');
+      } finally {
+        if (state.serverRetentionRequest === request) {
+          state.serverRetentionBusy = false;
+          if (serverSettingsModalOpen() && state.serverSettingsTab === 'overview') {
+            rerenderServerSettingsPreservingDraft();
+          }
+        }
+      }
+    }
+
     function renderServerSettingsOverview(content, guild) {
       var section = el('div', 'server-settings-section');
       section.setAttribute('data-server-settings-panel', 'overview');
       var canManageGuild = memberHasPermission(guild, 'manageGuild');
+      var retentionCard = serverRetentionCard(canManageGuild);
       var preview = el('div', 'server-settings-guild-preview');
       var banner = el('div', 'server-settings-guild-banner');
       banner.style.background = safeColor(guild.iconColor);
@@ -4789,6 +4934,7 @@
           summary.appendChild(el('div', 'server-settings-card-meta', 'Welcome message: ' + guild.welcomeMessage));
         }
         section.appendChild(summary);
+        section.appendChild(retentionCard);
         content.appendChild(section);
         return;
       }
@@ -4856,6 +5002,7 @@
         }
       });
       section.appendChild(form);
+      section.appendChild(retentionCard);
       content.appendChild(section);
     }
 
@@ -8715,6 +8862,133 @@
         row.appendChild(info);
         box.appendChild(row);
       });
+    }
+
+    function showChannelSettingsAlert(kind, message) {
+      var box = $('[data-channel-settings-alert]');
+      if (!box) return;
+      box.className = 'auth-alert ' + kind;
+      box.textContent = message || '';
+      box.hidden = !message;
+    }
+
+    function openChannelSettings() {
+      var modal = $('[data-channel-settings-modal]');
+      var guild = activeGuild();
+      var channel = activeChannel();
+      if (!modal || !guild || !channel || state.view !== 'guild') return;
+      if (channel.type !== 'text' || !memberHasPermission(guild, 'manageChannels')) return;
+      state.channelSettingsRequest += 1;
+      state.channelSettingsChannelId = channel.id;
+      state.channelSettingsReturnFocus = document.activeElement;
+      state.channelSettingsBusy = false;
+      var title = $('[data-channel-settings-title]', modal);
+      if (title) title.textContent = '#' + (channel.name || 'channel');
+      var select = $('[data-channel-settings-slowmode]', modal);
+      if (select) {
+        select.value = '0';
+        select.disabled = true;
+      }
+      var submit = $('[data-channel-settings-save]', modal);
+      if (submit) {
+        submit.disabled = true;
+        submit.textContent = 'Save';
+      }
+      showChannelSettingsAlert('notice', '');
+      modal.hidden = false;
+      var closeButton = $('[data-close-channel-settings]', modal);
+      if (closeButton) closeButton.focus();
+      loadChannelSettings(channel.id, state.channelSettingsRequest);
+    }
+
+    async function loadChannelSettings(channelId, request) {
+      try {
+        var data = await api('/api/channels/' + encodeURIComponent(channelId) + '/slowmode');
+        if (state.channelSettingsRequest !== request || state.channelSettingsChannelId !== channelId) {
+          return;
+        }
+        var modal = $('[data-channel-settings-modal]');
+        if (!modal || modal.hidden) return;
+        var slow = Number((data && data.slowmodeSeconds) || 0);
+        var select = $('[data-channel-settings-slowmode]', modal);
+        var closeButton = $('[data-close-channel-settings]', modal);
+        if (select) {
+          select.value = [0, 5, 10, 30, 60].indexOf(slow) !== -1 ? String(slow) : '0';
+          select.disabled = false;
+        }
+        var submit = $('[data-channel-settings-save]', modal);
+        if (submit) submit.disabled = false;
+        if (
+          select &&
+          (!modal.contains(document.activeElement) || document.activeElement === closeButton)
+        ) {
+          select.focus();
+        }
+      } catch (error) {
+        if (state.channelSettingsRequest !== request || state.channelSettingsChannelId !== channelId) {
+          return;
+        }
+        var failed = $('[data-channel-settings-modal]');
+        if (!failed || failed.hidden) return;
+        showChannelSettingsAlert('error', error.message || 'Could not load slow mode.');
+      }
+    }
+
+    function closeChannelSettings() {
+      if (state.channelSettingsBusy) return;
+      var modal = $('[data-channel-settings-modal]');
+      if (!modal || modal.hidden) return;
+      modal.hidden = true;
+      state.channelSettingsRequest += 1;
+      state.channelSettingsChannelId = null;
+      var target = state.channelSettingsReturnFocus;
+      state.channelSettingsReturnFocus = null;
+      if (target && target.isConnected && typeof target.focus === 'function') {
+        target.focus();
+      }
+    }
+
+    async function saveChannelSettings() {
+      var modal = $('[data-channel-settings-modal]');
+      if (!modal || modal.hidden || state.channelSettingsBusy) return;
+      var channelId = state.channelSettingsChannelId;
+      if (!channelId) return;
+      var guild = activeGuild();
+      if (!guild || !memberHasPermission(guild, 'manageChannels')) return;
+      var select = $('[data-channel-settings-slowmode]', modal);
+      var submit = $('[data-channel-settings-save]', modal);
+      var seconds = select ? Number(select.value) : 0;
+      if ([0, 5, 10, 30, 60].indexOf(seconds) === -1) {
+        showChannelSettingsAlert('error', 'Pick 0, 5, 10, 30 or 60 seconds.');
+        return;
+      }
+      state.channelSettingsBusy = true;
+      if (select) select.disabled = true;
+      if (submit) {
+        submit.disabled = true;
+        submit.textContent = 'Saving…';
+      }
+      showChannelSettingsAlert('notice', '');
+      try {
+        await api('/api/channels/' + encodeURIComponent(channelId) + '/slowmode', {
+          method: 'PATCH',
+          body: { seconds: seconds },
+        });
+        state.channelSettingsBusy = false;
+        pushToast(
+          seconds === 0 ? 'Slow mode is off.' : 'Slow mode: one message per ' + seconds + ' s.',
+          'info',
+        );
+        closeChannelSettings();
+      } catch (error) {
+        state.channelSettingsBusy = false;
+        if (select) select.disabled = false;
+        if (submit) {
+          submit.disabled = false;
+          submit.textContent = 'Save';
+        }
+        showChannelSettingsAlert('error', error.message || 'Could not save slow mode.');
+      }
     }
 
     function openReportModal(target) {
@@ -14815,6 +15089,22 @@
           closeServerSettings();
           return;
         }
+        var openChannelSettingsButton = target.closest('[data-open-channel-settings]');
+        if (openChannelSettingsButton) {
+          event.preventDefault();
+          openChannelSettings();
+          return;
+        }
+        var closeChannelSettingsButton = target.closest('[data-close-channel-settings]');
+        if (closeChannelSettingsButton) {
+          event.preventDefault();
+          closeChannelSettings();
+          return;
+        }
+        if (target.hasAttribute && target.hasAttribute('data-channel-settings-modal')) {
+          closeChannelSettings();
+          return;
+        }
         var openGuildModalButton = target.closest('[data-open-guild-modal]');
         if (openGuildModalButton) {
           event.preventDefault();
@@ -14893,6 +15183,11 @@
           sendThreadReply(form);
           return;
         }
+        if (form && form.closest && form.closest('[data-channel-settings-form]')) {
+          event.preventDefault();
+          saveChannelSettings();
+          return;
+        }
         if (form && form.closest && form.closest('[data-report-form]')) {
           event.preventDefault();
           submitReport(event);
@@ -14938,6 +15233,10 @@
           if (openServerSettingsModal && !openServerSettingsModal.hidden) {
             trapModalFocus(event, openServerSettingsModal);
           }
+          var openChannelSettingsModal = $('[data-channel-settings-modal]');
+          if (openChannelSettingsModal && !openChannelSettingsModal.hidden) {
+            trapModalFocus(event, openChannelSettingsModal);
+          }
         }
         if (event.key === 'Escape') {
           var gateModal = $('[data-onboarding-gate]');
@@ -14957,6 +15256,11 @@
           var reportModal = $('[data-report-modal]');
           if (reportModal && !reportModal.hidden) {
             closeReportModal();
+            return;
+          }
+          var channelSettingsModal = $('[data-channel-settings-modal]');
+          if (channelSettingsModal && !channelSettingsModal.hidden) {
+            closeChannelSettings();
             return;
           }
           var serverSettingsModal = $('[data-server-settings-modal]');

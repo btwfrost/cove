@@ -594,7 +594,7 @@ fn render_channel_row(channel: &Channel) -> String {
 
 fn render_chat_header(shell: &AppShell) -> String {
     let Some(channel) = shell.channels.iter().find(|channel| channel.active) else {
-        return "<header class=\"chat-header\" data-chat-header><div class=\"chat-title\"><h2>No channel selected</h2></div><div class=\"chat-spacer\"></div><button class=\"chat-toggle-members\" type=\"button\" data-members-toggle>Members</button></header>".to_string();
+        return "<header class=\"chat-header\" data-chat-header><div class=\"chat-title\"><h2>No channel selected</h2></div><div class=\"chat-spacer\"></div><button class=\"chat-channel-settings\" type=\"button\" data-open-channel-settings aria-haspopup=\"dialog\" hidden>Channel settings</button><button class=\"chat-toggle-members\" type=\"button\" data-members-toggle>Members</button></header>".to_string();
     };
     let topic = match &channel.topic {
         Some(topic) if !topic.trim().is_empty() => {
@@ -614,6 +614,7 @@ fn render_chat_header(shell: &AppShell) -> String {
   </div>
   <div class=\"chat-spacer\"></div>
   <span class=\"connection-badge {}\" title=\"Gateway connection\" data-connection>{}</span>
+  <button class=\"chat-channel-settings\" type=\"button\" data-open-channel-settings aria-haspopup=\"dialog\" hidden>Channel settings</button>
   <button class=\"chat-toggle-members\" type=\"button\" data-members-toggle aria-label=\"Toggle members\">Members</button>
 </header>",
         channel.kind.icon(),
@@ -1246,6 +1247,20 @@ pub fn render_app_shell(shell: &AppShell) -> String {
       <div class="server-settings-content" data-server-settings-content></div>
     </section>
   </div>"##;
+    let channel_settings_modal = r##"<div class="settings-overlay" data-channel-settings-modal hidden>
+    <section class="settings-panel" role="dialog" aria-modal="true" aria-label="Channel settings">
+      <header class="settings-head">
+        <div><h2>Channel settings</h2><p class="server-settings-guild" data-channel-settings-title></p></div>
+        <button class="icon-button" type="button" aria-label="Close channel settings" data-close-channel-settings>✕</button>
+      </header>
+      <form class="settings-form" data-channel-settings-form>
+        <div class="field"><label for="channel-settings-slowmode">Slow mode</label><select id="channel-settings-slowmode" data-channel-settings-slowmode disabled><option value="0">Off</option><option value="5">5 seconds</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option></select></div>
+        <p class="settings-help">One message per person. People wait this long between messages in the channel.</p>
+        <div class="auth-alert error" role="alert" data-channel-settings-alert hidden></div>
+        <div class="settings-actions"><button class="button ghost" type="button" data-close-channel-settings>Cancel</button><button class="button" type="submit" data-channel-settings-save disabled>Save</button></div>
+      </form>
+    </section>
+  </div>"##;
     let welcome_modal = r##"<div class="settings-overlay welcome-overlay" data-welcome-modal hidden>
     <section class="settings-panel welcome-panel" role="dialog" aria-modal="true" tabindex="-1" data-welcome-dialog></section>
   </div>"##;
@@ -1322,6 +1337,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
   {settings}
   {inbox_modal}
   {server_settings_modal}
+  {channel_settings_modal}
   {welcome_modal}
   {onboarding_gate}
   {guild_modal}
@@ -1351,6 +1367,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         guild_modal = guild_modal,
         forward_modal = forward_modal,
         report_modal = report_modal,
+        channel_settings_modal = channel_settings_modal,
         site = escape_html(&shell.site_name)
     )
 }
