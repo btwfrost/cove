@@ -122,7 +122,7 @@ fn log_failure(app: &tauri::AppHandle, what: &str, error: &str) {
 /* ------------------------------------------------------------ injected bridges */
 
 fn desktop_bridge_script(version: &str) -> String {
-    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.23\"".into());
+    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.24\"".into());
     format!(
         r#"(function () {{
   'use strict';
@@ -204,7 +204,7 @@ fn desktop_bridge_script(version: &str) -> String {
 }
 
 fn login_bridge_script(config: &DesktopConfig) -> String {
-    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.23\"".into());
+    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.24\"".into());
     let site = serde_json::to_string(&config.origin).unwrap_or_else(|_| "\"\"".into());
     format!(
         r#"(function () {{
