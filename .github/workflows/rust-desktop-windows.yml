@@ -1,11 +1,12 @@
 name: Rust desktop Windows build
 
 # Builds the Tauri desktop shell and its NSIS installer on a real Windows
-# runner, runs the exe smoke checks and prepares the site/updater-compatible
-# Cove-<version>-setup.exe and latest.yml. This does not publish or sign
-# anything and does not replace the production Electron release jobs. The
-# guarded signing/publish workflow is .github/workflows/rust-desktop-release.yml;
-# see docs/RUST_DESKTOP_RELEASE_PLAN.md and docs/CODE_SIGNING.md.
+# runner, runs the exe smoke checks, prepares the site/updater-compatible
+# Cove-<version>-setup.exe and latest.yml, and dry-runs Tauri signing with a
+# temporary key. This does not publish or sign anything and does not replace the
+# production Electron release jobs. The guarded signing/publish workflow is
+# .github/workflows/rust-desktop-release.yml; see
+# docs/RUST_DESKTOP_RELEASE_PLAN.md and docs/CODE_SIGNING.md.
 on:
   workflow_dispatch:
   push:
@@ -15,6 +16,7 @@ on:
     paths:
       - 'rust/crates/cove-desktop/**'
       - 'scripts/checks/rust-desktop-smoke.mjs'
+      - 'scripts/checks/rust-desktop-signing-dry-run.mjs'
       - 'scripts/prepare-rust-desktop-release.mjs'
       - '.github/workflows/rust-desktop-windows.yml'
       - '.github/workflows/rust-desktop-release.yml'
@@ -64,6 +66,9 @@ jobs:
 
       - name: Prepare release installer and update feed
         run: node scripts/prepare-rust-desktop-release.mjs
+
+      - name: Dry-run Tauri updater signing and verification
+        run: node scripts/checks/rust-desktop-signing-dry-run.mjs
 
       - name: Upload unsigned installer
         uses: actions/upload-artifact@v4

@@ -22,14 +22,16 @@ Add these GitHub Actions repository secrets:
 | --- | --- |
 | `WINDOWS_CERTIFICATE` | Base64 of the code-signing PFX. In PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\keys\cove.pfx"))` |
 | `WINDOWS_CERTIFICATE_PASSWORD` | Password for the PFX |
-| `TAURI_SIGNING_PRIVATE_KEY` | Tauri updater private key content, or a path to the key file. Generate a pair with `npx --yes @tauri-apps/cli@2 signer generate -w ~/.tauri/cove.key` |
+| `TAURI_SIGNING_PRIVATE_KEY` | Full content of the Tauri updater `.key` file as a literal key string (not a path; the workflow uses `signer sign`). Generate a pair with `npx --yes @tauri-apps/cli@2 signer generate -w ~/.tauri/cove.key` |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for the Tauri key, if it has one |
+| `TAURI_SIGNING_PUBLIC_KEY` | Tauri updater public key: the content of the `.key.pub` file that `signer generate` writes next to `cove.key`. Used to verify `.sig` in the workflow |
 
 The workflow has four safeguards:
 
-- Set the Windows pair and the Tauri private key together. The Tauri key
-  password is optional. With none set it prints a skip notice and does not
-  build, sign or publish. A partial set fails before the build.
+- Set the Windows pair, the Tauri private key and the Tauri public key
+  together. The Tauri key password is optional. With none set it prints a skip
+  notice and does not build, sign or publish. A partial set fails before the
+  build.
 - The tag input must already exist. When signing is configured, the tag must
   contain the Rust desktop crate and equal `v<version>` from
   `rust/crates/cove-desktop/tauri.conf.json`. Bump `tauri.conf.json` and
@@ -38,22 +40,38 @@ The workflow has four safeguards:
   builds with the imported PFX, runs the six desktop smoke checks, renames the
   installer, writes `latest.yml`, signs the installer with the Tauri key, checks
   `Get-AuthenticodeSignature` on the installer, requires a non-empty `.sig`,
-  checks the `latest.yml` SHA-512 against the installer, and uploads the signed
-  files as a 14-day workflow artifact only.
+  verifies the `.sig` against `TAURI_SIGNING_PUBLIC_KEY` and the signed file
+  name and app version, checks the `latest.yml` SHA-512 against the installer,
+  and uploads the signed files as a 14-day workflow artifact only.
 - With `publish=true`, it also uploads the three files to the existing release.
   It refuses to overwrite matching assets that are already on the release.
 
 The app updater requires the base64 SHA-512 in `latest.yml` and always checks
-it before staging an update. The `.sig` file is the Tauri updater signature for
-the installer; the current custom updater does not read it.
+it before staging an update. The workflow verifies the `.sig` file with
+`rust/crates/cove-desktop/examples/verify-tauri-signature.rs`
+(`minisign-verify`): it checks the installer bytes, the public key, the signed
+file name and `version:<version>` in the trusted comment. The current custom
+updater does not read `.sig`; it relies on the `latest.yml` SHA-512.
 
-Run it from **Actions → Release Rust desktop installer → Run workflow**. With no
-signing secrets configured it exits successfully after the guard notice.
+`scripts/checks/rust-desktop-signing-dry-run.mjs` dry-runs the Tauri signing
+path without repository secrets. It generates two temporary Tauri key pairs
+outside the repository, signs a temporary copy of the prepared installer with
+`tauri signer sign --app-version`, runs the verifier, rejects a wrong version,
+wrong key and tampered installer, checks `latest.yml` SHA-512 and removes the
+temporary folder. It runs in `rust-desktop-windows.yml`; it never publishes.
+
+Run the signing workflow from **Actions → Release Rust desktop installer → Run
+workflow**. With no signing secrets configured it exits successfully after the
+guard notice.
 
 ### Rust release checklist
 
-1. Add the Windows signing pair and the Tauri signing key (plus the key password
-   if it has one) as repository secrets. Do not add fake or placeholder keys.
+1. Add the Windows signing pair, the Tauri signing key, the Tauri public key
+   (the `.key.pub` content) and the key password if it has one as repository
+   secrets. Do not add fake or placeholder keys. Run
+   `node scripts/checks/rust-desktop-signing-dry-run.mjs` after a local build
+   and `node scripts/prepare-rust-desktop-release.mjs` to test the Tauri
+   signing path with temporary keys.
 2. Bump `rust/crates/cove-desktop/Cargo.toml` and
    `rust/crates/cove-desktop/tauri.conf.json` to the same new version, refresh
    `Cargo.lock`, commit and push, then push tag `v<version>`.
@@ -61,7 +79,8 @@ signing secrets configured it exits successfully after the guard notice.
    existing `v1.0.20` Electron release.
 4. Run the workflow with that tag and `publish=false`. Download the
    `cove-desktop-rust-windows-signed` artifact and check the installer
-   signature, `.sig` and `latest.yml`.
+   Authenticode signature, `.sig` and `latest.yml`. The workflow verifies the
+   Tauri signature with the repository public key before upload.
 5. Run the workflow again with `publish=true` to upload the three assets to the
    release. Check the release and run the clean Windows install, update and
    uninstall test.

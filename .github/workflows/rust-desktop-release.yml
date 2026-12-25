@@ -4,8 +4,9 @@ name: Release Rust desktop installer
 # installer. It uses repository secrets when they are configured:
 #   WINDOWS_CERTIFICATE            base64 PFX code-signing certificate
 #   WINDOWS_CERTIFICATE_PASSWORD   PFX password
-#   TAURI_SIGNING_PRIVATE_KEY      Tauri updater signing key (content or path)
+#   TAURI_SIGNING_PRIVATE_KEY      Tauri updater signing key content (literal key string, not a path)
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   optional key password
+#   TAURI_SIGNING_PUBLIC_KEY       Tauri updater public key (content of .key.pub)
 # With no secrets it skips the build and publish. Partial signing config fails
 # before the build. Publishing is a second explicit opt-in (publish=true) and
 # refuses to overwrite existing release assets. See docs/CODE_SIGNING.md.
@@ -52,6 +53,7 @@ jobs:
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PUBLIC_KEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
         run: |
           $tag = $env:RELEASE_TAG.Trim()
           if (-not $tag) { throw 'The release tag input is required.' }
@@ -61,14 +63,18 @@ jobs:
           $windowsSigning = $certificate -and $certificatePassword
           $updaterSigning = -not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)
           $updaterPassword = -not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
+          $updaterPublicKey = -not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PUBLIC_KEY)
           if (($certificate -or $certificatePassword) -and -not $windowsSigning) {
             throw 'Set both WINDOWS_CERTIFICATE and WINDOWS_CERTIFICATE_PASSWORD, or neither.'
           }
-          if ($updaterPassword -and -not $updaterSigning) {
-            throw 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD is set, but TAURI_SIGNING_PRIVATE_KEY is missing.'
+          if (($updaterPassword -or $updaterPublicKey) -and -not $updaterSigning) {
+            throw 'TAURI_SIGNING_PRIVATE_KEY is required when TAURI_SIGNING_PRIVATE_KEY_PASSWORD or TAURI_SIGNING_PUBLIC_KEY is set.'
+          }
+          if ($updaterSigning -and -not $updaterPublicKey) {
+            throw 'TAURI_SIGNING_PUBLIC_KEY is required when TAURI_SIGNING_PRIVATE_KEY is set.'
           }
           if ($windowsSigning -ne $updaterSigning) {
-            throw 'Signing is partially configured. Set the Windows Authenticode pair (WINDOWS_CERTIFICATE, WINDOWS_CERTIFICATE_PASSWORD) and Tauri updater signing (TAURI_SIGNING_PRIVATE_KEY, optional TAURI_SIGNING_PRIVATE_KEY_PASSWORD), or set none of them.'
+            throw 'Signing is partially configured. Set the Windows Authenticode pair (WINDOWS_CERTIFICATE, WINDOWS_CERTIFICATE_PASSWORD) and Tauri updater signing (TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PUBLIC_KEY, optional TAURI_SIGNING_PRIVATE_KEY_PASSWORD), or set none of them.'
           }
 
           if (-not $windowsSigning) {
@@ -206,6 +212,7 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ steps.guard.outputs.version }}
+          TAURI_SIGNING_PUBLIC_KEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
         run: |
           $installer = "rust/target/release/bundle/nsis/Cove-$env:VERSION-setup.exe"
           if (-not (Test-Path $installer)) { throw "Signed installer is missing: $installer" }
@@ -219,6 +226,9 @@ jobs:
           if (-not (Test-Path $signaturePath) -or (Get-Item $signaturePath).Length -eq 0) {
             throw "Updater signature is missing or empty: $signaturePath"
           }
+          cargo run --quiet --manifest-path rust/Cargo.toml -p cove-desktop --example verify-tauri-signature -- --file $installer --signature $signaturePath --version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri updater signature verification failed' }
+
           $feed = 'rust/target/release/bundle/nsis/latest.yml'
           $match = Select-String -Path $feed -Pattern '^sha512: (.+)$' | Select-Object -Last 1
           if (-not $match) { throw "latest.yml has no top-level sha512: $feed" }
@@ -227,7 +237,7 @@ jobs:
           if ($expected -ne $actual) {
             throw 'latest.yml SHA-512 does not match the signed installer.'
           }
-          Write-Host 'Updater signature is present and latest.yml SHA-512 matches the signed installer.'
+          Write-Host 'Tauri signature and latest.yml SHA-512 match the signed installer.'
 
       - name: Upload signed installer
         if: steps.guard.outputs.ready == 'true'

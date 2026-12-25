@@ -49,20 +49,31 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
   publish workflow. It checks out the input tag; with signing secrets configured
   it requires the tag to contain the Rust desktop crate and equal
   `v<version>`. With no signing secrets it skips the build and publish; a
-  partial set fails before the build. With `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD`,
-  `TAURI_SIGNING_PRIVATE_KEY` and optional `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+  partial set fails before the build, including a Tauri private key without
+  `TAURI_SIGNING_PUBLIC_KEY`. With `WINDOWS_CERTIFICATE`,
+  `WINDOWS_CERTIFICATE_PASSWORD`, `TAURI_SIGNING_PRIVATE_KEY`,
+  `TAURI_SIGNING_PUBLIC_KEY` and optional `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
   it imports the PFX, builds the NSIS installer with Authenticode signing and a
   timestamp, runs the desktop smoke checks, prepares the renamed installer and
-  `latest.yml`, signs the installer with `tauri signer sign --app-version`, checks
-  the installer Authenticode signature, `.sig`, and the `latest.yml` SHA-512,
-  and uploads the signed files as an artifact. `publish=true` is a second opt-in; it uploads
+  `latest.yml`, signs the installer with `tauri signer sign --app-version`,
+  verifies the Tauri `.sig` cryptographically with the public key and checks its
+  signed file name and app version (`examples/verify-tauri-signature.rs` using
+  `minisign-verify`), checks the installer Authenticode signature and the
+  `latest.yml` SHA-512, and uploads the signed files as an artifact.
+  `publish=true` is a second opt-in; it uploads
   `Cove-<version>-setup.exe`, `Cove-<version>-setup.exe.sig` and `latest.yml` to
   the existing release and refuses to overwrite matching assets.
 - `.github/workflows/rust-desktop-windows.yml` runs format, clippy,
   `cargo test -p cove-desktop --features gui`, builds the NSIS installer with
   `npx --yes @tauri-apps/cli@2 build --features gui --bundles nsis`, runs the
   desktop smoke script against the release exe, prepares the renamed installer
-  and `latest.yml`, and uploads those unsigned artifacts. It does not sign,
+  and `latest.yml`, and runs
+  `scripts/checks/rust-desktop-signing-dry-run.mjs`. The dry-run script creates
+  temporary Tauri keys in the system temp folder, signs a temporary copy of the
+  prepared installer, verifies the `.sig` with the public key, file name and
+  app version, rejects a wrong version, wrong key and tampered installer, checks
+  `latest.yml` SHA-512 and deletes the temp files. The workflow then uploads
+  only the unsigned artifacts. It does not use repository signing secrets,
   publish, or replace Electron release jobs.
 - Local checks on 25 December 2026 passed: `cargo fmt --all -- --check`,
   `cargo clippy -p cove-desktop --features gui --all-targets -- -D warnings`,
@@ -72,6 +83,12 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
   with a temporary `.sig` rename and `--require-signature` failure check, and the
   two Node R2 DELETE signing regression tests in
   `scripts/checks/r2-signing.mjs` (`check:regressions`).
+- Local signing dry run on 25 December 2026 passed end to end against the built
+  `Cove-1.0.20-setup.exe`: generated temporary Tauri keys in the system temp
+  folder, signed a copy, verified the signature with the public key, signed file
+  name and version, rejected wrong version, wrong key and tampered bytes, checked
+  `latest.yml` SHA-512, and removed the temp folder. The dry-run keys were
+  temporary and no repository or GitHub secrets were added.
 - Earlier manual Windows checks recorded login to the main window, a live DM
   call popup (Open, Dismiss, call-end close), screen/mic/camera capture from
   an installed NSIS build, and clean install/run/uninstall of the previous
@@ -87,10 +104,12 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
   rejection of a missing SHA-512. The site download and Electron production
   release still use Electron's `desktop/builds/latest.yml` and
   `Cove-1.0.20-setup.exe`. The new release workflow is guarded and has not
-  published anything; the signed path needs repository secrets and has not been
-  live-run yet. A manual dispatch with tag `v1.0.20` and `publish=false`
-  (GitHub Actions run 51726607707) passed the no-secrets guard and skip notice;
-  all build, sign, upload and publish steps were skipped.
+  published anything; the signed path needs repository secrets (including
+  `TAURI_SIGNING_PUBLIC_KEY`) and has not been live-run yet. A manual dispatch
+  with tag `v1.0.20` and `publish=false` (GitHub Actions run 51726607707)
+  passed the no-secrets guard and skip notice; all build, sign, upload and
+  publish steps were skipped. The Tauri signing and verification path passed a
+  local dry run with temporary keys against the built installer.
 
 ## Remaining work before it can replace the Electron `.exe`
 
@@ -119,12 +138,13 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
    manual-update error dialogs on Windows.
 8. **Signing and publish**: `.github/workflows/rust-desktop-release.yml` is
    added with repository-secret guards, Authenticode signing, Tauri updater
-   signing, signature checks, artifact upload and guarded publish. The signed
-   path has not been run because no signing secrets are configured. Add the
-   secrets in `docs/CODE_SIGNING.md`, bump the desktop version, push a tag and
-   create the release, then run the workflow with `publish=false`, inspect the
-   signed artifact, and run it again with `publish=true`. Keep Electron release
-   jobs until this is verified.
+   signing, cryptographic Tauri signature verification, signature checks,
+   artifact upload and guarded publish. The signed path has not been run because
+   no signing secrets are configured. Add the secrets in `docs/CODE_SIGNING.md`
+   (including `TAURI_SIGNING_PUBLIC_KEY`), bump the desktop version, push a tag
+   and create the release, then run the workflow with `publish=false`, inspect
+   the signed artifact, and run it again with `publish=true`. Keep Electron
+   release jobs until this is verified.
 9. **Fresh smoke on a clean Windows machine or VM**: install from the CI
    artifact, run login, guild/channel/message, DM/call, popup,
    screen/mic/camera, tray close/reopen, update install, and uninstall. The

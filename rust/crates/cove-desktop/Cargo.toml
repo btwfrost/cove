@@ -35,3 +35,6 @@ tokio = { version = "1", features = ["time"], optional = true }
 
 [target.'cfg(windows)'.build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+[dev-dependencies]
+minisign-verify = "0.3"

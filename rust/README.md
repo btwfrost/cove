@@ -161,12 +161,19 @@ NSIS build, all six smoke checks and release preparation passed locally;
 and uploaded the unsigned exe and manifest. New
 `.github/workflows/rust-desktop-release.yml` adds guarded signing and publish
 with repository secrets: it skips when no secrets are set, fails partial
-signing config, verifies Authenticode and updater signatures and `latest.yml`
-SHA-512, uploads a signed artifact, and uploads to a release only with explicit
-`publish=true` without overwriting existing assets. It has not been live-run
-with signing secrets because none are configured; a manual no-secrets guard
-dispatch (`v1.0.20`, `publish=false`) passed in GitHub Actions run 51726607707
-and skipped the build, sign, upload and publish steps. The desktop still
+signing config, verifies Authenticode, cryptographically verifies the Tauri
+`.sig` with `TAURI_SIGNING_PUBLIC_KEY` through
+`examples/verify-tauri-signature.rs` (public key, file name, app version and
+bytes), checks `latest.yml` SHA-512, uploads a signed artifact, and uploads to a
+release only with explicit `publish=true` without overwriting existing assets.
+It has not been live-run with signing secrets because none are configured; a
+manual no-secrets guard dispatch (`v1.0.20`, `publish=false`) passed in GitHub
+Actions run 51726607707 and skipped the build, sign, upload and publish steps.
+`scripts/checks/rust-desktop-signing-dry-run.mjs` passed locally against the
+built installer: temporary Tauri keys signed a copy, the verifier accepted the
+valid signature and rejected wrong version, wrong key and tampered bytes, the
+feed SHA-512 matched, and temp files were removed. It now runs in
+`rust-desktop-windows.yml` to dry-run this path on every build. The desktop still
 differs from Electron in screen capture (WebView2 picker), popup topmost level
 (boolean always-on-top, not screen-saver), tray notice (native toast, not
 `displayBalloon`), menus (always visible, no auto-hide or login menu) and
