@@ -11,7 +11,9 @@ const base = (process.argv[2] || process.env.COVE_REHEARSAL_URL || 'https://cove
 if (!/cove-rust-rehearsal/.test(base) && !/localhost|127\.0\.0\.1/.test(base)) {
   throw new Error('Refusing to run outside the isolated rehearsal app or localhost: ' + base);
 }
+const localTarget = /localhost|127\.0\.0\.1/.test(base);
 const PASSWORD = 'Rehearsal-Pass-2026!';
+const CLEANUP_TIMEOUT = Number(process.env.COVE_REHEARSAL_CLEANUP_TIMEOUT_MS) || 45000;
 const OPERATOR = process.env.COVE_REHEARSAL_OPERATOR || 'rehearsal_operator';
 const OPERATOR_PASSWORD = process.env.COVE_REHEARSAL_OPERATOR_PASSWORD || PASSWORD;
 const suffix = randomBytes(3).toString('hex');
@@ -21,6 +23,7 @@ const note = (text) => {
   passed += 1;
   console.log(`ok ${passed} - ${text}`);
 };
+const shortError = (body) => String(body || '').slice(0, 180).replace(/\s+/g, ' ');
 
 async function registerOrLogin(context, username, password = PASSWORD) {
   let response = await context.post('/api/auth/register', {
@@ -48,15 +51,96 @@ async function bootstrap(context) {
   return response.json();
 }
 
+async function cleanupLog(message) {
+  console.log(`cleanup: ${message}`);
+}
+
 async function cleanupAccount(context, user) {
   if (!user) return;
-  const boot = await bootstrap(context).catch(() => null);
-  for (const guild of (boot && boot.guilds) || []) {
-    if (guild.role === 'owner' || (boot.user && guild.ownerId === boot.user.id)) {
-      await context.delete(`/api/guilds/${guild.id}`).catch(() => undefined);
-    }
+  await cleanupLog('remove member-owned servers');
+  const bootResponse = await context.get('/api/bootstrap', {
+    timeout: CLEANUP_TIMEOUT,
+    failOnStatusCode: false,
+  }).catch((error) => {
+    throw new Error(`member cleanup bootstrap failed: ${error.message}`);
+  });
+  if (bootResponse.status() === 401) {
+    await cleanupLog('member session already gone');
+    return;
   }
-  await context.delete('/api/account', { data: { password: PASSWORD, confirm: 'DELETE' } }).catch(() => undefined);
+  if (!bootResponse.ok()) {
+    throw new Error(`member cleanup bootstrap failed: ${bootResponse.status()} ${shortError(await bootResponse.text().catch(() => ''))}`);
+  }
+  const boot = await bootResponse.json();
+  for (const guild of boot.guilds || []) {
+    const owned = guild.role === 'owner' || (boot.user && guild.ownerId === boot.user.id);
+    if (!owned) continue;
+    const started = Date.now();
+    const response = await context.delete(`/api/guilds/${guild.id}`, {
+      timeout: CLEANUP_TIMEOUT,
+      failOnStatusCode: false,
+    }).catch((error) => {
+      throw new Error(`delete server ${guild.id} failed: ${error.message}`);
+    });
+    if (![200, 404].includes(response.status())) {
+      throw new Error(`delete server ${guild.id} failed: ${response.status()} ${shortError(await response.text().catch(() => ''))}`);
+    }
+    await cleanupLog(`deleted server ${guild.id} in ${Date.now() - started} ms`);
+  }
+  await cleanupLog('delete member account');
+  const started = Date.now();
+  const response = await context.delete('/api/account', {
+    data: { password: PASSWORD, confirm: 'DELETE' },
+    timeout: CLEANUP_TIMEOUT,
+    failOnStatusCode: false,
+  }).catch((error) => {
+    throw new Error(`delete member account failed: ${error.message}`);
+  });
+  if (![200, 401].includes(response.status())) {
+    throw new Error(`delete member account failed: ${response.status()} ${shortError(await response.text().catch(() => ''))}`);
+  }
+  await cleanupLog(`deleted member account in ${Date.now() - started} ms`);
+}
+
+async function cleanupServer(context, guildId, guildName) {
+  if (!guildId) return;
+  await cleanupLog(`delete test server ${guildName || guildId}`);
+  const started = Date.now();
+  const response = await context.delete(`/api/guilds/${guildId}`, {
+    timeout: CLEANUP_TIMEOUT,
+    failOnStatusCode: false,
+  }).catch((error) => {
+    throw new Error(`delete test server ${guildId} failed: ${error.message}`);
+  });
+  if (![200, 404].includes(response.status())) {
+    throw new Error(`delete test server ${guildId} failed: ${response.status()} ${shortError(await response.text().catch(() => ''))}`);
+  }
+  await cleanupLog(`deleted test server ${guildId} in ${Date.now() - started} ms`);
+}
+
+async function waitForSocketReady(socket, timeoutMs = 15000) {
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      socket.terminate();
+      reject(new Error('WebSocket handshake timed out'));
+    }, timeoutMs);
+    socket.on('message', (data) => {
+      try {
+        const frame = JSON.parse(String(data));
+        if (frame.type === 'ready') {
+          clearTimeout(timer);
+          socket.terminate();
+          resolve();
+        }
+      } catch {
+        /* ignore non-JSON frames */
+      }
+    });
+    socket.on('error', (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
 }
 
 async function main() {
@@ -87,17 +171,23 @@ async function main() {
   const status = await statusResponse.json();
   assert.ok(Array.isArray(status.servers) && status.servers.length >= 1, 'status lists servers');
   const regionCodes = status.servers.map((server) => String(server.code || server.region || ''));
-  assert.ok(regionCodes.includes('iad') && regionCodes.includes('sjc'), 'status lists iad and sjc');
-  assert.ok(status.servers.every((server) => server.state === 'up'), 'both rehearsal regions are up');
-  if (status.peerNetwork) {
-    assert.ok(status.peerNetwork.enabled && status.peerNetwork.answered >= 2 && status.peerNetwork.failed === 0, 'both peers answer');
+  if (!localTarget) {
+    assert.ok(regionCodes.includes('iad') && regionCodes.includes('sjc'), 'status lists iad and sjc');
+    assert.ok(status.servers.every((server) => server.state === 'up'), 'both rehearsal regions are up');
+    if (status.peerNetwork) {
+      assert.ok(status.peerNetwork.enabled && status.peerNetwork.answered >= 2 && status.peerNetwork.failed === 0, 'both peers answer');
+    }
+    note('status API shows both regions up and peer links answered');
+  } else {
+    note('status API answers on localhost');
   }
-  note('status API shows both regions up and peer links answered');
 
   const operator = await request.newContext({ baseURL: base });
   const member = await request.newContext({ baseURL: base });
   let operatorUser = null;
   let memberUser = null;
+  let createdStarter = null;
+  let failure = null;
   try {
     await registerOrLogin(operator, OPERATOR, OPERATOR_PASSWORD);
     const operatorMe = await (await operator.get('/api/me')).json();
@@ -116,15 +206,14 @@ async function main() {
     assert.equal(denied.status(), 403, 'normal member is denied the admin API');
     note('operator access is enforced on Fly');
 
-    const operatorBoot = await bootstrap(operator);
-    let starter = (operatorBoot.guilds || []).find((guild) => guild.role === 'owner');
-    if (!starter) {
-      const created = await operator.post('/api/guilds', { data: { name: `Rehearsal ${suffix}` } });
-      assert.ok(created.ok(), `create rehearsal server: ${created.status()}`);
-      const createdBody = await created.json();
-      starter = createdBody.guild || createdBody;
-      assert.ok(starter && starter.id, 'created rehearsal server has an id');
-    }
+    const created = await operator.post('/api/guilds', {
+      data: { name: `Rehearsal ${suffix}` },
+    });
+    assert.ok(created.ok(), `create rehearsal server: ${created.status()}`);
+    const createdBody = await created.json();
+    const starter = createdBody.guild || createdBody;
+    assert.ok(starter && starter.id, 'created rehearsal server has an id');
+    createdStarter = { id: starter.id, name: `Rehearsal ${suffix}` };
     const listed = await operator.patch(`/api/guilds/${starter.id}/directory`, {
       data: { listed: true, blurb: 'Isolated Fly rehearsal server.', tags: ['gaming'] },
     });
@@ -155,38 +244,34 @@ async function main() {
       .join('; ');
     assert.ok(cookieHeader, 'session cookie is present');
     const wsUrl = base.replace(/^http/, 'ws') + '/ws';
-    await new Promise((resolve, reject) => {
-      const socket = new WebSocket(wsUrl, { headers: { Cookie: cookieHeader, Origin: base } });
-      const timer = setTimeout(() => {
-        socket.terminate();
-        reject(new Error('WebSocket handshake timed out'));
-      }, 15000);
-      socket.on('message', (data) => {
-        try {
-          const frame = JSON.parse(String(data));
-          if (frame.type === 'ready') {
-            clearTimeout(timer);
-            socket.close();
-            resolve();
-          }
-        } catch {
-          /* ignore non-JSON frames */
-        }
-      });
-      socket.on('error', (error) => {
-        clearTimeout(timer);
-        reject(error);
-      });
-    });
+    const socket = new WebSocket(wsUrl, { headers: { Cookie: cookieHeader, Origin: base } });
+    await waitForSocketReady(socket);
     note('WebSocket gateway gives ready on Fly');
 
     console.log('regions:', regionCodes.join(', '));
     if (status.peerNetwork) console.log('peer status:', JSON.stringify(status.peerNetwork));
-  } finally {
-    await cleanupAccount(member, memberUser);
-    await operator.dispose();
-    await member.dispose();
+  } catch (error) {
+    failure = error;
   }
+
+  const cleanupErrors = [];
+  try {
+    await cleanupAccount(member, memberUser);
+  } catch (error) {
+    cleanupErrors.push(error);
+    console.error('cleanup error:', error.message);
+  }
+  try {
+    await cleanupServer(operator, createdStarter?.id, createdStarter?.name);
+  } catch (error) {
+    cleanupErrors.push(error);
+    console.error('cleanup error:', error.message);
+  }
+  await operator.dispose().catch(() => undefined);
+  await member.dispose().catch(() => undefined);
+  if (failure) throw failure;
+  if (cleanupErrors.length) throw cleanupErrors[0];
+  await cleanupLog('complete');
   console.log(`rust Fly rehearsal check passed (${passed} checks)`);
 }
 

@@ -40,6 +40,19 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
   Dismiss, call-end close), screen/mic/camera capture from an installed NSIS
   build, and clean install/run/uninstall of the previous `Cove_1.0.20_x64-setup.exe`.
 
+## Latest release check (25 December 2026)
+
+- The rebuilt release `rust/target/release/cove-desktop.exe` passed
+  `--smoke` and `--smoke-call` against the isolated Fly URL (the main window
+  loaded the real app URL and the call popup showed, checked and closed). The
+  NSIS installer was not rebuilt after the smoke URL change.
+- The site download still uses Electron's `desktop/builds/latest.yml` and
+  expects `Cove-1.0.20-setup.exe`; Tauri's default NSIS output is
+  `Cove_1.0.20_x64-setup.exe` and Tauri uses a separate updater manifest.
+  Publishing the Rust installer on the site needs matching file names and a
+  signed updater feed, plus the retest items below. Production download and
+  Electron release workflows were not changed.
+
 ## Remaining work before it can replace the Electron `.exe`
 
 1. **Notification behavior retest**: the click path and queue are implemented,

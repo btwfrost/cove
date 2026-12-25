@@ -373,10 +373,48 @@ changes. No production app, database, DNS or secret was changed.
   for every existing `rust-web-chat.mjs` screen on Fly. Node rollback was
   read-only: it did not run a Node browser UI walk or Node write flows after
   the switch.
-- The `rust-fly-rehearsal.mjs` cleanup hang after its 8 passing checks was not
-  fixed. The Fly app limits sign-ups to 10 accounts per IP per hour; repeated
-  failed runs use that quota, and restarting the machines cleared the in-memory
-  bucket during this rehearsal.
+- The `rust-fly-rehearsal.mjs` cleanup hang after its 8 passing checks was
+  fixed after this run. The script now creates its own test server, deletes
+  member-owned servers, the member account and that test server with explicit
+  45 s request timeouts, terminates the WebSocket instead of leaving a close
+  handshake open, logs each cleanup step and fails clearly if cleanup fails.
+  A localhost run passed 8 checks and left only the operator account and its
+  personal server. The Fly app was already destroyed, so cleanup was not
+  rerun on Fly in this pass.
+- The Fly app limits sign-ups to 10 accounts per IP per hour; repeated failed
+  runs use that quota, and restarting the machines cleared the in-memory bucket
+  during this rehearsal.
+
+### Live vendor checks (25 December 2026)
+
+Checked from local Rust code on this machine. No production Fly app, database
+or secret was changed, and no secret values were printed.
+
+- **Cloudflare Turnstile**: live `siteverify` with the configured secret and a
+  bad token returned HTTP 200 and `invalid-input-response` (the secret is valid
+  and the bad token is rejected). Rust `POST /api/auth/register` with the live
+  Turnstile secret but no token returned 400
+  `Please finish the bot check and try again.`
+- **Cloudflare TURN**: live credential generation returned HTTP 201 with STUN
+  and TURN URLs and a credential. A signed-in Rust `GET /api/rtc-config` with
+  the same keys returned HTTP 200 with a Cloudflare TURN server entry
+  (username and credential present).
+- **VAPID push**: Rust `GET /api/push/key` with the local VAPID keys returned
+  HTTP 200, `enabled: true` and the 87-character public key.
+- **LiveKit SFU**: the real local LiveKit 1.14.1 Docker server started on
+  port 7880. `scripts/checks/rust-rehearsal-browser.mjs` passed all 9 checks
+  against the Rust server with `SFU_URL`, `SFU_API_KEY` and `SFU_API_SECRET`
+  set; LiveKit logs showed RTC sessions and a published media track from the
+  Rust web client.
+- **Not live-tested here**: real push delivery (headless Chromium denied the
+  push subscription with `Registration failed - permission denied`); hosted
+  LiveKit (no cloud SFU credentials; only the real local LiveKit server was
+  used); R2 uploads/reads (the `cove-media` bucket exists, but no R2 S3 access
+  keys are available locally); Brevo email (no `BREVO_API_KEY`); and Stripe
+  checkout/portal/webhook (the connected Stripe account is a different
+  live-mode account, and no Cove `STRIPE_API` or webhook secret is available
+  locally). These need test credentials or a test key before they can be
+  called live-tested.
 
 ## 8. Exit criteria
 
