@@ -48,6 +48,13 @@ live Stripe charges, and changing the production Fly app.
   confirm the redirect with the release artifacts before cutover.
 - SFU, Stripe, Brevo, R2 and link previews need live credentials. Use test
   keys/buckets/rooms in the rehearsal and record what was not live-tested.
+- The repository manual workflow `.github/workflows/live-vendor-checks.yml`
+  covers shared Brevo/R2/read-only Stripe checks and the Rust server's own
+  throwaway-database Brevo send and R2 upload/full/range read/account-deletion
+  cleanup via `scripts/checks/rust-vendor-live.mjs`; the latest run
+  (51723377415) passed all four jobs, including the 9-check `rust-vendor` job
+  and the fixed R2 DELETE `x-amz-content-sha256` signing. This does not replace
+  the isolated Fly rehearsal checks or touch production.
 
 ## 3. Preconditions and isolated resources
 

@@ -2,15 +2,15 @@
 //! call popups, notifications, menus, permissions, splash and update staging.
 
 use crate::{
-    clean_desktop_notice, ensure_default_startup, failure_message, installer_file_name,
-    installer_launch_args, is_cove_origin, is_http_url, log_update, login_startup_enabled,
-    open_external, parse_session_cookie, parse_update_feed, permission_allowed, popup_position,
-    prepare_forgot, prepare_reset, prepare_sign_in, prepare_two_factor, set_login_startup,
-    slice_utf16, unix_ms, update_available, update_download_url, update_feed_base,
-    update_installer_file, verify_sha512_base64, DesktopConfig, SessionCookie, CALL_POPUP_HEIGHT,
-    CALL_POPUP_HTML, CALL_POPUP_LIFETIME_MS, CALL_POPUP_WIDTH, COOKIE_NAME, LOGIN_HEIGHT,
-    LOGIN_HTML, LOGIN_MIN_HEIGHT, LOGIN_MIN_WIDTH, LOGIN_WIDTH, MAIN_HEIGHT, MAIN_MIN_HEIGHT,
-    MAIN_MIN_WIDTH, MAIN_WIDTH, MAX_CALL_POPUPS, SPLASH_HTML, SPLASH_MIN_MS, UPDATE_CHECK_MS,
+    clean_desktop_notice, ensure_default_startup, failure_message, installer_launch_args,
+    is_cove_origin, is_http_url, log_update, login_startup_enabled, open_external,
+    parse_session_cookie, permission_allowed, plan_update, popup_position, prepare_forgot,
+    prepare_reset, prepare_sign_in, prepare_two_factor, set_login_startup, slice_utf16,
+    stage_update_bytes, unix_ms, update_feed_base, DesktopConfig, SessionCookie, UpdatePlan,
+    CALL_POPUP_HEIGHT, CALL_POPUP_HTML, CALL_POPUP_LIFETIME_MS, CALL_POPUP_WIDTH, COOKIE_NAME,
+    LOGIN_HEIGHT, LOGIN_HTML, LOGIN_MIN_HEIGHT, LOGIN_MIN_WIDTH, LOGIN_WIDTH, MAIN_HEIGHT,
+    MAIN_MIN_HEIGHT, MAIN_MIN_WIDTH, MAIN_WIDTH, MAX_CALL_POPUPS, SPLASH_HTML, SPLASH_MIN_MS,
+    UPDATE_CHECK_MS,
 };
 use cookie::time::OffsetDateTime;
 use cookie::{Cookie, SameSite};
@@ -85,6 +85,12 @@ impl DesktopState {
 }
 
 fn user_data_dir(app: &tauri::AppHandle) -> PathBuf {
+    if let Ok(value) = std::env::var("COVE_USER_DATA_DIR") {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            return PathBuf::from(trimmed);
+        }
+    }
     app.path()
         .app_data_dir()
         .unwrap_or_else(|_| std::env::temp_dir().join("com.cove.desktop"))
@@ -2046,6 +2052,32 @@ fn log_update_error(app: &tauri::AppHandle, user_data: &Path, manual: bool, mess
     }
 }
 
+fn new_update_client(timeout: Duration) -> Result<reqwest::blocking::Client, String> {
+    reqwest::blocking::Client::builder()
+        .timeout(timeout)
+        .build()
+        .map_err(|error| error.to_string())
+}
+
+fn fetch_update_text(url: &str, timeout: Duration) -> Result<String, String> {
+    new_update_client(timeout)?
+        .get(url)
+        .send()
+        .and_then(|reply| reply.error_for_status())
+        .and_then(|reply| reply.text())
+        .map_err(|error| error.to_string())
+}
+
+fn fetch_update_bytes(url: &str) -> Result<Vec<u8>, String> {
+    new_update_client(Duration::from_secs(600))?
+        .get(url)
+        .send()
+        .and_then(|reply| reply.error_for_status())
+        .and_then(|reply| reply.bytes())
+        .map(|bytes| bytes.to_vec())
+        .map_err(|error| error.to_string())
+}
+
 fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
     let user_data = user_data_dir(app);
     let config = app.state::<DesktopState>().config.clone();
@@ -2053,49 +2085,36 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
         .last_update_check
         .store(unix_ms().max(0) as u64, Ordering::SeqCst);
     log_update(&user_data, "checking");
-    let client = match reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(30))
-        .build()
-    {
-        Ok(client) => client,
-        Err(error) => {
-            log_update_error(app, &user_data, manual, &error.to_string());
-            return;
-        }
-    };
     let feed_base = update_feed_base(std::env::var("COVE_UPDATE_FEED").ok().as_deref());
     let feed_url = format!("{feed_base}latest.yml");
-    let text = match client
-        .get(&feed_url)
-        .send()
-        .and_then(|reply| reply.error_for_status())
-        .and_then(|reply| reply.text())
-    {
+    let text = match fetch_update_text(&feed_url, Duration::from_secs(30)) {
         Ok(text) => text,
         Err(error) => {
-            log_update_error(app, &user_data, manual, &error.to_string());
+            log_update_error(app, &user_data, manual, &error);
             return;
         }
     };
-    let Some(feed) = parse_update_feed(&text) else {
-        log_update_error(app, &user_data, manual, "update feed has no version");
-        return;
-    };
-    let current = config.version();
-    if !update_available(current, &feed.version) {
-        log_update(&user_data, "current");
-        if manual {
-            show_dialog(
-                app,
-                MessageDialogKind::Info,
-                "Cove update",
-                &format!("Cove {current} is the newest version."),
-                MessageDialogButtons::Ok,
-            );
+    let plan = match plan_update(&feed_base, &text, config.version()) {
+        Ok(Some(plan)) => plan,
+        Ok(None) => {
+            log_update(&user_data, "current");
+            if manual {
+                show_dialog(
+                    app,
+                    MessageDialogKind::Info,
+                    "Cove update",
+                    &format!("Cove {} is the newest version.", config.version()),
+                    MessageDialogButtons::Ok,
+                );
+            }
+            return;
         }
-        return;
-    }
-    log_update(&user_data, &format!("found {}", feed.version));
+        Err(error) => {
+            log_update_error(app, &user_data, manual, &error);
+            return;
+        }
+    };
+    log_update(&user_data, &format!("found {}", plan.version));
     if manual {
         show_dialog(
             app,
@@ -2103,70 +2122,38 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
             "Cove update",
             &format!(
                 "Cove {} is downloading. It installs when you restart Cove, or when you close it.",
-                feed.version
+                plan.version
             ),
             MessageDialogButtons::Ok,
         );
     }
-    let Some(file) = update_installer_file(&feed).cloned() else {
-        log_update_error(app, &user_data, manual, "update feed has no installer");
-        return;
-    };
-    let url = update_download_url(&feed_base, &file.url);
-    let name = installer_file_name(&url);
-    let dir = user_data.join("updates");
-    if let Err(error) = std::fs::create_dir_all(&dir) {
-        log_update_error(app, &user_data, manual, &error.to_string());
-        return;
-    }
-    let target = dir.join(&name);
     log_update(&user_data, "downloading 0%");
-    let download_client = match reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(600))
-        .build()
-    {
-        Ok(client) => client,
-        Err(error) => {
-            log_update_error(app, &user_data, manual, &error.to_string());
-            return;
-        }
-    };
-    let bytes = match download_client
-        .get(&url)
-        .send()
-        .and_then(|reply| reply.error_for_status())
-        .and_then(|reply| reply.bytes())
-    {
+    let bytes = match fetch_update_bytes(&plan.url) {
         Ok(bytes) => bytes,
         Err(error) => {
-            log_update_error(app, &user_data, manual, &error.to_string());
+            log_update_error(app, &user_data, manual, &error);
             return;
         }
     };
     log_update(&user_data, "downloading 100%");
-    if let Some(expected) = file.sha512.as_deref() {
-        if !verify_sha512_base64(&bytes, expected) {
-            log_update_error(app, &user_data, manual, "update checksum did not match");
+    let target = match stage_update_bytes(&user_data, &plan, &bytes) {
+        Ok(target) => target,
+        Err(error) => {
+            log_update_error(app, &user_data, manual, &error);
             return;
         }
-    }
-    let part = target.with_extension("exe.part");
-    if let Err(error) = std::fs::write(&part, &bytes).and_then(|_| std::fs::rename(&part, &target))
-    {
-        log_update_error(app, &user_data, manual, &error.to_string());
-        return;
-    }
-    log_update(&user_data, &format!("downloaded {}", feed.version));
+    };
+    log_update(&user_data, &format!("downloaded {}", plan.version));
     {
         let state = app.state::<DesktopState>();
         *state
             .staged_installer
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(target.clone());
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(target);
         *state
             .update_ready_version
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(feed.version.clone());
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(plan.version.clone());
     }
     refresh_menus(app);
     let choice = show_dialog(
@@ -2175,12 +2162,54 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
         "Cove update ready",
         &format!(
             "Cove {} is ready. Restart Cove to use it. Your account and messages stay on the server.",
-            feed.version
+            plan.version
         ),
         MessageDialogButtons::OkCancelCustom("Restart now".to_string(), "Later".to_string()),
     );
     if choice {
         restart_to_update(app);
+    }
+}
+
+/// Checks, downloads, verifies and stages a local update feed without showing a
+/// dialog or starting the installer. Used by the Windows smoke test.
+fn run_update_smoke(app: &tauri::AppHandle, current_version: &str) -> i32 {
+    let user_data = user_data_dir(app);
+    log_update(&user_data, "checking");
+    let result = (|| -> Result<(UpdatePlan, PathBuf, usize), String> {
+        let feed_base = update_feed_base(std::env::var("COVE_UPDATE_FEED").ok().as_deref());
+        let feed_url = format!("{feed_base}latest.yml");
+        let text = fetch_update_text(&feed_url, Duration::from_secs(30))?;
+        let plan = plan_update(&feed_base, &text, current_version)?
+            .ok_or_else(|| "update feed is not newer than this build".to_string())?;
+        log_update(&user_data, &format!("found {}", plan.version));
+        log_update(&user_data, "downloading 0%");
+        let bytes = fetch_update_bytes(&plan.url)?;
+        log_update(&user_data, "downloading 100%");
+        let path = stage_update_bytes(&user_data, &plan, &bytes)?;
+        log_update(&user_data, &format!("downloaded {}", plan.version));
+        let staged = std::fs::read(&path)
+            .map_err(|error| format!("staged installer could not be read: {error}"))?;
+        if staged != bytes {
+            return Err("staged installer bytes did not match the download".to_string());
+        }
+        Ok((plan, path, bytes.len()))
+    })();
+    match result {
+        Ok((plan, path, bytes)) => {
+            println!(
+                "update smoke version={} file={} bytes={bytes} sha512=ok",
+                plan.version, plan.file_name
+            );
+            println!("update smoke staged path={}", path.display());
+            println!("update smoke ok");
+            0
+        }
+        Err(error) => {
+            log_update(&user_data, &format!("error: {error}"));
+            eprintln!("update smoke failed: {error}");
+            1
+        }
     }
 }
 
@@ -2190,6 +2219,7 @@ pub fn run() {
     let smoke = config.options.smoke;
     let smoke_call = config.options.smoke_call;
     let smoke_tray = config.options.smoke_tray;
+    let smoke_update = config.options.smoke_update;
     let smoke_alert = config.options.smoke_alert();
     let startup_hidden = config.options.hidden;
     let managed_config = config.clone();
@@ -2217,6 +2247,15 @@ pub fn run() {
         .setup(move |app| {
             let handle = app.handle().clone();
             register_notification_actions(&handle);
+            if smoke_update {
+                let version = config.version();
+                let smoke_handle = handle.clone();
+                std::thread::spawn(move || {
+                    let code = run_update_smoke(&smoke_handle, version);
+                    smoke_handle.exit(code);
+                });
+                return Ok(());
+            }
             if smoke_alert {
                 if smoke_tray {
                     if let Err(error) = setup_tray(app) {

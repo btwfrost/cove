@@ -57,6 +57,7 @@ pub struct LaunchOptions {
     pub smoke: bool,
     pub smoke_call: bool,
     pub smoke_tray: bool,
+    pub smoke_update: bool,
 }
 
 impl LaunchOptions {
@@ -72,6 +73,7 @@ impl LaunchOptions {
                 "--smoke" => options.smoke = true,
                 "--smoke-call" => options.smoke_call = true,
                 "--smoke-tray" => options.smoke_tray = true,
+                "--smoke-update" => options.smoke_update = true,
                 _ => {}
             }
         }
@@ -987,6 +989,73 @@ pub fn installer_launch_args() -> Vec<String> {
     vec!["/S".to_string()]
 }
 
+/// A newer installer selected from `latest.yml`, ready to download and stage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdatePlan {
+    pub version: String,
+    pub url: String,
+    pub file_name: String,
+    pub sha512: Option<String>,
+    pub size: Option<u64>,
+}
+
+/// Chooses the installer for a newer feed version. Returns `None` when the
+/// running build is already current.
+pub fn plan_update(
+    feed_base: &str,
+    feed_text: &str,
+    current: &str,
+) -> Result<Option<UpdatePlan>, String> {
+    let feed =
+        parse_update_feed(feed_text).ok_or_else(|| "update feed has no version".to_string())?;
+    if !update_available(current, &feed.version) {
+        return Ok(None);
+    }
+    let file =
+        update_installer_file(&feed).ok_or_else(|| "update feed has no installer".to_string())?;
+    let base = update_feed_base(Some(feed_base));
+    let url = update_download_url(&base, &file.url);
+    let file_name = installer_file_name(&url);
+    let sha512 = file.sha512.clone();
+    let size = file.size;
+    Ok(Some(UpdatePlan {
+        version: feed.version,
+        url,
+        file_name,
+        sha512,
+        size,
+    }))
+}
+
+/// Verifies an update download and writes it to `updates/` under the app data
+/// directory. The installer is staged only after the hash and size match.
+pub fn stage_update_bytes(
+    user_data: &Path,
+    plan: &UpdatePlan,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    if let Some(expected) = plan.sha512.as_deref() {
+        if !verify_sha512_base64(bytes, expected) {
+            return Err("update checksum did not match".to_string());
+        }
+    }
+    if let Some(size) = plan.size {
+        if bytes.len() as u64 != size {
+            return Err("update size did not match".to_string());
+        }
+    }
+    let dir = user_data.join("updates");
+    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    let target = dir.join(&plan.file_name);
+    let part = target.with_extension("exe.part");
+    std::fs::write(&part, bytes).map_err(|error| error.to_string())?;
+    if let Err(error) = std::fs::rename(&part, &target) {
+        let _ = std::fs::remove_file(&part);
+        return Err(error.to_string());
+    }
+    Ok(target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1022,7 +1091,11 @@ mod tests {
         assert!(options.smoke_alert());
         assert!(!options.smoke);
         assert!(!options.smoke_tray);
+        assert!(!options.smoke_update);
         assert!(LaunchOptions::from_args(["--smoke-tray"]).smoke_alert());
+        let update = LaunchOptions::from_args(["--smoke-update"]);
+        assert!(update.smoke_update);
+        assert!(!update.smoke_alert());
     }
 
     #[test]
@@ -1341,6 +1414,58 @@ mod tests {
         assert!(splash.contains("data-tauri-drag-region"));
         let popup = include_str!("../ui/call-popup.html");
         assert!(!popup.contains("data-tauri-drag-region"));
+    }
+
+    #[test]
+    fn update_plan_and_staging_verify_hash_and_size() {
+        let bytes = b"installer bytes";
+        let digest = sha512_base64(bytes);
+        let feed = format!(
+            "version: 9.9.9\nfiles:\n  - url: Cove-9.9.9-setup.exe\n    sha512: {digest}\n    size: {}\n",
+            bytes.len()
+        );
+        let plan = plan_update("http://127.0.0.1:9/feed", &feed, "1.0.20")
+            .expect("plan")
+            .expect("newer");
+        assert_eq!(plan.version, "9.9.9");
+        assert_eq!(plan.file_name, "Cove-9.9.9-setup.exe");
+        assert_eq!(plan.url, "http://127.0.0.1:9/feed/Cove-9.9.9-setup.exe");
+        assert_eq!(plan.sha512.as_deref(), Some(digest.as_str()));
+        assert_eq!(plan.size, Some(bytes.len() as u64));
+        assert_eq!(
+            plan_update("http://127.0.0.1:9/feed", &feed, "9.9.9").expect("current"),
+            None
+        );
+        assert_eq!(
+            plan_update("http://127.0.0.1:9/feed", "files: []\n", "1.0.20").unwrap_err(),
+            "update feed has no version"
+        );
+
+        let dir =
+            std::env::temp_dir().join(format!("cove-desktop-update-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(
+            stage_update_bytes(&dir, &plan, b"wrong bytes").unwrap_err(),
+            "update checksum did not match"
+        );
+        assert!(!dir.join("updates").join(&plan.file_name).exists());
+
+        let wrong_size = UpdatePlan {
+            size: Some(bytes.len() as u64 + 1),
+            ..plan.clone()
+        };
+        assert_eq!(
+            stage_update_bytes(&dir, &wrong_size, bytes).unwrap_err(),
+            "update size did not match"
+        );
+        let staged = stage_update_bytes(&dir, &plan, bytes).expect("stage");
+        assert_eq!(staged, dir.join("updates").join("Cove-9.9.9-setup.exe"));
+        assert_eq!(std::fs::read(&staged).expect("read staged"), bytes);
+        assert!(!dir
+            .join("updates")
+            .join("Cove-9.9.9-setup.exe.part")
+            .exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

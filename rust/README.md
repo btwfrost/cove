@@ -139,21 +139,44 @@ live monitor track (Entire Screen, Screen 1, Share), and microphone and camera
 opened live hardware tracks. The picker fix leaves `msWebOOUI` enabled and
 excludes the main window from capture while a `getDisplayMedia()` request is
 pending (WebView2Feedback #5763). Splash runtime and notification clicks were
-not rechecked this round. The latest parity pass added sign-in handover with
+not rechecked this round. Later parity passes added sign-in handover with
 login close, splash timing and a 20 s main reveal fallback, unlimited 10 s
 hidden retry, auth commands limited to the login window, UTF-16 length limits
 for username/password/2FA/forgot/Turnstile, warning dialogs for manual updater
 errors, notice map cleanup, `devtools` window flags, unminimize on restore and
-the full Cove-origin check; format, clippy, the 16 `cargo test -p cove-desktop
---features gui` tests and `cargo build -p cove-desktop --features gui` passed,
-with no live GUI run this round. The desktop differs from Electron in screen
-capture (WebView2 picker), popup topmost level (boolean always-on-top, not
-screen-saver), tray notice (native toast, not `displayBalloon`), menus (always
-visible, no auto-hide or login menu) and updater (custom feed downloader
-without electron-updater progress/message-detail dialogs), and lacks a
-load-failure logging hook, a spellcheck setter, call popup
-movable/fullscreenable flags and smoke profile isolation/`--user-data-dir`.
-The Electron app remains the production Windows client.
+the full Cove-origin check. `COVE_USER_DATA_DIR` now isolates prefs,
+`updater.log` and staged updates. The updater uses shared `plan_update` and
+`stage_update_bytes` helpers that check the feed version, base64 SHA-512 and
+byte size before staging; `--smoke-update` tests a local feed download and
+verification without a dialog or installer launch. `scripts/checks/rust-desktop-smoke.mjs`
+runs `--smoke`, `--smoke-call`, `--smoke-tray`, good and bad `--smoke-update`
+checks with a temp profile and local HTTP stub, and
+`scripts/prepare-rust-desktop-release.mjs` renames the Tauri NSIS output to
+`Cove-<version>-setup.exe` with a matching `latest.yml`. On 25 December 2026
+format, clippy, 20 `cargo test -p cove-desktop --features gui` tests, the
+Tauri release NSIS build, all five smoke checks and release preparation passed
+locally; `.github/workflows/rust-desktop-windows.yml` now runs the same smoke
+and release prep and uploads the unsigned exe and manifest. The desktop still
+differs from Electron in screen capture (WebView2 picker), popup topmost level
+(boolean always-on-top, not screen-saver), tray notice (native toast, not
+`displayBalloon`), menus (always visible, no auto-hide or login menu) and
+updater (custom feed downloader without electron-updater progress/message-detail
+dialogs), and lacks a load-failure logging hook, a spellcheck setter and call
+popup movable/fullscreenable flags. Code signing/updater signing secrets and a
+clean installed Windows VM retest are still needed. The Electron app remains
+the production Windows client.
+The manual workflow `.github/workflows/live-vendor-checks.yml` also checks the
+Rust server's own vendor paths with repository secrets. Its `rust-vendor` job
+starts a throwaway Rust server and PostgreSQL database and runs
+`scripts/checks/rust-vendor-live.mjs`; the latest run passed 9 checks: real
+Rust sign-up sent a Brevo verification email, `mail_health` recorded the send,
+`/api/status` reported email ok with live sender readiness, an R2 upload wrote
+a media row with `url` and null `bytes`, full and byte-range reads matched from
+R2, and account deletion removed the rows and R2 object. This pass also fixed
+Node and Rust R2 DELETE signing to include `x-amz-content-sha256`. The Node
+Brevo/R2 and read-only Stripe jobs passed in the same run; production Fly app,
+data and secrets were not changed. Live-mode Stripe checkout/webhook delivery
+and hosted LiveKit remain untested.
 The basic account flows are ported: password login, second factor, logout, sign-up with
 optional email verification, code resend, forgot/reset password,
 recovery-code sign-in, two-factor setup/enable/disable, email change and

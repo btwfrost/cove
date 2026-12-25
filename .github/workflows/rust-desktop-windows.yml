@@ -1,9 +1,10 @@
 name: Rust desktop Windows build
 
 # Builds the Tauri desktop shell and its NSIS installer on a real Windows
-# runner. This does not publish or sign anything and does not replace the
-# production Electron release jobs. Signing and the updater feed need separate
-# repository secrets and review; see docs/RUST_DESKTOP_RELEASE_PLAN.md.
+# runner, runs the exe smoke checks and prepares the site/updater-compatible
+# Cove-<version>-setup.exe and latest.yml. This does not publish or sign
+# anything and does not replace the production Electron release jobs. Signing
+# needs separate repository secrets and review; see docs/RUST_DESKTOP_RELEASE_PLAN.md.
 on:
   workflow_dispatch:
   push:
@@ -12,6 +13,8 @@ on:
   pull_request:
     paths:
       - 'rust/crates/cove-desktop/**'
+      - 'scripts/checks/rust-desktop-smoke.mjs'
+      - 'scripts/prepare-rust-desktop-release.mjs'
       - '.github/workflows/rust-desktop-windows.yml'
 
 permissions:
@@ -54,16 +57,23 @@ jobs:
         working-directory: rust/crates/cove-desktop
         run: npx --yes @tauri-apps/cli@2 build --features gui --bundles nsis
 
+      - name: Smoke built desktop exe
+        run: node scripts/checks/rust-desktop-smoke.mjs --exe rust/target/release/cove-desktop.exe
+
+      - name: Prepare release installer and update feed
+        run: node scripts/prepare-rust-desktop-release.mjs
+
       - name: Upload unsigned installer
         uses: actions/upload-artifact@v4
         with:
           name: cove-desktop-rust-windows
           path: |
-            rust/target/release/bundle/nsis/*.exe
+            rust/target/release/bundle/nsis/Cove-*-setup.exe
+            rust/target/release/bundle/nsis/latest.yml
             rust/target/release/bundle/nsis/*.sig
           if-no-files-found: error
 
       - name: Signing reminder
         if: success()
         run: |
-          echo "The installer artifact is unsigned. Add code signing and Tauri updater signing only through repository secrets; see docs/RUST_DESKTOP_RELEASE_PLAN.md."
+          echo "The installer and latest.yml are unsigned test artifacts. Add code signing and Tauri updater signing only through repository secrets; see docs/RUST_DESKTOP_RELEASE_PLAN.md."
