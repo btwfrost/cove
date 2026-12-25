@@ -362,7 +362,7 @@ mod tests {
         assert!(!html.contains("<b>general</b>"));
         assert!(!html.contains("onmouseover"));
         assert!(html.contains("&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt; &amp; hello"));
-        assert!(html.contains("javascript:alert(1)"));
+        assert!(!html.contains("javascript:alert(1)"));
         assert!(!html.contains("1&times;3"));
         assert!(html.contains("<span class=\"count\">3</span>"));
         assert!(html.contains("reaction mine"));

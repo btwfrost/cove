@@ -34,6 +34,26 @@ async fn migrations_match_the_node_schema_tracking() {
         .expect("users table exists");
     assert!(users >= 0);
 
+    let guards: Vec<String> = sqlx::query_scalar(
+        "SELECT column_name FROM information_schema.columns
+          WHERE table_name = 'users'
+            AND column_name IN ('totp_last_step', 'stripe_subscription_event_at')
+          ORDER BY column_name",
+    )
+    .fetch_all(&pool)
+    .await
+    .expect("migration 0014 columns exist");
+    assert_eq!(
+        guards,
+        vec!["stripe_subscription_event_at", "totp_last_step"]
+    );
+    let guard_checksum: String =
+        sqlx::query_scalar("SELECT checksum FROM schema_migrations WHERE version = '0014'")
+            .fetch_one(&pool)
+            .await
+            .expect("migration 0014 record exists");
+    assert_eq!(guard_checksum.len(), 64);
+
     let baseline: String =
         sqlx::query_scalar("SELECT checksum FROM schema_migrations WHERE version = '0001'")
             .fetch_one(&pool)

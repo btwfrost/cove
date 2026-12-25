@@ -50,16 +50,64 @@ pub async fn prune_media_once(pool: &PgPool, now: u64) -> u64 {
     };
     let mut removed = 0u64;
     for (id, url) in rows {
-        if r2::forget_media_object(url.as_deref()).await.is_err() {
-            continue;
-        }
-        match sqlx::query("DELETE FROM media WHERE id = $1")
-            .bind(&id)
-            .execute(pool)
-            .await
-        {
-            Ok(result) => removed += result.rows_affected(),
+        let mut tx = match pool.begin().await {
+            Ok(tx) => tx,
             Err(error) => {
+                tracing::warn!(%error, "media prune transaction failed");
+                continue;
+            }
+        };
+        // Delete only if nothing started pointing at the row since the select,
+        // and keep the row until the object delete succeeds. If R2 fails, the
+        // rollback leaves the row for the next run instead of an orphan object.
+        let deleted: Result<Option<Option<String>>, sqlx::Error> = sqlx::query_scalar(
+            "DELETE FROM media m
+              WHERE m.id = $1 AND m.created_at < $2
+                AND NOT EXISTS (
+                  SELECT 1 FROM messages x WHERE x.media_id = m.id OR m.id = ANY(x.media_ids)
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM dm_messages x WHERE x.media_id = m.id OR m.id = ANY(x.media_ids)
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM users u
+                   WHERE u.avatar_media_id = m.id
+                      OR u.banner_media_id = m.id
+                      OR u.background_media_id = m.id
+                )
+                AND NOT EXISTS (
+                  SELECT 1 FROM guilds g
+                   WHERE g.icon_media_id = m.id OR g.banner_media_id = m.id
+                )
+                AND NOT EXISTS (SELECT 1 FROM guild_emojis e WHERE e.media_id = m.id)
+                AND NOT EXISTS (SELECT 1 FROM guild_stickers s WHERE s.media_id = m.id)
+                AND NOT EXISTS (SELECT 1 FROM guild_sounds s WHERE s.media_id = m.id)
+              RETURNING m.url",
+        )
+        .bind(&id)
+        .bind(cutoff as i64)
+        .fetch_optional(&mut *tx)
+        .await;
+        match deleted {
+            Ok(Some(deleted_url)) => {
+                let object = deleted_url.or(url);
+                if let Err(error) = r2::forget_media_object(object.as_deref()).await {
+                    tracing::warn!(%error, media_id = %id, "media prune object delete failed");
+                    let _ = tx.rollback().await;
+                    continue;
+                }
+                match tx.commit().await {
+                    Ok(()) => removed += 1,
+                    Err(error) => {
+                        tracing::warn!(%error, media_id = %id, "media prune commit failed");
+                    }
+                }
+            }
+            Ok(None) => {
+                let _ = tx.rollback().await;
+            }
+            Err(error) => {
+                let _ = tx.rollback().await;
                 tracing::warn!(%error, "media prune delete failed");
             }
         }

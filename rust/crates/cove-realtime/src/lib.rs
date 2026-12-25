@@ -36,9 +36,9 @@ pub use bus::{
 };
 pub use hub::Hub;
 pub use limits::{
-    js_string_or_empty, FrameVerdict, Limits, SocketWindow, HANDSHAKE_LIMIT, HANDSHAKE_WINDOW_MS,
-    MAX_MESSAGES_PER_WINDOW, MAX_RTC_PER_WINDOW, MAX_SOCKETS_PER_IP, MAX_SOCKETS_PER_USER,
-    MESSAGE_WINDOW_MS, RING_TIMEOUT_MS,
+    js_string_or_empty, FrameVerdict, Limits, SocketSlot, SocketWindow, HANDSHAKE_LIMIT,
+    HANDSHAKE_WINDOW_MS, MAX_MESSAGES_PER_WINDOW, MAX_RTC_PER_WINDOW, MAX_SOCKETS_PER_IP,
+    MAX_SOCKETS_PER_USER, MESSAGE_WINDOW_MS, RING_TIMEOUT_MS,
 };
 pub use voice::{Seat, VoiceStore};
 
@@ -53,7 +53,7 @@ use futures_util::stream::SplitSink;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use sqlx::postgres::{PgPool, PgPoolOptions};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -62,6 +62,7 @@ use tokio::sync::mpsc;
 use tokio::time::interval;
 
 const MAX_PAYLOAD_BYTES: usize = 64 * 1024;
+const OUTBOUND_QUEUE: usize = 256;
 const VIEW_CHANNEL_BIT: i64 = 128;
 const DEFAULT_HEARTBEAT_MS: u64 = 25_000;
 
@@ -91,7 +92,7 @@ pub struct RealtimeState {
     ring_timeout_ms: u64,
     hub: Arc<Hub>,
     limits: Arc<Limits>,
-    stage_lock: Arc<tokio::sync::Mutex<()>>,
+    stage_locks: Arc<std::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl RealtimeState {
@@ -108,8 +109,24 @@ impl RealtimeState {
             ring_timeout_ms: ring_timeout_from_env(),
             hub: Arc::new(Hub::new()),
             limits: Arc::new(Limits::new()),
-            stage_lock: Arc::new(tokio::sync::Mutex::new(())),
+            stage_locks: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
+    }
+
+    /// One lock per stage room, so a slow peer call in one room does not
+    /// serialize stage actions in every other room.
+    pub(crate) fn stage_lock_for(&self, room_id: &str) -> Arc<tokio::sync::Mutex<()>> {
+        let mut locks = self
+            .stage_locks
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if locks.len() > 512 {
+            locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+        }
+        locks
+            .entry(room_id.to_string())
+            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+            .clone()
     }
 
     /// Reads `DATABASE_URL`, `SITE_ORIGIN` and `COVE_TRUST_FORWARDED` with the
@@ -259,28 +276,35 @@ async fn ws_handler(
         Ok(user) => user,
         Err(failure) => return close_upgrade(ws, failure.code, failure.reason),
     };
-    if !state.limits.can_open_socket(&auth.id, &ip) {
+    let Some(slot) = state.limits.try_reserve_socket(&auth.id, &ip) else {
         return close_upgrade(ws, 1013, "Too many connections");
-    }
+    };
     let ws = ws.max_message_size(MAX_PAYLOAD_BYTES);
     ws.on_upgrade(move |socket| async move {
-        run_socket(state, socket, auth, ip).await;
+        run_socket(state, socket, auth, slot).await;
     })
 }
 
 async fn send_json(sink: &mut SplitSink<WebSocket, Message>, payload: &Value) -> bool {
-    sink.send(Message::Text(payload.to_string().into()))
-        .await
-        .is_ok()
+    matches!(
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            sink.send(Message::Text(payload.to_string().into())),
+        )
+        .await,
+        Ok(Ok(()))
+    )
 }
 
 async fn send_socket_close(sink: &mut SplitSink<WebSocket, Message>, code: u16, reason: &str) {
-    let _ = sink
-        .send(Message::Close(Some(CloseFrame {
+    let _ = tokio::time::timeout(
+        Duration::from_secs(2),
+        sink.send(Message::Close(Some(CloseFrame {
             code,
             reason: reason.to_string().into(),
-        })))
-        .await;
+        }))),
+    )
+    .await;
 }
 
 /// Node `audienceOf`: shared-server members, accepted friends and DM peers,
@@ -556,15 +580,18 @@ async fn handle_frame(
     }
 }
 
-async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip: String) {
+async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, _slot: SocketSlot) {
     let user_id = auth.id.clone();
     let opened_at = now_ms();
-    state.limits.register_socket(&user_id, &ip);
-    let (tx, mut rx) = mpsc::unbounded_channel::<Value>();
-    let (connection_id, first) =
-        state
-            .hub
-            .register_with(&user_id, tx.clone(), auth.token.clone(), auth.is_bot);
+    let (tx, mut rx) = mpsc::channel::<Value>(OUTBOUND_QUEUE);
+    let (close_tx, mut close_rx) = tokio::sync::watch::channel::<Option<(u16, String)>>(None);
+    let (connection_id, first) = state.hub.register_with_close(
+        &user_id,
+        tx.clone(),
+        auth.token.clone(),
+        auth.is_bot,
+        close_tx,
+    );
     if first {
         state
             .hub
@@ -617,12 +644,14 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
                     let presences = hub.online_snapshot(&region_peers).await;
                     let voice =
                         voice::ready_regions_voice_snapshot(&pool, &hub, &region_user).await;
-                    let _ = region_tx.send(json!({
-                        "type": "ready:regions",
-                        "now": now_ms(),
-                        "presences": presences,
-                        "voice": voice,
-                    }));
+                    let _ = region_tx
+                        .send(json!({
+                            "type": "ready:regions",
+                            "now": now_ms(),
+                            "presences": presences,
+                            "voice": voice,
+                        }))
+                        .await;
                 });
             }
         }
@@ -710,16 +739,59 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
                         break;
                     }
                 }
+                changed = close_rx.changed() => {
+                    if changed.is_ok() {
+                        let signal = close_rx.borrow_and_update().clone();
+                        if let Some((code, reason)) = signal {
+                            send_socket_close(&mut sink, code, &reason).await;
+                        }
+                    }
+                    break;
+                }
                 _ = heartbeat.tick() => {
                     tick_count += 1;
-                    if sink.send(Message::Ping(Vec::new().into())).await.is_err() {
+                    let ping = tokio::time::timeout(
+                        Duration::from_secs(5),
+                        sink.send(Message::Ping(Vec::new().into())),
+                    )
+                    .await;
+                    if !matches!(ping, Ok(Ok(()))) {
                         break;
                     }
                     // Every sixth beat (about every 2.5 minutes) checks that the
                     // session still exists, like Node `realtime.mjs`.
-                    if tick_count.is_multiple_of(6) && !auth.is_bot {
-                        if let (Some(pool), Some(token)) = (&state.db, &auth.token) {
-                            let now = now_ms() as i64;
+                    if tick_count.is_multiple_of(6) {
+                        let now = now_ms() as i64;
+                        if auth.is_bot {
+                            if let Some(pool) = &state.db {
+                                let valid = match bot_session_id.as_deref() {
+                                    Some(session_id) => sqlx::query_scalar::<_, i32>(
+                                        "SELECT 1 FROM bot_gateway_sessions s
+                                           JOIN bots b ON b.user_id = s.bot_id
+                                           JOIN users bot ON bot.id = b.user_id
+                                           JOIN users owner ON owner.id = b.owner_id
+                                          WHERE s.id = $1 AND s.bot_id = $2 AND s.expires_at > $3
+                                            AND NOT (bot.suspended_at IS NOT NULL
+                                              AND (bot.suspended_until IS NULL OR bot.suspended_until > $3))
+                                            AND NOT (owner.suspended_at IS NOT NULL
+                                              AND (owner.suspended_until IS NULL OR owner.suspended_until > $3))",
+                                    )
+                                    .bind(session_id)
+                                    .bind(&auth.id)
+                                    .bind(now)
+                                    .fetch_optional(pool)
+                                    .await
+                                    .ok()
+                                    .flatten()
+                                    .is_some(),
+                                    None => false,
+                                };
+                                if !valid {
+                                    send_socket_close(&mut sink, 4401, "session revoked").await;
+                                    break;
+                                }
+                            }
+                        } else if let (Some(pool), Some(token)) = (&state.db, &auth.token) {
                             if user_by_token(pool, token, now).await.ok().flatten().is_none() {
                                 send_socket_close(&mut sink, 4401, "signed out").await;
                                 break;
@@ -732,7 +804,6 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, ip:
     }
 
     let last = state.hub.unregister(&user_id, connection_id);
-    state.limits.unregister_socket(&user_id, &ip);
     if last {
         voice::leave_all_on_close(&state, &user_id).await;
     }
@@ -777,16 +848,43 @@ async fn process_raw(
     frames: &mut SocketWindow,
     bot_session: Option<&str>,
 ) -> RawOutcome {
-    let Ok(message) = serde_json::from_str::<Value>(raw) else {
-        return RawOutcome::default();
-    };
-    let Some(frame_type) = message.get("type").and_then(Value::as_str) else {
+    let now = now_ms();
+    let parsed = serde_json::from_str::<Value>(raw);
+    let frame_type = parsed
+        .as_ref()
+        .ok()
+        .and_then(|message| message.get("type").and_then(Value::as_str))
+        .map(str::to_string);
+    if frame_type.is_none() {
+        return match frames.check("invalid", now) {
+            FrameVerdict::SlowDown => {
+                state.limits.note_slow_down_close();
+                tracing::warn!(user_id = %auth.id, "realtime slow down close");
+                RawOutcome {
+                    slow_down: true,
+                    ..RawOutcome::default()
+                }
+            }
+            _ => RawOutcome::default(),
+        };
+    }
+    let frame_type = frame_type.as_deref().unwrap_or("");
+    let verdict = frames.check(frame_type, now);
+    if matches!(verdict, FrameVerdict::SlowDown) {
+        state.limits.note_slow_down_close();
+        tracing::warn!(user_id = %auth.id, "realtime slow down close");
+        return RawOutcome {
+            slow_down: true,
+            ..RawOutcome::default()
+        };
+    }
+    let Ok(message) = parsed else {
         return RawOutcome::default();
     };
     if auth.is_bot && frame_type != "heartbeat" && frame_type != "resume" {
         return RawOutcome::default();
     }
-    match frames.check(frame_type, now_ms()) {
+    match verdict {
         FrameVerdict::Allow => {
             if frame_type == "resume" {
                 if !auth.is_bot {

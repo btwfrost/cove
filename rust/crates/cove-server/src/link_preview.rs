@@ -60,16 +60,26 @@ fn is_private_v6(ip: Ipv6Addr) -> bool {
     }
     let segments = ip.segments();
     let first = segments[0];
+    if segments[..6] == [0, 0, 0, 0, 0, 0] {
+        // IPv4-compatible and unspecified/loopback range (::/96).
+        return true;
+    }
     if (first & 0xfe00) == 0xfc00 {
         return true;
     }
-    if (first & 0xffc0) == 0xfe80 {
+    if (first & 0xffc0) == 0xfe80 || (first & 0xffc0) == 0xfec0 {
         return true;
     }
     if (first & 0xff00) == 0xff00 {
         return true;
     }
-    if (first == 0x2001 && segments[1] == 0x0db8) || (first == 0x0064 && segments[1] == 0xff9b) {
+    if first == 0x2002 {
+        // 6to4 can embed private IPv4 addresses in the next 32 bits.
+        return true;
+    }
+    if (first == 0x2001 && (segments[1] == 0 || segments[1] == 0x0db8))
+        || (first == 0x0064 && segments[1] == 0xff9b)
+    {
         return true;
     }
     false

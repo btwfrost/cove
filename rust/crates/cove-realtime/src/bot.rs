@@ -656,8 +656,10 @@ async fn record_bot_dispatch_inner(
     let ids: Vec<String> = requested
         .into_iter()
         .filter(|id| {
-            let intents = intents_by.get(id).copied().unwrap_or(DEFAULT_BOT_INTENTS);
-            allows_event(intents, event)
+            intents_by
+                .get(id)
+                .copied()
+                .is_some_and(|intents| allows_event(intents, event))
         })
         .collect();
     if ids.is_empty() {

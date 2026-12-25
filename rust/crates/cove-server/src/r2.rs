@@ -10,6 +10,7 @@ use reqwest::Client;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 type HmacSha256 = Hmac<Sha256>;
@@ -17,6 +18,13 @@ type HmacSha256 = Hmac<Sha256>;
 const REGION: &str = "auto";
 const SERVICE: &str = "s3";
 const EMPTY_HASH: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const MAX_REMOTE_OBJECT_BYTES: usize = 64 * 1024 * 1024;
+const MAX_CONCURRENT_FETCHES: usize = 16;
+
+fn fetch_semaphore() -> &'static tokio::sync::Semaphore {
+    static FETCHES: OnceLock<tokio::sync::Semaphore> = OnceLock::new();
+    FETCHES.get_or_init(|| tokio::sync::Semaphore::new(MAX_CONCURRENT_FETCHES))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct R2Config {
@@ -322,17 +330,20 @@ pub(crate) async fn get_object_with(
             request = request.header(name.as_str(), value.as_str());
         }
     }
+    let _permit =
+        match tokio::time::timeout(Duration::from_secs(5), fetch_semaphore().acquire()).await {
+            Ok(Ok(permit)) => permit,
+            _ => return GetObjectResult::Failed,
+        };
     let answer = match request.send().await {
         Ok(answer) => answer,
         Err(_) => return GetObjectResult::Failed,
     };
     let status = answer.status().as_u16();
     if status == 404 {
-        let _ = answer.bytes().await;
         return GetObjectResult::Missing;
     }
     if !answer.status().is_success() {
-        let _ = answer.bytes().await;
         return GetObjectResult::Failed;
     }
     let header = |name: &str| {
@@ -345,10 +356,27 @@ pub(crate) async fn get_object_with(
     };
     let content_length = header("content-length");
     let content_range = header("content-range");
-    let body = match answer.bytes().await {
-        Ok(bytes) => bytes.to_vec(),
-        Err(_) => return GetObjectResult::Failed,
-    };
+    if content_length
+        .as_deref()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .is_some_and(|length| length > MAX_REMOTE_OBJECT_BYTES)
+    {
+        return GetObjectResult::Failed;
+    }
+    let mut answer = answer;
+    let mut body = Vec::new();
+    loop {
+        match answer.chunk().await {
+            Ok(Some(chunk)) => {
+                if body.len().saturating_add(chunk.len()) > MAX_REMOTE_OBJECT_BYTES {
+                    return GetObjectResult::Failed;
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => return GetObjectResult::Failed,
+        }
+    }
     GetObjectResult::Found(RemoteObject {
         status,
         body,

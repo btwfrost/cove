@@ -71,17 +71,22 @@ export function codeFor(secret, at = Date.now()) {
   return totpAt(secret, Math.floor(at / 1000 / STEP_SECONDS));
 }
 
-export function verifyTotp(secret, code, at = Date.now()) {
-  if (!secret) return false;
+export function verifyTotpStep(secret, code, at = Date.now()) {
+  if (!secret) return null;
   const shown = String(code ?? '').replace(/\s+/g, '');
-  if (!/^\d{6}$/.test(shown)) return false;
+  if (!/^\d{6}$/.test(shown)) return null;
   const step = Math.floor(at / 1000 / STEP_SECONDS);
   for (let offset = -1; offset <= 1; offset += 1) {
-    const expected = Buffer.from(totpAt(secret, step + offset));
+    const counter = Math.max(0, step + offset);
+    const expected = Buffer.from(totpAt(secret, counter));
     const given = Buffer.from(shown);
-    if (expected.length === given.length && crypto.timingSafeEqual(expected, given)) return true;
+    if (expected.length === given.length && crypto.timingSafeEqual(expected, given)) return counter;
   }
-  return false;
+  return null;
+}
+
+export function verifyTotp(secret, code, at = Date.now()) {
+  return verifyTotpStep(secret, code, at) !== null;
 }
 
 export function otpauthUrl({ secret, account, issuer = 'Cove' }) {

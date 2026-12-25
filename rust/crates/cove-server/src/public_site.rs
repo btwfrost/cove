@@ -564,7 +564,14 @@ fn has_session_cookie(headers: &HeaderMap) -> bool {
     headers.get_all(header::COOKIE).iter().any(|value| {
         value
             .to_str()
-            .map(|raw| raw.contains("cove_session="))
+            .map(|raw| {
+                raw.split(';').any(|pair| {
+                    let Some((name, value)) = pair.trim().split_once('=') else {
+                        return false;
+                    };
+                    name.trim() == crate::account::COOKIE_NAME && !value.trim().is_empty()
+                })
+            })
             .unwrap_or(false)
     })
 }

@@ -273,6 +273,12 @@ pub(crate) async fn twofa(
     let Some(row) = row else {
         return error(StatusCode::UNAUTHORIZED, "Wrong code.");
     };
+    if !take_rate_limit(&format!("twofa-user:{user_id}"), 5, LIMIT_WINDOW_MS, now) {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many attempts. Wait a few minutes.",
+        );
+    }
     let accepted = match verify_second_factor(pool, &row, &code, now as i64).await {
         Ok(accepted) => accepted,
         Err(err) => {
@@ -470,6 +476,25 @@ fn is_cloudflare(address: &str) -> bool {
     }
 }
 
+fn trusted_proxy_peer(address: &str) -> bool {
+    let Ok(ip) = address.trim().parse::<std::net::IpAddr>() else {
+        return false;
+    };
+    match ip {
+        std::net::IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        std::net::IpAddr::V6(ip) => {
+            if ip.is_loopback() {
+                return true;
+            }
+            if let Some(mapped) = ip.to_ipv4_mapped() {
+                return mapped.is_loopback() || mapped.is_private() || mapped.is_link_local();
+            }
+            let first = ip.segments()[0];
+            (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 pub(crate) fn client_ip(headers: &HeaderMap, socket_address: Option<String>) -> String {
     let forwarded = controller_header(headers, "x-forwarded-for");
     let forwarded_first = forwarded
@@ -477,13 +502,20 @@ pub(crate) fn client_ip(headers: &HeaderMap, socket_address: Option<String>) -> 
         .map(str::trim)
         .find(|entry| !entry.is_empty())
         .map(str::to_string);
-    let fly_peer = controller_header(headers, "fly-client-ip")
+    let trust_forwarded = std::env::var("COVE_TRUST_FORWARDED").as_deref() == Ok("on");
+    let raw_peer = socket_address.unwrap_or_default();
+    let fly_header = controller_header(headers, "fly-client-ip")
         .trim()
         .to_string();
+    let fly_peer = if trust_forwarded || trusted_proxy_peer(&raw_peer) {
+        fly_header
+    } else {
+        String::new()
+    };
     let peer = if !fly_peer.is_empty() {
         fly_peer.clone()
     } else {
-        socket_address.unwrap_or_default()
+        raw_peer
     };
     if is_cloudflare(&peer) {
         let cloudflare = controller_header(headers, "cf-connecting-ip")
@@ -500,7 +532,7 @@ pub(crate) fn client_ip(headers: &HeaderMap, socket_address: Option<String>) -> 
         }
         return "unknown".to_string();
     }
-    if fly_peer.is_empty() && std::env::var("COVE_TRUST_FORWARDED").as_deref() == Ok("on") {
+    if fly_peer.is_empty() && trust_forwarded {
         if let Some(first) = forwarded_first {
             return first;
         }
@@ -764,23 +796,28 @@ pub(crate) fn constant_time_equal(left: &[u8], right: &[u8]) -> bool {
     diff == 0
 }
 
-pub(crate) fn verify_totp(secret: &str, code: &str, at_ms: i64) -> bool {
+pub(crate) fn totp_matching_step(secret: &str, code: &str, at_ms: i64) -> Option<i64> {
     if secret.is_empty() {
-        return false;
+        return None;
     }
     let shown: String = code.chars().filter(|ch| !ch.is_whitespace()).collect();
     if shown.len() != 6 || !shown.bytes().all(|byte| byte.is_ascii_digit()) {
-        return false;
+        return None;
     }
     let step = at_ms.div_euclid(1000) / 30;
     for offset in -1..=1 {
         let counter = (step + offset).max(0) as u64;
         let expected = totp_at(secret, counter);
         if constant_time_equal(expected.as_bytes(), shown.as_bytes()) {
-            return true;
+            return Some(counter as i64);
         }
     }
-    false
+    None
+}
+
+#[cfg(test)]
+pub(crate) fn verify_totp(secret: &str, code: &str, at_ms: i64) -> bool {
+    totp_matching_step(secret, code, at_ms).is_some()
 }
 
 pub(crate) fn sha256_hex(text: &str) -> String {
@@ -810,8 +847,17 @@ pub(crate) async fn verify_second_factor(
 ) -> Result<bool, sqlx::Error> {
     let secret: Option<String> = row.try_get("totp_secret")?;
     if let Some(secret) = secret {
-        if verify_totp(&secret, code, now) {
-            return Ok(true);
+        if let Some(step) = totp_matching_step(&secret, code, now) {
+            let user_id: String = row.try_get("id")?;
+            let accepted = sqlx::query(
+                "UPDATE users SET totp_last_step = $1
+                  WHERE id = $2 AND (totp_last_step IS NULL OR totp_last_step < $1)",
+            )
+            .bind(step)
+            .bind(&user_id)
+            .execute(pool)
+            .await?;
+            return Ok(accepted.rows_affected() > 0);
         }
     }
     let stored: Option<String> = row.try_get("recovery_codes")?;
@@ -836,7 +882,11 @@ pub(crate) async fn verify_second_factor(
             .collect(),
         _ => return Ok(false),
     };
-    let Some(index) = list.iter().position(|item| item == &hash_recovery(code)) else {
+    let wanted = hash_recovery(code);
+    let Some(index) = list
+        .iter()
+        .position(|item| constant_time_equal(item.as_bytes(), wanted.as_bytes()))
+    else {
         return Ok(false);
     };
     list.remove(index);
@@ -1354,23 +1404,28 @@ mod tests {
         );
         headers.insert("cf-connecting-ip", HeaderValue::from_static("192.0.2.9"));
         assert_eq!(
-            client_ip(&headers, Some("203.0.113.50".to_string())),
+            client_ip(&headers, Some("127.0.0.1".to_string())),
             "203.0.113.7"
+        );
+        // A direct public client cannot choose its own visitor address.
+        assert_eq!(
+            client_ip(&headers, Some("203.0.113.50".to_string())),
+            "203.0.113.50"
         );
 
         headers.insert("fly-client-ip", HeaderValue::from_static("173.245.48.10"));
         assert_eq!(
-            client_ip(&headers, Some("203.0.113.50".to_string())),
+            client_ip(&headers, Some("127.0.0.1".to_string())),
             "192.0.2.9"
         );
         headers.remove("cf-connecting-ip");
         assert_eq!(
-            client_ip(&headers, Some("203.0.113.50".to_string())),
+            client_ip(&headers, Some("127.0.0.1".to_string())),
             "198.51.100.2"
         );
         headers.insert("fly-client-ip", HeaderValue::from_static("2606:4700:10::1"));
         assert_eq!(
-            client_ip(&headers, Some("203.0.113.50".to_string())),
+            client_ip(&headers, Some("127.0.0.1".to_string())),
             "198.51.100.2"
         );
         assert!(is_cloudflare("2400:cb00::1"));
@@ -1394,6 +1449,9 @@ mod tests {
         }
         assert!(verify_totp(secret, " 287 082 ", 59_000));
         assert!(verify_totp(secret, "287082", 89_000));
+        assert_eq!(totp_matching_step(secret, "287082", 59_000), Some(1));
+        assert_eq!(totp_matching_step(secret, "287082", 89_000), Some(1));
+        assert_eq!(totp_matching_step(secret, "000000", 59_000), None);
         assert!(!verify_totp(secret, "000000", 59_000));
         assert!(!verify_totp(secret, "12345", 59_000));
         assert!(!verify_totp("", "287082", 59_000));

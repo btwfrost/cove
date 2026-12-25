@@ -3,7 +3,7 @@
 use crate::auth::{
     auth_account, error, find_account_by_id, hash_recovery, new_recovery_codes, new_totp_secret,
     otpauth_url, string_field, take_rate_limit, truncate_password, verify_password_async,
-    verify_second_factor, verify_totp,
+    verify_second_factor,
 };
 use crate::{now_ms, AppState};
 use axum::extract::State;
@@ -69,7 +69,9 @@ pub(crate) async fn setup(
     let hashes: Vec<String> = codes.iter().map(|code| hash_recovery(code)).collect();
     let recovery_json = serde_json::to_string(&hashes).unwrap_or_else(|_| "[]".to_string());
     if let Err(db_error) = sqlx::query(
-        "UPDATE users SET totp_secret = $1, totp_enabled = false, recovery_codes = $2 WHERE id = $3",
+        "UPDATE users
+            SET totp_secret = $1, totp_enabled = false, recovery_codes = $2, totp_last_step = NULL
+          WHERE id = $3",
     )
     .bind(&secret)
     .bind(&recovery_json)
@@ -139,13 +141,19 @@ pub(crate) async fn enable(
         return error(StatusCode::BAD_REQUEST, "Start the setup again.");
     };
     let code = string_field(&body, "code");
-    if !verify_totp(&secret, &code, now as i64) {
+    let Some(step) = crate::auth::totp_matching_step(&secret, &code, now as i64) else {
         return error(StatusCode::BAD_REQUEST, "That code is wrong.");
-    }
-    if let Err(db_error) = sqlx::query("UPDATE users SET totp_enabled = true WHERE id = $1")
-        .bind(&authed.user_id)
-        .execute(pool)
-        .await
+    };
+    if let Err(db_error) = sqlx::query(
+        "UPDATE users
+            SET totp_enabled = true,
+                totp_last_step = GREATEST(COALESCE(totp_last_step, 0), $2::bigint)
+          WHERE id = $1",
+    )
+    .bind(&authed.user_id)
+    .bind(step)
+    .execute(pool)
+    .await
     {
         tracing::error!(%db_error, "could not enable 2FA");
         return error(

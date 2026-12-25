@@ -285,20 +285,31 @@ pub(crate) async fn reset_password(
             "Too many wrong codes. Ask for a new one.",
         );
     }
-    let given = email_code_hash(&id, email.as_deref().unwrap_or(""), &code);
-    if !constant_time_equal(given.as_bytes(), saved_hash.as_bytes()) {
-        if let Err(db_error) =
-            sqlx::query("UPDATE password_resets SET attempts = attempts + 1 WHERE user_id = $1")
-                .bind(&id)
-                .execute(pool)
-                .await
-        {
+    let reserved = match sqlx::query_scalar::<_, i32>(
+        "UPDATE password_resets SET attempts = attempts + 1
+          WHERE user_id = $1 AND attempts < 6 RETURNING attempts",
+    )
+    .bind(&id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(value) => value,
+        Err(db_error) => {
             tracing::error!(%db_error, "password reset attempt update failed");
             return error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not change the password. Try again.",
             );
         }
+    };
+    if reserved.is_none() {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many wrong codes. Ask for a new one.",
+        );
+    }
+    let given = email_code_hash(&id, email.as_deref().unwrap_or(""), &code);
+    if !constant_time_equal(given.as_bytes(), saved_hash.as_bytes()) {
         return error(StatusCode::BAD_REQUEST, "That code did not work.");
     }
     let password_for_hash = password.clone();

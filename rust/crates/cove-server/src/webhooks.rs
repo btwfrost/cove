@@ -514,6 +514,32 @@ async fn webhook_post(
         Ok(sender) => sender,
         Err(response) => return response,
     };
+    match crate::access::needs_screening(&pool, &webhook.guild_id, &sender.actor_id).await {
+        Ok(true) => {
+            return error(
+                StatusCode::FORBIDDEN,
+                "Accept the server rules before posting messages.",
+            )
+        }
+        Ok(false) => {}
+        Err(db_error) => return db_fail(db_error, "webhook screening lookup"),
+    }
+    match enforce_automod(
+        &state,
+        &pool,
+        &webhook.guild_id,
+        &webhook.channel_id,
+        &sender.actor_id,
+        sender.is_bot,
+        &content,
+        at,
+    )
+    .await
+    {
+        Ok(Some((status, message))) => return error(status, &message),
+        Ok(None) => {}
+        Err(db_error) => return db_fail(db_error, "webhook automod"),
+    }
     let id = Uuid::new_v4().to_string();
     let created_at = at as i64;
     let embeds_json = serde_json::to_string(&embeds).unwrap_or_else(|_| "[]".to_string());

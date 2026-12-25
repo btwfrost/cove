@@ -8,6 +8,7 @@ use crate::access::signed_user;
 use crate::account::COOKIE_NAME;
 use crate::auth::{
     dummy_hash, error, secure_request, take_rate_limit, truncate_password, verify_password_async,
+    verify_second_factor,
 };
 use crate::guild::db_fail;
 use crate::media::encode_uri_component;
@@ -30,8 +31,10 @@ const MAX_EXPORT_MESSAGES: i64 = 10_000;
 
 fn operator_name() -> String {
     std::env::var("OPERATOR_USERNAME")
-        .unwrap_or_else(|_| "hunter".to_string())
-        .to_lowercase()
+        .ok()
+        .map(|value| value.trim().to_lowercase())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "hunter".to_string())
 }
 
 fn stripe_secret() -> String {
@@ -348,6 +351,32 @@ pub(crate) async fn delete_account(
     }
     if js_string_value(body.get("confirm")) != "DELETE" {
         return error(StatusCode::BAD_REQUEST, "Type DELETE to confirm.");
+    }
+    let second_factor_row = match sqlx::query(
+        "SELECT id, COALESCE(totp_enabled, FALSE) AS totp_enabled, totp_secret, recovery_codes
+           FROM users WHERE id = $1",
+    )
+    .bind(&user_id)
+    .fetch_optional(&pool)
+    .await
+    {
+        Ok(Some(row)) => row,
+        Ok(None) => return error(StatusCode::UNAUTHORIZED, "Sign in again."),
+        Err(db_error) => return db_fail(db_error, "account delete two-factor lookup"),
+    };
+    if second_factor_row
+        .try_get::<bool, _>("totp_enabled")
+        .unwrap_or(false)
+    {
+        let code = js_string_value(body.get("code"));
+        if code.trim().is_empty() {
+            return error(StatusCode::BAD_REQUEST, "Enter your two-factor code.");
+        }
+        match verify_second_factor(&pool, &second_factor_row, &code, now as i64).await {
+            Ok(true) => {}
+            Ok(false) => return error(StatusCode::FORBIDDEN, "That two-factor code did not work."),
+            Err(db_error) => return db_fail(db_error, "account delete two-factor check"),
+        }
     }
 
     let owned: i64 =

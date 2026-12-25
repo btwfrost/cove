@@ -526,23 +526,34 @@ pub(crate) async fn verify_email(
             "Too many wrong codes. Send a new one.",
         );
     }
-    let given = email_code_hash(&id, &email, &code);
-    let good = std::iter::once(saved_hash)
-        .chain(extra_hashes)
-        .any(|want| constant_time_equal(given.as_bytes(), want.as_bytes()));
-    if !good {
-        if let Err(db_error) =
-            sqlx::query("UPDATE email_codes SET attempts = attempts + 1 WHERE user_id = $1")
-                .bind(&id)
-                .execute(pool)
-                .await
-        {
+    let reserved = match sqlx::query_scalar::<_, i32>(
+        "UPDATE email_codes SET attempts = attempts + 1
+          WHERE user_id = $1 AND attempts < 6 RETURNING attempts",
+    )
+    .bind(&id)
+    .fetch_optional(pool)
+    .await
+    {
+        Ok(value) => value,
+        Err(db_error) => {
             tracing::error!(%db_error, "email code attempt update failed");
             return error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "Could not verify the code.",
             );
         }
+    };
+    if reserved.is_none() {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many wrong codes. Send a new one.",
+        );
+    }
+    let given = email_code_hash(&id, &email, &code);
+    let good = std::iter::once(saved_hash)
+        .chain(extra_hashes)
+        .any(|want| constant_time_equal(given.as_bytes(), want.as_bytes()));
+    if !good {
         return error(StatusCode::BAD_REQUEST, "That code did not work.");
     }
     if let Err(db_error) = sqlx::query("UPDATE users SET email_verified = TRUE WHERE id = $1")

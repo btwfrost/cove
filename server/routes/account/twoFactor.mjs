@@ -5,7 +5,7 @@ import {
   hashRecovery,
   otpauthUrl,
   recoveryCodes,
-  verifyTotp,
+  verifyTotpStep,
 } from '../../totp.mjs';
 
 /** Setup, enable and disable for authenticator two-factor. */
@@ -24,11 +24,12 @@ export function registerTwoFactorRoutes(router, deps) {
 
     const secret = generateSecret();
     const codes = recoveryCodes();
-    await run('UPDATE users SET totp_secret = $1, totp_enabled = false, recovery_codes = $2 WHERE id = $3', [
-      secret,
-      JSON.stringify(codes.map(hashRecovery)),
-      row.id,
-    ]);
+    await run(
+      `UPDATE users
+          SET totp_secret = $1, totp_enabled = false, recovery_codes = $2, totp_last_step = NULL
+        WHERE id = $3`,
+      [secret, JSON.stringify(codes.map(hashRecovery)), row.id],
+    );
     res.json({
       secret,
       otpauthUrl: otpauthUrl({ secret, account: row.username }),
@@ -41,9 +42,15 @@ export function registerTwoFactorRoutes(router, deps) {
       return fail(res, 429, 'Too many attempts. Wait a while.');
     const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
     if (!row?.totp_secret) return fail(res, 400, 'Start the setup again.');
-    if (!verifyTotp(row.totp_secret, String(req.body?.code ?? '')))
-      return fail(res, 400, 'That code is wrong.');
-    await run('UPDATE users SET totp_enabled = true WHERE id = $1', [row.id]);
+    const step = verifyTotpStep(row.totp_secret, String(req.body?.code ?? ''));
+    if (step === null) return fail(res, 400, 'That code is wrong.');
+    await run(
+      `UPDATE users
+          SET totp_enabled = true,
+              totp_last_step = GREATEST(COALESCE(totp_last_step, 0), $2)
+        WHERE id = $1`,
+      [row.id, step],
+    );
     res.json({ ok: true, twoFactorEnabled: true });
   });
 

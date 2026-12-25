@@ -3,7 +3,7 @@
 use super::shared::{may_manage, new_oauth_access_token, parse_redirect_uris, random_b64};
 use crate::access::signed_user;
 use crate::account::media_url;
-use crate::auth::{error, sha256_hex, take_rate_limit};
+use crate::auth::{client_ip, constant_time_equal, error, sha256_hex, take_rate_limit};
 use crate::guild::db_fail;
 use crate::media::query_value;
 use crate::util::{js_len, js_string_value, js_trim};
@@ -449,7 +449,7 @@ pub(crate) async fn token(
         );
     };
     let at = now_ms();
-    let address = peer.ip().to_string();
+    let address = client_ip(&headers, Some(peer.ip().to_string()));
     if !take_rate_limit(&format!("oauth-token:{address}"), 120, 60_000, at) {
         return error(
             StatusCode::TOO_MANY_REQUESTS,
@@ -505,7 +505,10 @@ pub(crate) async fn token(
     let Some((stored_hash, bot_scopes_raw)) = bot else {
         return error(StatusCode::UNAUTHORIZED, "Bad client credentials.");
     };
-    if sha256_hex(&client_secret) != stored_hash {
+    if !constant_time_equal(
+        sha256_hex(&client_secret).as_bytes(),
+        stored_hash.as_bytes(),
+    ) {
         return error(StatusCode::UNAUTHORIZED, "Bad client credentials.");
     }
     let grant_type = js_string_value(body.get("grant_type"));
@@ -562,10 +565,8 @@ pub(crate) async fn token(
         if expires_at <= at as i64 {
             return Ok(Err(error(StatusCode::GONE, "That code has expired.")));
         }
-        let code_scopes: Option<String> = row.try_get("scopes").ok().flatten();
-        let _ = bot_scopes_raw;
         let access_token = new_oauth_access_token();
-        let api_scopes = scopes_of(&code_scopes.unwrap_or_default());
+        let api_scopes = scopes_of(&bot_scopes_raw);
         let mut tx = pool.begin().await?;
         let claimed = sqlx::query(
             "UPDATE bot_oauth_codes SET used_at = $1

@@ -8,10 +8,11 @@ use serde_json::{json, Value};
 use sqlx::PgPool;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Mutex;
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::{mpsc::Sender, watch};
 
 struct SocketEntry {
-    sender: UnboundedSender<Value>,
+    sender: Sender<Value>,
+    closer: Option<watch::Sender<Option<(u16, String)>>>,
     token: Option<String>,
     is_bot: bool,
 }
@@ -87,7 +88,7 @@ impl Hub {
     }
 
     /// Adds one socket. The bool is true when it is the account's first one.
-    pub fn register(&self, user_id: &str, sender: UnboundedSender<Value>) -> (u64, bool) {
+    pub fn register(&self, user_id: &str, sender: Sender<Value>) -> (u64, bool) {
         self.register_with(user_id, sender, None, false)
     }
 
@@ -95,7 +96,7 @@ impl Hub {
     pub fn register_with_token(
         &self,
         user_id: &str,
-        sender: UnboundedSender<Value>,
+        sender: Sender<Value>,
         token: Option<String>,
     ) -> (u64, bool) {
         self.register_with(user_id, sender, token, false)
@@ -106,7 +107,31 @@ impl Hub {
     pub fn register_with(
         &self,
         user_id: &str,
-        sender: UnboundedSender<Value>,
+        sender: Sender<Value>,
+        token: Option<String>,
+        is_bot: bool,
+    ) -> (u64, bool) {
+        self.register_entry(user_id, sender, None, token, is_bot)
+    }
+
+    /// Registers a socket with a separate close signal that cannot be lost
+    /// when its bounded message queue is full.
+    pub fn register_with_close(
+        &self,
+        user_id: &str,
+        sender: Sender<Value>,
+        token: Option<String>,
+        is_bot: bool,
+        closer: watch::Sender<Option<(u16, String)>>,
+    ) -> (u64, bool) {
+        self.register_entry(user_id, sender, Some(closer), token, is_bot)
+    }
+
+    fn register_entry(
+        &self,
+        user_id: &str,
+        sender: Sender<Value>,
+        closer: Option<watch::Sender<Option<(u16, String)>>>,
         token: Option<String>,
         is_bot: bool,
     ) -> (u64, bool) {
@@ -119,11 +144,23 @@ impl Hub {
             id,
             SocketEntry {
                 sender,
+                closer,
                 token,
                 is_bot,
             },
         );
         (id, first)
+    }
+
+    fn signal_close(entry: &SocketEntry, control: &Value, reason: &str) -> bool {
+        if let Some(closer) = &entry.closer {
+            if !closer.is_closed() {
+                closer.send_replace(Some((4401, reason.to_string())));
+                return true;
+            }
+            return false;
+        }
+        entry.sender.try_send(control.clone()).is_ok()
     }
 
     /// Node `closeUserSockets`: asks every socket of one account to close with
@@ -146,7 +183,7 @@ impl Hub {
             if keep.is_some() && entry.token.as_deref() == keep {
                 continue;
             }
-            if entry.sender.send(control.clone()).is_ok() {
+            if Self::signal_close(entry, &control, reason) {
                 closed += 1;
             }
         }
@@ -164,7 +201,7 @@ impl Hub {
         for set in inner.sockets.values() {
             for entry in set.values() {
                 if entry.token.as_deref() == Some(token)
-                    && entry.sender.send(control.clone()).is_ok()
+                    && Self::signal_close(entry, &control, reason)
                 {
                     closed += 1;
                 }
@@ -265,7 +302,7 @@ impl Hub {
                 } else {
                     payload.clone()
                 };
-                if entry.sender.send(out).is_ok() {
+                if entry.sender.try_send(out).is_ok() {
                     sent += 1;
                 }
             }
@@ -590,12 +627,12 @@ mod tests {
     #[test]
     fn register_and_last_socket_drive_presence() {
         let hub = Hub::new();
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(64);
         let (first_id, first) = hub.register("u1", tx);
         assert!(first);
         assert!(hub.has_sockets("u1"));
         assert_eq!(hub.get_presence("u1"), "online");
-        let (tx2, _rx2) = mpsc::unbounded_channel();
+        let (tx2, _rx2) = mpsc::channel(64);
         let (second_id, second) = hub.register("u1", tx2);
         assert!(!second);
         hub.set_presence("u1", "dnd");
@@ -609,8 +646,8 @@ mod tests {
     #[test]
     fn delivery_reaches_every_socket_of_the_target() {
         let hub = Hub::new();
-        let (tx1, mut rx1) = mpsc::unbounded_channel();
-        let (tx2, mut rx2) = mpsc::unbounded_channel();
+        let (tx1, mut rx1) = mpsc::channel(64);
+        let (tx2, mut rx2) = mpsc::channel(64);
         hub.register("u1", tx1);
         hub.register("u1", tx2);
         let payload = json!({ "type": "presence", "userId": "u1", "status": "online" });
@@ -622,7 +659,7 @@ mod tests {
     #[test]
     fn snapshot_only_lists_local_online_users() {
         let hub = Hub::new();
-        let (tx, _rx) = mpsc::unbounded_channel();
+        let (tx, _rx) = mpsc::channel(64);
         hub.register("u1", tx);
         let ids = vec!["u1".to_string(), "u2".to_string()];
         let snapshot = hub.presence_snapshot(&ids, 500);
@@ -636,7 +673,7 @@ mod tests {
     #[test]
     fn bot_sockets_receive_only_gateway_frames() {
         let hub = Hub::new();
-        let (tx, mut rx) = mpsc::unbounded_channel();
+        let (tx, mut rx) = mpsc::channel(64);
         hub.register_with("bot1", tx, None, true);
 
         let create = json!({
@@ -667,11 +704,29 @@ mod tests {
     }
 
     #[test]
+    fn close_signal_bypasses_a_full_bounded_queue() {
+        let hub = Hub::new();
+        let (tx, mut rx) = mpsc::channel(1);
+        let (closer, mut close_rx) = watch::channel(None);
+        hub.register_with_close("u1", tx, None, false, closer);
+        let payload = json!({"type": "presence", "userId": "u1", "status": "online"});
+        assert_eq!(hub.send_to_user("u1", &payload), 1);
+        assert_eq!(hub.send_to_user("u1", &payload), 0, "queue is full");
+        assert_eq!(hub.close_user("u1", "account deleted"), 1);
+        assert_eq!(
+            close_rx.borrow_and_update().clone(),
+            Some((4401, "account deleted".to_string()))
+        );
+        assert_eq!(rx.try_recv().expect("queued message"), payload);
+        assert!(close_rx.has_changed().is_ok());
+    }
+
+    #[test]
     fn close_user_signals_every_socket_and_close_session_limits_by_token() {
         let hub = Hub::new();
-        let (tx1, mut rx1) = mpsc::unbounded_channel();
-        let (tx2, mut rx2) = mpsc::unbounded_channel();
-        let (tx3, mut rx3) = mpsc::unbounded_channel();
+        let (tx1, mut rx1) = mpsc::channel(64);
+        let (tx2, mut rx2) = mpsc::channel(64);
+        let (tx3, mut rx3) = mpsc::channel(64);
         hub.register_with_token("u1", tx1, Some("token-a".to_string()));
         hub.register_with_token("u1", tx2, Some("token-b".to_string()));
         hub.register_with_token("u2", tx3, Some("token-a".to_string()));

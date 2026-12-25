@@ -2094,8 +2094,8 @@ mod tests {
             "local-u",
             crate::Seat::stage("speaker", false, false, 100),
         );
-        let (tx_a, mut rx_a) = tokio::sync::mpsc::unbounded_channel();
-        let (tx_b, mut rx_b) = tokio::sync::mpsc::unbounded_channel();
+        let (tx_a, mut rx_a) = tokio::sync::mpsc::channel(64);
+        let (tx_b, mut rx_b) = tokio::sync::mpsc::channel(64);
         hub.register_with_token("local-u", tx_a, Some("token-a".to_string()));
         hub.register_with_token("local-u", tx_b, Some("token-b".to_string()));
 

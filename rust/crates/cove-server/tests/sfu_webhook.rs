@@ -122,8 +122,8 @@ async fn sfu_webhook_checks_signature_and_cleans_up_voice_seats() {
         .join("room-1", "user-1", Seat::voice(true, false, 1));
     hub.voice()
         .join("room-1", "user-2", Seat::voice(false, false, 2));
-    let (tx_one, mut rx_one) = tokio::sync::mpsc::unbounded_channel();
-    let (tx_two, _rx_two) = tokio::sync::mpsc::unbounded_channel();
+    let (tx_one, mut rx_one) = tokio::sync::mpsc::channel(64);
+    let (tx_two, _rx_two) = tokio::sync::mpsc::channel(64);
     hub.register("user-1", tx_one);
     hub.register("user-2", tx_two);
     let left = br#"{"event":"participant_left","id":"evt-left-1","room":{"name":"channel:room-1"},"participant":{"identity":"user-1"}}"#;
@@ -156,7 +156,7 @@ async fn sfu_webhook_checks_signature_and_cleans_up_voice_seats() {
     // leave event to the participant.
     hub.voice()
         .join("dm:dm-webhook-1", "user-3", Seat::voice(true, false, 4));
-    let (tx_three, mut rx_three) = tokio::sync::mpsc::unbounded_channel();
+    let (tx_three, mut rx_three) = tokio::sync::mpsc::channel(64);
     hub.register("user-3", tx_three);
     let dm_left = br#"{"event":"participant_left","id":"evt-dm-left-1","room":{"name":"dm:dm-webhook-1"},"participant":{"identity":"user-3"}}"#;
     let (status, value) =

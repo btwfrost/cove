@@ -81,9 +81,16 @@
   }
 
   function safeUrl(value) {
-    var text = typeof value === 'string' ? value : '';
-    if (/^https?:\/\//i.test(text) || text.charAt(0) === '/') return text;
-    return '#';
+    var text = typeof value === 'string' ? value.trim() : '';
+    if (!text || /[\u0000-\u001f\u007f\\]/.test(text)) return '#';
+    try {
+      var url = new URL(text, window.location.origin);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') return '#';
+      if (url.origin !== window.location.origin) return '#';
+      return url.pathname + url.search + url.hash;
+    } catch (error) {
+      return '#';
+    }
   }
 
   async function api(path, options) {
@@ -141,15 +148,15 @@
 
   function safeNext(value) {
     var next = typeof value === 'string' ? value : '';
-    if (
-      !next ||
-      next.charAt(0) !== '/' ||
-      next.charAt(1) === '/' ||
-      next.indexOf('\\') !== -1
-    ) {
+    if (!next || /[\u0000-\u001f\u007f\\]/.test(next)) return '';
+    try {
+      var url = new URL(next, window.location.origin);
+      if (url.origin !== window.location.origin) return '';
+      if (url.pathname.charAt(0) !== '/') return '';
+      return url.pathname + url.search + url.hash;
+    } catch (error) {
       return '';
     }
-    return next;
   }
 
   function currentNext() {
@@ -9856,6 +9863,7 @@
       var deleteForm = $('[data-settings-delete-form]', modal);
       var deleteSubmit = $('[data-settings-delete-submit]', modal);
       var deletePassword = $('[data-settings-delete-password]', modal);
+      var deleteCode = $('[data-settings-delete-code]', modal);
       var deleteConfirm = $('[data-settings-delete-confirm]', modal);
       function updateDeleteButton() {
         if (!deleteSubmit) return;
@@ -9900,7 +9908,11 @@
           try {
             await api('/api/account', {
               method: 'DELETE',
-              body: { password: deletePassword.value, confirm: 'DELETE' },
+              body: {
+                password: deletePassword.value,
+                confirm: 'DELETE',
+                code: deleteCode ? deleteCode.value : '',
+              },
             });
             try {
               window.localStorage.clear();

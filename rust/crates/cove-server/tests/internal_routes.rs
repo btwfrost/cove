@@ -83,11 +83,11 @@ async fn internal_peer_routes_match_node_auth_validation_and_local_state() {
     assert_eq!(status, StatusCode::NOT_FOUND, "proxied request refused");
 
     // Online, voice and health snapshots read the local hub.
-    let (tx_a, mut rx_a) = tokio::sync::mpsc::unbounded_channel();
-    let (tx_b, _rx_b) = tokio::sync::mpsc::unbounded_channel();
-    let (tx_keep, mut rx_keep) = tokio::sync::mpsc::unbounded_channel();
-    let (tx_drop, mut rx_drop) = tokio::sync::mpsc::unbounded_channel();
-    let (tx_other, mut rx_other) = tokio::sync::mpsc::unbounded_channel();
+    let (tx_a, mut rx_a) = tokio::sync::mpsc::channel(64);
+    let (tx_b, _rx_b) = tokio::sync::mpsc::channel(64);
+    let (tx_keep, mut rx_keep) = tokio::sync::mpsc::channel(64);
+    let (tx_drop, mut rx_drop) = tokio::sync::mpsc::channel(64);
+    let (tx_other, mut rx_other) = tokio::sync::mpsc::channel(64);
     state.realtime_hub().register("u1", tx_a);
     state.realtime_hub().register("u2", tx_b);
     state
@@ -263,7 +263,7 @@ async fn internal_peer_routes_match_node_auth_validation_and_local_state() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body, json!({ "error": "bad user" }));
 
-    let (tx_b2, mut rx_b2) = tokio::sync::mpsc::unbounded_channel();
+    let (tx_b2, mut rx_b2) = tokio::sync::mpsc::channel(64);
     state
         .realtime_hub()
         .register_with_token("u5", tx_b2, Some("session-token".to_string()));

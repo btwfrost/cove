@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { one, run } from './db.mjs';
+import { one, run, tx } from './db.mjs';
 import { DONATION_AMOUNTS, SHOWN_PLANS } from '../shared/publicContent.js';
 
 /**
@@ -326,13 +326,44 @@ export async function confirmCheckout({ user, sessionId }) {
     error.status = 400;
     throw error;
   }
-  if (session?.status !== 'complete' && session?.payment_status !== 'paid') {
+  if (
+    session?.status !== 'complete' ||
+    !['paid', 'no_payment_required'].includes(session?.payment_status)
+  ) {
     const error = new Error('The payment is not complete yet.');
     error.status = 400;
     throw error;
   }
+  if (session?.mode !== 'subscription') {
+    const error = new Error('That checkout is not a plan.');
+    error.status = 400;
+    throw error;
+  }
+  const subscriptionId =
+    typeof session?.subscription === 'string' && /^[A-Za-z0-9_]+$/.test(session.subscription)
+      ? session.subscription
+      : '';
+  if (!subscriptionId) {
+    const error = new Error('That checkout has no subscription.');
+    error.status = 400;
+    throw error;
+  }
+  const subscription = await stripeGet(
+    `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`,
+  );
+  if (!['active', 'trialing', 'past_due'].includes(String(subscription?.status))) {
+    const error = new Error('That subscription is no longer active.');
+    error.status = 409;
+    throw error;
+  }
+  const subscriptionOwner = String(subscription?.metadata?.cove_user_id ?? '');
+  if (subscriptionOwner && subscriptionOwner !== user.id) {
+    const error = new Error('That checkout belongs to another account.');
+    error.status = 403;
+    throw error;
+  }
   const plan = PLANS[session.metadata?.cove_plan] ? session.metadata.cove_plan : 'plus';
-  await grantBusiness(user.id, plan, session.customer, session.subscription);
+  await grantBusiness(user.id, plan, session.customer, subscriptionId);
   return { kind, plan };
 }
 
@@ -397,7 +428,7 @@ export function verifyStripeSignature(rawBody, header, secret) {
   if (!Number.isFinite(age) || age > 300) return false;
   const expected = crypto
     .createHmac('sha256', secret)
-    .update(`${timestamp}.${rawBody.toString('utf8')}`)
+    .update(Buffer.concat([Buffer.from(`${timestamp}.`), rawBody]))
     .digest('hex');
   const left = Buffer.from(expected, 'hex');
   return signatures.some((value) => {
@@ -406,70 +437,111 @@ export function verifyStripeSignature(rawBody, header, secret) {
   });
 }
 
-async function grantBusiness(userId, plan, customerId, subscriptionId) {
+function eventTimeMs(value) {
+  const at = Number(value);
+  return Number.isFinite(at) && at > 0 ? at : 0;
+}
+
+async function grantBusiness(userId, plan, customerId, subscriptionId, eventAtMs = null) {
   if (!userId) return;
+  const at = eventTimeMs(eventAtMs);
   await run(
     `UPDATE users
         SET plan = $1,
             stripe_customer_id = COALESCE($2, stripe_customer_id),
-            stripe_subscription_id = COALESCE($3, stripe_subscription_id)
-      WHERE id = $4`,
-    [PLANS[plan] ? plan : 'free', customerId || null, subscriptionId || null, userId],
+            stripe_subscription_id = COALESCE($3, stripe_subscription_id),
+            stripe_subscription_event_at = GREATEST(stripe_subscription_event_at, $5::bigint)
+      WHERE id = $4
+        AND ($5::bigint = 0 OR stripe_subscription_event_at = 0 OR stripe_subscription_event_at < $5::bigint)`,
+    [PLANS[plan] ? plan : 'free', customerId || null, subscriptionId || null, userId, at],
   );
 }
 
-async function applySubscription(object, deleted = false) {
+async function applySubscription(object, deleted = false, eventAtMs = null) {
   const userId = object?.metadata?.cove_user_id ?? null;
   const customerId = object?.customer ?? null;
-  let account = null;
-  if (userId) {
-    account = await one('SELECT id, plan, stripe_subscription_id FROM users WHERE id = $1', [userId]);
-  }
-  if (!account && customerId) {
-    account = await one(
-      'SELECT id, plan, stripe_subscription_id FROM users WHERE stripe_customer_id = $1',
-      [customerId],
+  const eventAt = eventTimeMs(eventAtMs);
+  await tx(async (client) => {
+    let account = null;
+    if (userId) {
+      const result = await client.query(
+        `SELECT id, plan, stripe_subscription_id,
+                COALESCE(stripe_subscription_event_at, 0)::bigint AS event_at
+           FROM users WHERE id = $1 FOR UPDATE`,
+        [userId],
+      );
+      account = result.rows[0] ?? null;
+    }
+    if (!account && customerId) {
+      const result = await client.query(
+        `SELECT id, plan, stripe_subscription_id,
+                COALESCE(stripe_subscription_event_at, 0)::bigint AS event_at
+           FROM users WHERE stripe_customer_id = $1 FOR UPDATE`,
+        [customerId],
+      );
+      account = result.rows[0] ?? null;
+    }
+    if (!account) return;
+    // Ignore an older subscription that still sends events after a replacement.
+    // It must not downgrade or overwrite the subscription the account uses now.
+    if (
+      account.stripe_subscription_id &&
+      object?.id &&
+      account.stripe_subscription_id !== object.id
+    ) {
+      return;
+    }
+    const lastEventAt = Number(account.event_at) || 0;
+    if (eventAt === 0 && lastEventAt > 0 && !account.stripe_subscription_id) return;
+    if (eventAt > 0 && lastEventAt > eventAt) return;
+    // Stripe event times are whole seconds, so a stale update can share the
+    // delete timestamp. Do not let it reactivate a canceled subscription.
+    if (
+      eventAt > 0 &&
+      !deleted &&
+      lastEventAt > 0 &&
+      lastEventAt === eventAt &&
+      !account.stripe_subscription_id
+    ) {
+      return;
+    }
+    const active = !deleted && ['active', 'trialing', 'past_due'].includes(String(object?.status));
+    const plan = active && PLANS[object?.metadata?.cove_plan] ? object.metadata.cove_plan : 'free';
+    // Stripe moved the billing period onto each subscription item in its
+    // 2025-03-31 API. Keep the old top-level field as a fallback for older events.
+    const renews = Number(
+      object?.items?.data?.[0]?.current_period_end ?? object?.current_period_end,
     );
-  }
-  if (!account) return;
-  // Ignore an older subscription that still sends events after a replacement.
-  // It must not downgrade or overwrite the subscription the account uses now.
-  if (
-    account.stripe_subscription_id &&
-    object?.id &&
-    account.stripe_subscription_id !== object.id
-  ) {
-    return;
-  }
-  const active = !deleted && ['active', 'trialing', 'past_due'].includes(String(object?.status));
-  const plan = active && PLANS[object?.metadata?.cove_plan] ? object.metadata.cove_plan : 'free';
-  // Stripe moved the billing period onto each subscription item in its
-  // 2025-03-31 API. Keep the old top-level field as a fallback for older events.
-  const renews = Number(
-    object?.items?.data?.[0]?.current_period_end ?? object?.current_period_end,
-  );
-  await run(
-    `UPDATE users
-        SET plan = $1,
-            stripe_customer_id = COALESCE($2, stripe_customer_id),
-            stripe_subscription_id = $3,
-            plan_renews_at = $4
-      WHERE id = $5`,
-    [
-      plan,
-      customerId,
-      active ? object.id : null,
-      Number.isFinite(renews) && renews > 0 ? renews * 1000 : null,
-      account.id,
-    ],
-  );
+    await client.query(
+      `UPDATE users
+          SET plan = $1,
+              stripe_customer_id = COALESCE($2, stripe_customer_id),
+              stripe_subscription_id = $3,
+              plan_renews_at = $4,
+              stripe_subscription_event_at = GREATEST(stripe_subscription_event_at, $6::bigint)
+        WHERE id = $5`,
+      [
+        plan,
+        customerId,
+        active ? object.id : null,
+        Number.isFinite(renews) && renews > 0 ? renews * 1000 : null,
+        account.id,
+        eventAt,
+      ],
+    );
+  });
 }
 
-async function handleEvent(event) {
+async function handleEvent(event, eventAtMs = null) {
+  if (String(process.env.NODE_ENV ?? '') === 'production' && event?.livemode !== true) {
+    return;
+  }
   const object = event?.data?.object ?? {};
   if (event?.type === 'checkout.session.completed') {
     const kind = object?.metadata?.cove_kind;
-    if (kind === 'donation') {
+    const mode = String(object?.mode ?? '');
+    const paymentStatus = String(object?.payment_status ?? '');
+    if (kind === 'donation' && mode === 'payment' && paymentStatus === 'paid') {
       await run(
         `INSERT INTO donations (session_id, user_id, amount_cents, currency, status, created_at)
          VALUES ($1, $2, $3, $4, $5, $6)
@@ -483,23 +555,42 @@ async function handleEvent(event) {
           Date.now(),
         ],
       );
-    } else if (kind === 'subscription') {
-      await grantBusiness(
-        object.metadata?.cove_user_id,
-        object.metadata?.cove_plan,
-        object.customer,
-        object.subscription,
-      );
+    } else if (
+      kind === 'subscription' &&
+      mode === 'subscription' &&
+      ['paid', 'no_payment_required'].includes(paymentStatus)
+    ) {
+      const userId = String(object.metadata?.cove_user_id ?? '');
+      const subscriptionId =
+        typeof object.subscription === 'string' && /^[A-Za-z0-9_]+$/.test(object.subscription)
+          ? object.subscription
+          : '';
+      if (userId && subscriptionId) {
+        const subscription = await stripeGet(
+          `/v1/subscriptions/${encodeURIComponent(subscriptionId)}`,
+        );
+        const status = String(subscription?.status ?? '');
+        const owner = String(subscription?.metadata?.cove_user_id ?? '');
+        if (['active', 'trialing', 'past_due'].includes(status) && (!owner || owner === userId)) {
+          await grantBusiness(
+            userId,
+            object.metadata?.cove_plan,
+            object.customer,
+            subscriptionId,
+            eventAtMs,
+          );
+        }
+      }
     }
   }
   if (
     event?.type === 'customer.subscription.created' ||
     event?.type === 'customer.subscription.updated'
   ) {
-    await applySubscription(object);
+    await applySubscription(object, false, eventAtMs);
   }
   if (event?.type === 'customer.subscription.deleted') {
-    await applySubscription(object, true);
+    await applySubscription(object, true, eventAtMs);
   }
 }
 
@@ -538,8 +629,9 @@ export async function stripeWebhook(req, res) {
     res.json({ received: true });
     return;
   }
+  const eventAtMs = eventTimeMs(Number(event?.created) * 1000);
   try {
-    await handleEvent(event);
+    await handleEvent(event, eventAtMs);
     await run(
       'INSERT INTO stripe_events (id, type, created_at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING',
       [id, String(event.type ?? ''), Date.now()],

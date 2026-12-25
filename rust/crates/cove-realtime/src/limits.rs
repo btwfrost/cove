@@ -3,7 +3,7 @@
 
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub const MAX_SOCKETS_PER_USER: usize = 20;
 pub const MAX_SOCKETS_PER_IP: usize = 100;
@@ -36,9 +36,41 @@ pub struct Limits {
     inner: Mutex<LimitInner>,
 }
 
+/// Holds one counted socket slot and gives it back when the task ends.
+pub struct SocketSlot {
+    limits: Arc<Limits>,
+    user_id: String,
+    ip: String,
+}
+
+impl Drop for SocketSlot {
+    fn drop(&mut self) {
+        self.limits.unregister_socket(&self.user_id, &self.ip);
+    }
+}
+
 impl Limits {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Atomically checks both caps and takes the slot, so concurrent
+    /// handshakes cannot all pass the same free place.
+    pub fn try_reserve_socket(self: &Arc<Self>, user_id: &str, ip: &str) -> Option<SocketSlot> {
+        let mut inner = self.lock();
+        let user_count = inner.by_user.get(user_id).copied().unwrap_or(0);
+        let ip_count = inner.by_ip.get(ip).copied().unwrap_or(0);
+        if user_count >= MAX_SOCKETS_PER_USER || ip_count >= MAX_SOCKETS_PER_IP {
+            return None;
+        }
+        *inner.by_user.entry(user_id.to_string()).or_insert(0) += 1;
+        *inner.by_ip.entry(ip.to_string()).or_insert(0) += 1;
+        inner.live += 1;
+        Some(SocketSlot {
+            limits: Arc::clone(self),
+            user_id: user_id.to_string(),
+            ip: ip.to_string(),
+        })
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, LimitInner> {
@@ -123,6 +155,7 @@ pub struct SocketWindow {
     rtc_messages: u32,
 }
 
+#[derive(Clone, Copy)]
 pub enum FrameVerdict {
     Allow,
     DropFrame,
@@ -206,6 +239,24 @@ mod tests {
         fn by_user_len_for_test(&self) -> usize {
             self.lock().by_user.len()
         }
+    }
+
+    #[test]
+    fn socket_reservations_are_atomic_and_release_on_drop() {
+        let limits = Arc::new(Limits::new());
+        let mut slots = Vec::new();
+        for _ in 0..MAX_SOCKETS_PER_USER {
+            slots.push(
+                limits
+                    .try_reserve_socket("u1", "1.1.1.1")
+                    .expect("free slot"),
+            );
+        }
+        assert!(limits.try_reserve_socket("u1", "1.1.1.1").is_none());
+        assert_eq!(limits.connection_count(), MAX_SOCKETS_PER_USER);
+        slots.pop();
+        assert_eq!(limits.connection_count(), MAX_SOCKETS_PER_USER - 1);
+        assert!(limits.try_reserve_socket("u1", "1.1.1.1").is_some());
     }
 
     #[test]

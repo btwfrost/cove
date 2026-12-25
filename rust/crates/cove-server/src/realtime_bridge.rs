@@ -583,7 +583,7 @@ mod tests {
     #[test]
     fn broadcast_helpers_need_only_a_shared_hub_without_db() {
         let state = AppState::new("test", None, None);
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(64);
         state.realtime_hub().register("u1", tx);
         send_to_user(&state, "u1", &serde_json::json!({ "type": "ping" }));
         assert_eq!(
@@ -663,8 +663,8 @@ mod tests {
         .expect("insert channel");
 
         let state = AppState::new("test", Some(pool), None);
-        let (owner_tx, mut owner_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (member_tx, mut member_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (owner_tx, mut owner_rx) = tokio::sync::mpsc::channel(64);
+        let (member_tx, mut member_rx) = tokio::sync::mpsc::channel(64);
         state.realtime_hub().register(&owner_id, owner_tx);
         state.realtime_hub().register(&member_id, member_tx);
         let payload = serde_json::json!({
@@ -766,13 +766,13 @@ mod tests {
         id
     }
 
-    fn watch(state: &AppState, user_id: &str) -> tokio::sync::mpsc::UnboundedReceiver<Value> {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    fn watch(state: &AppState, user_id: &str) -> tokio::sync::mpsc::Receiver<Value> {
+        let (tx, rx) = tokio::sync::mpsc::channel(64);
         state.realtime_hub().register(user_id, tx);
         rx
     }
 
-    fn take_all(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Value>) -> Vec<Value> {
+    fn take_all(rx: &mut tokio::sync::mpsc::Receiver<Value>) -> Vec<Value> {
         let mut out = Vec::new();
         while let Ok(value) = rx.try_recv() {
             out.push(value);
@@ -1022,7 +1022,7 @@ mod tests {
             .expect("create bot session");
 
         let mut owner_rx = watch(&state, &owner);
-        let (bot_tx, mut bot_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (bot_tx, mut bot_rx) = tokio::sync::mpsc::channel(64);
         state
             .realtime_hub()
             .register_with(&bot_user, bot_tx, None, true);

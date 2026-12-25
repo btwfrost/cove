@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use sqlx::postgres::{PgPool, PgPoolOptions};
 use std::net::SocketAddr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tokio::sync::mpsc::UnboundedReceiver;
+use tokio::sync::mpsc::Receiver;
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -140,7 +140,7 @@ async fn bot_send(
 }
 
 async fn next_frame(
-    rx: &mut UnboundedReceiver<Value>,
+    rx: &mut Receiver<Value>,
     label: &str,
     predicate: impl Fn(&Value) -> bool,
 ) -> Value {
@@ -158,7 +158,7 @@ async fn next_frame(
 }
 
 async fn next_dispatch(
-    rx: &mut UnboundedReceiver<Value>,
+    rx: &mut Receiver<Value>,
     event: &str,
     label: &str,
     predicate: impl Fn(&Value) -> bool,
@@ -328,8 +328,8 @@ async fn bot_commands_components_and_modals_follow_node_contract() {
     .execute(&pool)
     .await
     .expect("insert gateway session");
-    let (bot_tx, mut bot_rx) = tokio::sync::mpsc::unbounded_channel();
-    let (owner_tx, mut owner_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (bot_tx, mut bot_rx) = tokio::sync::mpsc::channel(64);
+    let (owner_tx, mut owner_rx) = tokio::sync::mpsc::channel(64);
     state.realtime_hub().register(&bot_id, bot_tx);
     state.realtime_hub().register(&owner.id, owner_tx);
 

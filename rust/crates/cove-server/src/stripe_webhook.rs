@@ -93,10 +93,9 @@ pub(crate) fn verify_stripe_signature(
     let Some(mut mac) = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).ok() else {
         return false;
     };
-    let raw_text = String::from_utf8_lossy(raw_body);
     mac.update(timestamp.as_bytes());
     mac.update(b".");
-    mac.update(raw_text.as_bytes());
+    mac.update(raw_body);
     let expected = mac.finalize().into_bytes();
     signatures.iter().any(|value| {
         // Node Buffer.from(value, 'hex') reads hex pairs and stops at the
@@ -197,28 +196,50 @@ fn webhook_failed(db_error: sqlx::Error) -> Response {
     error(StatusCode::INTERNAL_SERVER_ERROR, "Webhook failed.")
 }
 
+fn stale_subscription_event(
+    last_event_at: i64,
+    current_subscription: Option<&str>,
+    event_at: Option<i64>,
+    deleted: bool,
+) -> bool {
+    let Some(at) = event_at.filter(|at| *at > 0) else {
+        return false;
+    };
+    if last_event_at > at {
+        return true;
+    }
+    // Stripe event times are whole seconds, so a stale update can share the
+    // delete timestamp. Do not let it reactivate a canceled subscription.
+    !deleted && last_event_at > 0 && last_event_at == at && current_subscription.is_none()
+}
+
 async fn grant_business(
     pool: &PgPool,
     user_id: Option<&str>,
     plan: Option<&Value>,
     customer_id: Option<String>,
     subscription_id: Option<String>,
+    event_at: Option<i64>,
 ) -> Result<(), sqlx::Error> {
     let Some(user_id) = user_id.filter(|value| !value.is_empty()) else {
         return Ok(());
     };
     let plan = known_plan(plan).unwrap_or("free");
+    let at = event_at.filter(|at| *at > 0).unwrap_or(0);
     sqlx::query(
         "UPDATE users
             SET plan = $1,
                 stripe_customer_id = COALESCE($2, stripe_customer_id),
-                stripe_subscription_id = COALESCE($3, stripe_subscription_id)
-          WHERE id = $4",
+                stripe_subscription_id = COALESCE($3, stripe_subscription_id),
+                stripe_subscription_event_at = GREATEST(stripe_subscription_event_at, $5::bigint)
+          WHERE id = $4
+            AND ($5::bigint = 0 OR stripe_subscription_event_at = 0 OR stripe_subscription_event_at < $5::bigint)",
     )
     .bind(plan)
     .bind(customer_id)
     .bind(subscription_id)
     .bind(user_id)
+    .bind(at)
     .execute(pool)
     .await?;
     Ok(())
@@ -228,6 +249,7 @@ async fn apply_subscription(
     pool: &PgPool,
     object: &Value,
     deleted: bool,
+    event_at: Option<i64>,
 ) -> Result<(), sqlx::Error> {
     let metadata = object.get("metadata");
     let raw_user = metadata.and_then(|value| value.get("cove_user_id"));
@@ -237,40 +259,60 @@ async fn apply_subscription(
         None
     };
     let customer_id = nullable_text(object.get("customer"));
-    let mut account: Option<(String, Option<String>, Option<String>)> = None;
+    let mut tx = pool.begin().await?;
+    let mut account: Option<(String, Option<String>, Option<String>, i64)> = None;
     if let Some(user_id) = user_id.as_deref() {
-        let row = sqlx::query("SELECT id, plan, stripe_subscription_id FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_optional(pool)
-            .await?;
+        let row = sqlx::query(
+            "SELECT id, plan, stripe_subscription_id,
+                    COALESCE(stripe_subscription_event_at, 0)::bigint AS event_at
+               FROM users WHERE id = $1 FOR UPDATE",
+        )
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
         account = row.map(|row| {
             (
                 row.get("id"),
                 row.get("plan"),
                 row.get("stripe_subscription_id"),
+                row.get("event_at"),
             )
         });
     }
     if account.is_none() {
         if let Some(customer) = customer_id.as_deref().filter(|value| !value.is_empty()) {
             let row = sqlx::query(
-                "SELECT id, plan, stripe_subscription_id FROM users WHERE stripe_customer_id = $1",
+                "SELECT id, plan, stripe_subscription_id,
+                        COALESCE(stripe_subscription_event_at, 0)::bigint AS event_at
+                   FROM users WHERE stripe_customer_id = $1 FOR UPDATE",
             )
             .bind(customer)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?;
             account = row.map(|row| {
                 (
                     row.get("id"),
                     row.get("plan"),
                     row.get("stripe_subscription_id"),
+                    row.get("event_at"),
                 )
             });
         }
     }
-    let Some((account_id, _plan, current_subscription)) = account else {
+    let Some((account_id, _plan, current_subscription, last_event_at)) = account else {
         return Ok(());
     };
+    if event_at.unwrap_or(0) == 0 && last_event_at > 0 && current_subscription.is_none() {
+        return Ok(());
+    }
+    if stale_subscription_event(
+        last_event_at,
+        current_subscription.as_deref(),
+        event_at,
+        deleted,
+    ) {
+        return Ok(());
+    }
     // Ignore an older subscription that still sends events after a replacement.
     if let Some(object_id) = object.get("id").filter(|value| truthy(Some(value))) {
         match object_id {
@@ -331,7 +373,8 @@ async fn apply_subscription(
             SET plan = $1,
                 stripe_customer_id = COALESCE($2, stripe_customer_id),
                 stripe_subscription_id = $3,
-                plan_renews_at = $4
+                plan_renews_at = $4,
+                stripe_subscription_event_at = GREATEST(stripe_subscription_event_at, $6::bigint)
           WHERE id = $5",
     )
     .bind(plan)
@@ -339,12 +382,19 @@ async fn apply_subscription(
     .bind(subscription_id)
     .bind(renews_at)
     .bind(&account_id)
-    .execute(pool)
+    .bind(event_at.unwrap_or(0))
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 
 async fn handle_event(pool: &PgPool, event: &Value) -> Result<(), sqlx::Error> {
+    if std::env::var("NODE_ENV").as_deref() == Ok("production")
+        && event.get("livemode").and_then(Value::as_bool) != Some(true)
+    {
+        return Ok(());
+    }
     let object = event
         .get("data")
         .and_then(|data| data.get("object"))
@@ -352,12 +402,23 @@ async fn handle_event(pool: &PgPool, event: &Value) -> Result<(), sqlx::Error> {
         .cloned()
         .unwrap_or_else(|| json!({}));
     let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
+    let event_seconds = js_number(event.get("created"));
+    let event_at = if event_seconds.is_finite() && event_seconds > 0.0 {
+        Some((event_seconds * 1000.0) as i64)
+    } else {
+        None
+    };
     if event_type == "checkout.session.completed" {
         let kind = object
             .get("metadata")
             .and_then(|metadata| metadata.get("cove_kind"))
             .and_then(Value::as_str);
-        if kind == Some("donation") {
+        let mode = object.get("mode").and_then(Value::as_str).unwrap_or("");
+        let payment_status = object
+            .get("payment_status")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if kind == Some("donation") && mode == "payment" && payment_status == "paid" {
             let user_id = nullable_text(
                 object
                     .get("metadata")
@@ -382,7 +443,10 @@ async fn handle_event(pool: &PgPool, event: &Value) -> Result<(), sqlx::Error> {
             .bind(now_ms() as i64)
             .execute(pool)
             .await?;
-        } else if kind == Some("subscription") {
+        } else if kind == Some("subscription")
+            && mode == "subscription"
+            && matches!(payment_status, "paid" | "no_payment_required")
+        {
             let metadata = object.get("metadata");
             let user_id = metadata
                 .and_then(|value| value.get("cove_user_id"))
@@ -393,23 +457,61 @@ async fn handle_event(pool: &PgPool, event: &Value) -> Result<(), sqlx::Error> {
             let subscription = object
                 .get("subscription")
                 .filter(|value| truthy(Some(value)));
-            grant_business(
-                pool,
-                user_id.as_deref(),
-                plan_value,
-                nullable_text(customer),
-                nullable_text(subscription),
-            )
-            .await?;
+            let subscription = nullable_text(subscription).filter(|value| !value.is_empty());
+            if let Some(subscription) = subscription {
+                let valid_id = !subscription.is_empty()
+                    && subscription
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
+                let active = if valid_id {
+                    match crate::billing::stripe_get(&format!("/v1/subscriptions/{subscription}"))
+                        .await
+                    {
+                        Ok(row) => {
+                            let status_active = matches!(
+                                row.get("status").and_then(Value::as_str),
+                                Some("active" | "trialing" | "past_due")
+                            );
+                            let owner = row
+                                .get("metadata")
+                                .and_then(|value| value.get("cove_user_id"))
+                                .and_then(Value::as_str)
+                                .filter(|value| !value.is_empty());
+                            let owner_ok = match owner {
+                                Some(owner) => user_id.as_deref() == Some(owner),
+                                None => true,
+                            };
+                            status_active && owner_ok
+                        }
+                        Err(_) => {
+                            tracing::warn!("stripe checkout subscription lookup failed");
+                            false
+                        }
+                    }
+                } else {
+                    false
+                };
+                if active {
+                    grant_business(
+                        pool,
+                        user_id.as_deref(),
+                        plan_value,
+                        nullable_text(customer),
+                        Some(subscription),
+                        event_at,
+                    )
+                    .await?;
+                }
+            }
         }
     }
     if event_type == "customer.subscription.created"
         || event_type == "customer.subscription.updated"
     {
-        apply_subscription(pool, &object, false).await?;
+        apply_subscription(pool, &object, false, event_at).await?;
     }
     if event_type == "customer.subscription.deleted" {
-        apply_subscription(pool, &object, true).await?;
+        apply_subscription(pool, &object, true, event_at).await?;
     }
     Ok(())
 }
@@ -572,6 +674,58 @@ mod tests {
             secret,
             now
         ));
+    }
+
+    #[test]
+    fn signature_hashes_raw_non_utf8_bytes() {
+        let body = &[0x7b, 0xff, 0xfe, 0x7d];
+        let secret = "whsec_test_secret";
+        let now = 1_798_113_600_000u64;
+        let timestamp = (now / 1000).to_string();
+        let signature = sign(secret, &timestamp, body);
+        assert!(verify_stripe_signature(
+            body,
+            Some(&format!("t={timestamp},v1={signature}")),
+            secret,
+            now
+        ));
+        let lossy = String::from_utf8_lossy(body);
+        let text_body = format!("{}.", timestamp);
+        let mut mac = Hmac::<Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(text_body.as_bytes());
+        mac.update(lossy.as_bytes());
+        let lossy_signature: String = mac
+            .finalize()
+            .into_bytes()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert!(!verify_stripe_signature(
+            body,
+            Some(&format!("t={timestamp},v1={lossy_signature}")),
+            secret,
+            now
+        ));
+    }
+
+    #[test]
+    fn stale_subscription_events_are_rejected() {
+        assert!(stale_subscription_event(1000, None, Some(1000), false));
+        assert!(stale_subscription_event(
+            2000,
+            Some("sub"),
+            Some(1000),
+            false
+        ));
+        assert!(!stale_subscription_event(
+            1000,
+            Some("sub"),
+            Some(1000),
+            false
+        ));
+        assert!(!stale_subscription_event(1000, None, Some(1000), true));
+        assert!(stale_subscription_event(2000, None, Some(1000), true));
+        assert!(!stale_subscription_event(0, None, Some(1000), false));
     }
 
     #[test]

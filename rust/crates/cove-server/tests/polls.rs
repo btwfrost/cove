@@ -105,7 +105,7 @@ async fn send(
 }
 
 async fn next_frame(
-    rx: &mut tokio::sync::mpsc::UnboundedReceiver<Value>,
+    rx: &mut tokio::sync::mpsc::Receiver<Value>,
     label: &str,
     predicate: impl Fn(&Value) -> bool,
 ) -> Value {
@@ -164,8 +164,8 @@ async fn poll_create_and_vote_broadcast_public_counts_and_private_vote() {
     .await
     .expect("insert member");
 
-    let (owner_tx, mut owner_rx) = tokio::sync::mpsc::unbounded_channel();
-    let (member_tx, mut member_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (owner_tx, mut owner_rx) = tokio::sync::mpsc::channel(64);
+    let (member_tx, mut member_rx) = tokio::sync::mpsc::channel(64);
     state.realtime_hub().register(&owner.id, owner_tx);
     state.realtime_hub().register(&member.id, member_tx);
 

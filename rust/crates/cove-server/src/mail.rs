@@ -67,11 +67,12 @@ fn alert_transition(
 async fn post_alert_webhook(hook: &str, text: &str, state: &str) {
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_secs(3))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
     {
         Ok(client) => client,
-        Err(error) => {
-            tracing::error!("[mail] alert webhook failed: {error}");
+        Err(_) => {
+            tracing::error!("[mail] alert webhook failed: client setup");
             return;
         }
     };
@@ -83,7 +84,7 @@ async fn post_alert_webhook(hook: &str, text: &str, state: &str) {
     });
     match client.post(hook).json(&payload).send().await {
         Ok(_) => {}
-        Err(error) => tracing::error!("[mail] alert webhook failed: {error}"),
+        Err(error) => tracing::error!("[mail] alert webhook failed: {}", error.without_url()),
     }
 }
 
@@ -219,6 +220,7 @@ fn sender_ready_from_lists(
 async fn sender_active(config: &MailConfig) -> Option<bool> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_millis(SENDER_TIMEOUT_MS))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .ok()?;
     let base = brevo_api_base();
@@ -392,6 +394,7 @@ pub(crate) fn mail_configured() -> bool {
 
 fn debug_email() -> bool {
     std::env::var("COVE_EMAIL_DEBUG").as_deref() == Ok("1")
+        && std::env::var("NODE_ENV").as_deref() != Ok("production")
 }
 
 pub(crate) fn email_signup_on() -> bool {
@@ -521,6 +524,7 @@ async fn send_mail_at(
     });
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
+        .redirect(reqwest::redirect::Policy::none())
         .build();
     let result = match client {
         Ok(client) => {
@@ -562,7 +566,7 @@ async fn send_mail_at(
             }
         }
         Err(error) => {
-            tracing::warn!(%error, "Brevo request failed");
+            tracing::warn!(error = %error.without_url(), "Brevo request failed");
             record_send(pool, false, Some("The mail service did not answer.")).await;
             SendResult {
                 ok: false,

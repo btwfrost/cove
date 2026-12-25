@@ -353,13 +353,39 @@ fn site_origin() -> String {
         .to_string()
 }
 
+#[cfg(test)]
 fn origin_allowed(origin: &str, host: &str, site_origin: &str) -> bool {
+    origin_allowed_for_scheme(origin, host, site_origin, None)
+}
+
+fn origin_allowed_for_scheme(
+    origin: &str,
+    host: &str,
+    site_origin: &str,
+    expected_scheme: Option<&str>,
+) -> bool {
     if !site_origin.is_empty() && origin == site_origin {
         return true;
     }
     let Ok(parsed) = Url::parse(origin) else {
         return false;
     };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return false;
+    }
+    if let Some(expected) = expected_scheme {
+        if parsed.scheme() != expected {
+            return false;
+        }
+    }
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || (parsed.path() != "/" && !parsed.path().is_empty())
+        || parsed.query().is_some()
+        || parsed.fragment().is_some()
+    {
+        return false;
+    }
     let Some(hostname) = parsed.host_str() else {
         return false;
     };
@@ -393,17 +419,21 @@ pub(crate) async fn origin_guard(request: Request, next: Next) -> Response {
     let origin = header_string(headers, "origin");
     if !origin.is_empty() {
         let host = header_string(headers, "host");
-        if !origin_allowed(&origin, &host, &site_origin()) {
+        let forwarded_proto = header_string(headers, "x-forwarded-proto")
+            .split(',')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .to_ascii_lowercase();
+        let expected_scheme = matches!(forwarded_proto.as_str(), "http" | "https")
+            .then_some(forwarded_proto.as_str());
+        if !origin_allowed_for_scheme(&origin, &host, &site_origin(), expected_scheme) {
             return error(StatusCode::FORBIDDEN, "Cross-site request blocked.");
         }
         return next.run(request).await;
     }
     let fetch_site = header_string(headers, "sec-fetch-site");
-    if !fetch_site.is_empty()
-        && fetch_site != "same-origin"
-        && fetch_site != "same-site"
-        && fetch_site != "none"
-    {
+    if !fetch_site.is_empty() && fetch_site != "same-origin" && fetch_site != "none" {
         return error(StatusCode::FORBIDDEN, "Cross-site request blocked.");
     }
     next.run(request).await

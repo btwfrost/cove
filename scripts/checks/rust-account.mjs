@@ -310,18 +310,19 @@ async function compareTwoFactorLogin(nodePort, rustPort) {
   assert.deepEqual(rustBad.body, nodeBad.body, 'wrong 2FA code JSON matches Node');
   assert.equal(headerValue(rustBad.headers, 'set-cookie'), headerValue(nodeBad.headers, 'set-cookie'));
 
-  const [nodeDone, rustDone] = await Promise.all([
-    requestApi(nodePort, '/api/auth/2fa', {
-      method: 'POST',
-      headers: requestHeaders,
-      body: JSON.stringify({ challenge: nodeStart.body.challenge, code: codeFor(twoFactorSecret) }),
-    }),
-    requestApi(rustPort, '/api/auth/2fa', {
-      method: 'POST',
-      headers: requestHeaders,
-      body: JSON.stringify({ challenge: rustStart.body.challenge, code: codeFor(twoFactorSecret) }),
-    }),
-  ]);
+  // Both servers share one account, and a TOTP step is single-use. Use the
+  // current step for Node, then the next step for Rust, in order.
+  const twoFactorNow = Date.now();
+  const nodeDone = await requestApi(nodePort, '/api/auth/2fa', {
+    method: 'POST',
+    headers: requestHeaders,
+    body: JSON.stringify({ challenge: nodeStart.body.challenge, code: codeFor(twoFactorSecret, twoFactorNow) }),
+  });
+  const rustDone = await requestApi(rustPort, '/api/auth/2fa', {
+    method: 'POST',
+    headers: requestHeaders,
+    body: JSON.stringify({ challenge: rustStart.body.challenge, code: codeFor(twoFactorSecret, twoFactorNow + 30_000) }),
+  });
   assert.equal(rustDone.status, nodeDone.status, '2FA code status matches Node');
   assert.equal(nodeDone.status, 200, `Node 2FA code failed: ${JSON.stringify(nodeDone.body)}`);
   assert.deepEqual(rustDone.body, nodeDone.body, '2FA code JSON differs from Node');
@@ -1137,10 +1138,12 @@ async function compareSettingsFlows(nodePort, rustPort, cleanupUsernames, stamp)
     const row = await client.query('SELECT totp_enabled FROM users WHERE id = $1', [user.id]);
     assert.equal(row.rows[0].totp_enabled, true);
   }
+  // The enable code is single-use, so disable uses the next time step (still
+  // inside the accepted +1 step window).
   await both(
     'settings 2FA disable',
-    postJson(nodePort, '/api/2fa/disable', { password, code: codeFor(nodeSetup.body.secret) }, { cookie: nodeTwofa.cookie }),
-    postJson(rustPort, '/api/2fa/disable', { password, code: codeFor(rustSetup.body.secret) }, { cookie: rustTwofa.cookie }),
+    postJson(nodePort, '/api/2fa/disable', { password, code: codeFor(nodeSetup.body.secret, Date.now() + 30_000) }, { cookie: nodeTwofa.cookie }),
+    postJson(rustPort, '/api/2fa/disable', { password, code: codeFor(rustSetup.body.secret, Date.now() + 30_000) }, { cookie: rustTwofa.cookie }),
   );
   for (const user of [nodeTwofa, rustTwofa]) {
     const row = await client.query(

@@ -66,6 +66,12 @@ try {
           AND column_name IN ('suspended_at', 'suspended_until', 'suspension_reason', 'suspended_by')`,
     );
     note(columns.rowCount === 4, 'the safety columns exist in users', `${columns.rowCount}/4`);
+    const guardColumns = await fresh.query(
+      `SELECT column_name FROM information_schema.columns
+        WHERE table_name = 'users'
+          AND column_name IN ('totp_last_step', 'stripe_subscription_event_at')`,
+    );
+    note(guardColumns.rowCount === 2, 'the audit guard columns exist in users', `${guardColumns.rowCount}/2`);
     const audit = await fresh.query("SELECT to_regclass('operator_audit') AS name");
     note(Boolean(audit.rows[0]?.name), 'operator_audit table exists');
     const schemaTables = (
@@ -123,9 +129,14 @@ try {
     note(!before.rows[0]?.name, 'an old database starts without a migration record');
     const applied = await applyMigrations(upgrade);
     note(applied === migrations.length, 'an old database upgrades with every migration', `${applied}/${migrations.length}`);
-    const row = await upgrade.query("SELECT username, suspended_at FROM users WHERE id = 'mig-user'");
+    const row = await upgrade.query(
+      "SELECT username, suspended_at, totp_last_step, stripe_subscription_event_at FROM users WHERE id = 'mig-user'",
+    );
     note(
-      row.rows[0]?.username === 'mig_user' && row.rows[0]?.suspended_at === null,
+      row.rows[0]?.username === 'mig_user' &&
+        row.rows[0]?.suspended_at === null &&
+        row.rows[0]?.totp_last_step === null &&
+        Number(row.rows[0]?.stripe_subscription_event_at) === 0,
       'existing rows survive the upgrade',
     );
   } finally {

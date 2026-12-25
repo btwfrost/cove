@@ -59,7 +59,7 @@ pub(crate) async fn permissions_for(
     let row: Option<(String, Option<i64>)> = sqlx::query_as(
         "SELECT gm.role,
                 COALESCE((
-                  SELECT SUM(r.permissions)::bigint
+                  SELECT bit_or(r.permissions)::bigint
                     FROM guild_member_roles mr
                     JOIN guild_roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
                    WHERE mr.guild_id = gm.guild_id AND mr.user_id = gm.user_id

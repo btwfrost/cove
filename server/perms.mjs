@@ -135,7 +135,7 @@ async function loadPermissions(guildId, userId) {
   const member = await one(
     `SELECT gm.role,
             COALESCE((
-              SELECT SUM(r.permissions)::int
+              SELECT bit_or(r.permissions)::int
                 FROM guild_member_roles mr
                 JOIN guild_roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
                WHERE mr.guild_id = gm.guild_id AND mr.user_id = gm.user_id

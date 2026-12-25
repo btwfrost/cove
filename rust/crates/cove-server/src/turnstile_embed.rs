@@ -17,7 +17,23 @@ use axum::Router;
 const EMBED_CSP: &str = "default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'unsafe-inline'; img-src 'self' data:; connect-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; base-uri 'none'; form-action 'none'; frame-ancestors 'self' file: http://tauri.localhost https://tauri.localhost tauri://localhost";
 const EMBED_JS: &str = include_str!("../../../../public/turnstile-embed.js");
 
+fn escape_attr(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 fn page_html(key: &str) -> String {
+    let key = escape_attr(key);
     format!(
         r#"<!doctype html>
 <html lang="en">

@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha512};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 use url::Url;
 
@@ -570,7 +571,7 @@ pub fn parse_session_cookie(raw: &str, now_ms: i64) -> Option<SessionCookie> {
             "max-age" => {
                 if let Ok(seconds) = rest.parse::<i64>() {
                     if seconds > 0 {
-                        expires_at_ms = now_ms + seconds * 1000;
+                        expires_at_ms = now_ms.saturating_add(seconds.saturating_mul(1000));
                     }
                 }
             }
@@ -1143,8 +1144,15 @@ fn write_staged_installer(
 ) -> Result<PathBuf, String> {
     let dir = user_data.join("updates");
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
+    static UPDATE_PART_SEQ: AtomicU64 = AtomicU64::new(0);
     let target = dir.join(&plan.file_name);
-    let part = target.with_extension("exe.part");
+    let sequence = UPDATE_PART_SEQ.fetch_add(1, Ordering::Relaxed);
+    let part = dir.join(format!(
+        ".{}.{}.{}.part",
+        plan.file_name,
+        std::process::id(),
+        sequence
+    ));
     std::fs::write(&part, bytes).map_err(|error| error.to_string())?;
     if let Err(error) = std::fs::rename(&part, &target) {
         let _ = std::fs::remove_file(&part);

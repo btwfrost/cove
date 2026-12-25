@@ -35,27 +35,76 @@ const CLOUDFLARE_RANGES = [
   '2c0f:f248::/32',
 ];
 
+function parse4(text) {
+  const parts = String(text).split('.');
+  if (parts.length !== 4) return null;
+  const bytes = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/.test(part)) return null;
+    const value = Number(part);
+    if (!Number.isInteger(value) || value < 0 || value > 255) return null;
+    bytes.push(value);
+  }
+  return bytes;
+}
+
 function parse(address) {
   if (!address) return null;
-  const plain = String(address).trim().replace(/^\[/, '').replace(/\]$/, '');
-  const bare = plain.includes(':') ? plain.split('%')[0] : plain;
-  if (bare.includes(':')) {
-    const groups = bare.split(':');
-    if (groups.some((group) => group.length > 4)) return null;
-    const bytes = [];
-    for (let i = 0; i < 8; i += 1) {
-      const value = groups[i] ? parseInt(groups[i], 16) : 0;
-      if (Number.isNaN(value)) return null;
-      bytes.push((value >> 8) & 0xff, value & 0xff);
-    }
-    return bytes;
+  let text = String(address).trim();
+  if (text.startsWith('[')) {
+    const end = text.indexOf(']');
+    if (end < 0) return null;
+    text = text.slice(1, end);
   }
-  const parts = bare.split('.');
-  if (parts.length !== 4) return null;
-  return parts.map((part) => {
-    const value = Number(part);
-    return Number.isInteger(value) && value >= 0 && value <= 255 ? value : NaN;
-  });
+  const zone = text.indexOf('%');
+  if (zone >= 0) text = text.slice(0, zone);
+  if (!text) return null;
+  if (!text.includes(':')) return parse4(text);
+  if (text.includes('.')) {
+    const colon = text.lastIndexOf(':');
+    if (colon < 0) return null;
+    const tail = parse4(text.slice(colon + 1));
+    if (!tail) return null;
+    const high = ((tail[0] << 8) | tail[1]).toString(16);
+    const low = ((tail[2] << 8) | tail[3]).toString(16);
+    text = `${text.slice(0, colon + 1)}${high}:${low}`;
+  }
+  const halves = text.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - left.length - right.length;
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return null;
+  const groups = [...left, ...Array(halves.length === 2 ? missing : 0).fill('0'), ...right];
+  if (groups.length !== 8) return null;
+  const bytes = [];
+  for (const group of groups) {
+    if (!/^[0-9a-fA-F]{1,4}$/.test(group)) return null;
+    const value = parseInt(group, 16);
+    bytes.push((value >> 8) & 0xff, value & 0xff);
+  }
+  return bytes;
+}
+
+/** Loopback, private and link-local peers can be trusted proxy hops. */
+export function isTrustedProxyPeer(address) {
+  const bytes = parse(address);
+  if (!bytes) return false;
+  if (bytes.length === 4) {
+    const [a, b] = bytes;
+    return (
+      a === 127 ||
+      a === 10 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254)
+    );
+  }
+  if (bytes.slice(0, 10).every((byte) => byte === 0) && bytes[10] === 0xff && bytes[11] === 0xff) {
+    return isTrustedProxyPeer(bytes.slice(12).join('.'));
+  }
+  if (bytes.slice(0, 15).every((byte) => byte === 0) && bytes[15] === 1) return true;
+  return (bytes[0] & 0xfe) === 0xfc || (bytes[0] === 0xfe && (bytes[1] & 0xc0) === 0x80);
 }
 
 function inRange(address, range) {
@@ -93,16 +142,19 @@ export function visitorAddress(headers, socketAddress) {
     .split(',')
     .map((one) => one.trim())
     .filter(Boolean);
-  const flyPeer = header(headers, 'fly-client-ip');
+  const trustForwarded = process.env.COVE_TRUST_FORWARDED === 'on';
+  const flyHeader = header(headers, 'fly-client-ip').trim();
+  const flyPeer = trustForwarded || isTrustedProxyPeer(socketAddress) ? flyHeader : '';
   const peer = flyPeer || socketAddress || '';
 
   if (isCloudflare(peer)) {
-    return header(headers, 'cf-connecting-ip') || forwardedChain[0] || peer || 'unknown';
+    const cloudflare = header(headers, 'cf-connecting-ip').trim();
+    return cloudflare || forwardedChain[0] || peer || 'unknown';
   }
 
   // A local run has no proxy in front, so the forwarded list is the only clue.
   // Only a developer asks for this; production never sets it.
-  if (!flyPeer && process.env.COVE_TRUST_FORWARDED === 'on' && forwardedChain[0]) {
+  if (!flyPeer && trustForwarded && forwardedChain[0]) {
     return forwardedChain[0];
   }
 

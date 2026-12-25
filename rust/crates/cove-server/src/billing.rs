@@ -100,7 +100,7 @@ fn plans_json() -> Value {
 }
 
 #[derive(Debug, Clone)]
-struct StripeError {
+pub(crate) struct StripeError {
     status: StatusCode,
     message: String,
 }
@@ -191,7 +191,7 @@ fn encode_form(form: &[(String, String)]) -> String {
     serializer.finish()
 }
 
-async fn stripe_get(path: &str) -> Result<Value, StripeError> {
+pub(crate) async fn stripe_get(path: &str) -> Result<Value, StripeError> {
     let key = secret_key();
     if key.is_empty() {
         return Err(StripeError::new(503, "Billing is not set up yet."));
@@ -347,46 +347,60 @@ async fn apply_subscription(
             Value::String(text) => text.clone(),
             other => js_string_value(Some(other)),
         });
-    let mut account: Option<(String, Option<String>, Option<String>)> = None;
+    let mut tx = pool.begin().await?;
+    let mut account: Option<(String, Option<String>, Option<String>, i64)> = None;
     if let Some(user_id) = user_id.as_deref() {
-        let row = sqlx::query("SELECT id, plan, stripe_subscription_id FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_optional(pool)
-            .await?;
+        let row = sqlx::query(
+            "SELECT id, plan, stripe_subscription_id,
+                    COALESCE(stripe_subscription_event_at, 0)::bigint AS event_at
+               FROM users WHERE id = $1 FOR UPDATE",
+        )
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
         if let Some(row) = row {
             account = Some((
                 row.try_get("id")?,
                 row.try_get("plan").unwrap_or_default(),
-                row.try_get("stripe_subscription_id").unwrap_or_default(),
+                row.try_get("stripe_subscription_id")?,
+                row.try_get("event_at")?,
             ));
         }
     }
     if account.is_none() {
         if let Some(customer_id) = customer_id.as_deref().filter(|value| !value.is_empty()) {
             let row = sqlx::query(
-                "SELECT id, plan, stripe_subscription_id FROM users
-                  WHERE stripe_customer_id = $1",
+                "SELECT id, plan, stripe_subscription_id,
+                        COALESCE(stripe_subscription_event_at, 0)::bigint AS event_at
+                   FROM users WHERE stripe_customer_id = $1 FOR UPDATE",
             )
             .bind(customer_id)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await?;
             if let Some(row) = row {
                 account = Some((
                     row.try_get("id")?,
                     row.try_get("plan").unwrap_or_default(),
-                    row.try_get("stripe_subscription_id").unwrap_or_default(),
+                    row.try_get("stripe_subscription_id")?,
+                    row.try_get("event_at")?,
                 ));
             }
         }
     }
-    let Some((account_id, _plan, stored_subscription)) = account else {
+    let Some((account_id, _plan, stored_subscription, last_event_at)) = account else {
         return Ok(());
     };
+    let stored_subscription = stored_subscription.unwrap_or_default();
+    // A live refresh has no event time. Do not let it reactivate an account
+    // that a newer webhook already canceled.
+    if last_event_at > 0 && stored_subscription.is_empty() {
+        return Ok(());
+    }
     let object_id = object
         .get("id")
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty());
-    if let (Some(stored), Some(object_id)) = (stored_subscription.as_deref(), object_id) {
+    if let (Some(stored), Some(object_id)) = (Some(stored_subscription.as_str()), object_id) {
         if !stored.is_empty() && stored != object_id {
             return Ok(());
         }
@@ -431,8 +445,9 @@ async fn apply_subscription(
     .bind(active_subscription)
     .bind(renews_ms)
     .bind(&account_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -830,8 +845,12 @@ async fn confirm_checkout(
     }
     let status = session.get("status").and_then(Value::as_str);
     let payment_status = session.get("payment_status").and_then(Value::as_str);
-    if status != Some("complete") && payment_status != Some("paid") {
+    if status != Some("complete") || !matches!(payment_status, Some("paid" | "no_payment_required"))
+    {
         return Err(StripeError::new(400, "The payment is not complete yet."));
+    }
+    if session.get("mode").and_then(Value::as_str) != Some("subscription") {
+        return Err(StripeError::new(400, "That checkout is not a plan."));
     }
     let requested_plan = metadata
         .and_then(|value| value.get("cove_plan"))
@@ -850,6 +869,37 @@ async fn confirm_checkout(
         Value::String(text) => text.clone(),
         other => js_string_value(Some(other)),
     });
+    let Some(subscription_id) = subscription.as_deref().filter(|value| !value.is_empty()) else {
+        return Err(StripeError::new(400, "That checkout has no subscription."));
+    };
+    let subscription_row = stripe_get(&format!(
+        "/v1/subscriptions/{}",
+        encode_component(subscription_id)
+    ))
+    .await?;
+    let subscription_status = subscription_row.get("status").and_then(Value::as_str);
+    if !matches!(
+        subscription_status,
+        Some("active" | "trialing" | "past_due")
+    ) {
+        return Err(StripeError::new(
+            409,
+            "That subscription is no longer active.",
+        ));
+    }
+    if let Some(owner) = subscription_row
+        .get("metadata")
+        .and_then(|value| value.get("cove_user_id"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+    {
+        if owner != user_id {
+            return Err(StripeError::new(
+                403,
+                "That checkout belongs to another account.",
+            ));
+        }
+    }
     let Some(pool) = pool else {
         return Err(StripeError::new(502, "Could not confirm the payment."));
     };

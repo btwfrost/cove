@@ -264,9 +264,12 @@ fn topic_text(value: Option<&Value>) -> String {
     truncate_utf16(js_trim(&collapsed), 200)
 }
 
+const MAX_DISCORD_JSON_BYTES: usize = 8 * 1024 * 1024;
+
 async fn discord_get(path: &str, token: &str) -> Result<Value, ImportError> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| ImportError::new(502, "Discord did not answer the import request."))?;
     let response = match client
@@ -317,10 +320,37 @@ async fn discord_get(path: &str, token: &str) -> Result<Value, ImportError> {
             "Discord did not answer the import request.",
         ));
     }
-    let bytes = response
-        .bytes()
-        .await
-        .map_err(|_| ImportError::new(502, "Discord did not answer the import request."))?;
+    let mut response = response;
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_DISCORD_JSON_BYTES as u64)
+    {
+        return Err(ImportError::new(
+            502,
+            "Discord did not answer the import request.",
+        ));
+    }
+    let mut bytes = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if bytes.len().saturating_add(chunk.len()) > MAX_DISCORD_JSON_BYTES {
+                    return Err(ImportError::new(
+                        502,
+                        "Discord did not answer the import request.",
+                    ));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => {
+                return Err(ImportError::new(
+                    502,
+                    "Discord did not answer the import request.",
+                ))
+            }
+        }
+    }
     serde_json::from_slice(&bytes)
         .map_err(|_| ImportError::new(502, "Discord did not answer the import request."))
 }
@@ -649,6 +679,7 @@ async fn save_import_media(
 async fn fetch_bytes(url: &str, accept: &str, limit: usize) -> Result<Vec<u8>, ()> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|_| ())?;
     let response = client
@@ -661,8 +692,27 @@ async fn fetch_bytes(url: &str, accept: &str, limit: usize) -> Result<Vec<u8>, (
     if !response.status().is_success() {
         return Err(());
     }
-    let bytes = response.bytes().await.map_err(|_| ())?.to_vec();
-    if bytes.is_empty() || bytes.len() > limit {
+    if response
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
+        return Err(());
+    }
+    let mut response = response;
+    let mut bytes = Vec::new();
+    loop {
+        match response.chunk().await {
+            Ok(Some(chunk)) => {
+                if bytes.len().saturating_add(chunk.len()) > limit {
+                    return Err(());
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => return Err(()),
+        }
+    }
+    if bytes.is_empty() {
         return Err(());
     }
     Ok(bytes)

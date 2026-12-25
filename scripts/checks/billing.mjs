@@ -91,8 +91,27 @@ test('Stripe signatures are checked over the raw body', () => {
   const secret = 'whsec_test';
   const raw = Buffer.from(JSON.stringify({ id: 'evt_test', type: 'checkout.session.completed' }));
   const timestamp = Math.floor(Date.now() / 1000);
-  const signature = crypto.createHmac('sha256', secret).update(`${timestamp}.${raw}`).digest('hex');
+  const signature = crypto
+    .createHmac('sha256', secret)
+    .update(Buffer.concat([Buffer.from(`${timestamp}.`), raw]))
+    .digest('hex');
   assert.equal(verifyStripeSignature(raw, `t=${timestamp},v1=${signature}`, secret), true);
   assert.equal(verifyStripeSignature(raw, `t=${timestamp},v1=00`, secret), false);
   assert.equal(verifyStripeSignature(raw, `t=${timestamp - 1000},v1=${signature}`, secret), false);
+});
+
+test('Stripe signatures hash raw bytes, not lossy UTF-8 text', () => {
+  const secret = 'whsec_test';
+  const raw = Buffer.from([0x7b, 0xff, 0xfe, 0x7d]);
+  const timestamp = Math.floor(Date.now() / 1000);
+  const signature = crypto
+    .createHmac('sha256', secret)
+    .update(Buffer.concat([Buffer.from(`${timestamp}.`), raw]))
+    .digest('hex');
+  const lossy = crypto
+    .createHmac('sha256', secret)
+    .update(`${timestamp}.${raw.toString('utf8')}`)
+    .digest('hex');
+  assert.equal(verifyStripeSignature(raw, `t=${timestamp},v1=${signature}`, secret), true);
+  assert.equal(verifyStripeSignature(raw, `t=${timestamp},v1=${lossy}`, secret), false);
 });

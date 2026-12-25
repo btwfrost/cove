@@ -17,11 +17,11 @@ const MAX_EXPORT_MESSAGES = 10_000;
 
 /** The account that runs this site must survive every request. */
 function operatorName() {
-  return (process.env.OPERATOR_USERNAME || 'hunter').toLowerCase();
+  return (process.env.OPERATOR_USERNAME || '').trim().toLowerCase() || 'hunter';
 }
 
 export function addPrivacyRoutes(_express, router, deps) {
-  const { requireAuth, fail, rateLimit } = deps;
+  const { requireAuth, fail, rateLimit, acceptSecondFactor } = deps;
 
   // Delete my account. The password is checked even when the row is missing,
   // so the answer time does not say whether the account still exists.
@@ -33,10 +33,7 @@ export function addPrivacyRoutes(_express, router, deps) {
       return fail(res, 403, 'The operator account cannot delete itself.');
     }
 
-    const row = await one(
-      'SELECT password_hash, plan, stripe_subscription_id FROM users WHERE id = $1',
-      [req.user.id],
-    );
+    const row = await one('SELECT * FROM users WHERE id = $1', [req.user.id]);
     const valid = verifyPassword(
       String(req.body?.password ?? '').slice(0, 200),
       row ? row.password_hash : DUMMY_HASH,
@@ -45,6 +42,13 @@ export function addPrivacyRoutes(_express, router, deps) {
     if (!valid) return fail(res, 403, 'That password did not work.');
     if (String(req.body?.confirm ?? '') !== 'DELETE') {
       return fail(res, 400, 'Type DELETE to confirm.');
+    }
+    if (row.totp_enabled) {
+      const code = String(req.body?.code ?? '');
+      if (!code.trim()) return fail(res, 400, 'Enter your two-factor code.');
+      if (!(await acceptSecondFactor(row, code))) {
+        return fail(res, 403, 'That two-factor code did not work.');
+      }
     }
 
     const owned = await one('SELECT count(*)::int AS n FROM guilds WHERE owner_id = $1', [

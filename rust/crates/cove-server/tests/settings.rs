@@ -151,13 +151,7 @@ fn base32_decode(text: &str) -> Vec<u8> {
     bytes
 }
 
-fn totp_now(secret: &str) -> String {
-    let step = (SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_millis() as u64)
-        / 1000
-        / 30;
+fn totp_for_step(secret: &str, step: u64) -> String {
     let mut mac = Hmac::<Sha1>::new_from_slice(&base32_decode(secret)).expect("hmac key");
     mac.update(&step.to_be_bytes());
     let digest = mac.finalize().into_bytes();
@@ -167,6 +161,23 @@ fn totp_now(secret: &str) -> String {
         | ((digest[offset + 2] as u32) << 8)
         | digest[offset + 3] as u32;
     format!("{:06}", binary % 1_000_000)
+}
+
+fn totp_step_now() -> u64 {
+    (SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_millis() as u64)
+        / 1000
+        / 30
+}
+
+fn totp_now(secret: &str) -> String {
+    totp_for_step(secret, totp_step_now())
+}
+
+fn totp_next(secret: &str) -> String {
+    totp_for_step(secret, totp_step_now() + 1)
 }
 
 fn recovery_hash(code: &str) -> String {
@@ -1011,11 +1022,12 @@ async fn recovery_codes_replace_existing_set_and_require_second_factor() {
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(json["error"], "That authenticator code is wrong.");
 
+    let first_code = totp_now(TWO_FACTOR_SECRET);
     let (status, json) = post(
         state.clone(),
         "/api/me/recovery-codes",
         Some(cookie),
-        Some(json!({"password": PASSWORD, "code": totp_now(TWO_FACTOR_SECRET)})),
+        Some(json!({"password": PASSWORD, "code": &first_code})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {json}");
@@ -1060,7 +1072,7 @@ async fn recovery_codes_replace_existing_set_and_require_second_factor() {
         state.clone(),
         "/api/me/recovery-codes",
         Some(cookie),
-        Some(json!({"password": PASSWORD, "code": totp_now(TWO_FACTOR_SECRET)})),
+        Some(json!({"password": PASSWORD, "code": totp_next(TWO_FACTOR_SECRET)})),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "body: {json}");
@@ -1072,6 +1084,40 @@ async fn recovery_codes_replace_existing_set_and_require_second_factor() {
             .expect("replacement count");
     assert_eq!(count, 8);
 
+    cleanup(&pool, &[user.id]).await;
+}
+
+#[tokio::test]
+async fn totp_code_is_single_use() {
+    let Some(pool) = setup_db().await else {
+        return;
+    };
+    let state = AppState::new("test", Some(pool.clone()), None);
+    let user = seed_user(
+        &pool,
+        "once",
+        Some((&format!("once-{}@example.test", unique_suffix()), true)),
+        Some((TWO_FACTOR_SECRET, true)),
+    )
+    .await;
+    let code = totp_now(TWO_FACTOR_SECRET);
+    let (status, json) = post(
+        state.clone(),
+        "/api/me/recovery-codes",
+        Some(&user.token),
+        Some(json!({"password": PASSWORD, "code": &code})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {json}");
+    let (status, json) = post(
+        state,
+        "/api/me/recovery-codes",
+        Some(&user.token),
+        Some(json!({"password": PASSWORD, "code": &code})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(json["error"], "That authenticator code is wrong.");
     cleanup(&pool, &[user.id]).await;
 }
 

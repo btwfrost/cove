@@ -25,7 +25,8 @@ const stripeServer = http.createServer((req, res) => {
   req.on('end', () => {
     stripeCalls.push({ method: req.method, url: req.url, body: new URLSearchParams(body) });
     res.setHeader('content-type', 'application/json');
-    if (req.url === '/v1/subscriptions/sub_test_1') {
+    const path = String(req.url).split('?')[0];
+    if (path === '/v1/subscriptions/sub_test_1') {
       res.end(
         JSON.stringify({
           id: 'sub_test_1',
@@ -37,6 +38,74 @@ const stripeServer = http.createServer((req, res) => {
       );
       return;
     }
+    if (path === '/v1/subscriptions/sub_inactive_1') {
+      res.end(
+        JSON.stringify({
+          id: 'sub_inactive_1',
+          customer: 'cus_test_1',
+          status: 'canceled',
+          metadata: { cove_user_id: userId, cove_plan: 'plus', cove_kind: 'subscription' },
+        }),
+      );
+      return;
+    }
+    if (path === '/v1/subscriptions/sub_other_owner') {
+      res.end(
+        JSON.stringify({
+          id: 'sub_other_owner',
+          customer: 'cus_test_1',
+          status: 'active',
+          metadata: { cove_user_id: 'someone-else', cove_plan: 'plus', cove_kind: 'subscription' },
+        }),
+      );
+      return;
+    }
+    if (path.startsWith('/v1/checkout/sessions/')) {
+      const id = path.slice('/v1/checkout/sessions/'.length);
+      const sessions = {
+        cs_paid: {
+          id,
+          status: 'complete',
+          payment_status: 'paid',
+          mode: 'subscription',
+          customer: 'cus_test_1',
+          subscription: 'sub_test_1',
+          metadata: { cove_kind: 'subscription', cove_user_id: userId, cove_plan: 'plus' },
+        },
+        cs_incomplete: {
+          id,
+          status: 'open',
+          payment_status: 'unpaid',
+          mode: 'subscription',
+          customer: 'cus_test_1',
+          subscription: 'sub_test_1',
+          metadata: { cove_kind: 'subscription', cove_user_id: userId, cove_plan: 'plus' },
+        },
+        cs_canceled_sub: {
+          id,
+          status: 'complete',
+          payment_status: 'paid',
+          mode: 'subscription',
+          customer: 'cus_test_1',
+          subscription: 'sub_inactive_1',
+          metadata: { cove_kind: 'subscription', cove_user_id: userId, cove_plan: 'plus' },
+        },
+        cs_other_owner: {
+          id,
+          status: 'complete',
+          payment_status: 'paid',
+          mode: 'subscription',
+          customer: 'cus_test_1',
+          subscription: 'sub_other_owner',
+          metadata: { cove_kind: 'subscription', cove_user_id: userId, cove_plan: 'plus' },
+        },
+      };
+      const session = sessions[id];
+      if (session) {
+        res.end(JSON.stringify(session));
+        return;
+      }
+    }
     res.statusCode = 404;
     res.end(JSON.stringify({ error: { message: 'not found' } }));
   });
@@ -45,7 +114,7 @@ await new Promise((resolve) => stripeServer.listen(0, '127.0.0.1', resolve));
 process.env.STRIPE_API_BASE = `http://127.0.0.1:${stripeServer.address().port}`;
 
 const db = await import('../../server/db.mjs');
-const { changePlan, stripeWebhook } = await import('../../server/billing.mjs');
+const { billingSummary, changePlan, confirmCheckout, stripeWebhook } = await import('../../server/billing.mjs');
 await db.initDb();
 
 const userId = crypto.randomUUID();
@@ -93,9 +162,7 @@ async function send(event) {
 
 test.after(async () => {
   try {
-    await db.run('DELETE FROM stripe_events WHERE id = ANY($1::text[])', [
-      [`evt_sub_${runId}`, `evt_donation_${runId}`, `evt_sub_deleted_${runId}`],
-    ]);
+    await db.run('DELETE FROM stripe_events WHERE id LIKE $1', [`%${runId}%`]);
     await db.run('DELETE FROM donations WHERE session_id = $1', [`cs_donation_${runId}`]);
     await db.run('DELETE FROM users WHERE id = $1', [userId]);
   } catch {
@@ -105,14 +172,18 @@ test.after(async () => {
   stripeServer.close();
 });
 
+const baseCreated = Math.floor(Date.now() / 1000) - 100;
+
 test('checkout makes a subscription active', async () => {
   const event = {
     id: `evt_sub_${runId}`,
     type: 'checkout.session.completed',
+    created: baseCreated,
     data: {
       object: {
         id: 'cs_test_1',
         mode: 'subscription',
+        payment_status: 'paid',
         customer: 'cus_test_1',
         subscription: 'sub_test_1',
         metadata: { cove_kind: 'subscription', cove_user_id: userId, cove_plan: 'plus' },
@@ -131,9 +202,11 @@ test('a donation is recorded once', async () => {
   const event = {
     id: `evt_donation_${runId}`,
     type: 'checkout.session.completed',
+    created: baseCreated,
     data: {
       object: {
         id: `cs_donation_${runId}`,
+        mode: 'payment',
         amount_total: 500,
         currency: 'usd',
         payment_status: 'paid',
@@ -154,6 +227,7 @@ test('ending the subscription returns the account to free', async () => {
   const event = {
     id: `evt_sub_deleted_${runId}`,
     type: 'customer.subscription.deleted',
+    created: baseCreated + 20,
     data: {
       object: {
         id: 'sub_test_1',
@@ -166,6 +240,89 @@ test('ending the subscription returns the account to free', async () => {
   assert.equal((await send(event)).code, 200);
   const user = await db.one('SELECT plan FROM users WHERE id = $1', [userId]);
   assert.equal(user.plan, 'free');
+});
+
+test('a stale update with the delete timestamp does not reactivate', async () => {
+  const event = {
+    id: `evt_stale_update_${runId}`,
+    type: 'customer.subscription.updated',
+    created: baseCreated + 20,
+    data: {
+      object: {
+        id: 'sub_test_1',
+        customer: 'cus_test_1',
+        status: 'active',
+        metadata: { cove_user_id: userId, cove_plan: 'plus' },
+      },
+    },
+  };
+  assert.equal((await send(event)).code, 200);
+  const user = await db.one(
+    'SELECT plan, stripe_subscription_id FROM users WHERE id = $1',
+    [userId],
+  );
+  assert.equal(user.plan, 'free');
+  assert.equal(user.stripe_subscription_id, null);
+});
+
+test('a live refresh does not reactivate after a newer cancellation', async () => {
+  const summary = await billingSummary({
+    id: userId,
+    plan: 'free',
+    stripe_customer_id: 'cus_test_1',
+    stripe_subscription_id: 'sub_test_1',
+  });
+  assert.equal(summary.plan, 'free');
+  const user = await db.one(
+    'SELECT plan, stripe_subscription_id FROM users WHERE id = $1',
+    [userId],
+  );
+  assert.equal(user.plan, 'free');
+  assert.equal(user.stripe_subscription_id, null);
+});
+
+test('an unpaid checkout webhook does not grant a plan', async () => {
+  await db.run("UPDATE users SET plan = 'free', stripe_subscription_id = NULL WHERE id = $1", [userId]);
+  const event = {
+    id: `evt_unpaid_${runId}`,
+    type: 'checkout.session.completed',
+    created: baseCreated + 30,
+    data: {
+      object: {
+        id: 'cs_unpaid',
+        mode: 'subscription',
+        payment_status: 'unpaid',
+        customer: 'cus_test_1',
+        subscription: 'sub_test_1',
+        metadata: { cove_kind: 'subscription', cove_user_id: userId, cove_plan: 'plus' },
+      },
+    },
+  };
+  assert.equal((await send(event)).code, 200);
+  const user = await db.one('SELECT plan FROM users WHERE id = $1', [userId]);
+  assert.equal(user.plan, 'free');
+});
+
+test('confirm refuses incomplete, canceled or foreign checkouts', async () => {
+  await assert.rejects(
+    () => confirmCheckout({ user: { id: userId }, sessionId: 'cs_incomplete' }),
+    /not complete/,
+  );
+  await assert.rejects(
+    () => confirmCheckout({ user: { id: userId }, sessionId: 'cs_canceled_sub' }),
+    /no longer active/,
+  );
+  await assert.rejects(
+    () => confirmCheckout({ user: { id: userId }, sessionId: 'cs_other_owner' }),
+    /another account/,
+  );
+  const paid = await confirmCheckout({ user: { id: userId }, sessionId: 'cs_paid' });
+  assert.equal(paid.plan, 'plus');
+  const callsBefore = stripeCalls.length;
+  assert.ok(
+    stripeCalls.slice(0, callsBefore).some((call) => call.url === '/v1/subscriptions/sub_test_1'),
+    'confirm asks Stripe for the subscription',
+  );
 });
 
 test('a plan change replaces the price on the same subscription', async () => {
@@ -191,6 +348,36 @@ test('a plan change replaces the price on the same subscription', async () => {
   assert.equal(user.plan, 'pro');
   assert.equal(user.stripe_subscription_id, 'sub_test_1');
   assert.equal(user.plan_renews_at, 1790000000000);
+});
+
+test('a production webhook ignores test-mode events', async () => {
+  await db.run("UPDATE users SET plan = 'free', stripe_subscription_id = NULL WHERE id = $1", [userId]);
+  const previous = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'production';
+  try {
+    const response = await send({
+      id: `evt_test_mode_${runId}`,
+      type: 'checkout.session.completed',
+      livemode: false,
+      created: baseCreated + 40,
+      data: {
+        object: {
+          id: 'cs_test_mode',
+          mode: 'subscription',
+          payment_status: 'paid',
+          customer: 'cus_test_1',
+          subscription: 'sub_test_1',
+          metadata: { cove_kind: 'subscription', cove_user_id: userId, cove_plan: 'plus' },
+        },
+      },
+    });
+    assert.equal(response.code, 200);
+  } finally {
+    if (previous === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = previous;
+  }
+  const user = await db.one('SELECT plan FROM users WHERE id = $1', [userId]);
+  assert.equal(user.plan, 'free');
 });
 
 test('a bad signature is refused', async () => {

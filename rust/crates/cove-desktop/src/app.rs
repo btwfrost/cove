@@ -608,6 +608,20 @@ fn spawn_main_fallback(app: &tauri::AppHandle) {
     });
 }
 
+fn is_tauri_local_url(text: &str) -> bool {
+    let Ok(url) = url::Url::parse(text) else {
+        return false;
+    };
+    if !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
+        return false;
+    }
+    match (url.scheme(), url.host_str()) {
+        ("tauri", Some("localhost")) => true,
+        ("http" | "https", Some("tauri.localhost" | "ipc.localhost")) => true,
+        _ => false,
+    }
+}
+
 fn create_login_window(app: &tauri::AppHandle, config: &DesktopConfig) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("login") {
         if !config.options.smoke {
@@ -632,12 +646,7 @@ fn create_login_window(app: &tauri::AppHandle, config: &DesktopConfig) -> Result
             .initialization_script(script)
             .on_navigation(|url| {
                 let text = url.as_str();
-                if text.starts_with("tauri://")
-                    || text.starts_with("http://tauri.localhost")
-                    || text.starts_with("https://tauri.localhost")
-                    || text.starts_with("http://ipc.localhost")
-                    || text.starts_with("https://ipc.localhost")
-                {
+                if is_tauri_local_url(text) {
                     true
                 } else {
                     if is_http_url(text) {
@@ -1689,11 +1698,18 @@ async fn cove_notify(app: tauri::AppHandle, window: WebviewWindow, payload: Opti
     }
     let state = app.state::<DesktopState>();
     let numeric = state.next_notice_id.fetch_add(1, Ordering::SeqCst).max(1);
-    state
-        .notices
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(numeric, notice.id.clone());
+    {
+        let mut notices = state
+            .notices
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if notices.len() >= MAX_DESKTOP_NOTICES {
+            if let Some(oldest) = notices.keys().min().copied() {
+                notices.remove(&oldest);
+            }
+        }
+        notices.insert(numeric, notice.id.clone());
+    }
     match app
         .notification()
         .builder()
@@ -2016,12 +2032,13 @@ fn show_dialog(
         .blocking_show()
 }
 
-fn launch_installer(path: &Path) {
+fn launch_installer(path: &Path) -> Result<(), String> {
     let mut command = std::process::Command::new(path);
     command.args(installer_launch_args());
-    if let Err(error) = command.spawn() {
-        eprintln!("Cove installer could not start: {error}");
-    }
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 fn restart_to_update(app: &tauri::AppHandle) {
@@ -2030,11 +2047,32 @@ fn restart_to_update(app: &tauri::AppHandle) {
         .staged_installer
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .take();
+        .clone();
     if let Some(path) = path {
-        launch_installer(&path);
-        state.quitting.store(true, Ordering::SeqCst);
-        app.exit(0);
+        match launch_installer(&path) {
+            Ok(()) => {
+                state
+                    .staged_installer
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .take();
+                state.quitting.store(true, Ordering::SeqCst);
+                app.exit(0);
+            }
+            Err(error) => {
+                log_update(
+                    &user_data_dir(app),
+                    &format!("installer launch failed: {error}"),
+                );
+                show_dialog(
+                    app,
+                    MessageDialogKind::Warning,
+                    "Cove update",
+                    "Could not start the update installer. Try Restart now again, or install the downloaded update by hand.",
+                    MessageDialogButtons::Ok,
+                );
+            }
+        }
     }
 }
 
@@ -2062,33 +2100,62 @@ fn new_update_client(timeout: Duration) -> Result<reqwest::blocking::Client, Str
         .map_err(|error| error.to_string())
 }
 
-fn fetch_update_text(url: &str, timeout: Duration) -> Result<String, String> {
-    new_update_client(timeout)?
+const MAX_UPDATE_METADATA_BYTES: usize = 256 * 1024;
+const MAX_UPDATE_INSTALLER_BYTES: usize = 512 * 1024 * 1024;
+const MAX_DESKTOP_NOTICES: usize = 64;
+
+fn fetch_update_capped(url: &str, timeout: Duration, limit: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let reply = new_update_client(timeout)?
         .get(url)
         .send()
-        .and_then(|reply| reply.error_for_status())
-        .and_then(|reply| reply.text())
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?
+        .error_for_status()
+        .map_err(|error| error.to_string())?;
+    if reply
+        .content_length()
+        .is_some_and(|length| length > limit as u64)
+    {
+        return Err("update response is too large".to_string());
+    }
+    let mut reader = reply.take((limit as u64) + 1);
+    let mut bytes = Vec::new();
+    reader
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() > limit {
+        return Err("update response is too large".to_string());
+    }
+    Ok(bytes)
+}
+
+fn fetch_update_text(url: &str, timeout: Duration) -> Result<String, String> {
+    let bytes = fetch_update_capped(url, timeout, MAX_UPDATE_METADATA_BYTES)?;
+    String::from_utf8(bytes).map_err(|_| "update response is not text".to_string())
 }
 
 fn fetch_update_bytes(url: &str) -> Result<Vec<u8>, String> {
-    new_update_client(Duration::from_secs(600))?
-        .get(url)
-        .send()
-        .and_then(|reply| reply.error_for_status())
-        .and_then(|reply| reply.bytes())
-        .map(|bytes| bytes.to_vec())
-        .map_err(|error| error.to_string())
+    fetch_update_capped(url, Duration::from_secs(600), MAX_UPDATE_INSTALLER_BYTES)
 }
 
-fn update_public_key() -> String {
-    std::env::var("COVE_UPDATE_PUBLIC_KEY")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or_else(|| UPDATE_PUBLIC_KEY.to_string())
+fn update_public_key(smoke: bool) -> String {
+    if smoke {
+        if let Ok(value) = std::env::var("COVE_UPDATE_PUBLIC_KEY") {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+    }
+    UPDATE_PUBLIC_KEY.to_string()
 }
+
+static UPDATE_CHECK_LOCK: Mutex<()> = Mutex::new(());
 
 fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
+    let _update_guard = UPDATE_CHECK_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let user_data = user_data_dir(app);
     let config = app.state::<DesktopState>().config.clone();
     app.state::<DesktopState>()
@@ -2158,14 +2225,19 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
             return;
         }
     };
-    let target =
-        match stage_verified_update(&user_data, &plan, &bytes, &signature, &update_public_key()) {
-            Ok(target) => target,
-            Err(error) => {
-                log_update_error(app, &user_data, manual, &error);
-                return;
-            }
-        };
+    let target = match stage_verified_update(
+        &user_data,
+        &plan,
+        &bytes,
+        &signature,
+        &update_public_key(false),
+    ) {
+        Ok(target) => target,
+        Err(error) => {
+            log_update_error(app, &user_data, manual, &error);
+            return;
+        }
+    };
     log_update(&user_data, "signature ok");
     log_update(&user_data, &format!("downloaded {}", plan.version));
     {
@@ -2216,8 +2288,13 @@ fn run_update_smoke(app: &tauri::AppHandle, current_version: &str, apply: bool) 
         let bytes = fetch_update_bytes(&plan.url)?;
         log_update(&user_data, "downloading 100%");
         let signature = fetch_update_text(&plan.signature_url, Duration::from_secs(30))?;
-        let path =
-            stage_verified_update(&user_data, &plan, &bytes, &signature, &update_public_key())?;
+        let path = stage_verified_update(
+            &user_data,
+            &plan,
+            &bytes,
+            &signature,
+            &update_public_key(true),
+        )?;
         log_update(&user_data, "signature ok");
         log_update(&user_data, &format!("downloaded {}", plan.version));
         let staged = std::fs::read(&path)
@@ -2236,7 +2313,10 @@ fn run_update_smoke(app: &tauri::AppHandle, current_version: &str, apply: bool) 
             println!("update smoke staged path={}", path.display());
             if apply {
                 println!("update smoke applying path={}", path.display());
-                launch_installer(&path);
+                if let Err(error) = launch_installer(&path) {
+                    eprintln!("update smoke failed: installer launch: {error}");
+                    return 1;
+                }
             }
             println!("update smoke ok");
             0
@@ -2438,7 +2518,9 @@ pub fn run() {
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .take();
             if let Some(path) = staged {
-                launch_installer(&path);
+                if let Err(error) = launch_installer(&path) {
+                    eprintln!("Cove installer could not start: {error}");
+                }
             }
         }
         Err(error) => {
@@ -2451,6 +2533,19 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_app_urls_require_an_exact_local_origin() {
+        assert!(is_tauri_local_url("http://tauri.localhost/index.html"));
+        assert!(is_tauri_local_url("https://tauri.localhost/app"));
+        assert!(is_tauri_local_url("tauri://localhost/index.html"));
+        assert!(is_tauri_local_url("http://ipc.localhost/"));
+        assert!(!is_tauri_local_url("http://tauri.localhost.evil.example/"));
+        assert!(!is_tauri_local_url("http://tauri.localhost@evil.example/"));
+        assert!(!is_tauri_local_url("https://tauri.localhost:8443/"));
+        assert!(!is_tauri_local_url("tauri://evil/index.html"));
+        assert!(!is_tauri_local_url("https://evil.example/"));
+    }
 
     #[test]
     fn notice_clicks_wait_for_ready_and_loaded_and_keep_the_newest() {

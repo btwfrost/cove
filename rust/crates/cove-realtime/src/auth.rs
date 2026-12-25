@@ -400,6 +400,25 @@ fn header_first(headers: &HeaderMap, name: &str) -> String {
         .to_string()
 }
 
+fn trusted_proxy_peer(address: &str) -> bool {
+    let Ok(ip) = address.trim().parse::<IpAddr>() else {
+        return false;
+    };
+    match ip {
+        IpAddr::V4(ip) => ip.is_loopback() || ip.is_private() || ip.is_link_local(),
+        IpAddr::V6(ip) => {
+            if ip.is_loopback() {
+                return true;
+            }
+            if let Some(mapped) = ip.to_ipv4_mapped() {
+                return mapped.is_loopback() || mapped.is_private() || mapped.is_link_local();
+            }
+            let first = ip.segments()[0];
+            (first & 0xfe00) == 0xfc00 || (first & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 /// Node `visitorAddress`: proxy headers count only through Cloudflare, or with
 /// the developer `COVE_TRUST_FORWARDED=on` switch and no Fly header.
 pub fn client_ip(
@@ -416,11 +435,17 @@ pub fn client_ip(
         .find(|part| !part.is_empty())
         .unwrap_or("")
         .to_string();
-    let fly_peer = header_first(headers, "fly-client-ip");
+    let raw_peer = socket_address.unwrap_or("").to_string();
+    let fly_header = header_first(headers, "fly-client-ip");
+    let fly_peer = if trust_forwarded || trusted_proxy_peer(&raw_peer) {
+        fly_header
+    } else {
+        String::new()
+    };
     let peer = if !fly_peer.is_empty() {
         fly_peer.clone()
     } else {
-        socket_address.unwrap_or("").to_string()
+        raw_peer
     };
     if is_cloudflare(&peer) {
         let cf = header_first(headers, "cf-connecting-ip");
@@ -518,7 +543,9 @@ mod tests {
             ("fly-client-ip", "173.245.48.5"),
             ("cf-connecting-ip", "198.51.100.9"),
         ]);
-        assert_eq!(client_ip(&map, None, false), "198.51.100.9");
+        assert_eq!(client_ip(&map, Some("10.0.0.2"), false), "198.51.100.9");
+        let map = headers(&[("fly-client-ip", "203.0.113.9")]);
+        assert_eq!(client_ip(&map, Some("203.0.113.50"), false), "203.0.113.50");
         let map = headers(&[]);
         assert_eq!(client_ip(&map, None, false), "unknown");
     }

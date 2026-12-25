@@ -36,6 +36,57 @@ pub fn safe_color(input: &str) -> String {
     }
 }
 
+/// Allows http(s) links and same-origin root-relative paths only.
+fn safe_url(input: &str) -> Option<String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty()
+        || trimmed
+            .chars()
+            .any(|ch| ch.is_control() || ch == '\\' || ch.is_whitespace())
+    {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return Some(trimmed.to_string());
+    }
+    if trimmed.starts_with('/') && !trimmed.starts_with("//") {
+        return Some(trimmed.to_string());
+    }
+    None
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::safe_url;
+
+    #[test]
+    fn safe_url_allows_only_http_https_and_same_origin_paths() {
+        assert_eq!(
+            safe_url("https://cdn.example/a.png").as_deref(),
+            Some("https://cdn.example/a.png")
+        );
+        assert_eq!(
+            safe_url("http://localhost:8787/a").as_deref(),
+            Some("http://localhost:8787/a")
+        );
+        assert_eq!(safe_url("/api/media/1").as_deref(), Some("/api/media/1"));
+        for bad in [
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "data:image/svg+xml,x",
+            "//evil.example/a",
+            "vbscript:msgbox(1)",
+            "https://example.com/a b",
+            "https://example.com/a\\b",
+            "\u{0000}/a",
+            "",
+        ] {
+            assert_eq!(safe_url(bad), None, "bad URL was accepted: {bad}");
+        }
+    }
+}
+
 fn page_head(title: &str) -> String {
     format!(
         "<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<link rel=\"stylesheet\" href=\"/assets/app.css\">",
@@ -378,9 +429,10 @@ fn render_avatar(user: &User, size: &str) -> String {
         format!("avatar {size}")
     };
     let inner = match &user.avatar_url {
-        Some(url) if !url.trim().is_empty() => {
-            format!("<img src=\"{}\" alt=\"\">", escape_html(url))
-        }
+        Some(url) if !url.trim().is_empty() => match safe_url(url) {
+            Some(url) => format!("<img src=\"{}\" alt=\"\">", escape_html(&url)),
+            None => escape_html(&user.initial()),
+        },
         _ => escape_html(&user.initial()),
     };
     format!(
@@ -420,9 +472,13 @@ fn render_guild_pill(guild: &Guild, active: bool) -> String {
         .map(safe_color)
         .unwrap_or_else(|| "#8b7cf6".to_string());
     let face = match &guild.icon_url {
-        Some(url) if !url.trim().is_empty() => {
-            format!("<img src=\"{}\" alt=\"\">", escape_html(url))
-        }
+        Some(url) if !url.trim().is_empty() => match safe_url(url) {
+            Some(url) => format!("<img src=\"{}\" alt=\"\">", escape_html(&url)),
+            None => format!(
+                "<span class=\"guild-fallback\" style=\"background:{fallback_color}\">{}</span>",
+                escape_html(&guild.initial())
+            ),
+        },
         _ => format!(
             "<span class=\"guild-fallback\" style=\"background:{fallback_color}\">{}</span>",
             escape_html(&guild.initial())
@@ -612,22 +668,23 @@ fn render_attachments(attachments: &[Attachment]) -> String {
     }
     let mut out = String::from("<div class=\"attachments\">");
     for attachment in attachments {
+        let url = safe_url(&attachment.url).unwrap_or_else(|| "#".to_string());
         match attachment.kind {
             AttachmentKind::Image => out.push_str(&format!(
                 "<a class=\"attachment image\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\"><img src=\"{}\" alt=\"{}\" loading=\"lazy\"></a>",
-                escape_html(&attachment.url),
-                escape_html(&attachment.url),
+                escape_html(&url),
+                escape_html(&url),
                 escape_html(&attachment.name)
             )),
             AttachmentKind::Audio => out.push_str(&format!(
                 "<a class=\"attachment\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\"><span class=\"file-icon\" aria-hidden=\"true\">🎵</span><span><span class=\"file-name\">{}</span><br><span class=\"file-size\">{}</span></span></a>",
-                escape_html(&attachment.url),
+                escape_html(&url),
                 escape_html(&attachment.name),
                 escape_html(&attachment.size_label)
             )),
             AttachmentKind::File => out.push_str(&format!(
                 "<a class=\"attachment\" href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\"><span class=\"file-icon\" aria-hidden=\"true\">📄</span><span><span class=\"file-name\">{}</span><br><span class=\"file-size\">{}</span></span></a>",
-                escape_html(&attachment.url),
+                escape_html(&url),
                 escape_html(&attachment.name),
                 escape_html(&attachment.size_label)
             )),
@@ -1038,6 +1095,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
             <form class="settings-form settings-danger" data-settings-delete-form hidden>
               <p class="settings-help">Your messages, pictures and memberships go with the account. A server you own must be deleted or handed over first. This cannot be undone.</p>
               <div class="field"><label for="settings-delete-password">Password</label><input id="settings-delete-password" name="password" type="password" autocomplete="current-password" maxlength="200" data-settings-delete-password></div>
+              <div class="field"><label for="settings-delete-code">Two-factor code (if enabled)</label><input id="settings-delete-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="64" data-settings-delete-code></div>
               <div class="field"><label for="settings-delete-confirm">Type DELETE to confirm</label><input id="settings-delete-confirm" name="confirm" type="text" autocomplete="off" maxlength="6" data-settings-delete-confirm></div>
               <button class="button danger" type="submit" data-settings-delete-submit disabled>Delete my account</button>
             </form>

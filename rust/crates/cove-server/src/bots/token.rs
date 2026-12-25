@@ -1318,6 +1318,33 @@ pub(crate) async fn send_message(
             Ok(message) => message,
             Err(db_error) => return Err(db_error),
         };
+        let author = match sqlx::query("SELECT * FROM users WHERE id = $1")
+            .bind(&bot.id)
+            .fetch_optional(&pool)
+            .await
+        {
+            Ok(Some(user)) => public_user(&user)
+                .ok()
+                .and_then(|user| serde_json::to_value(user).ok())
+                .unwrap_or(Value::Null),
+            Ok(None) => Value::Null,
+            Err(db_error) => {
+                tracing::warn!(%db_error, "bot message author lookup for broadcast failed");
+                Value::Null
+            }
+        };
+        crate::realtime_bridge::broadcast_channel(
+            &state,
+            &channel_id,
+            &guild_id,
+            json!({
+                "type": "message:create",
+                "message": &message,
+                "author": author,
+            }),
+            None,
+        )
+        .await;
         Ok(Ok(json!({ "message": message })))
     }
     .await;

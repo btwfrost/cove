@@ -36,7 +36,11 @@ export function registerAuthChallengeRoutes(router, deps) {
       await run('DELETE FROM login_challenges WHERE token = $1', [challenge]).catch(() => undefined);
       return fail(res, 403, suspensionMessage(row, now()));
     }
-    if (!row || !(await acceptSecondFactor(row, code))) {
+    if (!row) return fail(res, 401, 'Wrong code.');
+    if (!rateLimit(`twofa-user:${row.id}`, 5, 15 * 60_000)) {
+      return fail(res, 429, 'Too many attempts. Wait a few minutes.');
+    }
+    if (!(await acceptSecondFactor(row, code))) {
       return fail(res, 401, 'Wrong code.');
     }
 

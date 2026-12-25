@@ -572,6 +572,7 @@ async fn member_timed_out_now(
 }
 
 #[derive(Clone)]
+#[allow(dead_code)]
 struct RoomContext {
     dm: Option<DmRow>,
     hangout_id: Option<String>,
@@ -658,23 +659,75 @@ struct VoiceAccess {
     member_ids: Vec<String>,
 }
 
-/// Access, capacity and DM data used by one admission decision.
-async fn fresh_room_access(
-    pool: &PgPool,
+/// Access, capacity and DM data used by one admission decision, read on the
+/// caller's transaction connection so it shares the advisory-lock window.
+async fn fresh_room_access_tx(
+    tx: &mut sqlx::PgConnection,
     room_id: &str,
     user_id: &str,
 ) -> Result<Option<VoiceAccess>, sqlx::Error> {
     if room_id.is_empty() || room_id.chars().count() > 200 {
         return Ok(None);
     }
-    let Some(context) = room_context(pool, room_id, user_id).await else {
-        return Ok(None);
-    };
-    if context.timeout {
+    let suspended: Option<(Option<i64>, Option<i64>)> =
+        sqlx::query_as("SELECT suspended_at, suspended_until FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if !matches!(suspended, Some((at, until)) if !suspension_active(at, until, now_ms() as i64)) {
         return Ok(None);
     }
-    if let Some(dm) = context.dm {
-        let member_ids = dm_member_ids(pool, &dm.id).await?;
+    if let Some(dm_id) = room_id.strip_prefix("dm:") {
+        let row: Option<DmTuple> = sqlx::query_as(
+            "SELECT d.id, d.user_a, d.user_b, d.is_group, d.request_state
+               FROM dms d
+              WHERE d.id = $1
+                AND (d.user_a = $2 OR d.user_b = $2 OR EXISTS
+                  (SELECT 1 FROM dm_members m WHERE m.dm_id = d.id AND m.user_id = $2))",
+        )
+        .bind(dm_id)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some((id, user_a, user_b, is_group, request_state)) = row else {
+            return Ok(None);
+        };
+        let dm = DmRow {
+            id,
+            user_a,
+            user_b,
+            is_group,
+            request_state,
+        };
+        if !dm.is_group && dm.request_state != "accepted" {
+            return Ok(None);
+        }
+        if !dm.is_group {
+            if let Some(peer) = dm.other_member(user_id) {
+                let blocked: Option<i32> = sqlx::query_scalar(
+                    "SELECT 1 FROM blocks
+                      WHERE (blocker_id = $1 AND blocked_id = $2)
+                         OR (blocker_id = $2 AND blocked_id = $1)
+                      LIMIT 1",
+                )
+                .bind(user_id)
+                .bind(&peer)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if blocked.is_some() {
+                    return Ok(None);
+                }
+            }
+        }
+        let mut member_ids: Vec<String> = sqlx::query_scalar(
+            "SELECT user_id FROM dm_members WHERE dm_id = $1 ORDER BY joined_at, user_id",
+        )
+        .bind(&dm.id)
+        .fetch_all(&mut *tx)
+        .await?;
+        if member_ids.is_empty() {
+            member_ids.extend([dm.user_a.clone(), dm.user_b.clone()].into_iter().flatten());
+        }
         let cap = if dm.is_group {
             member_ids.len().clamp(2, 10)
         } else {
@@ -687,7 +740,33 @@ async fn fresh_room_access(
             member_ids,
         }));
     }
-    if context.hangout_id.is_some() {
+    if let Some(hangout_id) = room_id.strip_prefix("hangout:") {
+        let member: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM hangout_members WHERE hangout_id = $1 AND user_id = $2",
+        )
+        .bind(hangout_id)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if member.is_none() {
+            return Ok(None);
+        }
+        let blocked: Option<i32> = sqlx::query_scalar(
+            "SELECT 1
+               FROM hangout_members hm
+               JOIN blocks b
+                 ON (b.blocker_id = $2 AND b.blocked_id = hm.user_id)
+                 OR (b.blocker_id = hm.user_id AND b.blocked_id = $2)
+              WHERE hm.hangout_id = $1 AND hm.user_id <> $2
+              LIMIT 1",
+        )
+        .bind(hangout_id)
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if blocked.is_some() {
+            return Ok(None);
+        }
         return Ok(Some(VoiceAccess {
             cap: MAX_PARTICIPANTS,
             is_stage: false,
@@ -695,9 +774,69 @@ async fn fresh_room_access(
             member_ids: Vec::new(),
         }));
     }
-    let (Some(_guild_id), Some(channel_type)) = (context.guild_id, context.channel_type) else {
+    let channel: Option<(String, String)> = sqlx::query_as(
+        "SELECT guild_id, type FROM channels
+          WHERE id = $1 AND type IN ('voice', 'stage')",
+    )
+    .bind(room_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((guild_id, channel_type)) = channel else {
         return Ok(None);
     };
+    let role: Option<String> =
+        sqlx::query_scalar("SELECT role FROM guild_members WHERE guild_id = $1 AND user_id = $2")
+            .bind(&guild_id)
+            .bind(user_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(role) = role else {
+        return Ok(None);
+    };
+    let bits = if role == "owner" || role == "admin" {
+        OWNER_ADMIN_BASE_BITS
+    } else {
+        let mut bits = MEMBER_BASE_BITS;
+        if let Some((allow, deny)) = sqlx::query_as::<_, (i32, i32)>(
+            "SELECT allow, deny FROM channel_overrides WHERE channel_id = $1 AND role_id = $2",
+        )
+        .bind(room_id)
+        .bind(&role)
+        .fetch_optional(&mut *tx)
+        .await?
+        {
+            bits = apply_bits(bits, allow as i64, deny as i64);
+        }
+        let rows: Vec<(i32, i32)> = sqlx::query_as(
+            "SELECT o.allow, o.deny
+               FROM guild_member_roles mr
+               JOIN guild_roles r ON r.id = mr.role_id AND r.guild_id = mr.guild_id
+               JOIN channel_overrides o ON o.channel_id = $3 AND o.role_id = mr.role_id
+              WHERE mr.guild_id = $1 AND mr.user_id = $2
+              ORDER BY r.position ASC, r.created_at ASC",
+        )
+        .bind(&guild_id)
+        .bind(user_id)
+        .bind(room_id)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (allow, deny) in rows {
+            bits = apply_bits(bits, allow as i64, deny as i64);
+        }
+        bits
+    };
+    if bits & VIEW_CHANNEL_BIT == 0 {
+        return Ok(None);
+    }
+    let timeout: Option<i64> =
+        sqlx::query_scalar("SELECT until FROM guild_timeouts WHERE guild_id = $1 AND user_id = $2")
+            .bind(&guild_id)
+            .bind(user_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if timeout.unwrap_or(0) > now_ms() as i64 {
+        return Ok(None);
+    }
     let is_stage = channel_type == "stage";
     Ok(Some(VoiceAccess {
         cap: if is_stage {
@@ -1097,7 +1236,9 @@ pub(crate) async fn handle_frame(
         "voice:state" => voice_state(state, pool, auth, message).await,
         "voice:soundboard" => voice_soundboard(state, pool, auth, message).await,
         "voice:stage" => {
-            let _guard = state.stage_lock.lock().await;
+            let room_id = js_string(message.get("channelId"));
+            let lock = state.stage_lock_for(&room_id);
+            let _guard = lock.lock().await;
             voice_stage(state, pool, auth, message).await
         }
         "rtc" => voice_rtc(state, pool, auth, message).await,
@@ -1192,7 +1333,7 @@ async fn voice_join(
         })
         .collect();
 
-    let tx = match lock_voice_admission(pool, &room_id, user_id).await {
+    let mut tx = match lock_voice_admission(pool, &room_id, user_id).await {
         Ok(tx) => tx,
         Err(error) => {
             tracing::warn!(%error, "voice admission lock failed");
@@ -1200,17 +1341,10 @@ async fn voice_join(
             return Vec::new();
         }
     };
-    // Fresh peer seats: a missing or malformed answer fails closed, because a
-    // cached answer cannot safely decide the last open seat.
-    let remote = match hub.bus().fresh_peer_members(&room_id, user_id).await {
-        Some(remote) => remote,
-        None => {
-            let _ = tx.rollback().await;
-            voice_error(hub, user_id, "Voice is temporarily unavailable. Try again.").await;
-            return Vec::new();
-        }
-    };
-    let access = match fresh_room_access(pool, &room_id, user_id).await {
+    // Re-read access on the transaction connection after taking the advisory
+    // locks. A removal, block or timeout that committed while this join waited
+    // must take effect, without needing a second pool connection.
+    let access = match fresh_room_access_tx(&mut tx, &room_id, user_id).await {
         Ok(Some(access)) => access,
         Ok(None) => {
             let _ = tx.rollback().await;
@@ -1222,6 +1356,16 @@ async fn voice_join(
         Err(error) => {
             let _ = tx.rollback().await;
             tracing::warn!(%error, "voice admission lookup failed");
+            voice_error(hub, user_id, "Voice is temporarily unavailable. Try again.").await;
+            return Vec::new();
+        }
+    };
+    // Fresh peer seats: a missing or malformed answer fails closed, because a
+    // cached answer cannot safely decide the last open seat.
+    let remote = match hub.bus().fresh_peer_members(&room_id, user_id).await {
+        Some(remote) => remote,
+        None => {
+            let _ = tx.rollback().await;
             voice_error(hub, user_id, "Voice is temporarily unavailable. Try again.").await;
             return Vec::new();
         }

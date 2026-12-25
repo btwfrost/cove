@@ -142,8 +142,9 @@ fn config_from(
         Some(value) => value.trim().to_string(),
         None => "no-reply@covevoice.com".to_string(),
     };
-    let email_signup = (!brevo_key.is_empty() && !mail_from.is_empty())
-        || env("COVE_EMAIL_DEBUG").as_deref() == Some("1");
+    let debug_email = env("COVE_EMAIL_DEBUG").as_deref() == Some("1")
+        && env("NODE_ENV").as_deref() != Some("production");
+    let email_signup = (!brevo_key.is_empty() && !mail_from.is_empty()) || debug_email;
     let desktop_outdated = user_agent
         .and_then(desktop_version_of)
         .is_some_and(|given| version_older(&given, DESKTOP_MINIMUM));
