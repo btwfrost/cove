@@ -41,6 +41,7 @@ mod moderation;
 mod names;
 mod notifications;
 mod perms;
+mod policy;
 mod polls;
 mod preferences;
 mod privacy;
@@ -584,6 +585,7 @@ pub fn app(state: AppState) -> Router {
         )
         .route("/api/account/sessions/{id}", delete(sessions::revoke_one))
         .merge(bootstrap::routes())
+        .merge(policy::routes())
         .merge(guild_extras::routes())
         .merge(moderation::routes())
         .merge(bots::routes())
