@@ -103,15 +103,19 @@ privacy, status, Discord comparison, download links, import guide, the public
 server directory and the bot pages (`/bots`, `/bots/directory`). Public server
 join links use `/app?join=<id>`, and `/settings/account` opens the account tab.
 Shared helper scripts run the contact and donation forms.
-User settings now have Profile, Account, Appearance, Devices and Your data
-tabs: avatar/banner upload, accent color, email change with verification,
-password checks, recovery codes, two-factor setup entry, session list and
+User settings now have Profile, Appearance, Account and plans, Notifications,
+Privacy and safety, Developer, Legal and about, Devices and Your data tabs:
+avatar/banner upload, accent color, email change with verification, password
+checks, recovery codes, two-factor setup UI, plan cards, desktop notices/push,
+sound choices, blocked people, voice preferences and mic test, session list and
 sign-out-others, background upload/dim/remove, export link and account
-deletion. The committed browser check passes 82 checks, adding public pages,
-the contact form and account settings. `docs/RUST_PARITY.md` records what is
-still missing, including directory filters, invite landing, SEO/PWA files,
-notification/sound/privacy settings, billing UI, bot management/OAuth UI and
-cutover rehearsal.
+deletion. The committed browser check passes 83 checks, including the operator
+`/admin` inbox. `docs/RUST_PARITY.md` records what is still missing, including
+bot management/OAuth UI, server directory listing controls, download streaming,
+full voice/call verification and production cutover steps. The isolated Fly
+rehearsal passed for the Rust image (`Dockerfile.rust`,
+`fly.rust-rehearsal.toml`, `scripts/checks/rust-fly-rehearsal.mjs`); the run log
+is in `docs/RUST_CUTOVER_REHEARSAL.md`.
 `cove-desktop` now ports the Electron shell's main
 behaviors behind a `gui` feature: local login window with 2FA/forgot/reset,
 Turnstile embed support, cookie session check, splash, native call popups,
@@ -240,7 +244,7 @@ are the Rust replacements in progress.
   account keeps the invite through register and verify-email back to the join
   dialog. The committed Playwright check
   `scripts/checks/rust-web-chat.mjs` (`npm run check:rust-web`) runs the built
-  Rust server against a throwaway database and passed 82 checks locally with
+  Rust server against a throwaway database and passed 83 checks locally with
   browser sessions: all written public pages, guest navigation, the
   support-to-donate redirect, contact form validation and send, signed-in `/`
   opening the app, account email change with debug code, recovery codes,

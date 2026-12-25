@@ -1,9 +1,9 @@
 # Rust Fly cutover rehearsal
 
-Status: **plan only**. Production still runs the Node app described by root
-`fly.toml` and `Dockerfile` (`node server/index.mjs`). Do not change production
-DNS, secrets, machines or database from this plan without a separate change
-window and operator approval.
+Status: **first isolated rehearsal run completed; production cutover not done**.
+Production still runs the Node app described by root `fly.toml` and `Dockerfile`
+(`node server/index.mjs`). Do not change production DNS, secrets, machines or
+database from this plan without a separate change window and operator approval.
 
 ## 1. Goal
 
@@ -26,10 +26,10 @@ live Stripe charges, and changing the production Fly app.
 
 ## 2. Current deploy facts that matter
 
-- Root `fly.toml` and `Dockerfile` are Node. The Rust repository has no Fly
-  config or Rust Dockerfile yet, so the first deliverable is a separate Rust
-  image and staging config (for example `Dockerfile.rust` and
-  `fly.rust-staging.toml`).
+- Root `fly.toml` and `Dockerfile` are Node. The Rust rehearsal now uses
+  `Dockerfile.rust` and `fly.rust-rehearsal.toml` (app `cove-rust-rehearsal`).
+  Do not deploy root `fly.toml` as Rust; keep the Node production config until a
+  separate cutover change is approved.
 - `cove-server` listens on `HOST` / `COVE_PORT` (or `PORT`) and applies
   migrations at startup. On Fly set `HOST=::`, `COVE_PORT=8787` and the
   internal port to match, as `fly.staging.toml` does for Node.
@@ -220,7 +220,67 @@ Rollback steps:
 5. Keep the incident log, root cause and a new rehearsal requirement before a
    second attempt.
 
-## 7. Exit criteria
+## 7. First rehearsal run (25 December 2026)
+
+Run log for the isolated rehearsal. No production app, database, DNS or secret
+was changed.
+
+**Resources**
+
+- Fly app: `cove-rust-rehearsal` (personal org), `fly.rust-rehearsal.toml`,
+  image from `Dockerfile.rust` built remotely from commit `f8ea313` plus the
+  working-tree changes, labelled `COVE_BUILD=rehearsal-f8ea313`, 34 MB image.
+- Machines: `87454ddf33d738` in `iad` and `869796cee73098` in `sjc`, each
+  `shared-cpu-1x` with 256 MB and one app process.
+- Database: isolated Neon branch `rust-rehearsal`
+  (`br-solitary-leaf-bj81bl06`, endpoint `ep-cold-paper-bjskbwh0`) in
+  `damp-cloud-14343709` (`cove-staging`), connected with the direct endpoint.
+  The branch copied the staging schema; it started with 0 users, 0 servers and
+  0 messages. It was not a copy of production data.
+- Secrets: fresh random `COVE_BUS_SECRET`, `SITE_ORIGIN=https://cove-rust-rehearsal.fly.dev`,
+  `OPERATOR_USERNAME=rehearsal_op_9k4m`, `COVE_EMAIL_DEBUG=1`, and the isolated
+  database URL. No production Stripe, Brevo, R2, VAPID, Turnstile or TURN
+  secrets were added; push was off and mail used debug codes.
+
+**Results**
+
+- First deploy built and started on Fly. Startup logged
+  `database migrations checked applied=0` (schema already current) and
+  `cove-server listening on http://:::8787`.
+- `/api/health` returned 200. `/api/config` returned the test site origin,
+  support address and desktop version.
+- Two-region status: `iad:up`, `sjc:up`; peer network
+  `{"answered":2,"configured":2,"enabled":true,"failed":0}`.
+- `scripts/checks/rust-fly-rehearsal.mjs` (8 checks) passed against
+  `https://cove-rust-rehearsal.fly.dev`: health; public pages, `/admin` shell,
+  SEO/PWA files and service worker build/network-first asset; status and peers;
+  two test accounts register/sign in with debug email codes; operator API allows
+  the operator and returns 403 for a normal member; public directory list/tag
+  filter/join; message send; WebSocket `/ws` returns `ready`.
+- Browser smoke with Playwright against the Fly URL: operator login reached
+  `/app` with the app shell visible; `/admin` opened with 6 tabs visible and 0
+  page errors.
+- Machine restart test: log showed `cove_server: shutting down` on SIGTERM,
+  then migration check, listener start and a passing health check.
+- Local full browser check after the review fixes: `scripts/checks/rust-web-chat.mjs`
+  passed **83 checks** against a throwaway local Postgres database (includes the
+  new operator inbox and settings/directory flows).
+
+**Not covered by this run**
+
+- No production data copy, row-count comparison or anonymisation pass (the
+  database started empty from staging schema).
+- No live push, Stripe checkout/portal/webhook, Brevo send, R2 upload or
+  LiveKit/TURN SFU voice test; those keys were intentionally absent.
+- No backup/restore drill, no Node rollback against the migrated database, and
+  no production traffic switch.
+- No full browser feature suite against the Fly URL; only the login/app/admin
+  smoke ran there.
+- The isolated Fly app and Neon branch were removed after the run to avoid
+  ongoing cost. Recreate them with `fly.rust-rehearsal.toml` and the steps
+  above.
+
+## 8. Exit criteria
 
 The rehearsal passes only when all checks above are recorded, the rollback
 drill has exact commands and measured times, staging uses a separate database

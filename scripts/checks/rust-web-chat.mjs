@@ -391,9 +391,14 @@ async function main() {
   let newcomer = null;
   let gate = null;
   try {
-    server = await startRustServer(database.testUrl);
-    const base = server.base;
     const suffix = `${process.pid.toString(36)}${Date.now().toString(36)}`.slice(-8);
+    // Reserve a throwaway operator name; the matching account is created by
+    // registering another name and renaming it in the throwaway database.
+    const operatorUsername = `op_${suffix}`;
+    server = await startRustServer(database.testUrl, {
+      OPERATOR_USERNAME: operatorUsername,
+    });
+    const base = server.base;
     const ownerUser = await registerUser(base, `own_${suffix}`, 'Owner Check');
     const memberUser = await registerUser(base, `mem_${suffix}`, 'Member Check');
     note('two test accounts registered on the Rust server');
@@ -3144,6 +3149,135 @@ async function main() {
     } finally {
       await account.context.close();
     }
+
+    // Operator inbox: gated APIs, reports, contact messages, directory,
+    // server takedown, people suspension and the audit log and numbers tabs.
+    // Reuse finished test accounts to stay under the per-IP signup limit:
+    // dirJoinUser becomes the operator, and dirOwner is the target account.
+    const operatorUser = dirJoinUser;
+    const adminTarget = dirOwner;
+    const operatorDb = new pg.Client({ connectionString: database.testUrl });
+    await operatorDb.connect();
+    try {
+      await operatorDb.query('UPDATE users SET username = $1 WHERE username = $2', [
+        operatorUsername,
+        operatorUser.username,
+      ]);
+    } finally {
+      await operatorDb.end().catch(() => undefined);
+    }
+    operatorUser.username = operatorUsername;
+    const targetApi = await request.newContext({ baseURL: base, storageState: adminTarget.state });
+    let targetId = '';
+    try {
+      const bootResponse = await targetApi.get('/api/bootstrap');
+      const boot = await bootResponse.json();
+      targetId = boot.user && boot.user.id ? boot.user.id : '';
+      assert.ok(targetId, 'operator target account has an id');
+    } finally {
+      await targetApi.dispose();
+    }
+    const adminGuestApi = await request.newContext({ baseURL: base });
+    try {
+      const anonymous = await adminGuestApi.get('/api/admin/audit');
+      assert.equal(anonymous.status(), 401, 'anonymous visitor cannot read the operator audit log');
+    } finally {
+      await adminGuestApi.dispose();
+    }
+    const notOperatorApi = await request.newContext({ baseURL: base, storageState: adminTarget.state });
+    try {
+      const denied = await notOperatorApi.get('/api/admin/audit');
+      assert.equal(denied.status(), 403, 'a normal account cannot read the operator audit log');
+    } finally {
+      await notOperatorApi.dispose();
+    }
+    const ownerApi = await request.newContext({ baseURL: base, storageState: ownerUser.state });
+    try {
+      const contact = await ownerApi.post('/api/contact', {
+        data: { topic: 'other', message: 'Operator page check message.' },
+      });
+      assert.ok(contact.ok(), `operator test contact status: ${contact.status()}`);
+    } finally {
+      await ownerApi.dispose();
+    }
+    const reporterApi = await request.newContext({ baseURL: base, storageState: memberUser.state });
+    try {
+      const report = await reporterApi.post('/api/reports', {
+        data: { userId: targetId, reason: 'spam', note: 'Operator page test report' },
+      });
+      assert.ok(report.ok(), `operator test report status: ${report.status()}`);
+    } finally {
+      await reporterApi.dispose();
+    }
+    const admin = await attachPage(browser, base, operatorUser, 'admin');
+    const adminPage = admin.page;
+    try {
+      await adminPage.goto('/admin');
+      await adminPage.locator('[data-admin-page]').waitFor({ state: 'visible', timeout: 15000 });
+      const reportsPanel = adminPage.locator('[data-admin-panel="reports"]');
+      await reportsPanel.locator('.admin-card').filter({ hasText: 'Operator page test report' }).waitFor({ state: 'visible', timeout: 15000 });
+      const reportCard = reportsPanel.locator('.admin-card').filter({ hasText: 'Operator page test report' }).first();
+      await reportCard.getByRole('button', { name: 'Mark handled' }).click();
+      await adminPage.locator('[data-admin-alert]').filter({ hasText: 'Report marked handled.' }).waitFor({ state: 'visible', timeout: 10000 });
+      await reportCard.locator('textarea').fill('Checked by the operator.');
+      await reportCard.getByRole('button', { name: 'Save note' }).click();
+      await adminPage.locator('[data-admin-alert]').filter({ hasText: 'Private note saved.' }).waitFor({ state: 'visible', timeout: 10000 });
+
+      await adminPage.locator('[data-admin-tab="contact"]').click();
+      const contactPanel = adminPage.locator('[data-admin-panel="contact"]');
+      const contactCard = contactPanel.locator('.admin-card').filter({ hasText: 'Operator page check message.' }).first();
+      await contactCard.waitFor({ state: 'visible', timeout: 15000 });
+      await contactCard.getByRole('button', { name: 'Mark handled' }).click();
+      await adminPage.locator('[data-admin-alert]').filter({ hasText: 'Message marked handled.' }).waitFor({ state: 'visible', timeout: 10000 });
+      await contactCard.getByRole('button', { name: 'Mark as new' }).waitFor({ state: 'visible', timeout: 10000 });
+
+      await adminPage.locator('[data-admin-tab="servers"]').click();
+      const serversPanel = adminPage.locator('[data-admin-panel="servers"]');
+      const directoryCard = serversPanel.locator('.admin-card').filter({ hasText: dirGuildName }).first();
+      await directoryCard.waitFor({ state: 'visible', timeout: 15000 });
+      await directoryCard.getByRole('button', { name: 'Remove from list' }).click();
+      await directoryCard.locator('.admin-badge').filter({ hasText: 'Blocked' }).waitFor({ state: 'visible', timeout: 10000 });
+      await directoryCard.getByRole('button', { name: 'Allow to list again' }).click();
+      await adminPage.locator('[data-admin-alert]').filter({ hasText: 'can be listed again' }).waitFor({ state: 'visible', timeout: 10000 });
+      await serversPanel.locator('#operator-server-search').fill(dirGuildName);
+      await serversPanel.getByRole('button', { name: 'Search servers' }).click();
+      const serverResult = serversPanel.locator('.admin-card.admin-card-danger').filter({ hasText: dirGuildName }).first();
+      await serverResult.waitFor({ state: 'visible', timeout: 15000 });
+      await serverResult.getByRole('button', { name: 'Take down server' }).click();
+      await serverResult.locator('input.admin-input').fill('Operator page check takedown');
+      adminPage.once('dialog', (dialog) => dialog.accept());
+      await serverResult.getByRole('button', { name: 'Confirm takedown' }).click();
+      await adminPage.locator('[data-admin-alert]').filter({ hasText: 'was taken down' }).waitFor({ state: 'visible', timeout: 15000 });
+      await serverResult.waitFor({ state: 'detached', timeout: 10000 });
+
+      await adminPage.locator('[data-admin-tab="people"]').click();
+      const peoplePanel = adminPage.locator('[data-admin-panel="people"]');
+      await peoplePanel.locator('#operator-people-search').fill(adminTarget.username);
+      await peoplePanel.getByRole('button', { name: 'Find people' }).click();
+      const personCard = peoplePanel.locator('.admin-card').filter({ hasText: '@' + adminTarget.username }).first();
+      await personCard.waitFor({ state: 'visible', timeout: 15000 });
+      await personCard.getByRole('button', { name: 'Suspend' }).click();
+      await personCard.locator('input.admin-input').fill('Operator page check suspension');
+      await personCard.getByRole('button', { name: 'Confirm suspension' }).click();
+      await adminPage.locator('[data-admin-alert]').filter({ hasText: 'is suspended and signed out' }).waitFor({ state: 'visible', timeout: 15000 });
+      await personCard.locator('.admin-badge').filter({ hasText: 'Suspended' }).waitFor({ state: 'visible', timeout: 10000 });
+      await personCard.getByRole('button', { name: 'Clear suspension' }).click();
+      await adminPage.locator('[data-admin-alert]').filter({ hasText: 'can sign in again' }).waitFor({ state: 'visible', timeout: 15000 });
+      await personCard.getByRole('button', { name: 'Suspend' }).waitFor({ state: 'visible', timeout: 10000 });
+
+      await adminPage.locator('[data-admin-tab="audit"]').click();
+      const auditPanel = adminPage.locator('[data-admin-panel="audit"]');
+      await auditPanel.locator('.admin-card').filter({ hasText: 'Suspended account' }).first().waitFor({ state: 'visible', timeout: 15000 });
+      await auditPanel.locator('.admin-card').filter({ hasText: 'Took down server' }).first().waitFor({ state: 'visible', timeout: 10000 });
+      await adminPage.locator('[data-admin-tab="numbers"]').click();
+      const numbersPanel = adminPage.locator('[data-admin-panel="numbers"]');
+      await numbersPanel.locator('table.admin-table').waitFor({ state: 'visible', timeout: 15000 });
+      assert.ok((await numbersPanel.textContent()).includes('Day (UTC)'), 'numbers tab shows the day table');
+      assert.deepEqual(admin.errors, [], `operator browser errors: ${admin.errors.join('; ')}`);
+    } finally {
+      await admin.context.close();
+    }
+    note('operator page gates access and handles reports, contact, directory, takedown, people, audit and numbers');
 
     assert.deepEqual(owner.errors, [], `owner browser errors: ${owner.errors.join('; ')}`);
     assert.deepEqual(member.errors, [], `member browser errors: ${member.errors.join('; ')}`);

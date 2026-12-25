@@ -466,6 +466,14 @@ async fn public_seo_pwa_invite_and_app_shell_routes_are_served() {
     assert!(worker.contains("self.addEventListener"));
     assert!(!worker.contains("__COVE_BUILD__"));
     assert!(worker.contains("push"));
+    assert!(
+        worker.contains("assetFromNetwork"),
+        "unhashed assets must use the network first"
+    );
+    assert!(
+        !worker.contains("fromCacheFirst"),
+        "old cache-first asset path must stay removed"
+    );
 
     for (uri, content_type) in [
         ("/icon-192.png", "image/png"),
@@ -514,6 +522,29 @@ async fn public_seo_pwa_invite_and_app_shell_routes_are_served() {
             "{uri}"
         );
     }
+    let (status, admin_page) = get(state.clone(), "/admin").await;
+    assert_eq!(status, StatusCode::OK);
+    for marker in [
+        "data-admin-page",
+        "Operator inbox",
+        "data-admin-tab=\"reports\"",
+        "data-admin-tab=\"people\"",
+        "data-admin-tab=\"audit\"",
+        "data-admin-tab=\"numbers\"",
+        "src=\"/assets/admin.js\"",
+        "href=\"/api/admin/users.csv\"",
+    ] {
+        assert!(admin_page.contains(marker), "admin page missing {marker}");
+    }
+    let (status, admin_css) = get(state.clone(), "/assets/admin.css").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(admin_css.contains(".admin-tabs"));
+    let (status, admin_js) = get(state.clone(), "/assets/admin.js").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(admin_js.contains("/api/admin/users"));
+    assert!(admin_js.contains("/api/admin/servers"));
+    assert!(admin_js.contains("/api/admin/metrics"));
+
     let (_, tag_page) = get(state.clone(), "/servers?tag=gaming").await;
     assert!(tag_page.contains("Filter servers by topic"));
     assert!(tag_page.contains("/servers?tag=music"));

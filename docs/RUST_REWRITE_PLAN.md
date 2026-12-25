@@ -112,11 +112,16 @@ color, email change/verify, password checks, recovery codes, 2FA setup UI,
 sessions/sign-out-others, plan cards/terms and checkout/portal actions, desktop
 notices and push subscribe/unsubscribe, per-sound controls, blocked people
 with Unblock, legal/about links, voice preferences and microphone level test,
-background upload/dim/remove, export and account deletion. Remaining gaps are
-mapped in `docs/RUST_PARITY.md`; they include admin and bot developer/OAuth UI,
-server directory listing controls, download cache streaming, mobile and voice
-verification, desktop parity and the Fly cutover rehearsal plan in
-`docs/RUST_CUTOVER_REHEARSAL.md`.
+background upload/dim/remove, export and account deletion. The separate
+Rust `/admin` operator inbox page now covers reports, private contact messages,
+public directory remove/restore, server search/takedown, people search with
+suspend/unsuspend, the operator audit log and 14-day numbers; its APIs keep the
+existing operator check. Remaining gaps are mapped in `docs/RUST_PARITY.md`;
+they include bot developer/OAuth UI, the user report dialog, server directory
+listing controls, download cache streaming, mobile and voice verification and
+desktop parity. The isolated two-region Fly rehearsal for the Rust image passed
+(see the run log in `docs/RUST_CUTOVER_REHEARSAL.md`); production cutover,
+backup/restore and rollback drills remain.
 Invite and asset controls are owner/admin-only, while onboarding, welcome,
 webhooks and events also accept Manage server. Open tabs reload only for
 matching guild events, socket-triggered reloads keep typed form drafts, the
@@ -129,7 +134,7 @@ invite through register and verify-email back to the join dialog. Rename,
 channel-creation and invite controls show only when the member has
 `manageGuild`, `manageChannels` and `createInvites`. The committed Playwright
 check `scripts/checks/rust-web-chat.mjs` starts the built Rust server on a
-throwaway database and passed 82 checks locally with browser sessions: public guest pages, public directory tag filters and Join link membership, the support-to-donate redirect, the signed-in contact form and signed-in `/`, account plan load, notifications/privacy/developer/legal tabs, account email change with the debug code, recovery codes, two-factor setup entry and cancel, password mismatch check, device sessions and sign-out-others, background upload/dim/remove, account export link and deletion, server
+throwaway database and passed 83 checks locally with browser sessions: public guest pages, public directory tag filters and Join link membership, the support-to-donate redirect, the signed-in contact form and signed-in `/`, account plan load, notifications/privacy/developer/legal tabs, the operator inbox gating and reports/contact/directory/server/people/audit/numbers actions, account email change with the debug code, recovery codes, two-factor setup entry and cancel, password mismatch check, device sessions and sign-out-others, background upload/dim/remove, account export link and deletion, server
 create/rename/invite/join/leave, text and voice channel creation, a signed-out
 invite link through login, the new-account register/verify-email flow, hidden
 management controls for members without permission, live messages and
@@ -149,7 +154,8 @@ audit log, server settings Escape focus return, hidden staff server settings tab
 and fixed poll merge clearing a removed vote when the server sends an explicit
 `myVote: null`. CI's `rust` job installs Chromium and runs this check. Not
 covered there: webhook delivery, voice-room soundboard socket playback, live
-plan checkout/portal, push delivery to a real device, 2FA enable/disable UI,
+plan checkout/portal, push delivery to a real device, operator CSV download and
+report-message deletion in the inbox, 2FA enable/disable UI,
 DM search, poll expiry, forum poll restrictions and mobile layout. The check also covers the member
 onboarding gate UI through pending review and live approval, AutoMod rule CRUD
 and blocking, role edit/show separately/reorder, member search/nickname/
@@ -422,7 +428,7 @@ creation and invite links, message forwarding, the notification inbox, the
 new-account invite flow through register and verify-email, and permission-gated
 management controls, link previews and server settings/roles/moderation UI
 (all Node tabs, including AutoMod) with the committed Playwright check
-`scripts/checks/rust-web-chat.mjs` (82 checks locally, run in CI's `rust` job). Against a real local LiveKit 1.14.1 server, two
+`scripts/checks/rust-web-chat.mjs` (83 checks locally, run in CI's `rust` job). Against a real local LiveKit 1.14.1 server, two
 browsers both reached SFU connected, published audio, and showed local and
 remote speaking dots toggling with real speech audio. The `cove-desktop` crate
 (version `1.0.20`) builds a Tauri app shell with login/splash/call popups,

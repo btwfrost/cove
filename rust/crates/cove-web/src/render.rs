@@ -321,6 +321,56 @@ pub fn render_reset_password_page(site_name: &str) -> String {
     )
 }
 
+/// Renders the operator inbox shell. The page itself holds no private data:
+/// `admin.js` calls the operator APIs, and every API still checks the
+/// operator account on the server.
+pub fn render_admin_page() -> String {
+    r##"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Operator inbox — Cove</title>
+<link rel="stylesheet" href="/assets/admin.css">
+</head>
+<body data-admin-page>
+<main class="admin-shell">
+  <div class="admin-top">
+    <div class="admin-top-links"><a href="/app">← Back to Cove</a><span class="admin-brand">Cove</span></div>
+    <div class="admin-top-links"><span class="admin-muted" data-admin-user></span><a href="/app">Open app</a></div>
+  </div>
+  <h1 class="admin-title">Operator inbox</h1>
+  <p class="admin-lede">Reports, private messages, people, servers, the public directory, the audit log and counters. Only the operator account can read and change these.</p>
+  <a class="admin-csv" href="/api/admin/users.csv">Download the people list (CSV)</a>
+  <div class="auth-alert" role="status" data-admin-alert hidden></div>
+  <div class="admin-denied" data-admin-denied hidden>
+    <p class="admin-empty">This page is for the operator. <span data-admin-denied-detail></span></p>
+    <p><a class="button secondary small" href="/app">Back to Cove</a></p>
+  </div>
+  <div data-admin-content>
+    <nav class="admin-tabs" role="tablist" aria-label="Operator sections">
+      <button class="admin-tab active" type="button" aria-pressed="true" data-admin-tab="reports">Reports <span class="admin-count" data-admin-count="reports" hidden></span></button>
+      <button class="admin-tab" type="button" aria-pressed="false" data-admin-tab="contact">Contact <span class="admin-count" data-admin-count="contact" hidden></span></button>
+      <button class="admin-tab" type="button" aria-pressed="false" data-admin-tab="servers">Servers and directory</button>
+      <button class="admin-tab" type="button" aria-pressed="false" data-admin-tab="people">People</button>
+      <button class="admin-tab" type="button" aria-pressed="false" data-admin-tab="audit">Audit log</button>
+      <button class="admin-tab" type="button" aria-pressed="false" data-admin-tab="numbers">Numbers</button>
+    </nav>
+    <section data-admin-panel="reports" aria-label="Reports"></section>
+    <section data-admin-panel="contact" aria-label="Contact messages" hidden></section>
+    <section data-admin-panel="servers" aria-label="Servers and public directory" hidden></section>
+    <section data-admin-panel="people" aria-label="People" hidden></section>
+    <section data-admin-panel="audit" aria-label="Operator audit log" hidden></section>
+    <section data-admin-panel="numbers" aria-label="Numbers" hidden></section>
+  </div>
+</main>
+<script src="/assets/admin.js" defer></script>
+</body>
+</html>"##
+        .to_string()
+}
+
 fn render_avatar(user: &User, size: &str) -> String {
     let classes = if size.is_empty() {
         "avatar".to_string()
@@ -1021,7 +1071,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
           </div>
           <div class="settings-card">
             <h3>Sounds</h3>
-            <p class="settings-help">Short tones for messages, mentions, calls and microphone changes. Choose each one, and use Play to hear it now.</p>
+            <p class="settings-help">Short tones for channel messages, direct messages and mentions. Choose each one, and use Play to hear it now.</p>
             <div class="settings-check-row"><input id="settings-sounds-master" type="checkbox" data-settings-sounds-master> <label for="settings-sounds-master">All sounds <span class="settings-help">The master switch.</span></label></div>
             <div data-settings-sound-list></div>
             <p class="settings-help">If a test is silent, click the page once, then try again. Browsers keep audio asleep until the first click or key press.</p>

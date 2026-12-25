@@ -463,20 +463,12 @@ async fn public_page_limiter(req: Request, next: Next) -> Response {
         || path == "/contact"
         || path == "/status";
     if limited {
-        let forwarded = req
-            .headers()
-            .get("x-forwarded-for")
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.split(',').next())
-            .map(|value| value.trim().to_string())
-            .filter(|value| !value.is_empty());
-        let address = forwarded
-            .or_else(|| {
-                req.extensions()
-                    .get::<ConnectInfo<SocketAddr>>()
-                    .map(|ConnectInfo(peer)| peer.ip().to_string())
-            })
-            .unwrap_or_else(|| "unknown".to_string());
+        let headers = req.headers().clone();
+        let peer = req
+            .extensions()
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ConnectInfo(peer)| peer.ip().to_string());
+        let address = crate::auth::client_ip(&headers, peer);
         if !crate::auth::take_rate_limit(&format!("public-page:{address}"), 300, 60_000, now_ms()) {
             return (
                 StatusCode::TOO_MANY_REQUESTS,

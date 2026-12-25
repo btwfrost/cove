@@ -22,8 +22,8 @@ use axum::{
 
 use model::AppShell;
 use render::{
-    render_app_shell, render_forgot_password_page, render_login_page, render_register_page,
-    render_reset_password_page, render_verify_email_page,
+    render_admin_page, render_app_shell, render_forgot_password_page, render_login_page,
+    render_register_page, render_reset_password_page, render_verify_email_page,
 };
 
 /// Builds the standalone Rust web UI router.
@@ -84,6 +84,7 @@ pub fn router() -> Router {
             "/settings/{tab}",
             get(|| async { Html(render_app_shell(&AppShell::loading())) }),
         )
+        .route("/admin", get(|| async { Html(render_admin_page()) }))
         .route(
             "/assets/app.css",
             get(|| async {
@@ -105,6 +106,30 @@ pub fn router() -> Router {
                         HeaderValue::from_static("text/javascript; charset=utf-8"),
                     )],
                     assets::APP_JS,
+                )
+            }),
+        )
+        .route(
+            "/assets/admin.css",
+            get(|| async {
+                (
+                    [(
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static("text/css; charset=utf-8"),
+                    )],
+                    assets::ADMIN_CSS,
+                )
+            }),
+        )
+        .route(
+            "/assets/admin.js",
+            get(|| async {
+                (
+                    [(
+                        header::CONTENT_TYPE,
+                        HeaderValue::from_static("text/javascript; charset=utf-8"),
+                    )],
+                    assets::ADMIN_JS,
                 )
             }),
         )
@@ -154,8 +179,9 @@ mod tests {
         Message, Presence, Reaction, ReplyRef, User,
     };
     use super::render::{
-        escape_html, render_app_shell, render_forgot_password_page, render_login_page,
-        render_register_page, render_reset_password_page, render_verify_email_page, safe_color,
+        escape_html, render_admin_page, render_app_shell, render_forgot_password_page,
+        render_login_page, render_register_page, render_reset_password_page,
+        render_verify_email_page, safe_color,
     };
     use super::*;
 
@@ -168,6 +194,35 @@ mod tests {
         assert_eq!(invite_target("not-a-code"), "/app");
         assert_eq!(invite_target("../evil"), "/app");
         assert_eq!(invite_target(""), "/app");
+    }
+
+    #[test]
+    fn admin_page_has_operator_shell_hooks() {
+        let html = render_admin_page();
+        for marker in [
+            "data-admin-page",
+            "Operator inbox",
+            "data-admin-tab=\"reports\"",
+            "data-admin-tab=\"contact\"",
+            "data-admin-tab=\"servers\"",
+            "data-admin-tab=\"people\"",
+            "data-admin-tab=\"audit\"",
+            "data-admin-tab=\"numbers\"",
+            "data-admin-panel=\"reports\"",
+            "data-admin-panel=\"contact\"",
+            "data-admin-panel=\"servers\"",
+            "data-admin-panel=\"people\"",
+            "data-admin-panel=\"audit\"",
+            "data-admin-panel=\"numbers\"",
+            "data-admin-alert",
+            "data-admin-denied",
+            "href=\"/api/admin/users.csv\"",
+            "src=\"/assets/admin.js\"",
+            "href=\"/assets/admin.css\"",
+            "noindex, nofollow",
+        ] {
+            assert!(html.contains(marker), "missing {marker}");
+        }
     }
 
     #[test]

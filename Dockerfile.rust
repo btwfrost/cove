@@ -1,0 +1,38 @@
+# Rust server image: web client, API, WebSocket gateway and workers.
+# Build: docker build -f Dockerfile.rust --build-arg COVE_BUILD=$(git rev-parse --short HEAD) -t cove-rust .
+# Run:   docker run --env-file .env -p 8787:8787 cove-rust
+FROM rust:bookworm AS build
+WORKDIR /app/rust
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends pkg-config ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+COPY rust/ /app/rust/
+COPY public/ /app/public/
+COPY shared/ /app/shared/
+COPY server/migrations/ /app/server/migrations/
+WORKDIR /app/rust
+ARG COVE_BUILD=dev
+ENV COVE_BUILD=${COVE_BUILD}
+RUN cargo build --release --locked -p cove-server
+
+FROM debian:bookworm-slim
+LABEL org.opencontainers.image.title="Cove"
+LABEL org.opencontainers.image.description="Open source chat and peer-to-peer voice for small groups"
+LABEL org.opencontainers.image.source="https://github.com/btwfrost/cove"
+LABEL org.opencontainers.image.licenses="MIT"
+ARG COVE_BUILD=dev
+ENV COVE_BUILD=${COVE_BUILD}
+ENV COVE_PORT=8787
+ENV HOST=0.0.0.0
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && useradd --system --uid 10001 --home-dir /app coveserver
+WORKDIR /app
+COPY --from=build /app/rust/target/release/cove-server /usr/local/bin/cove-server
+COPY desktop/builds/latest.yml ./desktop/builds/latest.yml
+USER coveserver
+EXPOSE 8787
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD ["/usr/local/bin/cove-server", "--healthcheck"]
+ENTRYPOINT ["/usr/local/bin/cove-server"]

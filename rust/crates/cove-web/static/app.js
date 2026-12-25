@@ -3112,6 +3112,16 @@
         if (state.user && state.settingsBilling.plan) {
           state.user.plan = state.settingsBilling.plan;
         }
+        if (query.get('billing') || query.get('session_id')) {
+          query.delete('billing');
+          query.delete('session_id');
+          var cleaned = window.location.pathname + (query.toString() ? '?' + query.toString() : '');
+          try {
+            window.history.replaceState(null, '', cleaned);
+          } catch (historyError) {
+            /* optional */
+          }
+        }
       } catch (error) {
         if (error.status === 401) return;
         state.settingsBillingError = error.message || 'Could not read your plan.';
@@ -3355,6 +3365,72 @@
       } catch (error) {
         /* optional */
       }
+    }
+
+    function voiceAudioConstraints() {
+      var micId = settingsVoicePref('mic', '');
+      var suppression = settingsVoicePref('suppression', 'on') !== 'off';
+      var gate = settingsVoicePref('gate', 'on') !== 'off';
+      return {
+        echoCancellation: true,
+        noiseSuppression: suppression || gate,
+        autoGainControl: true,
+        deviceId: micId ? { ideal: micId } : undefined,
+      };
+    }
+
+    function tuneVoiceSender(sender) {
+      try {
+        if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;
+        var kbps = Number(settingsVoicePref('bitrate', '32')) || 32;
+        var params = sender.getParameters();
+        if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+        params.encodings.forEach(function (encoding) {
+          encoding.maxBitrate = kbps * 1000;
+        });
+        var applied = sender.setParameters(params);
+        if (applied && applied.catch) applied.catch(function () {});
+      } catch (error) {
+        /* bitrate is best effort */
+      }
+    }
+
+    function applyVoiceOutput(audio) {
+      try {
+        if (!audio || typeof audio.setSinkId !== 'function') return;
+        var sink = settingsVoicePref('speaker', '');
+        var applied = audio.setSinkId(sink || '');
+        if (applied && applied.catch) applied.catch(function () {});
+      } catch (error) {
+        /* speaker choice needs permission on some browsers */
+      }
+    }
+
+    function wireVoicePushToTalk() {
+      if (typeof document === 'undefined') return;
+      function listeningTarget(target) {
+        if (!target || !target.tagName) return false;
+        var tag = target.tagName.toLowerCase();
+        return tag === 'input' || tag === 'textarea' || tag === 'select' || target.isContentEditable === true;
+      }
+      document.addEventListener('keydown', function (event) {
+        if (event.code !== 'Space' || listeningTarget(event.target)) return;
+        if (!state.voice || !state.voice.roomId) return;
+        if (settingsVoicePref('ptt', 'off') !== 'on') return;
+        event.preventDefault();
+        if (!event.repeat) setVoiceMuted(false);
+      });
+      document.addEventListener('keyup', function (event) {
+        if (event.code !== 'Space' || listeningTarget(event.target)) return;
+        if (!state.voice || !state.voice.roomId) return;
+        if (settingsVoicePref('ptt', 'off') !== 'on') return;
+        event.preventDefault();
+        setVoiceMuted(true);
+      });
+      window.addEventListener('blur', function () {
+        if (!state.voice || !state.voice.roomId) return;
+        if (settingsVoicePref('ptt', 'off') === 'on' && !state.voice.muted) setVoiceMuted(true);
+      });
     }
 
     function renderSettingsVoice() {
@@ -9556,6 +9632,11 @@
         select.addEventListener('change', function () {
           setSettingsVoicePref(key, select.value || '');
           if (key === 'mic' && state.settingsMic && state.settingsMic.stream) stopSettingsMic();
+          if (key === 'speaker') {
+            $all('.voice-media audio').forEach(function (audio) {
+              applyVoiceOutput(audio);
+            });
+          }
           showSettingsAlert('notice', key === 'mic' ? 'Microphone saved.' : 'Speaker saved.');
         });
       });
@@ -10613,7 +10694,7 @@
         return;
       }
       try {
-        var stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        var stream = await navigator.mediaDevices.getUserMedia({ audio: voiceAudioConstraints(), video: false });
         if (state.voice !== voice) {
           stream.getTracks().forEach(function (track) {
             track.stop();
@@ -10661,7 +10742,8 @@
       if (state.voice.localStream) {
         state.voice.localStream.getTracks().forEach(function (track) {
           try {
-            pc.addTrack(track, state.voice.localStream);
+            var audioSender = pc.addTrack(track, state.voice.localStream);
+            if (track.kind === 'audio') tuneVoiceSender(audioSender);
           } catch (error) {
             /* ignore */
           }
@@ -11379,6 +11461,7 @@
           audio.playsInline = true;
           audio.muted = !!active.deafened;
           audio.srcObject = stream;
+          applyVoiceOutput(audio);
           media.appendChild(audio);
           var hasVideo = stream.getVideoTracks().some(function (track) {
             return track.readyState === 'live';
@@ -13123,13 +13206,18 @@
           var createdBySelf = Boolean(
             state.user && state.user.id && createdAuthorId === state.user.id,
           );
-          if (
-            !createdBySelf &&
-            !data.message.forwardedFrom &&
-            !(state.view === 'guild' && data.message.channelId === state.activeChannelId)
-          ) {
-            var notifyAuthor = data.author || authorFor(data.message);
-            notifyIncoming(memberLabel(notifyAuthor), String(data.message.content || '').slice(0, 100) || 'New message');
+          if (!createdBySelf) {
+            var contentText = String(data.message.content || '');
+            var selfName = state.user && state.user.username ? String(state.user.username) : '';
+            var mentioned = selfName && new RegExp('(^|[^a-z0-9_])@' + selfName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '([^a-z0-9_]|$)', 'i').test(contentText);
+            playSettingsTone(mentioned ? 'mention' : state.view === 'dms' || data.message.dmId ? 'dm' : 'message');
+            if (
+              !data.message.forwardedFrom &&
+              !(state.view === 'guild' && data.message.channelId === state.activeChannelId)
+            ) {
+              var notifyAuthor = data.author || authorFor(data.message);
+              notifyIncoming(memberLabel(notifyAuthor), contentText.slice(0, 100) || 'New message');
+            }
           }
           upsertMessage(data.message, true);
           if (
@@ -14392,6 +14480,7 @@
 
     async function boot() {
       wireEvents();
+      wireVoicePushToTalk();
       wireGuildModal();
       $all('[data-server-notice]').forEach(function (node) {
         if (node.parentNode) node.parentNode.removeChild(node);
@@ -14410,7 +14499,9 @@
       } catch (error) {
         if (error.status === 401) {
           var here = window.location.pathname + window.location.search;
-          window.location.href = '/login?next=' + encodeURIComponent(here);
+          var mode = params.get('mode');
+          var page = mode === 'register' || mode === 'signup' ? '/register' : '/login';
+          window.location.href = page + '?next=' + encodeURIComponent(here);
           return;
         }
         showNotice(error.message || 'Could not load Cove.');

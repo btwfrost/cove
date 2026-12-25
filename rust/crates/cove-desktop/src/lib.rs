@@ -923,6 +923,18 @@ pub fn update_installer_file(feed: &UpdateFeed) -> Option<&UpdateFile> {
         .or_else(|| feed.files.first())
 }
 
+/// Picks the update feed base. Release builds use GitHub; setting
+/// `COVE_UPDATE_FEED` (passed as `value`) lets a rehearsal or clean Windows
+/// test point at a local or staging `latest.yml` feed without a rebuild.
+pub fn update_feed_base(value: Option<&str>) -> String {
+    let trimmed = value.unwrap_or("").trim();
+    if trimmed.is_empty() {
+        UPDATE_FEED.to_string()
+    } else {
+        format!("{}/", trimmed.trim_end_matches('/'))
+    }
+}
+
 /// Turns a relative feed entry into the full release asset URL.
 pub fn update_download_url(feed_base: &str, file_url: &str) -> String {
     if file_url.starts_with("https://") || file_url.starts_with("http://") {
@@ -1306,6 +1318,29 @@ mod tests {
         assert_eq!(reset.identifier, "ada");
         assert_eq!(reset.code, "654321");
         assert_eq!(reset.password, "longenough");
+    }
+
+    #[test]
+    fn update_feed_base_defaults_and_can_point_at_a_rehearsal_feed() {
+        assert_eq!(update_feed_base(None), UPDATE_FEED);
+        assert_eq!(update_feed_base(Some("")), UPDATE_FEED);
+        assert_eq!(update_feed_base(Some("   ")), UPDATE_FEED);
+        assert_eq!(
+            update_feed_base(Some("http://127.0.0.1:8799/updates")),
+            "http://127.0.0.1:8799/updates/"
+        );
+        assert_eq!(
+            update_feed_base(Some("https://staging.example.test/feed/")),
+            "https://staging.example.test/feed/"
+        );
+    }
+
+    #[test]
+    fn splash_is_draggable_and_call_popup_has_no_drag_region() {
+        let splash = include_str!("../ui/splash.html");
+        assert!(splash.contains("data-tauri-drag-region"));
+        let popup = include_str!("../ui/call-popup.html");
+        assert!(!popup.contains("data-tauri-drag-region"));
     }
 
     #[test]

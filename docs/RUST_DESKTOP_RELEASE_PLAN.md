@@ -1,5 +1,7 @@
 # Rust Windows desktop release plan
 
+Updated: 25 December 2026.
+
 Status: **not a full replacement yet**. Production Windows builds still use
 Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
 `desktop-release.yml`). Rust `cove-desktop` is a Tauri 2 shell at version
@@ -9,27 +11,48 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
 
 - Local login window, 2FA, forgot/reset, Turnstile embed and cookie session
   check; login closes into the splash and main WebView.
-- Splash, main window, single instance and session handover.
+- Splash, main window, single instance and session handover. The splash uses a
+  `data-tauri-drag-region` so it can still be moved in WebView2 (the Electron
+  CSS drag region does not move a Tauri window).
 - Native call popup, notification bridge, tray/menu code, permission handler,
   external links through `ShellExecuteW`, update download with SHA-512 check
   and install staging.
-- Earlier manual Windows checks recorded login to the main window, a live DM
-  call popup (Open, Dismiss, call-end close), screen/mic/camera capture from
-  an installed NSIS build, clean install/run/uninstall of
-  `Cove_1.0.20_x64-setup.exe`, and 16 `cargo test -p cove-desktop --features gui`
-  tests plus a GUI build.
+- Notification clicks are wired end to end: the web client's
+  `coveDesktop.onNoticeClick` listener receives `cove-notice-click` from the
+  Tauri shell. Clicks that arrive before the main page is ready or loaded are
+  now queued (up to 32, newest kept) and flushed when both `main_ready` and
+  `main_loaded` are true, instead of being dropped during sign-in or reload.
+  The notification plugin on Windows reports a click only while the toast is
+  still on screen, not after it moves to the Action Center.
+- The update feed base can be overridden with `COVE_UPDATE_FEED` for a
+  rehearsal or local feed test. Release builds still default to the GitHub
+  latest release feed.
+- A separate Windows CI workflow,
+  `.github/workflows/rust-desktop-windows.yml`, runs format, clippy,
+  `cargo test -p cove-desktop --features gui`, builds the NSIS installer with
+  `npx --yes @tauri-apps/cli@2 build --features gui --bundles nsis`, and
+  uploads the unsigned installer artifact. It does not sign, publish, or
+  replace Electron release jobs.
+- On this Windows machine the same command built a fresh
+  `rust/target/release/bundle/nsis/Cove_1.0.20_x64-setup.exe` (3.85 MiB), and
+  `cargo fmt --check`, clippy and 19 GUI tests passed. Earlier manual Windows
+  checks recorded login to the main window, a live DM call popup (Open,
+  Dismiss, call-end close), screen/mic/camera capture from an installed NSIS
+  build, and clean install/run/uninstall of the previous `Cove_1.0.20_x64-setup.exe`.
 
 ## Remaining work before it can replace the Electron `.exe`
 
-1. **Notification behavior**: finish notification-click handling across page
-   reload, app focus and tray interaction. The earlier click path was removed
-   as incomplete; test a click while the main window is hidden and while the
-   app is restarted.
+1. **Notification behavior retest**: the click path and queue are implemented,
+   but run a live Windows click test with the main window hidden, after a
+   reload, and while the app restarts. Remember the plugin limit: on Windows a
+   click is reported only while the toast is on screen.
 2. **Tray and menus**: confirm tray alert behavior, menu auto-hide, the login
-   menu, right-click/quit/about entries and icon states match Electron.
+   menu, right-click/quit/about entries and icon states match Electron. Tauri
+   has no direct `autoHideMenuBar` or spellcheck setter; these still differ.
 3. **Window and call flags**: review call popup topmost level, movable and
    fullscreenable flags, `devtools` flags, unminimize on restore and startup
-   visibility.
+   visibility. The call popup has no drag region and is not resizable; Electron
+   also sets explicit non-movable/non-fullscreenable flags.
 4. **Permissions and capture**: retest microphone, camera and monitor capture
    on a clean installed build, including WebView2 screen-picker differences and
    permission denial paths.
@@ -38,16 +61,21 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
 6. **Deep links**: decide whether the Windows app needs protocol links. If yes,
    add Tauri deep-link registration and test warm and cold starts. The Electron
    app does not appear to register one either, so this may be a product choice.
-7. **Updates**: point the Tauri updater at a real signed release feed; test
-   check, download, SHA-512 verification, install and restart. Confirm error
-   messages and manual-update fallback match Electron.
-8. **Installer and signing**: add a Windows CI job that builds
-   `cove-desktop` with `gui`, creates the NSIS installer, signs it with the
-   release certificate, and publishes the installer/latest manifest. Keep
-   Electron release jobs until the Tauri feed is verified.
+7. **Updates**: point the Tauri updater at a real signed release feed and test
+   check, download, SHA-512 verification, install and restart. `COVE_UPDATE_FEED`
+   now lets a test use a local feed, but no end-to-end feed test has run yet.
+   Confirm error messages and manual-update fallback match Electron.
+8. **Signing and publish**: add code signing and Tauri updater signing to the
+   Windows workflow using repository secrets (for example a Windows code-signing
+   certificate/service and `TAURI_SIGNING_PRIVATE_KEY` /
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), then add a guarded publish job for
+   the installer and updater manifest. Do not add fake keys to the workflow.
+   Keep Electron release jobs until this is verified.
 9. **Fresh smoke on a clean Windows machine or VM**: install from the CI
    artifact, run login, guild/channel/message, DM/call, popup, screen/mic/camera,
-   tray close/reopen, update install, and uninstall. Record results.
+   tray close/reopen, update install, and uninstall. A `--smoke --hidden` run
+   on this build machine timed out without output, so the fresh live smoke was
+   not completed in this pass.
 10. **Decide bundled vs remote web UI**: the Rust desktop currently loads the
     Cove web client. Confirm whether the release should embed the Rust web
     assets and how it behaves when the server is unreachable.
@@ -59,8 +87,7 @@ credible path is:
 
 - First, close defects 1-4 and 9 on one Windows test machine; this is the
   critical path and needs live Windows GUI time.
-- In parallel, do 8 (CI/signing/release feed) and 7 (updater against the test
-  feed).
+- In parallel, finish 8 (signing/publish) and 7 (updater against the test feed).
 - Last, run 9 on a clean machine and a small opt-in beta beside Electron.
 
 Only after the beta passes should Electron production builds be retired.

@@ -6,11 +6,11 @@ use crate::{
     installer_launch_args, is_cove_origin, is_http_url, log_update, login_startup_enabled,
     open_external, parse_session_cookie, parse_update_feed, permission_allowed, popup_position,
     prepare_forgot, prepare_reset, prepare_sign_in, prepare_two_factor, set_login_startup,
-    slice_utf16, unix_ms, update_available, update_download_url, update_installer_file,
-    verify_sha512_base64, DesktopConfig, SessionCookie, CALL_POPUP_HEIGHT, CALL_POPUP_HTML,
-    CALL_POPUP_LIFETIME_MS, CALL_POPUP_WIDTH, COOKIE_NAME, LOGIN_HEIGHT, LOGIN_HTML,
-    LOGIN_MIN_HEIGHT, LOGIN_MIN_WIDTH, LOGIN_WIDTH, MAIN_HEIGHT, MAIN_MIN_HEIGHT, MAIN_MIN_WIDTH,
-    MAIN_WIDTH, MAX_CALL_POPUPS, SPLASH_HTML, SPLASH_MIN_MS, UPDATE_CHECK_MS, UPDATE_FEED,
+    slice_utf16, unix_ms, update_available, update_download_url, update_feed_base,
+    update_installer_file, verify_sha512_base64, DesktopConfig, SessionCookie, CALL_POPUP_HEIGHT,
+    CALL_POPUP_HTML, CALL_POPUP_LIFETIME_MS, CALL_POPUP_WIDTH, COOKIE_NAME, LOGIN_HEIGHT,
+    LOGIN_HTML, LOGIN_MIN_HEIGHT, LOGIN_MIN_WIDTH, LOGIN_WIDTH, MAIN_HEIGHT, MAIN_MIN_HEIGHT,
+    MAIN_MIN_WIDTH, MAIN_WIDTH, MAX_CALL_POPUPS, SPLASH_HTML, SPLASH_MIN_MS, UPDATE_CHECK_MS,
 };
 use cookie::time::OffsetDateTime;
 use cookie::{Cookie, SameSite};
@@ -306,9 +306,26 @@ fn close_splash(app: &tauri::AppHandle) {
     }
 }
 
+const MAX_PENDING_NOTICE_CLICKS: usize = 32;
+
+fn push_pending_notice_click(queue: &mut Vec<String>, id: &str) {
+    if queue.len() >= MAX_PENDING_NOTICE_CLICKS {
+        // Keep the newest click when a reload stalls for a long time.
+        queue.remove(0);
+    }
+    queue.push(id.to_string());
+}
+
+fn notice_click_can_emit(main_ready: bool, main_loaded: bool) -> bool {
+    main_ready && main_loaded
+}
+
 fn flush_notice_clicks(app: &tauri::AppHandle) {
     let state = app.state::<DesktopState>();
-    if !state.main_ready.load(Ordering::SeqCst) {
+    if !notice_click_can_emit(
+        state.main_ready.load(Ordering::SeqCst),
+        state.main_loaded.load(Ordering::SeqCst),
+    ) {
         return;
     }
     let pending: Vec<String> = {
@@ -323,19 +340,27 @@ fn flush_notice_clicks(app: &tauri::AppHandle) {
     }
 }
 
+/// Marks the main page ready and releases any notice clicks that arrived while
+/// the app was finishing sign-in or loading.
+fn mark_main_ready(app: &tauri::AppHandle) {
+    let state = app.state::<DesktopState>();
+    state.main_ready.store(true, Ordering::SeqCst);
+    flush_notice_clicks(app);
+}
+
 fn deliver_notice_click(app: &tauri::AppHandle, id: &str) {
     let state = app.state::<DesktopState>();
-    if !state.main_ready.load(Ordering::SeqCst) {
-        return;
-    }
-    if state.main_loaded.load(Ordering::SeqCst) {
+    if notice_click_can_emit(
+        state.main_ready.load(Ordering::SeqCst),
+        state.main_loaded.load(Ordering::SeqCst),
+    ) {
         let _ = app.emit_to(EventTarget::webview_window("main"), "cove-notice-click", id);
     } else {
-        state
+        let mut queue = state
             .pending_notice_clicks
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .push(id.to_string());
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        push_pending_notice_click(&mut queue, id);
     }
 }
 
@@ -1035,7 +1060,7 @@ fn finish_sign_in(app: &tauri::AppHandle) {
     if state.switching_to_app.swap(true, Ordering::SeqCst) {
         return;
     }
-    state.main_ready.store(true, Ordering::SeqCst);
+    mark_main_ready(app);
     let config = state.config.clone();
     let handle = app.clone();
     if app.get_webview_window("main").is_none() {
@@ -1094,15 +1119,11 @@ async fn startup_window_flow(app: tauri::AppHandle, hidden: bool) {
     if smoke {
         match session.as_str() {
             "live" => {
-                app.state::<DesktopState>()
-                    .main_ready
-                    .store(true, Ordering::SeqCst);
+                mark_main_ready(&app);
                 navigate_main(&app, &config.app_url());
             }
             "offline" if hidden => {
-                app.state::<DesktopState>()
-                    .main_ready
-                    .store(true, Ordering::SeqCst);
+                mark_main_ready(&app);
                 navigate_main(&app, &config.app_url());
             }
             _ if hidden => {}
@@ -1117,7 +1138,7 @@ async fn startup_window_flow(app: tauri::AppHandle, hidden: bool) {
     match session.as_str() {
         "live" => {
             let state = app.state::<DesktopState>();
-            state.main_ready.store(true, Ordering::SeqCst);
+            mark_main_ready(&app);
             if !hidden {
                 state.main_show_pending.store(true, Ordering::SeqCst);
                 if state.main_loaded.load(Ordering::SeqCst)
@@ -1131,9 +1152,7 @@ async fn startup_window_flow(app: tauri::AppHandle, hidden: bool) {
             }
         }
         "offline" if hidden => {
-            app.state::<DesktopState>()
-                .main_ready
-                .store(true, Ordering::SeqCst);
+            mark_main_ready(&app);
             spawn_hidden_retry(app.clone());
         }
         _ if hidden => {}
@@ -2042,7 +2061,8 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
             return;
         }
     };
-    let feed_url = format!("{UPDATE_FEED}latest.yml");
+    let feed_base = update_feed_base(std::env::var("COVE_UPDATE_FEED").ok().as_deref());
+    let feed_url = format!("{feed_base}latest.yml");
     let text = match client
         .get(&feed_url)
         .send()
@@ -2090,7 +2110,7 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
         log_update_error(app, &user_data, manual, "update feed has no installer");
         return;
     };
-    let url = update_download_url(UPDATE_FEED, &file.url);
+    let url = update_download_url(&feed_base, &file.url);
     let name = installer_file_name(&url);
     let dir = user_data.join("updates");
     if let Err(error) = std::fs::create_dir_all(&dir) {
@@ -2345,5 +2365,26 @@ pub fn run() {
             eprintln!("Cove desktop stopped with an error: {error}");
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notice_clicks_wait_for_ready_and_loaded_and_keep_the_newest() {
+        assert!(!notice_click_can_emit(false, false));
+        assert!(!notice_click_can_emit(true, false));
+        assert!(!notice_click_can_emit(false, true));
+        assert!(notice_click_can_emit(true, true));
+
+        let mut queue = Vec::new();
+        for index in 0..(MAX_PENDING_NOTICE_CLICKS + 5) {
+            push_pending_notice_click(&mut queue, &format!("n{index}"));
+        }
+        assert_eq!(queue.len(), MAX_PENDING_NOTICE_CLICKS);
+        assert_eq!(queue.first().map(String::as_str), Some("n5"));
+        assert_eq!(queue.last().map(String::as_str), Some("n36"));
     }
 }

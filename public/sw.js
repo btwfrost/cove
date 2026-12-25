@@ -35,13 +35,18 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-async function fromCacheFirst(request, cacheName) {
+// The Rust client serves unhashed app.js and app.css. Use the network first so
+// a deploy reaches open tabs on the next load, and keep the cache for offline.
+async function assetFromNetwork(request, cacheName) {
   const cache = await caches.open(cacheName);
-  const hit = await cache.match(request);
-  if (hit) return hit;
-  const response = await fetch(request);
-  if (response.ok) void cache.put(request, response.clone()).catch(() => undefined);
-  return response;
+  try {
+    const response = await fetch(request);
+    if (response.ok) void cache.put(request, response.clone()).catch(() => undefined);
+    return response;
+  } catch {
+    const hit = await cache.match(request);
+    return hit || Response.error();
+  }
 }
 
 // Pages come from the network first. A cached page can point at a script that
@@ -134,7 +139,7 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/') || url.pathname === '/ws') return;
 
   if (url.pathname.startsWith('/assets/')) {
-    event.respondWith(fromCacheFirst(request, ASSET_CACHE));
+    event.respondWith(assetFromNetwork(request, ASSET_CACHE));
     return;
   }
 
