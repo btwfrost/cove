@@ -51,6 +51,7 @@ jobs:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           $tauri = Get-Content -Raw rust/crates/cove-desktop/tauri.conf.json | ConvertFrom-Json
           $version = [string]$tauri.version
@@ -63,8 +64,12 @@ jobs:
           $certificatePassword = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERTIFICATE_PASSWORD)
           $windowsSigning = $certificate -and $certificatePassword
           $updaterSigning = -not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY)
+          $updaterPassword = -not [string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
           if (($certificate -or $certificatePassword) -and -not $windowsSigning) {
             throw 'Set both WINDOWS_CERTIFICATE and WINDOWS_CERTIFICATE_PASSWORD, or neither.'
+          }
+          if ($updaterPassword -and -not $updaterSigning) {
+            throw 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD is set, but TAURI_SIGNING_PRIVATE_KEY is missing.'
           }
           if ($windowsSigning -ne $updaterSigning) {
             throw 'Signing is partially configured. Set the Windows Authenticode pair (WINDOWS_CERTIFICATE, WINDOWS_CERTIFICATE_PASSWORD) and Tauri updater signing (TAURI_SIGNING_PRIVATE_KEY, optional TAURI_SIGNING_PRIVATE_KEY_PASSWORD), or set none of them.'
@@ -86,7 +91,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
           PUBLISH_INPUT: ${{ inputs.publish }}
         run: |
-          Write-Host "No signed installer was built or published. Add the four signing secrets, then run this workflow again with tag $env:RELEASE_TAG and publish=$env:PUBLISH_INPUT."
+          Write-Host "No signed installer was built or published. Add the signing secrets, then run this workflow again with tag $env:RELEASE_TAG and publish=$env:PUBLISH_INPUT."
           Write-Host "See docs/CODE_SIGNING.md for the Rust desktop signing setup."
 
       - uses: actions/setup-node@v4

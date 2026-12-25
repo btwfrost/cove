@@ -27,7 +27,8 @@ Add these GitHub Actions repository secrets:
 
 The workflow has four safeguards:
 
-- Set all four secrets, or none. With none it prints a skip notice and does not
+- Set the Windows pair and the Tauri private key together. The Tauri key
+  password is optional. With none set it prints a skip notice and does not
   build, sign or publish. A partial set fails before the build.
 - The tag input must already exist and must equal `v<version>` from
   `rust/crates/cove-desktop/tauri.conf.json`. Bump `tauri.conf.json` and
