@@ -5,11 +5,60 @@ Updated: 25 December 2026.
 Status: **optional side-by-side preview**. Production Windows builds still use
 Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
 `desktop-release.yml`, `v1.0.20` is still the repository latest release). Rust
-`cove-desktop` is a Tauri 2 shell at version `1.0.22` behind the `gui` feature,
+`cove-desktop` is a Tauri 2 shell at version `1.0.24` behind the `gui` feature,
 published as **Cove Rust Preview** on its own pre-release and rolling update
 feed. It installs beside Electron and does not replace it.
 
+## Optional Rust Preview update (v1.0.23 and v1.0.24, 25 December 2026)
+
+- `v1.0.23` is a pre-release at
+  <https://github.com/btwfrost/cove/releases/tag/v1.0.23> and `v1.0.24` is at
+  <https://github.com/btwfrost/cove/releases/tag/v1.0.24>. The rolling
+  `rust-latest` pre-release now holds `1.0.24` with
+  `Cove-Rust-Preview-setup.exe` (4,038,784 bytes, SHA-256
+  `f2843c27e2e12746484e470ea2b9a542356cc2c9a68222b25c17536e82048378`), its
+  re-signed `.sig` and `latest.yml`. `releases/latest` remains Electron
+  `v1.0.20`.
+- In-app updater verification: the production Tauri public key is embedded from
+  `rust/crates/cove-desktop/tauri.pub.key`. Before staging, the app checks the
+  feed version and SHA-512/size, fetches the sibling `.sig`, verifies the
+  minisign/Tauri signature with `minisign-verify`, and requires the trusted
+  comment file name and version to match the feed. `COVE_UPDATE_PUBLIC_KEY` is
+  only a smoke/rehearsal override; the shipped app uses the embedded key.
+- Release workflow runs 51742836225 (`v1.0.23`, `publish=false`) and
+  51743548988 (`v1.0.23`, `publish=true`) passed; run 51744431320
+  (`v1.0.24`, `publish=true`) passed and updated the rolling feed. The guard
+  checks that `TAURI_SIGNING_PUBLIC_KEY` matches the committed embedded key.
+  Both published signed installers and the rolling `1.0.24` asset were
+  independently verified against the repository public key and feed SHA-512.
+- Real auto-update test on 25 December 2026: the published rolling `1.0.23`
+  installer was installed silently. The installed `1.0.23` exe then ran
+  `--smoke-update-apply` with no feed or key override. It downloaded `1.0.24`
+  from the production rolling feed, logged `signature ok`, verified SHA-512 and
+  the production signature, staged and launched the installer, then exited 0.
+  File and uninstall registry versions changed to `1.0.24`; installed `1.0.24`
+  passed all seven desktop smoke checks and a second production signature
+  check. Silent uninstall exited 0 and removed the preview, Start menu shortcut
+  and Run value; Electron `Cove.exe` stayed at `1.0.20` with the same SHA-256.
+- Login/shell fixes: the blank Turnstile frame was caused by the production
+  embed CSP naming only `file:` ancestors while Tauri frames it from
+  `http://tauri.localhost`. The Node and Rust embed pages now allow `file:`,
+  `http://tauri.localhost`, `https://tauri.localhost` and `tauri://localhost`;
+  the reset message accepts the Tauri origin and the script has no-store/CORP
+  headers. Fly production deployment 280 is healthy on both machines and the
+  live `/turnstile-embed` header includes the Tauri origins. Release builds use
+  the Windows GUI subsystem, so no console window opens. The login, splash,
+  window titles and menu label now show `Cove Rust Preview` and
+  `Built with Rust`.
+- Clean Windows VM test is still blocked on this Windows 11 Home host: no
+  VirtualBox, VMware, QEMU or Hyper-V tooling, no usable modern Windows ISO and
+  no Windows Sandbox, so a clean-VM interactive test was not run. The Turnstile
+  widget was not visually confirmed inside WebView2 after the header fix.
+
 ## Optional Rust Preview (v1.0.22, 25 December 2026)
+
+> Historical record. The v1.0.23/v1.0.24 section above adds in-app `.sig`
+> verification and the real rolling-feed update test.
 
 - Product name `Cove Rust Preview`, identifier `com.cove.desktop.rust`, startup
   value `Cove Rust Preview` and its own `%APPDATA%\com.cove.desktop.rust` data
@@ -39,8 +88,8 @@ feed. It installs beside Electron and does not replace it.
 - Still open before switching production: full interactive clean-VM test
   (login, calls, capture, notifications), live check/download/restart against
   the rolling feed for a newer version, Authenticode decision, and separate
-  approval for the switch. The custom updater checks the feed SHA-512 and does
-  not read the Tauri `.sig` at runtime.
+  approval for the switch. At `v1.0.22` the custom updater checked only the
+  feed SHA-512; `v1.0.23` added runtime `.sig` verification.
 
 ## What exists now
 
@@ -62,18 +111,20 @@ feed. It installs beside Electron and does not replace it.
 - `COVE_UPDATE_FEED` overrides the update feed base for a rehearsal or local
   feed test, and `COVE_USER_DATA_DIR` isolates the app's own data
   (`updater.log`, prefs and staged updates) under a chosen folder.
-- The updater logic now has a shared `plan_update` and `stage_update_bytes`
-  path: it checks the feed version, selects the Windows `.exe`, requires a
-  non-empty base64 SHA-512, verifies the SHA-512 and optional byte size, and only
-  then writes `updates/Cove-<version>-setup.exe`. A missing or blank checksum
-  fails with `update feed has no checksum` before download. `--smoke-update`
-  exercises the whole local feed download, verification and staging flow without
-  showing a dialog or starting the installer; a wrong hash and a missing
+- The updater uses shared `plan_update` and `stage_verified_update` helpers:
+  it checks the feed version, selects the Windows `.exe`, requires a non-empty
+  base64 SHA-512, verifies SHA-512 and optional byte size, fetches the sibling
+  `.sig`, verifies the Tauri/minisign signature and signed file name/version,
+  and only then writes `updates/Cove-<version>-setup.exe`. `--smoke-update`
+  exercises the local feed download, verification and staging flow without a
+  dialog or installer launch; `--smoke-update-apply` also starts the staged
+  installer for the real update test. A wrong hash, wrong signature or missing
   checksum must fail without staging a file.
 - `scripts/checks/rust-desktop-smoke.mjs` runs the built release exe through
-  `--smoke`, `--smoke-call`, `--smoke-tray` and three `--smoke-update` feeds
-  (good, wrong SHA-512 and missing SHA-512) with a fresh temporary profile and a
-  local HTTP stub.
+  `--smoke`, `--smoke-call`, `--smoke-tray` and four `--smoke-update` feeds
+  (good, wrong SHA-512, wrong Tauri signature and missing SHA-512) with a fresh
+  temporary profile and local HTTP stub; the good run verifies SHA-512 and the
+  signature with a test key.
 - `scripts/prepare-rust-desktop-release.mjs` renames the Tauri NSIS output
   `Cove Rust Preview_<version>_x64-setup.exe` to the site/release name
   `Cove-Rust-Preview-<version>-setup.exe`, renames an optional `.sig` next to it,

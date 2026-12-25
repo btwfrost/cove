@@ -39,11 +39,12 @@ The workflow has four safeguards:
   and does not build, sign or publish. A partial set fails before the build.
 - The tag input must already exist. When signing is configured, the tag must
   contain the Rust desktop crate and equal `v<version>` from
-  `rust/crates/cove-desktop/tauri.conf.json`. Bump `tauri.conf.json` and
-  `Cargo.toml` together before a new release.
+  `rust/crates/cove-desktop/tauri.conf.json` and must match
+  `rust/crates/cove-desktop/tauri.pub.key` (the base64-encoded public key).
+  Bump `tauri.conf.json` and `Cargo.toml` together before a new release.
 - With `publish=false` (the default), it runs format, clippy and GUI tests,
   builds the NSIS installer (with the imported PFX when the Windows pair is
-  set, otherwise without Authenticode signing), runs the six desktop smoke
+  set, otherwise without Authenticode signing), runs the seven desktop smoke
   checks, renames the installer, writes `latest.yml`, signs the installer with
   the Tauri key, checks `Get-AuthenticodeSignature` only when Windows signing is
   configured, requires a non-empty `.sig`, verifies the `.sig` against
@@ -58,11 +59,13 @@ it before staging an update. The workflow verifies the `.sig` file with
 `rust/crates/cove-desktop/examples/verify-tauri-signature.rs`
 (`minisign-verify`): it checks the installer bytes, the public key, the signed
 file name and `version:<version>` in the trusted comment. The verifier requires
-`--version`; the workflow passes the release version. The current custom updater
-does not read `.sig`; it relies on the `latest.yml` SHA-512. When no Windows PFX
-is configured, the installer is not Authenticode-signed and Windows may show
-**Unknown publisher**. The Tauri updater `.sig` and `latest.yml` SHA-512 are
-still required and verified.
+`--version`; the workflow passes the release version. The app updater also
+reads the sibling `.sig` at runtime and verifies it with the production public
+key embedded from `tauri.pub.key` (plus feed SHA-512, size, file name and
+version) before staging. `COVE_UPDATE_PUBLIC_KEY` can override that key only for
+smoke or rehearsal tests. When no Windows PFX is configured, the installer is
+not Authenticode-signed and Windows may show **Unknown publisher**. The Tauri
+updater `.sig` and `latest.yml` SHA-512 are still required and verified.
 
 `scripts/checks/rust-desktop-signing-dry-run.mjs` dry-runs the Tauri signing
 path without repository secrets. It generates two temporary Tauri key pairs
@@ -76,19 +79,22 @@ Run the signing workflow from **Actions → Release Rust desktop installer → R
 workflow**. With no signing secrets configured it exits successfully after the
 guard notice.
 
-Current Rust release (25 December 2026): `v1.0.22` is published as the optional
-side-by-side **Cove Rust Preview** pre-release at
-<https://github.com/btwfrost/cove/releases/tag/v1.0.22> with
-`Cove-Rust-Preview-1.0.22-setup.exe` (4,021,036 bytes), its matching `.sig` and
-`latest.yml`. The rolling update feed is the `rust-latest` pre-release with
-`Cove-Rust-Preview-setup.exe`, `Cove-Rust-Preview-setup.exe.sig` and `latest.yml`;
-the published installer SHA-256 is
-`1b8eca04f09b2541c5ea7ccdf6ac0e56b11cef783593546ab35241f63fc41989` and the feed
-SHA-512 matches. Both `.sig` files were verified by the release workflow against
-the repository Tauri public key with the correct signed file name and version
-`1.0.22`. Windows Authenticode is not configured (`NotSigned`).
-`releases/latest` remains Electron `v1.0.20`; the website download offers Rust
-Preview as an optional second link while Electron remains the default.
+Current Rust release (25 December 2026): the rolling `rust-latest` pre-release
+holds **Cove Rust Preview `v1.0.24`** (`Cove-Rust-Preview-setup.exe`, 4,038,784
+bytes, SHA-256
+`f2843c27e2e12746484e470ea2b9a542356cc2c9a68222b25c17536e82048378`,
+`Cove-Rust-Preview-setup.exe.sig` and `latest.yml`). `v1.0.24` is also at
+<https://github.com/btwfrost/cove/releases/tag/v1.0.24> and `v1.0.23` remains at
+<https://github.com/btwfrost/cove/releases/tag/v1.0.23>. Guarded release runs
+51742836225 and 51743548988 published `v1.0.23`; run 51744431320 published
+`v1.0.24` and updated the rolling feed. Published `.sig` files and feed
+SHA-512s were verified against the embedded repository public key. The real
+`1.0.23` to `1.0.24` rolling update, in-app signature verification, installed
+smoke checks and clean uninstall passed on 25 December 2026. Windows
+Authenticode is not configured (`NotSigned`). `releases/latest` remains Electron
+`v1.0.20`; the website download keeps Electron as default and offers Rust
+Preview at `/download/rust`. A clean Windows VM test was not run because no VM
+software or usable Windows image is available on the host.
 
 Earlier Rust release: `v1.0.21` is a separate pre-release at
 <https://github.com/btwfrost/cove/releases/tag/v1.0.21> with
@@ -97,7 +103,8 @@ Earlier Rust release: `v1.0.21` is a separate pre-release at
 ### Rust release checklist
 
 1. Add `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PUBLIC_KEY` (the `.key.pub`
-   content) and the key password if it has one as repository secrets. The
+   content, matching `rust/crates/cove-desktop/tauri.pub.key`) and the key
+   password if it has one as repository secrets. The
    Windows certificate pair is optional. Do not add fake or placeholder keys.
    Run `node scripts/checks/rust-desktop-signing-dry-run.mjs` after a local
    build and `node scripts/prepare-rust-desktop-release.mjs` to test the Tauri
