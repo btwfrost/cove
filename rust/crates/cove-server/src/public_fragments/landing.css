@@ -259,6 +259,7 @@
   /* ---------------------------------------------------------------- places */
   .l-places { margin-top: 1.6rem; display: grid; gap: 0.6rem; }
   @media (min-width: 720px) { .l-places { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .l-places[data-count="1"] { grid-template-columns: minmax(0, 28rem); }
   .l-place {
     border: 1px solid var(--line); border-radius: 14px; padding: 1.1rem 1.15rem;
     background: linear-gradient(180deg, rgba(255,255,255,0.035), rgba(255,255,255,0.012));

@@ -26,6 +26,7 @@ import { roleEventTouchesMe } from '../../src/lib/roleEvent.ts';
 import { gifCandidates, isGifUrl, MAX_GIF_BYTES, pickGifUrl } from '../../server/gifRules.mjs';
 import { fetchGif } from '../../server/gifFetch.mjs';
 import { cleanCustomStatus, customStatusOf } from '../../server/customStatus.mjs';
+import { helperBotWanted } from '../../server/helperBot.mjs';
 import { customStatusLabel } from '../../src/lib/customStatus.ts';
 import { checkRegions, regionProblems } from './region-watch.mjs';
 import { checkPeers, peerProblems } from './peer-watch.mjs';
@@ -1100,4 +1101,11 @@ test('the last seen label stays short and honest', () => {
   assert.equal(lastSeenLabel(now - 5 * 60_000, now), 'Last seen 5 min ago');
   assert.equal(lastSeenLabel(now - 3 * 60 * 60_000, now), 'Last seen 3 h ago');
   assert.equal(lastSeenLabel(now - 2 * 24 * 60 * 60_000, now), 'Last seen 2 days ago');
+});
+
+test('the helper bot starts in the US East production region or when asked locally', () => {
+  assert.equal(helperBotWanted({ FLY_REGION: 'iad' }), true);
+  assert.equal(helperBotWanted({ FLY_REGION: 'lhr' }), false);
+  assert.equal(helperBotWanted({ FLY_REGION: 'lhr', COVE_HELPER: '1' }), true);
+  assert.equal(helperBotWanted({}), false);
 });

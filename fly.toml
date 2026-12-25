@@ -17,6 +17,8 @@ primary_region = "iad"
   COVE_PORT = "8787"
   TRUST_PROXY = "true"
   ALLOW_SIGNUP = "true"
+  # One machine in US East serves everyone; the landing and status pages read this.
+  COVE_REGIONS = "iad"
   OPERATOR_NAME = "Hunter"
   SUPPORT_EMAIL = "support@covevoice.com"
 

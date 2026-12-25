@@ -220,6 +220,7 @@ const CSS = `
   /* ---------------------------------------------------------------- places */
   .l-places { margin-top: 1.6rem; display: grid; gap: 0.6rem; }
   @media (min-width: 720px) { .l-places { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .l-places[data-count="1"] { grid-template-columns: minmax(0, 28rem); }
   .l-place {
     border: 1px solid var(--line); border-radius: 14px; padding: 1.1rem 1.15rem;
     background: linear-gradient(180deg, rgba(255,255,255,0.035), rgba(255,255,255,0.012));
@@ -494,7 +495,7 @@ const BODY = `
       <section class="l-strip" aria-label="Cove at a glance">
         <ul>
           <li><b>8 seats</b><span>per voice room, peer to peer</span></li>
-          <li><b>__REGION_COUNT__ places</b><span>one shared Cove, close to you</span></li>
+          <li><b>__REGION_COUNT__</b><span>one shared Cove, close to you</span></li>
           <li><b>10 MB · 8 MB</b><span>pictures, files and short clips</span></li>
           <li><b>MIT</b><span>all of the code, free to run</span></li>
         </ul>
@@ -504,12 +505,12 @@ __COMMUNITY__
 
       <section class="l-sec" id="servers" aria-labelledby="servers-title">
         <p class="l-label">Servers</p>
-        <h2 class="l-h2" id="servers-title">${regionList().length} places. One room.</h2>
+        <h2 class="l-h2" id="servers-title">__REGION_COUNT__. One room.</h2>
         <p class="l-sub">
           Cove runs in __WHERE__. The closest one answers you, so a message does not cross
           the world twice. Everyone still shares the same servers, channels and voice rooms.
         </p>
-        <div class="l-places">
+        <div class="l-places" data-count="__REGION_COUNT_N__">
           __PLACES__
         </div>
         <p class="l-place-foot">
@@ -918,6 +919,8 @@ ${cards}
 /** The page a visitor sees at `/` before they sign in. */
 export function landingPage(servers = []) {
   const build = installer();
+  const regions = regionList();
+  const placeCount = `${regions.length} ${regions.length === 1 ? 'place' : 'places'}`;
   return page({
     path: '/',
     title: 'Cove — free hosted Discord alternative for small groups',
@@ -926,11 +929,12 @@ export function landingPage(servers = []) {
     body: BODY.replace(/__COMMUNITY__/g, communitySection(servers))
       .replace(/__EXE__/g, build.file)
       .replace(/__MB__/g, String(build.mb))
-      .replace(/__REGION_COUNT__/g, String(regionList().length))
+      .replace(/__REGION_COUNT_N__/g, String(regions.length))
+      .replace(/__REGION_COUNT__/g, placeCount)
       .replace(/__WHERE__/g, escapeHtml(regionSentence()))
       .replace(
         /__PLACES__/g,
-        regionList()
+        regions
           .map(
             (region) =>
               `<div class="l-place"><b>${escapeHtml(region.name)}</b><span>${escapeHtml(regionBlurb(region.code))}</span><em>${escapeHtml(region.code)}</em></div>`,

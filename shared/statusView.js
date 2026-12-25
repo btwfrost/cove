@@ -411,7 +411,8 @@ export function regionSummaryText(status) {
   const lead = status.regionName
     ? `The nearest machine answers you; this one was ${status.regionName}.`
     : 'The nearest machine answers each visitor.';
-  return `${lead} Checked ${status.checkedServers} of ${status.totalServers} places.`;
+  const places = status.totalServers === 1 ? 'place' : 'places';
+  return `${lead} Checked ${status.checkedServers} of ${status.totalServers} ${places}.`;
 }
 
 /** @param {string | number | null | undefined} countsAt */

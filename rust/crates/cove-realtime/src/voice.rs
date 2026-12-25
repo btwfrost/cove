@@ -1174,7 +1174,7 @@ async fn announce(
     }
 }
 
-async fn end_call_if_empty(pool: &PgPool, hub: &Hub, room_id: &str) {
+async fn end_call_if_empty(pool: &PgPool, hub: &Hub, room_id: &str, left_on_purpose: bool) {
     let Some(dm_id) = room_id.strip_prefix("dm:") else {
         return;
     };
@@ -1182,13 +1182,18 @@ async fn end_call_if_empty(pool: &PgPool, hub: &Hub, room_id: &str) {
         return;
     };
     // A group call stays open while anyone is in the room. A one to one call
-    // ends when either person leaves, so the other is not left in it alone.
+    // ends for both when either person deliberately leaves, so the other is not
+    // left in it alone. A dropped socket keeps the room while the other person
+    // is still there, so a reconnect inside the grace window can rejoin.
     let present = hub.voice_members_all(room_id).await.len();
-    if if dm.is_group {
+    let keep_open = if dm.is_group {
         present > 0
-    } else {
+    } else if left_on_purpose {
         present > 1
-    } {
+    } else {
+        present > 0
+    };
+    if keep_open {
         return;
     }
     let Ok(ids) = dm_member_ids(pool, &dm.id).await else {
@@ -1722,7 +1727,7 @@ async fn voice_join(
             None,
         )
         .await;
-        end_call_if_empty(pool, hub, &old_room).await;
+        end_call_if_empty(pool, hub, &old_room, true).await;
         sync_call_active(pool, hub, &old_room).await;
     }
 
@@ -1850,7 +1855,7 @@ async fn voice_leave(
         None,
     )
     .await;
-    end_call_if_empty(pool, hub, &room_id).await;
+    end_call_if_empty(pool, hub, &room_id, true).await;
     sync_call_active(pool, hub, &room_id).await;
     Vec::new()
 }
@@ -2381,7 +2386,7 @@ pub(crate) async fn leave_all_on_close(state: &RealtimeState, auth: &AuthUser) {
             None,
         )
         .await;
-        end_call_if_empty(pool, &state.hub, &room_id).await;
+        end_call_if_empty(pool, &state.hub, &room_id, false).await;
         sync_call_active(pool, &state.hub, &room_id).await;
     }
 }

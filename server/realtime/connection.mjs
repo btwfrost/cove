@@ -186,7 +186,9 @@ export async function handleConnection(ws, request) {
       if (left.length > 0) forgetRemoteVoice();
       for (const roomId of left) {
         await announce(roomId, { type: 'voice:leave', channelId: roomId, userId });
-        await endCallIfEmpty(roomId);
+        // A closed socket can be a short network drop. Keep a direct call open
+        // while the other person is still seated so the client can rejoin.
+        await endCallIfEmpty(roomId, { leftOnPurpose: false });
         await syncCallActive(roomId);
       }
       const leftAt = Date.now();

@@ -160,7 +160,7 @@ export function createVoiceHandlers({ user, userId }) {
     }
     for (const oldRoomId of [...new Set(removedOldRooms)]) {
       await announce(oldRoomId, { type: 'voice:leave', channelId: oldRoomId, userId });
-      await endCallIfEmpty(oldRoomId);
+      await endCallIfEmpty(oldRoomId, { leftOnPurpose: true });
       await syncCallActive(oldRoomId);
     }
     if (!roomMembers(roomId).includes(userId) || !hasSockets(userId)) return;
@@ -229,7 +229,7 @@ export function createVoiceHandlers({ user, userId }) {
     leaveRoom(roomId, userId);
     forgetRemoteVoice();
     await announce(roomId, { type: 'voice:leave', channelId: roomId, userId });
-    await endCallIfEmpty(roomId);
+    await endCallIfEmpty(roomId, { leftOnPurpose: true });
     await syncCallActive(roomId);
   }
 

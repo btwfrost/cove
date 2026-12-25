@@ -1980,8 +1980,14 @@ fn community_section(servers: &[Value]) -> String {
     )
 }
 
+fn places_label(count: usize) -> String {
+    format!("{count} {}", if count == 1 { "place" } else { "places" })
+}
+
 async fn landing_response(state: &AppState) -> Response {
     let codes = region_codes_from(std::env::var("COVE_REGIONS").ok().as_deref());
+    let region_count = places_label(codes.len());
+    let region_count_n = codes.len().to_string();
     let places = codes
         .iter()
         .map(|code| {
@@ -1999,7 +2005,8 @@ async fn landing_response(state: &AppState) -> Response {
     let host = site_host();
     let body = fill_site_copy(LANDING_BODY)
         .replace("__COMMUNITY__", &community_section(&servers))
-        .replace("__REGION_COUNT__", &codes.len().to_string())
+        .replace("__REGION_COUNT_N__", &region_count_n)
+        .replace("__REGION_COUNT__", &region_count)
         .replace("__WHERE__", &escape_html(&region_sentence(&codes)))
         .replace("__PLACES__", &places)
         .replace("__MB__", &build.mb.to_string());
@@ -2133,3 +2140,14 @@ const STATUS_PAGE: &str = r##"<!doctype html>
 <footer><a href="/about">About</a><a href="/faq">Questions</a><a href="/status">Status</a><a href="https://github.com/btwfrost/cove">Source on GitHub</a><p>Cove is open source under the MIT licence.</p></footer>
 </body>
 </html>"##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn place_count_reads_correctly_for_one_or_more_places() {
+        assert_eq!(places_label(1), "1 place");
+        assert_eq!(places_label(3), "3 places");
+    }
+}

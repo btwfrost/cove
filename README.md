@@ -142,7 +142,7 @@ A picture or clip sent in a chat needs a signed-in member of that channel or tha
 
 **For people who use Cove: free.** Cove is free to use, with optional Plus and Pro plans that add more servers and a profile badge. There is no Nitro.
 
-The hosted instance runs on six small Fly machines (`shared-cpu-1x`, 256 MB), one in each region Fly lists today: `iad`, `lhr`, `fra`, `sin`, `sjc` and `nrt` (Tokyo). At current Fly list prices that is about **$15.50 a month before tax**, inside the $20 monthly compute budget, plus a yearly domain and any traffic above the small current amount. The database is Neon Postgres on the free plan, Cloudflare is on the free plan, and Cloudflare TURN is optional at this size. Pictures live in the database, so there is no bucket or CDN bill. Voice is peer to peer and the API only passes small setup messages, so a long call adds no per-minute cost.
+The hosted instance runs one small Fly machine (`shared-cpu-1x`, 256 MB) in Virginia (`iad`), beside Neon Postgres in US East (`aws-us-east-1`). That keeps database reads on the same coast as the app, plus a yearly domain and any traffic above the small current amount. Cloudflare is on the free plan, and Cloudflare TURN is optional at this size. Pictures live in the database, so there is no bucket or CDN bill. Voice is peer to peer and the API only passes small setup messages, so a long call adds no per-minute cost.
 
 ## How voice stays cheap
 

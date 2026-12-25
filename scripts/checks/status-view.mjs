@@ -180,6 +180,18 @@ test('region labels, colours and wording come from one place', () => {
     'The nearest machine answers each visitor. Checked 2 of 2 places.',
   );
   assert.equal(regionSummaryText(null), '');
+  assert.equal(
+    regionSummaryText(
+      snapshot({
+        region: 'iad',
+        regionName: 'Virginia',
+        servers: [{ code: 'iad', name: 'Virginia', here: true, state: 'up' }],
+        checkedServers: 1,
+        totalServers: 1,
+      }),
+    ),
+    'The nearest machine answers you; this one was Virginia. Checked 1 of 1 place.',
+  );
 });
 
 test('peer health shows single-machine, healthy, stale and drift states', () => {

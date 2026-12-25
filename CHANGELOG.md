@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.31
+
+- The landing page and status page now use the live production region (`iad`, Virginia) instead of London. The landing page reads correctly with one place, and the helper bot now runs on the `iad` machine.
+- A one-to-one call still ends for both people on a deliberate hang-up. A dropped socket now keeps the call room open while the other person is seated, so reconnect recovery works again on both servers.
+
 ## 1.0.30
 
 - Incoming calls now play a ringtone in the Windows app call popup and the Cove Rust Preview call popup, including while the app is hidden in the tray. New shells keep the page ringtone quiet so a call rings once; browser tabs and older shells still ring in the page.

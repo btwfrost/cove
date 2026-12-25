@@ -37,16 +37,19 @@ function replyFor(content) {
   return null;
 }
 
+/** True on the chosen production machine, or on a local run with COVE_HELPER=1. */
+export function helperBotWanted(env = process.env) {
+  return env.COVE_HELPER === '1' || env.FLY_REGION === 'iad';
+}
+
 /**
- * Starts the helper only where it is wanted: one region in production, or a
- * local run with COVE_HELPER=1. Without a token it does nothing.
+ * Starts the helper only where it is wanted: one region in production (iad),
+ * or a local run with COVE_HELPER=1. Without a token it does nothing.
  */
 export function startHelperBot({ port }) {
   const token = String(process.env.COVE_HELPER_TOKEN ?? '').trim();
   if (!token) return;
-  const wanted =
-    process.env.COVE_HELPER === '1' || process.env.FLY_REGION === 'lhr';
-  if (!wanted) return;
+  if (!helperBotWanted()) return;
 
   const base = `http://127.0.0.1:${port}`;
   const socketUrl = `ws://127.0.0.1:${port}/ws`;

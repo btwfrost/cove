@@ -124,14 +124,17 @@ export async function announce(roomId, payload, exceptUserId) {
   }
 }
 
-export async function endCallIfEmpty(roomId) {
+export async function endCallIfEmpty(roomId, { leftOnPurpose = true } = {}) {
   if (!isDmRoom(roomId)) return;
   const dm = await dmById(dmIdOf(roomId));
   if (!dm) return;
   // A group call stays open while anyone is in the room. A one to one call
-  // ends when either person leaves, so the other is not left in it alone.
+  // ends for both when either person deliberately leaves, so the other is not
+  // left in it alone. A dropped socket keeps the room while the other person
+  // is still there, so a reconnect inside the grace window can rejoin.
   const present = (await roomMembersAll(roomId)).length;
-  if (dm.is_group ? present > 0 : present > 1) return;
+  const keepOpen = dm.is_group ? present > 0 : leftOnPurpose ? present > 1 : present > 0;
+  if (keepOpen) return;
   for (const id of await dmMemberIds(dm.id)) sendToUser(id, { type: 'dm:call-end', dmId: dm.id });
 }
 

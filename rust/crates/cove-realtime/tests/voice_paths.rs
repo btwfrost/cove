@@ -559,7 +559,7 @@ async fn dm_call_join_answer_relay_and_leave_paths() {
     assert_eq!(answer["from"], b_id);
     assert_eq!(answer["data"]["kind"], "answer");
 
-    // One person leaving keeps the call open; the last one ends it for both.
+    // A deliberate leave ends a one-to-one call for both people at once.
     a.send(Message::Text(
         json!({ "type": "voice:leave", "channelId": room_id })
             .to_string()
@@ -570,6 +570,13 @@ async fn dm_call_join_answer_relay_and_leave_paths() {
     let a_left = wait_for_type(&mut b, "voice:leave").await;
     assert_eq!(a_left["userId"], a_id);
     assert_eq!(a_left["channelId"], room_id);
+    let ended = wait_for_type(&mut a, "dm:call-end").await;
+    assert_eq!(ended["dmId"], dm_id);
+    assert!(ended.get("timeout").is_none());
+    let ended_b = wait_for_type(&mut b, "dm:call-end").await;
+    assert_eq!(ended_b["dmId"], dm_id);
+    assert!(ended_b.get("timeout").is_none());
+    // The callee's client closes its call after the end event and leaves the room.
     b.send(Message::Text(
         json!({ "type": "voice:leave", "channelId": room_id })
             .to_string()
@@ -577,11 +584,106 @@ async fn dm_call_join_answer_relay_and_leave_paths() {
     ))
     .await
     .expect("b leave");
-    let ended = wait_for_type(&mut a, "dm:call-end").await;
+    b.send(Message::Text(json!({ "type": "ping" }).to_string().into()))
+        .await
+        .expect("ping barrier");
+    assert_eq!(wait_for_type(&mut b, "pong").await["type"], "pong");
+    assert!(hub.voice_seats(&room_id).is_empty());
+
+    for id in [&a_id, &b_id] {
+        let _ = sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn direct_call_stays_open_when_a_socket_drops_while_the_other_stays() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let now = now_ms();
+    let (a_id, a_token) = insert_user(&pool, "a", now).await;
+    let (b_id, b_token) = insert_user(&pool, "b", now).await;
+    let dm_id = insert_dm(&pool, &a_id, &b_id, false, now).await;
+    let room_id = format!("dm:{dm_id}");
+
+    let hub = Arc::new(Hub::new());
+    let state = RealtimeState::new(Some(pool.clone()), None)
+        .with_hub(hub.clone())
+        .with_ring_timeout_ms(5_000);
+    let address = serve(state).await;
+    let mut a = open_ready(address, &a_token).await;
+    let mut b = open_ready(address, &b_token).await;
+
+    a.send(Message::Text(
+        json!({ "type": "voice:join", "channelId": room_id, "muted": false, "deafened": false })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .expect("call join");
+    assert_eq!(
+        wait_for_type(&mut a, "voice:joined").await["channelId"],
+        room_id
+    );
+    assert_eq!(wait_for_type(&mut b, "dm:call").await["dmId"], dm_id);
+    b.send(Message::Text(
+        json!({ "type": "voice:join", "channelId": room_id, "muted": false, "deafened": false })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .expect("callee join");
+    assert_eq!(
+        wait_for_type(&mut b, "voice:joined").await["peers"],
+        json!([a_id])
+    );
+    assert_eq!(wait_for_type(&mut a, "voice:join").await["userId"], b_id);
+
+    // A short socket drop removes A's seat but keeps the call while B is seated.
+    a.close(None).await.expect("close caller socket");
+    let left = wait_for_type(&mut b, "voice:leave").await;
+    assert_eq!(left["userId"], a_id);
+    assert_eq!(hub.voice_seats(&room_id).len(), 1);
+    // Let the close cleanup finish before the barrier so a wrong call-end frame
+    // cannot arrive after the pong and slip past this check.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    b.send(Message::Text(json!({ "type": "ping" }).to_string().into()))
+        .await
+        .expect("ping barrier");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let left_time = deadline.saturating_duration_since(tokio::time::Instant::now());
+        assert!(!left_time.is_zero(), "timed out waiting for pong");
+        match tokio::time::timeout(left_time, b.next()).await {
+            Ok(Some(Ok(Message::Text(text)))) => {
+                let value: Value = serde_json::from_str(&text).expect("JSON frame");
+                let kind = value.get("type").and_then(Value::as_str);
+                assert_ne!(kind, Some("dm:call-end"), "a socket drop ended the call");
+                if kind == Some("pong") {
+                    break;
+                }
+            }
+            Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {}
+            Ok(Some(Ok(other))) => panic!("unexpected frame: {other:?}"),
+            Ok(Some(Err(error))) => panic!("socket error: {error}"),
+            Ok(None) => panic!("connection ended"),
+            Err(_) => panic!("timed out waiting for pong"),
+        }
+    }
+
+    // When the last seated person leaves, the empty direct call ends.
+    b.send(Message::Text(
+        json!({ "type": "voice:leave", "channelId": room_id })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .expect("b leave");
+    let ended = wait_for_type(&mut b, "dm:call-end").await;
     assert_eq!(ended["dmId"], dm_id);
-    assert!(ended.get("timeout").is_none());
-    let ended_b = wait_for_type(&mut b, "dm:call-end").await;
-    assert_eq!(ended_b["dmId"], dm_id);
     assert!(hub.voice_seats(&room_id).is_empty());
 
     for id in [&a_id, &b_id] {
