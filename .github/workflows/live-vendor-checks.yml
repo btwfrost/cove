@@ -2,11 +2,13 @@ name: Live vendor checks
 
 # Manual live vendor checks using repository secrets. Does not deploy or change
 # production. Brevo optionally sends one test email when brevo_test_to is set.
+# rust-vendor starts a throwaway Rust server and database with the repository
+# Brevo and R2 secrets; it requires brevo_test_to for the real Rust email send.
 on:
   workflow_dispatch:
     inputs:
       brevo_test_to:
-        description: Optional recipient for one Brevo test email
+        description: Recipient for the Brevo test email (needed by the Rust vendor check)
         required: false
         type: string
 
@@ -58,3 +60,51 @@ jobs:
         env:
           STRIPE_API: ${{ secrets.STRIPE_API }}
         run: node scripts/checks/stripe-live.mjs
+
+  rust-vendor:
+    if: ${{ inputs.brevo_test_to != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - name: Install runtime packages
+        run: npm ci --ignore-scripts
+      - name: Build Rust server
+        run: cargo build --manifest-path rust/Cargo.toml -p cove-server
+      - name: Live Rust Brevo send and R2 upload/read
+        env:
+          BREVO_API_KEY: ${{ secrets.BREVO_API }}
+          BREVO_TEST_TO: ${{ inputs.brevo_test_to }}
+          MAIL_FROM: ${{ vars.MAIL_FROM || 'no-reply@covevoice.com' }}
+          MAIL_FROM_NAME: Cove
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
+        run: node scripts/checks/rust-vendor-live.mjs
