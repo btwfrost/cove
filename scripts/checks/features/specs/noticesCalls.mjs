@@ -456,6 +456,33 @@ export async function runGroupNoticeInviteCallChecks(ctx) {
       cancelMissed.missed.id,
       'a caller hang-up before an answer stores the missed call',
     );
+    await directOwnerSocket.next(
+      (data) => data.type === 'dm:call-end' && data.dmId === directDmId && !data.timeout,
+      2000,
+    );
+
+    // Leaving an answered one to one call ends it for both people, so the
+    // person still connected does not sit in the room alone.
+    directOwnerSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: directRoom }));
+    await directOwnerSocket.next(
+      (data) => data.type === 'voice:joined' && data.channelId === directRoom,
+    );
+    directGuestSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: directRoom }));
+    await directGuestSocket.next(
+      (data) => data.type === 'voice:joined' && data.channelId === directRoom,
+    );
+    directGuestSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: directRoom }));
+    const leftEnd = await directOwnerSocket.next(
+      (data) => data.type === 'dm:call-end' && data.dmId === directDmId && !data.timeout,
+      2000,
+    );
+    assert.ok(leftEnd, 'a one to one call ends for both when one person leaves');
+    await directGuestSocket.next(
+      (data) => data.type === 'dm:call-end' && data.dmId === directDmId && !data.timeout,
+      2000,
+    );
+    directOwnerSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: directRoom }));
+    await sleep(150);
   } finally {
     directOwnerSocket.ws.close();
     directGuestSocket.ws.close();

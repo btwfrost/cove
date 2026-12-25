@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.30
+
+- Incoming calls now play a ringtone in the Windows app call popup and the Cove Rust Preview call popup, including while the app is hidden in the tray. New shells keep the page ringtone quiet so a call rings once; browser tabs and older shells still ring in the page.
+- A new ring for the same call replaces its old popup instead of stacking. Call popups restored from the DM list now Accept (open the conversation and join) and Decline (decline the call and record a missed call) instead of only opening the DM.
+- Missed-call inserts are now atomic in both the Node and Rust servers, so a decline, caller hang-up and timeout together cannot store a duplicate missed call. Closing the Rust app while ringing records the missed call too.
+- Leaving an answered one to one call now ends it for both people on both servers, so the other Windows app does not stay in the room alone.
+- Windows app 1.0.27 and Cove Rust Preview 1.0.28 include these call fixes. The web app is 1.0.30.
+- The production app and database moved from London (`lhr` / `aws-eu-west-2`) to US East (`iad` / `aws-us-east-1`) for lower latency to US users. Data was copied before cutover; the old Neon project is kept for rollback.
+
 ## 1.0.29
 
 - Incoming calls from the Rust app, the Windows app or the web now ring on both Windows apps. The call popup shows **Decline** and **Accept** buttons, and a looping ringtone plays until the call is answered or ends.

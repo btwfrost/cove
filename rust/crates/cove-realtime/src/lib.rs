@@ -805,7 +805,7 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, _sl
 
     let last = state.hub.unregister(&user_id, connection_id);
     if last {
-        voice::leave_all_on_close(&state, &user_id).await;
+        voice::leave_all_on_close(&state, &auth).await;
     }
     if last && !auth.is_bot {
         let left_at = now_ms();

@@ -1,6 +1,6 @@
 // Direct message call, missed-call and group invite events.
 import { showNotice } from '../../notify';
-import { playSound } from '../../sounds';
+import { playSound, soundsEnabled } from '../../sounds';
 import {
   bumpInvites,
   bumpMissedCalls,
@@ -54,6 +54,7 @@ export function handleDmCall(payload: Record<string, unknown>) {
     force: true,
     kind: 'call',
     tag: `call:${dmId}`,
+    ring: soundsEnabled(),
     onAccept: accept,
     onDecline: decline,
   });

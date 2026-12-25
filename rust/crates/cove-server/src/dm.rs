@@ -3106,58 +3106,71 @@ pub(crate) async fn decline_call(
                         .and_then(|entry| entry.get("joinedAt").and_then(Value::as_i64))
                         .unwrap_or(0);
                     let at = now_ms();
-                    let recent: Option<i32> = if since > 0 {
-                        sqlx::query_scalar(
-                            "SELECT 1 FROM dm_missed_calls
-                              WHERE dm_id = $1 AND user_id = $2 AND caller_id = $3 AND created_at >= $4
-                              LIMIT 1",
-                        )
-                        .bind(&dm.id)
-                        .bind(&user_id)
-                        .bind(&caller_id)
-                        .bind(since)
-                        .fetch_optional(&pool)
-                        .await
-                        .unwrap_or(None)
-                    } else {
-                        None
-                    };
-                    if recent.is_none() {
-                        let id = Uuid::new_v4().to_string();
-                        let inserted = sqlx::query(
-                            "INSERT INTO dm_missed_calls (id, dm_id, user_id, caller_id, created_at)
-                             VALUES ($1, $2, $3, $4, $5)",
-                        )
-                        .bind(&id)
-                        .bind(&dm.id)
-                        .bind(&user_id)
-                        .bind(&caller_id)
-                        .bind(at as i64)
-                        .execute(&pool)
-                        .await;
-                        if inserted.is_ok() {
-                            let _ = sqlx::query(
-                                "DELETE FROM dm_missed_calls WHERE user_id = $1 AND created_at < $2",
-                            )
-                            .bind(&user_id)
-                            .bind((at as i64) - 7 * 24 * 60 * 60_000)
-                            .execute(&pool)
-                            .await;
-                            crate::realtime_bridge::send_to_user(
-                                &state,
-                                &user_id,
-                                &json!({
-                                    "type": "dm:missed",
-                                    "dmId": dm.id,
-                                    "group": dm.is_group,
-                                    "missed": {
-                                        "id": id,
-                                        "dmId": dm.id,
-                                        "createdAt": at,
-                                        "caller": caller,
-                                    },
-                                }),
-                            );
+                    let lock_key = format!("missed:{}:{}:{}", dm.id, user_id, caller_id);
+                    if let Ok(mut tx) = pool.begin().await {
+                        let locked =
+                            sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)")
+                                .bind(&lock_key)
+                                .execute(&mut *tx)
+                                .await
+                                .is_ok();
+                        if locked {
+                            let recent: Option<i32> = if since > 0 {
+                                sqlx::query_scalar(
+                                    "SELECT 1 FROM dm_missed_calls
+                                      WHERE dm_id = $1 AND user_id = $2 AND caller_id = $3 AND created_at >= $4
+                                      LIMIT 1",
+                                )
+                                .bind(&dm.id)
+                                .bind(&user_id)
+                                .bind(&caller_id)
+                                .bind(since)
+                                .fetch_optional(&mut *tx)
+                                .await
+                                .unwrap_or(None)
+                            } else {
+                                None
+                            };
+                            if recent.is_none() {
+                                let id = Uuid::new_v4().to_string();
+                                let inserted = sqlx::query(
+                                    "INSERT INTO dm_missed_calls (id, dm_id, user_id, caller_id, created_at)
+                                     VALUES ($1, $2, $3, $4, $5)",
+                                )
+                                .bind(&id)
+                                .bind(&dm.id)
+                                .bind(&user_id)
+                                .bind(&caller_id)
+                                .bind(at as i64)
+                                .execute(&mut *tx)
+                                .await;
+                                if inserted.is_ok() {
+                                    let _ = sqlx::query(
+                                        "DELETE FROM dm_missed_calls WHERE user_id = $1 AND created_at < $2",
+                                    )
+                                    .bind(&user_id)
+                                    .bind((at as i64) - 7 * 24 * 60 * 60_000)
+                                    .execute(&mut *tx)
+                                    .await;
+                                    if tx.commit().await.is_ok() {
+                                        crate::realtime_bridge::send_to_user(
+                                            &state,
+                                            &user_id,
+                                            &json!({
+                                                "type": "dm:missed",
+                                                "dmId": dm.id,
+                                                "group": dm.is_group,
+                                                "missed": {
+                                                    "id": id,
+                                                    "dmId": dm.id,
+                                                    "createdAt": at,
+                                                    "caller": caller,
+                                                },
+                                            }),
+                                        );
+                                    }
+                                }
+                            }
                         }
                     }
                 }

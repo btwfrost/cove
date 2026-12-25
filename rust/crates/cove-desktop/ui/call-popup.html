@@ -128,6 +128,81 @@
       document
         .getElementById('dismiss')
         .addEventListener('click', () => window.coveCallPopup && window.coveCallPopup.dismiss());
+
+      // Ring in this popup until it closes. The page stays quiet on this shell,
+      // so the call rings once even when the main window is hidden in the tray.
+      const ringWanted = injected.ring !== false;
+      let ringCtx = null;
+      let ringTimer = null;
+      function ringNote(ctx, at, frequency, duration, level) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(frequency, at);
+        gain.gain.setValueAtTime(0, at);
+        gain.gain.linearRampToValueAtTime(level, at + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(at);
+        osc.stop(at + duration + 0.03);
+      }
+      function ringState(ctx, fallback) {
+        document.documentElement.dataset.ringing = ctx && ctx.state === 'running' ? 'on' : fallback;
+      }
+      function playRing() {
+        if (!ringWanted) return;
+        try {
+          const Ctor = window.AudioContext || window.webkitAudioContext;
+          if (!Ctor) {
+            document.documentElement.dataset.ringing = 'unsupported';
+            return;
+          }
+          if (!ringCtx) ringCtx = new Ctor();
+          const ctx = ringCtx;
+          const play = () => {
+            if (ctx.state !== 'running') {
+              ringState(ctx, 'starting');
+              return;
+            }
+            const t = ctx.currentTime + 0.02;
+            ringNote(ctx, t, 659.25, 0.2, 0.075);
+            ringNote(ctx, t + 0.24, 523.25, 0.26, 0.065);
+            ringState(ctx, 'starting');
+          };
+          if (ctx.state === 'suspended') {
+            ringState(ctx, 'starting');
+            void ctx.resume().then(play).catch(() => {
+              document.documentElement.dataset.ringing = 'blocked';
+            });
+          } else {
+            play();
+          }
+        } catch (error) {
+          document.documentElement.dataset.ringing = 'blocked';
+        }
+      }
+      function stopRing() {
+        if (ringTimer !== null) {
+          window.clearInterval(ringTimer);
+          ringTimer = null;
+        }
+        try {
+          if (ringCtx && ringCtx.state === 'running') void ringCtx.suspend();
+        } catch (error) {
+          /* the window is already going away */
+        }
+        if (ringWanted) document.documentElement.dataset.ringing = 'off';
+      }
+      if (ringWanted) {
+        document.documentElement.dataset.ringing = 'starting';
+        playRing();
+        ringTimer = window.setInterval(playRing, 2000);
+      } else {
+        document.documentElement.dataset.ringing = 'off';
+      }
+      window.addEventListener('pagehide', stopRing);
+      window.addEventListener('beforeunload', stopRing);
     </script>
   </body>
 </html>

@@ -2,7 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { Phone, PhoneOff } from 'lucide-react';
 import { bumpMissedCalls, dismissDmCall, setActiveDm, store, toast, useApp } from '../../lib/store';
 import { api } from '../../lib/api';
-import { askNotifyPermission } from '../../lib/notify';
+import { askNotifyPermission, desktopRingsCalls, notifyEnabled } from '../../lib/notify';
 import { joinVoice, leaveVoice } from '../../lib/socket';
 import { soundsEnabled, startRinging, stopRinging, subscribeSounds } from '../../lib/sounds';
 import { setCallDialing } from '../../lib/voice';
@@ -48,11 +48,14 @@ export function CallRinger() {
   const soundOn = useSyncExternalStore(subscribeSounds, soundsEnabled);
   const ringMode: 'incoming' | 'outgoing' | null =
     live.length > 0 ? 'incoming' : outgoing ? 'outgoing' : null;
+  // New desktop shells ring incoming calls in their own popup window, so the
+  // page stays quiet there. Browser tabs and older shells still ring here.
+  const nativeRing = ringMode === 'incoming' && desktopRingsCalls() && notifyEnabled();
   useEffect(() => {
-    if (ringMode && soundOn) startRinging(ringMode);
+    if (ringMode && soundOn && !nativeRing) startRinging(ringMode);
     else stopRinging();
     return () => stopRinging();
-  }, [ringMode, soundOn]);
+  }, [ringMode, soundOn, nativeRing]);
 
   // Close the Windows call popup as soon as its call is joined, ignored or
   // ended. A popup must not stay on screen for a call that is already over.

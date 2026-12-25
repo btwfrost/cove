@@ -124,7 +124,7 @@ fn log_failure(app: &tauri::AppHandle, what: &str, error: &str) {
 /* ------------------------------------------------------------ injected bridges */
 
 fn desktop_bridge_script(version: &str) -> String {
-    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.26\"".into());
+    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.28\"".into());
     format!(
         r#"(function () {{
   'use strict';
@@ -145,6 +145,7 @@ fn desktop_bridge_script(version: &str) -> String {
     value: {{
       version: {version},
       platform: 'windows',
+      ringsCalls: true,
       notify: function (notice) {{
         var payload = notice && typeof notice === 'object' ? notice : {{}};
         var kind = clean(payload.kind, 12) === 'call' ? 'call' : 'message';
@@ -153,7 +154,8 @@ fn desktop_bridge_script(version: &str) -> String {
           title: clean(payload.title, 120),
           body: clean(payload.body, 180),
           kind: kind,
-          tag: clean(payload.tag, 80)
+          tag: clean(payload.tag, 80),
+          ring: payload.ring !== false
         }} }}).then(function (shown) {{ return shown === true; }}).catch(function () {{ return false; }});
       }},
       dismissCallNotice: function (tag) {{
@@ -226,7 +228,7 @@ fn desktop_bridge_script(version: &str) -> String {
 }
 
 fn login_bridge_script(config: &DesktopConfig) -> String {
-    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.26\"".into());
+    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.28\"".into());
     let site = serde_json::to_string(&config.origin).unwrap_or_else(|_| "\"\"".into());
     format!(
         r#"(function () {{
@@ -275,10 +277,11 @@ fn login_bridge_script(config: &DesktopConfig) -> String {
     )
 }
 
-fn popup_bridge_script(id: &str, title: &str, body: &str) -> String {
+fn popup_bridge_script(id: &str, title: &str, body: &str, ring: bool) -> String {
     let id = serde_json::to_string(id).unwrap_or_else(|_| "\"\"".into());
     let title = serde_json::to_string(title).unwrap_or_else(|_| "\"\"".into());
     let body = serde_json::to_string(body).unwrap_or_else(|_| "\"\"".into());
+    let ring = if ring { "true" } else { "false" };
     format!(
         r#"(function () {{
   'use strict';
@@ -292,7 +295,7 @@ fn popup_bridge_script(id: &str, title: &str, body: &str) -> String {
     }}
     catch (e) {{ return Promise.reject(e); }}
   }}
-  window.__COVE_CALL_POPUP = {{ id: popupId, title: {title}, body: {body} }};
+  window.__COVE_CALL_POPUP = {{ id: popupId, title: {title}, body: {body}, ring: {ring} }};
   Object.defineProperty(window, 'coveCallPopup', {{
     value: {{
       open: function () {{ invoke('cove_call_popup_action', {{ popupId: popupId, action: 'open' }}).catch(function () {{}}); }},
@@ -309,7 +312,7 @@ fn popup_bridge_script(id: &str, title: &str, body: &str) -> String {
 /// WebView2 needs browser switches for this; use the same value for every
 /// webview because they share one data directory. Leave `msWebOOUI` enabled:
 /// disabling the WebView2 browser UI is linked to screen-share picker hangs.
-const BROWSER_ARGS: &str = "--disable-features=msPdfOOUI,msSmartScreenProtection --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding";
+const BROWSER_ARGS: &str = "--disable-features=msPdfOOUI,msSmartScreenProtection --disable-background-timer-throttling --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --autoplay-policy=no-user-gesture-required";
 
 /* -------------------------------------------------------------- window helpers */
 
@@ -1650,12 +1653,19 @@ fn popups_slot(app: &tauri::AppHandle, label: &str) -> usize {
         .unwrap_or(0)
 }
 
-fn show_call_popup(app: &tauri::AppHandle, id: &str, tag: &str, title: &str, body: &str) -> bool {
+fn show_call_popup(
+    app: &tauri::AppHandle,
+    id: &str,
+    tag: &str,
+    title: &str,
+    body: &str,
+    ring: bool,
+) -> bool {
     if title.is_empty() {
         return false;
     }
     let state = app.state::<DesktopState>();
-    let mut oldest_label: Option<String> = None;
+    let mut close_labels: Vec<String> = Vec::new();
     let label = {
         let mut popups = state
             .popups
@@ -1664,8 +1674,19 @@ fn show_call_popup(app: &tauri::AppHandle, id: &str, tag: &str, title: &str, bod
         if popups.iter().any(|entry| entry.id == id) {
             return true;
         }
+        // A new ring for the same call replaces its old popup instead of stacking.
+        if !tag.is_empty() {
+            popups.retain(|entry| {
+                if entry.tag == tag {
+                    close_labels.push(entry.label.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+        }
         if popups.len() >= MAX_CALL_POPUPS {
-            oldest_label = Some(popups.remove(0).label);
+            close_labels.push(popups.remove(0).label);
         }
         let seq = state.popup_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let label = format!("call-popup-{seq}");
@@ -1676,12 +1697,12 @@ fn show_call_popup(app: &tauri::AppHandle, id: &str, tag: &str, title: &str, bod
         });
         label
     };
-    if let Some(old) = oldest_label {
+    for old in close_labels {
         if let Some(window) = app.get_webview_window(&old) {
             let _ = window.close();
         }
     }
-    let script = popup_bridge_script(id, title, body);
+    let script = popup_bridge_script(id, title, body, ring);
     let (area_pos, area_size) = monitor_work_area_at_cursor(app);
     let (x, y) = popup_position(area_pos, area_size, popups_slot(app, &label));
     let built =
@@ -1755,7 +1776,14 @@ async fn cove_notify(app: tauri::AppHandle, window: WebviewWindow, payload: Opti
         return false;
     };
     if notice.is_call() {
-        return show_call_popup(&app, &notice.id, &notice.tag, &notice.title, &notice.body);
+        return show_call_popup(
+            &app,
+            &notice.id,
+            &notice.tag,
+            &notice.title,
+            &notice.body,
+            notice.ring,
+        );
     }
     let state = app.state::<DesktopState>();
     let numeric = state.next_notice_id.fetch_add(1, Ordering::SeqCst).max(1);
@@ -1929,6 +1957,29 @@ async fn wait_call_popup_state(
     }
 }
 
+async fn wait_popup_ringing(window: &tauri::WebviewWindow) -> String {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let mut state = String::from("unknown");
+    loop {
+        // Read the ringtone state back through the window URL; eval has no return value.
+        let _ = window.eval(
+            "location.hash = 'ringing=' + (document.documentElement.dataset.ringing || 'none')",
+        );
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        if let Ok(url) = window.url() {
+            if let Some(value) = url.as_str().split("ringing=").nth(1) {
+                state = value.to_string();
+                if matches!(state.as_str(), "on" | "blocked" | "unsupported") {
+                    return state;
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            return state;
+        }
+    }
+}
+
 async fn wait_call_popup_closed(app: &tauri::AppHandle, label: &str) -> bool {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -1955,13 +2006,26 @@ fn popup_label_for(app: &tauri::AppHandle, id: &str) -> Option<String> {
 async fn run_call_popup_smoke(app: &tauri::AppHandle) -> Result<(), String> {
     let started = Instant::now();
     let id = "smoke-call";
-    if !show_call_popup(app, id, "call:smoke", "Incoming call", "Cove popup test") {
+    if !show_call_popup(
+        app,
+        id,
+        "call:smoke",
+        "Incoming call",
+        "Cove popup test",
+        true,
+    ) {
         return Err("popup did not start".into());
     }
     let label = popup_label_for(app, id).ok_or_else(|| "popup window missing".to_string())?;
     let (visible, on_top, on_screen) = wait_call_popup_state(app, id, "call popup").await?;
+    let popup = app
+        .get_webview_window(&label)
+        .ok_or_else(|| "popup window missing".to_string())?;
+    let ringing = wait_popup_ringing(&popup).await;
     let text = serde_json::to_string("Incoming call|Cove popup test").unwrap_or_default();
-    println!("call popup visible={visible} onTop={on_top} onScreen={on_screen} text={text}");
+    println!(
+        "call popup visible={visible} onTop={on_top} onScreen={on_screen} ringing={ringing} text={text}"
+    );
     close_popup_by_id(app, id);
     let closed = wait_call_popup_closed(app, &label).await;
     println!(
@@ -2021,11 +2085,16 @@ async fn run_tray_alert_smoke(app: &tauri::AppHandle) -> Result<(), String> {
         "call:smoke-tray",
         "Incoming call",
         "Tray alert test",
+        true,
     ) {
         return Err("tray call popup missing".into());
     }
     let label = popup_label_for(app, id).ok_or_else(|| "tray call popup missing".to_string())?;
     let (visible, on_top, on_screen) = wait_call_popup_state(app, id, "tray call alert").await?;
+    let popup = app
+        .get_webview_window(&label)
+        .ok_or_else(|| "tray call popup missing".to_string())?;
+    let ringing = wait_popup_ringing(&popup).await;
     let hidden = app
         .get_webview_window("main")
         .is_some_and(|window| !window.is_visible().unwrap_or(true));
@@ -2035,7 +2104,7 @@ async fn run_tray_alert_smoke(app: &tauri::AppHandle) -> Result<(), String> {
     let tray = app.tray_by_id("cove-tray").is_some();
     let text = serde_json::to_string("Incoming call|Tray alert test").unwrap_or_default();
     println!(
-        "tray call alert hidden={hidden} tray={tray} visible={visible} onTop={on_top} onScreen={on_screen} text={text}"
+        "tray call alert hidden={hidden} tray={tray} visible={visible} onTop={on_top} onScreen={on_screen} ringing={ringing} text={text}"
     );
     close_popup_by_id(app, id);
     let closed = wait_call_popup_closed(app, &label).await;

@@ -125,9 +125,13 @@ export async function announce(roomId, payload, exceptUserId) {
 }
 
 export async function endCallIfEmpty(roomId) {
-  if (!isDmRoom(roomId) || (await roomMembersAll(roomId)).length > 0) return;
+  if (!isDmRoom(roomId)) return;
   const dm = await dmById(dmIdOf(roomId));
   if (!dm) return;
+  // A group call stays open while anyone is in the room. A one to one call
+  // ends when either person leaves, so the other is not left in it alone.
+  const present = (await roomMembersAll(roomId)).length;
+  if (dm.is_group ? present > 0 : present > 1) return;
   for (const id of await dmMemberIds(dm.id)) sendToUser(id, { type: 'dm:call-end', dmId: dm.id });
 }
 

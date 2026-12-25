@@ -1,7 +1,9 @@
 import { api } from '../api';
 import { mergeDmList, recentDmIds } from '../dmList';
 import { showNotice } from '../notify';
+import { soundsEnabled } from '../sounds';
 import type { DirectMessage, User } from '../types';
+import { joinVoice } from '../voice';
 import { store } from './core';
 
 export function openDms() {
@@ -76,12 +78,23 @@ export function refreshDms(force = true): Promise<void> {
         };
       });
       for (const call of discovered) {
-        showNotice(
-          'Incoming call',
-          `${call.from.displayName} is calling you`,
-          () => setActiveDm(call.dmId),
-          { force: true, kind: 'call', tag: `call:${call.dmId}` },
-        );
+        const accept = () => {
+          setActiveDm(call.dmId);
+          void joinVoice(`dm:${call.dmId}`);
+        };
+        const decline = () => {
+          dismissDmCall(call.dmId);
+          bumpMissedCalls();
+          void api.declineCall(call.dmId).catch(() => undefined);
+        };
+        showNotice('Incoming call', `${call.from.displayName} is calling you`, accept, {
+          force: true,
+          kind: 'call',
+          tag: `call:${call.dmId}`,
+          ring: soundsEnabled(),
+          onAccept: accept,
+          onDecline: decline,
+        });
       }
     } catch {
       /* the socket event will retry */

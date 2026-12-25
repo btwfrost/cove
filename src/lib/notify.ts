@@ -12,15 +12,24 @@ type NoticeOptions = {
   force?: boolean;
   kind?: NoticeKind;
   tag?: string;
+  ring?: boolean;
   onAccept?: () => void;
   onDecline?: () => void;
 };
 
-type DesktopNotice = { id: string; title: string; body: string; kind?: NoticeKind; tag?: string };
+type DesktopNotice = {
+  id: string;
+  title: string;
+  body: string;
+  kind?: NoticeKind;
+  tag?: string;
+  ring?: boolean;
+};
 
 type DesktopBridge = {
   version?: string;
   platform?: string;
+  ringsCalls?: boolean;
   notify?: (notice: DesktopNotice) => Promise<boolean> | boolean;
   onNoticeClick?: (callback: (id: string) => void) => (() => void) | void;
   onNoticeAction?:
@@ -46,6 +55,11 @@ let enabled = read();
 
 export function notifyEnabled(): boolean {
   return enabled;
+}
+
+/** True when the Windows shell rings calls in its own popup window. */
+export function desktopRingsCalls(): boolean {
+  return desktopBridge()?.ringsCalls === true;
 }
 
 export function setNotifyEnabled(next: boolean) {
@@ -202,6 +216,7 @@ function desktopNotice(
       body: body.slice(0, 120),
       ...(options.kind ? { kind: options.kind } : {}),
       ...(options.tag ? { tag: options.tag.slice(0, 80) } : {}),
+      ...(typeof options.ring === 'boolean' ? { ring: options.ring } : {}),
     });
     if (result === false) return false;
     if (result && typeof (result as Promise<boolean>).then === 'function') {

@@ -93,6 +93,8 @@ let switchingToApp = false;
 // Windows groups toast notices by this id. It must match the installer's appId
 // and must be set before the app is ready.
 if (process.platform === 'win32') app.setAppUserModelId('com.cove.desktop');
+// The call popup plays its own ringtone without a click first.
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 
 /** A small log next to the app's own data, never in the project folder. */
 function logUpdate(message) {
@@ -549,12 +551,20 @@ function showCallPopup(payload) {
   const tag = String(payload?.tag ?? '').slice(0, 80);
   const title = String(payload?.title ?? '').replace(/\s+/g, ' ').trim().slice(0, 120);
   const body = String(payload?.body ?? '').replace(/\s+/g, ' ').trim().slice(0, 180);
+  const ring = payload?.ring !== false;
   if (!title) return false;
-  if (!callPopups.has(id) && callPopups.size >= 4) {
+  if (callPopups.has(id)) return true;
+  // A new ring for the same call replaces its old popup instead of stacking.
+  if (tag) {
+    for (const oldId of [...callPopups.keys()]) {
+      const entry = callPopups.get(oldId);
+      if (entry && entry.tag === tag) closeCallPopup(oldId);
+    }
+  }
+  if (callPopups.size >= 4) {
     const oldest = callPopups.keys().next().value;
     if (oldest !== undefined) closeCallPopup(oldest);
   }
-  if (callPopups.has(id)) return true;
   const width = 356;
   const height = 142;
   const win = new BrowserWindow({
@@ -603,7 +613,9 @@ function showCallPopup(payload) {
   const timer = setTimeout(() => closeCallPopup(id), 45_000);
   timer.unref?.();
   callPopups.set(id, { win, timer, tag });
-  void win.loadFile(path.join(__dirname, 'call-popup.html'), { query: { title, body } });
+  void win.loadFile(path.join(__dirname, 'call-popup.html'), {
+    query: { title, body, ring: ring ? '1' : '0' },
+  });
   return true;
 }
 
@@ -612,7 +624,9 @@ function showDesktopNotice(payload) {
   const body = String(payload?.body ?? '').replace(/\s+/g, ' ').trim().slice(0, 180);
   const id = String(payload?.id ?? '').slice(0, 80);
   if (!title) return false;
-  if (payload?.kind === 'call') return showCallPopup({ id, title, body, tag: payload?.tag });
+  if (payload?.kind === 'call') {
+    return showCallPopup({ id, title, body, tag: payload?.tag, ring: payload?.ring !== false });
+  }
   if (typeof NativeNotification?.isSupported === 'function' && !NativeNotification.isSupported()) {
     return false;
   }
@@ -674,7 +688,17 @@ async function checkCallPopupWindow(win, expectedText, label) {
   if (!onTop) throw new Error(`${label} is not always on top`);
   if (!onScreen) throw new Error(`${label} is outside the screen work area`);
   if (text !== expectedText) throw new Error(`unexpected popup text: ${text}`);
-  return { visible, onTop, onScreen, text };
+  const ringing = await waitFor(
+    () => win.webContents.executeJavaScript("document.documentElement.dataset.ringing === 'on'"),
+    4000,
+  );
+  if (!ringing) {
+    const state = await win.webContents.executeJavaScript(
+      "document.documentElement.dataset.ringing || 'unknown'",
+    );
+    throw new Error(`${label} ringtone is not running: ${state}`);
+  }
+  return { visible, onTop, onScreen, text, ringing };
 }
 
 /** Clicks Dismiss in the popup and waits for the window to go away. */
@@ -704,7 +728,7 @@ async function runCallPopupSmoke() {
     const win = entry.win;
     const metrics = await checkCallPopupWindow(win, 'Incoming call|Cove popup test', 'call popup');
     console.log(
-      `call popup visible=${metrics.visible} onTop=${metrics.onTop} onScreen=${metrics.onScreen} text=${JSON.stringify(metrics.text)}`,
+      `call popup visible=${metrics.visible} onTop=${metrics.onTop} onScreen=${metrics.onScreen} ringing=${metrics.ringing} text=${JSON.stringify(metrics.text)}`,
     );
     const closed = await closeCallPopupOnDismiss(win, id, 'call popup');
     console.log(`call popup closed=${closed} ms=${Date.now() - started}`);
@@ -819,7 +843,7 @@ async function runTrayAlertSmoke() {
     );
     const hidden = Boolean(mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible());
     console.log(
-      `tray call alert hidden=${hidden} tray=${Boolean(tray && !tray.isDestroyed())} visible=${metrics.visible} onTop=${metrics.onTop} onScreen=${metrics.onScreen} text=${JSON.stringify(metrics.text)}`,
+      `tray call alert hidden=${hidden} tray=${Boolean(tray && !tray.isDestroyed())} visible=${metrics.visible} onTop=${metrics.onTop} onScreen=${metrics.onScreen} ringing=${metrics.ringing} text=${JSON.stringify(metrics.text)}`,
     );
     if (!hidden) throw new Error('app window is not hidden');
     const closed = await closeCallPopupOnDismiss(win, id, 'tray call alert');

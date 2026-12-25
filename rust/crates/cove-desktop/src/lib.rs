@@ -676,6 +676,7 @@ pub struct DesktopNotice {
     pub body: String,
     pub kind: String,
     pub tag: String,
+    pub ring: bool,
 }
 
 impl DesktopNotice {
@@ -696,6 +697,7 @@ pub fn clean_desktop_notice(payload: &Value) -> Option<DesktopNotice> {
         "message".to_string()
     };
     let tag = slice_utf16(&js_text(payload.get("tag")), 80);
+    let ring = payload.get("ring").and_then(Value::as_bool).unwrap_or(true);
     if title.is_empty() {
         return None;
     }
@@ -709,6 +711,7 @@ pub fn clean_desktop_notice(payload: &Value) -> Option<DesktopNotice> {
         body,
         kind,
         tag,
+        ring,
     })
 }
 
@@ -1207,7 +1210,7 @@ mod tests {
         assert_eq!(cfg.site, "https://covevoice.com");
         assert_eq!(cfg.origin, "https://covevoice.com");
         assert_eq!(cfg.app_url(), "https://covevoice.com/app");
-        assert_eq!(cfg.user_agent(), "CoveDesktop/1.0.26");
+        assert_eq!(cfg.user_agent(), "CoveDesktop/1.0.28");
 
         let local = config(Some("http://127.0.0.1:8787/"), &["--hidden"]);
         assert_eq!(local.site, "http://127.0.0.1:8787");
@@ -1438,6 +1441,14 @@ mod tests {
         assert!(notice.is_call());
         assert_eq!(notice.id, "  call-1  ");
         assert_eq!(notice.tag, "call:1");
+        assert!(notice.ring);
+        let silent = clean_desktop_notice(&serde_json::json!({
+            "title": "Incoming",
+            "kind": "call",
+            "ring": false
+        }))
+        .expect("silent call");
+        assert!(!silent.ring);
 
         let fallback = clean_desktop_notice(&serde_json::json!({
             "title": "Incoming",

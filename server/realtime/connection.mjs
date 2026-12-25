@@ -167,21 +167,23 @@ export async function handleConnection(ws, request) {
       const dmRooms = [];
       for (const roomId of voiceRooms.keys()) {
         if (!roomId.startsWith('dm:') || !voiceRooms.get(roomId)?.has(userId)) continue;
-        dmRooms.push({ roomId, present: await roomMembersAll(roomId).catch(() => []) });
+        const present = await roomMembersAll(roomId).catch(() => []);
+        const dm = await dmForUser(roomId.slice(3), userId).catch(() => null);
+        dmRooms.push({ roomId, present, dm });
+      }
+      // Cancel the ring while the caller's seat is still present, so the
+      // fallback window can read its joined time even when the timer runs elsewhere.
+      for (const room of dmRooms) {
+        if (!room.dm) continue;
+        await cancelRingOnLeave({
+          roomId: room.roomId,
+          dm: room.dm,
+          user,
+          present: room.present,
+        }).catch(() => undefined);
       }
       const left = leaveAllRooms(userId);
       if (left.length > 0) forgetRemoteVoice();
-      for (const room of dmRooms) {
-        const dm = await dmForUser(room.roomId.slice(3), userId).catch(() => null);
-        if (dm) {
-          await cancelRingOnLeave({
-            roomId: room.roomId,
-            dm,
-            user,
-            present: room.present,
-          }).catch(() => undefined);
-        }
-      }
       for (const roomId of left) {
         await announce(roomId, { type: 'voice:leave', channelId: roomId, userId });
         await endCallIfEmpty(roomId);

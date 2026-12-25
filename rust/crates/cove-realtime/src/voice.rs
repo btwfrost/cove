@@ -136,9 +136,27 @@ async fn record_missed_calls(
         member_set.insert(id.clone());
     }
     let missed_at = now_ms();
+    // One transaction and a lock per target make the check and insert atomic.
+    // A decline, caller hang-up and timeout can arrive together.
+    let mut tx = match pool.begin().await {
+        Ok(tx) => tx,
+        Err(error) => {
+            tracing::warn!(%error, "missed call transaction failed");
+            return Vec::new();
+        }
+    };
     let mut recorded: Vec<(String, String)> = Vec::new();
     for target_id in &wanted {
         if !member_set.contains(target_id) {
+            continue;
+        }
+        let lock_key = format!("missed:{}:{}:{}", dm.id, target_id, caller.id);
+        if let Err(error) = sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1)::bigint)")
+            .bind(&lock_key)
+            .execute(&mut *tx)
+            .await
+        {
+            tracing::warn!(%error, "missed call lock failed");
             continue;
         }
         if since > 0 {
@@ -151,7 +169,7 @@ async fn record_missed_calls(
             .bind(target_id)
             .bind(&caller.id)
             .bind(since as i64)
-            .fetch_optional(pool)
+            .fetch_optional(&mut *tx)
             .await
             .unwrap_or(None);
             if recent.is_some() {
@@ -168,7 +186,7 @@ async fn record_missed_calls(
         .bind(target_id)
         .bind(&caller.id)
         .bind(missed_at as i64)
-        .execute(pool)
+        .execute(&mut *tx)
         .await
         {
             tracing::warn!(%error, "missed call insert failed");
@@ -177,9 +195,13 @@ async fn record_missed_calls(
         let _ = sqlx::query("DELETE FROM dm_missed_calls WHERE user_id = $1 AND created_at < $2")
             .bind(target_id)
             .bind((missed_at as i64) - 7 * 24 * 60 * 60_000)
-            .execute(pool)
+            .execute(&mut *tx)
             .await;
         recorded.push((id, target_id.clone()));
+    }
+    if let Err(error) = tx.commit().await {
+        tracing::warn!(%error, "missed call commit failed");
+        recorded.clear();
     }
     for (id, target_id) in &recorded {
         let event = json!({
@@ -1156,12 +1178,19 @@ async fn end_call_if_empty(pool: &PgPool, hub: &Hub, room_id: &str) {
     let Some(dm_id) = room_id.strip_prefix("dm:") else {
         return;
     };
-    if !hub.voice_members_all(room_id).await.is_empty() {
-        return;
-    }
     let Ok(Some(dm)) = dm_by_id(pool, dm_id).await else {
         return;
     };
+    // A group call stays open while anyone is in the room. A one to one call
+    // ends when either person leaves, so the other is not left in it alone.
+    let present = hub.voice_members_all(room_id).await.len();
+    if if dm.is_group {
+        present > 0
+    } else {
+        present > 1
+    } {
+        return;
+    }
     let Ok(ids) = dm_member_ids(pool, &dm.id).await else {
         return;
     };
@@ -2290,14 +2319,53 @@ async fn voice_rtc(
 }
 
 /// Node close cleanup: `leaveAllRooms`, then announce and update call state.
-pub(crate) async fn leave_all_on_close(state: &RealtimeState, user_id: &str) {
+pub(crate) async fn leave_all_on_close(state: &RealtimeState, auth: &AuthUser) {
     let Some(pool) = state.db.as_ref() else {
         return;
     };
+    let user_id = auth.id.as_str();
     // A reconnect can register its new socket before this close cleanup runs.
     // Do not clear seats that belong to the newer connection.
     if state.hub.has_sockets(user_id) {
         return;
+    }
+    // A caller who closes the app is hanging up. Capture the room seats
+    // before the sockets leave, so an unanswered call records a missed call.
+    let local_dm_rooms: Vec<String> = state
+        .hub
+        .voice()
+        .snapshot(false)
+        .into_iter()
+        .filter(|entry| {
+            entry.get("userId").and_then(Value::as_str) == Some(user_id)
+                && entry
+                    .get("channelId")
+                    .and_then(Value::as_str)
+                    .is_some_and(|room| room.starts_with("dm:"))
+        })
+        .filter_map(|entry| {
+            entry
+                .get("channelId")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+        .collect();
+    let caller = RingCallerView::from_auth(auth);
+    let mut dm_rooms = Vec::new();
+    for room_id in local_dm_rooms {
+        let present = state.hub.voice_members_all(&room_id).await;
+        if let Some(context) = room_context(pool, &room_id, user_id).await {
+            if !context.timeout {
+                if let Some(dm) = context.dm {
+                    dm_rooms.push((room_id, dm, present));
+                }
+            }
+        }
+    }
+    // Cancel the ring while the caller's seat is still present, so the
+    // fallback window can read its joined time even when the timer runs elsewhere.
+    for (room_id, dm, present) in &dm_rooms {
+        cancel_ring_on_leave(pool, &state.hub, room_id, dm, &caller, present).await;
     }
     let left = state.hub.voice().leave_all(user_id);
     if !left.is_empty() {

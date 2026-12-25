@@ -20,6 +20,7 @@ function clean(value, max) {
 contextBridge.exposeInMainWorld('coveDesktop', {
   version: /^\d+(?:\.\d+){1,3}$/.test(version) ? version : '1.0.0',
   platform: 'windows',
+  ringsCalls: true,
   notify: (notice) => {
     const payload = notice && typeof notice === 'object' ? notice : {};
     const kind = clean(payload.kind, 12) === 'call' ? 'call' : 'message';
@@ -30,6 +31,7 @@ contextBridge.exposeInMainWorld('coveDesktop', {
         body: clean(payload.body, 180),
         kind,
         tag: clean(payload.tag, 80),
+        ring: payload.ring !== false,
       })
       .then((shown) => shown === true)
       .catch(() => false);

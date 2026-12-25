@@ -3,7 +3,7 @@
 # set DATABASE_URL, SITE_ORIGIN, OPERATOR_USERNAME, OPERATOR_NAME, SUPPORT_EMAIL,
 # TURNSTILE_* and CF_TURN_* with `fly secrets set`. See docs/SELF_HOSTING.md.
 app = "covevoice"
-primary_region = "lhr"
+primary_region = "iad"
 
 [build]
 
@@ -38,7 +38,7 @@ primary_region = "lhr"
 
 [[vm]]
   size = "shared-cpu-1x"
-  # One small London machine runs beside the Neon database in eu-west-2, so a
+  # One small US East machine runs beside the Neon database in us-east-1, so a
   # database read takes about a millisecond instead of crossing the Atlantic.
   # A measured 256 MB process held 1,500 open sockets at 145 MB. One Node
   # process uses one core, so add a second machine only for uptime, not speed.

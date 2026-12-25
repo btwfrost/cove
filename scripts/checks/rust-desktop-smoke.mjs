@@ -268,6 +268,7 @@ try {
       const result = await runExe('--smoke-call', profile, siteUrl);
       expectSuccess(result, '--smoke-call');
       expectContains(result, 'call popup visible=true onTop=true onScreen=true', '--smoke-call');
+      expectContains(result, 'ringing=on', '--smoke-call');
       expectContains(result, 'call popup closed=true', '--smoke-call');
       expectContains(result, 'call popup smoke ok', '--smoke-call');
       console.log('ok   --smoke-call showed and closed the call popup');
@@ -282,6 +283,7 @@ try {
         'tray call alert hidden=true tray=true visible=true onTop=true onScreen=true',
         '--smoke-tray',
       );
+      expectContains(result, 'ringing=on', '--smoke-tray');
       expectContains(result, 'tray call alert closed=true', '--smoke-tray');
       expectContains(result, 'tray call alert smoke ok', '--smoke-tray');
       console.log('ok   --smoke-tray hid to the tray and showed and closed the alert');

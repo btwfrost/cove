@@ -1,7 +1,7 @@
 // Ring targets for a new DM or group call, plus the missed-call timer.
 
 import crypto from 'node:crypto';
-import { all, one, run } from '../db.mjs';
+import { all, tx } from '../db.mjs';
 import { hasSockets, sendToUser } from '../hub.mjs';
 import { notifyUser } from '../push.mjs';
 import { roomMembersAll, roomSnapshotAll } from '../rooms.mjs';
@@ -46,31 +46,39 @@ export async function recordMissedCalls({ dm, targets, caller, since = 0 }) {
   if (dm.user_b) members.add(dm.user_b);
   const view = callerView(caller);
   const at = Date.now();
-  const recorded = [];
-  // Write every row before telling anyone, so a reader woken by one event
-  // cannot miss a row still being inserted for another member.
-  for (const targetId of wanted) {
-    if (!members.has(targetId)) continue;
-    if (since > 0) {
-      const recent = await one(
-        `SELECT id FROM dm_missed_calls
-          WHERE dm_id = $1 AND user_id = $2 AND caller_id = $3 AND created_at >= $4
-          LIMIT 1`,
-        [dmId, targetId, callerId, since],
+  // One transaction and a lock per target make the check and insert atomic.
+  // A decline, caller hang-up and timeout can arrive together on two machines.
+  const recorded = await tx(async (client) => {
+    const rows = [];
+    for (const targetId of wanted) {
+      if (!members.has(targetId)) continue;
+      await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [
+        `missed:${dmId}:${targetId}:${callerId}`,
+      ]);
+      if (since > 0) {
+        const recent = await client.query(
+          `SELECT id FROM dm_missed_calls
+            WHERE dm_id = $1 AND user_id = $2 AND caller_id = $3 AND created_at >= $4
+            LIMIT 1`,
+          [dmId, targetId, callerId, since],
+        );
+        if (recent.rows.length > 0) continue;
+      }
+      const id = crypto.randomUUID();
+      await client.query(
+        'INSERT INTO dm_missed_calls (id, dm_id, user_id, caller_id, created_at) VALUES ($1, $2, $3, $4, $5)',
+        [id, dmId, targetId, callerId, at],
       );
-      if (recent) continue;
+      await client.query('DELETE FROM dm_missed_calls WHERE user_id = $1 AND created_at < $2', [
+        targetId,
+        at - 7 * 24 * 60 * 60_000,
+      ]);
+      rows.push({ targetId, id });
     }
-    const id = crypto.randomUUID();
-    await run(
-      'INSERT INTO dm_missed_calls (id, dm_id, user_id, caller_id, created_at) VALUES ($1, $2, $3, $4, $5)',
-      [id, dmId, targetId, callerId, at],
-    );
-    await run('DELETE FROM dm_missed_calls WHERE user_id = $1 AND created_at < $2', [
-      targetId,
-      at - 7 * 24 * 60 * 60_000,
-    ]);
-    recorded.push({ targetId, id });
-  }
+    return rows;
+  });
+  // Tell people only after every row is committed, so a reader woken by one
+  // event cannot miss a row still being inserted for another member.
   for (const { targetId, id } of recorded) {
     sendToUser(targetId, {
       type: 'dm:missed',
