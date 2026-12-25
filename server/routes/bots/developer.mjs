@@ -2,7 +2,8 @@
 import crypto from 'node:crypto';
 import { all, one, run } from '../../db.mjs';
 import { requireAuth } from '../../auth.mjs';
-import { broadcastGuild } from '../../hub.mjs';
+import { broadcastGuild, closeUserSockets } from '../../hub.mjs';
+import { postEveryPeer } from '../../bus.mjs';
 import { forgetMediaObject } from '../../mediaStore.mjs';
 import { invalidateGuildCache } from '../../rooms.mjs';
 import { hashBotToken, hashClientSecret, newBotToken, newClientSecret } from '../../bots.mjs';
@@ -24,6 +25,15 @@ import {
 
 export function registerDeveloperRoutes(router, deps) {
   const { fail, rateLimit, now } = deps;
+
+  async function revokeBotGateway(botId, reason) {
+    await run('DELETE FROM bot_gateway_events WHERE bot_id = $1', [botId]);
+    await run('DELETE FROM bot_gateway_sessions WHERE bot_id = $1', [botId]);
+    closeUserSockets(botId, reason);
+    await postEveryPeer('/internal/revoke-user', { userId: botId }, { timeout: 2000, tries: 1 }).catch(
+      () => undefined,
+    );
+  }
 
   /* ------------------------------------------------------------ developer */
 
@@ -140,6 +150,7 @@ export function registerDeveloperRoutes(router, deps) {
       hashBotToken(token),
       bot.user_id,
     ]);
+    await revokeBotGateway(bot.user_id, 'bot token rotated');
     res.json({ token });
   });
 
@@ -175,6 +186,7 @@ export function registerDeveloperRoutes(router, deps) {
       hashClientSecret(clientSecret),
       bot.user_id,
     ]);
+    await revokeBotGateway(bot.user_id, 'bot secret rotated');
     res.json({ clientSecret });
   });
 
@@ -199,6 +211,7 @@ export function registerDeveloperRoutes(router, deps) {
       const guilds = await all('SELECT guild_id FROM guild_members WHERE user_id = $1', [
         bot.user_id,
       ]);
+      await revokeBotGateway(bot.user_id, 'bot deleted');
       // A bot's messages must stay readable. Deleting the user row would
       // cascade them away, so revoke the bot row and turn the account into a
       // name on old messages: no token, no servers, no bio and no pictures.

@@ -495,19 +495,33 @@ fn trusted_proxy_peer(address: &str) -> bool {
     }
 }
 
-pub(crate) fn client_ip(headers: &HeaderMap, socket_address: Option<String>) -> String {
+fn env_present(name: &str) -> bool {
+    std::env::var(name)
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false)
+}
+
+fn on_fly() -> bool {
+    env_present("FLY_ALLOC_ID") || env_present("FLY_MACHINE_ID") || env_present("FLY_APP_NAME")
+}
+
+pub(crate) fn client_ip_with(
+    headers: &HeaderMap,
+    socket_address: Option<String>,
+    trust_forwarded: bool,
+    on_fly: bool,
+) -> String {
     let forwarded = controller_header(headers, "x-forwarded-for");
     let forwarded_first = forwarded
         .split(',')
         .map(str::trim)
         .find(|entry| !entry.is_empty())
         .map(str::to_string);
-    let trust_forwarded = std::env::var("COVE_TRUST_FORWARDED").as_deref() == Ok("on");
     let raw_peer = socket_address.unwrap_or_default();
     let fly_header = controller_header(headers, "fly-client-ip")
         .trim()
         .to_string();
-    let fly_peer = if trust_forwarded || trusted_proxy_peer(&raw_peer) {
+    let fly_peer = if on_fly && trusted_proxy_peer(&raw_peer) {
         fly_header
     } else {
         String::new()
@@ -541,6 +555,11 @@ pub(crate) fn client_ip(headers: &HeaderMap, socket_address: Option<String>) -> 
         return peer;
     }
     "unknown".to_string()
+}
+
+pub(crate) fn client_ip(headers: &HeaderMap, socket_address: Option<String>) -> String {
+    let trust_forwarded = std::env::var("COVE_TRUST_FORWARDED").as_deref() == Ok("on");
+    client_ip_with(headers, socket_address, trust_forwarded, on_fly())
 }
 
 pub(crate) fn take_rate_limit(key: &str, max: u32, window_ms: u64, now: u64) -> bool {
@@ -1388,13 +1407,18 @@ mod tests {
     #[test]
     fn client_ip_matches_the_node_proxy_trust_rules() {
         let mut headers = HeaderMap::new();
-        assert_eq!(client_ip(&headers, None), "unknown");
+        assert_eq!(client_ip_with(&headers, None, false, false), "unknown");
         assert_eq!(
-            client_ip(&headers, Some("203.0.113.50".to_string())),
+            client_ip_with(&headers, Some("203.0.113.50".to_string()), false, false),
             "203.0.113.50"
         );
         assert_eq!(
-            client_ip(&headers, Some("::ffff:203.0.113.50".to_string())),
+            client_ip_with(
+                &headers,
+                Some("::ffff:203.0.113.50".to_string()),
+                false,
+                false
+            ),
             "::ffff:203.0.113.50"
         );
         headers.insert("fly-client-ip", HeaderValue::from_static("203.0.113.7"));
@@ -1403,29 +1427,38 @@ mod tests {
             HeaderValue::from_static("198.51.100.2, 10.0.0.1"),
         );
         headers.insert("cf-connecting-ip", HeaderValue::from_static("192.0.2.9"));
+        // Off Fly, a local peer cannot spoof the Fly header.
         assert_eq!(
-            client_ip(&headers, Some("127.0.0.1".to_string())),
+            client_ip_with(&headers, Some("127.0.0.1".to_string()), false, false),
+            "127.0.0.1"
+        );
+        assert_eq!(
+            client_ip_with(&headers, Some("127.0.0.1".to_string()), true, false),
+            "198.51.100.2"
+        );
+        assert_eq!(
+            client_ip_with(&headers, Some("127.0.0.1".to_string()), false, true),
             "203.0.113.7"
         );
         // A direct public client cannot choose its own visitor address.
         assert_eq!(
-            client_ip(&headers, Some("203.0.113.50".to_string())),
+            client_ip_with(&headers, Some("203.0.113.50".to_string()), false, true),
             "203.0.113.50"
         );
 
         headers.insert("fly-client-ip", HeaderValue::from_static("173.245.48.10"));
         assert_eq!(
-            client_ip(&headers, Some("127.0.0.1".to_string())),
+            client_ip_with(&headers, Some("127.0.0.1".to_string()), false, true),
             "192.0.2.9"
         );
         headers.remove("cf-connecting-ip");
         assert_eq!(
-            client_ip(&headers, Some("127.0.0.1".to_string())),
+            client_ip_with(&headers, Some("127.0.0.1".to_string()), false, true),
             "198.51.100.2"
         );
         headers.insert("fly-client-ip", HeaderValue::from_static("2606:4700:10::1"));
         assert_eq!(
-            client_ip(&headers, Some("127.0.0.1".to_string())),
+            client_ip_with(&headers, Some("127.0.0.1".to_string()), false, true),
             "198.51.100.2"
         );
         assert!(is_cloudflare("2400:cb00::1"));

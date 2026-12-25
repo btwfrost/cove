@@ -1,0 +1,6 @@
+[[permission]]
+identifier = "cove-popup"
+description = "Lets a call popup use its own action command."
+commands.allow = [
+  "cove_call_popup_action",
+]

@@ -32,7 +32,9 @@ process.env.STRIPE_API = 'sk_test_fake';
 process.env.STRIPE_API_BASE = `http://127.0.0.1:${port}`;
 process.env.SITE_ORIGIN = 'https://cove.test';
 
-const { createCheckout, createPortal, verifyStripeSignature } = await import('../../server/billing.mjs');
+const { createCheckout, createPortal, subscriptionPlan, verifyStripeSignature } = await import(
+  '../../server/billing.mjs'
+);
 const { billingUser } = await import('../../server/routes/billing.mjs');
 
 test.after(() => server.close());
@@ -62,6 +64,25 @@ test('a donation is a one-time payment and needs no account', async () => {
   assert.equal(sent.get('line_items[0][price_data][unit_amount]'), '1000');
   assert.equal(sent.get('submit_type'), 'donate');
   assert.equal(sent.get('metadata[cove_kind]'), 'donation');
+});
+
+test('a live subscription price decides the paid plan', () => {
+  assert.equal(
+    subscriptionPlan({
+      metadata: { cove_plan: 'pro' },
+      items: { data: [{ price: { unit_amount: 500 } }] },
+    }),
+    'plus',
+  );
+  assert.equal(
+    subscriptionPlan({
+      metadata: { cove_plan: 'pro' },
+      items: { data: [{ price: { unit_amount: 2500 } }] },
+    }),
+    '',
+  );
+  assert.equal(subscriptionPlan({ metadata: { cove_plan: 'pro' } }), 'pro');
+  assert.equal(subscriptionPlan({ metadata: { cove_plan: 'free' } }), '');
 });
 
 test('a bad amount is refused before Stripe is called', async () => {

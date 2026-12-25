@@ -184,13 +184,6 @@ fn currency_text(value: Option<&Value>) -> String {
     }
 }
 
-fn known_plan(value: Option<&Value>) -> Option<&'static str> {
-    match value {
-        Some(Value::String(plan)) => PLANS.iter().copied().find(|entry| entry == plan),
-        _ => None,
-    }
-}
-
 fn webhook_failed(db_error: sqlx::Error) -> Response {
     tracing::error!(%db_error, "stripe webhook database error");
     error(StatusCode::INTERNAL_SERVER_ERROR, "Webhook failed.")
@@ -216,7 +209,7 @@ fn stale_subscription_event(
 async fn grant_business(
     pool: &PgPool,
     user_id: Option<&str>,
-    plan: Option<&Value>,
+    plan: Option<&str>,
     customer_id: Option<String>,
     subscription_id: Option<String>,
     event_at: Option<i64>,
@@ -224,7 +217,9 @@ async fn grant_business(
     let Some(user_id) = user_id.filter(|value| !value.is_empty()) else {
         return Ok(());
     };
-    let plan = known_plan(plan).unwrap_or("free");
+    let plan = plan
+        .filter(|plan| PLANS.iter().any(|entry| entry == plan))
+        .unwrap_or("free");
     let at = event_at.filter(|at| *at > 0).unwrap_or(0);
     sqlx::query(
         "UPDATE users
@@ -233,7 +228,10 @@ async fn grant_business(
                 stripe_subscription_id = COALESCE($3, stripe_subscription_id),
                 stripe_subscription_event_at = GREATEST(stripe_subscription_event_at, $5::bigint)
           WHERE id = $4
-            AND ($5::bigint = 0 OR stripe_subscription_event_at = 0 OR stripe_subscription_event_at < $5::bigint)",
+            AND ($5::bigint = 0 OR stripe_subscription_event_at = 0 OR stripe_subscription_event_at < $5::bigint)
+            AND ($5::bigint > 0
+                 OR COALESCE(stripe_subscription_event_at, 0) = 0
+                 OR ($3::text IS NOT NULL AND stripe_subscription_id = $3::text))",
     )
     .bind(plan)
     .bind(customer_id)
@@ -331,21 +329,18 @@ async fn apply_subscription(
             }
         }
     }
-    let active = !deleted
+    let status_active = !deleted
         && matches!(
             object.get("status").and_then(Value::as_str),
             Some("active" | "trialing" | "past_due")
         );
-    let plan = if active {
-        known_plan(
-            object
-                .get("metadata")
-                .and_then(|value| value.get("cove_plan")),
-        )
-        .unwrap_or("free")
+    let billed_plan = if status_active {
+        crate::billing::subscription_plan(object)
     } else {
-        "free"
+        None
     };
+    let active = billed_plan.is_some();
+    let plan = billed_plan.unwrap_or("free");
     // Stripe moved the billing period onto each subscription item. Keep the
     // old top-level field as a fallback, as Node does with `??`.
     let item_period = object
@@ -452,7 +447,6 @@ async fn handle_event(pool: &PgPool, event: &Value) -> Result<(), sqlx::Error> {
                 .and_then(|value| value.get("cove_user_id"))
                 .filter(|value| truthy(Some(value)));
             let user_id = nullable_text(user_id);
-            let plan_value = metadata.and_then(|value| value.get("cove_plan"));
             let customer = object.get("customer").filter(|value| truthy(Some(value)));
             let subscription = object
                 .get("subscription")
@@ -463,7 +457,7 @@ async fn handle_event(pool: &PgPool, event: &Value) -> Result<(), sqlx::Error> {
                     && subscription
                         .bytes()
                         .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_');
-                let active = if valid_id {
+                let plan = if valid_id {
                     match crate::billing::stripe_get(&format!("/v1/subscriptions/{subscription}"))
                         .await
                     {
@@ -481,21 +475,25 @@ async fn handle_event(pool: &PgPool, event: &Value) -> Result<(), sqlx::Error> {
                                 Some(owner) => user_id.as_deref() == Some(owner),
                                 None => true,
                             };
-                            status_active && owner_ok
+                            if status_active && owner_ok {
+                                crate::billing::subscription_plan(&row)
+                            } else {
+                                None
+                            }
                         }
                         Err(_) => {
                             tracing::warn!("stripe checkout subscription lookup failed");
-                            false
+                            None
                         }
                     }
                 } else {
-                    false
+                    None
                 };
-                if active {
+                if let Some(plan) = plan {
                     grant_business(
                         pool,
                         user_id.as_deref(),
-                        plan_value,
+                        Some(plan),
                         nullable_text(customer),
                         Some(subscription),
                         event_at,
@@ -738,9 +736,6 @@ mod tests {
         assert_eq!(currency_text(None), "usd");
         assert_eq!(currency_text(Some(&json!(null))), "usd");
         assert_eq!(currency_text(Some(&json!("eur"))), "eur");
-        assert_eq!(known_plan(Some(&json!("plus"))), Some("plus"));
-        assert_eq!(known_plan(Some(&json!("gold"))), None);
-        assert_eq!(known_plan(Some(&json!(3))), None);
         assert!(truthy(Some(&json!("x"))));
         assert!(!truthy(Some(&json!(""))));
         assert!(!truthy(Some(&json!(0))));

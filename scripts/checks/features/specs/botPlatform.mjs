@@ -1068,13 +1068,28 @@ export async function runBotPlatformChecks(ctx) {
   });
   assert.equal(reusedCode.status, 400, 'an authorization code only works once');
 
-  const rotatedRes = await apiFetch(base, `/api/bots/${bot.id}/secret`, {
-    method: 'POST',
-    cookie: owner,
-  });
-  assert.equal(rotatedRes.status, 200, `rotate secret: ${JSON.stringify(rotatedRes.data)}`);
-  assert.match(rotatedRes.data.clientSecret, /^cove_cs_/);
-  assert.notEqual(rotatedRes.data.clientSecret, clientSecret);
+  const oauthGateway = openBotGateway(base, exchanged.data.access_token);
+  let rotatedSecret = null;
+  let secretCloseCode = null;
+  try {
+    await oauthGateway.ready;
+    await oauthGateway.next((data) => data.type === 'bot:ready', 'OAuth bot:ready');
+    const oauthClosed = new Promise((resolve) => {
+      oauthGateway.ws.once('close', (code) => resolve(code));
+    });
+    const rotatedRes = await apiFetch(base, `/api/bots/${bot.id}/secret`, {
+      method: 'POST',
+      cookie: owner,
+    });
+    assert.equal(rotatedRes.status, 200, `rotate secret: ${JSON.stringify(rotatedRes.data)}`);
+    assert.match(rotatedRes.data.clientSecret, /^cove_cs_/);
+    assert.notEqual(rotatedRes.data.clientSecret, clientSecret);
+    secretCloseCode = await oauthClosed;
+    assert.equal(secretCloseCode, 4401, 'rotating the secret closes OAuth gateway sockets');
+    rotatedSecret = rotatedRes.data.clientSecret;
+  } finally {
+    oauthGateway.ws.close();
+  }
   const staleToken = await fetch(`${base}/api/bot/me`, { headers: oauthAuth });
   assert.equal(staleToken.status, 401, 'rotating the secret retires older OAuth access tokens');
   const secondCode = await authorizeInstall('rotated');
@@ -1086,7 +1101,7 @@ export async function runBotPlatformChecks(ctx) {
     redirect_uri: redirectUri,
   });
   assert.equal(oldSecret.status, 401, 'the old client secret stops working after rotation');
-  const basicAuth = Buffer.from(`${bot.id}:${rotatedRes.data.clientSecret}`).toString('base64');
+  const basicAuth = Buffer.from(`${bot.id}:${rotatedSecret}`).toString('base64');
   const formResponse = await fetch(`${base}/api/oauth2/token`, {
     method: 'POST',
     headers: {
@@ -1103,8 +1118,42 @@ export async function runBotPlatformChecks(ctx) {
   assert.equal(basicExchange.status, 200, `basic token exchange: ${JSON.stringify(basicExchange.data)}`);
   assert.match(basicExchange.data.access_token, /^cove_oa_/);
 
-  const cleanupBot = await apiFetch(base, `/api/bots/${bot.id}`, { method: 'DELETE', cookie: owner });
-  assert.equal(cleanupBot.status, 204, 'the test bot was removed');
+  const liveGateway = openBotGateway(base, token);
+  let rotatedGateway = null;
+  try {
+    await liveGateway.ready;
+    const liveReady = await liveGateway.next((data) => data.type === 'bot:ready', 'live bot:ready');
+    assert.ok(liveReady.sessionId, 'the live gateway has a session');
+    const liveClosed = new Promise((resolve) => {
+      liveGateway.ws.once('close', (code) => resolve(code));
+    });
+    const rotatedTokenRes = await apiFetch(base, `/api/bots/${bot.id}/token`, {
+      method: 'POST',
+      cookie: owner,
+    });
+    assert.equal(rotatedTokenRes.status, 200, `rotate token: ${JSON.stringify(rotatedTokenRes.data)}`);
+    assert.match(rotatedTokenRes.data.token, /^cove_/);
+    assert.equal(await liveClosed, 4401, 'rotating the bot token closes old gateway sockets');
+    const oldTokenMe = await fetch(`${base}/api/bot/me`, { headers: auth });
+    assert.equal(oldTokenMe.status, 401, 'the old bot token stops working after rotation');
+    const sessionsAfter = await ctx.db.one(
+      'SELECT COUNT(*)::int AS n FROM bot_gateway_sessions WHERE bot_id = $1',
+      [bot.id],
+    );
+    assert.equal(sessionsAfter.n, 0, 'rotating the token removes old gateway sessions');
+    rotatedGateway = openBotGateway(base, rotatedTokenRes.data.token);
+    await rotatedGateway.ready;
+    await rotatedGateway.next((data) => data.type === 'bot:ready', 'rotated bot:ready');
+    const deleteClosed = new Promise((resolve) => {
+      rotatedGateway.ws.once('close', (code) => resolve(code));
+    });
+    const cleanupBot = await apiFetch(base, `/api/bots/${bot.id}`, { method: 'DELETE', cookie: owner });
+    assert.equal(cleanupBot.status, 204, 'the test bot was removed');
+    assert.equal(await deleteClosed, 4401, 'deleting the bot closes its gateway sockets');
+  } finally {
+    liveGateway.ws.close();
+    rotatedGateway?.ws.close();
+  }
   await apiFetch(base, `/api/bots/${readOnly.bot.id}`, { method: 'DELETE', cookie: owner });
   await apiFetch(base, `/api/guilds/${installGuild.id}`, { method: 'DELETE', cookie: owner });
   await apiFetch(base, `/api/guilds/${guild.id}`, { method: 'DELETE', cookie: owner });

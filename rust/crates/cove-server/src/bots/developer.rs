@@ -67,6 +67,19 @@ fn db_json(result: Result<Value, sqlx::Error>, what: &str) -> Response {
     }
 }
 
+async fn revoke_bot_gateway(state: &AppState, pool: &PgPool, bot_id: &str, reason: &str) {
+    let _ = sqlx::query("DELETE FROM bot_gateway_events WHERE bot_id = $1")
+        .bind(bot_id)
+        .execute(pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM bot_gateway_sessions WHERE bot_id = $1")
+        .bind(bot_id)
+        .execute(pool)
+        .await;
+    state.realtime_hub().close_user(bot_id, reason);
+    crate::bus_bridge::revoke_user_peers(bot_id, None);
+}
+
 /// GET `/api/bots`.
 pub(crate) async fn list_bots(State(state): State<AppState>, headers: HeaderMap) -> Response {
     let (pool, user_id) = match signed_user(&state, &headers).await {
@@ -304,6 +317,7 @@ pub(crate) async fn rotate_token(
             .bind(&bot.user_id)
             .execute(&pool)
             .await?;
+        revoke_bot_gateway(&state, &pool, &bot.user_id, "bot token rotated").await;
         Ok(Ok(Json(json!({ "token": token })).into_response()))
     }
     .await;
@@ -399,6 +413,7 @@ pub(crate) async fn rotate_secret(
             .bind(&bot.user_id)
             .execute(&pool)
             .await?;
+        revoke_bot_gateway(&state, &pool, &bot.user_id, "bot secret rotated").await;
         Ok(Ok(
             Json(json!({ "clientSecret": client_secret })).into_response()
         ))
@@ -473,6 +488,7 @@ pub(crate) async fn delete_bot(
         let Some(bot) = own_bot(&pool, &bot_id, &user_id).await? else {
             return Ok(Err(error(StatusCode::NOT_FOUND, "No such bot.")));
         };
+        revoke_bot_gateway(&state, &pool, &bot.user_id, "bot deleted").await;
         sqlx::query("DELETE FROM bots WHERE user_id = $1")
             .bind(&bot.user_id)
             .execute(&pool)

@@ -1722,6 +1722,9 @@ fn show_call_popup(
             .background_color((0x1e, 0x1f, 0x22, 0xff).into())
             .additional_browser_args(BROWSER_ARGS)
             .initialization_script(script)
+            .on_navigation(|url| is_tauri_local_url(url.as_str()))
+            .on_new_window(|_url, _features| NewWindowResponse::Deny)
+            .on_permission_request(|_webview, _kind| PermissionResponse::Deny)
             .build();
     if let Err(error) = built {
         log_failure(app, "call popup failed", &error.to_string());

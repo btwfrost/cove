@@ -44,26 +44,50 @@ export function isPrivateAddress(value) {
     return false;
   }
   if (net.isIPv6(raw)) {
-    if (raw === '::' || raw === '::1') return true;
-    if (raw.startsWith('::ffff:')) {
-      const tail = raw.slice(7);
-      if (net.isIPv4(tail)) return isPrivateAddress(tail);
-      const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(tail);
-      if (hex) {
-        const high = parseInt(hex[1], 16);
-        const low = parseInt(hex[2], 16);
-        return isPrivateAddress(`${high >> 8}.${high & 255}.${low >> 8}.${low & 255}`);
-      }
-      return true;
+    const groups = parseIPv6Groups(raw);
+    if (!groups) return true;
+    // IPv4-mapped (::ffff:0:0/96) and the rest of ::/96.
+    if (groups.slice(0, 5).every((group) => group === 0) && groups[5] === 0xffff) {
+      const mapped = `${groups[6] >> 8}.${groups[6] & 255}.${groups[7] >> 8}.${groups[7] & 255}`;
+      return isPrivateAddress(mapped);
     }
-    const first = parseInt(raw.split(':')[0] || '0', 16);
+    if (groups.slice(0, 6).every((group) => group === 0)) return true;
+    const first = groups[0];
     if ((first & 0xfe00) === 0xfc00) return true; // unique local fc00::/7
-    if ((first & 0xffc0) === 0xfe80) return true; // link local fe80::/10
+    if ((first & 0xffc0) === 0xfe80 || (first & 0xffc0) === 0xfec0) return true; // link/site local
     if ((first & 0xff00) === 0xff00) return true; // multicast
-    if (raw.startsWith('2001:db8:') || raw.startsWith('64:ff9b:')) return true;
+    if (first === 0x2002) return true; // 6to4
+    if (first === 0x2001 && (groups[1] === 0 || groups[1] === 0x0db8)) return true; // Teredo/documentation
+    if (first === 0x0064 && groups[1] === 0xff9b) return true; // NAT64
     return false;
   }
   return false;
+}
+
+function parseIPv6Groups(raw) {
+  let text = raw;
+  if (text.includes('.')) {
+    const colon = text.lastIndexOf(':');
+    if (colon < 0) return null;
+    const tail = text.slice(colon + 1);
+    if (!net.isIPv4(tail)) return null;
+    const bytes = tail.split('.').map(Number);
+    text = `${text.slice(0, colon)}:${((bytes[0] << 8) | bytes[1]).toString(16)}:${((bytes[2] << 8) | bytes[3]).toString(16)}`;
+  }
+  const halves = text.split('::');
+  if (halves.length > 2) return null;
+  const left = halves[0] ? halves[0].split(':') : [];
+  const right = halves.length === 2 && halves[1] ? halves[1].split(':') : [];
+  const missing = 8 - left.length - right.length;
+  if (halves.length === 2 ? missing < 1 : missing !== 0) return null;
+  const groups = [...left, ...Array(halves.length === 2 ? missing : 0).fill('0'), ...right];
+  if (groups.length !== 8) return null;
+  const parsed = [];
+  for (const group of groups) {
+    if (!/^[0-9a-f]{1,4}$/i.test(group)) return null;
+    parsed.push(parseInt(group, 16));
+  }
+  return parsed;
 }
 
 /** Validates and normalizes an address before any network work happens. */

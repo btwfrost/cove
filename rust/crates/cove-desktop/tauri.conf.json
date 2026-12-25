@@ -10,7 +10,7 @@
     "windows": [],
     "security": {
       "csp": null,
-      "capabilities": ["default"]
+      "capabilities": ["main", "login", "popup"]
     }
   },
   "bundle": {

@@ -2,6 +2,7 @@
 
 import { WebSocketServer } from 'ws';
 import { userByToken } from './auth.mjs';
+import { botCredentialValid } from './bots.mjs';
 import { handleConnection } from './realtime/connection.mjs';
 import { connectionCount, slowDownCloseCount } from './realtime/state.mjs';
 
@@ -24,7 +25,29 @@ export function attachRealtime(server) {
     if (heartbeatTick % 6 === 0) {
       void (async () => {
         for (const ws of wss.clients) {
-          if (ws.readyState !== 1 || ws.coveIsBot || !ws.sessionToken) continue;
+          if (ws.readyState !== 1) continue;
+          if (ws.coveIsBot) {
+            const valid = ws.coveBotTokenHash
+              ? await botCredentialValid(ws.coveBotTokenHash).catch(() => false)
+              : false;
+            if (!valid) {
+              try {
+                ws.close(4401, 'signed out');
+                const timer = setTimeout(() => {
+                  try {
+                    ws.terminate();
+                  } catch {
+                    /* already gone */
+                  }
+                }, 2_000);
+                timer.unref?.();
+              } catch {
+                /* the next sweep closes it */
+              }
+            }
+            continue;
+          }
+          if (!ws.sessionToken) continue;
           const valid = await userByToken(ws.sessionToken).catch(() => null);
           if (valid) continue;
           try {

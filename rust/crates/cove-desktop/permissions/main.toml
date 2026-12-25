@@ -1,0 +1,8 @@
+[[permission]]
+identifier = "cove-main"
+description = "Lets the main Cove page send desktop notices and use the capture picker."
+commands.allow = [
+  "cove_notify",
+  "cove_dismiss_call_notice",
+  "cove_capture_picker",
+]

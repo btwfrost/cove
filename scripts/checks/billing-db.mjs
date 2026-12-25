@@ -17,6 +17,7 @@ process.env.STRIPE_API ||= 'sk_test_fake';
 process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test';
 
 const stripeCalls = [];
+let liveSubscription = null;
 const stripeServer = http.createServer((req, res) => {
   let body = '';
   req.on('data', (chunk) => {
@@ -27,15 +28,36 @@ const stripeServer = http.createServer((req, res) => {
     res.setHeader('content-type', 'application/json');
     const path = String(req.url).split('?')[0];
     if (path === '/v1/subscriptions/sub_test_1') {
-      res.end(
-        JSON.stringify({
+      if (!liveSubscription) {
+        liveSubscription = {
           id: 'sub_test_1',
           customer: 'cus_test_1',
           status: 'active',
-          metadata: { cove_user_id: userId, cove_plan: 'pro', cove_kind: 'subscription' },
-          items: { data: [{ id: 'si_test_1', current_period_end: 1790000000 }] },
-        }),
-      );
+          metadata: { cove_user_id: userId, cove_plan: 'plus', cove_kind: 'subscription' },
+          items: {
+            data: [
+              {
+                id: 'si_test_1',
+                current_period_end: 1790000000,
+                price: { unit_amount: 500, recurring: { interval: 'month' } },
+              },
+            ],
+          },
+        };
+      }
+      if (req.method === 'POST') {
+        const params = new URLSearchParams(body);
+        const amount = Number(params.get('items[0][price_data][unit_amount]'));
+        if (Number.isFinite(amount) && amount > 0) {
+          liveSubscription.items.data[0].price = {
+            unit_amount: amount,
+            recurring: { interval: 'month' },
+          };
+        }
+        const plan = params.get('metadata[cove_plan]');
+        if (plan) liveSubscription.metadata.cove_plan = plan;
+      }
+      res.end(JSON.stringify(liveSubscription));
       return;
     }
     if (path === '/v1/subscriptions/sub_inactive_1') {
@@ -98,6 +120,15 @@ const stripeServer = http.createServer((req, res) => {
           customer: 'cus_test_1',
           subscription: 'sub_other_owner',
           metadata: { cove_kind: 'subscription', cove_user_id: userId, cove_plan: 'plus' },
+        },
+        cs_old_pro: {
+          id,
+          status: 'complete',
+          payment_status: 'paid',
+          mode: 'subscription',
+          customer: 'cus_test_1',
+          subscription: 'sub_test_1',
+          metadata: { cove_kind: 'subscription', cove_user_id: userId, cove_plan: 'pro' },
         },
       };
       const session = sessions[id];
@@ -304,6 +335,10 @@ test('an unpaid checkout webhook does not grant a plan', async () => {
 });
 
 test('confirm refuses incomplete, canceled or foreign checkouts', async () => {
+  await db.run(
+    "UPDATE users SET plan = 'free', stripe_subscription_id = NULL, stripe_subscription_event_at = 0 WHERE id = $1",
+    [userId],
+  );
   await assert.rejects(
     () => confirmCheckout({ user: { id: userId }, sessionId: 'cs_incomplete' }),
     /not complete/,
@@ -323,6 +358,52 @@ test('confirm refuses incomplete, canceled or foreign checkouts', async () => {
     stripeCalls.slice(0, callsBefore).some((call) => call.url === '/v1/subscriptions/sub_test_1'),
     'confirm asks Stripe for the subscription',
   );
+});
+
+test('replaying an old checkout keeps the current subscribed plan', async () => {
+  await changePlan({
+    user: { id: userId, stripe_subscription_id: 'sub_test_1' },
+    plan: 'plus',
+  });
+  const replayed = await confirmCheckout({ user: { id: userId }, sessionId: 'cs_old_pro' });
+  assert.equal(replayed.plan, 'plus');
+  let user = await db.one('SELECT plan, stripe_subscription_id FROM users WHERE id = $1', [userId]);
+  assert.equal(user.plan, 'plus');
+  assert.equal(user.stripe_subscription_id, 'sub_test_1');
+  const event = {
+    id: `evt_old_plan_${runId}`,
+    type: 'checkout.session.completed',
+    created: baseCreated + 35,
+    data: {
+      object: {
+        id: 'cs_old_pro',
+        mode: 'subscription',
+        payment_status: 'paid',
+        customer: 'cus_test_1',
+        subscription: 'sub_test_1',
+        metadata: { cove_kind: 'subscription', cove_user_id: userId, cove_plan: 'pro' },
+      },
+    },
+  };
+  assert.equal((await send(event)).code, 200);
+  user = await db.one('SELECT plan, stripe_subscription_id FROM users WHERE id = $1', [userId]);
+  assert.equal(user.plan, 'plus', 'a webhook replay cannot restore an old plan');
+  assert.equal(user.stripe_subscription_id, 'sub_test_1');
+});
+
+test('confirm will not revive a canceled subscription', async () => {
+  await db.run(
+    "UPDATE users SET plan = 'free', stripe_subscription_id = NULL, stripe_subscription_event_at = $2 WHERE id = $1",
+    [userId, Date.now()],
+  );
+  await assert.rejects(
+    () => confirmCheckout({ user: { id: userId }, sessionId: 'cs_paid' }),
+    /Refresh and try again/,
+  );
+  const user = await db.one('SELECT plan, stripe_subscription_id FROM users WHERE id = $1', [userId]);
+  assert.equal(user.plan, 'free');
+  assert.equal(user.stripe_subscription_id, null);
+  await db.run('UPDATE users SET stripe_subscription_event_at = 0 WHERE id = $1', [userId]);
 });
 
 test('a plan change replaces the price on the same subscription', async () => {

@@ -81,6 +81,47 @@ fn plan_of(id: &str) -> Option<&'static Plan> {
     PLANS.iter().find(|plan| plan.id == id)
 }
 
+/// The paid plan a live Stripe subscription actually bills for.
+pub(crate) fn subscription_plan(object: &Value) -> Option<&'static str> {
+    let item = object.pointer("/items/data/0");
+    let amount_value = item.and_then(|item| {
+        item.get("price")
+            .and_then(|price| {
+                price
+                    .get("unit_amount")
+                    .filter(|value| !value.is_null())
+                    .or_else(|| {
+                        price
+                            .get("unit_amount_decimal")
+                            .filter(|value| !value.is_null())
+                    })
+            })
+            .or_else(|| {
+                item.get("plan")
+                    .and_then(|plan| plan.get("amount"))
+                    .filter(|value| !value.is_null())
+            })
+    });
+    if let Some(value) = amount_value {
+        let amount = js_number(value)?;
+        if !amount.is_finite() {
+            return None;
+        }
+        return PLANS
+            .iter()
+            .find(|plan| plan.id != "free" && plan.price_cents as f64 == amount)
+            .map(|plan| plan.id);
+    }
+    let requested = object
+        .get("metadata")
+        .and_then(|value| value.get("cove_plan"))
+        .map(|value| js_string_value(Some(value)))
+        .unwrap_or_default();
+    plan_of(&requested)
+        .filter(|plan| plan.id != "free")
+        .map(|plan| plan.id)
+}
+
 fn plans_json() -> Value {
     Value::Array(
         PLANS
@@ -406,16 +447,14 @@ async fn apply_subscription(
         }
     }
     let status = object.get("status").and_then(Value::as_str).unwrap_or("");
-    let active = !deleted && matches!(status, "active" | "trialing" | "past_due");
-    let requested_plan = metadata
-        .and_then(|value| value.get("cove_plan"))
-        .map(|value| js_string_value(Some(value)))
-        .unwrap_or_default();
-    let plan = if active && plan_of(&requested_plan).is_some() {
-        requested_plan.as_str()
+    let status_active = !deleted && matches!(status, "active" | "trialing" | "past_due");
+    let billed_plan = if status_active {
+        subscription_plan(object)
     } else {
-        "free"
+        None
     };
+    let active = billed_plan.is_some();
+    let plan = billed_plan.unwrap_or("free");
     let renews_value = object
         .get("items")
         .and_then(|value| value.get("data"))
@@ -457,17 +496,19 @@ async fn grant_business(
     plan: &str,
     customer_id: Option<&str>,
     subscription_id: Option<&str>,
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
     let Some(user_id) = user_id.filter(|value| !value.is_empty()) else {
-        return Ok(());
+        return Ok(false);
     };
     let plan = plan_of(plan).map(|entry| entry.id).unwrap_or("free");
-    sqlx::query(
+    let result = sqlx::query(
         "UPDATE users
             SET plan = $1,
                 stripe_customer_id = COALESCE($2, stripe_customer_id),
                 stripe_subscription_id = COALESCE($3, stripe_subscription_id)
-          WHERE id = $4",
+          WHERE id = $4
+            AND (COALESCE(stripe_subscription_event_at, 0) = 0
+                 OR ($3::text IS NOT NULL AND stripe_subscription_id = $3::text))",
     )
     .bind(plan)
     .bind(truthy_text_of(customer_id))
@@ -475,7 +516,7 @@ async fn grant_business(
     .bind(user_id)
     .execute(pool)
     .await?;
-    Ok(())
+    Ok(result.rows_affected() > 0)
 }
 
 #[derive(Debug)]
@@ -843,6 +884,15 @@ async fn confirm_checkout(
     if kind != "subscription" {
         return Err(StripeError::new(400, "That checkout is not a plan."));
     }
+    if owner.is_empty() {
+        return Err(StripeError::new(400, "That checkout is not valid."));
+    }
+    if owner != user_id {
+        return Err(StripeError::new(
+            403,
+            "That checkout belongs to another account.",
+        ));
+    }
     let status = session.get("status").and_then(Value::as_str);
     let payment_status = session.get("payment_status").and_then(Value::as_str);
     if status != Some("complete") || !matches!(payment_status, Some("paid" | "no_payment_required"))
@@ -852,15 +902,6 @@ async fn confirm_checkout(
     if session.get("mode").and_then(Value::as_str) != Some("subscription") {
         return Err(StripeError::new(400, "That checkout is not a plan."));
     }
-    let requested_plan = metadata
-        .and_then(|value| value.get("cove_plan"))
-        .map(|value| js_string_value(Some(value)))
-        .unwrap_or_default();
-    let plan = if plan_of(&requested_plan).is_some() {
-        requested_plan.as_str()
-    } else {
-        "plus"
-    };
     let customer = session.get("customer").map(|value| match value {
         Value::String(text) => text.clone(),
         other => js_string_value(Some(other)),
@@ -872,6 +913,12 @@ async fn confirm_checkout(
     let Some(subscription_id) = subscription.as_deref().filter(|value| !value.is_empty()) else {
         return Err(StripeError::new(400, "That checkout has no subscription."));
     };
+    if !subscription_id
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return Err(StripeError::new(400, "That checkout has no subscription."));
+    }
     let subscription_row = stripe_get(&format!(
         "/v1/subscriptions/{}",
         encode_component(subscription_id)
@@ -900,18 +947,42 @@ async fn confirm_checkout(
             ));
         }
     }
+    let plan = subscription_plan(&subscription_row)
+        .ok_or_else(|| StripeError::new(409, "That subscription has no active paid plan."))?;
     let Some(pool) = pool else {
         return Err(StripeError::new(502, "Could not confirm the payment."));
     };
-    grant_business(
+    let stored: Option<Option<String>> =
+        sqlx::query_scalar("SELECT stripe_subscription_id FROM users WHERE id = $1")
+            .bind(user_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|db_error| StripeError::new(502, db_error.to_string()))?;
+    let stored = stored.flatten().filter(|value| !value.is_empty());
+    if stored
+        .as_deref()
+        .is_some_and(|current| current != subscription_id)
+    {
+        return Err(StripeError::new(
+            409,
+            "That checkout is not for your current subscription.",
+        ));
+    }
+    let changed = grant_business(
         pool,
         Some(user_id),
         plan,
         customer.as_deref(),
-        subscription.as_deref(),
+        Some(subscription_id),
     )
     .await
     .map_err(|db_error| StripeError::new(502, db_error.to_string()))?;
+    if !changed {
+        return Err(StripeError::new(
+            409,
+            "Your subscription changed. Refresh and try again.",
+        ));
+    }
     Ok(json!({ "kind": kind, "plan": plan }))
 }
 
@@ -1243,6 +1314,27 @@ mod tests {
         assert_eq!(encode_component("sub_a/b c"), "sub_a%2Fb%20c");
         assert_eq!(encode_component("a!*'()~_-.b"), "a!*'()~_-.b");
         assert_eq!(form_add_skip(""), None);
+    }
+
+    #[test]
+    fn subscription_plan_uses_the_live_price_first() {
+        let priced = json!({
+            "metadata": { "cove_plan": "pro" },
+            "items": { "data": [{ "price": { "unit_amount": 500 } }] }
+        });
+        assert_eq!(subscription_plan(&priced), Some("plus"));
+        let unknown_price = json!({
+            "metadata": { "cove_plan": "pro" },
+            "items": { "data": [{ "price": { "unit_amount": 2500 } }] }
+        });
+        assert_eq!(subscription_plan(&unknown_price), None);
+        let metadata_only = json!({ "metadata": { "cove_plan": "pro" } });
+        assert_eq!(subscription_plan(&metadata_only), Some("pro"));
+        let free_only = json!({
+            "metadata": { "cove_plan": "free" },
+            "items": { "data": [{ "price": { "unit_amount": 0 } }] }
+        });
+        assert_eq!(subscription_plan(&free_only), None);
     }
 
     fn form_add_skip(value: &str) -> Option<String> {

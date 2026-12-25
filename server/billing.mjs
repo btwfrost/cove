@@ -288,6 +288,23 @@ export async function createPortal(customerId) {
   return session.url;
 }
 
+/** The paid plan a live Stripe subscription actually bills for. */
+export function subscriptionPlan(subscription) {
+  const item = subscription?.items?.data?.[0];
+  const price = item?.price;
+  const rawAmount = price?.unit_amount ?? price?.unit_amount_decimal ?? item?.plan?.amount;
+  if (rawAmount !== undefined && rawAmount !== null) {
+    const amount = Number(rawAmount);
+    if (!Number.isFinite(amount)) return '';
+    const match = Object.values(PLANS).find(
+      (entry) => entry.id !== 'free' && entry.priceCents === amount,
+    );
+    return match?.id ?? '';
+  }
+  const plan = String(subscription?.metadata?.cove_plan ?? '');
+  return plan && plan !== 'free' && PLANS[plan] ? plan : '';
+}
+
 /**
  * Reads a completed Checkout session from Stripe. The success redirect and
  * the webhook both use this shape. A browser session id is not trusted by
@@ -326,6 +343,11 @@ export async function confirmCheckout({ user, sessionId }) {
     error.status = 400;
     throw error;
   }
+  if (!owner || owner !== user.id) {
+    const error = new Error(owner ? 'That checkout belongs to another account.' : 'That checkout is not valid.');
+    error.status = owner ? 403 : 400;
+    throw error;
+  }
   if (
     session?.status !== 'complete' ||
     !['paid', 'no_payment_required'].includes(session?.payment_status)
@@ -362,8 +384,27 @@ export async function confirmCheckout({ user, sessionId }) {
     error.status = 403;
     throw error;
   }
-  const plan = PLANS[session.metadata?.cove_plan] ? session.metadata.cove_plan : 'plus';
-  await grantBusiness(user.id, plan, session.customer, subscriptionId);
+  const plan = subscriptionPlan(subscription);
+  if (!plan) {
+    const error = new Error('That subscription has no active paid plan.');
+    error.status = 409;
+    throw error;
+  }
+  const account = await one('SELECT stripe_subscription_id FROM users WHERE id = $1', [user.id]);
+  if (
+    account?.stripe_subscription_id &&
+    account.stripe_subscription_id !== subscriptionId
+  ) {
+    const error = new Error('That checkout is not for your current subscription.');
+    error.status = 409;
+    throw error;
+  }
+  const changed = await grantBusiness(user.id, plan, session.customer, subscriptionId);
+  if (!changed) {
+    const error = new Error('Your subscription changed. Refresh and try again.');
+    error.status = 409;
+    throw error;
+  }
   return { kind, plan };
 }
 
@@ -443,18 +484,22 @@ function eventTimeMs(value) {
 }
 
 async function grantBusiness(userId, plan, customerId, subscriptionId, eventAtMs = null) {
-  if (!userId) return;
+  if (!userId) return false;
   const at = eventTimeMs(eventAtMs);
-  await run(
+  const changed = await run(
     `UPDATE users
         SET plan = $1,
             stripe_customer_id = COALESCE($2, stripe_customer_id),
             stripe_subscription_id = COALESCE($3, stripe_subscription_id),
             stripe_subscription_event_at = GREATEST(stripe_subscription_event_at, $5::bigint)
       WHERE id = $4
-        AND ($5::bigint = 0 OR stripe_subscription_event_at = 0 OR stripe_subscription_event_at < $5::bigint)`,
+        AND ($5::bigint = 0 OR stripe_subscription_event_at = 0 OR stripe_subscription_event_at < $5::bigint)
+        AND ($5::bigint > 0
+             OR COALESCE(stripe_subscription_event_at, 0) = 0
+             OR ($3::text IS NOT NULL AND stripe_subscription_id = $3::text))`,
     [PLANS[plan] ? plan : 'free', customerId || null, subscriptionId || null, userId, at],
   );
+  return Number(changed) > 0;
 }
 
 async function applySubscription(object, deleted = false, eventAtMs = null) {
@@ -505,8 +550,11 @@ async function applySubscription(object, deleted = false, eventAtMs = null) {
     ) {
       return;
     }
-    const active = !deleted && ['active', 'trialing', 'past_due'].includes(String(object?.status));
-    const plan = active && PLANS[object?.metadata?.cove_plan] ? object.metadata.cove_plan : 'free';
+    const statusActive =
+      !deleted && ['active', 'trialing', 'past_due'].includes(String(object?.status));
+    const billedPlan = statusActive ? subscriptionPlan(object) : '';
+    const active = Boolean(billedPlan);
+    const plan = active ? billedPlan : 'free';
     // Stripe moved the billing period onto each subscription item in its
     // 2025-03-31 API. Keep the old top-level field as a fallback for older events.
     const renews = Number(
@@ -571,10 +619,15 @@ async function handleEvent(event, eventAtMs = null) {
         );
         const status = String(subscription?.status ?? '');
         const owner = String(subscription?.metadata?.cove_user_id ?? '');
-        if (['active', 'trialing', 'past_due'].includes(status) && (!owner || owner === userId)) {
+        const plan = subscriptionPlan(subscription);
+        if (
+          ['active', 'trialing', 'past_due'].includes(status) &&
+          (!owner || owner === userId) &&
+          plan
+        ) {
           await grantBusiness(
             userId,
-            object.metadata?.cove_plan,
+            plan,
             object.customer,
             subscriptionId,
             eventAtMs,

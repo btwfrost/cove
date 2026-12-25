@@ -1,0 +1,10 @@
+[[permission]]
+identifier = "cove-login"
+description = "Lets the local sign-in page use the sign-in and browser commands."
+commands.allow = [
+  "cove_open",
+  "cove_sign_in",
+  "cove_two_factor",
+  "cove_forgot_password",
+  "cove_reset_password",
+]

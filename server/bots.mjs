@@ -68,6 +68,31 @@ export async function botFromRequest(req) {
   return row;
 }
 
+/** True while a bot token or OAuth token is still current and active. */
+export async function botCredentialValid(tokenHash, now = Date.now()) {
+  const hash = String(tokenHash ?? '');
+  if (!/^[0-9a-f]{64}$/.test(hash)) return false;
+  const row = await one(
+    `SELECT u.suspended_at, u.suspended_until,
+            owner.suspended_at AS owner_suspended_at,
+            owner.suspended_until AS owner_suspended_until
+       FROM bots b
+       JOIN users u ON u.id = b.user_id
+       JOIN users owner ON owner.id = b.owner_id
+       LEFT JOIN bot_oauth_tokens t
+         ON t.bot_id = b.user_id AND t.token_hash = $1 AND t.expires_at > $2
+      WHERE (b.token_hash = $1 OR t.token_hash IS NOT NULL) AND u.is_bot = TRUE
+      LIMIT 1`,
+    [hash, now],
+  );
+  if (!row) return false;
+  if (suspensionActive(row)) return false;
+  return !suspensionActive({
+    suspended_at: row.owner_suspended_at,
+    suspended_until: row.owner_suspended_until,
+  });
+}
+
 /** The scopes a bot has. Old rows without the column value get both. */
 export function botScopes(row) {
   const list = String(row?.token_scopes ?? row?.scopes ?? 'read,write')

@@ -132,19 +132,29 @@ function header(headers, name) {
   return typeof value === 'string' ? value : '';
 }
 
+/** True on a Fly Machine, where the platform sets these variables. */
+function isFlyRuntime(env = process.env) {
+  return Boolean(
+    String(env.FLY_ALLOC_ID ?? '').trim() ||
+      String(env.FLY_MACHINE_ID ?? '').trim() ||
+      String(env.FLY_APP_NAME ?? '').trim(),
+  );
+}
+
 /**
  * The visitor address to count limits against.
  * @param {Record<string, any>} headers
  * @param {string | undefined} socketAddress
+ * @param {Record<string, string | undefined>} env
  */
-export function visitorAddress(headers, socketAddress) {
+export function visitorAddress(headers, socketAddress, env = process.env) {
   const forwardedChain = header(headers, 'x-forwarded-for')
     .split(',')
     .map((one) => one.trim())
     .filter(Boolean);
-  const trustForwarded = process.env.COVE_TRUST_FORWARDED === 'on';
+  const trustForwarded = env.COVE_TRUST_FORWARDED === 'on';
   const flyHeader = header(headers, 'fly-client-ip').trim();
-  const flyPeer = trustForwarded || isTrustedProxyPeer(socketAddress) ? flyHeader : '';
+  const flyPeer = isFlyRuntime(env) && isTrustedProxyPeer(socketAddress) ? flyHeader : '';
   const peer = flyPeer || socketAddress || '';
 
   if (isCloudflare(peer)) {

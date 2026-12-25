@@ -938,10 +938,18 @@ test('link previews validate addresses and block private networks', () => {
     'fe80::1',
     'fc00::1',
     '::ffff:127.0.0.1',
+    '::7f00:1',
+    '2002:7f00:1::',
+    'fec0::1',
+    '64:ff9b::a00:1',
+    '2001::1',
+    '2001:db8::1',
+    'ff02::1',
   ]) {
     assert.equal(isPrivateAddress(address), true, `${address} is private`);
   }
   assert.equal(isPrivateAddress('8.8.8.8'), false);
+  assert.equal(isPrivateAddress('::ffff:8.8.8.8'), false);
   assert.equal(isPrivateAddress('2606:4700:4700::1111'), false);
 
   assert.deepEqual(validatePreviewUrl('https://example.com/page#part'), {

@@ -1,7 +1,7 @@
 // Socket credentials: session cookie, bearer token, or bot token in the query.
 
 import { readToken, userByToken } from '../auth.mjs';
-import { botFromRequest, botScopes } from '../bots.mjs';
+import { botFromRequest, botScopes, hashBotToken } from '../bots.mjs';
 import { visitorAddressOf } from '../client-ip.mjs';
 
 function queryToken(request) {
@@ -46,18 +46,28 @@ export async function authenticateSocket(request) {
   const token = cookieToken(request) ?? readToken(request);
   let user = await userByToken(token).catch(() => null);
   let isBot = false;
+  let botTokenHash = null;
   if (!user) {
     const fromQuery = queryToken(request);
-    const botRequest = fromQuery ? { headers: { authorization: `Bearer ${fromQuery}` } } : request;
+    let botRequest = request;
+    let presented = null;
+    if (fromQuery) {
+      presented = fromQuery;
+      botRequest = { headers: { authorization: `Bearer ${fromQuery}` } };
+    } else {
+      const match = /^Bearer\s+(\S+)$/.exec(String(request.headers?.authorization ?? ''));
+      presented = match?.[1] ?? null;
+    }
     const bot = await botFromRequest(botRequest).catch(() => null);
     if (bot) {
       user = bot;
       isBot = true;
+      botTokenHash = presented ? hashBotToken(presented) : null;
     }
   }
   if (!user) return { ok: false, code: 4401, reason: 'signed out' };
   if (isBot && !botScopes(user).includes('read')) {
     return { ok: false, code: 4403, reason: 'read scope required' };
   }
-  return { ok: true, user, isBot, token };
+  return { ok: true, user, isBot, token, botTokenHash };
 }

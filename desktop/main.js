@@ -188,7 +188,17 @@ function isCoveUrl(target) {
 }
 
 function openExternal(target) {
-  if (/^https?:\/\//i.test(target)) void shell.openExternal(target);
+  const text = String(target ?? '').trim();
+  if (!text || /[\u0000-\u001f\u007f]/.test(text)) return;
+  let url;
+  try {
+    url = new URL(text);
+  } catch {
+    return;
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
+  if (!url.hostname) return;
+  void shell.openExternal(url.toString());
 }
 
 /* ------------------------------------------------------------------ sign-in */
@@ -450,8 +460,18 @@ function finishSignIn() {
   }, 12_000);
 }
 
+function isLoginSender(event) {
+  return Boolean(
+    loginWindow &&
+      !loginWindow.isDestroyed() &&
+      event?.sender === loginWindow.webContents &&
+      (!event.senderFrame || event.senderFrame === loginWindow.webContents.mainFrame),
+  );
+}
+
 function registerLoginBridge() {
-  ipcMain.handle('cove:sign-in', async (_event, payload) => {
+  ipcMain.handle('cove:sign-in', async (event, payload) => {
+    if (!isLoginSender(event)) return { error: 'Bad request.' };
     try {
       const result = await signInWithPassword(
         payload?.username,
@@ -466,7 +486,8 @@ function registerLoginBridge() {
     }
   });
 
-  ipcMain.handle('cove:two-factor', async (_event, payload) => {
+  ipcMain.handle('cove:two-factor', async (event, payload) => {
+    if (!isLoginSender(event)) return { error: 'Bad request.' };
     try {
       const result = await signInWithCode(payload?.challenge, payload?.code);
       if (result.ok) finishSignIn();
@@ -477,7 +498,8 @@ function registerLoginBridge() {
     }
   });
 
-  ipcMain.handle('cove:forgot-password', async (_event, identifier) => {
+  ipcMain.handle('cove:forgot-password', async (event, identifier) => {
+    if (!isLoginSender(event)) return { error: 'Bad request.' };
     try {
       return await requestPasswordReset(identifier);
     } catch (error) {
@@ -486,7 +508,8 @@ function registerLoginBridge() {
     }
   });
 
-  ipcMain.handle('cove:reset-password', async (_event, payload) => {
+  ipcMain.handle('cove:reset-password', async (event, payload) => {
+    if (!isLoginSender(event)) return { error: 'Bad request.' };
     try {
       return await resetPassword(payload?.identifier, payload?.code, payload?.password);
     } catch (error) {
@@ -495,7 +518,8 @@ function registerLoginBridge() {
     }
   });
 
-  ipcMain.handle('cove:open', (_event, which) => {
+  ipcMain.handle('cove:open', (event, which) => {
+    if (!isLoginSender(event)) return false;
     // Sign-up needs the bot check, so it always opens in the normal browser.
     openExternal(which === 'create' ? `${SITE}/app` : SITE);
     return true;
@@ -589,6 +613,10 @@ function showCallPopup(payload) {
       sandbox: true,
       devTools: false,
     },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (event) => {
+    event.preventDefault();
   });
   try {
     win.setAlwaysOnTop(true, 'screen-saver');

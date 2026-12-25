@@ -81,11 +81,12 @@ export async function handleConnection(ws, request) {
     ws.close(auth.code, auth.reason);
     return;
   }
-  const { user, isBot, token } = auth;
+  const { user, isBot, token, botTokenHash } = auth;
 
   const userId = user.id;
   ws.coveUserId = userId;
   ws.coveIsBot = isBot;
+  ws.coveBotTokenHash = isBot ? botTokenHash : null;
 
   if (!canOpenSocket(userId, ip)) {
     ws.close(1013, 'Too many connections');

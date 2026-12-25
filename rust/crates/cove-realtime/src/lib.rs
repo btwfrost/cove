@@ -771,6 +771,12 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, _sl
                                            JOIN users bot ON bot.id = b.user_id
                                            JOIN users owner ON owner.id = b.owner_id
                                           WHERE s.id = $1 AND s.bot_id = $2 AND s.expires_at > $3
+                                            AND (b.token_hash = $4 OR EXISTS (
+                                              SELECT 1 FROM bot_oauth_tokens t
+                                               WHERE t.bot_id = b.user_id
+                                                 AND t.token_hash = $4
+                                                 AND t.expires_at > $3
+                                            ))
                                             AND NOT (bot.suspended_at IS NOT NULL
                                               AND (bot.suspended_until IS NULL OR bot.suspended_until > $3))
                                             AND NOT (owner.suspended_at IS NOT NULL
@@ -779,6 +785,7 @@ async fn run_socket(state: RealtimeState, socket: WebSocket, auth: AuthUser, _sl
                                     .bind(session_id)
                                     .bind(&auth.id)
                                     .bind(now)
+                                    .bind(auth.bot_token_hash.as_deref().unwrap_or(""))
                                     .fetch_optional(pool)
                                     .await
                                     .ok()

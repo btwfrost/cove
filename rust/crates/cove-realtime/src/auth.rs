@@ -21,6 +21,7 @@ pub struct AuthUser {
     pub is_bot: bool,
     pub scopes: Vec<String>,
     pub token: Option<String>,
+    pub bot_token_hash: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -190,6 +191,7 @@ pub async fn user_by_token(
         is_bot: false,
         scopes: Vec::new(),
         token: Some(token.to_string()),
+        bot_token_hash: None,
     };
     Ok(Some(user))
 }
@@ -258,6 +260,7 @@ pub async fn bot_by_token(
         is_bot: true,
         scopes,
         token: None,
+        bot_token_hash: Some(hash),
     }))
 }
 
@@ -419,12 +422,24 @@ fn trusted_proxy_peer(address: &str) -> bool {
     }
 }
 
-/// Node `visitorAddress`: proxy headers count only through Cloudflare, or with
-/// the developer `COVE_TRUST_FORWARDED=on` switch and no Fly header.
-pub fn client_ip(
+fn env_present(name: &str) -> bool {
+    std::env::var(name)
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false)
+}
+
+fn on_fly() -> bool {
+    env_present("FLY_ALLOC_ID") || env_present("FLY_MACHINE_ID") || env_present("FLY_APP_NAME")
+}
+
+/// Node `visitorAddress`: Fly headers count only on Fly through a trusted
+/// proxy peer. Cloudflare headers need the Cloudflare peer; the developer
+/// `COVE_TRUST_FORWARDED=on` switch only enables the X-Forwarded-For fallback.
+pub(crate) fn client_ip_with(
     headers: &HeaderMap,
     socket_address: Option<&str>,
     trust_forwarded: bool,
+    on_fly: bool,
 ) -> String {
     let forwarded_first = headers
         .get("x-forwarded-for")
@@ -437,7 +452,7 @@ pub fn client_ip(
         .to_string();
     let raw_peer = socket_address.unwrap_or("").to_string();
     let fly_header = header_first(headers, "fly-client-ip");
-    let fly_peer = if trust_forwarded || trusted_proxy_peer(&raw_peer) {
+    let fly_peer = if on_fly && trusted_proxy_peer(&raw_peer) {
         fly_header
     } else {
         String::new()
@@ -469,6 +484,14 @@ pub fn client_ip(
     } else {
         peer
     }
+}
+
+pub fn client_ip(
+    headers: &HeaderMap,
+    socket_address: Option<&str>,
+    trust_forwarded: bool,
+) -> String {
+    client_ip_with(headers, socket_address, trust_forwarded, on_fly())
 }
 
 #[cfg(test)]
@@ -530,24 +553,43 @@ mod tests {
             ("x-forwarded-for", "203.0.113.7, 10.0.0.1"),
             ("fly-client-ip", "8.8.8.8"),
         ]);
-        assert_eq!(client_ip(&map, Some("10.0.0.2"), false), "8.8.8.8");
+        assert_eq!(
+            client_ip_with(&map, Some("10.0.0.2"), false, true),
+            "8.8.8.8"
+        );
+        assert_eq!(
+            client_ip_with(&map, Some("10.0.0.2"), false, false),
+            "10.0.0.2"
+        );
         let map = headers(&[
             ("x-forwarded-for", "203.0.113.7"),
             ("fly-client-ip", "8.8.8.8"),
         ]);
-        assert_eq!(client_ip(&map, None, true), "8.8.8.8");
+        assert_eq!(client_ip_with(&map, None, true, true), "203.0.113.7");
         let map = headers(&[("x-forwarded-for", "203.0.113.7, 10.0.0.1")]);
-        assert_eq!(client_ip(&map, Some("10.0.0.2"), true), "203.0.113.7");
-        assert_eq!(client_ip(&map, Some("10.0.0.2"), false), "10.0.0.2");
+        assert_eq!(
+            client_ip_with(&map, Some("10.0.0.2"), true, false),
+            "203.0.113.7"
+        );
+        assert_eq!(
+            client_ip_with(&map, Some("10.0.0.2"), false, false),
+            "10.0.0.2"
+        );
         let map = headers(&[
             ("fly-client-ip", "173.245.48.5"),
             ("cf-connecting-ip", "198.51.100.9"),
         ]);
-        assert_eq!(client_ip(&map, Some("10.0.0.2"), false), "198.51.100.9");
+        assert_eq!(
+            client_ip_with(&map, Some("10.0.0.2"), false, true),
+            "198.51.100.9"
+        );
         let map = headers(&[("fly-client-ip", "203.0.113.9")]);
-        assert_eq!(client_ip(&map, Some("203.0.113.50"), false), "203.0.113.50");
+        assert_eq!(
+            client_ip_with(&map, Some("203.0.113.50"), false, true),
+            "203.0.113.50"
+        );
         let map = headers(&[]);
-        assert_eq!(client_ip(&map, None, false), "unknown");
+        assert_eq!(client_ip_with(&map, None, false, false), "unknown");
     }
 
     #[test]
