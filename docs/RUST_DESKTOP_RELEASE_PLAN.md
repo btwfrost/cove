@@ -88,7 +88,9 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
   release still use Electron's `desktop/builds/latest.yml` and
   `Cove-1.0.20-setup.exe`. The new release workflow is guarded and has not
   published anything; the signed path needs repository secrets and has not been
-  live-run yet.
+  live-run yet. A manual dispatch with tag `v1.0.20` and `publish=false`
+  (GitHub Actions run 51726607707) passed the no-secrets guard and skip notice;
+  all build, sign, upload and publish steps were skipped.
 
 ## Remaining work before it can replace the Electron `.exe`
 

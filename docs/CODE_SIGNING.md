@@ -48,10 +48,26 @@ it before staging an update. The `.sig` file is the Tauri updater signature for
 the installer; the current custom updater does not read it.
 
 Run it from **Actions → Release Rust desktop installer → Run workflow**. With no
-signing secrets configured it exits successfully after the guard notice. After
-adding the secrets, run once with `publish=false`, download and check the signed
-artifact, then run again with `publish=true`. The production Windows download
-stays on Electron until the signed build and a clean Windows retest pass.
+signing secrets configured it exits successfully after the guard notice.
+
+### Rust release checklist
+
+1. Add the Windows signing pair and the Tauri signing key (plus the key password
+   if it has one) as repository secrets. Do not add fake or placeholder keys.
+2. Bump `rust/crates/cove-desktop/Cargo.toml` and
+   `rust/crates/cove-desktop/tauri.conf.json` to the same new version, refresh
+   `Cargo.lock`, commit and push, then push tag `v<version>`.
+3. Create a GitHub release for `v<version>`. Do not add Rust assets to the
+   existing `v1.0.20` Electron release.
+4. Run the workflow with that tag and `publish=false`. Download the
+   `cove-desktop-rust-windows-signed` artifact and check the installer
+   signature, `.sig` and `latest.yml`.
+5. Run the workflow again with `publish=true` to upload the three assets to the
+   release. Check the release and run the clean Windows install, update and
+   uninstall test.
+6. Update the site download and production release only after that test passes
+   and the change is approved. The production Windows download stays on
+   Electron until then.
 
 ## The cheap options
 

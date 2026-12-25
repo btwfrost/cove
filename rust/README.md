@@ -164,7 +164,9 @@ with repository secrets: it skips when no secrets are set, fails partial
 signing config, verifies Authenticode and updater signatures and `latest.yml`
 SHA-512, uploads a signed artifact, and uploads to a release only with explicit
 `publish=true` without overwriting existing assets. It has not been live-run
-with signing secrets because none are configured. The desktop still
+with signing secrets because none are configured; a manual no-secrets guard
+dispatch (`v1.0.20`, `publish=false`) passed in GitHub Actions run 51726607707
+and skipped the build, sign, upload and publish steps. The desktop still
 differs from Electron in screen capture (WebView2 picker), popup topmost level
 (boolean always-on-top, not screen-saver), tray notice (native toast, not
 `displayBalloon`), menus (always visible, no auto-hide or login menu) and
