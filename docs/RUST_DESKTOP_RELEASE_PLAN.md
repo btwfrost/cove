@@ -2,11 +2,45 @@
 
 Updated: 25 December 2026.
 
-Status: **not a full replacement yet**. Production Windows builds still use
+Status: **optional side-by-side preview**. Production Windows builds still use
 Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
-`desktop-release.yml`). Rust `cove-desktop` is a Tauri 2 shell at version
-`1.0.21` behind the `gui` feature; `v1.0.21` is published as a Tauri-signed
-pre-release and is not marked latest.
+`desktop-release.yml`, `v1.0.20` is still the repository latest release). Rust
+`cove-desktop` is a Tauri 2 shell at version `1.0.22` behind the `gui` feature,
+published as **Cove Rust Preview** on its own pre-release and rolling update
+feed. It installs beside Electron and does not replace it.
+
+## Optional Rust Preview (v1.0.22, 25 December 2026)
+
+- Product name `Cove Rust Preview`, identifier `com.cove.desktop.rust`, startup
+  value `Cove Rust Preview` and its own `%APPDATA%\com.cove.desktop.rust` data
+  directory. The Start menu shortcut, desktop shortcut, uninstall entry and
+  startup value do not collide with Electron `Cove` (`com.cove.desktop`).
+- `v1.0.22` is published as a pre-release at
+  <https://github.com/btwfrost/cove/releases/tag/v1.0.22> with
+  `Cove-Rust-Preview-1.0.22-setup.exe`, `.sig` and `latest.yml`.
+- The Rust updater reads `https://github.com/btwfrost/cove/releases/download/rust-latest/latest.yml`.
+  The rolling `rust-latest` pre-release holds `Cove-Rust-Preview-setup.exe`,
+  its re-signed `.sig` (trusted file name matches the stable rolling name) and
+  `latest.yml`. Future Rust releases upload to that feed with `--clobber`, so
+  installed previews update inside the app without a manual download.
+- Website: Electron remains the default `/download/windows` download. The
+  optional preview is promoted on `/` and `/download` and downloads through
+  `/download/rust` (Node and Rust public-site routes).
+- Guarded release runs: `publish=false` 51737563727 passed; publish run
+  51738155926 passed and updated both `v1.0.22` and `rust-latest`. Published
+  rolling installer SHA-256 is
+  `1b8eca04f09b2541c5ea7ccdf6ac0e56b11cef783593546ab35241f63fc41989`;
+  `latest.yml` SHA-512 matches and the rolling/versioned `.sig` trusted names
+  and versions match.
+- Windows test on 25 December 2026: silent install of both the local build and
+  the published rolling installer exited 0; installed app smoke checks passed;
+  Electron `Cove.exe` hash, shortcuts, uninstall entry, Run value and data
+  stayed intact; silent uninstall exited 0 and removed only the preview.
+- Still open before switching production: full interactive clean-VM test
+  (login, calls, capture, notifications), live check/download/restart against
+  the rolling feed for a newer version, Authenticode decision, and separate
+  approval for the switch. The custom updater checks the feed SHA-512 and does
+  not read the Tauri `.sig` at runtime.
 
 ## What exists now
 
@@ -41,8 +75,9 @@ pre-release and is not marked latest.
   (good, wrong SHA-512 and missing SHA-512) with a fresh temporary profile and a
   local HTTP stub.
 - `scripts/prepare-rust-desktop-release.mjs` renames the Tauri NSIS output
-  `Cove_<version>_x64-setup.exe` to the site/release name
-  `Cove-<version>-setup.exe`, renames an optional `.sig` next to it, and writes
+  `Cove Rust Preview_<version>_x64-setup.exe` to the site/release name
+  `Cove-Rust-Preview-<version>-setup.exe`, renames an optional `.sig` next to it,
+  writes the rolling `rolling/latest.yml` feed with `--rolling`, and writes
   `latest.yml` with the base64 SHA-512, byte size and release date. The format
   matches both the Rust updater parser and the existing release feed layout.
   `--require-signature` fails when a non-empty `.sig` is missing.
@@ -108,6 +143,10 @@ pre-release and is not marked latest.
   steps were skipped.
 
 ## Latest release check (25 December 2026)
+
+> The optional side-by-side **Cove Rust Preview `v1.0.22`** section at the top
+> is newer than this `v1.0.21` release record; the details below are kept for
+> history.
 
 - Rust desktop `1.0.21` is published as a pre-release at
   <https://github.com/btwfrost/cove/releases/tag/v1.0.21> with
@@ -193,3 +232,68 @@ Until then, use the Electron `.exe` for users who need the current Windows
 app. A fully working Rust clone cannot be promised on a date until items 1-10
 are checked off and signed off on Windows; an estimate should be made from the
 resulting task list, not guessed here.
+
+## Production switch plan (plan B: keep channels separate)
+
+Current channels:
+
+- **Electron (default):** `desktop/builds/latest.yml`, GitHub `releases/latest`
+  (`v1.0.20`) and `/download/windows`.
+- **Cove Rust Preview (optional):** rolling `rust-latest` pre-release feed and
+  `/download/rust`.
+
+Plan B switches the **website default** to Rust while keeping the GitHub release
+feeds separate. Do not upload a Rust `latest.yml` to `releases/latest`: Electron's
+updater reads that path and would be offered the Rust manifest and installer.
+Keeping Rust on `rust-latest` lets existing Electron users keep their Electron
+updates and existing Rust previews keep their Rust updates during and after the
+switch.
+
+### Gate 0: required before any switch
+
+- Full interactive test on a clean Windows VM: install, login, server/channel
+  messages, DM/call popup, microphone/camera/screen share, notification click,
+  close-to-tray, reopen, update and uninstall.
+- Live update test from installed `1.0.22` to a newer `rust-latest` build:
+  background download, SHA-512 check, restart, new version shown, data kept.
+- Close remaining desktop parity gaps in `docs/RUST_PARITY.md` (menu/tray,
+  screen picker, window flags) or explicitly accept each difference.
+- Decide whether to keep the separate `Cove Rust Preview` identity or rename it
+  to `Cove`; do not reuse Electron's `com.cove.desktop` identifier or data
+  directory without a migration plan.
+- Decide on Windows Authenticode signing; until then keep the SmartScreen note.
+  Runtime update verification still relies on the feed SHA-512, not the Tauri
+  `.sig`, so document or add `.sig` verification before a production switch.
+
+### Gate 1: staging rehearsal
+
+1. Deploy the site change to staging with
+   `flyctl deploy --config fly.staging.toml --remote-only`.
+2. Check `/download`, `/download/rust`, `/download/windows`, `/robots.txt`,
+   `/api/config` and the JSON-LD on staging.
+3. Confirm the default download returns the intended Rust installer and the
+   fallback Electron route still returns the Electron installer.
+
+### Gate 2: production switch (needs approval)
+
+1. Publish the next Rust build to `rust-latest` first and verify a real
+   `1.0.22` install updates to it.
+2. Change the Node site so `/download/windows` (or the main download button)
+   serves the Rust rolling feed, and keep a clearly named fallback route for
+   Electron using `desktop/builds/latest.yml`. Update `/download`, landing text,
+   FAQ, structured data, `/api/config` version/download URL, login minimum
+   version and docs to match.
+3. Keep Electron `v1.0.20` assets and `releases/latest` untouched. Do not retire
+   Electron release jobs until the rollback window has passed.
+4. Record the current Fly release/image, deploy with
+   `flyctl deploy --remote-only`, then verify live HTML, download headers, file
+   size and SHA-512, and `releases/latest` still points at Electron.
+5. Watch the app health check, download route and updater reports/errors for the
+   agreed rollout window.
+
+### Rollback
+
+Revert the website commit and redeploy it, or use `flyctl releases -a covevoice`
+and `flyctl rollback <version> -a covevoice`. Rust `rust-latest` assets and the
+Electron `v1.0.20` release remain independent, so no desktop assets need to be
+deleted for a website rollback.

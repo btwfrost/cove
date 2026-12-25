@@ -76,14 +76,23 @@ Run the signing workflow from **Actions → Release Rust desktop installer → R
 workflow**. With no signing secrets configured it exits successfully after the
 guard notice.
 
-Current Rust release (25 December 2026): `v1.0.21` is published as a
-pre-release at <https://github.com/btwfrost/cove/releases/tag/v1.0.21> with
-`Cove-1.0.21-setup.exe` (4,021,244 bytes, SHA-256
-`fb69f61b9e376006791282e1cec7194df9e837d85587c59383f72864ceb00a85`),
-`Cove-1.0.21-setup.exe.sig` and `latest.yml`. The published assets were
-verified against the repository Tauri public key and the feed SHA-512. Windows
-Authenticode is not configured (`NotSigned`). `releases/latest` remains Electron
-`v1.0.20`, and the site download is unchanged.
+Current Rust release (25 December 2026): `v1.0.22` is published as the optional
+side-by-side **Cove Rust Preview** pre-release at
+<https://github.com/btwfrost/cove/releases/tag/v1.0.22> with
+`Cove-Rust-Preview-1.0.22-setup.exe` (4,021,036 bytes), its matching `.sig` and
+`latest.yml`. The rolling update feed is the `rust-latest` pre-release with
+`Cove-Rust-Preview-setup.exe`, `Cove-Rust-Preview-setup.exe.sig` and `latest.yml`;
+the published installer SHA-256 is
+`1b8eca04f09b2541c5ea7ccdf6ac0e56b11cef783593546ab35241f63fc41989` and the feed
+SHA-512 matches. Both `.sig` files were verified by the release workflow against
+the repository Tauri public key with the correct signed file name and version
+`1.0.22`. Windows Authenticode is not configured (`NotSigned`).
+`releases/latest` remains Electron `v1.0.20`; the website download offers Rust
+Preview as an optional second link while Electron remains the default.
+
+Earlier Rust release: `v1.0.21` is a separate pre-release at
+<https://github.com/btwfrost/cove/releases/tag/v1.0.21> with
+`Cove-1.0.21-setup.exe` (4,021,244 bytes).
 
 ### Rust release checklist
 

@@ -15,6 +15,7 @@
 | Status | <https://covevoice.com/status> |
 | Download page | <https://covevoice.com/download> — reads the newest installer and its size from `desktop/builds` |
 | Windows app | [Download the Windows installer](https://covevoice.com/download/windows) (x64, 117 MB). Install it once; after that the app updates itself. |
+| Rust Preview (optional) | [Download Cove Rust Preview](https://covevoice.com/download/rust) — optional side-by-side Rust build. It installs alongside the standard app as **Cove Rust Preview** and updates itself on its own channel. |
 
 The hosted service is the main product. The project owner runs it, and the same code is public. Self-hosting is the optional second path for people who want their own copy; see the [self-hosting guide](docs/SELF_HOSTING.md).
 
