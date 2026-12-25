@@ -173,7 +173,10 @@ Actions run 51726607707 and skipped the build, sign, upload and publish steps.
 built installer: temporary Tauri keys signed a copy, the verifier accepted the
 valid signature and rejected wrong version, wrong key, tampered bytes and a
 renamed copy, the feed SHA-512 matched, and temp files were removed. It now runs in
-`rust-desktop-windows.yml` to dry-run this path on every build. The desktop still
+`rust-desktop-windows.yml` to dry-run this path on every build. GitHub Actions
+run 51729273465 passed every step, including this dry run, and uploaded the
+unsigned artifact; release guard run 51729273349 passed and skipped build,
+sign, upload and publish because no signing secrets are configured. The desktop still
 differs from Electron in screen capture (WebView2 picker), popup topmost level
 (boolean always-on-top, not screen-saver), tray notice (native toast, not
 `displayBalloon`), menus (always visible, no auto-hide or login menu) and

@@ -98,6 +98,14 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
   passed every step on 25 December 2026: format, clippy, GUI tests, NSIS
   build, desktop smoke, release prep and upload of the unsigned
   `cove-desktop-rust-windows` artifact (3,991,252 bytes zipped).
+- GitHub Actions run 51729273465 (`rust-desktop-windows.yml`, windows-latest)
+  passed every step on 25 December 2026 after the review fixes: format, clippy,
+  20 GUI tests plus 5 verifier unit tests, NSIS build, desktop smoke, release
+  prep, temporary-key Tauri signing dry run and upload of the unsigned
+  `cove-desktop-rust-windows` artifact. Run 51729273349
+  (`rust-desktop-release.yml`, tag `v1.0.20`, `publish=false`) passed the
+  updated no-secrets guard and skip notice; build, sign, upload and publish
+  steps were skipped.
 
 ## Latest release check (25 December 2026)
 
