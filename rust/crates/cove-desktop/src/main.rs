@@ -1,3 +1,8 @@
+#![cfg_attr(
+    all(windows, feature = "gui", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
+
 fn main() {
     #[cfg(all(windows, feature = "gui"))]
     {

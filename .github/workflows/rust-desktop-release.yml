@@ -94,6 +94,13 @@ jobs:
           if ($tag -ne "v$version") {
             throw "Release tag '$tag' does not match v$version in tauri.conf.json. Bump the desktop version before signing a release."
           }
+          $keyPath = 'rust/crates/cove-desktop/tauri.pub.key'
+          if (-not (Test-Path $keyPath)) {
+            throw "Release tag '$tag' is missing the embedded update public key ($keyPath)."
+          }
+          if ((Get-Content -Raw $keyPath).Trim() -ne $env:TAURI_SIGNING_PUBLIC_KEY.Trim()) {
+            throw "TAURI_SIGNING_PUBLIC_KEY does not match the embedded key in $keyPath."
+          }
 
           if ($windowsSigning) { $windowsSignedValue = 'true' } else { $windowsSignedValue = 'false' }
           if ($windowsSigning) { $authenticode = 'enabled' } else { $authenticode = 'not configured' }

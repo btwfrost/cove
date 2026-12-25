@@ -1,6 +1,10 @@
 // Small page that gives the desktop sign-in window a real origin for the
 // Turnstile widget and posts only a one-use token to its parent.
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { turnstileEnabled, turnstileSiteKey } from '../turnstile.mjs';
+
+const EMBED_JS_PATHS = ['dist/turnstile-embed.js', 'public/turnstile-embed.js'];
 
 export function installTurnstileEmbed(app) {
   // The desktop app draws its sign-in page from a local file. This small page
@@ -21,9 +25,9 @@ export function installTurnstileEmbed(app) {
         'frame-src https://challenges.cloudflare.com',
         "base-uri 'none'",
         "form-action 'none'",
-        // The desktop sign-in page is a file:// document. CSP `*` does not match
-        // a file ancestor, so name the file scheme and this site explicitly.
-        "frame-ancestors 'self' file:",
+        // Electron uses a file:// parent; Tauri uses http://tauri.localhost on
+        // Windows. CSP `*` does not match a file ancestor, so name each parent.
+        "frame-ancestors 'self' file: http://tauri.localhost https://tauri.localhost tauri://localhost",
       ].join('; '),
     );
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
@@ -46,5 +50,20 @@ export function installTurnstileEmbed(app) {
     <script src="/turnstile-embed.js"></script>
   </body>
 </html>`);
+  });
+  app.get('/turnstile-embed.js', (_req, res, next) => {
+    for (const relative of EMBED_JS_PATHS) {
+      try {
+        const body = readFileSync(path.resolve(process.cwd(), relative), 'utf8');
+        res.removeHeader('X-Frame-Options');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.setHeader('Cache-Control', 'no-store');
+        res.type('application/javascript').send(body);
+        return;
+      } catch {
+        /* try the next build layout */
+      }
+    }
+    next();
   });
 }

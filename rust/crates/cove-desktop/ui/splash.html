@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Cove</title>
+    <title>Cove Rust Preview</title>
     <style>
       :root {
         --blurple: #5865f2;
@@ -135,6 +135,16 @@
         animation: breathe 2s ease-in-out infinite;
       }
 
+      .edition {
+        margin-top: -10px;
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--blurple-hi);
+        animation: none;
+      }
+
       @keyframes breathe {
         0%,
         100% {
@@ -190,6 +200,7 @@
         <span class="bar"></span>
       </div>
       <h1>Cove</h1>
+      <p class="edition">Rust Preview · Built with Rust</p>
       <div class="track" aria-hidden="true"><span></span></div>
       <p>Connecting…</p>
     </div>

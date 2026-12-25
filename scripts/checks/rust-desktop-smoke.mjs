@@ -1,6 +1,6 @@
 // Runs the built Rust desktop exe through its Windows smoke switches with a
 // temporary app profile and a local HTTP stub. Covers the shell window, call
-// popup, tray alert and the updater feed download/SHA-512 staging path.
+// popup, tray alert and the updater feed download/SHA-512/signature staging path.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -53,6 +53,15 @@ if (!fs.existsSync(exe)) {
 
 const updateVersion = '9.9.9';
 const updateName = `Cove-${updateVersion}-setup.exe`;
+// Test-only Tauri minisign key and signatures for the deterministic smoke
+// payload. The app overrides its embedded production key with
+// COVE_UPDATE_PUBLIC_KEY for these local checks.
+const testUpdatePublicKey =
+  'dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEzMkMxMENFNjU5RkUyRDQKUldUVTRwOWx6aEFzby9uMTVxTWFncGllaVBBV0dUSjNCVDNSN2ZMejJjMGlMMlJEQWZsZ3BrNm0K';
+const goodUpdateSignature =
+  'dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVUVTRwOWx6aEFzb3pONmdGVTNNWlk1SWQvN0hPRjZqYzY4QTBxMXpIelhQeGlQMTRsWDhmWGVRWlBGSURxOTB4amVNSEdiY1RGQ0FZZkwvdVd2RmFxbG1BOVNhWllFaGdRPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTgwODI5CWZpbGU6Q292ZS05LjkuOS1zZXR1cC5leGUJdmVyc2lvbjo5LjkuOQpBMEdPMEZ4Zm9ZbFo1L0FWVTN5RTBsVGFYNEdSU0c1QTVIMGltYndKYUR0SVRpVS9qMHhLb1dvZG5MTHF6diswVkl4N0E0a2d4OTN3MExXOVlKZWVDZz09Cg==';
+const badUpdateSignature =
+  'dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTbzBDTXdGc1ZsTmUvbHZhMTR2azJjd3FPamk5UldlNjB4OEl3UXV1NUZlMWg4OUhYeWpsZ1hBRGxkQklYSFJ0bTY5eTh2RUNzMVN2QXN3SHpoRFhFTHg0dGJDdFZWVXcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4MTgwODMwCWZpbGU6Q292ZS05LjkuOS1zZXR1cC5leGUJdmVyc2lvbjo5LjkuOQpOQTlTS0F3SnNRZGpkWXRncS8ySXY2cmJkdEVSbEoyb1ExOHMyVUk1WjFMTFB5emIxRjd5WktkdC9mZVhDbUZEVXFnOWZpdGV5cDNIVUZlV1phd0VCZz09Cg==';
 const updatePayload = Buffer.alloc(4096);
 for (let index = 0; index < updatePayload.length; index += 1) {
   updatePayload[index] = (index * 31 + 7) & 0xff;
@@ -81,18 +90,20 @@ const server = http.createServer((req, res) => {
   if (
     url.pathname === '/good/latest.yml' ||
     url.pathname === '/bad/latest.yml' ||
-    url.pathname === '/missing/latest.yml'
+    url.pathname === '/missing/latest.yml' ||
+    url.pathname === '/badsig/latest.yml'
   ) {
     const body = url.pathname.startsWith('/missing/')
       ? feedText('', false)
-      : feedText(url.pathname.startsWith('/good/') ? updateHash : badHash);
+      : feedText(url.pathname.startsWith('/bad/') ? badHash : updateHash);
     res.writeHead(200, { 'content-type': 'text/yaml; charset=utf-8', 'cache-control': 'no-store' });
     res.end(body);
     return;
   }
   if (
     url.pathname === `/good/${updateName}` ||
-    url.pathname === `/bad/${updateName}`
+    url.pathname === `/bad/${updateName}` ||
+    url.pathname === `/badsig/${updateName}`
   ) {
     res.writeHead(200, {
       'content-type': 'application/octet-stream',
@@ -100,6 +111,21 @@ const server = http.createServer((req, res) => {
       'cache-control': 'no-store',
     });
     res.end(updatePayload);
+    return;
+  }
+  if (
+    url.pathname === `/good/${updateName}.sig` ||
+    url.pathname === `/bad/${updateName}.sig` ||
+    url.pathname === `/badsig/${updateName}.sig`
+  ) {
+    const signature = url.pathname.startsWith('/badsig/')
+      ? badUpdateSignature
+      : goodUpdateSignature;
+    res.writeHead(200, {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store',
+    });
+    res.end(signature);
     return;
   }
   if (url.pathname === '/' || url.pathname === '/app' || url.pathname === '/login') {
@@ -265,11 +291,12 @@ try {
     await withProfile('update', async (profile) => {
       const result = await runExe('--smoke-update', profile, siteUrl, {
         COVE_UPDATE_FEED: `${siteUrl}/good`,
+        COVE_UPDATE_PUBLIC_KEY: testUpdatePublicKey,
       });
       expectSuccess(result, '--smoke-update');
       expectContains(
         result,
-        `update smoke version=${updateVersion} file=${updateName} bytes=${updatePayload.length} sha512=ok`,
+        `update smoke version=${updateVersion} file=${updateName} bytes=${updatePayload.length} sha512=ok signature=ok`,
         '--smoke-update',
       );
       expectContains(result, 'update smoke ok', '--smoke-update');
@@ -292,17 +319,21 @@ try {
         `found ${updateVersion}`,
         'downloading 0%',
         'downloading 100%',
+        'signature ok',
         `downloaded ${updateVersion}`,
       ]) {
         if (!messages.includes(expected)) {
           throw new Error(`updater log is missing "${expected}": ${messages.join(' | ')}`);
         }
       }
-      console.log('ok   --smoke-update verified latest.yml and SHA-512 and staged the installer');
+      console.log(
+        'ok   --smoke-update verified latest.yml, SHA-512 and the Tauri signature and staged the installer',
+      );
     });
     await withProfile('update-bad', async (profile) => {
       const result = await runExe('--smoke-update', profile, siteUrl, {
         COVE_UPDATE_FEED: `${siteUrl}/bad`,
+        COVE_UPDATE_PUBLIC_KEY: testUpdatePublicKey,
       });
       if (result.timedOut) {
         throw new Error(`--smoke-update bad checksum timed out\n${formatOutput(result)}`);
@@ -317,9 +348,28 @@ try {
       }
       console.log('ok   --smoke-update rejected a wrong SHA-512 without staging a file');
     });
+    await withProfile('update-badsig', async (profile) => {
+      const result = await runExe('--smoke-update', profile, siteUrl, {
+        COVE_UPDATE_FEED: `${siteUrl}/badsig`,
+        COVE_UPDATE_PUBLIC_KEY: testUpdatePublicKey,
+      });
+      if (result.timedOut) {
+        throw new Error(`--smoke-update bad signature timed out\n${formatOutput(result)}`);
+      }
+      if (result.code === 0) {
+        throw new Error(`--smoke-update accepted a wrong signature\n${formatOutput(result)}`);
+      }
+      expectContains(result, 'update signature verification failed', '--smoke-update');
+      const staged = path.join(profile, 'updates', updateName);
+      if (fs.existsSync(staged)) {
+        throw new Error('a wrong signature still staged an installer file');
+      }
+      console.log('ok   --smoke-update rejected a wrong Tauri signature without staging a file');
+    });
     await withProfile('update-missing', async (profile) => {
       const result = await runExe('--smoke-update', profile, siteUrl, {
         COVE_UPDATE_FEED: `${siteUrl}/missing`,
+        COVE_UPDATE_PUBLIC_KEY: testUpdatePublicKey,
       });
       if (result.timedOut) {
         throw new Error(`--smoke-update missing checksum timed out\n${formatOutput(result)}`);

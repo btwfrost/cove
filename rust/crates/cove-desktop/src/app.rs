@@ -6,11 +6,11 @@ use crate::{
     is_cove_origin, is_http_url, log_update, login_startup_enabled, open_external,
     parse_session_cookie, permission_allowed, plan_update, popup_position, prepare_forgot,
     prepare_reset, prepare_sign_in, prepare_two_factor, set_login_startup, slice_utf16,
-    stage_update_bytes, unix_ms, update_feed_base, DesktopConfig, SessionCookie, UpdatePlan,
+    stage_verified_update, unix_ms, update_feed_base, DesktopConfig, SessionCookie, UpdatePlan,
     CALL_POPUP_HEIGHT, CALL_POPUP_HTML, CALL_POPUP_LIFETIME_MS, CALL_POPUP_WIDTH, COOKIE_NAME,
     LOGIN_HEIGHT, LOGIN_HTML, LOGIN_MIN_HEIGHT, LOGIN_MIN_WIDTH, LOGIN_WIDTH, MAIN_HEIGHT,
     MAIN_MIN_HEIGHT, MAIN_MIN_WIDTH, MAIN_WIDTH, MAX_CALL_POPUPS, SPLASH_HTML, SPLASH_MIN_MS,
-    UPDATE_CHECK_MS,
+    UPDATE_CHECK_MS, UPDATE_PUBLIC_KEY,
 };
 use cookie::time::OffsetDateTime;
 use cookie::{Cookie, SameSite};
@@ -122,7 +122,7 @@ fn log_failure(app: &tauri::AppHandle, what: &str, error: &str) {
 /* ------------------------------------------------------------ injected bridges */
 
 fn desktop_bridge_script(version: &str) -> String {
-    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.22\"".into());
+    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.23\"".into());
     format!(
         r#"(function () {{
   'use strict';
@@ -204,7 +204,7 @@ fn desktop_bridge_script(version: &str) -> String {
 }
 
 fn login_bridge_script(config: &DesktopConfig) -> String {
-    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.22\"".into());
+    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.23\"".into());
     let site = serde_json::to_string(&config.origin).unwrap_or_else(|_| "\"\"".into());
     format!(
         r#"(function () {{
@@ -423,7 +423,7 @@ fn create_main_window(
     let perm_config = config.clone();
     let script = desktop_bridge_script(config.version());
     let window = WebviewWindowBuilder::new(app, "main", initial)
-        .title("Cove")
+        .title("Cove Rust Preview")
         .inner_size(MAIN_WIDTH, MAIN_HEIGHT)
         .min_inner_size(MAIN_MIN_WIDTH, MAIN_MIN_HEIGHT)
         .visible(show)
@@ -619,7 +619,7 @@ fn create_login_window(app: &tauri::AppHandle, config: &DesktopConfig) -> Result
     let script = login_bridge_script(config);
     let window =
         WebviewWindowBuilder::new(app, "login", WebviewUrl::App(PathBuf::from(LOGIN_HTML)))
-            .title("Cove")
+            .title("Cove Rust Preview")
             .inner_size(LOGIN_WIDTH, LOGIN_HEIGHT)
             .min_inner_size(LOGIN_MIN_WIDTH, LOGIN_MIN_HEIGHT)
             .center()
@@ -697,7 +697,7 @@ fn create_splash(app: &tauri::AppHandle) -> Result<(), String> {
     }
     let window =
         WebviewWindowBuilder::new(app, "splash", WebviewUrl::App(PathBuf::from(SPLASH_HTML)))
-            .title("Cove")
+            .title("Cove Rust Preview")
             .inner_size(460.0, 320.0)
             .resizable(false)
             .decorations(false)
@@ -756,7 +756,10 @@ fn build_app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let version = MenuItem::with_id(
         app,
         "version",
-        format!("Version {}", env!("CARGO_PKG_VERSION")),
+        format!(
+            "Cove Rust Preview {} · Built with Rust",
+            env!("CARGO_PKG_VERSION")
+        ),
         false,
         None::<&str>,
     )?;
@@ -871,7 +874,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let menu = build_tray_menu(app.handle())?;
     TrayIconBuilder::with_id("cove-tray")
         .icon(icon)
-        .tooltip("Cove")
+        .tooltip("Cove Rust Preview")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()))
@@ -2078,6 +2081,13 @@ fn fetch_update_bytes(url: &str) -> Result<Vec<u8>, String> {
         .map_err(|error| error.to_string())
 }
 
+fn update_public_key() -> String {
+    std::env::var("COVE_UPDATE_PUBLIC_KEY")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| UPDATE_PUBLIC_KEY.to_string())
+}
+
 fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
     let user_data = user_data_dir(app);
     let config = app.state::<DesktopState>().config.clone();
@@ -2136,13 +2146,27 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
         }
     };
     log_update(&user_data, "downloading 100%");
-    let target = match stage_update_bytes(&user_data, &plan, &bytes) {
-        Ok(target) => target,
+    let signature = match fetch_update_text(&plan.signature_url, Duration::from_secs(30)) {
+        Ok(signature) => signature,
         Err(error) => {
-            log_update_error(app, &user_data, manual, &error);
+            log_update_error(
+                app,
+                &user_data,
+                manual,
+                &format!("update signature: {error}"),
+            );
             return;
         }
     };
+    let target =
+        match stage_verified_update(&user_data, &plan, &bytes, &signature, &update_public_key()) {
+            Ok(target) => target,
+            Err(error) => {
+                log_update_error(app, &user_data, manual, &error);
+                return;
+            }
+        };
+    log_update(&user_data, "signature ok");
     log_update(&user_data, &format!("downloaded {}", plan.version));
     {
         let state = app.state::<DesktopState>();
@@ -2171,22 +2195,30 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
     }
 }
 
-/// Checks, downloads, verifies and stages a local update feed without showing a
-/// dialog or starting the installer. Used by the Windows smoke test.
-fn run_update_smoke(app: &tauri::AppHandle, current_version: &str) -> i32 {
+/// Checks, downloads, verifies the checksum and Tauri signature, and stages an
+/// update without showing a dialog. `apply` starts the staged silent installer
+/// like the Restart now path; used by the Windows smoke test.
+fn run_update_smoke(app: &tauri::AppHandle, current_version: &str, apply: bool) -> i32 {
     let user_data = user_data_dir(app);
     log_update(&user_data, "checking");
     let result = (|| -> Result<(UpdatePlan, PathBuf, usize), String> {
         let feed_base = update_feed_base(std::env::var("COVE_UPDATE_FEED").ok().as_deref());
         let feed_url = format!("{feed_base}latest.yml");
         let text = fetch_update_text(&feed_url, Duration::from_secs(30))?;
-        let plan = plan_update(&feed_base, &text, current_version)?
+        let effective_version = std::env::var("COVE_SMOKE_CURRENT_VERSION")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| current_version.to_string());
+        let plan = plan_update(&feed_base, &text, &effective_version)?
             .ok_or_else(|| "update feed is not newer than this build".to_string())?;
         log_update(&user_data, &format!("found {}", plan.version));
         log_update(&user_data, "downloading 0%");
         let bytes = fetch_update_bytes(&plan.url)?;
         log_update(&user_data, "downloading 100%");
-        let path = stage_update_bytes(&user_data, &plan, &bytes)?;
+        let signature = fetch_update_text(&plan.signature_url, Duration::from_secs(30))?;
+        let path =
+            stage_verified_update(&user_data, &plan, &bytes, &signature, &update_public_key())?;
+        log_update(&user_data, "signature ok");
         log_update(&user_data, &format!("downloaded {}", plan.version));
         let staged = std::fs::read(&path)
             .map_err(|error| format!("staged installer could not be read: {error}"))?;
@@ -2198,10 +2230,14 @@ fn run_update_smoke(app: &tauri::AppHandle, current_version: &str) -> i32 {
     match result {
         Ok((plan, path, bytes)) => {
             println!(
-                "update smoke version={} file={} bytes={bytes} sha512=ok",
+                "update smoke version={} file={} bytes={bytes} sha512=ok signature=ok",
                 plan.version, plan.file_name
             );
             println!("update smoke staged path={}", path.display());
+            if apply {
+                println!("update smoke applying path={}", path.display());
+                launch_installer(&path);
+            }
             println!("update smoke ok");
             0
         }
@@ -2249,9 +2285,10 @@ pub fn run() {
             register_notification_actions(&handle);
             if smoke_update {
                 let version = config.version();
+                let apply = config.options.smoke_update_apply;
                 let smoke_handle = handle.clone();
                 std::thread::spawn(move || {
-                    let code = run_update_smoke(&smoke_handle, version);
+                    let code = run_update_smoke(&smoke_handle, version, apply);
                     smoke_handle.exit(code);
                 });
                 return Ok(());

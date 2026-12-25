@@ -14,7 +14,7 @@ use axum::Router;
 
 // Electron loads the login page from `file:`. The Tauri port loads it from
 // `http://tauri.localhost` on Windows, so both local parents are named.
-const EMBED_CSP: &str = "default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'unsafe-inline'; img-src 'self' data:; connect-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; base-uri 'none'; form-action 'none'; frame-ancestors 'self' file: http://tauri.localhost https://tauri.localhost";
+const EMBED_CSP: &str = "default-src 'none'; script-src 'self' https://challenges.cloudflare.com; style-src 'unsafe-inline'; img-src 'self' data:; connect-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; base-uri 'none'; form-action 'none'; frame-ancestors 'self' file: http://tauri.localhost https://tauri.localhost tauri://localhost";
 const EMBED_JS: &str = include_str!("../../../../public/turnstile-embed.js");
 
 fn page_html(key: &str) -> String {

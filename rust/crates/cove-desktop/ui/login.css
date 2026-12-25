@@ -147,6 +147,18 @@ body {
   color: var(--text);
 }
 
+.badge {
+  padding: 3px 7px;
+  border: 1px solid rgba(121, 131, 245, 0.45);
+  border-radius: 999px;
+  background: rgba(88, 101, 242, 0.16);
+  color: #c9ceff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
 /* The sign-in card, like the Discord login box. */
 .card {
   border: 1px solid rgba(255, 255, 255, 0.04);

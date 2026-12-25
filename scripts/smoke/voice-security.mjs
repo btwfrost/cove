@@ -114,7 +114,7 @@ export async function runVoiceAndSecurity(ctx) {
     turnstileFrame.status === 200 &&
       turnstileFrame.headers.get('x-frame-options') === null &&
       (turnstileFrame.headers.get('content-security-policy') ?? '').includes(
-        "frame-ancestors 'self' file:",
+        "frame-ancestors 'self' file: http://tauri.localhost https://tauri.localhost tauri://localhost",
       ) &&
       turnstileHtml.includes('test-site-key'),
   );
@@ -122,7 +122,10 @@ export async function runVoiceAndSecurity(ctx) {
   check(
     'desktop turnstile script is served',
     turnstileScript.status === 200 &&
-      (turnstileScript.headers.get('content-type') ?? '').includes('javascript'),
+      (turnstileScript.headers.get('content-type') ?? '').includes('javascript') &&
+      turnstileScript.headers.get('x-frame-options') === null &&
+      turnstileScript.headers.get('cross-origin-resource-policy') === 'cross-origin' &&
+      turnstileScript.headers.get('cache-control') === 'no-store',
   );
   await turnstileScript.text();
 

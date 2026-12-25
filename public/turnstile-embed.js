@@ -64,11 +64,19 @@
   window.addEventListener('message', (event) => {
     if (event.source !== window.parent) return;
     if (event.data?.type !== 'cove:turnstile-reset') return;
-    // The embedded page allows only this origin and local file pages as
-    // ancestors. A local file parent may send an opaque "null" origin with
-    // no referrer, so accept that case too.
-    const localParent = !document.referrer || String(document.referrer).startsWith('file:');
-    if (event.origin !== window.location.origin && !(localParent && event.origin === 'null')) {
+    // The embedded page allows only this origin and local desktop parents as
+    // ancestors. A local file parent can send an opaque "null" origin; Tauri
+    // on Windows sends http://tauri.localhost.
+    const referrer = String(document.referrer || '');
+    const localParent =
+      !referrer || referrer.startsWith('file:') || /^https?:\/\/tauri\.localhost(?::\d+)?\/?$/i.test(referrer);
+    const localOrigin = [
+      'null',
+      'http://tauri.localhost',
+      'https://tauri.localhost',
+      'tauri://localhost',
+    ].includes(event.origin);
+    if (event.origin !== window.location.origin && !(localParent && localOrigin)) {
       return;
     }
     if (widget && window.turnstile) {

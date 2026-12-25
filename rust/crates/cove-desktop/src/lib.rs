@@ -10,6 +10,7 @@
 //! and installer download/install staging; see `app.rs`.
 
 use base64::Engine as _;
+use minisign_verify::{PublicKey, Signature};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha512};
@@ -24,6 +25,7 @@ pub const UPDATE_CHECK_MS: u64 = 60 * 60 * 1000;
 pub const COOKIE_NAME: &str = "cove_session";
 pub const APP_USER_MODEL_ID: &str = "com.cove.desktop.rust";
 pub const STARTUP_NAME: &str = "Cove Rust Preview";
+pub const UPDATE_PUBLIC_KEY: &str = include_str!("../tauri.pub.key");
 pub const STARTUP_ARG: &str = "--hidden";
 pub const SPLASH_MIN_MS: u64 = 600;
 pub const CALL_POPUP_WIDTH: f64 = 356.0;
@@ -58,6 +60,7 @@ pub struct LaunchOptions {
     pub smoke_call: bool,
     pub smoke_tray: bool,
     pub smoke_update: bool,
+    pub smoke_update_apply: bool,
 }
 
 impl LaunchOptions {
@@ -74,6 +77,10 @@ impl LaunchOptions {
                 "--smoke-call" => options.smoke_call = true,
                 "--smoke-tray" => options.smoke_tray = true,
                 "--smoke-update" => options.smoke_update = true,
+                "--smoke-update-apply" => {
+                    options.smoke_update = true;
+                    options.smoke_update_apply = true;
+                }
                 _ => {}
             }
         }
@@ -985,6 +992,84 @@ pub fn verify_sha512_base64(bytes: &[u8], expected: &str) -> bool {
     !expected.is_empty() && sha512_base64(bytes) == expected
 }
 
+fn decode_base64_text(raw: &str, label: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(format!("{label} is empty"));
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(trimmed)
+        .map_err(|error| format!("invalid base64 in {label}: {error}"))?;
+    String::from_utf8(bytes).map_err(|error| format!("{label} is not UTF-8: {error}"))
+}
+
+fn parse_update_public_key(text: &str) -> Result<PublicKey, String> {
+    let key_line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty() && !line.starts_with("untrusted comment:"))
+        .ok_or("public key has no key line")?;
+    PublicKey::from_base64(key_line)
+        .map_err(|error| format!("could not parse update public key: {error}"))
+}
+
+fn single_trusted_field<'a>(trusted_comment: &'a str, prefix: &str) -> Result<&'a str, String> {
+    let mut values = trusted_comment
+        .split('\t')
+        .filter_map(|field| field.strip_prefix(prefix));
+    let value = values
+        .next()
+        .ok_or_else(|| format!("update signature has no {prefix} field"))?;
+    if values.next().is_some() {
+        return Err(format!("update signature has more than one {prefix} field"));
+    }
+    Ok(value)
+}
+
+pub fn check_update_trusted_comment(
+    trusted_comment: &str,
+    file_name: &str,
+    expected_version: &str,
+) -> Result<(), String> {
+    let signed_file = single_trusted_field(trusted_comment, "file:")?;
+    if signed_file != file_name {
+        return Err(format!(
+            "update signature is for {signed_file}, not {file_name}"
+        ));
+    }
+    let signed_version = single_trusted_field(trusted_comment, "version:")?;
+    if signed_version != expected_version {
+        return Err(format!(
+            "update signature version {signed_version} does not match expected {expected_version}"
+        ));
+    }
+    Ok(())
+}
+
+/// Verifies the downloaded installer bytes against the minisign/Tauri public
+/// key and checks that the signed trusted comment names the same file and feed
+/// version. The `.sig` is the sibling file from the update feed.
+pub fn verify_update_signature(
+    public_key_raw: &str,
+    file_name: &str,
+    bytes: &[u8],
+    signature_raw: &str,
+    expected_version: &str,
+) -> Result<(), String> {
+    let public_key_text = decode_base64_text(public_key_raw, "update public key")?;
+    let public_key = parse_update_public_key(&public_key_text)?;
+    let signature_text = decode_base64_text(signature_raw, "update signature")?;
+    if signature_text.trim().is_empty() {
+        return Err("update signature is empty".to_string());
+    }
+    let signature = Signature::decode(&signature_text)
+        .map_err(|error| format!("could not parse update signature: {error}"))?;
+    public_key
+        .verify(bytes, &signature, true)
+        .map_err(|error| format!("update signature verification failed: {error}"))?;
+    check_update_trusted_comment(signature.trusted_comment(), file_name, expected_version)
+}
+
 /// Silent NSIS installer arguments used when the app quits or restarts.
 pub fn installer_launch_args() -> Vec<String> {
     vec!["/S".to_string()]
@@ -995,6 +1080,7 @@ pub fn installer_launch_args() -> Vec<String> {
 pub struct UpdatePlan {
     pub version: String,
     pub url: String,
+    pub signature_url: String,
     pub file_name: String,
     pub sha512: String,
     pub size: Option<u64>,
@@ -1016,6 +1102,7 @@ pub fn plan_update(
         update_installer_file(&feed).ok_or_else(|| "update feed has no installer".to_string())?;
     let base = update_feed_base(Some(feed_base));
     let url = update_download_url(&base, &file.url);
+    let signature_url = format!("{url}.sig");
     let file_name = installer_file_name(&url);
     let sha512 = file
         .sha512
@@ -1028,20 +1115,16 @@ pub fn plan_update(
     Ok(Some(UpdatePlan {
         version: feed.version,
         url,
+        signature_url,
         file_name,
         sha512,
         size,
     }))
 }
 
-/// Verifies an update download and writes it to `updates/` under the app data
-/// directory. A SHA-512 checksum is required; the installer is staged only
-/// after the checksum and optional size match.
-pub fn stage_update_bytes(
-    user_data: &Path,
-    plan: &UpdatePlan,
-    bytes: &[u8],
-) -> Result<PathBuf, String> {
+/// Checks the feed SHA-512 and optional byte size before any installer is
+/// written.
+pub fn verify_update_checksum(plan: &UpdatePlan, bytes: &[u8]) -> Result<(), String> {
     if !verify_sha512_base64(bytes, &plan.sha512) {
         return Err("update checksum did not match".to_string());
     }
@@ -1050,6 +1133,14 @@ pub fn stage_update_bytes(
             return Err("update size did not match".to_string());
         }
     }
+    Ok(())
+}
+
+fn write_staged_installer(
+    user_data: &Path,
+    plan: &UpdatePlan,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
     let dir = user_data.join("updates");
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let target = dir.join(&plan.file_name);
@@ -1060,6 +1151,38 @@ pub fn stage_update_bytes(
         return Err(error.to_string());
     }
     Ok(target)
+}
+
+/// Verifies an update download and writes it to `updates/` under the app data
+/// directory. A SHA-512 checksum is required; the installer is staged only
+/// after the checksum and optional size match.
+pub fn stage_update_bytes(
+    user_data: &Path,
+    plan: &UpdatePlan,
+    bytes: &[u8],
+) -> Result<PathBuf, String> {
+    verify_update_checksum(plan, bytes)?;
+    write_staged_installer(user_data, plan, bytes)
+}
+
+/// Verifies the feed checksum/size and the Tauri updater signature before
+/// staging the installer. The app update path always uses this function.
+pub fn stage_verified_update(
+    user_data: &Path,
+    plan: &UpdatePlan,
+    bytes: &[u8],
+    signature_raw: &str,
+    public_key_raw: &str,
+) -> Result<PathBuf, String> {
+    verify_update_checksum(plan, bytes)?;
+    verify_update_signature(
+        public_key_raw,
+        &plan.file_name,
+        bytes,
+        signature_raw,
+        &plan.version,
+    )?;
+    write_staged_installer(user_data, plan, bytes)
 }
 
 #[cfg(test)]
@@ -1076,7 +1199,7 @@ mod tests {
         assert_eq!(cfg.site, "https://covevoice.com");
         assert_eq!(cfg.origin, "https://covevoice.com");
         assert_eq!(cfg.app_url(), "https://covevoice.com/app");
-        assert_eq!(cfg.user_agent(), "CoveDesktop/1.0.22");
+        assert_eq!(cfg.user_agent(), "CoveDesktop/1.0.23");
 
         let local = config(Some("http://127.0.0.1:8787/"), &["--hidden"]);
         assert_eq!(local.site, "http://127.0.0.1:8787");
@@ -1098,10 +1221,15 @@ mod tests {
         assert!(!options.smoke);
         assert!(!options.smoke_tray);
         assert!(!options.smoke_update);
+        assert!(!options.smoke_update_apply);
         assert!(LaunchOptions::from_args(["--smoke-tray"]).smoke_alert());
         let update = LaunchOptions::from_args(["--smoke-update"]);
         assert!(update.smoke_update);
+        assert!(!update.smoke_update_apply);
         assert!(!update.smoke_alert());
+        let apply = LaunchOptions::from_args(["--smoke-update-apply"]);
+        assert!(apply.smoke_update);
+        assert!(apply.smoke_update_apply);
     }
 
     #[test]
@@ -1436,6 +1564,10 @@ mod tests {
         assert_eq!(plan.version, "9.9.9");
         assert_eq!(plan.file_name, "Cove-9.9.9-setup.exe");
         assert_eq!(plan.url, "http://127.0.0.1:9/feed/Cove-9.9.9-setup.exe");
+        assert_eq!(
+            plan.signature_url,
+            "http://127.0.0.1:9/feed/Cove-9.9.9-setup.exe.sig"
+        );
         assert_eq!(plan.sha512, digest);
         assert_eq!(plan.size, Some(bytes.len() as u64));
         assert_eq!(
@@ -1476,6 +1608,61 @@ mod tests {
             .join("updates")
             .join("Cove-9.9.9-setup.exe.part")
             .exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn update_signature_checks_key_comment_and_rejects_bad_signature() {
+        let key_text =
+            decode_base64_text(UPDATE_PUBLIC_KEY, "update public key").expect("embedded key");
+        assert!(parse_update_public_key(&key_text).is_ok());
+        let trusted = "timestamp:1\tfile:Cove-9.9.9-setup.exe\tversion:9.9.9";
+        assert!(check_update_trusted_comment(trusted, "Cove-9.9.9-setup.exe", "9.9.9").is_ok());
+        assert!(
+            check_update_trusted_comment(trusted, "renamed.exe", "9.9.9")
+                .unwrap_err()
+                .contains("signature is for Cove-9.9.9-setup.exe")
+        );
+        assert!(
+            check_update_trusted_comment(trusted, "Cove-9.9.9-setup.exe", "1.0.20")
+                .unwrap_err()
+                .contains("does not match expected 1.0.20")
+        );
+        assert!(verify_update_signature(
+            UPDATE_PUBLIC_KEY,
+            "Cove-9.9.9-setup.exe",
+            b"bytes",
+            "not-base64!!",
+            "9.9.9"
+        )
+        .unwrap_err()
+        .contains("invalid base64 in update signature"));
+        let garbage = base64::engine::general_purpose::STANDARD.encode("not a signature");
+        assert!(verify_update_signature(
+            UPDATE_PUBLIC_KEY,
+            "Cove-9.9.9-setup.exe",
+            b"bytes",
+            &garbage,
+            "9.9.9"
+        )
+        .unwrap_err()
+        .contains("could not parse update signature"));
+        let dir = std::env::temp_dir().join(format!(
+            "cove-desktop-signed-update-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bytes = b"installer bytes";
+        let digest = sha512_base64(bytes);
+        let feed = format!(
+            "version: 9.9.9\nfiles:\n  - url: Cove-9.9.9-setup.exe\n    sha512: {digest}\n    size: {}\n",
+            bytes.len()
+        );
+        let plan = plan_update("http://127.0.0.1:9/feed", &feed, "1.0.20")
+            .expect("plan")
+            .expect("newer");
+        assert!(stage_verified_update(&dir, &plan, bytes, &garbage, UPDATE_PUBLIC_KEY).is_err());
+        assert!(!dir.join("updates").join(&plan.file_name).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
