@@ -92,8 +92,26 @@ owner/admin-only, while onboarding, welcome, webhooks and events also accept
 Manage server; staff-only controls are hidden from plain members. The welcome
 screen stops at 8 featured channels, and rule and event text limits match the
 server. Not covered there: DM search, DM saved-message panel, forum poll
-restrictions, poll expiry, server icons/banners, webhook delivery, welcome
-display on join, voice-room soundboard socket playback, and mobile layout.
+restrictions, poll expiry, webhook delivery, voice-room soundboard socket
+playback, and mobile layout. Members now see the welcome screen and featured
+channels when entering a server that enabled it; dismissal is stored per user. Server overview
+also supports icon and banner upload and removal; the browser check covers
+these controls and preservation of an unsaved overview draft. The Rust server
+now serves the public website too: the guest home page (signed-in `/` opens the
+app), about, FAQ, plans and pricing, support, donate, contact, rules, terms,
+privacy, status, Discord comparison, download links, import guide, the public
+server directory and the bot pages (`/bots`, `/bots/directory`). Public server
+join links use `/app?join=<id>`, and `/settings/account` opens the account tab.
+Shared helper scripts run the contact and donation forms.
+User settings now have Profile, Account, Appearance, Devices and Your data
+tabs: avatar/banner upload, accent color, email change with verification,
+password checks, recovery codes, two-factor setup entry, session list and
+sign-out-others, background upload/dim/remove, export link and account
+deletion. The committed browser check passes 80 checks, adding public pages,
+the contact form and account settings. `docs/RUST_PARITY.md` records what is
+still missing, including directory filters, invite landing, SEO/PWA files,
+notification/sound/privacy settings, billing UI, bot management/OAuth UI and
+cutover rehearsal.
 `cove-desktop` now ports the Electron shell's main
 behaviors behind a `gui` feature: local login window with 2FA/forgot/reset,
 Turnstile embed support, cookie session check, splash, native call popups,
@@ -220,8 +238,13 @@ are the Rust replacements in progress.
   account keeps the invite through register and verify-email back to the join
   dialog. The committed Playwright check
   `scripts/checks/rust-web-chat.mjs` (`npm run check:rust-web`) runs the built
-  Rust server against a throwaway database and passed 66 checks locally with
-  browser sessions: server create/rename/invite/join/leave, text and voice
+  Rust server against a throwaway database and passed 80 checks locally with
+  browser sessions: all written public pages, guest navigation, the
+  support-to-donate redirect, contact form validation and send, signed-in `/`
+  opening the app, account email change with debug code, recovery codes,
+  two-factor setup cancel, password mismatch, device sessions and
+  sign-out-others, background upload/dim/remove, account export link and
+  deletion, server create/rename/invite/join/leave, text and voice
   channel creation, a signed-out invite link opened through login, the new-
   account register/verify-email flow, hidden management controls for members
   without permission, live messages and reactions, inline replies, threads with
@@ -249,9 +272,10 @@ are the Rust replacements in progress.
   timeout/clear, ban reason, ownership transfer, the member onboarding gate
   through pending review and live approval, soundboard playback via a mocked
   Audio object, and mail invite send through a local Brevo mock with preview
-  and accept. Not covered there: webhook delivery, welcome display on join,
-  voice-room soundboard socket playback, server icons/banners and mobile
-  layout.
+  and   accept. The member welcome screen, featured-channel navigation and
+  dismissal across reload are also checked. Not covered there: webhook delivery,
+  voice-room soundboard socket playback, notification/sound/privacy settings,
+  plan/billing UI, admin/bots/OAuth UI, 2FA enable/disable UI and mobile layout.
   CI's `rust` job runs this browser check. Poll merge clears `myVote` on an
   explicit null while keeping the local vote when a public update omits it.
   Live Chromium checks earlier passed message edit, voice join, hangout

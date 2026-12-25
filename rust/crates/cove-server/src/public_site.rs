@@ -1,0 +1,1706 @@
+//! Public, server-rendered pages and their fixed assets.
+//!
+//! The written pages match the Node server: the home page for guests, the
+//! plans, support, contact, donation and legal pages, plus the status page.
+//! Shared wording comes from the same JSON data as the Node pages; the
+//! browser helpers (`public-*.js`) are served unchanged.
+
+use crate::status::{region_blurb, region_codes_from, region_name};
+use crate::{now_ms, AppState};
+use axum::{
+    body::Body,
+    extract::{Path, Query, State},
+    http::{header, HeaderMap, HeaderValue, StatusCode, Uri},
+    response::{IntoResponse, Response},
+    routing::get,
+    Router,
+};
+use cove_web::model::AppShell;
+use cove_web::render::{escape_html, render_app_shell};
+use serde_json::Value;
+use sqlx::Row;
+use std::collections::HashMap;
+
+const STATUS_JS: &str = include_str!("../../../../public/public-status.js");
+const STATUS_VIEW_JS: &str = include_str!("../../../../shared/statusView.js");
+const PUBLIC_CONTENT_JS: &str = include_str!("../../../../shared/publicContent.js");
+const PUBLIC_CSS: &str = include_str!("../../../../public/public-pages.css");
+const PUBLIC_SHARED_JS: &str = include_str!("../../../../public/public-shared.js");
+const PUBLIC_CONTACT_JS: &str = include_str!("../../../../public/public-contact.js");
+const PUBLIC_DONATE_JS: &str = include_str!("../../../../public/public-donate.js");
+const PUBLIC_SUPPORT_JS: &str = include_str!("../../../../public/public-support.js");
+const PUBLIC_PAGES_JS: &str = include_str!("../../../../public/public-pages.js");
+const LOGO: &str = include_str!("../../../../public/logo.svg");
+const LANDING_APP: &[u8] = include_bytes!("../../../../public/landing-app.webp");
+const LANDING_APP_SMALL: &[u8] = include_bytes!("../../../../public/landing-app-small.webp");
+const LANDING_APP_PHONE: &[u8] = include_bytes!("../../../../public/landing-app-phone.webp");
+const OG_IMAGE: &[u8] = include_bytes!("../../../../public/og.png");
+const ICON_192: &[u8] = include_bytes!("../../../../public/icon-192.png");
+const LEGAL_JSON: &str = include_str!("public_legal.json");
+const CONTENT_JSON: &str = include_str!("public_content.json");
+const ABOUT_BODY: &str = include_str!("public_fragments/about.html");
+const FAQ_BODY: &str = include_str!("public_fragments/faq.html");
+const GUIDE_BODY: &str = include_str!("public_fragments/guide.html");
+const DOWNLOAD_BODY: &str = include_str!("public_fragments/download.html");
+const IMPORT_BODY: &str = include_str!("public_fragments/import.html");
+const LANDING_BODY: &str = include_str!("public_fragments/landing.html");
+const LANDING_CSS: &str = include_str!("public_fragments/landing.css");
+
+const REVALIDATE: &str = "public, max-age=0, s-maxage=60, stale-while-revalidate=300";
+const PUBLIC_HOST_FALLBACK: &str = "covevoice.com";
+const ANALYTICS_SCRIPT_URL: &str = "https://stats.pastesite.com/script.js";
+const ANALYTICS_WEBSITE_ID: &str = "071867d9-8de3-4ec1-8593-5a9db9e37913";
+
+pub(crate) fn routes() -> Router<AppState> {
+    Router::new()
+        .route("/", get(root_page))
+        .route("/about", get(about_page))
+        .route("/faq", get(faq_page))
+        .route("/plans", get(plans_page))
+        .route("/pricing", get(plans_page))
+        .route("/support", get(support_page))
+        .route("/donate", get(donate_page))
+        .route("/contact", get(contact_page))
+        .route("/rules", get(rules_page))
+        .route("/terms", get(terms_page))
+        .route("/privacy", get(privacy_page))
+        .route("/status", get(status_page))
+        .route("/discord-alternative", get(guide_page))
+        .route("/download", get(download_page))
+        .route("/download/windows", get(download_file))
+        .route("/download/exe", get(download_file))
+        .route("/import", get(import_page))
+        .route("/bots", get(bots_page))
+        .route("/bots/directory", get(bot_directory_page))
+        .route("/servers", get(servers_page))
+        .route("/servers/{guild_id}", get(server_detail_page))
+        .route("/settings/account", get(settings_redirect))
+        .route("/public-status.js", get(status_script))
+        .route("/shared/statusView.js", get(status_view_script))
+        .route("/shared/publicContent.js", get(public_content_script))
+        .route("/public-shared.js", get(public_shared_script))
+        .route("/public-contact.js", get(public_contact_script))
+        .route("/public-donate.js", get(public_donate_script))
+        .route("/public-support.js", get(public_support_script))
+        .route("/public-pages.js", get(public_pages_script))
+        .route("/public-pages.css", get(public_css))
+        .route("/logo.svg", get(logo))
+        .route("/landing-app.webp", get(landing_app))
+        .route("/landing-app-small.webp", get(landing_app_small))
+        .route("/landing-app-phone.webp", get(landing_app_phone))
+        .route("/og.png", get(og_image))
+        .route("/favicon.ico", get(favicon))
+}
+
+fn site_origin() -> String {
+    std::env::var("SITE_ORIGIN")
+        .ok()
+        .map(|value| value.trim().trim_end_matches('/').to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| format!("https://{PUBLIC_HOST_FALLBACK}"))
+}
+
+fn site_host() -> String {
+    let origin = site_origin();
+    let without_scheme = origin
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(&origin);
+    without_scheme
+        .split('/')
+        .next()
+        .unwrap_or(PUBLIC_HOST_FALLBACK)
+        .to_string()
+}
+
+fn support_email() -> String {
+    std::env::var("SUPPORT_EMAIL")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| {
+            let host = site_host();
+            let hostname = host.split(':').next().unwrap_or(&host);
+            format!("support@{hostname}")
+        })
+}
+
+fn operator_name() -> String {
+    std::env::var("OPERATOR_NAME")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "the operator".to_string())
+}
+
+fn analytics_enabled() -> bool {
+    let flag = std::env::var("COVE_ANALYTICS")
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    if matches!(flag.as_str(), "on" | "1" | "true" | "yes") {
+        return true;
+    }
+    if matches!(flag.as_str(), "off" | "0" | "false" | "no") {
+        return false;
+    }
+    let host = site_host().to_lowercase();
+    host == "covevoice.com" || host == "www.covevoice.com"
+}
+
+fn analytics_tag() -> String {
+    if analytics_enabled() {
+        format!(
+            "<script defer src=\"{ANALYTICS_SCRIPT_URL}\" data-website-id=\"{ANALYTICS_WEBSITE_ID}\"></script>"
+        )
+    } else {
+        String::new()
+    }
+}
+
+fn fill_site_copy(template: &str) -> String {
+    let origin = escape_html(&site_origin());
+    let host = escape_html(&site_host());
+    template
+        .replace("https://__HOST__", &origin)
+        .replace("__HOST__", &host)
+        .replace("__host__", &host)
+        .replace("__EMAIL__", &escape_html(&support_email()))
+        .replace("__OPERATOR__", &escape_html(&operator_name()))
+}
+
+fn asset(content_type: &'static str, body: &'static str) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
+            (header::CACHE_CONTROL, HeaderValue::from_static(REVALIDATE)),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+fn binary_asset(content_type: &'static str, body: &'static [u8], cache: &'static str) -> Response {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CACHE_CONTROL, cache)
+        .body(Body::from(body))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+fn cached_html(html: String, cache: &'static str) -> Response {
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static(cache)),
+        ],
+        html,
+    )
+        .into_response()
+}
+
+fn private_html(html: String) -> Response {
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/html; charset=utf-8"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, no-store"),
+            ),
+            (
+                header::HeaderName::from_static("x-robots-tag"),
+                HeaderValue::from_static("noindex, nofollow"),
+            ),
+        ],
+        html,
+    )
+        .into_response()
+}
+
+async fn status_script() -> Response {
+    asset("text/javascript; charset=utf-8", STATUS_JS)
+}
+
+async fn status_view_script() -> Response {
+    asset("text/javascript; charset=utf-8", STATUS_VIEW_JS)
+}
+
+async fn public_content_script() -> Response {
+    asset("text/javascript; charset=utf-8", PUBLIC_CONTENT_JS)
+}
+
+async fn public_shared_script() -> Response {
+    asset("text/javascript; charset=utf-8", PUBLIC_SHARED_JS)
+}
+
+async fn public_contact_script() -> Response {
+    asset("text/javascript; charset=utf-8", PUBLIC_CONTACT_JS)
+}
+
+async fn public_donate_script() -> Response {
+    asset("text/javascript; charset=utf-8", PUBLIC_DONATE_JS)
+}
+
+async fn public_support_script() -> Response {
+    asset("text/javascript; charset=utf-8", PUBLIC_SUPPORT_JS)
+}
+
+async fn public_pages_script() -> Response {
+    asset("text/javascript; charset=utf-8", PUBLIC_PAGES_JS)
+}
+
+async fn public_css() -> Response {
+    asset("text/css; charset=utf-8", PUBLIC_CSS)
+}
+
+async fn logo() -> Response {
+    asset("image/svg+xml", LOGO)
+}
+
+async fn landing_app() -> Response {
+    binary_asset("image/webp", LANDING_APP, REVALIDATE)
+}
+
+async fn landing_app_small() -> Response {
+    binary_asset("image/webp", LANDING_APP_SMALL, REVALIDATE)
+}
+
+async fn landing_app_phone() -> Response {
+    binary_asset("image/webp", LANDING_APP_PHONE, REVALIDATE)
+}
+
+async fn og_image() -> Response {
+    binary_asset("image/png", OG_IMAGE, REVALIDATE)
+}
+
+async fn favicon() -> Response {
+    binary_asset("image/png", ICON_192, "public, max-age=604800")
+}
+
+fn has_session_cookie(headers: &HeaderMap) -> bool {
+    headers.get_all(header::COOKIE).iter().any(|value| {
+        value
+            .to_str()
+            .map(|raw| raw.contains("cove_session="))
+            .unwrap_or(false)
+    })
+}
+
+async fn signed_in_shell() -> Response {
+    private_html(render_app_shell(&AppShell::loading()))
+}
+
+async fn root_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if has_session_cookie(&headers) {
+        return signed_in_shell().await;
+    }
+    landing_response(&state).await
+}
+
+async fn settings_redirect() -> Response {
+    redirect_response("/app?settings=account")
+}
+
+const CONTENT_STYLE: &str = r##"
+      :root { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: #1e1f22;
+        color: #dbdee1;
+        font: 16px/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      }
+      a { color: #00a8fc; text-decoration: none; }
+      a:hover { color: #6dcfff; }
+      header, main, footer { width: min(64rem, 100% - 2.5rem); margin: 0 auto; }
+      header {
+        display: flex; align-items: center; gap: 0.65rem;
+        padding: 1.1rem 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+      }
+      header img { width: 30px; height: 30px; }
+      header .name {
+        font-weight: 650; letter-spacing: -0.01em; color: #f8fafc;
+        font-size: 1.02rem; line-height: 1;
+      }
+      header nav { margin-left: auto; font-size: 0.9rem; display: flex; align-items: center; gap: 0.25rem; }
+      header nav a {
+        color: #9fb0c6; text-decoration: none; padding: 0.5rem 0.7rem; border-radius: 999px;
+      }
+      header nav a:hover { color: #f8fafc; background: rgba(255,255,255,0.05); }
+      header nav a.app { color: #ffffff; background: #5865f2; font-weight: 600; padding: 0.55rem 1rem; }
+      header nav a.app:hover { background: #4752c4; color: #ffffff; }
+      main { padding: 2.5rem 0 3rem; }
+      @media (max-width: 520px) {
+        header nav { gap: 0; }
+        header nav a.hide-phone { display: none; }
+      }
+      h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); line-height: 1.15; margin: 0 0 1rem; color: #f8fafc; }
+      h2 { font-size: 1.2rem; margin: 2rem 0 0.5rem; color: #f8fafc; }
+      p, li { color: #b5bac1; }
+      .lede { font-size: 1.1rem; color: #b5bac1; }
+      .card {
+        border: 1px solid #3f4147; border-radius: 8px; padding: 1rem 1.25rem;
+        background: #2b2d31; margin: 1.5rem 0;
+      }
+      footer {
+        padding: 1.5rem 0 3rem; border-top: 1px solid #3f4147;
+        font-size: 0.9rem; color: #949ba4;
+      }
+      footer a { color: #949ba4; text-decoration: none; }
+      footer a:hover { color: #c9cdfb; }
+      footer ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+      .skip-link {
+        position: absolute; left: 1rem; top: -4rem; z-index: 100;
+        background: #5865f2; color: #ffffff; padding: 0.6rem 1rem; border-radius: 6px;
+        font-weight: 600;
+      }
+      .skip-link:focus { top: 1rem; color: #ffffff; }
+      main:focus { outline: none; }
+      a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+        outline: 2px solid #8ea0ff; outline-offset: 2px;
+      }
+      .ml-auto { margin-left: auto; }
+"##;
+
+const HEADER: &str = r##"<header>
+      <img src="/logo.svg?v=2" alt="Cove logo" width="32" height="32" />
+      <a class="name" href="/">Cove</a>
+      <nav>
+        <a href="/servers" class="hide-phone">Servers</a>
+        <a href="/about" class="hide-phone">About</a>
+        <a href="/faq" class="hide-phone">Questions</a>
+        <a href="/app" class="app">Open Cove</a>
+      </nav>
+    </header>"##;
+
+const PUBLIC_HEADER: &str = r##"<header class="p-top">
+      <div class="p-top-in">
+        <a class="p-back" href="/">← Back to Cove</a>
+        <nav class="p-nav" aria-label="Cove pages">
+          <a href="/plans">Plans</a>
+          <a href="/donate">Donate</a>
+          <a href="/support">Support</a>
+          <a class="p-logo" href="/" aria-label="Cove home"><img src="/logo.svg?v=2" alt="" width="26" height="26" /></a>
+        </nav>
+      </div>
+    </header>"##;
+
+const FOOTER: &str = r##"<footer>
+        <ul>
+          <li><a href="/">Open Cove</a></li>
+          <li><a href="/about">About</a></li>
+          <li><a href="/faq">Questions</a></li>
+          <li><a href="/discord-alternative">Discord alternative</a></li>
+          <li><a href="/import">Import from Discord</a></li>
+          <li><a href="/servers">Public servers</a></li>
+          <li><a href="/rules">Rules</a></li>
+          <li><a href="/terms">Terms</a></li>
+          <li><a href="/privacy">Privacy</a></li>
+          <li><a href="/plans">Plans</a></li>
+          <li><a href="/donate">Donate</a></li>
+          <li><a href="/support">Support</a></li>
+          <li><a href="/contact">Contact</a></li>
+          <li><a href="/status">Status</a></li>
+          <li><a href="https://github.com/btwfrost/cove">Source on GitHub</a></li>
+        </ul>
+        <p>Cove is open source under the MIT licence.</p>
+      </footer>"##;
+
+fn public_document(
+    title: &str,
+    description: &str,
+    path: &str,
+    body: &str,
+    public_chrome: bool,
+    extra_head: &str,
+) -> String {
+    let origin = site_origin();
+    let canonical = format!("{origin}{path}");
+    let header = if public_chrome { PUBLIC_HEADER } else { HEADER };
+    let analytics = analytics_tag();
+    format!(
+        r##"<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>{title}</title>
+    <meta name="description" content="{description}" />
+    <link rel="canonical" href="{canonical}" />
+    <meta name="theme-color" content="#1e1f22" />
+    <meta property="og:site_name" content="Cove" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="{canonical}" />
+    <meta property="og:title" content="{title}" />
+    <meta property="og:description" content="{description}" />
+    <meta property="og:image" content="{origin}/og.png" />
+    <meta property="og:image:alt" content="Cove, a calm chat and voice app for small groups" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="/logo.svg?v=2" />
+    <link rel="stylesheet" href="/public-pages.css" />
+    <style>{style}{extra_head}</style>
+    {analytics}
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    {header}
+    <main id="main" tabindex="-1">
+{body}
+    </main>
+    {footer}
+  </body>
+</html>
+"##,
+        title = escape_html(title),
+        description = escape_html(description),
+        canonical = escape_html(&canonical),
+        origin = escape_html(&origin),
+        style = CONTENT_STYLE,
+        extra_head = extra_head,
+        analytics = analytics,
+        header = header,
+        body = body,
+        footer = FOOTER,
+    )
+}
+
+async fn about_page() -> Response {
+    let body = fill_site_copy(ABOUT_BODY);
+    cached_html(
+        public_document(
+            "About Cove — free hosted chat and voice, run by one person",
+            "What Cove is, how to use the hosted service, who runs it, why peer-to-peer voice stays cheap, what the MIT licence allows, and how to report a problem.",
+            "/about",
+            &body,
+            false,
+            "",
+        ),
+        "public, max-age=600",
+    )
+}
+
+async fn faq_page() -> Response {
+    let body = fill_site_copy(FAQ_BODY);
+    cached_html(
+        public_document(
+            "Cove questions — cost, privacy, voice and the Windows app",
+            "Answers about Cove: free use, the open source licence, self-hosting, voice quality, what is stored, deletion, self-updates, rate limits and reporting abuse.",
+            "/faq",
+            &body,
+            false,
+            "",
+        ),
+        "public, max-age=600",
+    )
+}
+
+async fn guide_page() -> Response {
+    let body = fill_site_copy(GUIDE_BODY);
+    cached_html(
+        public_document(
+            "Free hosted Discord alternative for small groups — Cove",
+            "Cove is a free hosted Discord alternative for small private groups. Use it in your browser, compare chat, voice, roles and search, see limits, and learn how to move.",
+            "/discord-alternative",
+            &body,
+            false,
+            "",
+        ),
+        "public, max-age=600",
+    )
+}
+
+async fn import_page() -> Response {
+    let body = fill_site_copy(IMPORT_BODY);
+    cached_html(
+        public_document(
+            "Import a Discord server into Cove",
+            "Move a Discord server to Cove: name, icon, roles, categories, channels and topics. Read the six steps, what does not come over yet, and the limits before you start.",
+            "/import",
+            &body,
+            false,
+            "",
+        ),
+        "public, max-age=600",
+    )
+}
+
+struct Installer {
+    file: String,
+    version: String,
+    mb: usize,
+}
+
+fn installer() -> Installer {
+    let mut fallback = Installer {
+        file: "Cove-1.0.20-setup.exe".to_string(),
+        version: "1.0.20".to_string(),
+        mb: 117,
+    };
+    let manifest = std::fs::read_to_string("desktop/builds/latest.yml").or_else(|_| {
+        std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../desktop/builds/latest.yml"
+        ))
+    });
+    let Ok(text) = manifest else {
+        return fallback;
+    };
+    let mut size = 0usize;
+    for line in text.lines() {
+        let clean = line.trim();
+        if let Some(value) = clean.strip_prefix("version:") {
+            let version = value.trim().trim_matches(['\'', '"']);
+            if !version.is_empty() {
+                fallback.version = version.to_string();
+            }
+        } else if let Some(value) = clean.strip_prefix("path:") {
+            let file = value.trim().trim_matches(['\'', '"']);
+            if file.ends_with(".exe") {
+                fallback.file = file.to_string();
+            }
+        } else if let Some(value) = clean.strip_prefix("size:") {
+            size = value.trim().parse::<usize>().unwrap_or(0);
+        }
+    }
+    if size > 0 {
+        fallback.mb = size.div_ceil(1_048_576).max(1);
+    }
+    fallback
+}
+
+async fn download_page() -> Response {
+    let build = installer();
+    let body =
+        fill_site_copy(DOWNLOAD_BODY).replace("About 117 MB", &format!("About {} MB", build.mb));
+    cached_html(
+        public_document(
+            "Download Cove for Windows — free, self-updating app",
+            &format!(
+                "Download Cove for Windows 10 or 11, 64-bit, about {} MB. One installer, then the free open source app updates itself in the background.",
+                build.mb
+            ),
+            "/download",
+            &body,
+            false,
+            "",
+        ),
+        "public, max-age=600",
+    )
+}
+
+async fn download_file() -> Response {
+    let build = installer();
+    let version = build.version;
+    let file = build.file;
+    let url = format!("https://github.com/btwfrost/cove/releases/download/v{version}/{file}");
+    let Ok(location) = HeaderValue::from_str(&url) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    (
+        StatusCode::FOUND,
+        [
+            (header::LOCATION, location),
+            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+        ],
+    )
+        .into_response()
+}
+
+fn content_data() -> Value {
+    serde_json::from_str(CONTENT_JSON).unwrap_or(Value::Null)
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or("")
+}
+
+fn format_price(cents: i64) -> String {
+    if cents == 0 {
+        "Free".to_string()
+    } else if cents % 100 == 0 {
+        format!("${}", cents / 100)
+    } else {
+        format!("${}.{:02}", cents / 100, cents % 100)
+    }
+}
+
+async fn plans_page(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let token = crate::account::read_token(&headers);
+    let (signed_in, current_plan, plan_known) = match token {
+        None => (false, "free".to_string(), true),
+        Some(token) => match state.db.as_ref() {
+            None => (true, "free".to_string(), false),
+            Some(pool) => {
+                let row = sqlx::query(
+                    "SELECT u.plan FROM sessions s JOIN users u ON u.id = s.user_id
+                      WHERE s.token = $1 AND s.created_at > $2",
+                )
+                .bind(&token)
+                .bind(now_ms() as i64 - crate::account::SESSION_MS)
+                .fetch_optional(pool)
+                .await;
+                match row {
+                    Ok(Some(row)) => {
+                        let plan: Option<String> = row.try_get("plan").unwrap_or(None);
+                        (true, plan.unwrap_or_else(|| "free".to_string()), true)
+                    }
+                    Ok(None) => (false, "free".to_string(), true),
+                    Err(error) => {
+                        tracing::warn!(%error, "plan lookup failed on plans page");
+                        (true, "free".to_string(), false)
+                    }
+                }
+            }
+        },
+    };
+    let data = content_data();
+    let plans = data
+        .get("SHOWN_PLANS")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let known_plan = if signed_in && plan_known {
+        plans
+            .iter()
+            .find(|plan| text(plan, "id") == current_plan)
+            .map(|plan| text(plan, "id").to_string())
+    } else {
+        None
+    };
+    let current_key = known_plan.as_deref().unwrap_or("free");
+
+    let mut cards = String::new();
+    for plan in &plans {
+        let id = text(plan, "id");
+        let paid = plan.get("priceCents").and_then(Value::as_i64).unwrap_or(0) > 0;
+        let href = if id == "free" {
+            if signed_in {
+                "/app"
+            } else {
+                "/app?mode=register"
+            }
+        } else if signed_in {
+            "/settings/account"
+        } else {
+            "/app?mode=register"
+        };
+        let action = if id == "free" {
+            if signed_in {
+                "Open Cove".to_string()
+            } else {
+                "Start free".to_string()
+            }
+        } else if !signed_in {
+            "Make an account to upgrade".to_string()
+        } else if known_plan.is_none() {
+            "Manage in Account".to_string()
+        } else if current_key == id {
+            "Current plan".to_string()
+        } else {
+            format!("Choose {}", text(plan, "name"))
+        };
+        let features = plan
+            .get("features")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|feature| format!("<li>{}</li>", escape_html(feature)))
+                    .collect::<Vec<_>>()
+                    .join("")
+            })
+            .unwrap_or_default();
+        cards.push_str(&format!(
+            r##"<article class="p-card{hot}">
+        {badge}
+        <h2>{name}</h2>
+        <p class="p-muted">{blurb}</p>
+        <p class="p-price"><strong>{price}</strong>{per_month}</p>
+        <ul class="p-list">{features}</ul>
+        <a class="p-btn{main}" href="{href}">{action}</a>
+      </article>"##,
+            hot = if id == "plus" { " p-card-hot" } else { "" },
+            badge = if id == "plus" {
+                "<span class=\"p-badge\">Most popular</span>"
+            } else {
+                ""
+            },
+            name = escape_html(text(plan, "name")),
+            blurb = escape_html(text(plan, "blurb")),
+            price = format_price(plan.get("priceCents").and_then(Value::as_i64).unwrap_or(0)),
+            per_month = if paid { "<span> / month</span>" } else { "" },
+            features = features,
+            main = if id == "plus" { " p-btn-main" } else { "" },
+            href = href,
+            action = escape_html(&action),
+        ));
+    }
+
+    let plans_copy = data.get("PLANS_COPY").cloned().unwrap_or(Value::Null);
+    let body = if signed_in {
+        let (title, detail, label) = if let Some(name) = known_plan.as_ref() {
+            (
+                format!("You are on {name}."),
+                text(&plans_copy, "signedInBody").to_string(),
+                format!("{} →", text(&plans_copy, "manageLabel")),
+            )
+        } else {
+            (
+                text(&plans_copy, "unknownTitle").to_string(),
+                text(&plans_copy, "unknownBody").to_string(),
+                format!("{} →", text(&plans_copy, "manageLabel")),
+            )
+        };
+        format!(
+            r##"<section class="p-hero">
+        <p class="p-kicker">{kicker}</p>
+        <h1>{page_title}</h1>
+        <p class="p-lede">{intro}</p>
+      </section>
+      <section class="p-grid p-plans" aria-label="Plans">{cards}</section>
+      <section class="p-cta-card">
+        <div>
+          <p class="p-card-title">{title}</p>
+          <p class="p-muted">{detail}</p>
+        </div>
+        <a href="/settings/account" class="p-btn p-btn-main">{label}</a>
+      </section>
+      <p class="p-small-center">Questions about a plan? <a href="/support">Visit Support</a>.</p>"##,
+            kicker = escape_html(text(&plans_copy, "kicker")),
+            page_title = escape_html(text(&plans_copy, "title")),
+            intro = escape_html(text(&plans_copy, "intro")),
+            cards = cards,
+            title = escape_html(&title),
+            detail = escape_html(&detail),
+            label = escape_html(&label),
+        )
+    } else {
+        format!(
+            r##"<section class="p-hero">
+        <p class="p-kicker">{kicker}</p>
+        <h1>{page_title}</h1>
+        <p class="p-lede">{intro}</p>
+      </section>
+      <section class="p-grid p-plans" aria-label="Plans">{cards}</section>
+      <section class="p-cta-card">
+        <div>
+          <p class="p-card-title">{title}</p>
+          <p class="p-muted">{detail}</p>
+        </div>
+        <a href="/app?mode=register" class="p-btn p-btn-main">{label} →</a>
+      </section>
+      <p class="p-small-center">Questions about a plan? <a href="/support">Visit Support</a>.</p>"##,
+            kicker = escape_html(text(&plans_copy, "kicker")),
+            page_title = escape_html(text(&plans_copy, "title")),
+            intro = escape_html(text(&plans_copy, "intro")),
+            cards = cards,
+            title = escape_html(text(&plans_copy, "accountTitle")),
+            detail = escape_html(text(&plans_copy, "accountBody")),
+            label = escape_html(text(&plans_copy, "createLabel")),
+        )
+    };
+    let html = public_document(
+        "Cove plans",
+        "Compare Cove plans: Free, Plus and Pro. Every plan includes chat, voice and screen share; paid plans add more servers, larger uploads and longer search.",
+        "/plans",
+        &body,
+        true,
+        "",
+    );
+    if signed_in {
+        private_html(html)
+    } else {
+        cached_html(html, "public, max-age=300")
+    }
+}
+
+async fn support_page(State(_state): State<AppState>, uri: Uri) -> Response {
+    if let Some(query) = uri.query() {
+        if query
+            .split('&')
+            .any(|part| part == "donation" || part.starts_with("donation="))
+        {
+            return redirect_response(&format!("/donate?{query}"));
+        }
+    }
+    let data = content_data();
+    let copy = data.get("SUPPORT_COPY").cloned().unwrap_or(Value::Null);
+    let links = data
+        .get("HELP_LINKS")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let cards = links
+        .iter()
+        .map(|link| {
+            format!(
+                r##"<a class="p-link-card" href="{href}">
+            <span class="p-card-title">{title}</span>
+            <span class="p-card-body">{body}</span>
+            <span class="p-card-open">Open →</span>
+          </a>"##,
+                href = escape_html(text(link, "href")),
+                title = escape_html(text(link, "title")),
+                body = escape_html(text(link, "body")),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    let body = format!(
+        r##"<section class="p-hero">
+        <p class="p-kicker">{kicker}</p>
+        <h1>{title}</h1>
+        <p class="p-lede">{intro}</p>
+      </section>
+      <section class="p-grid p-grid-3" aria-label="Help topics">{cards}</section>
+      <section class="p-cta-card">
+        <a href="/contact" class="p-btn p-btn-main">{message_cta}</a>
+        <a href="/status" class="p-btn">{status_cta} →</a>
+      </section>
+      <p class="p-small-center">{gift_question} <a href="/donate">{gift_cta}</a>.</p>
+      <script type="module" src="/public-support.js"></script>"##,
+        kicker = escape_html(text(&copy, "kicker")),
+        title = escape_html(text(&copy, "title")),
+        intro = escape_html(text(&copy, "intro")),
+        cards = cards,
+        message_cta = escape_html(text(&copy, "messageCta")),
+        status_cta = escape_html(text(&copy, "statusCta")),
+        gift_question = escape_html(text(&copy, "giftQuestion")),
+        gift_cta = escape_html(text(&copy, "giftCta")),
+    );
+    cached_html(
+        public_document(
+            "Support — Cove",
+            "Get help with Cove: setup, invites, voice, billing, account and safety. Read the FAQ or send a private message to the operator.",
+            "/support",
+            &body,
+            true,
+            "",
+        ),
+        "public, max-age=300",
+    )
+}
+
+fn redirect_response(location: &str) -> Response {
+    match HeaderValue::from_str(location) {
+        Ok(value) => (
+            StatusCode::FOUND,
+            [
+                (header::LOCATION, value),
+                (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+            ],
+        )
+            .into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn donate_page(Query(query): Query<HashMap<String, String>>) -> Response {
+    let data = content_data();
+    let copy = data.get("DONATE_COPY").cloned().unwrap_or(Value::Null);
+    let notice = match query.get("donation").map(String::as_str) {
+        Some("thanks") => text(&copy, "thanks").to_string(),
+        Some("cancelled") => text(&copy, "cancelled").to_string(),
+        _ => String::new(),
+    };
+    let amounts = data
+        .get("DONATION_AMOUNTS")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let buttons = amounts
+        .iter()
+        .filter_map(Value::as_i64)
+        .map(|cents| {
+            format!(
+                "<button type=\"button\" class=\"p-gift\" data-amount=\"{cents}\">${}</button>",
+                cents / 100
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    let links = data
+        .get("DONATE_LINKS")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let link_cards = links
+        .iter()
+        .map(|link| {
+            format!(
+                r##"<a class="p-link-card" href="{href}"><span class="p-card-title">{label}</span><span class="p-card-open">Open →</span></a>"##,
+                href = escape_html(text(link, "href")),
+                label = escape_html(text(link, "label")),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    let body = format!(
+        r##"<section class="p-hero">
+        <p class="p-kicker">{kicker}</p>
+        <h1>{title}</h1>
+        <p class="p-lede">{intro}</p>
+      </section>
+      <p id="donate-notice" class="p-notice" role="status"{hidden}>{notice}</p>
+      <section class="p-panel" aria-labelledby="donate-amount-title">
+        <h2 id="donate-amount-title">{amount_title}</h2>
+        <p class="p-muted">{stripe_note}</p>
+        <div class="p-gifts">{buttons}</div>
+      </section>
+      <section class="p-grid p-grid-3" style="margin-top: 1rem">{links}</section>
+      <script type="module" src="/public-donate.js"></script>"##,
+        kicker = escape_html(text(&copy, "kicker")),
+        title = escape_html(text(&copy, "title")),
+        intro = escape_html(text(&copy, "intro")),
+        hidden = if notice.is_empty() { " hidden" } else { "" },
+        notice = escape_html(&notice),
+        amount_title = escape_html(text(&copy, "amountTitle")),
+        stripe_note = escape_html(text(&copy, "stripeNote")),
+        buttons = buttons,
+        links = link_cards,
+    );
+    cached_html(
+        public_document(
+            "Donate to Cove",
+            "Give once to help keep Cove online. A one-time card payment through Stripe; no account and no subscription needed.",
+            "/donate",
+            &body,
+            true,
+            "",
+        ),
+        "public, max-age=0, s-maxage=60",
+    )
+}
+
+async fn contact_page() -> Response {
+    let data = content_data();
+    let copy = data.get("CONTACT_COPY").cloned().unwrap_or(Value::Null);
+    let topics = data
+        .get("CONTACT_TOPICS")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let topic_buttons = topics
+        .iter()
+        .enumerate()
+        .map(|(index, topic)| {
+            format!(
+                "<button type=\"button\" class=\"p-topic\" data-topic=\"{}\" aria-pressed=\"{}\">{}</button>",
+                escape_html(text(topic, "value")),
+                if index == 0 { "true" } else { "false" },
+                escape_html(text(topic, "label")),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    let operator = operator_name();
+    let email = support_email();
+    let intro_before = format!(
+        "This instance is run by {operator}, the data controller. This is a private message that only the operator can read. No other user can see it, and it is never shown on your profile. You can also write to "
+    );
+    let body = format!(
+        r##"<section class="p-hero" style="text-align:left; margin-left:0">
+        <h1>{title}</h1>
+        <p class="p-lede" style="margin-left:0">{intro_before}<a href="mailto:{email}">{email}</a>.</p>
+      </section>
+      <form id="contact-form" class="p-form" novalidate>
+        <fieldset class="p-fieldset">
+          <legend>Topic</legend>
+          <div class="p-topics">{topics}</div>
+        </fieldset>
+        <label class="p-label" for="contact-message">Your message <span id="contact-count">0 / 4000</span></label>
+        <textarea class="p-input" id="contact-message" name="message" rows="6" maxlength="4000" required placeholder="{placeholder}"></textarea>
+        <div class="p-note">{note}</div>
+        <div class="p-actions">
+          <div class="p-actions-links">
+            <a href="/rules">Rules</a>
+            <a href="/terms">Terms</a>
+            <a href="/privacy">Privacy</a>
+          </div>
+          <button type="submit" id="contact-send" class="p-btn p-btn-main" disabled>{send_label}</button>
+        </div>
+        <p id="contact-status" class="p-notice" role="status" hidden></p>
+      </form>
+      <script type="module" src="/public-contact.js"></script>"##,
+        title = escape_html(text(&copy, "title")),
+        intro_before = escape_html(&intro_before),
+        email = escape_html(&email),
+        topics = topic_buttons,
+        placeholder = escape_html(text(&copy, "placeholder")),
+        note = escape_html(text(&copy, "note")),
+        send_label = escape_html(text(&copy, "sendLabel")),
+    );
+    cached_html(
+        public_document(
+            text(&copy, "pageTitle"),
+            "Send a data request, a rules question or a security report to the person who runs Cove. Only the operator can read it.",
+            "/contact",
+            &body,
+            true,
+            "",
+        ),
+        "public, max-age=300",
+    )
+}
+
+fn legal_page(pathname: &str) -> Response {
+    let docs: Value = serde_json::from_str(LEGAL_JSON).unwrap_or(Value::Null);
+    let Some(doc) = docs.get(pathname) else {
+        return (
+            StatusCode::NOT_FOUND,
+            [(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            )],
+            "Not found",
+        )
+            .into_response();
+    };
+    let email = support_email();
+    let with_email = |line: &str| line.replace("support@covevoice.com", &email);
+    let title = text(doc, "title");
+    let intro = escape_html(&with_email(text(doc, "intro")));
+    let mut sections = String::new();
+    if let Some(items) = doc.get("sections").and_then(Value::as_array) {
+        for section in items {
+            let lines = section
+                .get("body")
+                .and_then(Value::as_array)
+                .map(|rows| {
+                    rows.iter()
+                        .filter_map(Value::as_str)
+                        .map(|line| format!("<li>{}</li>", escape_html(&with_email(line))))
+                        .collect::<Vec<_>>()
+                        .join("")
+                })
+                .unwrap_or_default();
+            sections.push_str(&format!(
+                "<section><h2>{}</h2><ul>{}</ul></section>",
+                escape_html(text(section, "heading")),
+                lines
+            ));
+        }
+    }
+    let mut nav = String::new();
+    for key in ["/terms", "/privacy", "/rules"] {
+        if let Some(item) = docs.get(key) {
+            let style = if key == pathname {
+                " style=\"color:#f2f3f5\""
+            } else {
+                ""
+            };
+            nav.push_str(&format!(
+                "<a href=\"{}\"{}>{}</a>",
+                key,
+                style,
+                escape_html(text(item, "title"))
+            ));
+        }
+    }
+    let body = format!(
+        r##"<article class="p-legal">
+        <h1>{title}</h1>
+        <p class="p-lede" style="margin-left:0">{intro}</p>
+        {sections}
+        <nav class="p-legal-nav" aria-label="Legal pages">
+          {nav}
+          <span class="ml-auto">Questions: <a href="/contact">contact page</a> · <a href="mailto:{email}">{email}</a></span>
+          <a href="/status">Status</a>
+        </nav>
+      </article>"##,
+        title = escape_html(title),
+        intro = intro,
+        sections = sections,
+        nav = nav,
+        email = escape_html(&email),
+    );
+    let description = match pathname {
+        "/rules" => "The short rules for Cove: no harassment, no spam, no illegal content, no scraping. How to report a message or a person to the operator.",
+        "/terms" => "What you agree to when you use Cove: your account, your content, fair use, the MIT licence for the code, and how the service can change.",
+        _ => "What Cove stores, where it sits, how long it stays, the cookie-free Umami analytics, and how to ask for a copy or for deletion: messages, pictures, sign-in and technical logs.",
+    };
+    cached_html(
+        public_document(
+            &format!("{title} — Cove"),
+            description,
+            pathname,
+            &body,
+            true,
+            "",
+        ),
+        "public, max-age=300",
+    )
+}
+
+async fn rules_page() -> Response {
+    legal_page("/rules")
+}
+
+async fn terms_page() -> Response {
+    legal_page("/terms")
+}
+
+async fn privacy_page() -> Response {
+    legal_page("/privacy")
+}
+
+fn directory_card(server: &Value) -> String {
+    let id = text(server, "id");
+    let href = format!("/servers/{}", crate::media::encode_uri_component(id));
+    let name = text(server, "name");
+    let blurb = text(server, "directory_blurb").trim();
+    let line = if blurb.is_empty() {
+        "A public Cove server."
+    } else {
+        blurb
+    };
+    let count = server
+        .get("member_count")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    format!(
+        r##"<a class="p-link-card" href="{href}">
+            <span class="p-card-title">{name}</span>
+            <span class="p-card-body">{line}</span>
+            <span class="p-card-open">{count} {member} · Open →</span>
+          </a>"##,
+        href = escape_html(&href),
+        name = escape_html(name),
+        line = escape_html(line),
+        count = count,
+        member = if count == 1 { "member" } else { "members" },
+    )
+}
+
+async fn servers_page(State(state): State<AppState>) -> Response {
+    let list = public_server_rows(&state, None).await;
+    let cards = list
+        .iter()
+        .map(directory_card)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let body = if list.is_empty() {
+        r##"<section class="p-hero">
+        <p class="p-kicker">Servers</p>
+        <h1>Public servers</h1>
+        <p class="p-lede">Servers whose owners chose to list them. Open one and join with your account, or make your own.</p>
+      </section>
+      <div class="p-panel"><h2>No public servers yet</h2><p class="p-muted">A server owner can list a server in the public directory from server settings. Until then, use an invite code in the app.</p></div>"##.to_string()
+    } else {
+        format!(
+            r##"<section class="p-hero">
+        <p class="p-kicker">Servers</p>
+        <h1>Public servers</h1>
+        <p class="p-lede">Servers whose owners chose to list them. Open one and join with your account, or make your own.</p>
+      </section>
+      <section class="p-grid p-grid-3" aria-label="Public servers">{cards}</section>"##,
+            cards = cards,
+        )
+    };
+    cached_html(
+        public_document(
+            "Public servers — Cove",
+            "Browse public Cove servers. Each one was listed by its owner; open a page to see more and join with your account.",
+            "/servers",
+            &body,
+            true,
+            "",
+        ),
+        "public, max-age=60, s-maxage=300, stale-while-revalidate=600",
+    )
+}
+
+async fn public_server_rows(state: &AppState, only: Option<&str>) -> Vec<Value> {
+    let Some(pool) = state.db.as_ref() else {
+        return Vec::new();
+    };
+    let rows = match only {
+        Some(id) => {
+            sqlx::query(
+                "SELECT g.id, g.name, g.directory_blurb,
+                        (SELECT count(*)::int FROM guild_members m WHERE m.guild_id = g.id) AS member_count
+                   FROM guilds g
+                  WHERE g.id = $1 AND g.listed = TRUE AND g.directory_blocked = FALSE
+                  LIMIT 1",
+            )
+            .bind(id)
+            .fetch_all(pool)
+            .await
+        }
+        None => {
+            sqlx::query(
+                "SELECT g.id, g.name, g.directory_blurb,
+                        (SELECT count(*)::int FROM guild_members m WHERE m.guild_id = g.id) AS member_count
+                   FROM guilds g
+                  WHERE g.listed = TRUE AND g.directory_blocked = FALSE
+                  ORDER BY g.directory_official DESC, g.directory_featured DESC,
+                           member_count DESC, g.name ASC
+                  LIMIT 60",
+            )
+            .fetch_all(pool)
+            .await
+        }
+    };
+    match rows {
+        Ok(rows) => rows
+            .into_iter()
+            .map(|row| {
+                serde_json::json!({
+                    "id": row.try_get::<Option<String>, _>("id").ok().flatten().unwrap_or_default(),
+                    "name": row.try_get::<Option<String>, _>("name").ok().flatten().unwrap_or_else(|| "Cove server".to_string()),
+                    "directory_blurb": row.try_get::<Option<String>, _>("directory_blurb").ok().flatten().unwrap_or_default(),
+                    "member_count": row.try_get::<Option<i32>, _>("member_count").ok().flatten().unwrap_or(0),
+                })
+            })
+            .collect(),
+        Err(error) => {
+            tracing::warn!(%error, "public server directory lookup failed");
+            Vec::new()
+        }
+    }
+}
+
+async fn server_detail_page(
+    State(state): State<AppState>,
+    Path(guild_id): Path<String>,
+) -> Response {
+    if !crate::preferences::is_uuid(&guild_id) {
+        return redirect_response("/servers");
+    }
+    let list = public_server_rows(&state, Some(&guild_id)).await;
+    let Some(server) = list.first() else {
+        return redirect_response("/servers");
+    };
+    let name = escape_html(text(server, "name"));
+    let blurb = text(server, "directory_blurb").trim();
+    let line = if blurb.is_empty() {
+        "A public Cove server."
+    } else {
+        blurb
+    };
+    let count = server
+        .get("member_count")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
+    let id = text(server, "id");
+    let body = format!(
+        r##"<section class="p-hero" style="text-align:left; margin-left:0">
+        <p class="p-kicker">Public server</p>
+        <h1>{name}</h1>
+        <p class="p-lede" style="margin-left:0">{line}</p>
+      </section>
+      <section class="p-panel">
+        <h2>{count} {member}</h2>
+        <p class="p-muted">This server is listed in the public directory. Channels and messages stay private until you join.</p>
+        <p style="margin-top:1rem"><a class="p-btn p-btn-main" href="/app?join={join_id}">Open Cove to join</a></p>
+      </section>
+      <p class="p-small-center"><a href="/servers">← All public servers</a></p>"##,
+        name = name,
+        line = escape_html(line),
+        count = count,
+        member = if count == 1 { "member" } else { "members" },
+        join_id = escape_html(&crate::media::encode_uri_component(id)),
+    );
+    let path = format!("/servers/{}", crate::media::encode_uri_component(id));
+    cached_html(
+        public_document(
+            &format!("{} — Cove", text(server, "name")),
+            "A public Cove server. Open it to see more and join with your account.",
+            &path,
+            &body,
+            true,
+            "",
+        ),
+        "public, max-age=300, s-maxage=900, stale-while-revalidate=3600",
+    )
+}
+
+async fn bots_page() -> Response {
+    let body = r##"<section class="p-hero">
+        <p class="p-kicker">Extend Cove</p>
+        <h1>Bots for developers</h1>
+        <p class="p-lede">Bots are separate Cove accounts that read and write messages with a token. Make a small helper for your server, then publish it if you want other servers to find it.</p>
+      </section>
+      <section class="p-panel">
+        <h2>What bots can do</h2>
+        <p class="p-muted">Reply to commands, post updates, and keep information in one place. A bot only acts in servers and channels that give it permission.</p>
+        <h2>Publish a bot</h2>
+        <p class="p-muted">Bot owners write a short description and can choose to list the bot in the public directory. The listing shows its name, handle and description. It never shows a token or a server.</p>
+        <p style="margin-top:1rem"><a class="p-btn p-btn-main" href="/bots/directory">Browse the bot directory →</a></p>
+      </section>"##;
+    cached_html(
+        public_document(
+            "Bots for developers — Cove",
+            "Bots for Cove: small helpers that read and write messages with a token.",
+            "/bots",
+            body,
+            true,
+            "",
+        ),
+        "public, max-age=300",
+    )
+}
+
+async fn bot_directory_page(State(state): State<AppState>) -> Response {
+    let rows = match state.db.as_ref() {
+        Some(pool) => sqlx::query(
+            "SELECT b.description, u.username, u.display_name, u.avatar_color, u.avatar_media_id
+               FROM bots b JOIN users u ON u.id = b.user_id
+              WHERE b.listed = TRUE
+              ORDER BY b.created_at DESC
+              LIMIT 60",
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default(),
+        None => Vec::new(),
+    };
+    let cards: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            let description: String = row.try_get("description").ok().flatten().unwrap_or_default();
+            let username: String = row.try_get("username").ok().flatten().unwrap_or_default();
+            let display_name: String = row
+                .try_get("display_name")
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| username.clone());
+            let avatar_color: Option<String> = row.try_get("avatar_color").ok().flatten();
+            let color = avatar_color
+                .filter(|value| {
+                    value.len() == 7
+                        && value.starts_with('#')
+                        && value[1..].chars().all(|ch| ch.is_ascii_hexdigit())
+                })
+                .unwrap_or_else(|| "#5865f2".to_string());
+            let avatar_media: Option<String> = row.try_get("avatar_media_id").ok().flatten();
+            let avatar = match avatar_media.filter(|value| !value.is_empty()) {
+                Some(media) => format!(
+                    "<img src=\"/api/media/{}\" alt=\"\" loading=\"lazy\" style=\"width:100%;height:100%;object-fit:cover\" />",
+                    crate::media::encode_uri_component(&media)
+                ),
+                None => escape_html(
+                    &display_name
+                        .chars()
+                        .next()
+                        .unwrap_or('?')
+                        .to_uppercase()
+                        .to_string(),
+                ),
+            };
+            format!(
+                r##"<li class="p-panel" style="margin:0;display:flex;gap:.85rem;align-items:flex-start">
+          <span style="width:44px;height:44px;border-radius:50%;flex:none;display:grid;place-items:center;overflow:hidden;font-weight:700;color:#fff;background:{color}">{avatar}</span>
+          <div style="min-width:0">
+            <h2 class="p-card-title" style="margin:0">{name}</h2>
+            <p class="p-small" style="margin:.1rem 0 0">@{username}</p>
+            <p class="p-muted" style="margin:.4rem 0 0">{description}</p>
+          </div>
+        </li>"##,
+                color = escape_html(&color),
+                avatar = avatar,
+                name = escape_html(&display_name),
+                username = escape_html(&username),
+                description = escape_html(&description),
+            )
+        })
+        .collect();
+    let list = if cards.is_empty() {
+        r##"<div class="p-panel"><p class="p-muted" style="margin:0">No bot is listed yet. A bot owner can publish one from the bots page.</p></div>"##.to_string()
+    } else {
+        format!(
+            r##"<ul style="list-style:none;padding:0;margin:1.5rem 0;display:grid;gap:.9rem;grid-template-columns:repeat(auto-fill,minmax(20rem,1fr))">{}</ul>"##,
+            cards.join("\n")
+        )
+    };
+    let body = format!(
+        r##"<section class="p-hero">
+        <p class="p-kicker">Public directory</p>
+        <h1>Bot directory</h1>
+        <p class="p-lede">Bots that their owners chose to show. A bot is its own account: it reads and writes messages with a token, and the person who runs it is responsible for it.</p>
+      </section>
+      {list}
+      <section class="p-panel">
+        <h2>Publish your bot</h2>
+        <p class="p-muted">Open the <a href="/bots">bots page</a>, pick a bot, and write a short description. Then turn on <strong>List in the public directory</strong>. The listing shows the name, the handle and the description, never a token or a server.</p>
+      </section>"##,
+        list = list,
+    );
+    cached_html(
+        public_document(
+            "Cove bot directory — bots for your server",
+            "Bots that their owners publish for Cove. Read what each one does, then add it from your server.",
+            "/bots/directory",
+            &body,
+            true,
+            "",
+        ),
+        "public, max-age=60, s-maxage=300, stale-while-revalidate=600",
+    )
+}
+
+fn region_sentence(codes: &[String]) -> String {
+    let names: Vec<String> = codes.iter().map(|code| region_name(code)).collect();
+    match names.len() {
+        0 => "several places".to_string(),
+        1 => names[0].clone(),
+        _ => format!(
+            "{} and {}",
+            names[..names.len() - 1].join(", "),
+            names[names.len() - 1]
+        ),
+    }
+}
+
+async fn pinned_servers(state: &AppState) -> Vec<Value> {
+    let Some(pool) = state.db.as_ref() else {
+        return Vec::new();
+    };
+    let rows = sqlx::query(
+        "SELECT g.id, g.name, g.directory_blurb,
+                (SELECT count(*)::int FROM guild_members m WHERE m.guild_id = g.id) AS member_count
+           FROM guilds g
+          WHERE g.listed = TRUE AND g.directory_blocked = FALSE AND g.directory_official = TRUE
+          ORDER BY g.directory_featured DESC, member_count DESC, g.name ASC
+          LIMIT 4",
+    )
+    .fetch_all(pool)
+    .await;
+    match rows {
+        Ok(rows) => rows
+            .into_iter()
+            .map(|row| {
+                let name: Option<String> = row.try_get("name").ok();
+                let blurb: Option<String> = row.try_get("directory_blurb").ok();
+                let members: Option<i32> = row.try_get("member_count").ok();
+                serde_json::json!({
+                    "id": row.try_get::<Option<String>, _>("id").ok().flatten().unwrap_or_default(),
+                    "name": name.unwrap_or_else(|| "Cove server".to_string()),
+                    "directory_blurb": blurb.unwrap_or_default(),
+                    "member_count": members.unwrap_or(0),
+                })
+            })
+            .collect(),
+        Err(error) => {
+            tracing::warn!(%error, "landing pinned server lookup failed");
+            Vec::new()
+        }
+    }
+}
+
+fn community_section(servers: &[Value]) -> String {
+    if servers.is_empty() {
+        return String::new();
+    }
+    let cards = servers
+        .iter()
+        .map(|server| {
+            let name = text(server, "name");
+            let name: String = name.chars().take(60).collect();
+            let blurb = text(server, "directory_blurb").trim();
+            let line: String = if blurb.is_empty() {
+                "A public Cove server.".chars().take(120).collect()
+            } else {
+                blurb.chars().take(120).collect()
+            };
+            let count = server.get("member_count").and_then(Value::as_i64).unwrap_or(0);
+            let id = text(server, "id");
+            let href = if id.is_empty() {
+                "/servers".to_string()
+            } else {
+                format!("/servers/{}", crate::media::encode_uri_component(id))
+            };
+            format!(
+                r##"<li>
+            <a class="l-community-card" href="{href}">
+              <b>{name}<span class="l-check" role="img" aria-label="Official Cove server" title="Official Cove server">✓</span></b>
+              <span>{line}</span>
+              <em>{count} {member} · Official</em>
+            </a>
+          </li>"##,
+                href = escape_html(&href),
+                name = escape_html(&name),
+                line = escape_html(&line),
+                count = count,
+                member = if count == 1 { "member" } else { "members" },
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        r##"<section class="l-sec l-community" id="community" aria-labelledby="community-title">
+        <p class="l-label">Community</p>
+        <h2 class="l-h2" id="community-title">Official servers</h2>
+        <p class="l-sub">
+          Servers the Cove team runs. Open one, look around, and say hello.
+        </p>
+        <ul class="l-community-list">
+{cards}
+        </ul>
+        <p class="l-place-foot"><a href="/servers">See all public servers</a>.</p>
+      </section>"##,
+        cards = cards,
+    )
+}
+
+async fn landing_response(state: &AppState) -> Response {
+    let codes = region_codes_from(std::env::var("COVE_REGIONS").ok().as_deref());
+    let places = codes
+        .iter()
+        .map(|code| {
+            format!(
+                "<div class=\"l-place\"><b>{}</b><span>{}</span><em>{}</em></div>",
+                escape_html(&region_name(code)),
+                escape_html(&region_blurb(code)),
+                escape_html(code),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    let servers = pinned_servers(state).await;
+    let build = installer();
+    let host = site_host();
+    let body = fill_site_copy(LANDING_BODY)
+        .replace("__COMMUNITY__", &community_section(&servers))
+        .replace("__REGION_COUNT__", &codes.len().to_string())
+        .replace("__WHERE__", &escape_html(&region_sentence(&codes)))
+        .replace("__PLACES__", &places)
+        .replace("__MB__", &build.mb.to_string());
+    let title = "Cove — free hosted Discord alternative for small groups";
+    let description = format!(
+        "Cove is a free Discord alternative you can use in your browser now at {host}. Make a server, send one invite, and talk with fast voice. No install, no ads, no Nitro."
+    );
+    let origin = site_origin();
+    let canonical = format!("{origin}/");
+    let analytics = analytics_tag();
+    let html = format!(
+        r##"<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>{title}</title>
+    <meta name="description" content="{description}" />
+    <link rel="canonical" href="{canonical}" />
+    <meta name="theme-color" content="#1e1f22" />
+    <meta property="og:site_name" content="Cove" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="{canonical}" />
+    <meta property="og:title" content="{title}" />
+    <meta property="og:description" content="{description}" />
+    <meta property="og:image" content="{origin}/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="icon" type="image/svg+xml" href="/logo.svg?v=2" />
+    <link rel="preload" as="image" href="/landing-app.webp?v=2" fetchpriority="high" />
+    <style>{css}</style>
+    {analytics}
+  </head>
+  <body>
+{body}
+  </body>
+</html>
+"##,
+        title = escape_html(title),
+        description = escape_html(&description),
+        canonical = escape_html(&canonical),
+        origin = escape_html(&origin),
+        css = LANDING_CSS,
+        analytics = analytics,
+        body = body,
+    );
+    cached_html(html, "public, max-age=300, s-maxage=600")
+}
+
+async fn status_page() -> Response {
+    cached_html(STATUS_PAGE.to_string(), "public, max-age=0, s-maxage=30")
+}
+
+// IDs and classes match the shared Node status helper. Values are placeholders
+// until the helper receives an API response; they do not claim a service is up.
+const STATUS_PAGE: &str = r##"<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Status — Cove</title>
+  <meta name="description" content="Live health of Cove: the app, the database, open connections, voice rooms and peer machines, refreshed every minute.">
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #1e1f22; color: #dbdee1; font: 16px/1.65 ui-sans-serif, system-ui, sans-serif; }
+    a { color: #00a8fc; text-decoration: none; }
+    a:hover { color: #6dcfff; }
+    main, footer { width: min(64rem, 100% - 2.5rem); margin: 0 auto; }
+    main { padding: 2.5rem 0 3rem; }
+    h1, h2 { color: #f8fafc; }
+    h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); line-height: 1.15; margin: 0 0 1rem; }
+    h2 { font-size: 1.2rem; }
+    p, li { color: #b5bac1; }
+    footer { padding: 1.5rem 0 3rem; border-top: 1px solid #3f4147; font-size: .9rem; }
+    footer a { color: #949ba4; margin-right: 1rem; }
+    .skip-link { position: absolute; top: -4rem; left: 1rem; background: #5865f2; color: #fff; padding: .6rem 1rem; }
+    .skip-link:focus { top: 1rem; }
+    a:focus-visible { outline: 2px solid #8ea0ff; outline-offset: 2px; }
+  </style>
+  <link rel="stylesheet" href="/public-pages.css">
+  <script type="module" src="/public-status.js"></script>
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="p-top"><div class="p-top-in">
+  <a class="p-back" href="/">← Back to Cove</a>
+  <nav class="p-nav" aria-label="Cove pages">
+    <a href="/plans">Plans</a><a href="/donate">Donate</a><a href="/support">Support</a>
+    <a class="p-logo" href="/" aria-label="Cove home"><img src="/logo.svg?v=2" alt="" width="26" height="26"></a>
+  </nav>
+</div></header>
+<main id="main" tabindex="-1">
+  <h1>Cove Status</h1>
+  <p class="p-lede" style="margin-left:0">Live health of the app, database, voice and peer network.</p>
+  <div id="status-card" class="p-status-card p-loading" role="status">
+    <span id="status-icon" class="p-status-icon" aria-hidden="true">!</span>
+    <div class="min-w-0"><p id="status-title" class="p-status-title">Checking…</p><p id="status-detail" class="p-status-detail">One moment.</p></div>
+  </div>
+  <section id="status-regions-panel" class="p-panel-dark" aria-labelledby="servers-title" hidden>
+    <h2 id="servers-title">Where Cove runs</h2><p id="status-region-summary"></p>
+    <ul id="status-regions" class="p-regions"></ul>
+    <p class="mt-3" style="color:#80848e;font-size:0.72rem">A check can be a few seconds old. Cove keeps each answer for a few seconds so a far machine is not asked again and again.</p>
+  </section>
+  <section id="status-peers-panel" class="p-panel-dark" aria-labelledby="peers-title">
+    <div class="p-panel-head"><div class="min-w-0"><h2 id="peers-title">Peer health</h2><p id="status-peer-summary">Checking the peer network.</p></div><span id="status-peer-badge" class="p-peer-badge">Checking…</span></div>
+    <div id="status-peer-rows" class="p-services">
+      <div class="p-service"><span class="p-service-name">Peers answering</span><span id="peer-answered" class="p-service-value">Checking…</span></div>
+      <div class="p-service"><span class="p-service-name">Voice seat check</span><span id="peer-drift" class="p-service-value">Checking…</span></div>
+      <div class="p-service"><span class="p-service-name">Peer errors since start</span><span id="peer-errors" class="p-service-value">—</span></div>
+      <div class="p-service"><span class="p-service-name">Events delivered twice</span><span id="peer-duplicates" class="p-service-value">—</span></div>
+    </div>
+  </section>
+  <h2 style="margin:1.5rem 0 0;font-size:0.92rem">Services</h2>
+  <div class="p-services">
+    <div class="p-service"><span class="p-service-name">App and API</span><span id="svc-app" class="p-service-value">Checking…</span></div>
+    <div class="p-service"><span class="p-service-name">Database at last start</span><span id="svc-db" class="p-service-value">Checking…</span></div>
+    <div class="p-service"><span class="p-service-name">Accounts</span><span id="svc-users" class="p-service-value">—</span></div>
+    <div class="p-service"><span class="p-service-name">Servers</span><span id="svc-guilds" class="p-service-value">—</span></div>
+    <div class="p-service"><span class="p-service-name">Messages</span><span id="svc-messages" class="p-service-value">—</span></div>
+    <div class="p-service"><span class="p-service-name">Open connections</span><span id="svc-connections" class="p-service-value">—</span></div>
+    <div class="p-service"><span class="p-service-name">Voice rooms in use</span><span id="svc-voice" class="p-service-value">—</span></div>
+    <div class="p-service"><span class="p-service-name">Peer network</span><span id="svc-peers" class="p-service-value">Checking…</span></div>
+    <div class="p-service"><span class="p-service-name">Sign-in email</span><span id="svc-email" class="p-service-value">Checking…</span></div>
+  </div>
+  <p id="status-counts" class="mt-2" style="color:#80848e;font-size:0.72rem" hidden></p>
+  <div id="status-email-alert" class="p-notice p-notice-error" hidden></div>
+  <p id="status-uptime" style="margin:1.3rem 0 0;color:#80848e;font-size:0.78rem">If something looks wrong, send a private message from the <a href="/contact">contact page</a>.</p>
+  <noscript>JavaScript is needed to load the current status. You can also read <a href="/api/status">the status API</a>.</noscript>
+  <nav class="p-legal-nav" aria-label="Page links"><a href="/rules">Rules</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/contact">Contact</a><a href="/app">Open Cove</a></nav>
+</main>
+<footer><a href="/about">About</a><a href="/faq">Questions</a><a href="/status">Status</a><a href="https://github.com/btwfrost/cove">Source on GitHub</a><p>Cove is open source under the MIT licence.</p></footer>
+</body>
+</html>"##;

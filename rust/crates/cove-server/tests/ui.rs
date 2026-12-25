@@ -6,6 +6,18 @@ use cove_server::{app, AppState};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
+async fn public_response(uri: &str) -> axum::response::Response {
+    app(AppState::new("test-version", None, None))
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .body(Body::empty())
+                .expect("request builds"),
+        )
+        .await
+        .expect("router answers")
+}
+
 async fn get(state: AppState, uri: &str) -> (StatusCode, String) {
     let response = app(state)
         .oneshot(
@@ -73,6 +85,354 @@ async fn rust_web_ui_routes_are_served_by_the_api_app() {
     }
     let (_, login) = get(state.clone(), "/login").await;
     assert!(login.contains("data-auth-mode=\"login\""));
-    let (_, app) = get(state, "/app").await;
-    assert!(app.contains("data-cove-app"));
+    let (_, app_html) = get(state.clone(), "/app").await;
+    assert!(app_html.contains("data-cove-app"));
+    let (_, guest_home) = get(state, "/").await;
+    assert!(guest_home.contains("Chat and voice"));
+    assert!(!guest_home.contains("data-cove-app"));
+
+    let response = app(AppState::new("test-version", None, None))
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header("cookie", "theme=dark; cove_session=test-token")
+                .body(Body::empty())
+                .expect("request builds"),
+        )
+        .await
+        .expect("router answers");
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let signed_in = String::from_utf8_lossy(&bytes);
+    assert!(signed_in.contains("data-cove-app"));
+}
+
+#[tokio::test]
+async fn public_status_page_and_shared_assets_are_served() {
+    let response = public_response("/status").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["content-type"],
+        "text/html; charset=utf-8"
+    );
+    assert_eq!(
+        response.headers()["cache-control"],
+        "public, max-age=0, s-maxage=30"
+    );
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    assert!(response.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("script-src 'self'"));
+    let html = response.into_body().collect().await.unwrap().to_bytes();
+    let html = std::str::from_utf8(&html).unwrap();
+    for marker in [
+        "Cove Status",
+        "p-status-card p-loading",
+        "id=\"status-title\"",
+        "id=\"status-regions\"",
+        "id=\"peer-answered\"",
+        "id=\"svc-db\"",
+        "id=\"svc-email\"",
+        "src=\"/public-status.js\"",
+        "<noscript>",
+        "href=\"/api/status\"",
+    ] {
+        assert!(html.contains(marker), "missing {marker}");
+    }
+    for (uri, content_type, marker) in [
+        (
+            "/public-status.js",
+            "text/javascript; charset=utf-8",
+            "from '/shared/statusView.js'",
+        ),
+        (
+            "/shared/statusView.js",
+            "text/javascript; charset=utf-8",
+            "export function statusSummary",
+        ),
+        (
+            "/public-pages.css?v=wrong",
+            "text/css; charset=utf-8",
+            ".p-status-card",
+        ),
+        ("/logo.svg?v=2", "image/svg+xml", "<svg"),
+    ] {
+        let response = public_response(uri).await;
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        assert_eq!(response.headers()["content-type"], content_type, "{uri}");
+        assert_eq!(
+            response.headers()["cache-control"],
+            "public, max-age=0, s-maxage=60, stale-while-revalidate=300",
+            "{uri}"
+        );
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(
+            std::str::from_utf8(&bytes).unwrap().contains(marker),
+            "{uri}"
+        );
+    }
+    let response = public_response("/shared/../server/index.mjs").await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn public_written_pages_render_with_the_shared_copy() {
+    let state = AppState::new("test-version", None, None);
+    let pages: [(&str, &str, &[&str]); 15] = [
+        (
+            "/about",
+            "public, max-age=600",
+            &[
+                "Cove is a small, calm place to talk",
+                "href=\"/contact\"",
+                "href=\"/status\"",
+                "Open Cove",
+            ],
+        ),
+        (
+            "/faq",
+            "public, max-age=600",
+            &[
+                "Is Cove free to use?",
+                "How good is the voice",
+                "Can I delete my data?",
+                "github.com/btwfrost/cove",
+            ],
+        ),
+        (
+            "/discord-alternative",
+            "public, max-age=600",
+            &[
+                "A free Discord alternative for small groups",
+                "What Cove keeps",
+                "Where Cove is different",
+            ],
+        ),
+        (
+            "/download",
+            "public, max-age=600",
+            &[
+                "Cove for Windows",
+                "href=\"/download/windows\"",
+                "Windows 10 or 11",
+            ],
+        ),
+        (
+            "/import",
+            "public, max-age=600",
+            &[
+                "Move a Discord server to Cove",
+                "What comes over today",
+                "Six steps",
+            ],
+        ),
+        (
+            "/plans",
+            "public, max-age=300",
+            &[
+                "Cove Free",
+                "Cove Plus",
+                "Cove Pro",
+                "$5",
+                "$10",
+                "Start free",
+                "href=\"/app?mode=register\"",
+                "rel=\"canonical\" href=\"https://covevoice.com/plans\"",
+            ],
+        ),
+        (
+            "/pricing",
+            "public, max-age=300",
+            &[
+                "Cove Plus",
+                "Create a free account",
+                "rel=\"canonical\" href=\"https://covevoice.com/plans\"",
+            ],
+        ),
+        (
+            "/support",
+            "public, max-age=300",
+            &[
+                "How can we help?",
+                "Questions and answers",
+                "Send a private message",
+                "src=\"/public-support.js\"",
+            ],
+        ),
+        (
+            "/donate",
+            "public, max-age=0, s-maxage=60",
+            &[
+                "Give once. Keep Cove small.",
+                "data-amount=\"500\"",
+                "data-amount=\"2500\"",
+                "src=\"/public-donate.js\"",
+            ],
+        ),
+        (
+            "/contact",
+            "public, max-age=300",
+            &[
+                "Contact the operator",
+                "id=\"contact-form\"",
+                "Privacy: a copy of my data",
+                "src=\"/public-contact.js\"",
+                "support@covevoice.com",
+            ],
+        ),
+        (
+            "/rules",
+            "public, max-age=300",
+            &["Community rules", "Do not post", "Bots", "href=\"/terms\""],
+        ),
+        (
+            "/terms",
+            "public, max-age=300",
+            &[
+                "Terms of service",
+                "Plans, payments and refunds",
+                "Copyright and illegal content",
+            ],
+        ),
+        (
+            "/privacy",
+            "public, max-age=300",
+            &[
+                "Privacy notice",
+                "What we store",
+                "Cookies and children",
+                "Where the data is",
+            ],
+        ),
+        (
+            "/servers",
+            "public, max-age=60, s-maxage=300, stale-while-revalidate=600",
+            &[
+                "Public servers",
+                "No public servers yet",
+                "public directory",
+            ],
+        ),
+        (
+            "/status",
+            "public, max-age=0, s-maxage=30",
+            &["Cove Status", "id=\"svc-db\"", "href=\"/rules\""],
+        ),
+    ];
+    for (uri, cache, markers) in pages {
+        let (status, body) = get(state.clone(), uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        for marker in markers {
+            assert!(body.contains(marker), "{uri} missing {marker}");
+        }
+        let response = public_response(uri).await;
+        assert_eq!(
+            response.headers()["cache-control"],
+            cache,
+            "{uri} cache-control"
+        );
+        assert_eq!(
+            response.headers()["content-type"],
+            "text/html; charset=utf-8",
+            "{uri} content-type"
+        );
+    }
+}
+
+#[tokio::test]
+async fn public_home_and_landing_assets_are_served() {
+    let response = public_response("/").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()["cache-control"],
+        "public, max-age=300, s-maxage=600"
+    );
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let html = String::from_utf8_lossy(&bytes);
+    for marker in [
+        "Chat and voice, <em>without the weight</em>.",
+        "id=\"servers-title\"",
+        "id=\"features\"",
+        "id=\"compare\"",
+        "id=\"questions\"",
+        "src=\"/landing-app.webp?v=2\"",
+        "href=\"/app?mode=register\"",
+        "href=\"/plans\"",
+        "Code under the MIT licence.",
+    ] {
+        assert!(html.contains(marker), "landing missing {marker}");
+    }
+    for (uri, content_type) in [
+        ("/landing-app.webp", "image/webp"),
+        ("/landing-app.webp?v=2", "image/webp"),
+        ("/landing-app-small.webp", "image/webp"),
+        ("/landing-app-phone.webp", "image/webp"),
+        ("/og.png", "image/png"),
+        ("/favicon.ico", "image/png"),
+    ] {
+        let response = public_response(uri).await;
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        assert_eq!(response.headers()["content-type"], content_type, "{uri}");
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(!bytes.is_empty(), "{uri}");
+    }
+    for (uri, marker) in [
+        ("/shared/publicContent.js", "export const PLANS_COPY"),
+        ("/public-shared.js", "export function setNotice"),
+        ("/public-contact.js", "CONTACT_COPY"),
+        ("/public-donate.js", "safePaymentUrl"),
+        (
+            "/public-support.js",
+            "window.location.pathname === '/support'",
+        ),
+        ("/public-pages.js", "public-donate.js"),
+    ] {
+        let response = public_response(uri).await;
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        assert_eq!(
+            response.headers()["content-type"],
+            "text/javascript; charset=utf-8",
+            "{uri}"
+        );
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(
+            String::from_utf8_lossy(&bytes).contains(marker),
+            "{uri} missing {marker}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn public_redirects_keep_queries_and_download_links() {
+    for (uri, expected) in [
+        (
+            "/support?donation=thanks&session_id=abc",
+            "/donate?donation=thanks&session_id=abc",
+        ),
+        ("/settings/account", "/app?settings=account"),
+        ("/servers/not-a-uuid", "/servers"),
+        (
+            "/download/windows",
+            "https://github.com/btwfrost/cove/releases/download/v1.0.20/Cove-1.0.20-setup.exe",
+        ),
+    ] {
+        let response = public_response(uri).await;
+        assert_eq!(response.status(), StatusCode::FOUND, "{uri}");
+        assert_eq!(response.headers()["location"], expected, "{uri}");
+    }
+    let (_, thanks) = get(
+        AppState::new("test-version", None, None),
+        "/donate?donation=thanks",
+    )
+    .await;
+    assert!(thanks.contains("Thank you. Your gift helps keep Cove online."));
+    assert!(!thanks.contains("id=\"donate-notice\" class=\"p-notice\" role=\"status\" hidden"));
+    let (_, cancelled) = get(
+        AppState::new("test-version", None, None),
+        "/donate?donation=cancelled",
+    )
+    .await;
+    assert!(cancelled.contains("The donation was cancelled. Nothing was charged."));
 }

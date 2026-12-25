@@ -14,12 +14,19 @@
 //   forwarded-from label;
 // - the notification inbox with mentions, replies, friend requests and unread
 //   channels, including mark-all-read and channel navigation;
+// - public guest pages, the support-to-donate redirect and the contact form,
+//   plus signed-in `/` opening the app;
+// - account settings: email change with debug code, recovery codes, two-factor
+//   setup entry, a second session and sign-out-others, background upload/dim/
+//   remove, export link and account deletion;
 // - server settings: Overview, Roles, Emoji, Stickers, Soundboard, Onboarding,
 //   Welcome, Webhooks, Members, Events, AutoMod, Bans, Audit log, Invites and
 //   Danger zone, including role edit/reorder/show-separately, member search,
-//   nickname, timeout/clear, ban reason, ownership transfer, AutoMod CRUD and
-//   blocking, soundboard playback, mail invite send through a local mock, the
-//   member onboarding gate, live member/event updates, the onboarding review
+//   nickname, timeout/clear, ban reason, ownership transfer, server icon and
+//   banner upload/removal, AutoMod CRUD and blocking, soundboard playback,
+//   mail invite send through a local mock, the
+//   member onboarding gate, welcome screen on join with channel links,
+//   live member/event updates, the onboarding review
 //   queue, invite rotation, leave and server delete, and permission controls.
 //
 // Run locally with a local test database:
@@ -148,7 +155,12 @@ async function startRustServer(testUrl, envOverrides = {}) {
   if (!fs.existsSync(binary)) {
     throw new Error(`Rust server binary not found: ${binary}. Run cargo build -p cove-server first.`);
   }
-  const port = await freePort();
+  // Fetch and browsers refuse these ports even when Windows returns them as free.
+  const blockedPorts = new Set([1433, 1434, 1521, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668, 6669, 6697, 10080]);
+  let port;
+  do {
+    port = await freePort();
+  } while (blockedPorts.has(port));
   const base = `http://127.0.0.1:${port}`;
   let log = '';
   const child = spawn(binary, [], {
@@ -1143,6 +1155,8 @@ async function main() {
         const guild = (data.guilds || []).find((entry) => entry.id === wantedGuild);
         return {
           iconColor: guild ? guild.iconColor : null,
+          iconUrl: guild ? guild.iconUrl : null,
+          bannerUrl: guild ? guild.bannerUrl : null,
           welcomeMessage: guild ? guild.welcomeMessage : null,
           members: guild
             ? (guild.members || []).map((member) => ({
@@ -1193,7 +1207,44 @@ async function main() {
     const overviewGuild = await readGuildSnapshot(settingsGuildId);
     assert.equal(overviewGuild.iconColor, '#123abc', 'saved server icon color');
     assert.equal(overviewGuild.welcomeMessage, welcomeMessage, 'saved welcome message');
+    assert.equal(await settingsModal.locator('[data-server-picture-upload="icon"]').isEnabled(), true, 'icon upload remains enabled after saving overview');
+    assert.equal(await settingsModal.locator('[data-server-picture-upload="server-banner"]').isEnabled(), true, 'banner upload remains enabled after saving overview');
     note('owner saves server overview settings');
+
+    const imageData = await ownerPage.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 8;
+      canvas.height = 8;
+      const context = canvas.getContext('2d');
+      context.fillStyle = '#22aa77';
+      context.fillRect(0, 0, 8, 8);
+      return canvas.toDataURL('image/png').split(',')[1];
+    });
+    const picture = { name: 'server.png', mimeType: 'image/png', buffer: Buffer.from(imageData, 'base64') };
+    const pendingName = `${renamedServer} draft`;
+    await settingsModal.locator('[data-server-overview-name]').fill(pendingName);
+    for (const [kind, property, label] of [
+      ['icon', 'iconUrl', 'Server icon'],
+      ['server-banner', 'bannerUrl', 'Server banner'],
+    ]) {
+      await settingsModal.locator(`[data-server-picture-file="${kind}"]`).setInputFiles(picture);
+      await settingsModal.locator('[data-server-settings-alert]')
+        .filter({ hasText: `${label} updated.` }).waitFor({ state: 'visible', timeout: 15000 });
+      const snapshot = await readGuildSnapshot(settingsGuildId);
+      assert.match(snapshot[property], /^\/api\/media\//, `${label} is saved`);
+      assert.equal(await settingsModal.locator('[data-server-overview-name]').inputValue(), pendingName, 'picture save preserves overview draft');
+      if (kind === 'icon') {
+        const image = ownerPage.locator(`[data-guild-id="${settingsGuildId}"] img`);
+        await until(() => image.evaluate((node) => node.complete && node.naturalWidth > 0));
+      }
+      await settingsModal.locator(`[data-server-picture-remove="${kind}"]`).click();
+      await settingsModal.locator('[data-server-settings-alert]')
+        .filter({ hasText: `${label} removed.` }).waitFor({ state: 'visible', timeout: 15000 });
+      assert.equal((await readGuildSnapshot(settingsGuildId))[property], null, `${label} is removed`);
+      assert.equal(await settingsModal.locator('[data-server-overview-name]').inputValue(), pendingName, 'picture removal preserves overview draft');
+    }
+    await settingsModal.locator('[data-server-overview-name]').fill(renamedServer);
+    note('owner uploads and removes server icon and banner without losing the overview draft');
 
     await settingsModal.locator('[data-server-settings-tab="roles"]').click();
     const roleCreateForm = settingsModal.locator('[data-role-create-form]');
@@ -1737,6 +1788,11 @@ async function main() {
       'featured channel saved with its note',
     );
     note('owner saves the welcome screen and a featured channel');
+    const memberWelcome = memberPage.locator('[data-welcome-modal]');
+    await memberWelcome.waitFor({ state: 'visible', timeout: 15000 });
+    assert.match(await memberWelcome.textContent(), /Start here/, 'member sees the featured channel');
+    await memberWelcome.locator('[data-welcome-continue]').click();
+    await memberWelcome.waitFor({ state: 'hidden', timeout: 10000 });
 
     await settingsModal.locator('[data-server-settings-tab="webhooks"]').click();
     const webhookPanel = settingsModal.locator('[data-server-settings-panel="webhooks"]');
@@ -2017,6 +2073,9 @@ async function main() {
       await mailGuildPill.waitFor({ state: 'visible', timeout: 15000 });
       await mailGuildPill.click();
       await waitGuildName(mailPage, renamedServer);
+      const mailWelcome = mailPage.locator('[data-welcome-modal]');
+      await mailWelcome.waitFor({ state: 'visible', timeout: 10000 });
+      await mailWelcome.locator('[data-welcome-continue]').click();
       await mailPage.locator('.guild-header [data-open-server-settings]').click();
       const mailSettings = mailPage.locator('[data-server-settings-modal]');
       await mailSettings.waitFor({ state: 'visible', timeout: 10000 });
@@ -2084,6 +2143,9 @@ async function main() {
     assert.equal(await dangerPanel.locator('[data-danger-leave]').isDisabled(), true, 'owner cannot leave the server');
     await ownerPage.keyboard.press('Escape');
     await settingsModal.waitFor({ state: 'hidden', timeout: 10000 });
+    const ownerWelcome = ownerPage.locator('[data-welcome-modal]');
+    await ownerWelcome.waitFor({ state: 'visible', timeout: 10000 });
+    await ownerWelcome.locator('[data-welcome-continue]').click();
     note('owner sees the danger zone and cannot leave as owner');
 
     await memberPage.locator('.guild-header [data-open-server-settings]').click();
@@ -2150,6 +2212,9 @@ async function main() {
       .locator(`[data-guild-rail] .guild-pill[data-guild-id="${joinedGuildId}"]`)
       .click();
     await waitGuildName(restricted.page, renamedServer);
+    const restrictedWelcome = restricted.page.locator('[data-welcome-modal]');
+    await restrictedWelcome.waitFor({ state: 'visible', timeout: 10000 });
+    await restrictedWelcome.locator('[data-welcome-continue]').click();
     await restricted.page.locator('.guild-header [data-open-guild-modal]').click();
     const restrictedModal = restricted.page.locator('[data-guild-modal]');
     await restrictedModal.waitFor({ state: 'visible', timeout: 10000 });
@@ -2277,6 +2342,20 @@ async function main() {
     await newcomerModal.locator('[data-guild-join] button[type="submit"]').click();
     await newcomerModal.waitFor({ state: 'hidden', timeout: 15000 });
     await waitGuildName(newcomerPage, renamedServer);
+    const newcomerWelcome = newcomerPage.locator('[data-welcome-modal]');
+    await newcomerWelcome.waitFor({ state: 'visible', timeout: 15000 });
+    assert.match(await newcomerWelcome.textContent(), new RegExp(welcomeDescription), 'new member sees the welcome description');
+    assert.match(await newcomerWelcome.textContent(), /Start here/, 'new member sees the featured channel description');
+    assert.equal(await newcomerWelcome.evaluate((node) => node.contains(document.activeElement)), true, 'welcome dialog receives focus');
+    await newcomerWelcome.locator(`[data-welcome-channel="${welcomeChannelId}"]`).click();
+    await newcomerWelcome.waitFor({ state: 'hidden', timeout: 10000 });
+    await until(async () => (await newcomerPage.locator('.channel-row.active').getAttribute('data-channel-id')) === welcomeChannelId);
+    await newcomerPage.reload();
+    await newcomerPage.locator('[data-guild-name]').waitFor({ state: 'visible', timeout: 20000 });
+    await waitGuildName(newcomerPage, renamedServer);
+    await until(async () => (await newcomerPage.locator('.channel-row.active').getAttribute('data-channel-id')) === welcomeChannelId);
+    assert.equal(await newcomerWelcome.isHidden(), true, 'welcome stays dismissed after reload');
+    note('new member sees the welcome screen and opens its featured channel');
     await newcomerPage.locator('.guild-header [data-open-server-settings]').click();
     const newcomerSettings = newcomerPage.locator('[data-server-settings-modal]');
     await newcomerSettings.waitFor({ state: 'visible', timeout: 10000 });
@@ -2355,6 +2434,9 @@ async function main() {
     );
     await gateOverlay.locator('[data-onboarding-dismiss]').click();
     await gateOverlay.waitFor({ state: 'hidden', timeout: 10000 });
+    const gateWelcome = gatePage.locator('[data-welcome-modal]');
+    await gateWelcome.waitFor({ state: 'visible', timeout: 10000 });
+    await gateWelcome.locator('[data-welcome-continue]').click();
     const gateBanner = gatePage.locator('[data-chat-lock-banner]');
     await gateBanner.filter({ hasText: 'Read and accept the server rules' }).waitFor({ state: 'visible', timeout: 10000 });
     await gateBanner.locator('[data-chat-lock-open]').click();
@@ -2373,6 +2455,7 @@ async function main() {
     await gateOverlay.waitFor({ state: 'hidden', timeout: 10000 });
     await gateBanner.locator('[data-chat-lock-open]').click();
     await gateOverlay.locator('[data-onboarding-pending]').waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(await gateOverlay.evaluate((node) => node.contains(document.activeElement)), true, 'focus moves into the pending-review dialog');
     const gateReviewRow = reviewOnboardingPanel
       .locator('[data-onboarding-review-user]')
       .filter({ hasText: 'Gate Check' });
@@ -2556,6 +2639,59 @@ async function main() {
     assert.ok(!guildsAfterDelete.includes(disposeId), 'disposable server is deleted on the server');
     note('owner rotates an invite and deletes a disposable server from the danger zone');
 
+    // Hold an image update response while another session deletes the test server.
+    const raceName = `Picture race ${suffix}`;
+    const raceId = await ownerPage.evaluate(async (name) => {
+      const response = await fetch('/api/guilds', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        credentials: 'same-origin', body: JSON.stringify({ name }),
+      });
+      const data = await response.json();
+      return data && data.guild ? data.guild.id : '';
+    }, raceName);
+    assert.ok(raceId, 'picture race server created');
+    await ownerPage.reload();
+    const racePill = ownerPage.locator(`[data-guild-id="${raceId}"]`);
+    await racePill.waitFor({ state: 'visible', timeout: 15000 });
+    await racePill.click();
+    await waitGuildName(ownerPage, raceName);
+    await ownerPage.locator('.guild-header [data-open-server-settings]').click();
+    const raceSettings = ownerPage.locator('[data-server-settings-modal]');
+    await raceSettings.waitFor({ state: 'visible', timeout: 10000 });
+    let releasePicture;
+    let notifyPicture;
+    const pictureHeld = new Promise((resolve) => { notifyPicture = resolve; });
+    const pictureRelease = new Promise((resolve) => { releasePicture = resolve; });
+    const raceUrl = `${base}/api/guilds/${raceId}`;
+    const holdPicture = async (route) => {
+      if (route.request().method() !== 'PATCH') return route.continue();
+      const response = await route.fetch();
+      notifyPicture(response.status());
+      await pictureRelease;
+      await route.fulfill({ response });
+    };
+    await ownerPage.route(raceUrl, holdPicture);
+    const pictureResponse = ownerPage.waitForResponse((response) => response.url() === raceUrl && response.request().method() === 'PATCH');
+    try {
+      await raceSettings.locator('[data-server-picture-file="icon"]').setInputFiles(picture);
+      assert.equal(await Promise.race([pictureHeld, sleep(15000).then(() => 'timeout')]), 200, 'picture update reached the server');
+      const raceApi = await request.newContext({ baseURL: base, storageState: ownerUser.state });
+      try {
+        const deleted = await raceApi.delete(`/api/guilds/${raceId}`);
+        assert.ok(deleted.ok(), `picture race delete status: ${deleted.status()}`);
+      } finally {
+        await raceApi.dispose();
+      }
+      await racePill.waitFor({ state: 'detached', timeout: 15000 });
+    } finally {
+      releasePicture();
+    }
+    await pictureResponse;
+    await ownerPage.unroute(raceUrl, holdPicture);
+    await sleep(500);
+    assert.equal(await racePill.count(), 0, 'late picture response does not restore deleted server');
+    note('a delayed picture update does not restore a deleted server');
+
     const transferName = `Transfer ${suffix}`;
     const transferId = await ownerPage.evaluate(async (name) => {
       const response = await fetch('/api/guilds', {
@@ -2627,6 +2763,288 @@ async function main() {
       'old owner becomes an admin',
     );
     note('owner hands over a server to another member from Members settings');
+
+    // Public pages for a guest, then the same root for a signed-in visitor.
+    const publicApi = await request.newContext({ baseURL: base });
+    try {
+      const publicPages = [
+        ['/', 'Chat and voice, <em>without the weight</em>.'],
+        ['/about', 'Cove is a small, calm place to talk'],
+        ['/faq', 'Is Cove free to use?'],
+        ['/plans', 'Cove Plus'],
+        ['/pricing', 'Cove Plus'],
+        ['/support', 'How can we help?'],
+        ['/donate', 'Give once. Keep Cove small.'],
+        ['/contact', 'Contact the operator'],
+        ['/rules', 'Community rules'],
+        ['/terms', 'Terms of service'],
+        ['/privacy', 'Privacy notice'],
+        ['/status', 'Cove Status'],
+        ['/discord-alternative', 'A free Discord alternative for small groups'],
+        ['/download', 'Cove for Windows'],
+        ['/import', 'Move a Discord server to Cove'],
+        ['/bots', 'Bots for developers'],
+        ['/bots/directory', 'Bot directory'],
+        ['/servers', 'Public servers'],
+      ];
+      for (const [pathname, marker] of publicPages) {
+        const response = await publicApi.get(pathname);
+        assert.ok(response.ok(), `${pathname} returned ${response.status()}`);
+        const html = await response.text();
+        assert.ok(html.includes(marker), `${pathname} is missing ${marker}`);
+        assert.ok(!html.includes('data-cove-app'), `${pathname} must not serve the app shell to guests`);
+      }
+    } finally {
+      await publicApi.dispose();
+    }
+    note('all written public pages load for a guest with the expected copy');
+
+    const guest = await attachPage(browser, base, null, 'guest');
+    const guestPage = guest.page;
+    try {
+      await guestPage.goto('/');
+      await guestPage.getByRole('heading', { level: 1 }).first().waitFor({ state: 'visible', timeout: 15000 });
+      assert.equal(await guestPage.locator('[data-cove-app]').count(), 0, 'guest home is not the app shell');
+      await guestPage.locator('a[href="/plans"]').first().click();
+      await guestPage.waitForURL((url) => url.pathname === '/plans', { timeout: 15000 });
+      await guestPage.getByText('Cove Plus', { exact: true }).first().waitFor({ state: 'visible', timeout: 10000 });
+      await guestPage.goto('/support#donate');
+      await guestPage.waitForURL((url) => url.pathname === '/donate', { timeout: 15000 });
+      await guestPage.goto('/rules');
+      await guestPage.getByRole('heading', { name: 'Community rules', exact: true }).waitFor({ state: 'visible', timeout: 10000 });
+      await guestPage.goto('/contact');
+      const contactSend = guestPage.locator('#contact-send');
+      assert.equal(await contactSend.isDisabled(), true, 'contact send starts disabled');
+      await guestPage.locator('#contact-message').fill('short');
+      assert.equal(await contactSend.isDisabled(), true, 'contact send needs at least ten characters');
+      await guestPage.locator('#contact-message').fill('A real message from a guest with enough text.');
+      assert.equal(await contactSend.isEnabled(), true, 'contact send enables for a full message');
+      assert.deepEqual(guest.errors, [], `guest browser errors: ${guest.errors.join('; ')}`);
+    } finally {
+      await guest.context.close();
+    }
+    note('guest page navigation, support redirect and contact form checks work');
+
+    await ownerPage.goto('/');
+    await ownerPage.locator('[data-cove-app]').waitFor({ state: 'visible', timeout: 20000 });
+    await ownerPage.locator('[data-guild-name]').waitFor({ state: 'visible', timeout: 20000 });
+    note('signed-in visitor gets the app at the root path');
+
+    // Account settings on a disposable account, then delete that account.
+    const accountUser = await registerUser(base, `acct_${suffix}`, 'Account Check');
+    const account = await attachPage(browser, base, accountUser, 'account');
+    const accountPage = account.page;
+    try {
+      await accountPage.goto('/contact');
+      await accountPage.locator('.p-topic[data-topic="other"]').click();
+      await accountPage.locator('#contact-message').fill('A private message from the account settings check.');
+      await accountPage.locator('#contact-send').click();
+      await accountPage
+        .locator('#contact-status')
+        .filter({ hasText: 'Message sent.' })
+        .waitFor({ state: 'visible', timeout: 15000 });
+      note('signed-in contact form sends a private message');
+
+      await accountPage.goto('/app');
+      await accountPage.locator('[data-cove-app]').waitFor({ state: 'visible', timeout: 20000 });
+      assert.ok(
+        await until(async () =>
+          ((await accountPage.locator('[data-user-panel] .user-name').textContent()) || '').includes('Account Check'),
+        ),
+        'account user reaches the app with their profile loaded',
+      );
+      await accountPage.goto('/settings/account');
+      const accountSettings = accountPage.locator('[data-settings-modal]');
+      await accountSettings.waitFor({ state: 'visible', timeout: 15000 });
+      assert.equal(
+        await accountSettings.locator('[data-settings-tab="account"]').getAttribute('aria-pressed'),
+        'true',
+        'the account settings link opens the account tab',
+      );
+      const accountSection = accountSettings.locator('[data-settings-section="account"]');
+      await accountSection.waitFor({ state: 'visible', timeout: 10000 });
+      assert.ok(
+        await until(async () =>
+          ((await accountSection.locator('[data-settings-email-status]').textContent()) || '').includes(
+            `${accountUser.username}@example.test`,
+          ),
+        ),
+        'account tab shows the current verified email',
+      );
+
+      const nextEmail = `acct_new_${suffix}@example.test`;
+      await accountSection.locator('[data-settings-email-form] input[name="email"]').fill(nextEmail);
+      await accountSection.locator('[data-settings-email-form] input[name="password"]').fill(PASSWORD);
+      await accountSection.locator('[data-settings-email-submit]').click();
+      const emailNotice = accountSection.locator('[data-settings-email-notice]');
+      await emailNotice.waitFor({ state: 'visible', timeout: 15000 });
+      const noticeText = (await emailNotice.textContent()) || '';
+      const debugCode = (noticeText.match(/\b(\d{6})\b/) || [])[1];
+      assert.ok(debugCode, `email change notice has a test code: ${noticeText}`);
+      await accountSection.locator('[data-settings-email-verify] input[name="code"]').fill(debugCode);
+      await accountSection.locator('[data-settings-email-verify-submit]').click();
+      await accountSettings
+        .locator('[data-settings-alert]')
+        .filter({ hasText: 'Email saved and verified.' })
+        .waitFor({ state: 'visible', timeout: 15000 });
+      assert.ok(
+        await until(async () => {
+          const status = (await accountSection.locator('[data-settings-email-status]').textContent()) || '';
+          return status.includes(nextEmail) && status.includes('verified');
+        }),
+        'account tab shows the new verified email',
+      );
+      const verifiedMe = await accountPage.evaluate(async () => {
+        const response = await fetch('/api/me', { credentials: 'same-origin' });
+        return response.json();
+      });
+      assert.equal(verifiedMe.user.email, nextEmail, 'server stores the verified new email');
+      note('account email change shows the test code and verifies the new address');
+
+      await accountSection.locator('[data-settings-recovery-form] input[name="password"]').fill(PASSWORD);
+      await accountSection.locator('[data-settings-recovery-submit]').click();
+      await until(async () => (await accountSection.locator('[data-settings-recovery-codes] code').count()) >= 2);
+      assert.match(
+        (await accountSection.locator('[data-settings-recovery-status]').textContent()) || '',
+        /unused recovery code/,
+        'recovery status counts the new codes',
+      );
+      note('account recovery codes show their status and new values');
+
+      await accountSection.locator('[data-settings-2fa-setup] input[name="password"]').fill(PASSWORD);
+      await accountSection.locator('[data-settings-2fa-setup] button[type="submit"]').click();
+      await accountSection.locator('[data-settings-2fa-enable]').waitFor({ state: 'visible', timeout: 15000 });
+      assert.match(
+        (await accountSection.locator('.settings-secret').textContent()) || '',
+        /^[A-Z2-7]{16,}$/,
+        'two-factor setup shows the authenticator secret',
+      );
+      await accountSection.locator('[data-settings-2fa-enable] button', { hasText: 'Cancel' }).click();
+      await accountSection.locator('[data-settings-2fa-setup]').waitFor({ state: 'visible', timeout: 10000 });
+      note('two-factor setup shows its secret and can be cancelled');
+
+      await accountSection.locator('[data-settings-password] input[name="currentPassword"]').fill(PASSWORD);
+      await accountSection.locator('[data-settings-password] input[name="newPassword"]').fill('Different-pass-2026');
+      await accountSection.locator('[data-settings-password] input[name="confirmPassword"]').fill('Mismatch-pass-2026');
+      await accountSection.locator('[data-settings-password-submit]').click();
+      await accountSettings
+        .locator('[data-settings-alert]')
+        .filter({ hasText: 'The two new passwords are different.' })
+        .waitFor({ state: 'visible', timeout: 10000 });
+      await accountSection.locator('[data-settings-password] input[name="currentPassword"]').fill('');
+      await accountSection.locator('[data-settings-password] input[name="newPassword"]').fill('');
+      await accountSection.locator('[data-settings-password] input[name="confirmPassword"]').fill('');
+      note('password form rejects two different new passwords');
+
+      await accountSettings.locator('[data-close-settings]').click();
+      await accountSettings.waitFor({ state: 'hidden', timeout: 10000 });
+      const secondDevice = await request.newContext({ baseURL: base });
+      try {
+        const login = await secondDevice.post('/api/auth/login', {
+          data: { username: accountUser.username, password: PASSWORD },
+        });
+        assert.ok(login.ok(), `second device login status: ${login.status()}`);
+      } finally {
+        await secondDevice.dispose();
+      }
+      await accountPage.locator('[data-open-settings]').click();
+      await accountSettings.waitFor({ state: 'visible', timeout: 10000 });
+      await accountSettings.locator('[data-settings-tab="devices"]').click();
+      const devicesSection = accountSettings.locator('[data-settings-section="devices"]');
+      await devicesSection.waitFor({ state: 'visible', timeout: 10000 });
+      assert.ok(
+        await until(async () => (await devicesSection.locator('.settings-device').count()) >= 2),
+        'devices tab lists both signed-in sessions',
+      );
+      assert.match(
+        (await devicesSection.locator('[data-settings-devices]').textContent()) || '',
+        /This device/,
+        'devices tab marks the current session',
+      );
+      await devicesSection.locator('[data-settings-revoke-others]').waitFor({ state: 'visible', timeout: 10000 });
+      accountPage.once('dialog', (dialog) => dialog.accept());
+      await devicesSection.locator('[data-settings-revoke-others]').click();
+      await accountSettings
+        .locator('[data-settings-alert]')
+        .filter({ hasText: 'Signed out 1 other device.' })
+        .waitFor({ state: 'visible', timeout: 15000 });
+      await until(async () => (await devicesSection.locator('.settings-device').count()) === 1);
+      assert.equal(await devicesSection.locator('[data-settings-revoke-others]').isHidden(), true, 'no other sessions remain');
+      note('devices tab lists sessions and signs out the other device');
+
+      await accountSettings.locator('[data-settings-tab="appearance"]').click();
+      const appearanceSection = accountSettings.locator('[data-settings-section="appearance"]');
+      await appearanceSection.waitFor({ state: 'visible', timeout: 10000 });
+      await appearanceSection.locator('[data-settings-background-file]').setInputFiles(picture);
+      await accountSettings
+        .locator('[data-settings-alert]')
+        .filter({ hasText: 'Background saved to your account.' })
+        .waitFor({ state: 'visible', timeout: 20000 });
+      assert.equal(await accountPage.locator('body').evaluate((node) => node.classList.contains('cove-has-background')), true, 'uploaded background is applied');
+      await appearanceSection.locator('[data-settings-background-dim]').evaluate((node) => {
+        node.value = '50';
+        node.dispatchEvent(new Event('input', { bubbles: true }));
+        node.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await accountSettings
+        .locator('[data-settings-alert]')
+        .filter({ hasText: 'Background dim saved.' })
+        .waitFor({ state: 'visible', timeout: 15000 });
+      await appearanceSection.locator('[data-settings-background-remove]').click();
+      await accountSettings
+        .locator('[data-settings-alert]')
+        .filter({ hasText: 'Background removed.' })
+        .waitFor({ state: 'visible', timeout: 15000 });
+      assert.equal(await accountPage.locator('body').evaluate((node) => node.classList.contains('cove-has-background')), false, 'removed background is cleared');
+      note('appearance tab uploads, dims and removes a background picture');
+
+      // A new account owns a starter server. Delete it before testing the
+      // account deletion form, which refuses an owner.
+      const starterApi = await request.newContext({ baseURL: base, storageState: accountUser.state });
+      try {
+        const bootResponse = await starterApi.get('/api/bootstrap');
+        const boot = await bootResponse.json();
+        const ownedGuilds = (boot.guilds || []).filter(
+          (guild) => guild.role === 'owner' || (boot.user && guild.ownerId === boot.user.id),
+        );
+        assert.ok(ownedGuilds.length >= 1, 'new account starts with an owned server');
+        for (const guild of ownedGuilds) {
+          const removed = await starterApi.delete(`/api/guilds/${guild.id}`);
+          assert.ok(removed.ok(), `starter server delete status: ${removed.status()}`);
+        }
+      } finally {
+        await starterApi.dispose();
+      }
+      if (await accountSettings.isHidden()) {
+        await accountPage.locator('[data-open-settings]').click();
+        await accountSettings.waitFor({ state: 'visible', timeout: 10000 });
+      }
+      await accountSettings.locator('[data-settings-tab="data"]').click();
+      const dataSection = accountSettings.locator('[data-settings-section="data"]');
+      await dataSection.waitFor({ state: 'visible', timeout: 10000 });
+      assert.equal(await dataSection.locator('a[href="/api/account/export"]').count(), 1, 'data tab links to account export');
+      const accountState = await account.context.storageState();
+      await dataSection.locator('[data-settings-delete-toggle]').click();
+      const deleteSubmit = dataSection.locator('[data-settings-delete-submit]');
+      assert.equal(await deleteSubmit.isDisabled(), true, 'delete stays disabled until confirmed');
+      await dataSection.locator('[data-settings-delete-password]').fill(PASSWORD);
+      await dataSection.locator('[data-settings-delete-confirm]').fill('DELETE');
+      assert.equal(await deleteSubmit.isEnabled(), true, 'delete enables with password and DELETE');
+      await deleteSubmit.click();
+      await accountPage.waitForURL((url) => url.pathname === '/login', { timeout: 15000 });
+      const deletedApi = await request.newContext({ baseURL: base, storageState: accountState });
+      try {
+        const gone = await deletedApi.get('/api/me');
+        assert.equal(gone.status(), 401, 'deleted account session is gone');
+      } finally {
+        await deletedApi.dispose();
+      }
+      note('data tab links to export and deletes the account after confirmation');
+
+      assert.deepEqual(account.errors, [], `account browser errors: ${account.errors.join('; ')}`);
+    } finally {
+      await account.context.close();
+    }
 
     assert.deepEqual(owner.errors, [], `owner browser errors: ${owner.errors.join('; ')}`);
     assert.deepEqual(member.errors, [], `member browser errors: ${member.errors.join('; ')}`);

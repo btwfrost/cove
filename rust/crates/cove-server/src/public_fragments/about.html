@@ -1,0 +1,73 @@
+<h1>Cove is a small, calm place to talk</h1>
+      <p class="lede">
+        Cove is an open source chat and voice app. It gives you servers, text channels, roles,
+        direct messages, screen share and live voice rooms. It is built to do those things well,
+        not to do everything.
+      </p>
+
+      <h2>What you get</h2>
+      <p>
+        Sign up with a username and a password, make a server, and invite people with a code, or
+        list the server in the public directory when you want new people to find it.
+        Channels keep conversations apart. Roles decide who may invite, remove messages or change
+        a channel. Direct messages and friend requests work for two people who want a quiet room.
+        Voice rooms hold up to eight people, and any of them can share a screen.
+      </p>
+
+      <h2>Who runs it</h2>
+      <p>
+        One person runs this instance, <a href="https://__HOST__">__host__</a>. The same person answers
+        the         contact form, reads the reports and pays the bill. There is no company behind Cove;
+        optional Plus and Pro plans help pay for it. The code is public, so you can read exactly
+        what the server does with your messages.
+      </p>
+
+      <h2>Why voice is cheap here</h2>
+      <p>
+        Voice in Cove goes straight from one browser to the other. That is called peer to peer. The
+        Cove app server passes only small setup notes, so it never carries the audio and there is
+        no per-minute charge. When two networks block the direct path, a TURN relay carries the
+        call and it still connects.
+      </p>
+      <p>
+        The trade is simple: a room holds eight people, because each browser sends its audio to the
+        other seven. That keeps quality high and delay low. When two networks block the direct path,
+        Cove uses a TURN relay, and the call still works.
+      </p>
+
+      <h2>The licence</h2>
+      <p>
+        Cove is released under the MIT licence. You may read the code, change it, and run your own
+        copy. Keep the copyright notice. The licence covers the code, not the Cove name or the
+        logo, so please give your own copy its own name.
+      </p>
+
+      <h2>What Cove does not do</h2>
+      <p>
+        Cove has no app store listing, no Nitro-style extras, no animated stickers and no bot marketplace.
+        It has no advertising and no tracker that follows you to other sites. It loads a cookie-free Umami analytics script to count page views. It does not sell data.
+        It also does not pretend to be a large company: a small app runs the live site, so a long
+        outage is possible and you should not use Cove as the only copy of anything you care about.
+      </p>
+
+      <h2>How it is built</h2>
+      <p>
+        The web app is React and TypeScript. The server is Node with Express, a WebSocket for live
+        events, and PostgreSQL for messages and accounts. Pictures and clips live in Cove's own
+        object storage. A service worker keeps the page shell on your disk, so a second visit opens
+        quickly.
+      </p>
+
+      <h2>If something goes wrong</h2>
+      <p>
+        Use the report button on a message or in a conversation, or the
+        <a href="/contact">contact page</a>. The operator reads both. Security reports are welcome
+        and are read before anything else. The <a href="/status">status page</a> shows whether the
+        app, the database and voice are up.
+      </p>
+      <div class="card">
+        <p>
+          Ready to look around? <a href="/">Open Cove</a>. The
+          <a href="/faq">questions page</a> answers the common ones.
+        </p>
+      </div>

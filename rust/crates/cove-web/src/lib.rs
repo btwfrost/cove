@@ -36,10 +36,6 @@ use render::{
 pub fn router() -> Router {
     Router::new()
         .route(
-            "/",
-            get(|| async { Html(render_app_shell(&AppShell::loading())) }),
-        )
-        .route(
             "/app",
             get(|| async { Html(render_app_shell(&AppShell::loading())) }),
         )
@@ -481,6 +477,17 @@ mod tests {
             "data-settings-profile",
             "data-settings-password",
             "data-settings-appearance",
+            "data-settings-tab=\"account\"",
+            "data-settings-tab=\"devices\"",
+            "data-settings-tab=\"data\"",
+            "data-settings-email-form",
+            "data-settings-email-verify",
+            "data-settings-email-auth-code",
+            "data-settings-recovery-form",
+            "data-settings-delete-password",
+            "data-settings-delete-confirm",
+            "data-settings-background-file",
+            "data-settings-revoke-others",
             "data-settings-logout",
             "data-attach-button",
             "data-composer-file",

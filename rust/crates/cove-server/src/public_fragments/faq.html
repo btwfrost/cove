@@ -1,0 +1,35 @@
+<h1>Questions about Cove</h1>
+      <p class="lede">
+        Short answers about cost, the licence, voice, privacy, the Windows app and the limits. If
+        your question is missing, <a href="/contact">send it</a>.
+      </p>
+      <h2>Is Cove free to use?</h2>
+      <p>Yes. The core features are free: servers, channels, roles, direct messages, voice rooms, screen share and the Windows app. Plus and Pro add more servers and a profile badge. There is no message limit you can buy your way out of, and no advertising.</p>
+      <p>The live site runs on a small set of machines. Voice is peer to peer, so a long call does not add a per-minute bill.</p>
+      <h2>Is Cove open source?</h2>
+      <p>Yes. The server, the web app, the deploy files and the smoke tests are public under the MIT licence at github.com/btwfrost/cove. You can read what happens to a message, change the code, and run your own copy.</p>
+      <p>The name and the logo are not part of the licence. If you run a copy, give it another name.</p>
+      <h2>Can I run my own Cove server?</h2>
+      <p>The licence lets you. The repository includes a self-hosting guide with Docker Compose, a manual Node/Postgres install and Fly.io steps.</p>
+      <p>You need Node, PostgreSQL and a host that can keep a WebSocket open. A small machine is enough, because audio does not go through the server.</p>
+      <h2>Can I find a server without an invite?</h2>
+      <p>Yes. The <a href="/servers">public server directory</a> lists the servers that their owners chose to show. Open one and you join it with your account; no invite code is needed.</p>
+      <p>A server that is not listed stays private: it takes an invite code to enter. Only the owner can list a server. The operator can remove a listing, and a removed server stays off the list until the operator restores it. The listing never shows channels or messages.</p>
+      <h2>How good is the voice, and how many people fit in a room?</h2>
+      <p>Voice goes straight between browsers, so the delay is one hop, not two. You can pick 24, 32 or 48 kbps in Account, and a noise gate cuts background hiss when you are not talking.</p>
+      <p>A room holds eight people. That limit keeps the upload from each browser small and the quality high. When a network blocks the direct path, Cove uses a TURN relay and the call still connects.</p>
+      <h2>What does Cove store about me?</h2>
+      <p>Your username, a hashed password, your profile text and picture, your messages, your pictures and your sign-in sessions. If you turn on two-factor sign-in, Cove keeps a secret for your authenticator app and hashed recovery codes.</p>
+      <p>There is no advertising tracker. Cove loads Umami analytics from stats.pastesite.com to count page views; it sets no cookies and is not used for ads. Messages sit in the PostgreSQL database used by this Cove instance. The privacy notice lists each item and how long it stays.</p>
+      <h2>Can I delete my data?</h2>
+      <p>Yes. You can delete a message, a picture or your account. Ask through the contact page and the operator answers a data request: a copy of what is held, or deletion of the account.</p>
+      <p>A server owner can also set an old-message limit of 30, 90 or 365 days, and Cove then removes older messages in that server by itself.</p>
+      <h2>How does the Windows app update itself?</h2>
+      <p>Install it once. After that the app checks for a new build 15 seconds after it starts, every hour, and when you come back to it after an hour. It downloads in the background and offers Restart now. The Cove menu has a Check for updates item.</p>
+      <p>The build is not signed with a paid certificate, so the first install asks SmartScreen for More info, then Run anyway. Later updates arrive inside the app, from the project repository, not from a store.</p>
+      <h2>Why do I see a slow-mode message or a rate limit?</h2>
+      <p>A channel owner can turn on slow mode: off, 5, 10, 30 or 60 seconds between messages. It keeps a busy channel readable. The server answers with the number of seconds to wait, and your text stays in the box.</p>
+      <p>The server also limits requests per visitor: 600 reads and 120 writes a minute, 12 messages in ten seconds, and 20 picture uploads an hour. Normal talk never reaches these numbers. They exist to stop floods and scrapers.</p>
+      <h2>How do I report abuse?</h2>
+      <p>Use the report button on the message or in the conversation. Pick a reason, add a note if you want, and send it. The operator sees the message, the person and your note in a private inbox, and nobody else can read it.</p>
+      <p>For anything urgent, or for a security problem, use the contact page. Reports about a child, a threat or a crime are read first.</p>

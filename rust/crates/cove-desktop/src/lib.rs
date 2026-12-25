@@ -146,39 +146,81 @@ impl DesktopConfig {
     }
 }
 
-/// Node `openExternal` guard: only http(s) links leave the app.
-pub fn is_http_url(target: &str) -> bool {
-    let lower = target.trim().to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://")
-}
-
-/// The process and arguments that hand an http(s) link to the system browser.
-pub fn external_open_command(target: &str) -> Option<(String, Vec<String>)> {
-    if !is_http_url(target) {
+/// Validate and normalize an external browser link before opening it.
+fn external_url(target: &str) -> Option<Url> {
+    let target = target.trim();
+    // URL parsers can ignore control characters. Never pass them to the OS.
+    if target.chars().any(char::is_control) {
         return None;
     }
-    let target = target.trim().to_string();
-    if cfg!(target_os = "windows") {
-        Some((
-            "cmd".to_string(),
-            vec!["/C".to_string(), "start".to_string(), String::new(), target],
-        ))
-    } else if cfg!(target_os = "macos") {
-        Some(("open".to_string(), vec![target]))
-    } else {
-        Some(("xdg-open".to_string(), vec![target]))
+    let url = Url::parse(target).ok()?;
+    if !matches!(url.scheme(), "http" | "https") || url.host_str().is_none() {
+        return None;
     }
+    Some(url)
 }
 
-/// Opens an http(s) target in the system browser. Non-http links are ignored.
+/// Node `openExternal` guard: only valid http(s) links leave the app.
+pub fn is_http_url(target: &str) -> bool {
+    external_url(target).is_some()
+}
+
+/// Opens a validated http(s) target in the system browser.
 pub fn open_external(target: &str) -> bool {
-    let Some((program, args)) = external_open_command(target) else {
+    let Some(url) = external_url(target) else {
         return false;
     };
-    std::process::Command::new(program)
-        .args(args)
-        .spawn()
-        .is_ok()
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+
+        #[link(name = "shell32")]
+        extern "system" {
+            fn ShellExecuteW(
+                hwnd: *mut std::ffi::c_void,
+                operation: *const u16,
+                file: *const u16,
+                parameters: *const u16,
+                directory: *const u16,
+                show: i32,
+            ) -> isize;
+        }
+
+        // ShellExecuteW opens the URL as a single value, without cmd.exe
+        // interpreting characters such as '&', '|', or '%'.
+        let operation: Vec<u16> = std::ffi::OsStr::new("open")
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        let file: Vec<u16> = std::ffi::OsStr::new(url.as_str())
+            .encode_wide()
+            .chain(std::iter::once(0))
+            .collect();
+        // SAFETY: both UTF-16 strings are NUL-terminated and remain alive for
+        // the call. A null window and null optional arguments are permitted.
+        unsafe {
+            ShellExecuteW(
+                std::ptr::null_mut(),
+                operation.as_ptr(),
+                file.as_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                1,
+            ) > 32
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let program = if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        };
+        std::process::Command::new(program)
+            .arg(url.as_str())
+            .spawn()
+            .is_ok()
+    }
 }
 
 /// Formats milliseconds since the Unix epoch like JavaScript `toISOString()`.
@@ -993,25 +1035,14 @@ mod tests {
         assert!(is_http_url("HTTP://example.test/"));
         assert!(!is_http_url("file:///C:/Windows/win.ini"));
         assert!(!is_http_url("javascript:alert(1)"));
-        let (program, args) = external_open_command("https://example.test/x").expect("command");
-        #[cfg(target_os = "windows")]
-        {
-            assert_eq!(program, "cmd");
-            assert_eq!(args[0], "/C");
-            assert_eq!(args[1], "start");
-            assert_eq!(args[3], "https://example.test/x");
-        }
-        #[cfg(target_os = "macos")]
-        {
-            assert_eq!(program, "open");
-            assert_eq!(args, vec!["https://example.test/x"]);
-        }
-        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
-        {
-            assert_eq!(program, "xdg-open");
-            assert_eq!(args, vec!["https://example.test/x"]);
-        }
-        assert!(external_open_command("mailto:user@example.test").is_none());
+        assert!(!is_http_url("mailto:user@example.test"));
+        assert!(!is_http_url("https://"));
+        assert!(!is_http_url("https://example.test/\0malicious"));
+        assert!(!is_http_url("https://example.test/\nmalicious"));
+        let url = external_url("https://example.test/?first=1&second=2#part").expect("URL");
+        assert_eq!(url.as_str(), "https://example.test/?first=1&second=2#part");
+        let url = external_url("https://example.test/?q=%26%20%7C").expect("URL");
+        assert_eq!(url.as_str(), "https://example.test/?q=%26%20%7C");
     }
 
     #[test]

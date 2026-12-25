@@ -45,6 +45,7 @@ mod polls;
 mod preferences;
 mod privacy;
 mod profile;
+mod public_site;
 mod push;
 mod r2;
 mod realtime_bridge;
@@ -594,6 +595,7 @@ pub fn app(state: AppState) -> Router {
         .merge(internal::routes())
         .merge(discord_import::routes())
         .merge(stripe_webhook::routes())
+        .merge(public_site::routes())
         .with_state(state);
     api.merge(realtime)
         .merge(cove_web::router())

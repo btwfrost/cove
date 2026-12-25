@@ -806,34 +806,170 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         list
     };
     let settings = r##"<div class="settings-overlay" data-settings-modal hidden>
-    <section class="settings-panel" role="dialog" aria-modal="true" aria-label="Settings">
+    <section class="settings-panel settings-account-panel" role="dialog" aria-modal="true" aria-label="Settings">
       <header class="settings-head">
         <h2>Settings</h2>
         <button class="icon-button" type="button" aria-label="Close settings" data-close-settings>✕</button>
       </header>
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button class="settings-tab active" type="button" aria-pressed="true" data-settings-tab="profile">Profile</button>
+        <button class="settings-tab" type="button" aria-pressed="false" data-settings-tab="account">Account</button>
+        <button class="settings-tab" type="button" aria-pressed="false" data-settings-tab="appearance">Appearance</button>
+        <button class="settings-tab" type="button" aria-pressed="false" data-settings-tab="devices">Devices</button>
+        <button class="settings-tab" type="button" aria-pressed="false" data-settings-tab="data">Your data</button>
+      </div>
       <div class="auth-alert" role="status" data-settings-alert hidden></div>
-      <form class="settings-form" data-settings-profile>
-        <h3>Profile</h3>
-        <div class="field"><label for="settings-display-name">Display name</label><input id="settings-display-name" name="displayName" type="text" maxlength="40"></div>
-        <div class="field"><label for="settings-status">Status</label><select id="settings-status" name="status"><option value="online">Online</option><option value="idle">Idle</option><option value="dnd">Do not disturb</option><option value="invisible">Invisible</option></select></div>
-        <div class="field"><label for="settings-accent">Accent color</label><input id="settings-accent" name="accent" type="text" maxlength="7" placeholder="#8b7cf6"></div>
-        <div class="field"><label for="settings-bio">Bio</label><textarea id="settings-bio" name="bio" rows="2" maxlength="190"></textarea></div>
-        <div class="field"><label for="settings-custom-text">Custom status</label><input id="settings-custom-text" name="customStatusText" type="text" maxlength="80"></div>
-        <div class="field"><label for="settings-custom-emoji">Custom status emoji</label><input id="settings-custom-emoji" name="customStatusEmoji" type="text" maxlength="16"></div>
-        <button class="button" type="submit">Save profile</button>
-      </form>
-      <form class="settings-form" data-settings-password>
-        <h3>Password</h3>
-        <div class="field"><label for="settings-current-password">Current password</label><input id="settings-current-password" name="currentPassword" type="password" autocomplete="current-password" required></div>
-        <div class="field"><label for="settings-new-password">New password</label><input id="settings-new-password" name="newPassword" type="password" autocomplete="new-password" minlength="8" required></div>
-        <div class="field"><label for="settings-password-code">Authenticator code (if enabled)</label><input id="settings-password-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code"></div>
-        <button class="button" type="submit">Change password</button>
-      </form>
-      <form class="settings-form" data-settings-appearance>
-        <h3>Theme</h3>
-        <div class="field"><label for="settings-theme">Theme</label><select id="settings-theme" name="theme"><option value="midnight">Midnight</option><option value="space">Space</option><option value="aurora">Aurora</option><option value="sunset">Sunset</option><option value="ocean">Ocean</option><option value="ember">Ember</option><option value="forest">Forest</option><option value="candy">Candy</option><option value="mono">Mono</option><option value="glass">Glass</option></select></div>
-        <button class="button" type="submit">Save theme</button>
-      </form>
+      <div class="settings-sections">
+        <section class="settings-section" data-settings-section="profile">
+          <form class="settings-form" data-settings-profile>
+            <h3>Profile</h3>
+            <div class="settings-picture-grid">
+              <div class="settings-picture-card">
+                <div class="settings-picture-label">Profile picture</div>
+                <div class="settings-picture-row">
+                  <span class="settings-picture-preview settings-avatar-preview" data-settings-avatar-preview></span>
+                  <div class="settings-picture-actions">
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden data-settings-profile-file="avatar">
+                    <button class="button secondary small" type="button" data-settings-profile-upload="avatar">Upload</button>
+                    <button class="button ghost small" type="button" data-settings-profile-remove="avatar" hidden>Remove</button>
+                  </div>
+                </div>
+              </div>
+              <div class="settings-picture-card">
+                <div class="settings-picture-label">Banner</div>
+                <div class="settings-picture-row">
+                  <span class="settings-picture-preview settings-banner-preview" data-settings-banner-preview></span>
+                  <div class="settings-picture-actions">
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden data-settings-profile-file="banner">
+                    <button class="button secondary small" type="button" data-settings-profile-upload="banner">Upload</button>
+                    <button class="button ghost small" type="button" data-settings-profile-remove="banner" hidden>Remove</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="field"><label for="settings-display-name">Display name</label><input id="settings-display-name" name="displayName" type="text" maxlength="40"></div>
+            <div class="field"><label for="settings-status">Status</label><select id="settings-status" name="status"><option value="online">Online</option><option value="idle">Idle</option><option value="dnd">Do not disturb</option><option value="invisible">Invisible</option></select></div>
+            <div class="field"><label for="settings-accent">Accent color</label><div class="settings-color-row"><input id="settings-accent" name="accent" type="text" maxlength="7" placeholder="#8b7cf6"><input class="settings-color-picker" type="color" value="#8b7cf6" aria-label="Pick accent color" data-settings-accent-picker></div></div>
+            <div class="field"><label for="settings-bio">Bio</label><textarea id="settings-bio" name="bio" rows="2" maxlength="190"></textarea></div>
+            <div class="field"><label for="settings-custom-text">Custom status</label><input id="settings-custom-text" name="customStatusText" type="text" maxlength="80"></div>
+            <div class="field"><label for="settings-custom-emoji">Custom status emoji</label><input id="settings-custom-emoji" name="customStatusEmoji" type="text" maxlength="16"></div>
+            <button class="button" type="submit" data-settings-profile-submit>Save profile</button>
+          </form>
+        </section>
+
+        <section class="settings-section" data-settings-section="account" hidden>
+          <div class="settings-card" data-settings-email>
+            <h3>Email</h3>
+            <p class="settings-help" data-settings-email-status></p>
+            <p class="settings-note" data-settings-email-notice hidden></p>
+            <form class="settings-form settings-form-first" data-settings-email-form>
+              <div class="field"><label for="settings-email-new" data-settings-email-label>Email</label><input id="settings-email-new" name="email" type="email" autocomplete="email" maxlength="254" required></div>
+              <div class="field"><label for="settings-email-password">Your password</label><input id="settings-email-password" name="password" type="password" autocomplete="current-password" maxlength="200" required></div>
+              <div class="field" data-settings-email-code hidden><label for="settings-email-auth-code">Authenticator code</label><input id="settings-email-auth-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="32" data-settings-email-auth-code></div>
+              <button class="button" type="submit" data-settings-email-submit>Change email</button>
+            </form>
+            <form class="settings-form settings-form-first" data-settings-email-verify hidden>
+              <p class="settings-help">Type the 6-digit code sent to <strong data-settings-email-pending></strong>.</p>
+              <div class="field"><label for="settings-email-verify-code">6-digit code</label><input id="settings-email-verify-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" data-settings-email-verify-code required></div>
+              <div class="settings-inline-actions"><button class="button" type="submit" data-settings-email-verify-submit disabled>Verify email</button><button class="button ghost" type="button" data-settings-email-resend>Send again</button><button class="button ghost" type="button" data-settings-email-cancel>Cancel</button></div>
+            </form>
+          </div>
+
+          <form class="settings-form settings-card-form" data-settings-password>
+            <h3>Password</h3>
+            <p class="settings-help">Changing it signs out every other device. This one stays signed in.</p>
+            <div class="field"><label for="settings-current-password">Current password</label><input id="settings-current-password" name="currentPassword" type="password" autocomplete="current-password" maxlength="200" required></div>
+            <div class="field"><label for="settings-new-password">New password</label><input id="settings-new-password" name="newPassword" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></div>
+            <div class="field"><label for="settings-confirm-password">Repeat new password</label><input id="settings-confirm-password" name="confirmPassword" type="password" autocomplete="new-password" minlength="8" maxlength="200" required></div>
+            <div class="field" data-settings-password-code hidden><label for="settings-password-code">Authenticator code</label><input id="settings-password-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="32"></div>
+            <button class="button" type="submit" data-settings-password-submit>Change password</button>
+          </form>
+
+          <div class="settings-card" data-settings-2fa>
+            <h3>Two-factor</h3>
+            <p class="settings-help" data-settings-2fa-status></p>
+            <div data-settings-2fa-body></div>
+          </div>
+
+          <div class="settings-card" data-settings-recovery>
+            <h3>Recovery codes</h3>
+            <p class="settings-help" data-settings-recovery-status>Loading recovery codes…</p>
+            <form class="settings-form settings-form-first" data-settings-recovery-form>
+              <div class="field"><label for="settings-recovery-password">Your password</label><input id="settings-recovery-password" name="password" type="password" autocomplete="current-password" maxlength="200" required></div>
+              <div class="field" data-settings-recovery-code hidden><label for="settings-recovery-auth-code">Authenticator code</label><input id="settings-recovery-auth-code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="32"></div>
+              <button class="button" type="submit" data-settings-recovery-submit>Make recovery codes</button>
+            </form>
+            <div class="settings-codes" data-settings-recovery-codes hidden></div>
+          </div>
+        </section>
+
+        <section class="settings-section" data-settings-section="appearance" hidden>
+          <form class="settings-form" data-settings-appearance>
+            <h3>Theme</h3>
+            <p class="settings-help">The theme changes the background, panels and borders across the app. It follows your account on every device.</p>
+            <div class="field"><label for="settings-theme">Theme</label><select id="settings-theme" name="theme"><option value="midnight">Midnight</option><option value="space">Space</option><option value="aurora">Aurora</option><option value="sunset">Sunset</option><option value="ocean">Ocean</option><option value="ember">Ember</option><option value="forest">Forest</option><option value="candy">Candy</option><option value="mono">Mono</option><option value="glass">Glass</option></select></div>
+            <button class="button" type="submit" data-settings-appearance-submit>Save theme</button>
+          </form>
+          <div class="settings-card">
+            <h3>Your own background</h3>
+            <p class="settings-help">Use a wide picture behind the whole app. PNG, JPEG, WebP or GIF. The picture is resized before upload and follows your account.</p>
+            <div class="settings-bg-preview" data-settings-background-preview role="img" aria-label="Your current background" hidden></div>
+            <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden data-settings-background-file>
+            <div class="settings-inline-actions">
+              <button class="button secondary" type="button" data-settings-background-upload>Upload a picture</button>
+              <button class="button ghost" type="button" data-settings-background-remove hidden>Remove</button>
+            </div>
+            <label class="settings-label" for="settings-background-link">Or paste an image link</label>
+            <div class="settings-inline-row"><input id="settings-background-link" type="url" inputmode="url" placeholder="https://example.com/background.jpg" data-settings-background-link><button class="button secondary" type="button" data-settings-background-use>Use link</button></div>
+            <label class="settings-label" for="settings-background-dim">Dim the picture <span data-settings-background-dim-label>38%</span></label>
+            <input id="settings-background-dim" class="settings-range" type="range" min="0" max="80" step="5" value="38" data-settings-background-dim>
+            <p class="settings-help">A darker picture keeps messages easy to read.</p>
+          </div>
+        </section>
+
+        <section class="settings-section" data-settings-section="devices" hidden>
+          <div class="settings-card">
+            <h3>Signed-in devices</h3>
+            <p class="settings-help">Devices with an open Cove session. Sign out any device you do not use.</p>
+            <div data-settings-devices>Loading devices…</div>
+            <button class="button ghost" type="button" data-settings-revoke-others hidden>Sign out all other devices</button>
+          </div>
+          <div class="settings-card">
+            <h3>Recent sign-ins</h3>
+            <div data-settings-logins></div>
+          </div>
+        </section>
+
+        <section class="settings-section" data-settings-section="data" hidden>
+          <div class="settings-card">
+            <h3>Your data</h3>
+            <p class="settings-help">Download a copy of your profile, messages and pictures, or delete the account.</p>
+            <div class="settings-inline-actions">
+              <a class="button secondary" href="/api/account/export" target="_blank" rel="noopener">Download a copy</a>
+              <button class="button ghost" type="button" data-settings-delete-toggle>Delete account</button>
+            </div>
+            <form class="settings-form settings-danger" data-settings-delete-form hidden>
+              <p class="settings-help">Your messages, pictures and memberships go with the account. A server you own must be deleted or handed over first. This cannot be undone.</p>
+              <div class="field"><label for="settings-delete-password">Password</label><input id="settings-delete-password" name="password" type="password" autocomplete="current-password" maxlength="200" data-settings-delete-password></div>
+              <div class="field"><label for="settings-delete-confirm">Type DELETE to confirm</label><input id="settings-delete-confirm" name="confirm" type="text" autocomplete="off" maxlength="6" data-settings-delete-confirm></div>
+              <button class="button danger" type="submit" data-settings-delete-submit disabled>Delete my account</button>
+            </form>
+          </div>
+          <div class="settings-card">
+            <h3>Cove</h3>
+            <p class="settings-help">This instance is run by its operator. The code is open source under the MIT licence.</p>
+            <div class="settings-links">
+              <a href="/rules">Community rules</a>
+              <a href="/terms">Terms</a>
+              <a href="/privacy">Privacy</a>
+              <a href="/contact">Contact</a>
+              <a href="/status">Status</a>
+              <a href="/faq">Questions</a>
+              <a href="https://github.com/btwfrost/cove" target="_blank" rel="noopener">Source code</a>
+            </div>
+          </div>
+        </section>
+      </div>
       <div class="settings-actions"><button class="button ghost" type="button" data-settings-logout>Sign out</button></div>
     </section>
   </div>"##;
@@ -893,6 +1029,9 @@ pub fn render_app_shell(shell: &AppShell) -> String {
       <div class="auth-alert" role="status" data-server-settings-alert hidden></div>
       <div class="server-settings-content" data-server-settings-content></div>
     </section>
+  </div>"##;
+    let welcome_modal = r##"<div class="settings-overlay welcome-overlay" data-welcome-modal hidden>
+    <section class="settings-panel welcome-panel" role="dialog" aria-modal="true" tabindex="-1" data-welcome-dialog></section>
   </div>"##;
     let onboarding_gate = r##"<div class="settings-overlay onboarding-gate" data-onboarding-gate hidden>
     <section class="settings-panel onboarding-gate-panel" role="dialog" aria-modal="true" aria-label="Server onboarding" data-onboarding-gate-dialog></section>
@@ -967,6 +1106,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
   {settings}
   {inbox_modal}
   {server_settings_modal}
+  {welcome_modal}
   {onboarding_gate}
   {guild_modal}
   {forward_modal}
@@ -990,6 +1130,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         render_member_sidebar(shell),
         inbox_modal = inbox_modal,
         onboarding_gate = onboarding_gate,
+        welcome_modal = welcome_modal,
         guild_modal = guild_modal,
         forward_modal = forward_modal,
         site = escape_html(&shell.site_name)

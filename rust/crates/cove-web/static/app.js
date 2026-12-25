@@ -378,6 +378,22 @@
       uploads: [],
       uploading: false,
       appearance: null,
+      settingsTab: 'profile',
+      settingsRequest: 0,
+      settingsPictureBusy: false,
+      settingsDevices: null,
+      settingsDevicesError: '',
+      settingsDevicesBusy: false,
+      settingsRecovery: null,
+      settingsRecoveryError: '',
+      settingsRecoveryCodes: null,
+      settingsEmailNotice: '',
+      settings2faSetup: null,
+      settings2faBusy: false,
+      settingsAppearanceBusy: false,
+      settingsBackgroundBusy: false,
+      settingsDeleteOpen: false,
+      settingsDeleteBusy: false,
       flags: {},
       membersById: {},
       usersById: {},
@@ -489,6 +505,7 @@
         busy: false,
         answers: {},
       },
+      welcomeScreen: { guildId: null, userId: null, data: null, request: 0, dismissed: false, dismissedHere: {} },
       linkPreviews: {},
       linkPreviewPending: {},
       guildRefreshPending: {},
@@ -690,16 +707,7 @@
         pill.href = '/app?guild=' + encodeURIComponent(guild.id);
         pill.title = guild.name || 'Server';
         pill.setAttribute('aria-label', guild.name || 'Server');
-        if (guild.iconUrl) {
-          var img = el('img');
-          img.src = safeUrl(guild.iconUrl);
-          img.alt = '';
-          pill.appendChild(img);
-        } else {
-          var fallback = el('span', 'guild-fallback', initialOf(guild.name || '#'));
-          fallback.style.background = safeColor(guild.iconColor);
-          pill.appendChild(fallback);
-        }
+        pill.appendChild(serverIconNode(guild, 'guild-fallback'));
         rail.appendChild(pill);
       });
       var addButton = el('button', 'rail-home rail-add', '+');
@@ -2558,6 +2566,40 @@
       }
     }
 
+    function safeBackgroundUrl(value) {
+      var text = typeof value === 'string' ? value.trim() : '';
+      if (!text) return '';
+      if (/^\/api\/media\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(text)) {
+        return text;
+      }
+      if (/["'()\\\s]/.test(text)) return '';
+      try {
+        var url = new URL(text);
+        if (url.protocol === 'https:') return url.href;
+      } catch (error) {
+        return '';
+      }
+      return '';
+    }
+
+    function applyAppearance(appearance) {
+      var choice = appearance && typeof appearance === 'object' ? appearance : {};
+      applyTheme(choice.theme || document.body.getAttribute('data-theme') || 'midnight');
+      var url = safeBackgroundUrl(choice.customUrl || (state.user && state.user.backgroundUrl) || '');
+      if (url) {
+        document.body.classList.add('cove-has-background');
+        document.body.style.setProperty('--cove-bg-image', 'url("' + url + '")');
+        var dim = Number(choice.dim);
+        if (!isFinite(dim)) dim = 38;
+        dim = Math.max(0, Math.min(80, dim));
+        document.body.style.setProperty('--cove-bg-dim', String(dim / 100));
+      } else {
+        document.body.classList.remove('cove-has-background');
+        document.body.style.removeProperty('--cove-bg-image');
+        document.body.style.removeProperty('--cove-bg-dim');
+      }
+    }
+
     async function loadDms() {
       try {
         var data = await api('/api/dms');
@@ -2867,9 +2909,547 @@
       box.hidden = !message;
     }
 
-    function openSettings() {
+    function sixDigitHex(value) {
+      var text = typeof value === 'string' ? value.trim() : '';
+      if (/^#[0-9a-fA-F]{6}$/.test(text)) return text.toLowerCase();
+      if (/^#[0-9a-fA-F]{3}$/.test(text)) {
+        return ('#' + text.charAt(1) + text.charAt(1) + text.charAt(2) + text.charAt(2) + text.charAt(3) + text.charAt(3)).toLowerCase();
+      }
+      return '#8b7cf6';
+    }
+
+    function settingsAppearance() {
+      var current = state.appearance && typeof state.appearance === 'object' ? state.appearance : {};
+      var user = state.user || {};
+      var dim = Number(current.dim);
+      if (!isFinite(dim)) dim = 38;
+      return {
+        theme: current.theme || document.body.getAttribute('data-theme') || 'midnight',
+        customUrl: safeBackgroundUrl(current.customUrl) || safeBackgroundUrl(user.backgroundUrl) || '',
+        dim: Math.max(0, Math.min(80, Math.round(dim))),
+      };
+    }
+
+    function mergeAccountUser(updated) {
+      if (!updated || typeof updated !== 'object' || !state.user) return;
+      Object.keys(updated).forEach(function (key) {
+        state.user[key] = updated[key];
+      });
+      rememberUser(state.user);
+      state.guilds.forEach(function (guild) {
+        (guild.members || []).forEach(function (member) {
+          if (member && member.id === state.user.id) {
+            Object.keys(updated).forEach(function (key) {
+              member[key] = updated[key];
+            });
+          }
+        });
+      });
+      if (state.usersById[state.user.id]) {
+        Object.keys(updated).forEach(function (key) {
+          state.usersById[state.user.id][key] = updated[key];
+        });
+      }
+      renderUser();
+    }
+
+    function renderSettingsPictures() {
+      var user = state.user || {};
+      var entries = [
+        { kind: 'avatar', url: user.avatarUrl || '', color: user.avatarColor },
+        { kind: 'banner', url: user.bannerUrl || '', color: user.accent || user.avatarColor },
+      ];
+      entries.forEach(function (entry) {
+        var preview = $('[data-settings-' + entry.kind + '-preview]');
+        if (!preview) return;
+        preview.textContent = '';
+        preview.style.background = safeColor(entry.color);
+        if (entry.url) {
+          var image = el('img');
+          image.alt = '';
+          image.src = safeUrl(entry.url);
+          preview.appendChild(image);
+        } else {
+          preview.appendChild(document.createTextNode(initialOf(memberLabel(user) || user.username || 'User')));
+        }
+        var remove = $('[data-settings-profile-remove="' + entry.kind + '"]');
+        if (remove) remove.hidden = !entry.url;
+        var upload = $('[data-settings-profile-upload="' + entry.kind + '"]');
+        if (upload) upload.textContent = entry.url ? 'Change' : 'Upload';
+      });
+    }
+
+    function renderSettingsAppearance() {
+      var appearance = settingsAppearance();
+      var form = $('[data-settings-appearance]');
+      if (form && form.elements.theme) form.elements.theme.value = appearance.theme;
+      var preview = $('[data-settings-background-preview]');
+      if (preview) {
+        var url = safeBackgroundUrl(appearance.customUrl);
+        preview.hidden = !url;
+        preview.style.backgroundImage = url ? 'url("' + url + '")' : '';
+      }
+      var remove = $('[data-settings-background-remove]');
+      if (remove) remove.hidden = !appearance.customUrl;
+      var link = $('[data-settings-background-link]');
+      if (link && document.activeElement !== link) link.value = appearance.customUrl;
+      var dim = $('[data-settings-background-dim]');
+      if (dim) dim.value = String(appearance.dim);
+      var label = $('[data-settings-background-dim-label]');
+      if (label) label.textContent = appearance.dim + '%';
+    }
+
+    function renderSettingsAccount() {
+      var user = state.user || {};
+      var current = user.email || '';
+      var pending = user.pendingEmail || '';
+      var status = $('[data-settings-email-status]');
+      if (status) {
+        status.textContent = current
+          ? current + (user.emailVerified ? ' · verified' : ' · not verified')
+          : 'Add an email for reset codes, or make account recovery codes below.';
+      }
+      var request = $('[data-settings-email-form]');
+      var verify = $('[data-settings-email-verify]');
+      if (request) request.hidden = Boolean(pending);
+      if (verify) verify.hidden = !pending;
+      var label = $('[data-settings-email-label]');
+      if (label) label.textContent = current ? 'New email' : 'Email';
+      var emailInput = $('[data-settings-email-form] input[name="email"]');
+      if (emailInput && document.activeElement !== emailInput) emailInput.value = pending || current;
+      var submit = $('[data-settings-email-submit]');
+      if (submit) {
+        submit.disabled = false;
+        submit.textContent = current ? 'Change email' : 'Add email';
+      }
+      var emailCode = $('[data-settings-email-code]');
+      if (emailCode) emailCode.hidden = !user.twoFactorEnabled;
+      var emailCodeInput = $('[data-settings-email-auth-code]');
+      if (emailCodeInput) emailCodeInput.required = Boolean(user.twoFactorEnabled);
+      var passwordCode = $('[data-settings-password-code]');
+      if (passwordCode) passwordCode.hidden = !user.twoFactorEnabled;
+      var passwordCodeInput = $('[data-settings-password-code] input');
+      if (passwordCodeInput) passwordCodeInput.required = Boolean(user.twoFactorEnabled);
+      var recoveryCode = $('[data-settings-recovery-code]');
+      if (recoveryCode) recoveryCode.hidden = !user.twoFactorEnabled;
+      var recoveryCodeInput = $('[data-settings-recovery-code] input');
+      if (recoveryCodeInput) recoveryCodeInput.required = Boolean(user.twoFactorEnabled);
+      var pendingLabel = $('[data-settings-email-pending]');
+      if (pendingLabel) pendingLabel.textContent = pending;
+      var verifyCode = $('[data-settings-email-verify-code]');
+      var verifySubmit = $('[data-settings-email-verify-submit]');
+      if (verifySubmit) {
+        var codeValue = verifyCode ? String(verifyCode.value || '').replace(/\D/g, '').slice(0, 6) : '';
+        if (verifyCode && verifyCode.value !== codeValue) verifyCode.value = codeValue;
+        verifySubmit.disabled = codeValue.length !== 6;
+      }
+      var notice = $('[data-settings-email-notice]');
+      if (notice) {
+        notice.hidden = !state.settingsEmailNotice;
+        notice.textContent = state.settingsEmailNotice || '';
+      }
+    }
+
+    function renderSettingsRecovery() {
+      var status = $('[data-settings-recovery-status]');
+      if (status) {
+        if (state.settingsRecoveryError) {
+          status.textContent = state.settingsRecoveryError;
+        } else if (!state.settingsRecovery) {
+          status.textContent = 'Loading recovery codes…';
+        } else {
+          var count = Number(state.settingsRecovery.count || 0);
+          var made = formatTime(state.settingsRecovery.createdAt);
+          status.textContent =
+            count > 0
+              ? 'You have ' + count + ' unused recovery code' + (count === 1 ? '' : 's') + (made ? ' (made ' + made + ').' : '.')
+              : 'No recovery codes yet. Make a set to sign in if you lose your authenticator.';
+        }
+      }
+      var box = $('[data-settings-recovery-codes]');
+      if (!box) return;
+      box.textContent = '';
+      var codes = Array.isArray(state.settingsRecoveryCodes) ? state.settingsRecoveryCodes : [];
+      box.hidden = !codes.length;
+      codes.forEach(function (code) {
+        box.appendChild(el('code', '', code));
+      });
+    }
+
+    function renderSettings2fa() {
+      var user = state.user || {};
+      var status = $('[data-settings-2fa-status]');
+      var body = $('[data-settings-2fa-body]');
+      if (!body) return;
+      body.textContent = '';
+      var enabled = Boolean(user.twoFactorEnabled);
+      if (status) {
+        status.textContent = enabled
+          ? 'Two-factor is on. Signing in needs your password and a code from your authenticator app.'
+          : 'Two-factor is off. Add a code from an authenticator app to protect your account.';
+      }
+      if (enabled) {
+        var disableForm = el('form', 'settings-form settings-form-first');
+        disableForm.setAttribute('data-settings-2fa-disable', '');
+        var passField = el('div', 'field');
+        var passLabel = el('label', '', 'Your password');
+        passLabel.setAttribute('for', 'settings-2fa-disable-password');
+        var passInput = document.createElement('input');
+        passInput.id = 'settings-2fa-disable-password';
+        passInput.name = 'password';
+        passInput.type = 'password';
+        passInput.autocomplete = 'current-password';
+        passInput.maxLength = 200;
+        passInput.required = true;
+        passField.appendChild(passLabel);
+        passField.appendChild(passInput);
+        var codeField = el('div', 'field');
+        var codeLabel = el('label', '', 'Authenticator code');
+        codeLabel.setAttribute('for', 'settings-2fa-disable-code');
+        var codeInput = document.createElement('input');
+        codeInput.id = 'settings-2fa-disable-code';
+        codeInput.name = 'code';
+        codeInput.type = 'text';
+        codeInput.inputMode = 'numeric';
+        codeInput.autocomplete = 'one-time-code';
+        codeInput.maxLength = 32;
+        codeInput.required = true;
+        codeField.appendChild(codeLabel);
+        codeField.appendChild(codeInput);
+        var disableButton = el('button', 'button', 'Turn off two-factor');
+        disableButton.type = 'submit';
+        disableForm.appendChild(passField);
+        disableForm.appendChild(codeField);
+        disableForm.appendChild(disableButton);
+        body.appendChild(disableForm);
+        disableForm.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          if (state.settings2faBusy) return;
+          state.settings2faBusy = true;
+          disableButton.disabled = true;
+          disableButton.textContent = 'Saving…';
+          showSettingsAlert('notice', '');
+          try {
+            await api('/api/2fa/disable', {
+              method: 'POST',
+              body: { password: passInput.value || '', code: codeInput.value.trim() },
+            });
+            mergeAccountUser({ twoFactorEnabled: false });
+            state.settings2faSetup = null;
+            renderSettingsAccount();
+            renderSettings2fa();
+            showSettingsAlert('notice', 'Two-factor is off.');
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not turn two-factor off.');
+            disableButton.disabled = false;
+            disableButton.textContent = 'Turn off two-factor';
+          } finally {
+            state.settings2faBusy = false;
+          }
+        });
+        return;
+      }
+      if (!state.settings2faSetup) {
+        var setupForm = el('form', 'settings-form settings-form-first');
+        setupForm.setAttribute('data-settings-2fa-setup', '');
+        var setupField = el('div', 'field');
+        var setupLabel = el('label', '', 'Your password');
+        setupLabel.setAttribute('for', 'settings-2fa-setup-password');
+        var setupInput = document.createElement('input');
+        setupInput.id = 'settings-2fa-setup-password';
+        setupInput.name = 'password';
+        setupInput.type = 'password';
+        setupInput.autocomplete = 'current-password';
+        setupInput.maxLength = 200;
+        setupInput.required = true;
+        setupField.appendChild(setupLabel);
+        setupField.appendChild(setupInput);
+        var setupButton = el('button', 'button', 'Start setup');
+        setupButton.type = 'submit';
+        setupForm.appendChild(setupField);
+        setupForm.appendChild(setupButton);
+        body.appendChild(setupForm);
+        setupForm.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          if (state.settings2faBusy) return;
+          state.settings2faBusy = true;
+          setupButton.disabled = true;
+          setupButton.textContent = 'Starting…';
+          showSettingsAlert('notice', '');
+          try {
+            var result = await api('/api/2fa/setup', {
+              method: 'POST',
+              body: { password: setupInput.value || '' },
+            });
+            state.settings2faSetup = result || null;
+            renderSettings2fa();
+            showSettingsAlert('notice', 'Enter the secret in your authenticator app, then type a code.');
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not start two-factor setup.');
+            setupButton.disabled = false;
+            setupButton.textContent = 'Start setup';
+          } finally {
+            state.settings2faBusy = false;
+          }
+        });
+        return;
+      }
+      var setup = state.settings2faSetup;
+      body.appendChild(el('p', 'settings-help', 'Enter this secret in your authenticator app, then type the 6-digit code.'));
+      body.appendChild(el('code', 'settings-secret', setup.secret || ''));
+      if (typeof setup.otpauthUrl === 'string' && setup.otpauthUrl.indexOf('otpauth://') === 0) {
+        var authLink = el('a', 'button secondary small', 'Open in authenticator app');
+        authLink.href = setup.otpauthUrl;
+        authLink.target = '_blank';
+        authLink.rel = 'noopener';
+        authLink.style.marginTop = '8px';
+        authLink.style.display = 'inline-flex';
+        body.appendChild(authLink);
+      }
+      if (Array.isArray(setup.recoveryCodes) && setup.recoveryCodes.length) {
+        body.appendChild(el('p', 'settings-help', 'Keep these recovery codes somewhere safe. Each works once.'));
+        var setupCodes = el('div', 'settings-codes');
+        setup.recoveryCodes.forEach(function (code) {
+          setupCodes.appendChild(el('code', '', code));
+        });
+        body.appendChild(setupCodes);
+      }
+      var enableForm = el('form', 'settings-form settings-form-first');
+      enableForm.setAttribute('data-settings-2fa-enable', '');
+      var enableField = el('div', 'field');
+      var enableLabel = el('label', '', '6-digit code');
+      enableLabel.setAttribute('for', 'settings-2fa-enable-code');
+      var enableInput = document.createElement('input');
+      enableInput.id = 'settings-2fa-enable-code';
+      enableInput.name = 'code';
+      enableInput.type = 'text';
+      enableInput.inputMode = 'numeric';
+      enableInput.autocomplete = 'one-time-code';
+      enableInput.maxLength = 6;
+      enableInput.required = true;
+      enableField.appendChild(enableLabel);
+      enableField.appendChild(enableInput);
+      var enableActions = el('div', 'settings-inline-actions');
+      var enableButton = el('button', 'button', 'Turn on two-factor');
+      enableButton.type = 'submit';
+      enableButton.disabled = true;
+      var cancelButton = el('button', 'button ghost', 'Cancel');
+      cancelButton.type = 'button';
+      cancelButton.addEventListener('click', function () {
+        if (state.settings2faBusy) return;
+        state.settings2faSetup = null;
+        renderSettings2fa();
+        showSettingsAlert('notice', '');
+      });
+      enableActions.appendChild(enableButton);
+      enableActions.appendChild(cancelButton);
+      enableForm.appendChild(enableField);
+      enableForm.appendChild(enableActions);
+      body.appendChild(enableForm);
+      enableInput.addEventListener('input', function () {
+        var clean = String(enableInput.value || '').replace(/\D/g, '').slice(0, 6);
+        if (enableInput.value !== clean) enableInput.value = clean;
+        enableButton.disabled = state.settings2faBusy || clean.length !== 6;
+      });
+      enableForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        if (state.settings2faBusy) return;
+        var clean = String(enableInput.value || '').replace(/\D/g, '').slice(0, 6);
+        if (clean.length !== 6) {
+          showSettingsAlert('error', 'Type the 6-digit code from your app.');
+          return;
+        }
+        state.settings2faBusy = true;
+        enableButton.disabled = true;
+        enableButton.textContent = 'Turning on…';
+        showSettingsAlert('notice', '');
+        try {
+          await api('/api/2fa/enable', { method: 'POST', body: { code: clean } });
+          mergeAccountUser({ twoFactorEnabled: true });
+          state.settings2faSetup = null;
+          renderSettingsAccount();
+          renderSettings2fa();
+          showSettingsAlert('notice', 'Two-factor is on.');
+        } catch (error) {
+          showSettingsAlert('error', error.message || 'Could not turn two-factor on.');
+          enableButton.disabled = false;
+          enableButton.textContent = 'Turn on two-factor';
+        } finally {
+          state.settings2faBusy = false;
+        }
+      });
+    }
+
+    function renderSettingsDevices() {
+      var container = $('[data-settings-devices]');
+      if (!container) return;
+      container.textContent = '';
+      var othersButton = $('[data-settings-revoke-others]');
+      var loginBox = $('[data-settings-logins]');
+      if (loginBox) loginBox.textContent = '';
+      if (state.settingsDevicesError) {
+        container.appendChild(el('div', 'settings-error', state.settingsDevicesError));
+        var retry = el('button', 'button ghost small', 'Try again');
+        retry.type = 'button';
+        retry.setAttribute('data-settings-retry-sessions', '');
+        retry.style.marginTop = '8px';
+        container.appendChild(retry);
+        if (othersButton) othersButton.hidden = true;
+        if (loginBox) loginBox.appendChild(el('p', 'settings-help', 'Could not load recent sign-ins.'));
+        return;
+      }
+      if (!state.settingsDevices) {
+        container.appendChild(el('p', 'settings-help', 'Loading devices…'));
+        if (othersButton) othersButton.hidden = true;
+        if (loginBox) loginBox.appendChild(el('p', 'settings-help', 'Loading…'));
+        return;
+      }
+      var sessions = Array.isArray(state.settingsDevices.sessions) ? state.settingsDevices.sessions : [];
+      var logins = Array.isArray(state.settingsDevices.logins) ? state.settingsDevices.logins : [];
+      if (!sessions.length) container.appendChild(el('p', 'settings-help', 'No signed-in devices found.'));
+      var others = 0;
+      sessions.forEach(function (session) {
+        if (!session.current) others += 1;
+        var row = el('div', 'settings-device');
+        var info = el('div', 'settings-device-info');
+        var name = el('div', 'settings-device-name', session.device || 'Unknown device');
+        if (session.current) name.appendChild(el('span', 'settings-device-badge', 'This device'));
+        info.appendChild(name);
+        info.appendChild(
+          el(
+            'div',
+            'settings-device-meta',
+            'Signed in ' + (formatTime(session.createdAt) || 'unknown') + ' · Last active ' + (formatTime(session.lastSeenAt) || 'unknown'),
+          ),
+        );
+        row.appendChild(info);
+        if (!session.current) {
+          var button = el('button', 'button ghost small', state.settingsDevicesBusy ? 'Signing out…' : 'Sign out');
+          button.type = 'button';
+          button.disabled = state.settingsDevicesBusy;
+          button.setAttribute('data-settings-revoke-session', session.id || '');
+          row.appendChild(button);
+        }
+        container.appendChild(row);
+      });
+      if (othersButton) {
+        othersButton.hidden = others === 0;
+        othersButton.disabled = state.settingsDevicesBusy;
+        othersButton.textContent = state.settingsDevicesBusy ? 'Signing out…' : 'Sign out all other devices';
+      }
+      if (loginBox) {
+        if (!logins.length) loginBox.appendChild(el('p', 'settings-help', 'No recent sign-ins.'));
+        else {
+          var list = el('ul', 'settings-device-list');
+          logins.slice(0, 5).forEach(function (login) {
+            list.appendChild(el('li', '', (login.device || 'Unknown device') + ' · ' + (formatTime(login.at) || 'unknown')));
+          });
+          loginBox.appendChild(list);
+        }
+      }
+    }
+
+    function selectSettingsTab(tab) {
+      var names = ['profile', 'account', 'appearance', 'devices', 'data'];
+      if (names.indexOf(tab) === -1) tab = 'profile';
+      state.settingsTab = tab;
       var modal = $('[data-settings-modal]');
       if (!modal) return;
+      $all('[data-settings-tab]', modal).forEach(function (button) {
+        var active = button.getAttribute('data-settings-tab') === tab;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', active ? 'true' : 'false');
+      });
+      $all('[data-settings-section]', modal).forEach(function (section) {
+        section.hidden = section.getAttribute('data-settings-section') !== tab;
+      });
+    }
+
+    async function loadSettingsRecovery(request) {
+      state.settingsRecoveryError = '';
+      try {
+        var data = await api('/api/me/recovery-codes');
+        if (request !== state.settingsRequest) return;
+        state.settingsRecovery = data && typeof data === 'object' ? data : {};
+      } catch (error) {
+        if (error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        if (request !== state.settingsRequest) return;
+        state.settingsRecoveryError = error.message || 'Could not load recovery codes.';
+      }
+      if (request === state.settingsRequest) renderSettingsRecovery();
+    }
+
+    async function loadSettingsSessions(request) {
+      state.settingsDevicesError = '';
+      if (request === state.settingsRequest) {
+        state.settingsDevices = null;
+        renderSettingsDevices();
+      }
+      try {
+        var data = await api('/api/account/sessions');
+        if (request !== state.settingsRequest) return;
+        state.settingsDevices = data && typeof data === 'object' ? data : {};
+      } catch (error) {
+        if (error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+        if (request !== state.settingsRequest) return;
+        state.settingsDevicesError = error.message || 'Could not load your devices.';
+      }
+      if (request === state.settingsRequest) renderSettingsDevices();
+    }
+
+    async function loadSettingsData(request) {
+      try {
+        var data = await api('/api/me');
+        if (request !== state.settingsRequest) return;
+        if (data && data.user) mergeAccountUser(data.user);
+      } catch (error) {
+        if (error.status === 401) {
+          window.location.href = '/login';
+          return;
+        }
+      }
+      if (request !== state.settingsRequest) return;
+      renderSettingsPictures();
+      renderSettingsAccount();
+      renderSettings2fa();
+      loadSettingsRecovery(request);
+      loadSettingsSessions(request);
+    }
+
+    async function persistAppearance(next, message) {
+      var appearance = {
+        theme: next.theme || 'midnight',
+        customUrl: safeBackgroundUrl(next.customUrl) || '',
+        dim: Math.max(0, Math.min(80, Math.round(Number(next.dim) || 38))),
+      };
+      var result = await api('/api/account/appearance', {
+        method: 'PUT',
+        body: { appearance: appearance },
+      });
+      state.appearance = (result && result.appearance) || appearance;
+      applyAppearance(state.appearance);
+      renderSettingsAppearance();
+      if (message) showSettingsAlert('notice', message);
+    }
+
+    function openSettings(tab) {
+      var modal = $('[data-settings-modal]');
+      if (!modal || !state.user) return;
+      state.settingsRequest += 1;
+      state.settingsEmailNotice = '';
+      state.settingsDeleteOpen = false;
+      state.settingsRecovery = null;
+      state.settingsRecoveryError = '';
+      state.settingsRecoveryCodes = null;
+      state.settings2faSetup = null;
+      state.settingsDevices = null;
+      state.settingsDevicesError = '';
       var user = state.user || {};
       var profile = $('[data-settings-profile]', modal);
       if (profile) {
@@ -2881,17 +3461,34 @@
         if (profile.elements.customStatusText) profile.elements.customStatusText.value = custom.text || '';
         if (profile.elements.customStatusEmoji) profile.elements.customStatusEmoji.value = custom.emoji || '';
       }
-      var appearance = $('[data-settings-appearance]', modal);
-      if (appearance && appearance.elements.theme) {
-        appearance.elements.theme.value = (state.appearance && state.appearance.theme) || document.body.getAttribute('data-theme') || 'midnight';
-      }
+      var picker = $('[data-settings-accent-picker]', modal);
+      if (picker) picker.value = sixDigitHex(user.accent || user.avatarColor || '#8b7cf6');
+      var deleteForm = $('[data-settings-delete-form]', modal);
+      if (deleteForm) deleteForm.reset();
+      var deleteFormBox = $('[data-settings-delete-form]', modal);
+      if (deleteFormBox) deleteFormBox.hidden = true;
+      var deleteToggle = $('[data-settings-delete-toggle]', modal);
+      if (deleteToggle) deleteToggle.textContent = 'Delete account';
+      var deleteSubmit = $('[data-settings-delete-submit]', modal);
+      if (deleteSubmit) deleteSubmit.disabled = true;
+      renderSettingsPictures();
+      renderSettingsAppearance();
+      renderSettingsAccount();
+      renderSettings2fa();
+      renderSettingsRecovery();
+      renderSettingsDevices();
+      selectSettingsTab(tab || 'profile');
       showSettingsAlert('notice', '');
       modal.hidden = false;
+      loadSettingsData(state.settingsRequest);
     }
 
     function closeSettings() {
       var modal = $('[data-settings-modal]');
       if (modal) modal.hidden = true;
+      state.settingsRequest += 1;
+      state.settings2faSetup = null;
+      renderWelcomeScreen();
     }
 
     function showGuildAlert(kind, message) {
@@ -2942,6 +3539,7 @@
     function closeGuildModal() {
       var modal = $('[data-guild-modal]');
       if (modal) modal.hidden = true;
+      renderWelcomeScreen();
     }
 
     var ROLE_PERMISSION_OPTIONS = [
@@ -3149,6 +3747,7 @@
       var target = state.serverSettingsReturnFocus;
       state.serverSettingsReturnFocus = null;
       if (target && target.isConnected && typeof target.focus === 'function') target.focus();
+      renderWelcomeScreen();
     }
 
     function selectServerSettingsTab(tab) {
@@ -3214,19 +3813,180 @@
       else renderServerSettingsOverview(content, guild);
     }
 
+    function serverIconNode(guild, className) {
+      var icon = el('span', className, initialOf(guild.name || '#'));
+      icon.style.background = safeColor(guild.iconColor);
+      if (guild.iconUrl) {
+        var image = el('img');
+        image.alt = '';
+        image.addEventListener('load', function () {
+          icon.classList.add('has-image');
+        });
+        image.addEventListener('error', function () {
+          icon.classList.remove('has-image');
+          image.remove();
+        });
+        image.src = safeUrl(guild.iconUrl);
+        icon.appendChild(image);
+      }
+      return icon;
+    }
+
+    async function prepareServerPicture(file, kind) {
+      if (file.size > 10 * 1024 * 1024) throw new Error('That picture is larger than 10 MB. Pick a smaller one.');
+      if (file.type === 'image/gif') return file;
+      if (['image/png', 'image/jpeg', 'image/webp'].indexOf(file.type) === -1) {
+        throw new Error('Use a PNG, JPEG, GIF or WebP picture.');
+      }
+      var bitmap = await createImageBitmap(file);
+      try {
+        if (bitmap.width > 12000 || bitmap.height > 12000) throw new Error('That picture is too tall or too wide.');
+        var width = kind === 'icon' ? 512 : 1280;
+        var height = kind === 'icon' ? 512 : 480;
+        var scale = Math.max(width / bitmap.width, height / bitmap.height);
+        var drawWidth = Math.round(bitmap.width * scale);
+        var drawHeight = Math.round(bitmap.height * scale);
+        var canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        var context = canvas.getContext('2d');
+        if (!context) throw new Error('This browser cannot resize the picture.');
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(bitmap, Math.round((width - drawWidth) / 2), Math.round((height - drawHeight) / 2), drawWidth, drawHeight);
+        var qualities = [0.9, 0.8, 0.7, 0.6, 0.5];
+        for (var i = 0; i < qualities.length; i += 1) {
+          var blob = await new Promise(function (resolve) {
+            canvas.toBlob(resolve, 'image/webp', qualities[i]);
+          });
+          if (blob && blob.size <= 2 * 1024 * 1024) return blob;
+        }
+        throw new Error('That picture is still too large after resizing.');
+      } finally {
+        bitmap.close();
+      }
+    }
+
+    function serverSettingsPicture(section, guild, kind, canEdit) {
+      var isIcon = kind === 'icon';
+      var label = isIcon ? 'Server icon' : 'Server banner';
+      var url = isIcon ? guild.iconUrl : guild.bannerUrl;
+      var card = el('div', 'server-settings-picture');
+      var preview;
+      if (isIcon) {
+        preview = serverIconNode(guild, 'server-settings-picture-icon');
+      } else {
+        preview = el('div', 'server-settings-picture-banner');
+        preview.style.background = safeColor(guild.iconColor);
+        if (url) {
+          var img = el('img');
+          img.alt = '';
+          img.addEventListener('error', function () { img.remove(); });
+          img.src = safeUrl(url);
+          preview.appendChild(img);
+        }
+      }
+      card.appendChild(preview);
+      var info = el('div', 'server-settings-picture-info');
+      info.appendChild(el('div', 'server-settings-card-title', label));
+      info.appendChild(el('div', 'server-settings-card-meta', 'Up to 10 MB. PNG, JPEG, GIF or WebP.'));
+      var actions = el('div', 'server-settings-picture-actions');
+      var picker = document.createElement('input');
+      picker.type = 'file';
+      picker.accept = 'image/png,image/jpeg,image/webp,image/gif';
+      picker.hidden = true;
+      picker.setAttribute('data-server-picture-file', kind);
+      var upload = el('button', 'button small', url ? 'Change' : 'Upload');
+      upload.type = 'button';
+      upload.disabled = !canEdit || state.serverSettingsBusy;
+      upload.setAttribute('aria-label', (url ? 'Change ' : 'Upload ') + label.toLowerCase());
+      upload.setAttribute('data-server-picture-upload', kind);
+      upload.addEventListener('click', function () { picker.click(); });
+      actions.appendChild(upload);
+      if (url) {
+        var clear = el('button', 'button ghost small', 'Remove');
+        clear.type = 'button';
+        clear.disabled = !canEdit || state.serverSettingsBusy;
+        clear.setAttribute('aria-label', 'Remove ' + label.toLowerCase());
+        clear.setAttribute('data-server-picture-remove', kind);
+        clear.addEventListener('click', function () { savePicture(null); });
+        actions.appendChild(clear);
+      }
+      info.appendChild(actions);
+      info.appendChild(picker);
+      card.appendChild(info);
+      section.appendChild(card);
+
+      async function savePicture(file) {
+        if (!canEdit || state.serverSettingsBusy) return;
+        state.serverSettingsBusy = true;
+        upload.disabled = true;
+        if (clear) clear.disabled = true;
+        showServerSettingsAlert('notice', file ? 'Uploading ' + label.toLowerCase() + '…' : 'Removing ' + label.toLowerCase() + '…');
+        var message = '';
+        var errorMessage = '';
+        try {
+          var media = file ? await uploadServerMedia(await prepareServerPicture(file, kind), kind) : null;
+          var body = {};
+          body[isIcon ? 'iconMediaId' : 'bannerMediaId'] = media ? media.id : null;
+          var result = await api('/api/guilds/' + encodeURIComponent(guild.id), { method: 'PATCH', body: body });
+          if (result && result.guild && state.guilds.indexOf(guild) !== -1) adoptGuild(result.guild);
+          message = label + (file ? ' updated.' : ' removed.');
+        } catch (error) {
+          errorMessage = error.message || 'Could not update ' + label.toLowerCase() + '.';
+        } finally {
+          state.serverSettingsBusy = false;
+          picker.value = '';
+          var current = activeGuild();
+          var draft = serverSettingsModalOpen() ? captureServerSettingsDraft() : null;
+          renderAll();
+          if (serverSettingsModalOpen()) {
+            renderServerSettings();
+            restoreServerSettingsDraft(draft);
+            if (current && current.id === guild.id && state.serverSettingsTab === 'overview') {
+              showServerSettingsAlert(errorMessage ? 'error' : 'notice', errorMessage || message);
+            }
+          }
+        }
+      }
+      picker.addEventListener('change', function () {
+        if (picker.files && picker.files[0]) savePicture(picker.files[0]);
+      });
+    }
+
     function renderServerSettingsOverview(content, guild) {
       var section = el('div', 'server-settings-section');
       section.setAttribute('data-server-settings-panel', 'overview');
       var canManageGuild = memberHasPermission(guild, 'manageGuild');
+      var preview = el('div', 'server-settings-guild-preview');
+      var banner = el('div', 'server-settings-guild-banner');
+      banner.style.background = safeColor(guild.iconColor);
+      if (guild.bannerUrl) {
+        var bannerImage = el('img');
+        bannerImage.alt = '';
+        bannerImage.addEventListener('error', function () { bannerImage.remove(); });
+        bannerImage.src = safeUrl(guild.bannerUrl);
+        banner.appendChild(bannerImage);
+      }
+      preview.appendChild(banner);
+      var previewDetails = el('div', 'server-settings-guild-details');
+      previewDetails.appendChild(serverIconNode(guild, 'server-settings-picture-icon'));
+      var previewInfo = el('div', 'server-settings-picture-info');
+      previewInfo.appendChild(el('div', 'server-settings-card-title', guild.name || 'Server'));
+      previewInfo.appendChild(el('div', 'server-settings-card-meta', (guild.members || []).length + ' members · ' + (guild.channels || []).length + ' channels'));
+      previewDetails.appendChild(previewInfo);
+      preview.appendChild(previewDetails);
+      section.appendChild(preview);
       section.appendChild(
         el(
           'p',
           'server-settings-note',
           canManageGuild
-            ? 'Change the server name, icon color and welcome message. Changes appear for every member.'
+            ? 'Change the server icon, banner, name, icon color and welcome message. Changes appear for every member.'
             : 'Only staff with Manage server can change these settings.',
         ),
       );
+      serverSettingsPicture(section, guild, 'icon', canManageGuild);
+      serverSettingsPicture(section, guild, 'server-banner', canManageGuild);
       if (!canManageGuild) {
         var summary = el('div', 'server-settings-card');
         summary.appendChild(el('div', 'server-settings-card-title', guild.name || 'Server'));
@@ -3287,10 +4047,13 @@
               welcomeMessage: welcomeInput.value,
             },
           });
-          if (result && result.guild) adoptGuild(result.guild);
+          if (result && result.guild && state.guilds.indexOf(guild) !== -1) adoptGuild(result.guild);
+          state.serverSettingsBusy = false;
           renderAll();
           renderServerSettings();
-          showServerSettingsAlert('notice', 'Server settings saved.');
+          if (activeGuild() === guild && serverSettingsModalOpen() && state.serverSettingsTab === 'overview') {
+            showServerSettingsAlert('notice', 'Server settings saved.');
+          }
         } catch (error) {
           showServerSettingsAlert('error', error.message || 'Could not save server settings.');
         } finally {
@@ -6913,6 +7676,7 @@
           /* the original control may be gone */
         }
       }
+      renderWelcomeScreen();
     }
 
     function openInboxChannel(guildId, channelId) {
@@ -7129,6 +7893,7 @@
           /* the original control may be gone */
         }
       }
+      renderWelcomeScreen();
     }
 
     async function forwardMessageTo(channelId) {
@@ -7446,14 +8211,39 @@
     function wireSettings() {
       var modal = $('[data-settings-modal]');
       if (!modal) return;
+      $all('[data-settings-tab]', modal).forEach(function (button) {
+        button.addEventListener('click', function () {
+          selectSettingsTab(button.getAttribute('data-settings-tab'));
+        });
+      });
+
       var profileForm = $('[data-settings-profile]', modal);
       if (profileForm) {
+        var accentInput = profileForm.elements.accent;
+        var accentPicker = $('[data-settings-accent-picker]', modal);
+        if (accentInput && accentPicker) {
+          accentPicker.addEventListener('input', function () {
+            accentInput.value = accentPicker.value;
+          });
+          accentInput.addEventListener('input', function () {
+            if (/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(accentInput.value.trim())) {
+              accentPicker.value = sixDigitHex(accentInput.value);
+            }
+          });
+        }
+        var profileSubmit = $('[data-settings-profile-submit]', modal);
         profileForm.addEventListener('submit', async function (event) {
           event.preventDefault();
+          if (profileSubmit && profileSubmit.disabled) return;
           var values = {};
           Array.prototype.forEach.call(profileForm.elements, function (field) {
             if (field.name) values[field.name] = field.value;
           });
+          if (profileSubmit) {
+            profileSubmit.disabled = true;
+            profileSubmit.textContent = 'Saving…';
+          }
+          showSettingsAlert('notice', '');
           try {
             var result = await api('/api/me', {
               method: 'PATCH',
@@ -7467,62 +8257,585 @@
               },
             });
             if (result && result.user) {
-              state.user = result.user;
-              rememberUser(result.user);
-              state.guilds.forEach(function (guild) {
-                (guild.members || []).forEach(function (member) {
-                  if (member.id === state.user.id) {
-                    Object.keys(result.user).forEach(function (key) {
-                      member[key] = result.user[key];
-                    });
-                  }
-                });
-              });
+              mergeAccountUser(result.user);
+              if (accentPicker) accentPicker.value = sixDigitHex(result.user.accent || result.user.avatarColor || '#8b7cf6');
               renderAll();
+              renderSettingsPictures();
             }
             showSettingsAlert('notice', 'Profile saved.');
           } catch (error) {
             showSettingsAlert('error', error.message || 'Could not save the profile.');
+          } finally {
+            if (profileSubmit) {
+              profileSubmit.disabled = false;
+              profileSubmit.textContent = 'Save profile';
+            }
           }
         });
       }
+
+      async function saveAccountPicture(kind, file) {
+        if (state.settingsPictureBusy) return;
+        state.settingsPictureBusy = true;
+        var uploadButton = $('[data-settings-profile-upload="' + kind + '"]', modal);
+        var removeButton = $('[data-settings-profile-remove="' + kind + '"]', modal);
+        var input = $('[data-settings-profile-file="' + kind + '"]', modal);
+        if (uploadButton) uploadButton.disabled = true;
+        if (removeButton) removeButton.disabled = true;
+        showSettingsAlert('notice', file ? 'Uploading picture…' : 'Removing picture…');
+        try {
+          var media = file
+            ? await uploadServerMedia(
+                await prepareServerPicture(file, kind === 'avatar' ? 'icon' : 'server-banner'),
+                kind,
+              )
+            : null;
+          var body = {};
+          body[kind === 'avatar' ? 'avatarMediaId' : 'bannerMediaId'] = media ? media.id : null;
+          var result = await api('/api/me', { method: 'PATCH', body: body });
+          if (result && result.user) mergeAccountUser(result.user);
+          showSettingsAlert(
+            'notice',
+            (kind === 'avatar' ? 'Profile picture ' : 'Banner ') + (file ? 'updated.' : 'removed.'),
+          );
+        } catch (error) {
+          showSettingsAlert('error', error.message || 'Could not update the picture.');
+        } finally {
+          state.settingsPictureBusy = false;
+          if (uploadButton) uploadButton.disabled = false;
+          if (removeButton) removeButton.disabled = false;
+          if (input) input.value = '';
+          renderSettingsPictures();
+        }
+      }
+      ['avatar', 'banner'].forEach(function (kind) {
+        var uploadButton = $('[data-settings-profile-upload="' + kind + '"]', modal);
+        var removeButton = $('[data-settings-profile-remove="' + kind + '"]', modal);
+        var input = $('[data-settings-profile-file="' + kind + '"]', modal);
+        if (uploadButton && input) {
+          uploadButton.addEventListener('click', function () {
+            if (!state.settingsPictureBusy) input.click();
+          });
+          input.addEventListener('change', function () {
+            if (input.files && input.files[0]) saveAccountPicture(kind, input.files[0]);
+          });
+        }
+        if (removeButton) {
+          removeButton.addEventListener('click', function () {
+            saveAccountPicture(kind, null);
+          });
+        }
+      });
+
+      var emailForm = $('[data-settings-email-form]', modal);
+      if (emailForm) {
+        var emailSubmit = $('[data-settings-email-submit]', modal);
+        emailForm.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          if (!emailForm.reportValidity()) return;
+          if (state.user && state.user.twoFactorEnabled) {
+            var authInput = $('[data-settings-email-auth-code]', modal);
+            if (!authInput || !authInput.value.trim()) {
+              showSettingsAlert('error', 'Type your authenticator code.');
+              return;
+            }
+          }
+          if (emailSubmit && emailSubmit.disabled) return;
+          if (emailSubmit) {
+            emailSubmit.disabled = true;
+            emailSubmit.textContent = 'Sending…';
+          }
+          showSettingsAlert('notice', '');
+          try {
+            var authInputValue = $('[data-settings-email-auth-code]', modal);
+            var body = {
+              email: emailForm.elements.email.value.trim(),
+              password: emailForm.elements.password.value,
+            };
+            if (authInputValue && authInputValue.value.trim()) body.code = authInputValue.value.trim();
+            var result = await api('/api/me/email', { method: 'POST', body: body });
+            var pending = (result && result.pendingEmail) || body.email;
+            mergeAccountUser({ pendingEmail: pending });
+            state.settingsEmailNotice = result && result.debugCode
+              ? 'Test code: ' + result.debugCode
+              : 'A 6-digit code is on its way to ' + pending + '.';
+            emailForm.reset();
+            renderSettingsAccount();
+            showSettingsAlert('notice', 'Check your email for the 6-digit code.');
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not start the email change.');
+            if (emailSubmit) emailSubmit.disabled = false;
+          } finally {
+            if (emailSubmit) emailSubmit.textContent = state.user && state.user.email ? 'Change email' : 'Add email';
+          }
+        });
+      }
+
+      var verifyForm = $('[data-settings-email-verify]', modal);
+      if (verifyForm) {
+        var verifyCode = $('[data-settings-email-verify-code]', modal);
+        var verifySubmit = $('[data-settings-email-verify-submit]', modal);
+        if (verifyCode) {
+          verifyCode.addEventListener('input', function () {
+            var clean = String(verifyCode.value || '').replace(/\D/g, '').slice(0, 6);
+            if (verifyCode.value !== clean) verifyCode.value = clean;
+            if (verifySubmit) verifySubmit.disabled = clean.length !== 6;
+          });
+        }
+        verifyForm.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          var clean = verifyCode ? String(verifyCode.value || '').replace(/\D/g, '').slice(0, 6) : '';
+          if (clean.length !== 6) {
+            showSettingsAlert('error', 'Type the 6-digit code.');
+            return;
+          }
+          if (verifySubmit && verifySubmit.disabled) return;
+          if (verifySubmit) {
+            verifySubmit.disabled = true;
+            verifySubmit.textContent = 'Checking…';
+          }
+          showSettingsAlert('notice', '');
+          try {
+            var result = await api('/api/me/email/verify', { method: 'POST', body: { code: clean } });
+            if (result && result.user) {
+              mergeAccountUser(result.user);
+            } else {
+              mergeAccountUser({
+                email: state.user.pendingEmail || state.user.email,
+                emailVerified: true,
+                pendingEmail: null,
+              });
+            }
+            state.settingsEmailNotice = '';
+            verifyForm.reset();
+            renderSettingsAccount();
+            showSettingsAlert('notice', 'Email saved and verified.');
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'That code did not work.');
+            if (verifySubmit) verifySubmit.disabled = false;
+          } finally {
+            if (verifySubmit) verifySubmit.textContent = 'Verify email';
+          }
+        });
+      }
+
+      var resendButton = $('[data-settings-email-resend]', modal);
+      if (resendButton) {
+        resendButton.addEventListener('click', async function () {
+          if (resendButton.disabled) return;
+          resendButton.disabled = true;
+          resendButton.textContent = 'Sending…';
+          showSettingsAlert('notice', '');
+          try {
+            var result = await api('/api/me/email/resend', { method: 'POST', body: {} });
+            var pending = (result && result.pendingEmail) || (state.user && state.user.pendingEmail) || 'your new address';
+            state.settingsEmailNotice = result && result.debugCode
+              ? 'Test code: ' + result.debugCode
+              : 'A new code is on its way to ' + pending + '.';
+            renderSettingsAccount();
+            showSettingsAlert('notice', 'A new code was sent.');
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not send another code.');
+          } finally {
+            resendButton.disabled = false;
+            resendButton.textContent = 'Send again';
+          }
+        });
+      }
+
+      var cancelEmailButton = $('[data-settings-email-cancel]', modal);
+      if (cancelEmailButton) {
+        cancelEmailButton.addEventListener('click', async function () {
+          if (cancelEmailButton.disabled) return;
+          cancelEmailButton.disabled = true;
+          cancelEmailButton.textContent = 'Cancelling…';
+          try {
+            await api('/api/me/email', { method: 'DELETE' });
+            mergeAccountUser({ pendingEmail: null });
+            state.settingsEmailNotice = '';
+            if (verifyForm) verifyForm.reset();
+            renderSettingsAccount();
+            showSettingsAlert('notice', 'Email change cancelled.');
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not cancel the change.');
+          } finally {
+            cancelEmailButton.disabled = false;
+            cancelEmailButton.textContent = 'Cancel';
+          }
+        });
+      }
+
       var passwordForm = $('[data-settings-password]', modal);
       if (passwordForm) {
+        var passwordSubmit = $('[data-settings-password-submit]', modal);
         passwordForm.addEventListener('submit', async function (event) {
           event.preventDefault();
-          var values = {};
-          Array.prototype.forEach.call(passwordForm.elements, function (field) {
-            if (field.name) values[field.name] = field.value;
-          });
-          var body = {
-            currentPassword: values.currentPassword || '',
-            newPassword: values.newPassword || '',
+          if (!passwordForm.reportValidity()) return;
+          if (passwordSubmit && passwordSubmit.disabled) return;
+          var values = {
+            currentPassword: passwordForm.elements.currentPassword.value,
+            newPassword: passwordForm.elements.newPassword.value,
+            code: passwordForm.elements.code ? passwordForm.elements.code.value.trim() : '',
           };
+          if (values.newPassword !== passwordForm.elements.confirmPassword.value) {
+            showSettingsAlert('error', 'The two new passwords are different.');
+            return;
+          }
+          if (state.user && state.user.twoFactorEnabled && !values.code) {
+            showSettingsAlert('error', 'Type your authenticator code.');
+            return;
+          }
+          if (passwordSubmit) {
+            passwordSubmit.disabled = true;
+            passwordSubmit.textContent = 'Saving…';
+          }
+          showSettingsAlert('notice', '');
+          var body = { currentPassword: values.currentPassword, newPassword: values.newPassword };
           if (values.code) body.code = values.code;
           try {
             await api('/api/me/password', { method: 'POST', body: body });
             passwordForm.reset();
-            showSettingsAlert('notice', 'Password changed.');
+            showSettingsAlert('notice', 'Password changed. Other devices were signed out.');
+            loadSettingsSessions(state.settingsRequest);
           } catch (error) {
             showSettingsAlert('error', error.message || 'Could not change the password.');
+          } finally {
+            if (passwordSubmit) {
+              passwordSubmit.disabled = false;
+              passwordSubmit.textContent = 'Change password';
+            }
           }
         });
       }
+
+      var recoveryForm = $('[data-settings-recovery-form]', modal);
+      if (recoveryForm) {
+        var recoverySubmit = $('[data-settings-recovery-submit]', modal);
+        recoveryForm.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          if (!recoveryForm.reportValidity()) return;
+          if (recoverySubmit && recoverySubmit.disabled) return;
+          var codeInput = recoveryForm.elements.code;
+          var code = codeInput ? codeInput.value.trim() : '';
+          if (state.user && state.user.twoFactorEnabled && !code) {
+            showSettingsAlert('error', 'Type your authenticator code.');
+            return;
+          }
+          if (recoverySubmit) {
+            recoverySubmit.disabled = true;
+            recoverySubmit.textContent = 'Making…';
+          }
+          showSettingsAlert('notice', '');
+          var body = { password: recoveryForm.elements.password.value };
+          if (code) body.code = code;
+          try {
+            var result = await api('/api/me/recovery-codes', { method: 'POST', body: body });
+            var codes = result && Array.isArray(result.codes) ? result.codes : [];
+            state.settingsRecovery = {
+              count: codes.length,
+              createdAt: (result && result.createdAt) || Date.now(),
+            };
+            state.settingsRecoveryError = '';
+            state.settingsRecoveryCodes = codes;
+            recoveryForm.reset();
+            renderSettingsRecovery();
+            showSettingsAlert('notice', 'New recovery codes made. Keep them somewhere safe.');
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not make recovery codes.');
+          } finally {
+            if (recoverySubmit) {
+              recoverySubmit.disabled = false;
+              recoverySubmit.textContent = 'Make recovery codes';
+            }
+          }
+        });
+      }
+
+      async function revokeSession(id) {
+        if (state.settingsDevicesBusy || !id) return;
+        state.settingsDevicesBusy = true;
+        renderSettingsDevices();
+        showSettingsAlert('notice', 'Signing out device…');
+        try {
+          await api('/api/account/sessions/' + encodeURIComponent(id), { method: 'DELETE' });
+          pushToast('Device signed out.', 'success');
+          await loadSettingsSessions(state.settingsRequest);
+          showSettingsAlert('notice', 'Device signed out.');
+        } catch (error) {
+          showSettingsAlert('error', error.message || 'Could not sign out that device.');
+        } finally {
+          state.settingsDevicesBusy = false;
+          renderSettingsDevices();
+        }
+      }
+
+      async function revokeOtherSessions() {
+        if (state.settingsDevicesBusy) return;
+        if (!window.confirm('Sign out every other device?')) return;
+        state.settingsDevicesBusy = true;
+        renderSettingsDevices();
+        showSettingsAlert('notice', 'Signing out other devices…');
+        try {
+          var result = await api('/api/account/sessions', { method: 'DELETE' });
+          var count = result && Number(result.signedOut || 0);
+          pushToast(
+            count > 0
+              ? 'Signed out ' + count + ' other ' + (count === 1 ? 'device.' : 'devices.')
+              : 'No other devices were signed in.',
+            'success',
+          );
+          await loadSettingsSessions(state.settingsRequest);
+          showSettingsAlert('notice', count > 0 ? 'Signed out ' + count + ' other ' + (count === 1 ? 'device.' : 'devices.') : 'No other devices were signed in.');
+        } catch (error) {
+          showSettingsAlert('error', error.message || 'Could not sign out the other devices.');
+        } finally {
+          state.settingsDevicesBusy = false;
+          renderSettingsDevices();
+        }
+      }
+
+      var devicesBox = $('[data-settings-devices]', modal);
+      if (devicesBox) {
+        devicesBox.addEventListener('click', function (event) {
+          var target = event.target;
+          if (!target || !target.closest) return;
+          if (target.closest('[data-settings-retry-sessions]')) {
+            loadSettingsSessions(state.settingsRequest);
+            return;
+          }
+          var revoke = target.closest('[data-settings-revoke-session]');
+          if (revoke) revokeSession(revoke.getAttribute('data-settings-revoke-session'));
+        });
+      }
+      var revokeOthersButton = $('[data-settings-revoke-others]', modal);
+      if (revokeOthersButton) revokeOthersButton.addEventListener('click', revokeOtherSessions);
+
       var appearanceForm = $('[data-settings-appearance]', modal);
       if (appearanceForm) {
+        var appearanceSubmit = $('[data-settings-appearance-submit]', modal);
         appearanceForm.addEventListener('submit', async function (event) {
           event.preventDefault();
-          var theme = appearanceForm.elements.theme ? appearanceForm.elements.theme.value : 'midnight';
+          if (state.settingsAppearanceBusy) return;
+          var current = settingsAppearance();
+          var next = {
+            theme: appearanceForm.elements.theme ? appearanceForm.elements.theme.value : 'midnight',
+            customUrl: current.customUrl,
+            dim: current.dim,
+          };
+          state.settingsAppearanceBusy = true;
+          if (appearanceSubmit) {
+            appearanceSubmit.disabled = true;
+            appearanceSubmit.textContent = 'Saving…';
+          }
+          showSettingsAlert('notice', '');
           try {
-            var result = await api('/api/account/appearance', {
-              method: 'PUT',
-              body: { appearance: { theme: theme, customUrl: '', dim: 38 } },
-            });
-            state.appearance = (result && result.appearance) || { theme: theme, customUrl: '', dim: 38 };
-            applyTheme(state.appearance.theme || theme);
-            showSettingsAlert('notice', 'Theme saved.');
+            await persistAppearance(next, 'Theme saved.');
           } catch (error) {
             showSettingsAlert('error', error.message || 'Could not save the theme.');
+          } finally {
+            state.settingsAppearanceBusy = false;
+            if (appearanceSubmit) {
+              appearanceSubmit.disabled = false;
+              appearanceSubmit.textContent = 'Save theme';
+            }
+          }
+        });
+      }
+
+      var bgUpload = $('[data-settings-background-upload]', modal);
+      var bgRemove = $('[data-settings-background-remove]', modal);
+      var bgFile = $('[data-settings-background-file]', modal);
+      var bgLink = $('[data-settings-background-link]', modal);
+      var bgUse = $('[data-settings-background-use]', modal);
+      var bgDim = $('[data-settings-background-dim]', modal);
+      var bgDimLabel = $('[data-settings-background-dim-label]', modal);
+      function setBackgroundBusy(busy) {
+        state.settingsBackgroundBusy = busy;
+        if (bgUpload) bgUpload.disabled = busy;
+        if (bgRemove) bgRemove.disabled = busy;
+        if (bgUse) bgUse.disabled = busy;
+        if (bgLink) bgLink.disabled = busy;
+        if (bgDim) bgDim.disabled = busy;
+        if (bgFile) bgFile.disabled = busy;
+      }
+      if (bgUpload && bgFile) {
+        bgUpload.addEventListener('click', function () {
+          if (!state.settingsBackgroundBusy) bgFile.click();
+        });
+        bgFile.addEventListener('change', async function () {
+          var file = bgFile.files && bgFile.files[0];
+          if (!file || state.settingsBackgroundBusy) return;
+          setBackgroundBusy(true);
+          showSettingsAlert('notice', 'Uploading background…');
+          try {
+            var blob = await prepareServerPicture(file, 'background');
+            var media = await uploadServerMedia(blob, 'background');
+            var patched = await api('/api/me', {
+              method: 'PATCH',
+              body: { backgroundMediaId: media.id },
+            });
+            if (patched && patched.user) mergeAccountUser(patched.user);
+            var current = settingsAppearance();
+            await persistAppearance(
+              {
+                theme: current.theme,
+                customUrl: media.url || '/api/media/' + media.id,
+                dim: current.dim,
+              },
+              'Background saved to your account.',
+            );
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not use that picture.');
+          } finally {
+            setBackgroundBusy(false);
+            bgFile.value = '';
+            renderSettingsAppearance();
+          }
+        });
+      }
+      if (bgRemove) {
+        bgRemove.addEventListener('click', async function () {
+          if (state.settingsBackgroundBusy) return;
+          setBackgroundBusy(true);
+          showSettingsAlert('notice', 'Removing background…');
+          try {
+            var current = settingsAppearance();
+            if (current.customUrl.indexOf('/api/media/') === 0 || (state.user && state.user.backgroundUrl)) {
+              var patched = await api('/api/me', {
+                method: 'PATCH',
+                body: { backgroundMediaId: null },
+              });
+              if (patched && patched.user) mergeAccountUser(patched.user);
+            }
+            await persistAppearance(
+              { theme: current.theme, customUrl: '', dim: current.dim },
+              'Background removed.',
+            );
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not remove that picture.');
+          } finally {
+            setBackgroundBusy(false);
+            renderSettingsAppearance();
+          }
+        });
+      }
+      if (bgUse && bgLink) {
+        bgUse.addEventListener('click', async function () {
+          if (state.settingsBackgroundBusy) return;
+          var clean = safeBackgroundUrl(bgLink.value);
+          if (!clean) {
+            showSettingsAlert('error', 'Use an https image link, or upload a picture.');
+            return;
+          }
+          setBackgroundBusy(true);
+          showSettingsAlert('notice', 'Saving background…');
+          try {
+            if (state.user && state.user.backgroundUrl) {
+              var patched = await api('/api/me', {
+                method: 'PATCH',
+                body: { backgroundMediaId: null },
+              });
+              if (patched && patched.user) mergeAccountUser(patched.user);
+            }
+            var current = settingsAppearance();
+            await persistAppearance(
+              { theme: current.theme, customUrl: clean, dim: current.dim },
+              'Background saved to your account.',
+            );
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not use that link.');
+          } finally {
+            setBackgroundBusy(false);
+            renderSettingsAppearance();
+          }
+        });
+      }
+      if (bgDim) {
+        bgDim.addEventListener('input', function () {
+          if (bgDimLabel) bgDimLabel.textContent = Math.max(0, Math.min(80, Number(bgDim.value) || 0)) + '%';
+        });
+        bgDim.addEventListener('change', async function () {
+          if (state.settingsBackgroundBusy) return;
+          var value = Math.max(0, Math.min(80, Number(bgDim.value) || 0));
+          if (bgDimLabel) bgDimLabel.textContent = value + '%';
+          setBackgroundBusy(true);
+          var current = settingsAppearance();
+          try {
+            await persistAppearance(
+              { theme: current.theme, customUrl: current.customUrl, dim: value },
+              'Background dim saved.',
+            );
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not save your appearance.');
+          } finally {
+            setBackgroundBusy(false);
+            renderSettingsAppearance();
+          }
+        });
+      }
+
+      var deleteToggle = $('[data-settings-delete-toggle]', modal);
+      var deleteForm = $('[data-settings-delete-form]', modal);
+      var deleteSubmit = $('[data-settings-delete-submit]', modal);
+      var deletePassword = $('[data-settings-delete-password]', modal);
+      var deleteConfirm = $('[data-settings-delete-confirm]', modal);
+      function updateDeleteButton() {
+        if (!deleteSubmit) return;
+        deleteSubmit.disabled =
+          state.settingsDeleteBusy ||
+          !deletePassword ||
+          !deletePassword.value ||
+          !deleteConfirm ||
+          deleteConfirm.value !== 'DELETE';
+      }
+      if (deleteToggle && deleteForm) {
+        deleteToggle.addEventListener('click', function () {
+          if (state.settingsDeleteBusy) return;
+          state.settingsDeleteOpen = !state.settingsDeleteOpen;
+          deleteForm.hidden = !state.settingsDeleteOpen;
+          deleteToggle.textContent = state.settingsDeleteOpen ? 'Keep my account' : 'Delete account';
+          if (!state.settingsDeleteOpen) {
+            deleteForm.reset();
+            showSettingsAlert('notice', '');
+          }
+          updateDeleteButton();
+        });
+      }
+      if (deletePassword) deletePassword.addEventListener('input', updateDeleteButton);
+      if (deleteConfirm) deleteConfirm.addEventListener('input', updateDeleteButton);
+      if (deleteForm) {
+        deleteForm.addEventListener('submit', async function (event) {
+          event.preventDefault();
+          if (state.settingsDeleteBusy) return;
+          if (!deletePassword || !deletePassword.value) {
+            showSettingsAlert('error', 'Type your password.');
+            return;
+          }
+          if (!deleteConfirm || deleteConfirm.value !== 'DELETE') {
+            showSettingsAlert('error', 'Type DELETE to confirm.');
+            return;
+          }
+          state.settingsDeleteBusy = true;
+          updateDeleteButton();
+          if (deleteSubmit) deleteSubmit.textContent = 'Deleting…';
+          showSettingsAlert('notice', 'Deleting your account…');
+          try {
+            await api('/api/account', {
+              method: 'DELETE',
+              body: { password: deletePassword.value, confirm: 'DELETE' },
+            });
+            try {
+              window.localStorage.clear();
+              window.sessionStorage.clear();
+            } catch (storageError) {
+              /* storage is optional */
+            }
+            window.location.href = '/app';
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not delete the account.');
+            state.settingsDeleteBusy = false;
+            if (deleteSubmit) deleteSubmit.textContent = 'Delete my account';
+            updateDeleteButton();
           }
         });
       }
@@ -10012,10 +11325,135 @@
       renderComposer();
       renderChatLockBanner();
       renderOnboardingGate();
+      syncWelcomeScreen();
+      renderWelcomeScreen();
       renderUploads();
       renderSidePanel();
       renderVoicePanel();
       renderCallBanner();
+    }
+
+    function welcomeStorageKey(guildId, userId) {
+      return 'cove.welcome.' + guildId + '.' + userId;
+    }
+
+    function syncWelcomeScreen() {
+      var screen = state.welcomeScreen;
+      var guild = state.view === 'guild' ? activeGuild() : null;
+      var guildId = (guild && guild.id) || null;
+      var userId = (state.user && state.user.id) || null;
+      if (screen.guildId === guildId && screen.userId === userId) return;
+      screen.guildId = guildId || null;
+      screen.userId = userId || null;
+      screen.data = null;
+      screen.request += 1;
+      screen.dismissed = false;
+      if (!guildId || !userId) return;
+      var key = welcomeStorageKey(guildId, userId);
+      screen.dismissed = Boolean(screen.dismissedHere[key]);
+      try {
+        screen.dismissed = screen.dismissed || window.localStorage.getItem(key) === '1';
+      } catch (error) {
+        /* storage is optional */
+      }
+      if (!screen.dismissed) loadWelcomeScreen(guildId, userId);
+    }
+
+    async function loadWelcomeScreen(guildId, userId) {
+      var screen = state.welcomeScreen;
+      if (!guildId || !userId || screen.guildId !== guildId || screen.userId !== userId || screen.dismissed) return;
+      var request = ++screen.request;
+      try {
+        var data = await api('/api/guilds/' + encodeURIComponent(guildId) + '/welcome');
+        if (screen.request !== request || screen.guildId !== guildId || screen.userId !== userId) return;
+        screen.data = data;
+      } catch (error) {
+        if (screen.request !== request || screen.guildId !== guildId || screen.userId !== userId) return;
+        screen.data = null;
+      }
+      renderWelcomeScreen();
+    }
+
+    function dismissWelcomeScreen() {
+      var screen = state.welcomeScreen;
+      if (!screen.guildId || !screen.userId) return;
+      var key = welcomeStorageKey(screen.guildId, screen.userId);
+      screen.dismissed = true;
+      screen.dismissedHere[key] = true;
+      try {
+        window.localStorage.setItem(key, '1');
+      } catch (error) {
+        /* keep this dismissal until the page closes */
+      }
+      renderWelcomeScreen();
+      var input = $('[data-composer-input]');
+      if (input && !input.disabled) input.focus();
+    }
+
+    function renderWelcomeScreen() {
+      var overlay = $('[data-welcome-modal]');
+      var panel = overlay && $('[data-welcome-dialog]', overlay);
+      if (!panel) return;
+      var screen = state.welcomeScreen;
+      var guild = state.view === 'guild' ? activeGuild() : null;
+      var data = screen.data;
+      var blocked = Boolean($('[data-onboarding-gate]:not([hidden]), [data-settings-modal]:not([hidden]), [data-server-settings-modal]:not([hidden]), [data-guild-modal]:not([hidden]), [data-inbox-modal]:not([hidden]), [data-forward-modal]:not([hidden])'));
+      var show = Boolean(guild && guild.id === screen.guildId && data && data.enabled && !screen.dismissed && !blocked);
+      var wasVisible = !overlay.hidden;
+      overlay.hidden = !show;
+      if (!show) return;
+      var focusedDialog = document.activeElement === panel;
+      var focusedChannel = document.activeElement && document.activeElement.getAttribute('data-welcome-channel');
+      var focusedContinue = document.activeElement && document.activeElement.hasAttribute('data-welcome-continue');
+      panel.textContent = '';
+      panel.setAttribute('aria-label', 'Welcome screen for ' + (guild.name || 'server'));
+      panel.appendChild(el('p', 'welcome-eyebrow', 'Welcome'));
+      panel.appendChild(el('h2', 'welcome-title', 'Welcome to ' + (guild.name || 'the server')));
+      if (data.description) panel.appendChild(el('p', 'welcome-description', data.description));
+      var channels = Array.isArray(data.channels) ? data.channels : [];
+      if (channels.length) {
+        panel.appendChild(el('h3', 'welcome-heading', 'Start here'));
+        var list = el('div', 'welcome-channels');
+        channels.forEach(function (channel) {
+          if (!channel || !channel.id) return;
+          var link = el('a', 'welcome-channel');
+          link.href = '/app?channel=' + encodeURIComponent(channel.id);
+          link.setAttribute('data-welcome-channel', channel.id);
+          link.appendChild(el('span', 'welcome-channel-icon', channelIcon(channel.type)));
+          var text = el('span', 'welcome-channel-text');
+          text.appendChild(el('strong', '', channel.name || 'Channel'));
+          if (channel.description) text.appendChild(el('span', 'welcome-channel-description', channel.description));
+          link.appendChild(text);
+          link.addEventListener('click', function (event) {
+            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+            var found = findChannel(channel.id);
+            if (!found || found.guild.id !== guild.id) return;
+            event.preventDefault();
+            dismissWelcomeScreen();
+            selectChannel(channel.id);
+          });
+          list.appendChild(link);
+        });
+        panel.appendChild(list);
+      }
+      var actions = el('div', 'welcome-actions');
+      var close = el('button', 'button', 'Continue to server');
+      close.type = 'button';
+      close.setAttribute('data-welcome-continue', '');
+      close.addEventListener('click', dismissWelcomeScreen);
+      actions.appendChild(close);
+      panel.appendChild(actions);
+      if (focusedChannel) {
+        var next = $all('[data-welcome-channel]', panel).find(function (node) {
+          return node.getAttribute('data-welcome-channel') === focusedChannel;
+        });
+        if (next) next.focus();
+        else panel.focus();
+      } else if (focusedContinue) {
+        close.focus();
+      } else if (focusedDialog || !wasVisible) {
+        panel.focus();
+      }
     }
 
     function renderChatLockBanner() {
@@ -10127,6 +11565,7 @@
     function closeOnboardingGate() {
       state.onboardingGate.open = false;
       renderOnboardingGate();
+      renderWelcomeScreen();
     }
 
     function openOnboardingGate() {
@@ -10191,6 +11630,15 @@
       }
     }
 
+    function focusOnboardingPanel(panel) {
+      if (panel.contains(document.activeElement)) return;
+      try {
+        panel.focus({ preventScroll: true });
+      } catch (error) {
+        panel.focus();
+      }
+    }
+
     function renderOnboardingGate() {
       var overlay = $('[data-onboarding-gate]');
       if (!overlay) return;
@@ -10238,6 +11686,7 @@
         closeButton.setAttribute('data-onboarding-dismiss', '');
         closeButton.addEventListener('click', closeOnboardingGate);
         panel.appendChild(el('div', 'onboarding-gate-actions', '')).appendChild(closeButton);
+        focusOnboardingPanel(panel);
         return;
       }
       panel.appendChild(
@@ -10345,13 +11794,7 @@
       actions.appendChild(acceptButton);
       panel.appendChild(actions);
       refreshAcceptState();
-      if (!panel.contains(document.activeElement)) {
-        try {
-          panel.focus({ preventScroll: true });
-        } catch (error) {
-          panel.focus();
-        }
-      }
+      focusOnboardingPanel(panel);
     }
 
     function updateMemberStatus(userId, status) {
@@ -10726,6 +12169,8 @@
 
     function refreshGuildFromServer(guildId, eventType, preserveDraft) {
       if (!guildId) return Promise.resolve();
+      var expectedGuild = state.guilds.find(function (guild) { return guild && guild.id === guildId; });
+      if (!expectedGuild) return Promise.resolve();
       if (state.guildRefreshPending[guildId]) {
         if (!eventType) return state.guildRefreshPending[guildId];
         return state.guildRefreshPending[guildId].then(function () {
@@ -10737,7 +12182,7 @@
           var guild = (data.guilds || []).find(function (entry) {
             return entry && entry.id === guildId;
           });
-          if (!guild) return;
+          if (!guild || state.guilds.indexOf(expectedGuild) === -1) return;
           var previous = null;
           for (var gi = 0; gi < state.guilds.length; gi += 1) {
             if (state.guilds[gi] && state.guilds[gi].id === guildId) {
@@ -10806,6 +12251,9 @@
         state.onboardingGate.loading = false;
         refreshGuildFromServer(data.guildId, data.type, true);
         return;
+      }
+      if (data.type === 'guild:welcome' && state.welcomeScreen.guildId === data.guildId) {
+        loadWelcomeScreen(data.guildId, state.welcomeScreen.userId);
       }
       if (
         data.type === 'guild:emojis' ||
@@ -11998,6 +13446,11 @@
             trapModalFocus(event, openGate);
             return;
           }
+          var openWelcome = $('[data-welcome-modal]');
+          if (openWelcome && !openWelcome.hidden) {
+            trapModalFocus(event, openWelcome);
+            return;
+          }
           var openForward = $('[data-forward-modal]');
           if (openForward && !openForward.hidden) trapModalFocus(event, openForward);
           var openInbox = $('[data-inbox-modal]');
@@ -12010,6 +13463,8 @@
         if (event.key === 'Escape') {
           var gateModal = $('[data-onboarding-gate]');
           if (gateModal && !gateModal.hidden) return;
+          var welcomeModal = $('[data-welcome-modal]');
+          if (welcomeModal && !welcomeModal.hidden) return;
           var inboxModal = $('[data-inbox-modal]');
           if (inboxModal && !inboxModal.hidden) {
             closeInbox();
@@ -12171,15 +13626,17 @@
       } catch (storageError) {
         /* storage is optional */
       }
-      if (data.appearance && data.appearance.theme) {
+      if (data.appearance && typeof data.appearance === 'object') {
         state.appearance = data.appearance;
-        applyTheme(data.appearance.theme);
       }
+      applyAppearance(state.appearance || {});
       var bootParams = new URLSearchParams(window.location.search);
       var wantedDm = bootParams.get('dm');
       var wantedView = bootParams.get('view');
       var target = pickInitialTarget();
       var wantedHangout = bootParams.get('hangout');
+      var wantedJoin = bootParams.get('join');
+      var wantedSettings = bootParams.get('settings');
       if (wantedDm) {
         state.view = 'dms';
         state.activeDmId = wantedDm;
@@ -12197,6 +13654,20 @@
         openGuildModal();
         var inviteInput = $('[data-guild-join] input[name="invite"]');
         if (inviteInput) inviteInput.value = wantedInvite;
+      }
+      if (wantedJoin) {
+        try {
+          var joinResult = await api('/api/directory/' + encodeURIComponent(wantedJoin) + '/join', {
+            method: 'POST',
+          });
+          if (joinResult && joinResult.guild && joinResult.guild.id) {
+            adoptGuild(joinResult.guild);
+            selectGuild(joinResult.guild.id);
+            renderAll();
+          }
+        } catch (joinError) {
+          pushToast(joinError.message || 'Could not join that server.', 'error');
+        }
       }
       if (state.view === 'dms') {
         await loadDms();
@@ -12239,6 +13710,7 @@
       if (!state.dmsLoaded) loadDms();
       if (!state.friendsLoaded) loadFriends();
       wireSettings();
+      if (wantedSettings) openSettings(wantedSettings);
       connectSocket();
       state.heartbeatTimer = setInterval(sendHeartbeat, 25000);
       state.lockTimer = setInterval(refreshChatLockClock, 5000);

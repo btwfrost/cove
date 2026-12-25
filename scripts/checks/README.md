@@ -67,9 +67,18 @@ local Brevo mock with preview and accept, the member onboarding gate with
 pending review and live approval, owner danger zone view, new tabs without
 staff controls for plain members, a new member leaving through the danger
 zone, onboarding screening and review approval/denial, invite rotation, a
-disposable server deleted through the danger zone, and no browser errors. Not
-checked there: webhook delivery, welcome display on join, voice-room soundboard
-socket playback, server icons/banners and mobile layout. CI's `rust` job installs
+disposable server deleted through the danger zone, and no browser errors. It
+also checks every written public page for a guest (including the bot pages), the support-to-donate
+redirect, contact form validation and signed-in send, signed-in `/` opening the
+app, and account settings on a disposable account: email change with debug
+code, recovery codes, two-factor setup and cancel, password mismatch, device
+sessions and sign-out-others, background upload/dim/remove, export link and
+account deletion. Not checked there: webhook delivery, voice-room soundboard
+socket playback, notification/sound/privacy settings, billing/plan UI,
+admin/bots/OAuth UI, 2FA enable/disable UI and mobile layout. The welcome
+screen, featured-channel navigation and dismissal across reload are checked for
+a new member. Server icon and banner upload and removal are checked along with
+preservation of an unsaved overview draft. CI's `rust` job installs
 Playwright Chromium and runs it after building `cove-server`. A local Postgres
 URL is used as-is; a remote one needs `COVE_UI_TEST=1`.
 
