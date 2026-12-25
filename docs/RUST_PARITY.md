@@ -92,7 +92,7 @@ the React app from `cove/src`.
 
 ## 4. Windows desktop: Electron (`cove/desktop`) vs Rust (`cove-desktop`)
 
-Rust desktop is Tauri 2 behind the `gui` feature, version `1.0.20`. The
+Rust desktop is Tauri 2 behind the `gui` feature, version `1.0.21`. The
 production Windows release is still Electron (`desktop/package.json`,
 `desktop/main.js`, release workflows).
 

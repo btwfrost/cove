@@ -1,15 +1,17 @@
 name: Release Rust desktop installer
 
 # Manual, guarded signing and publish workflow for the Rust Tauri desktop
-# installer. It uses repository secrets when they are configured:
-#   WINDOWS_CERTIFICATE            base64 PFX code-signing certificate
-#   WINDOWS_CERTIFICATE_PASSWORD   PFX password
+# installer. Tauri updater signing is required; Windows Authenticode signing is
+# optional. Repository secrets:
 #   TAURI_SIGNING_PRIVATE_KEY      Tauri updater signing key content (literal key string, not a path)
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD   optional key password
 #   TAURI_SIGNING_PUBLIC_KEY       Tauri updater public key (content of .key.pub)
-# With no secrets it skips the build and publish. Partial signing config fails
-# before the build. Publishing is a second explicit opt-in (publish=true) and
-# refuses to overwrite existing release assets. See docs/CODE_SIGNING.md.
+#   WINDOWS_CERTIFICATE            optional base64 PFX code-signing certificate
+#   WINDOWS_CERTIFICATE_PASSWORD   optional PFX password
+# With no Tauri signing secrets it skips the build and publish. Partial signing
+# config fails before the build. Publishing is a second explicit opt-in
+# (publish=true) and refuses to overwrite existing release assets. See
+# docs/CODE_SIGNING.md.
 
 on:
   workflow_dispatch:
@@ -19,7 +21,7 @@ on:
         required: true
         type: string
       publish:
-        description: 'Upload the signed installer, latest.yml and .sig to the release'
+        description: 'Upload the release installer, latest.yml and .sig to the release'
         required: true
         default: 'false'
         type: choice
@@ -73,13 +75,13 @@ jobs:
           if ($updaterSigning -and -not $updaterPublicKey) {
             throw 'TAURI_SIGNING_PUBLIC_KEY is required when TAURI_SIGNING_PRIVATE_KEY is set.'
           }
-          if ($windowsSigning -ne $updaterSigning) {
-            throw 'Signing is partially configured. Set the Windows Authenticode pair (WINDOWS_CERTIFICATE, WINDOWS_CERTIFICATE_PASSWORD) and Tauri updater signing (TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PUBLIC_KEY, optional TAURI_SIGNING_PRIVATE_KEY_PASSWORD), or set none of them.'
+          if ($windowsSigning -and -not $updaterSigning) {
+            throw 'TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PUBLIC_KEY are required for a release build.'
           }
 
-          if (-not $windowsSigning) {
+          if (-not $updaterSigning) {
             Add-Content -Path $env:GITHUB_OUTPUT -Value "ready=false" -Encoding utf8
-            Write-Host "Signing secrets are not configured; skipping the signed build and publish."
+            Write-Host "Tauri updater signing secrets are not configured; skipping the release build and publish."
             exit 0
           }
 
@@ -93,9 +95,12 @@ jobs:
             throw "Release tag '$tag' does not match v$version in tauri.conf.json. Bump the desktop version before signing a release."
           }
 
+          if ($windowsSigning) { $windowsSignedValue = 'true' } else { $windowsSignedValue = 'false' }
+          if ($windowsSigning) { $authenticode = 'enabled' } else { $authenticode = 'not configured' }
           Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version" -Encoding utf8
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "windows_signed=$windowsSignedValue" -Encoding utf8
           Add-Content -Path $env:GITHUB_OUTPUT -Value "ready=true" -Encoding utf8
-          Write-Host "Signing secrets are configured for Cove $version; tag $tag."
+          Write-Host "Tauri updater signing is configured for Cove $version; tag $tag. Windows Authenticode: $authenticode."
 
       - name: Report skipped release build
         if: steps.guard.outputs.ready != 'true'
@@ -104,8 +109,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
           PUBLISH_INPUT: ${{ inputs.publish }}
         run: |
-          Write-Host "No signed installer was built or published. Add the signing secrets, then run this workflow again with tag $env:RELEASE_TAG and publish=$env:PUBLISH_INPUT."
-          Write-Host "See docs/CODE_SIGNING.md for the Rust desktop signing setup."
+          Write-Host "No release installer was built or published. Add TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PUBLIC_KEY, then run this workflow again with tag $env:RELEASE_TAG and publish=$env:PUBLISH_INPUT."
+          Write-Host "Windows Authenticode signing is optional. See docs/CODE_SIGNING.md for the Tauri updater signing setup."
 
       - uses: actions/setup-node@v4
         if: steps.guard.outputs.ready == 'true'
@@ -135,7 +140,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'cargo test failed' }
 
       - name: Import Windows signing certificate and write Tauri override
-        if: steps.guard.outputs.ready == 'true'
+        if: steps.guard.outputs.ready == 'true' && steps.guard.outputs.windows_signed == 'true'
         id: certificate
         shell: pwsh
         env:
@@ -170,15 +175,19 @@ jobs:
             if (Test-Path $pfxPath) { Remove-Item -Path $pfxPath -Force }
           }
 
-      - name: Build Authenticode-signed NSIS installer
+      - name: Build NSIS installer
         if: steps.guard.outputs.ready == 'true'
         working-directory: rust/crates/cove-desktop
         shell: pwsh
         env:
           TAURI_CONFIG_PATH: ${{ steps.certificate.outputs.config_path }}
         run: |
-          npx --yes @tauri-apps/cli@2 build --features gui --bundles nsis --config "$env:TAURI_CONFIG_PATH"
-          if ($LASTEXITCODE -ne 0) { throw 'Tauri signed build failed' }
+          if ($env:TAURI_CONFIG_PATH) {
+            npx --yes @tauri-apps/cli@2 build --features gui --bundles nsis --config "$env:TAURI_CONFIG_PATH"
+          } else {
+            npx --yes @tauri-apps/cli@2 build --features gui --bundles nsis
+          }
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri build failed' }
 
       - name: Smoke built desktop exe
         if: steps.guard.outputs.ready == 'true'
@@ -212,15 +221,20 @@ jobs:
         shell: pwsh
         env:
           VERSION: ${{ steps.guard.outputs.version }}
+          WINDOWS_SIGNED: ${{ steps.guard.outputs.windows_signed }}
           TAURI_SIGNING_PUBLIC_KEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
         run: |
           $installer = "rust/target/release/bundle/nsis/Cove-$env:VERSION-setup.exe"
-          if (-not (Test-Path $installer)) { throw "Signed installer is missing: $installer" }
-          $signature = Get-AuthenticodeSignature -FilePath $installer
-          if ($signature.Status -ne 'Valid') {
-            throw "Authenticode check failed for $installer ($($signature.Status))"
+          if (-not (Test-Path $installer)) { throw "Release installer is missing: $installer" }
+          if ($env:WINDOWS_SIGNED -eq 'true') {
+            $signature = Get-AuthenticodeSignature -FilePath $installer
+            if ($signature.Status -ne 'Valid') {
+              throw "Authenticode check failed for $installer ($($signature.Status))"
+            }
+            Write-Host "Installer Authenticode: $($signature.Status)"
+          } else {
+            Write-Host 'Windows Authenticode signing is not configured; skipping the Authenticode check.'
           }
-          Write-Host "Installer Authenticode: $($signature.Status)"
 
           $signaturePath = "$installer.sig"
           if (-not (Test-Path $signaturePath) -or (Get-Item $signaturePath).Length -eq 0) {
@@ -235,11 +249,11 @@ jobs:
           $expected = $match.Matches[0].Groups[1].Value.Trim()
           $actual = [Convert]::ToBase64String([Security.Cryptography.SHA512]::Create().ComputeHash([IO.File]::ReadAllBytes((Resolve-Path $installer).Path)))
           if ($expected -ne $actual) {
-            throw 'latest.yml SHA-512 does not match the signed installer.'
+            throw 'latest.yml SHA-512 does not match the release installer.'
           }
-          Write-Host 'Tauri signature and latest.yml SHA-512 match the signed installer.'
+          Write-Host 'Tauri signature and latest.yml SHA-512 match the release installer.'
 
-      - name: Upload signed installer
+      - name: Upload updater-signed installer
         if: steps.guard.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
@@ -251,7 +265,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Publish signed release files
+      - name: Publish release files
         if: steps.guard.outputs.ready == 'true' && inputs.publish == 'true'
         shell: pwsh
         env:
@@ -276,7 +290,7 @@ jobs:
 
           gh release upload $releaseTag $installer $signature $feed
           if ($LASTEXITCODE -ne 0) { throw "Uploading signed assets to release $releaseTag failed." }
-          Write-Host "Published signed Cove $env:VERSION to release $releaseTag."
+          Write-Host "Published Cove $env:VERSION with a verified Tauri updater signature to release $releaseTag."
 
       - name: Report unpublished build
         if: steps.guard.outputs.ready == 'true' && inputs.publish != 'true'
@@ -285,4 +299,4 @@ jobs:
           VERSION: ${{ steps.guard.outputs.version }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          Write-Host "Signed Cove $env:VERSION was built, checked and uploaded as the workflow artifact only. Run again with publish=true to upload it to release $env:RELEASE_TAG."
+          Write-Host "Cove $env:VERSION was built, checked and uploaded as the workflow artifact only. Run again with publish=true to upload it to release $env:RELEASE_TAG."

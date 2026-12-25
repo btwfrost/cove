@@ -1,6 +1,6 @@
 [package]
 name = "cove-desktop"
-version = "1.0.20"
+version = "1.0.21"
 edition = "2021"
 license = "MIT"
 description = "Cove for Windows, ported from the Electron desktop shell to Rust and Tauri."

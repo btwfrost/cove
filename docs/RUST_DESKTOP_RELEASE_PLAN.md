@@ -5,7 +5,7 @@ Updated: 25 December 2026.
 Status: **not a full replacement yet**. Production Windows builds still use
 Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
 `desktop-release.yml`). Rust `cove-desktop` is a Tauri 2 shell at version
-`1.0.20` behind the `gui` feature.
+`1.0.21` behind the `gui` feature.
 
 ## What exists now
 
@@ -48,21 +48,20 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
 - `.github/workflows/rust-desktop-release.yml` is the manual guarded signing and
   publish workflow. It checks out the input tag; with signing secrets configured
   it requires the tag to contain the Rust desktop crate and equal
-  `v<version>`. With no signing secrets it skips the build and publish; a
-  partial set fails before the build, including a Tauri private key without
-  `TAURI_SIGNING_PUBLIC_KEY`. With `WINDOWS_CERTIFICATE`,
-  `WINDOWS_CERTIFICATE_PASSWORD`, `TAURI_SIGNING_PRIVATE_KEY`,
+  `v<version>`. With no Tauri updater signing secrets it skips the build and
+  publish; a partial set fails before the build, including a Tauri private key
+  without `TAURI_SIGNING_PUBLIC_KEY`. With `TAURI_SIGNING_PRIVATE_KEY`,
   `TAURI_SIGNING_PUBLIC_KEY` and optional `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
-  it imports the PFX, builds the NSIS installer with Authenticode signing and a
-  timestamp, runs the desktop smoke checks, prepares the renamed installer and
-  `latest.yml`, signs the installer with `tauri signer sign --app-version`,
-  verifies the Tauri `.sig` cryptographically with the public key and checks its
-  signed file name and app version (`examples/verify-tauri-signature.rs` using
-  `minisign-verify`), checks the installer Authenticode signature and the
-  `latest.yml` SHA-512, and uploads the signed files as an artifact.
-  `publish=true` is a second opt-in; it uploads
-  `Cove-<version>-setup.exe`, `Cove-<version>-setup.exe.sig` and `latest.yml` to
-  the existing release and refuses to overwrite matching assets.
+  it builds the NSIS installer, runs the desktop smoke checks, prepares the
+  renamed installer and `latest.yml`, signs the installer with
+  `tauri signer sign --app-version`, verifies the Tauri `.sig` cryptographically
+  with the public key and checks its signed file name and app version
+  (`examples/verify-tauri-signature.rs` using `minisign-verify`), checks the
+  `latest.yml` SHA-512, and uploads the files as an artifact. Optional
+  `WINDOWS_CERTIFICATE` and `WINDOWS_CERTIFICATE_PASSWORD` add Authenticode
+  signing and an Authenticode check. `publish=true` is a second opt-in; it
+  uploads `Cove-<version>-setup.exe`, `Cove-<version>-setup.exe.sig` and
+  `latest.yml` to the existing release and refuses to overwrite matching assets.
 - `.github/workflows/rust-desktop-windows.yml` runs format, clippy,
   `cargo test -p cove-desktop --features gui`, builds the NSIS installer with
   `npx --yes @tauri-apps/cli@2 build --features gui --bundles nsis`, runs the
