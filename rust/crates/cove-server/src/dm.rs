@@ -3078,6 +3078,92 @@ pub(crate) async fn decline_call(
         Ok(None) => return error(StatusCode::NOT_FOUND, "Conversation not found."),
         Err(db_error) => return db_fail(db_error, "dm lookup"),
     };
+    // Ignoring a ring is a missed call. Record it once while a caller is
+    // still in the room, using the caller seat start so the 30 second timeout
+    // or a caller hang-up cannot add a duplicate row later.
+    let room_id = format!("dm:{}", dm.id);
+    let present = crate::realtime_bridge::room_members_all(&state, &room_id).await;
+    if !present.iter().any(|id| id == &user_id) {
+        let caller_id = if dm.is_group {
+            present.iter().find(|id| *id != &user_id).cloned()
+        } else {
+            other_member(&dm, &user_id)
+                .or_else(|| present.iter().find(|id| *id != &user_id).cloned())
+        };
+        if let Some(caller_id) = caller_id {
+            if present.iter().any(|id| id == &caller_id) {
+                if let Ok(Some(caller)) = user_json(&pool, &caller_id).await {
+                    let since = state
+                        .realtime_hub()
+                        .voice_snapshot_all(true)
+                        .await
+                        .into_iter()
+                        .find(|entry| {
+                            entry.get("channelId").and_then(Value::as_str) == Some(room_id.as_str())
+                                && entry.get("userId").and_then(Value::as_str)
+                                    == Some(caller_id.as_str())
+                        })
+                        .and_then(|entry| entry.get("joinedAt").and_then(Value::as_i64))
+                        .unwrap_or(0);
+                    let at = now_ms();
+                    let recent: Option<i32> = if since > 0 {
+                        sqlx::query_scalar(
+                            "SELECT 1 FROM dm_missed_calls
+                              WHERE dm_id = $1 AND user_id = $2 AND caller_id = $3 AND created_at >= $4
+                              LIMIT 1",
+                        )
+                        .bind(&dm.id)
+                        .bind(&user_id)
+                        .bind(&caller_id)
+                        .bind(since)
+                        .fetch_optional(&pool)
+                        .await
+                        .unwrap_or(None)
+                    } else {
+                        None
+                    };
+                    if recent.is_none() {
+                        let id = Uuid::new_v4().to_string();
+                        let inserted = sqlx::query(
+                            "INSERT INTO dm_missed_calls (id, dm_id, user_id, caller_id, created_at)
+                             VALUES ($1, $2, $3, $4, $5)",
+                        )
+                        .bind(&id)
+                        .bind(&dm.id)
+                        .bind(&user_id)
+                        .bind(&caller_id)
+                        .bind(at as i64)
+                        .execute(&pool)
+                        .await;
+                        if inserted.is_ok() {
+                            let _ = sqlx::query(
+                                "DELETE FROM dm_missed_calls WHERE user_id = $1 AND created_at < $2",
+                            )
+                            .bind(&user_id)
+                            .bind((at as i64) - 7 * 24 * 60 * 60_000)
+                            .execute(&pool)
+                            .await;
+                            crate::realtime_bridge::send_to_user(
+                                &state,
+                                &user_id,
+                                &json!({
+                                    "type": "dm:missed",
+                                    "dmId": dm.id,
+                                    "group": dm.is_group,
+                                    "missed": {
+                                        "id": id,
+                                        "dmId": dm.id,
+                                        "createdAt": at,
+                                        "caller": caller,
+                                    },
+                                }),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
     if dm.is_group {
         crate::realtime_bridge::send_to_user(
             &state,

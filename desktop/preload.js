@@ -50,4 +50,16 @@ contextBridge.exposeInMainWorld('coveDesktop', {
     ipcRenderer.on('cove:notice-click', listener);
     return () => ipcRenderer.removeListener('cove:notice-click', listener);
   },
+  onNoticeAction: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, payload) => {
+      try {
+        callback(String(payload?.id ?? ''), String(payload?.action ?? ''));
+      } catch {
+        /* a page error must not break the bridge */
+      }
+    };
+    ipcRenderer.on('cove:notice-action', listener);
+    return () => ipcRenderer.removeListener('cove:notice-action', listener);
+  },
 });

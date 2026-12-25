@@ -857,29 +857,33 @@ function registerNotifyBridge() {
     }
   });
 
-  // The buttons on a call popup run the same action as clicking a notice.
+  // The buttons on a call popup run Accept, Decline or Open in the page.
   ipcMain.on('cove:call-popup-action', (event, action) => {
     for (const [id, entry] of callPopups) {
       if (!entry.win || entry.win.isDestroyed() || entry.win.webContents !== event.sender) {
         continue;
       }
-      if (action === 'open') {
+      if (action === 'dismiss') {
         closeCallPopup(id);
-        showMainWindow();
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          const tellPage = () => {
-            if (mainWindow && !mainWindow.isDestroyed()) {
-              mainWindow.webContents.send('cove:notice-click', id);
-            }
-          };
-          if (mainWindow.webContents.isLoading()) {
-            mainWindow.webContents.once('did-finish-load', tellPage);
-          } else {
-            tellPage();
+        return;
+      }
+      if (action !== 'open' && action !== 'accept' && action !== 'decline') {
+        closeCallPopup(id);
+        return;
+      }
+      closeCallPopup(id);
+      if (action === 'open' || action === 'accept') showMainWindow();
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        const tellPage = () => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('cove:notice-action', { id, action });
           }
+        };
+        if (mainWindow.webContents.isLoading()) {
+          mainWindow.webContents.once('did-finish-load', tellPage);
+        } else {
+          tellPage();
         }
-      } else {
-        closeCallPopup(id);
       }
       return;
     }

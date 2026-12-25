@@ -355,6 +355,18 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
                   minute: '2-digit',
                 })}
               </span>
+              {!inCall && !dialing && !requestPending ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMissed((list) => list.filter((item) => item.id !== entry.id));
+                    toggleCall();
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-ink-600 px-2 py-1 text-[11px] font-medium text-slate-200 transition hover:border-tide-400 hover:text-white"
+                >
+                  <Phone size={11} /> Call back
+                </button>
+              ) : null}
               <button
                 type="button"
                 aria-label="Dismiss missed call"

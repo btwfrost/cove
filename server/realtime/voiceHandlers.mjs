@@ -20,7 +20,7 @@ import {
 } from '../rooms.mjs';
 import { MESSAGE_WINDOW_MS } from './state.mjs';
 import { announce, endCallIfEmpty, isDmRoom, roomContext, syncCallActive } from './roomAccess.mjs';
-import { ringCallTargets } from './callRing.mjs';
+import { cancelRingOnLeave, markCallAnswered, ringCallTargets } from './callRing.mjs';
 import { admitVoice } from './voiceAdmission.mjs';
 import { updateSfuParticipant } from '../sfuAdmin.mjs';
 
@@ -202,6 +202,7 @@ export function createVoiceHandlers({ user, userId }) {
 
     await syncCallActive(roomId);
     if (access.dm) {
+      markCallAnswered(roomId, userId);
       const roomNow = await roomMembersAll(roomId);
       // A first caller rings the group. A later joiner does not ring the
       // members already in the call, and a one to one call still rings
@@ -219,7 +220,12 @@ export function createVoiceHandlers({ user, userId }) {
 
   async function leave(msg) {
     const roomId = String(msg.channelId ?? '');
-    if (!(await roomMembersAll(roomId)).includes(userId)) return;
+    const present = await roomMembersAll(roomId);
+    if (!present.includes(userId)) return;
+    const context = await roomContext(roomId, userId);
+    if (context?.dm && !context.timeout) {
+      await cancelRingOnLeave({ roomId, dm: context.dm, user, present });
+    }
     leaveRoom(roomId, userId);
     forgetRemoteVoice();
     await announce(roomId, { type: 'voice:leave', channelId: roomId, userId });

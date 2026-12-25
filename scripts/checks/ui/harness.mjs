@@ -243,11 +243,17 @@ async function cleanup(account) {
         let loginOk = login.status === 200;
         if (login.body?.challenge && account.totpSecret) {
           const { codeFor } = await import('../../../server/totp.mjs');
-          const two = await api(account.context, 'POST', '/api/auth/2fa', {
-            challenge: login.body.challenge,
-            code: codeFor(account.totpSecret),
-          });
-          loginOk = two.status === 200;
+          const codes = [codeFor(account.totpSecret), ...(account.totpRecoveryCodes ?? [])];
+          for (const code of codes) {
+            const two = await api(account.context, 'POST', '/api/auth/2fa', {
+              challenge: login.body.challenge,
+              code,
+            });
+            if (two.status === 200) {
+              loginOk = true;
+              break;
+            }
+          }
         }
         if (loginOk) {
           password = candidate;

@@ -1243,6 +1243,18 @@ body[data-theme="glass"] { --bg-rail: #0b1017; --bg-sidebar: #121a24; --bg-chat:
 .call-banner .call-text { font-size: 13px; color: var(--text); }
 .call-banner .call-actions { display: flex; gap: 6px; }
 .call-banner .button { padding: 5px 10px; font-size: 12px; }
+.dm-missed-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 18px 0; }
+.dm-missed-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid rgba(239, 107, 115, 0.28);
+  border-radius: 9px;
+  background: rgba(239, 107, 115, 0.08);
+}
+.dm-missed-text { flex: 1; min-width: 0; font-size: 12px; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dm-missed-row .button { padding: 3px 8px; font-size: 11px; }
 
 .voice-panel {
   margin: 10px 18px 0;

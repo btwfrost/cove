@@ -1,11 +1,132 @@
 // Ring targets for a new DM or group call, plus the missed-call timer.
 
 import crypto from 'node:crypto';
-import { all, run } from '../db.mjs';
+import { all, one, run } from '../db.mjs';
 import { hasSockets, sendToUser } from '../hub.mjs';
 import { notifyUser } from '../push.mjs';
 import { roomMembersAll, roomSnapshotAll } from '../rooms.mjs';
+import { otherMember } from '../dm.mjs';
 import { RING_TIMEOUT_MS } from './state.mjs';
+
+// Calls rung on this machine, keyed by room and caller. The timer records a
+// missed call at 30 seconds, and a caller who hangs up first records it early.
+const activeRings = new Map();
+
+function ringKey(roomId, userId) {
+  return `${roomId}:${userId}`;
+}
+
+function callerView(user) {
+  const username = user.username || '';
+  return {
+    id: user.id,
+    username,
+    displayName: user.displayName || username || 'Someone',
+    avatarColor: user.avatarColor || '#5865f2',
+    avatarUrl: user.avatarUrl ?? null,
+  };
+}
+
+/**
+ * Stores one missed-call row for each target that has not been recorded since
+ * the call started, then tells that person. The time check stops a decline, a
+ * cancel and the 30 second timeout from writing the same missed call twice.
+ */
+export async function recordMissedCalls({ dm, targets, caller, since = 0 }) {
+  const dmId = dm.id;
+  const callerId = caller.id;
+  const wanted = [...new Set((targets || []).filter((id) => id && id !== callerId))];
+  if (!wanted.length) return [];
+  const memberRows = await all(
+    'SELECT user_id FROM dm_members WHERE dm_id = $1 AND user_id = ANY($2::text[])',
+    [dmId, wanted],
+  );
+  const members = new Set(memberRows.map((row) => row.user_id));
+  if (dm.user_a) members.add(dm.user_a);
+  if (dm.user_b) members.add(dm.user_b);
+  const view = callerView(caller);
+  const at = Date.now();
+  const recorded = [];
+  // Write every row before telling anyone, so a reader woken by one event
+  // cannot miss a row still being inserted for another member.
+  for (const targetId of wanted) {
+    if (!members.has(targetId)) continue;
+    if (since > 0) {
+      const recent = await one(
+        `SELECT id FROM dm_missed_calls
+          WHERE dm_id = $1 AND user_id = $2 AND caller_id = $3 AND created_at >= $4
+          LIMIT 1`,
+        [dmId, targetId, callerId, since],
+      );
+      if (recent) continue;
+    }
+    const id = crypto.randomUUID();
+    await run(
+      'INSERT INTO dm_missed_calls (id, dm_id, user_id, caller_id, created_at) VALUES ($1, $2, $3, $4, $5)',
+      [id, dmId, targetId, callerId, at],
+    );
+    await run('DELETE FROM dm_missed_calls WHERE user_id = $1 AND created_at < $2', [
+      targetId,
+      at - 7 * 24 * 60 * 60_000,
+    ]);
+    recorded.push({ targetId, id });
+  }
+  for (const { targetId, id } of recorded) {
+    sendToUser(targetId, {
+      type: 'dm:missed',
+      dmId,
+      group: Boolean(dm.is_group),
+      missed: {
+        id,
+        dmId,
+        createdAt: at,
+        caller: view,
+      },
+    });
+  }
+  return recorded;
+}
+
+/** A target joined the call, so a later caller hang-up is not a missed call. */
+export function markCallAnswered(roomId, userId) {
+  for (const entry of activeRings.values()) {
+    if (entry.roomId === roomId && entry.userId !== userId) entry.answered = true;
+  }
+}
+
+/**
+ * The caller left before the ring ran out. Record the missed call for every
+ * target that is still absent and stop the 30 second timer.
+ */
+export async function cancelRingOnLeave({ roomId, dm, user, present = [] }) {
+  if (!dm) return false;
+  const key = ringKey(roomId, user.id);
+  const entry = activeRings.get(key);
+  let targets;
+  let since = 0;
+  if (entry) {
+    activeRings.delete(key);
+    clearTimeout(entry.timer);
+    if (entry.answered) return true;
+    targets = entry.targets;
+    since = entry.since;
+  } else {
+    // A reconnect can move the caller to another machine without the timer.
+    // Only a direct call with the caller alone is safe to record here.
+    if (dm.is_group) return false;
+    if (present.some((id) => id !== user.id)) return false;
+    targets = [otherMember(dm, user.id)].filter(Boolean);
+    const seat = (await roomSnapshotAll(true).catch(() => [])).find(
+      (item) => item.channelId === roomId && item.userId === user.id,
+    );
+    since = Number(seat?.joinedAt) || 0;
+  }
+  const here = new Set(present);
+  const absent = (targets || []).filter((id) => id && id !== user.id && !here.has(id));
+  if (!absent.length) return true;
+  await recordMissedCalls({ dm, targets: absent, caller: user, since });
+  return true;
+}
 
 /**
  * Ring the people who can answer this call. The server starts a timer, and
@@ -54,7 +175,18 @@ export async function ringCallTargets({ roomId, dm, targets, user }) {
       (entry) => entry.channelId === roomId && entry.userId === userId,
     );
     const ringJoinedAt = Number(callerSeat?.joinedAt) || 0;
+    const key = ringKey(roomId, userId);
+    const entry = {
+      roomId,
+      userId,
+      dm,
+      targets: [...targets],
+      since: ringJoinedAt,
+      answered: false,
+      timer: null,
+    };
     const timer = setTimeout(async () => {
+      if (activeRings.get(key) === entry) activeRings.delete(key);
       try {
         const present = await roomMembersAll(roomId);
         // The caller ended the call before the ring ran out.
@@ -70,48 +202,7 @@ export async function ringCallTargets({ roomId, dm, targets, user }) {
         const stillThere = new Set(present);
         const absent = targets.filter((id) => !stillThere.has(id));
         if (absent.length === 0) return;
-        const memberRows = await all(
-          'SELECT user_id FROM dm_members WHERE dm_id = $1 AND user_id = ANY($2::text[])',
-          [dmId, absent],
-        );
-        const members = new Set(memberRows.map((row) => row.user_id));
-        const at = Date.now();
-        // Write every missed-call row before telling anyone, so a reader woken
-        // by one member's event cannot miss a row still being inserted for
-        // another member.
-        const recorded = [];
-        for (const targetId of absent) {
-          if (!members.has(targetId)) continue;
-          const id = crypto.randomUUID();
-          await run(
-            'INSERT INTO dm_missed_calls (id, dm_id, user_id, caller_id, created_at) VALUES ($1, $2, $3, $4, $5)',
-            [id, dmId, targetId, userId, at],
-          );
-          await run('DELETE FROM dm_missed_calls WHERE user_id = $1 AND created_at < $2', [
-            targetId,
-            at - 7 * 24 * 60 * 60_000,
-          ]);
-          recorded.push({ targetId, id });
-        }
-        for (const { targetId, id } of recorded) {
-          sendToUser(targetId, {
-            type: 'dm:missed',
-            dmId,
-            group: Boolean(dm.is_group),
-            missed: {
-              id,
-              dmId,
-              createdAt: at,
-              caller: {
-                id: userId,
-                username: user.username,
-                displayName: user.displayName || user.username,
-                avatarColor: user.avatarColor ?? '#5865f2',
-                avatarUrl: user.avatarUrl ?? null,
-              },
-            },
-          });
-        }
+        await recordMissedCalls({ dm, targets: absent, caller: user, since: ringJoinedAt });
         if (!dm.is_group) {
           // End the unanswered one to one call for both people, so the caller
           // stops ringing and a reload cannot restore a dead ring.
@@ -131,5 +222,7 @@ export async function ringCallTargets({ roomId, dm, targets, user }) {
       }
     }, RING_TIMEOUT_MS);
     timer.unref?.();
+    entry.timer = timer;
+    activeRings.set(key, entry);
   }
 }

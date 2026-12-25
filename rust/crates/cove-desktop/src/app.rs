@@ -49,6 +49,7 @@ pub struct DesktopState {
     tray_hint_shown: AtomicBool,
     last_update_check: AtomicU64,
     pending_notice_clicks: Mutex<Vec<String>>,
+    pending_notice_actions: Mutex<Vec<(String, String)>>,
     splash_opened: Mutex<Option<Instant>>,
     popups: Mutex<Vec<CallPopupEntry>>,
     popup_seq: AtomicU64,
@@ -73,6 +74,7 @@ impl DesktopState {
             tray_hint_shown: AtomicBool::new(false),
             last_update_check: AtomicU64::new(0),
             pending_notice_clicks: Mutex::new(Vec::new()),
+            pending_notice_actions: Mutex::new(Vec::new()),
             splash_opened: Mutex::new(None),
             popups: Mutex::new(Vec::new()),
             popup_seq: AtomicU64::new(0),
@@ -122,7 +124,7 @@ fn log_failure(app: &tauri::AppHandle, what: &str, error: &str) {
 /* ------------------------------------------------------------ injected bridges */
 
 fn desktop_bridge_script(version: &str) -> String {
-    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.24\"".into());
+    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.26\"".into());
     format!(
         r#"(function () {{
   'use strict';
@@ -176,6 +178,26 @@ fn desktop_bridge_script(version: &str) -> String {
             }}
           }});
         }};
+      }},
+      onNoticeAction: function (callback) {{
+        if (typeof callback !== 'function') return function () {{}};
+        var api = tauri();
+        if (!api || typeof api.transformCallback !== 'function') return function () {{}};
+        var handler = api.transformCallback(function (event) {{
+          var payload = event && event.payload !== undefined ? event.payload : {{}};
+          try {{ callback(String(payload.id !== undefined ? payload.id : ''), String(payload.action !== undefined ? payload.action : '')); }}
+          catch (e) {{}}
+        }});
+        var pending = invoke('plugin:event|listen', {{
+          event: 'cove-notice-action', target: {{ kind: 'Any' }}, handler: handler
+        }}).catch(function () {{ return null; }});
+        return function () {{
+          pending.then(function (id) {{
+            if (id !== null && id !== undefined) {{
+              invoke('plugin:event|unlisten', {{ event: 'cove-notice-action', eventId: id }}).catch(function () {{}});
+            }}
+          }});
+        }};
       }}
     }}
   }});
@@ -204,7 +226,7 @@ fn desktop_bridge_script(version: &str) -> String {
 }
 
 fn login_bridge_script(config: &DesktopConfig) -> String {
-    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.24\"".into());
+    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.26\"".into());
     let site = serde_json::to_string(&config.origin).unwrap_or_else(|_| "\"\"".into());
     format!(
         r#"(function () {{
@@ -274,6 +296,8 @@ fn popup_bridge_script(id: &str, title: &str, body: &str) -> String {
   Object.defineProperty(window, 'coveCallPopup', {{
     value: {{
       open: function () {{ invoke('cove_call_popup_action', {{ popupId: popupId, action: 'open' }}).catch(function () {{}}); }},
+      accept: function () {{ invoke('cove_call_popup_action', {{ popupId: popupId, action: 'accept' }}).catch(function () {{}}); }},
+      decline: function () {{ invoke('cove_call_popup_action', {{ popupId: popupId, action: 'decline' }}).catch(function () {{}}); }},
       dismiss: function () {{ invoke('cove_call_popup_action', {{ popupId: popupId, action: 'dismiss' }}).catch(function () {{}}); }}
     }}
   }});
@@ -344,6 +368,20 @@ fn flush_notice_clicks(app: &tauri::AppHandle) {
     for id in pending {
         let _ = app.emit_to(EventTarget::webview_window("main"), "cove-notice-click", id);
     }
+    let actions: Vec<(String, String)> = {
+        let mut queue = state
+            .pending_notice_actions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        queue.drain(..).collect()
+    };
+    for (id, action) in actions {
+        let _ = app.emit_to(
+            EventTarget::webview_window("main"),
+            "cove-notice-action",
+            serde_json::json!({ "id": id, "action": action }),
+        );
+    }
 }
 
 /// Marks the main page ready and releases any notice clicks that arrived while
@@ -367,6 +405,29 @@ fn deliver_notice_click(app: &tauri::AppHandle, id: &str) {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         push_pending_notice_click(&mut queue, id);
+    }
+}
+
+fn deliver_notice_action(app: &tauri::AppHandle, id: &str, action: &str) {
+    let state = app.state::<DesktopState>();
+    if notice_click_can_emit(
+        state.main_ready.load(Ordering::SeqCst),
+        state.main_loaded.load(Ordering::SeqCst),
+    ) {
+        let _ = app.emit_to(
+            EventTarget::webview_window("main"),
+            "cove-notice-action",
+            serde_json::json!({ "id": id, "action": action }),
+        );
+    } else {
+        let mut queue = state
+            .pending_notice_actions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if queue.len() >= MAX_PENDING_NOTICE_CLICKS {
+            queue.remove(0);
+        }
+        queue.push((id.to_string(), action.to_string()));
     }
 }
 
@@ -1792,10 +1853,16 @@ async fn cove_call_popup_action(
         return false;
     };
     close_popup_by_id(&app, &entry.id);
-    if action == "open" {
-        show_main(&app);
-        deliver_notice_click(&app, &entry.id);
+    if action == "dismiss" {
+        return true;
     }
+    if action != "open" && action != "accept" && action != "decline" {
+        return true;
+    }
+    if action == "open" || action == "accept" {
+        show_main(&app);
+    }
+    deliver_notice_action(&app, &entry.id, &action);
     true
 }
 

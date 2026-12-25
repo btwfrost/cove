@@ -153,6 +153,8 @@ export async function runSocial(ctx) {
 
   /* ---------------------------------------------------------- two factor */
 
+  const totpStep = 30_000;
+  const totpAt = Date.now();
   const setup = await alice.request('POST', '/2fa/setup', { password: 'cove-test-123' });
   check(
     'two factor setup returns a secret and codes',
@@ -165,7 +167,9 @@ export async function runSocial(ctx) {
   const wrongEnable = await alice.request('POST', '/2fa/enable', { code: '000000' });
   check('two factor enable refuses a wrong code', wrongEnable.status === 400);
 
-  const enable = await alice.request('POST', '/2fa/enable', { code: codeFor(setup.data.secret) });
+  const enable = await alice.request('POST', '/2fa/enable', {
+    code: codeFor(setup.data.secret, totpAt),
+  });
   check('two factor turns on', enable.status === 200 && enable.data.twoFactorEnabled === true);
 
   const challengeLogin = await fetch(`${base}/api/auth/login`, {
@@ -197,7 +201,10 @@ export async function runSocial(ctx) {
   const goodSecond = await fetch(`${base}/api/auth/2fa`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ challenge: challengeBody.challenge, code: codeFor(setup.data.secret) }),
+    body: JSON.stringify({
+      challenge: challengeBody.challenge,
+      code: codeFor(setup.data.secret, totpAt + totpStep),
+    }),
   });
   check(
     'a correct second factor signs in',
@@ -251,7 +258,7 @@ export async function runSocial(ctx) {
 
   const disable = await alice.request('POST', '/2fa/disable', {
     password: 'cove-test-123',
-    code: codeFor(setup.data.secret),
+    code: setup.data.recoveryCodes[1] ?? setup.data.recoveryCodes[0],
   });
   check(
     'two factor can be turned off',

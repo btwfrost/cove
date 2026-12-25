@@ -228,7 +228,11 @@ export async function checkAuthFlows(ctx) {
     (await visible(page.getByText(recoveryCode, { exact: true }), 10000));
   note(recoveryShown, 'two-factor setup shows recovery codes');
 
-  await page.getByLabel('3. Type the 6-digit code from the app').fill(codeFor(setupBody.secret));
+  const totpAt = Date.now();
+  account.totpRecoveryCodes = Array.isArray(setupBody.recoveryCodes)
+    ? setupBody.recoveryCodes.slice(1)
+    : [];
+  await page.getByLabel('3. Type the 6-digit code from the app').fill(codeFor(setupBody.secret, totpAt));
   const enableResponsePromise = page
     .waitForResponse(
       (response) =>
@@ -276,7 +280,7 @@ export async function checkAuthFlows(ctx) {
     skip('two-factor code sign-in', 'the two-factor challenge did not open');
     return;
   }
-  await page.getByLabel('Authentication code').fill(codeFor(setupBody.secret));
+  await page.getByLabel('Authentication code').fill(codeFor(setupBody.secret, totpAt + 30_000));
   const twoResponsePromise = page
     .waitForResponse(
       (response) =>
@@ -306,7 +310,9 @@ export async function checkAuthFlows(ctx) {
     if (offShown) {
       await offButton.click();
       await page.getByLabel('Your password').fill(AUTH_PASSWORD);
-      await page.getByLabel('6-digit code or recovery code').fill(codeFor(setupBody.secret));
+      await page
+        .getByLabel('6-digit code or recovery code')
+        .fill(account.totpRecoveryCodes[0] ?? codeFor(setupBody.secret));
       const disableResponsePromise = page
         .waitForResponse(
           (response) =>

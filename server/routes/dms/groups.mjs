@@ -2,8 +2,11 @@ import crypto from 'node:crypto';
 import { one, run, tx } from '../../db.mjs';
 import { hasSockets, sendToUser } from '../../hub.mjs';
 import { notifyUser } from '../../push.mjs';
+import { publicUser } from '../../public.mjs';
 import { areFriends, isBlockedEither } from '../../friends.mjs';
-import { dmById, dmForUser, dmMemberIds, dmPayload } from '../../dm.mjs';
+import { dmById, dmForUser, dmMemberIds, dmPayload, otherMember } from '../../dm.mjs';
+import { roomMembersAll, roomSnapshotAll } from '../../rooms.mjs';
+import { recordMissedCalls } from '../../realtime/callRing.mjs';
 
 /** Group creation, naming, membership changes and declining calls. */
 export function registerGroups(router, ctx) {
@@ -276,6 +279,35 @@ export function registerGroups(router, ctx) {
   router.post('/dms/:dmId/decline-call', requireAuth, async (req, res) => {
     const dm = await dmForUser(req.params.dmId, req.user.id);
     if (!dm) return fail(res, 404, 'Conversation not found.');
+    // Ignoring a ring is a missed call. Record it once while a caller is
+    // still in the room, using the caller seat start so a timeout or a
+    // caller hang-up cannot add a duplicate row later.
+    const roomId = `dm:${dm.id}`;
+    try {
+      const present = await roomMembersAll(roomId).catch(() => []);
+      if (!present.includes(req.user.id)) {
+        const callers = present.filter((id) => id !== req.user.id);
+        const callerId = dm.is_group ? callers[0] : (otherMember(dm, req.user.id) || callers[0]);
+        if (callerId && callers.includes(callerId)) {
+          const row = await one('SELECT * FROM users WHERE id = $1', [callerId]);
+          const caller = row
+            ? publicUser(row)
+            : { id: callerId, username: '', displayName: 'Someone' };
+          const seats = await roomSnapshotAll(true).catch(() => []);
+          const seat = seats.find(
+            (entry) => entry.channelId === roomId && entry.userId === callerId,
+          );
+          await recordMissedCalls({
+            dm,
+            targets: [req.user.id],
+            caller,
+            since: Number(seat?.joinedAt) || 0,
+          });
+        }
+      }
+    } catch (error) {
+      console.error('[decline-call] missed call', error?.message ?? error);
+    }
     if (dm.is_group) {
       sendToUser(req.user.id, { type: 'dm:call-end', dmId: dm.id });
       res.json({ ok: true });

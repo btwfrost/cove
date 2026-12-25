@@ -370,6 +370,92 @@ export async function runGroupNoticeInviteCallChecks(ctx) {
       undefined,
       'a finished one to one call does not come back as a ring from the snapshot',
     );
+
+    // Declining a direct call stores one missed call at once. The caller's
+    // hang-up after the end event must not add a duplicate.
+    const beforeDecline = await apiFetch(base, `/api/dms/${directDmId}/missed`, {
+      cookie: comfortGuest,
+    });
+    assert.equal(
+      beforeDecline.data.missed.length,
+      1,
+      'a timed out direct call leaves one missed row after the caller hangs up',
+    );
+    const beforeDeclineIds = new Set(beforeDecline.data.missed.map((entry) => entry.id));
+    directOwnerSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: directRoom }));
+    await directOwnerSocket.next(
+      (data) => data.type === 'voice:joined' && data.channelId === directRoom,
+    );
+    const secondRing = await directGuestSocket.next(
+      (data) => data.type === 'dm:call' && data.dmId === directDmId && data.at !== directRing.at,
+      2000,
+    );
+    const declineRingAt = secondRing.at;
+    const declined = await apiFetch(base, `/api/dms/${directDmId}/decline-call`, {
+      method: 'POST',
+      cookie: comfortGuest,
+    });
+    assert.equal(declined.status, 200, 'a direct call can be declined');
+    const declineMissed = await directGuestSocket.next(
+      (data) =>
+        data.type === 'dm:missed' &&
+        data.dmId === directDmId &&
+        !beforeDeclineIds.has(data.missed?.id),
+      2000,
+    );
+    assert.equal(declineMissed.missed?.caller?.id, ownerId, 'decline names the caller');
+    assert.equal(beforeDeclineIds.has(declineMissed.missed.id), false, 'decline adds a fresh row');
+    await directOwnerSocket.next(
+      (data) => data.type === 'dm:call-end' && data.dmId === directDmId && !data.timeout,
+      2000,
+    );
+    directOwnerSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: directRoom }));
+    await sleep(250);
+    const afterDecline = await apiFetch(base, `/api/dms/${directDmId}/missed`, {
+      cookie: comfortGuest,
+    });
+    assert.equal(
+      afterDecline.data.missed.filter((entry) => entry.id === declineMissed.missed.id).length,
+      1,
+      'decline and the caller hang-up store only one missed call',
+    );
+
+    // A caller who hangs up before an answer also stores a missed direct call.
+    directOwnerSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: directRoom }));
+    await directOwnerSocket.next(
+      (data) => data.type === 'voice:joined' && data.channelId === directRoom,
+    );
+    await directGuestSocket.next(
+      (data) =>
+        data.type === 'dm:call' &&
+        data.dmId === directDmId &&
+        data.at !== directRing.at &&
+        data.at !== declineRingAt,
+      2000,
+    );
+    directOwnerSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: directRoom }));
+    const cancelMissed = await directGuestSocket.next(
+      (data) =>
+        data.type === 'dm:missed' &&
+        data.dmId === directDmId &&
+        data.missed?.id !== declineMissed.missed.id &&
+        !beforeDeclineIds.has(data.missed?.id),
+      2000,
+    );
+    assert.equal(cancelMissed.missed?.caller?.id, ownerId, 'a cancelled ring names the caller');
+    const cancelEnd = await directGuestSocket.next(
+      (data) => data.type === 'dm:call-end' && data.dmId === directDmId && !data.timeout,
+      2000,
+    );
+    assert.ok(cancelEnd, 'a cancelled direct call ends for the person who was rung');
+    const cancelList = await apiFetch(base, `/api/dms/${directDmId}/missed`, {
+      cookie: comfortGuest,
+    });
+    assert.equal(
+      cancelList.data.missed[0]?.id,
+      cancelMissed.missed.id,
+      'a caller hang-up before an answer stores the missed call',
+    );
   } finally {
     directOwnerSocket.ws.close();
     directGuestSocket.ws.close();

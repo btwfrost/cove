@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.29
+
+- Incoming calls from the Rust app, the Windows app or the web now ring on both Windows apps. The call popup shows **Decline** and **Accept** buttons, and a looping ringtone plays until the call is answered or ends.
+
+- Missed calls are saved once for declines, caller hang-ups, disconnects and the 30-second timeout. They show in the DM list with **Call back** and **Dismiss** on both the web app and the Rust web client. The server writes one row per missed call and sends it to the right person.
+
+- **End call** leaves the call for both people, clears the ringing state and sends the call-end event. The caller can cancel an unanswered ring and the other person still sees a missed call.
+
+- Windows app 1.0.25 and Cove Rust Preview 1.0.26 include the new call popup and missed-call behavior. The web app is 1.0.29.
+
 ## Unreleased
 
 - Optional **Cove Rust Preview** `v1.0.23` and `v1.0.24` are published on the rolling `rust-latest` feed (currently `1.0.24`, `Cove-Rust-Preview-setup.exe`, 4,038,784 bytes, SHA-256 `f2843c27e2e12746484e470ea2b9a542356cc2c9a68222b25c17536e82048378`, matching `.sig` and `latest.yml`). The app now verifies downloaded installers before staging: it embeds the production Tauri public key from `rust/crates/cove-desktop/tauri.pub.key`, fetches the sibling `.sig`, verifies the minisign/Tauri signature with `minisign-verify`, and requires the trusted comment file name and version to match the feed; `COVE_UPDATE_PUBLIC_KEY` is only a smoke/rehearsal override. New `--smoke-update-apply` starts the staged silent installer. `scripts/checks/rust-desktop-smoke.mjs` now covers good signature, wrong SHA-512, wrong signature and missing checksum (seven checks). The release guard also requires `TAURI_SIGNING_PUBLIC_KEY` to match `tauri.pub.key`. Guarded runs 51742836225 (`v1.0.23`, unpublished) and 51743548988 (`v1.0.23`, published) passed, as did run 51744431320 (`v1.0.24`, published). Real update test on 25 December 2026: installed published `1.0.23` verified the production rolling signature, downloaded `1.0.24`, logged `signature ok`, staged and silently installed `1.0.24`; installed `1.0.24` passed all seven smoke checks and a second production signature check. Silent uninstall removed the preview only; Electron `Cove 1.0.20` kept the same SHA-256. Also fixed the blank Turnstile login frame by allowing Tauri origins in the embed CSP/reset handler (Node and Rust), deployed Fly production version 280 with both machines healthy and live headers carrying the Tauri origins; release builds now use the Windows GUI subsystem so no console window opens, and the login, splash, window titles and menu label show `Cove Rust Preview` / `Built with Rust`. `releases/latest` and the default website download remain Electron `v1.0.20`. A clean Windows VM test was not run because no VM software or usable modern Windows ISO is available on the host; the Turnstile widget was not visually rechecked inside WebView2.

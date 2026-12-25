@@ -56,37 +56,6 @@ fn safe_url(input: &str) -> Option<String> {
     None
 }
 
-#[cfg(test)]
-mod url_tests {
-    use super::safe_url;
-
-    #[test]
-    fn safe_url_allows_only_http_https_and_same_origin_paths() {
-        assert_eq!(
-            safe_url("https://cdn.example/a.png").as_deref(),
-            Some("https://cdn.example/a.png")
-        );
-        assert_eq!(
-            safe_url("http://localhost:8787/a").as_deref(),
-            Some("http://localhost:8787/a")
-        );
-        assert_eq!(safe_url("/api/media/1").as_deref(), Some("/api/media/1"));
-        for bad in [
-            "javascript:alert(1)",
-            "JAVASCRIPT:alert(1)",
-            "data:image/svg+xml,x",
-            "//evil.example/a",
-            "vbscript:msgbox(1)",
-            "https://example.com/a b",
-            "https://example.com/a\\b",
-            "\u{0000}/a",
-            "",
-        ] {
-            assert_eq!(safe_url(bad), None, "bad URL was accepted: {bad}");
-        }
-    }
-}
-
 fn page_head(title: &str) -> String {
     format!(
         "<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{}</title>\n<link rel=\"stylesheet\" href=\"/assets/app.css\">",
@@ -1384,4 +1353,35 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         report_modal = report_modal,
         site = escape_html(&shell.site_name)
     )
+}
+
+#[cfg(test)]
+mod url_tests {
+    use super::safe_url;
+
+    #[test]
+    fn safe_url_allows_only_http_https_and_same_origin_paths() {
+        assert_eq!(
+            safe_url("https://cdn.example/a.png").as_deref(),
+            Some("https://cdn.example/a.png")
+        );
+        assert_eq!(
+            safe_url("http://localhost:8787/a").as_deref(),
+            Some("http://localhost:8787/a")
+        );
+        assert_eq!(safe_url("/api/media/1").as_deref(), Some("/api/media/1"));
+        for bad in [
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "data:image/svg+xml,x",
+            "//evil.example/a",
+            "vbscript:msgbox(1)",
+            "https://example.com/a b",
+            "https://example.com/a\\b",
+            "\u{0000}/a",
+            "",
+        ] {
+            assert_eq!(safe_url(bad), None, "bad URL was accepted: {bad}");
+        }
+    }
 }

@@ -8,7 +8,13 @@ const KEY = 'cove.notify';
 
 type NoticeKind = 'call' | 'message';
 
-type NoticeOptions = { force?: boolean; kind?: NoticeKind; tag?: string };
+type NoticeOptions = {
+  force?: boolean;
+  kind?: NoticeKind;
+  tag?: string;
+  onAccept?: () => void;
+  onDecline?: () => void;
+};
 
 type DesktopNotice = { id: string; title: string; body: string; kind?: NoticeKind; tag?: string };
 
@@ -17,6 +23,9 @@ type DesktopBridge = {
   platform?: string;
   notify?: (notice: DesktopNotice) => Promise<boolean> | boolean;
   onNoticeClick?: (callback: (id: string) => void) => (() => void) | void;
+  onNoticeAction?:
+    | ((callback: (id: string, action: string) => void) => (() => void) | void)
+    | undefined;
 };
 
 function desktopBridge(): DesktopBridge | null {
@@ -122,28 +131,48 @@ function looking(): boolean {
 
 // Notices sent through the Windows shell keep their click action here until
 // the main process reports a click with the same id.
-const desktopActions = new Map<string, { run?: () => void; timer: number }>();
+const desktopActions = new Map<
+  string,
+  { run?: () => void; accept?: () => void; decline?: () => void; timer: number }
+>();
 let noticeSeq = 0;
 let desktopClicksBound = false;
 
+function runDesktopAction(id: string, kind: string) {
+  const key = String(id);
+  const entry = desktopActions.get(key);
+  if (!entry) return;
+  desktopActions.delete(key);
+  window.clearTimeout(entry.timer);
+  try {
+    if (kind !== 'decline') window.focus();
+    if (kind === 'accept') (entry.accept || entry.run)?.();
+    else if (kind === 'decline') (entry.decline || entry.run)?.();
+    else entry.run?.();
+  } catch {
+    /* the window may be gone */
+  }
+}
+
 function bindDesktopClicks(bridge: DesktopBridge) {
-  if (desktopClicksBound || typeof bridge.onNoticeClick !== 'function') return;
+  if (desktopClicksBound) return;
+  if (typeof bridge.onNoticeClick !== 'function' && typeof bridge.onNoticeAction !== 'function') {
+    return;
+  }
   desktopClicksBound = true;
   try {
-    bridge.onNoticeClick((id) => {
-      const action = desktopActions.get(String(id));
-      if (!action) return;
-      desktopActions.delete(String(id));
-      window.clearTimeout(action.timer);
-      try {
-        window.focus();
-        action.run?.();
-      } catch {
-        /* the window may be gone */
-      }
-    });
+    if (typeof bridge.onNoticeClick === 'function') {
+      bridge.onNoticeClick((id) => runDesktopAction(id, 'open'));
+    }
   } catch {
     /* an older shell has no click channel */
+  }
+  try {
+    if (typeof bridge.onNoticeAction === 'function') {
+      bridge.onNoticeAction((id, action) => runDesktopAction(id, String(action || 'open')));
+    }
+  } catch {
+    /* an older shell has no action channel */
   }
 }
 
@@ -156,10 +185,15 @@ function desktopNotice(
 ): boolean {
   if (!bridge.notify) return false;
   const id = `n${Date.now().toString(36)}-${++noticeSeq}`;
-  if (onClick) {
+  if (onClick || options.onAccept || options.onDecline) {
     bindDesktopClicks(bridge);
     const timer = window.setTimeout(() => desktopActions.delete(id), 5 * 60_000);
-    desktopActions.set(id, { run: onClick, timer });
+    desktopActions.set(id, {
+      run: onClick,
+      accept: options.onAccept,
+      decline: options.onDecline,
+      timer,
+    });
   }
   try {
     const result = bridge.notify({

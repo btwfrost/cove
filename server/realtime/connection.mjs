@@ -13,7 +13,16 @@ import {
   setPresence,
 } from '../hub.mjs';
 import { viewableChannelIds } from '../perms.mjs';
-import { guildIdsForUser, leaveAllRooms, roomSnapshot, roomSnapshotAll } from '../rooms.mjs';
+import {
+  guildIdsForUser,
+  leaveAllRooms,
+  roomMembersAll,
+  roomSnapshot,
+  roomSnapshotAll,
+  voiceRooms,
+} from '../rooms.mjs';
+import { dmForUser } from '../dm.mjs';
+import { cancelRingOnLeave } from './callRing.mjs';
 import { forgetRemoteVoice } from '../bus.mjs';
 import { take } from '../rate.mjs';
 import { sendBotReady } from '../botGateway.mjs';
@@ -153,8 +162,26 @@ export async function handleConnection(ws, request) {
     void (async () => {
       const last = removeSocket(userId, ws);
       if (!last) return;
+      // A caller who closes the app is hanging up. Capture the room seats
+      // before the sockets leave, so an unanswered call records a missed call.
+      const dmRooms = [];
+      for (const roomId of voiceRooms.keys()) {
+        if (!roomId.startsWith('dm:') || !voiceRooms.get(roomId)?.has(userId)) continue;
+        dmRooms.push({ roomId, present: await roomMembersAll(roomId).catch(() => []) });
+      }
       const left = leaveAllRooms(userId);
       if (left.length > 0) forgetRemoteVoice();
+      for (const room of dmRooms) {
+        const dm = await dmForUser(room.roomId.slice(3), userId).catch(() => null);
+        if (dm) {
+          await cancelRingOnLeave({
+            roomId: room.roomId,
+            dm,
+            user,
+            present: room.present,
+          }).catch(() => undefined);
+        }
+      }
       for (const roomId of left) {
         await announce(roomId, { type: 'voice:leave', channelId: roomId, userId });
         await endCallIfEmpty(roomId);

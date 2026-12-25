@@ -75,11 +75,11 @@
         margin-top: auto;
         display: flex;
         justify-content: flex-end;
+        gap: 8px;
       }
-      .open {
+      .actions button {
         border: 0;
         border-radius: 6px;
-        background: #5865f2;
         color: #fff;
         font: inherit;
         font-size: 12px;
@@ -87,8 +87,17 @@
         padding: 6px 16px;
         cursor: pointer;
       }
-      .open:hover {
-        background: #4752c4;
+      .decline {
+        background: #da373c;
+      }
+      .decline:hover {
+        background: #a12828;
+      }
+      .accept {
+        background: #248046;
+      }
+      .accept:hover {
+        background: #1a6334;
       }
     </style>
   </head>
@@ -101,7 +110,8 @@
       <p id="title" class="title">Incoming call</p>
       <p id="body" class="body"></p>
       <div class="actions">
-        <button id="open" class="open" type="button">Open</button>
+        <button id="decline" class="decline" type="button">Decline</button>
+        <button id="accept" class="accept" type="button">Accept</button>
       </div>
     </main>
     <script>
@@ -110,8 +120,11 @@
       document.getElementById('title').textContent = injected.title || params.get('title') || 'Incoming call';
       document.getElementById('body').textContent = injected.body || params.get('body') || '';
       document
-        .getElementById('open')
-        .addEventListener('click', () => window.coveCallPopup && window.coveCallPopup.open());
+        .getElementById('accept')
+        .addEventListener('click', () => window.coveCallPopup && window.coveCallPopup.accept());
+      document
+        .getElementById('decline')
+        .addEventListener('click', () => window.coveCallPopup && window.coveCallPopup.decline());
       document
         .getElementById('dismiss')
         .addEventListener('click', () => window.coveCallPopup && window.coveCallPopup.dismiss());

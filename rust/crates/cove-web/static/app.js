@@ -427,7 +427,8 @@
       pendingVoiceJoin: null,
       rtcConfig: null,
       remoteStreams: {},
-      call: { incoming: null, active: false, dmId: null, roomId: null },
+      call: { incoming: null, active: false, dmId: null, roomId: null, ringTimer: null },
+      missedCalls: {},
       editingMessage: null,
       savedIds: {},
       replyTarget: null,
@@ -2099,6 +2100,36 @@
           );
           return;
         }
+        var dmMissed = state.missedCalls[dm.id] || [];
+        if (dmMissed.length) {
+          var missedBox = el('div', 'dm-missed-list');
+          dmMissed.forEach(function (item) {
+            var itemRow = el('div', 'dm-missed-row');
+            var callerName = item.caller && (item.caller.displayName || item.caller.username);
+            itemRow.appendChild(
+              el(
+                'span',
+                'dm-missed-text',
+                (dm.isGroup ? 'Missed group call' : 'Missed call') +
+                  ' from ' +
+                  (callerName || 'Someone') +
+                  ' · ' +
+                  formatTime(item.createdAt),
+              ),
+            );
+            var callBack = el('button', 'button small', 'Call back');
+            callBack.type = 'button';
+            callBack.setAttribute('data-missed-call', dm.id);
+            itemRow.appendChild(callBack);
+            var dismissMissed = el('button', 'button ghost small', 'Dismiss');
+            dismissMissed.type = 'button';
+            dismissMissed.setAttribute('data-missed-dismiss', dm.id);
+            dismissMissed.setAttribute('data-missed-id', item.id);
+            itemRow.appendChild(dismissMissed);
+            missedBox.appendChild(itemRow);
+          });
+          messageScroll.appendChild(missedBox);
+        }
         if (dm.requestState === 'pending') {
           var pendingBox = el('div', 'notice dm-pending');
           var requestedByMe = dm.requestedBy && state.user && dm.requestedBy === state.user.id;
@@ -2707,6 +2738,34 @@
       renderChannels();
     }
 
+    async function loadDmMissed(dmId) {
+      if (!dmId) return;
+      try {
+        var data = await api('/api/dms/' + encodeURIComponent(dmId) + '/missed');
+        if (state.activeDmId !== dmId) return;
+        state.missedCalls[dmId] = Array.isArray(data && data.missed) ? data.missed : [];
+        if (state.view === 'dms' && state.activeDmId === dmId) renderMessages();
+      } catch (error) {
+        /* missed calls are supplementary */
+      }
+    }
+
+    async function dismissMissedCall(dmId, missedId) {
+      if (!dmId || !missedId) return;
+      state.missedCalls[dmId] = (state.missedCalls[dmId] || []).filter(function (item) {
+        return item.id !== missedId;
+      });
+      if (state.view === 'dms' && state.activeDmId === dmId) renderMessages();
+      try {
+        await api(
+          '/api/dms/' + encodeURIComponent(dmId) + '/missed/' + encodeURIComponent(missedId),
+          { method: 'DELETE' },
+        );
+      } catch (error) {
+        showNotice(error.message || 'Could not dismiss the missed call.');
+      }
+    }
+
     async function loadDmMessages(dmId) {
       try {
         var data = await api('/api/dms/' + encodeURIComponent(dmId) + '/messages?limit=50');
@@ -2848,6 +2907,7 @@
       setComposerHint('', false);
       renderAll();
       loadDmMessages(dmId);
+      loadDmMissed(dmId);
     }
 
     async function openDmWithUser(userId) {
@@ -9967,36 +10027,69 @@
       return !document.hidden && document.hasFocus();
     }
 
+    function runDesktopAction(id, kind) {
+      var key = String(id);
+      var action = desktopActions[key];
+      if (!action) return;
+      delete desktopActions[key];
+      window.clearTimeout(action.timer);
+      try {
+        if (kind !== 'decline') window.focus();
+        if (kind === 'accept') {
+          var runAccept = action.accept || action.run;
+          if (runAccept) runAccept();
+        } else if (kind === 'decline') {
+          var runDecline = action.decline || action.run;
+          if (runDecline) runDecline();
+        } else if (action.run) {
+          action.run();
+        }
+      } catch (error) {
+        /* the window may be gone */
+      }
+    }
+
     function bindDesktopClicks(bridge) {
-      if (desktopClicksBound || typeof bridge.onNoticeClick !== 'function') return;
+      if (desktopClicksBound) return;
+      if (typeof bridge.onNoticeClick !== 'function' && typeof bridge.onNoticeAction !== 'function') {
+        return;
+      }
       desktopClicksBound = true;
       try {
-        bridge.onNoticeClick(function (id) {
-          var action = desktopActions[String(id)];
-          if (!action) return;
-          delete desktopActions[String(id)];
-          window.clearTimeout(action.timer);
-          try {
-            window.focus();
-            if (action.run) action.run();
-          } catch (error) {
-            /* the window may be gone */
-          }
-        });
+        if (typeof bridge.onNoticeClick === 'function') {
+          bridge.onNoticeClick(function (id) {
+            runDesktopAction(id, 'open');
+          });
+        }
       } catch (error) {
         /* an older shell has no click channel */
+      }
+      try {
+        if (typeof bridge.onNoticeAction === 'function') {
+          bridge.onNoticeAction(function (id, action) {
+            runDesktopAction(id, String(action || 'open'));
+          });
+        }
+      } catch (error) {
+        /* an older shell has no action channel */
       }
     }
 
     function desktopNotice(bridge, title, body, onClick, options) {
       if (!bridge || !bridge.notify) return false;
       var id = 'n' + Date.now().toString(36) + '-' + ++desktopNoticeSeq;
-      if (onClick) {
+      options = options || {};
+      if (onClick || options.onAccept || options.onDecline) {
         bindDesktopClicks(bridge);
         var timer = window.setTimeout(function () {
           delete desktopActions[id];
         }, 5 * 60_000);
-        desktopActions[id] = { run: onClick, timer: timer };
+        desktopActions[id] = {
+          run: onClick,
+          accept: options.onAccept,
+          decline: options.onDecline,
+          timer: timer,
+        };
       }
       try {
         var payload = {
@@ -11514,8 +11607,9 @@
       var incoming = state.call && state.call.incoming;
       if (!incoming) return;
       dismissCallNotice(dmId);
+      if (state.call.ringTimer) clearTimeout(state.call.ringTimer);
       var roomId = incoming.roomId || 'dm:' + dmId;
-      state.call = { incoming: null, active: true, dmId: dmId, roomId: roomId };
+      state.call = { incoming: null, active: true, dmId: dmId, roomId: roomId, ringTimer: null };
       renderCallBanner();
       if (!findDmEntry(dmId)) {
         await loadDms();
@@ -11526,10 +11620,12 @@
 
     async function declineIncomingCall(dmId) {
       var incoming = state.call && state.call.incoming;
-      if (!incoming) return;
+      if (incoming && incoming.dmId !== dmId) return;
       dismissCallNotice(dmId);
-      state.call = { incoming: null, active: false, dmId: null, roomId: null };
+      if (state.call && state.call.ringTimer) clearTimeout(state.call.ringTimer);
+      state.call = { incoming: null, active: false, dmId: null, roomId: null, ringTimer: null };
       renderCallBanner();
+      if (!incoming) return;
       try {
         await api('/api/dms/' + encodeURIComponent(dmId) + '/decline-call', {
           method: 'POST',
@@ -11543,16 +11639,69 @@
     }
 
     function endActiveCall() {
+      if (state.call && state.call.ringTimer) clearTimeout(state.call.ringTimer);
       leaveVoiceRoom();
-      state.call = { incoming: null, active: false, dmId: null, roomId: null };
+      state.call = { incoming: null, active: false, dmId: null, roomId: null, ringTimer: null };
       renderAll();
+    }
+
+    var incomingRing = { ctx: null, timer: null };
+
+    function soundsOnSetting() {
+      try {
+        return localStorage.getItem('cove:sounds') !== 'off';
+      } catch (error) {
+        return true;
+      }
+    }
+
+    function playIncomingRing() {
+      if (!soundsOnSetting()) return;
+      try {
+        var Ctor = window.AudioContext || window.webkitAudioContext;
+        if (!Ctor) return;
+        if (!incomingRing.ctx) incomingRing.ctx = new Ctor();
+        var ctx = incomingRing.ctx;
+        if (ctx.state === 'suspended') void ctx.resume();
+        var t = ctx.currentTime + 0.01;
+        [659.25, 523.25].forEach(function (frequency, index) {
+          var osc = ctx.createOscillator();
+          var gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(frequency, t + index * 0.24);
+          gain.gain.setValueAtTime(0, t + index * 0.24);
+          gain.gain.linearRampToValueAtTime(0.06, t + index * 0.24 + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, t + index * 0.24 + 0.24);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(t + index * 0.24);
+          osc.stop(t + index * 0.24 + 0.28);
+        });
+      } catch (error) {
+        /* sound is a bonus */
+      }
+    }
+
+    function startIncomingRingtone() {
+      if (incomingRing.timer || !soundsOnSetting()) return;
+      playIncomingRing();
+      incomingRing.timer = window.setInterval(playIncomingRing, 2000);
+    }
+
+    function stopIncomingRingtone() {
+      if (incomingRing.timer) {
+        window.clearInterval(incomingRing.timer);
+        incomingRing.timer = null;
+      }
     }
 
     function renderCallBanner() {
       var banner = $('[data-call-banner]');
       if (!banner) return;
-      banner.textContent = '';
       var incoming = state.call && state.call.incoming;
+      if (incoming) startIncomingRingtone();
+      else stopIncomingRingtone();
+      banner.textContent = '';
       if (incoming) {
         banner.hidden = false;
         var from = incoming.from || {};
@@ -13845,27 +13994,48 @@
       if (data.type === 'dm:call') {
         var callRoom = 'dm:' + data.dmId;
         if (state.voice && state.voice.roomId === callRoom) return;
+        if (state.user && state.user.status === 'dnd') return;
         if (state.call && state.call.incoming && state.call.incoming.dmId === data.dmId) return;
+        if (state.call && state.call.ringTimer) clearTimeout(state.call.ringTimer);
         state.call.incoming = {
           dmId: data.dmId,
           roomId: data.channelId || callRoom,
           from: data.from || {},
           at: data.at || Date.now(),
         };
+        state.call.ringTimer = setTimeout(function () {
+          if (state.call && state.call.incoming && state.call.incoming.dmId === data.dmId) {
+            declineIncomingCall(data.dmId);
+          }
+        }, 35000);
         renderCallBanner();
         var callerName = (data.from && (data.from.displayName || data.from.username)) || 'Someone';
+        var acceptCall = function () {
+          acceptIncomingCall(data.dmId);
+        };
+        var declineCall = function () {
+          declineIncomingCall(data.dmId);
+        };
         notifyIncoming(
           'Incoming call',
           callerName + ' is calling you',
-          function () {
-            openDm(data.dmId);
+          acceptCall,
+          {
+            force: true,
+            kind: 'call',
+            tag: 'call:' + data.dmId,
+            onAccept: acceptCall,
+            onDecline: declineCall,
           },
-          { force: true, kind: 'call', tag: 'call:' + data.dmId },
         );
         return;
       }
       if (data.type === 'dm:call-end') {
         dismissCallNotice(data.dmId);
+        if (state.call && state.call.ringTimer) {
+          clearTimeout(state.call.ringTimer);
+          state.call.ringTimer = null;
+        }
         if (state.call && state.call.incoming && state.call.incoming.dmId === data.dmId) {
           state.call.incoming = null;
           pushToast(data.timeout ? 'Missed call.' : 'Call ended.');
@@ -13891,7 +14061,14 @@
       if (data.type === 'dm:missed') {
         var missed = data.missed || {};
         var missedCaller = missed.caller && (missed.caller.displayName || missed.caller.username);
+        if (data.dmId && missed.id) {
+          var existingMissed = state.missedCalls[data.dmId] || [];
+          if (!existingMissed.some(function (item) { return item && item.id === missed.id; })) {
+            state.missedCalls[data.dmId] = [missed].concat(existingMissed).slice(0, 5);
+          }
+        }
         pushToast(data.group ? 'Missed group call.' : 'Missed call' + (missedCaller ? ' from ' + missedCaller : '') + '.');
+        if (state.view === 'dms' && state.activeDmId === data.dmId) renderMessages();
         return;
       }
       if (data.type === 'ping') {
@@ -14406,6 +14583,21 @@
         if (callEndButton) {
           event.preventDefault();
           endActiveCall();
+          return;
+        }
+        var missedCallButton = target.closest('[data-missed-call]');
+        if (missedCallButton) {
+          event.preventDefault();
+          startDmCall(missedCallButton.getAttribute('data-missed-call'));
+          return;
+        }
+        var missedDismissButton = target.closest('[data-missed-dismiss]');
+        if (missedDismissButton) {
+          event.preventDefault();
+          dismissMissedCall(
+            missedDismissButton.getAttribute('data-missed-dismiss'),
+            missedDismissButton.getAttribute('data-missed-id'),
+          );
           return;
         }
         var voiceJoinButton = target.closest('[data-voice-join]');

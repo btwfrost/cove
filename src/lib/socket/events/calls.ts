@@ -10,7 +10,8 @@ import {
   toast,
 } from '../../store';
 import type { User } from '../../types';
-import { leaveVoice } from '../../voice';
+import { api } from '../../api';
+import { joinVoice, leaveVoice } from '../../voice';
 
 export function handleDmCall(payload: Record<string, unknown>) {
   const dmId = String(payload.dmId ?? '');
@@ -39,10 +40,22 @@ export function handleDmCall(payload: Record<string, unknown>) {
     toast(`${from.displayName} is calling.`, 'info');
   }
   // A call must reach the person even when the Cove window is in front.
-  showNotice('Incoming call', `${from.displayName} is calling you`, () => setActiveDm(dmId), {
+  // The Windows popup has Accept and Decline buttons that run these actions.
+  const accept = () => {
+    setActiveDm(dmId);
+    void joinVoice(`dm:${dmId}`);
+  };
+  const decline = () => {
+    dismissDmCall(dmId);
+    bumpMissedCalls();
+    void api.declineCall(dmId).catch(() => undefined);
+  };
+  showNotice('Incoming call', `${from.displayName} is calling you`, accept, {
     force: true,
     kind: 'call',
     tag: `call:${dmId}`,
+    onAccept: accept,
+    onDecline: decline,
   });
   playSound('mention');
 }

@@ -11,9 +11,9 @@ use crate::hub::Hub;
 use crate::{now_ms, suspension_active, AuthUser, RealtimeState};
 use serde_json::{json, Value};
 use sqlx::PgPool;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 pub const MAX_PARTICIPANTS: usize = 8;
@@ -39,6 +39,213 @@ fn missed_call_id() -> String {
     let d = ((pid as u16) & 0x3fff) | 0x8000;
     let e = seq.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ nanos ^ pid;
     format!("{a:08x}-{b:04x}-{c:04x}-{d:04x}-{e:012x}")
+}
+
+#[derive(Debug, Clone)]
+struct RingCallerView {
+    id: String,
+    username: String,
+    display_name: String,
+    avatar_color: String,
+    avatar_url: Option<String>,
+}
+
+impl RingCallerView {
+    fn from_auth(auth: &AuthUser) -> Self {
+        let display_name = if auth.display_name.is_empty() {
+            auth.username.clone()
+        } else {
+            auth.display_name.clone()
+        };
+        let avatar_color = if auth.avatar_color.is_empty() {
+            "#5865f2".to_string()
+        } else {
+            auth.avatar_color.clone()
+        };
+        Self {
+            id: auth.id.clone(),
+            username: auth.username.clone(),
+            display_name,
+            avatar_color,
+            avatar_url: auth.avatar_url.clone(),
+        }
+    }
+}
+
+struct ActiveRing {
+    token: u64,
+    answered: bool,
+    targets: Vec<String>,
+    since: u64,
+    abort: tokio::task::AbortHandle,
+}
+
+static ACTIVE_RINGS: OnceLock<Mutex<HashMap<String, ActiveRing>>> = OnceLock::new();
+static RING_TOKEN: AtomicU64 = AtomicU64::new(1);
+
+fn active_rings() -> &'static Mutex<HashMap<String, ActiveRing>> {
+    ACTIVE_RINGS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// A target joined the call, so a later caller hang-up is not a missed call.
+fn mark_call_answered(room_id: &str, user_id: &str) {
+    let prefix = format!("{room_id}:");
+    let mut rings = active_rings()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (key, entry) in rings.iter_mut() {
+        if key.starts_with(&prefix) && !key.ends_with(&format!(":{user_id}")) {
+            entry.answered = true;
+        }
+    }
+}
+
+/// Stores one missed-call row for each target not already recorded since the
+/// call started, then tells that person. Dedupe stops decline, cancel and the
+/// 30 second timeout from writing the same missed call twice.
+async fn record_missed_calls(
+    pool: &PgPool,
+    hub: &Hub,
+    dm: &DmRow,
+    targets: &[String],
+    caller: &RingCallerView,
+    since: u64,
+) -> Vec<String> {
+    let mut wanted: Vec<String> = Vec::new();
+    for id in targets {
+        if id != &caller.id && !wanted.contains(id) {
+            wanted.push(id.clone());
+        }
+    }
+    if wanted.is_empty() {
+        return Vec::new();
+    }
+    let members: Vec<String> = sqlx::query_scalar(
+        "SELECT user_id FROM dm_members WHERE dm_id = $1 AND user_id = ANY($2::text[])",
+    )
+    .bind(&dm.id)
+    .bind(&wanted)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    let mut member_set: HashSet<String> = members.into_iter().collect();
+    if let Some(id) = &dm.user_a {
+        member_set.insert(id.clone());
+    }
+    if let Some(id) = &dm.user_b {
+        member_set.insert(id.clone());
+    }
+    let missed_at = now_ms();
+    let mut recorded: Vec<(String, String)> = Vec::new();
+    for target_id in &wanted {
+        if !member_set.contains(target_id) {
+            continue;
+        }
+        if since > 0 {
+            let recent: Option<i32> = sqlx::query_scalar(
+                "SELECT 1 FROM dm_missed_calls
+                  WHERE dm_id = $1 AND user_id = $2 AND caller_id = $3 AND created_at >= $4
+                  LIMIT 1",
+            )
+            .bind(&dm.id)
+            .bind(target_id)
+            .bind(&caller.id)
+            .bind(since as i64)
+            .fetch_optional(pool)
+            .await
+            .unwrap_or(None);
+            if recent.is_some() {
+                continue;
+            }
+        }
+        let id = missed_call_id();
+        if let Err(error) = sqlx::query(
+            "INSERT INTO dm_missed_calls (id, dm_id, user_id, caller_id, created_at)
+             VALUES ($1, $2, $3, $4, $5)",
+        )
+        .bind(&id)
+        .bind(&dm.id)
+        .bind(target_id)
+        .bind(&caller.id)
+        .bind(missed_at as i64)
+        .execute(pool)
+        .await
+        {
+            tracing::warn!(%error, "missed call insert failed");
+            continue;
+        }
+        let _ = sqlx::query("DELETE FROM dm_missed_calls WHERE user_id = $1 AND created_at < $2")
+            .bind(target_id)
+            .bind((missed_at as i64) - 7 * 24 * 60 * 60_000)
+            .execute(pool)
+            .await;
+        recorded.push((id, target_id.clone()));
+    }
+    for (id, target_id) in &recorded {
+        let event = json!({
+            "type": "dm:missed",
+            "dmId": dm.id,
+            "group": dm.is_group,
+            "missed": {
+                "id": id,
+                "dmId": dm.id,
+                "createdAt": missed_at,
+                "caller": {
+                    "id": caller.id,
+                    "username": caller.username,
+                    "displayName": caller.display_name,
+                    "avatarColor": caller.avatar_color,
+                    "avatarUrl": caller.avatar_url,
+                },
+            },
+        });
+        hub.send_to_user(target_id, &event);
+    }
+    recorded.into_iter().map(|(id, _)| id).collect()
+}
+
+/// The caller left before the ring ran out. Record the missed call for every
+/// target still absent and stop the ring timer.
+async fn cancel_ring_on_leave(
+    pool: &PgPool,
+    hub: &Hub,
+    room_id: &str,
+    dm: &DmRow,
+    caller: &RingCallerView,
+    present: &[String],
+) {
+    let key = format!("{room_id}:{}", caller.id);
+    let entry = active_rings()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(&key);
+    let (targets, since) = if let Some(entry) = entry {
+        entry.abort.abort();
+        if entry.answered {
+            return;
+        }
+        (entry.targets, entry.since)
+    } else {
+        // Another machine may hold the timer after a reconnect. Only a direct
+        // call with the caller alone is safe to record here.
+        if dm.is_group || present.iter().any(|id| id != &caller.id) {
+            return;
+        }
+        let since = hub
+            .voice()
+            .seat(room_id, &caller.id)
+            .map(|seat| seat.joined_at)
+            .unwrap_or(0);
+        (dm.other_member(&caller.id).into_iter().collect(), since)
+    };
+    let absent: Vec<String> = targets
+        .into_iter()
+        .filter(|id| id != &caller.id && !present.contains(id))
+        .collect();
+    if absent.is_empty() {
+        return;
+    }
+    record_missed_calls(pool, hub, dm, &absent, caller, since).await;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1057,18 +1264,6 @@ async fn ring_call_targets(
     let is_group = dm.is_group;
     let targets: Vec<String> = targets.to_vec();
     let caller_id = caller.id.clone();
-    let caller_username = caller.username.clone();
-    let caller_display = if caller.display_name.is_empty() {
-        caller.username.clone()
-    } else {
-        caller.display_name.clone()
-    };
-    let caller_color = if caller.avatar_color.is_empty() {
-        "#5865f2".to_string()
-    } else {
-        caller.avatar_color.clone()
-    };
-    let caller_avatar = caller.avatar_url.clone();
     let ring_joined_at = hub
         .voice()
         .seat(room_id, &caller_id)
@@ -1076,23 +1271,42 @@ async fn ring_call_targets(
         .unwrap_or(0);
     let room_id = room_id.to_string();
     let timeout_ms = state.ring_timeout_ms();
-    tokio::spawn(async move {
+    let caller_view = RingCallerView::from_auth(caller);
+    let ring_token = RING_TOKEN.fetch_add(1, Ordering::Relaxed);
+    let ring_key = format!("{room_id}:{caller_id}");
+    let task_ring_key = ring_key.clone();
+    let task_room = room_id.clone();
+    let task_dm = dm.clone();
+    let task_targets = targets.clone();
+    let task_caller_id = caller_id.clone();
+    let task_caller = caller_view.clone();
+    let task_pool = pool.clone();
+    let task_hub = hub.clone();
+    let task = tokio::spawn(async move {
         tokio::time::sleep(Duration::from_millis(timeout_ms)).await;
-        let present = hub.voice_members_all(&room_id).await;
+        if let Ok(mut rings) = active_rings().lock() {
+            if rings
+                .get(&task_ring_key)
+                .is_some_and(|entry| entry.token == ring_token)
+            {
+                rings.remove(&task_ring_key);
+            }
+        }
+        let present = task_hub.voice_members_all(&task_room).await;
         if present.is_empty() {
             return;
         }
         if ring_joined_at > 0 {
-            let caller_now = hub
+            let caller_now = task_hub
                 .voice()
-                .seat(&room_id, &caller_id)
+                .seat(&task_room, &task_caller_id)
                 .map(|seat| seat.joined_at);
             if caller_now != Some(ring_joined_at) {
                 return;
             }
         }
         let still_there: HashSet<&str> = present.iter().map(String::as_str).collect();
-        let absent: Vec<String> = targets
+        let absent: Vec<String> = task_targets
             .iter()
             .filter(|id| !still_there.contains(id.as_str()))
             .cloned()
@@ -1100,71 +1314,25 @@ async fn ring_call_targets(
         if absent.is_empty() {
             return;
         }
-        let members: Vec<String> = sqlx::query_scalar(
-            "SELECT user_id FROM dm_members WHERE dm_id = $1 AND user_id = ANY($2::text[])",
+        record_missed_calls(
+            &task_pool,
+            &task_hub,
+            &task_dm,
+            &absent,
+            &task_caller,
+            ring_joined_at,
         )
-        .bind(&dm_id)
-        .bind(&absent)
-        .fetch_all(&pool)
-        .await
-        .unwrap_or_default();
-        let member_set: HashSet<&str> = members.iter().map(String::as_str).collect();
-        let missed_at = now_ms();
-        for target_id in &absent {
-            if !member_set.contains(target_id.as_str()) {
-                continue;
-            }
-            let id = missed_call_id();
-            if let Err(error) = sqlx::query(
-                "INSERT INTO dm_missed_calls (id, dm_id, user_id, caller_id, created_at)
-                 VALUES ($1, $2, $3, $4, $5)",
-            )
-            .bind(&id)
-            .bind(&dm_id)
-            .bind(target_id)
-            .bind(&caller_id)
-            .bind(missed_at as i64)
-            .execute(&pool)
-            .await
-            {
-                tracing::warn!(%error, "missed call insert failed");
-                continue;
-            }
-            let _ =
-                sqlx::query("DELETE FROM dm_missed_calls WHERE user_id = $1 AND created_at < $2")
-                    .bind(target_id)
-                    .bind((missed_at as i64) - 7 * 24 * 60 * 60_000)
-                    .execute(&pool)
-                    .await;
-            let event = json!({
-                "type": "dm:missed",
-                "dmId": dm_id,
-                "group": is_group,
-                "missed": {
-                    "id": id,
-                    "dmId": dm_id,
-                    "createdAt": missed_at,
-                    "caller": {
-                        "id": caller_id,
-                        "username": caller_username,
-                        "displayName": caller_display,
-                        "avatarColor": caller_color,
-                        "avatarUrl": caller_avatar,
-                    },
-                },
-            });
-            hub.send_to_user(target_id, &event);
-        }
+        .await;
         if !is_group {
             let mut recipients: HashSet<String> =
                 sqlx::query_scalar("SELECT user_id FROM dm_members WHERE dm_id = $1")
                     .bind(&dm_id)
-                    .fetch_all(&pool)
+                    .fetch_all(&task_pool)
                     .await
                     .unwrap_or_default()
                     .into_iter()
                     .collect();
-            if let Ok(Some(dm_row)) = dm_by_id(&pool, &dm_id).await {
+            if let Ok(Some(dm_row)) = dm_by_id(&task_pool, &dm_id).await {
                 if let Some(id) = dm_row.user_a {
                     recipients.insert(id);
                 }
@@ -1174,10 +1342,24 @@ async fn ring_call_targets(
             }
             let end = json!({ "type": "dm:call-end", "dmId": dm_id, "timeout": true });
             for recipient in recipients {
-                hub.send_to_user(&recipient, &end);
+                task_hub.send_to_user(&recipient, &end);
             }
         }
     });
+    let abort = task.abort_handle();
+    active_rings()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(
+            ring_key,
+            ActiveRing {
+                token: ring_token,
+                answered: false,
+                targets,
+                since: ring_joined_at,
+                abort,
+            },
+        );
 }
 
 // ---------------------------------------------------------------------------
@@ -1581,6 +1763,7 @@ async fn voice_join(
 
     sync_call_active(pool, hub, &room_id).await;
     if let Some(dm) = access.dm {
+        mark_call_answered(&room_id, user_id);
         let room_now = hub.voice_members_all(&room_id).await;
         let targets: Vec<String> = if dm.is_group {
             if existing == 0 {
@@ -1614,8 +1797,17 @@ async fn voice_leave(
 ) -> Vec<Value> {
     let hub = &state.hub;
     let room_id = js_string(message.get("channelId"));
-    if !hub.voice_members_all(&room_id).await.contains(&auth.id) {
+    let present = hub.voice_members_all(&room_id).await;
+    if !present.contains(&auth.id) {
         return Vec::new();
+    }
+    if let Some(context) = room_context(pool, &room_id, &auth.id).await {
+        if !context.timeout {
+            if let Some(dm) = &context.dm {
+                let caller = RingCallerView::from_auth(auth);
+                cancel_ring_on_leave(pool, hub, &room_id, dm, &caller, &present).await;
+            }
+        }
     }
     if hub.voice().leave(&room_id, &auth.id) {
         hub.voice().notify_seat_leave(&room_id, &auth.id);
