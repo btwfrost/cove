@@ -676,11 +676,11 @@ fn is_tauri_local_url(text: &str) -> bool {
     if !url.username().is_empty() || url.password().is_some() || url.port().is_some() {
         return false;
     }
-    match (url.scheme(), url.host_str()) {
-        ("tauri", Some("localhost")) => true,
-        ("http" | "https", Some("tauri.localhost" | "ipc.localhost")) => true,
-        _ => false,
-    }
+    matches!(
+        (url.scheme(), url.host_str()),
+        ("tauri", Some("localhost"))
+            | ("http" | "https", Some("tauri.localhost" | "ipc.localhost"))
+    )
 }
 
 fn create_login_window(app: &tauri::AppHandle, config: &DesktopConfig) -> Result<(), String> {
