@@ -813,8 +813,12 @@ pub fn render_app_shell(shell: &AppShell) -> String {
       </header>
       <div class="settings-tabs" role="tablist" aria-label="Settings sections">
         <button class="settings-tab active" type="button" aria-pressed="true" data-settings-tab="profile">Profile</button>
-        <button class="settings-tab" type="button" aria-pressed="false" data-settings-tab="account">Account</button>
         <button class="settings-tab" type="button" aria-pressed="false" data-settings-tab="appearance">Appearance</button>
+        <button class="settings-tab" type="button" aria-pressed="false" data-settings-tab="account">Account and plans</button>
+        <button class="settings-tab" type="button" aria-pressed="false" data-settings-tab="notifications">Notifications</button>
+        <button class="settings-tab" type="button" aria-pressed="false" data-settings-tab="privacy">Privacy and safety</button>
+        <button class="settings-tab" type="button" aria-pressed="false" data-settings-tab="developer">Developer</button>
+        <button class="settings-tab" type="button" aria-pressed="false" data-settings-tab="legal">Legal and about</button>
         <button class="settings-tab" type="button" aria-pressed="false" data-settings-tab="devices">Devices</button>
         <button class="settings-tab" type="button" aria-pressed="false" data-settings-tab="data">Your data</button>
       </div>
@@ -858,6 +862,18 @@ pub fn render_app_shell(shell: &AppShell) -> String {
         </section>
 
         <section class="settings-section" data-settings-section="account" hidden>
+          <div class="settings-card" data-settings-billing>
+            <h3>Plan and billing</h3>
+            <p class="settings-help" data-settings-billing-status>Loading your plan…</p>
+            <p class="settings-note" data-settings-billing-notice hidden></p>
+            <div class="settings-plan-grid" data-settings-billing-plans></div>
+            <label class="settings-help" style="display:flex;align-items:flex-start;gap:8px;margin-top:8px"><input type="checkbox" data-settings-billing-terms> <span>I have read the <a href="/terms" target="_blank" rel="noopener">terms of service</a>. I understand a paid plan renews every month until I cancel, and payments are not refunded for unused time except where the law requires.</span></label>
+            <div class="settings-inline-actions">
+              <button class="button ghost" type="button" data-settings-billing-portal hidden>Manage billing</button>
+              <button class="button ghost" type="button" data-settings-billing-refresh>Refresh plan</button>
+            </div>
+          </div>
+
           <div class="settings-card" data-settings-email>
             <h3>Email</h3>
             <p class="settings-help" data-settings-email-status></p>
@@ -900,6 +916,27 @@ pub fn render_app_shell(shell: &AppShell) -> String {
               <button class="button" type="submit" data-settings-recovery-submit>Make recovery codes</button>
             </form>
             <div class="settings-codes" data-settings-recovery-codes hidden></div>
+          </div>
+
+          <div class="settings-card" data-settings-voice>
+            <h3>Voice</h3>
+            <p class="settings-help">Microphone, speaker and voice quality. These choices stay on this device and apply to your next call.</p>
+            <label class="settings-label" for="settings-mic">Microphone</label>
+            <select id="settings-mic" data-settings-mic><option value="">System default</option></select>
+            <label class="settings-label" for="settings-speaker">Speaker or headset</label>
+            <select id="settings-speaker" data-settings-speaker><option value="">System default</option></select>
+            <div class="settings-check-row"><input id="settings-voice-gate" type="checkbox" data-settings-voice-gate> <label for="settings-voice-gate">Noise gate <span class="settings-help">Cuts room noise between words.</span></label></div>
+            <div class="settings-check-row"><input id="settings-voice-suppression" type="checkbox" data-settings-voice-suppression> <label for="settings-voice-suppression">Browser noise suppression <span class="settings-help">Removes background noise before it reaches the call.</span></label></div>
+            <div class="settings-check-row"><input id="settings-voice-ptt" type="checkbox" data-settings-voice-ptt> <label for="settings-voice-ptt">Hold-to-talk <span class="settings-help">Hold Space or the mic button while you speak.</span></label></div>
+            <label class="settings-label" for="settings-voice-bitrate">Voice quality</label>
+            <select id="settings-voice-bitrate" data-settings-voice-bitrate><option value="24">Low (24 kbps)</option><option value="32">Normal (32 kbps)</option><option value="48">High (48 kbps)</option></select>
+          </div>
+          <div class="settings-card" data-settings-mic-test>
+            <h3>Test your microphone</h3>
+            <p class="settings-help">Opens your mic here only. It does not join a room, and nothing is recorded.</p>
+            <div class="settings-mic-meter" data-settings-mic-meter role="meter" aria-label="Microphone level" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"></div>
+            <div class="settings-inline-actions"><button class="button secondary" type="button" data-settings-mic-start>Start test</button></div>
+            <p class="settings-help" data-settings-mic-status>Press start, then speak.</p>
           </div>
         </section>
 
@@ -967,6 +1004,88 @@ pub fn render_app_shell(shell: &AppShell) -> String {
               <a href="/faq">Questions</a>
               <a href="https://github.com/btwfrost/cove" target="_blank" rel="noopener">Source code</a>
             </div>
+          </div>
+        </section>
+
+        <section class="settings-section" data-settings-section="notifications" hidden>
+          <div class="settings-card">
+            <h3>Desktop notices</h3>
+            <p class="settings-help">A popup for a call, a mention or a new direct message while Cove is behind another window.</p>
+            <button class="button secondary" type="button" aria-pressed="true" data-settings-notices-toggle>Desktop notices on</button>
+          </div>
+          <div class="settings-card">
+            <h3>Notices when Cove is closed</h3>
+            <p class="settings-help">A call, a mention or a direct message arrives as a system notice, even with the window shut. On the Windows app, alerts stay on in the notification area.</p>
+            <button class="button secondary" type="button" aria-pressed="false" data-settings-push-toggle>Turn on notices</button>
+            <p class="settings-help" data-settings-push-status></p>
+          </div>
+          <div class="settings-card">
+            <h3>Sounds</h3>
+            <p class="settings-help">Short tones for messages, mentions, calls and microphone changes. Choose each one, and use Play to hear it now.</p>
+            <div class="settings-check-row"><input id="settings-sounds-master" type="checkbox" data-settings-sounds-master> <label for="settings-sounds-master">All sounds <span class="settings-help">The master switch.</span></label></div>
+            <div data-settings-sound-list></div>
+            <p class="settings-help">If a test is silent, click the page once, then try again. Browsers keep audio asleep until the first click or key press.</p>
+          </div>
+        </section>
+
+        <section class="settings-section" data-settings-section="privacy" hidden>
+          <div class="settings-card">
+            <h3>Blocked people</h3>
+            <p class="settings-help">A blocked person cannot message you, call you, or send a friend request. They are also removed from groups you share. They are not told who blocked them.</p>
+            <div data-settings-blocked>Loading…</div>
+          </div>
+          <div class="settings-card">
+            <h3>How your account is kept safe</h3>
+            <ul class="settings-help">
+              <li>Your password is stored as a bcrypt hash. Nobody can read it back.</li>
+              <li>The session cookie is HttpOnly, SameSite=Lax and Secure on https.</li>
+              <li>Login is limited per IP, and two-factor stops a stolen password.</li>
+              <li>Account recovery codes are hashed, work once, and are replaced as a set.</li>
+            </ul>
+            <p class="settings-help">Two-factor setup, recovery codes and signed-in devices are on the Account and Devices tabs.</p>
+            <div class="settings-inline-actions"><button class="button ghost" type="button" data-settings-open-tab="account">Open Account and plans</button><button class="button ghost" type="button" data-settings-open-tab="devices">Open Devices</button></div>
+          </div>
+        </section>
+
+        <section class="settings-section" data-settings-section="developer" hidden>
+          <div class="settings-card">
+            <h3>Bot dashboard</h3>
+            <p class="settings-help">Make a bot, give it a token, and add it to a server. A bot can read and send messages with the same permissions as a person.</p>
+            <p class="settings-inline-actions"><a class="button secondary" href="/bots">Open bots page</a><a class="button ghost" href="/bots/directory">Bot directory</a></p>
+          </div>
+          <div class="settings-card">
+            <h3>Bots in a server</h3>
+            <p class="settings-help">Ask a server owner or admin to add your bot from the bots page. Bots show a BOT tag, and people can @ mention them in channels and threads.</p>
+          </div>
+        </section>
+
+        <section class="settings-section" data-settings-section="legal" hidden>
+          <div class="settings-card">
+            <h3>Cove <span data-settings-version></span></h3>
+            <p class="settings-help">This instance is run by its operator. The code is open source under the MIT licence.</p>
+            <div class="settings-links">
+              <a href="/rules">Community rules</a>
+              <a href="/terms">Terms</a>
+              <a href="/privacy">Privacy</a>
+              <a href="/contact">Contact</a>
+              <a href="/status">Status</a>
+              <a href="/faq">Questions</a>
+              <a href="https://github.com/btwfrost/cove" target="_blank" rel="noopener">Source code</a>
+            </div>
+          </div>
+          <div class="settings-card">
+            <h3>Where your data is</h3>
+            <ul class="settings-help">
+              <li>Account, messages and pictures: the database chosen by this instance's operator.</li>
+              <li>The app server: the host and regions shown on the status page.</li>
+              <li>Pictures are served from the same place as the site, behind a random link.</li>
+              <li>Voice audio is never stored; it goes browser to browser.</li>
+            </ul>
+            <p class="settings-help">To export or delete everything, use the Your data tab or write to <a href="/contact">the contact page</a>.</p>
+          </div>
+          <div class="settings-card">
+            <h3>Updates</h3>
+            <p class="settings-help">The page half of Cove updates as soon as the site does. The Windows app checks on start, every hour, and when you choose Check for updates.</p>
           </div>
         </section>
       </div>

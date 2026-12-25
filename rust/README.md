@@ -107,7 +107,7 @@ User settings now have Profile, Account, Appearance, Devices and Your data
 tabs: avatar/banner upload, accent color, email change with verification,
 password checks, recovery codes, two-factor setup entry, session list and
 sign-out-others, background upload/dim/remove, export link and account
-deletion. The committed browser check passes 80 checks, adding public pages,
+deletion. The committed browser check passes 82 checks, adding public pages,
 the contact form and account settings. `docs/RUST_PARITY.md` records what is
 still missing, including directory filters, invite landing, SEO/PWA files,
 notification/sound/privacy settings, billing UI, bot management/OAuth UI and
@@ -171,8 +171,10 @@ webhooks, email invites, billing, hangouts, Discord import, and the Node base
 JSON `no-store`/charset and JSON body reader). Bot commands, autocomplete,
 components, modals and remote-online bot presence, plus mail failure alert
 logging/`MAIL_ALERT_WEBHOOK`, are now ported. Still Node only: R2 backup and
-migrate scripts, the canonical www redirect, the public page limiter and the
-non-API public/SEO frontend. `/api/status`
+migrate scripts, and the public download disk cache. The canonical www redirect,
+public page limiter, SEO/PWA/offline files, email-invite landing, directory tag
+filters and main app-shell deep links are now ported in Rust. The
+non-API public/SEO frontend remains partly Node-only where noted. `/api/status`
 now returns the Node fields (including `data`, `email`, `servers`, `socket`,
 `peerNetwork` and `voice`), and Node coerces some internal route body fields
 while Rust requires strings. Session revoke and logout now close realtime sockets with
@@ -238,7 +240,7 @@ are the Rust replacements in progress.
   account keeps the invite through register and verify-email back to the join
   dialog. The committed Playwright check
   `scripts/checks/rust-web-chat.mjs` (`npm run check:rust-web`) runs the built
-  Rust server against a throwaway database and passed 80 checks locally with
+  Rust server against a throwaway database and passed 82 checks locally with
   browser sessions: all written public pages, guest navigation, the
   support-to-donate redirect, contact form validation and send, signed-in `/`
   opening the app, account email change with debug code, recovery codes,
@@ -623,8 +625,10 @@ parity check does not call the Giphy network. Message list and audit `limit`,
 `before` query values follow Node `qs` coercion for duplicate keys and bracket
 keys. Fractional values are truncated or ignored in Rust; Node passes them to
 PostgreSQL as a non-integer parameter, which the database rejects. Poll result shapes are included in message lists; poll create and vote broadcasts and private voter updates are covered by `tests/polls.rs`. Still Node only: R2 backup and
-migrate scripts, the canonical www redirect, the public page limiter, and the
-non-API frontend, static and SEO routes. Slash commands, components, modals,
+migrate scripts, and the public download disk cache. The canonical www redirect,
+public page limiter, SEO/PWA files, invite landing, directory filters and main
+app-shell deep links are now ported in Rust. The
+non-API frontend, static and SEO routes remain partly Node-only where noted. Slash commands, components, modals,
 remote-online bot presence and mail alert webhooks are ported; the dedicated
 Rust bot flow test is `tests/bot_commands.rs`. Duplicate and bracket query values
 for `kind` and `name` follow Node `qs` string coercion. Parity compares chosen

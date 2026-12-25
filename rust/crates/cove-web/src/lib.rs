@@ -59,8 +59,31 @@ pub fn router() -> Router {
             "/reset-password",
             get(|| async { Html(render_reset_password_page("Cove")) }),
         )
-        .route("/invite/{code}", get(invite_landing))
         .route("/i/{code}", get(invite_landing))
+        .route(
+            "/dms",
+            get(|| async { Html(render_app_shell(&AppShell::loading())) }),
+        )
+        .route(
+            "/friends",
+            get(|| async { Html(render_app_shell(&AppShell::loading())) }),
+        )
+        .route(
+            "/g/{guild_id}",
+            get(|| async { Html(render_app_shell(&AppShell::loading())) }),
+        )
+        .route(
+            "/g/{guild_id}/{channel_id}",
+            get(|| async { Html(render_app_shell(&AppShell::loading())) }),
+        )
+        .route(
+            "/dm/{dm_id}",
+            get(|| async { Html(render_app_shell(&AppShell::loading())) }),
+        )
+        .route(
+            "/settings/{tab}",
+            get(|| async { Html(render_app_shell(&AppShell::loading())) }),
+        )
         .route(
             "/assets/app.css",
             get(|| async {

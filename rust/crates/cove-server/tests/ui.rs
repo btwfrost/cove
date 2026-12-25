@@ -436,3 +436,102 @@ async fn public_redirects_keep_queries_and_download_links() {
     .await;
     assert!(cancelled.contains("The donation was cancelled. Nothing was charged."));
 }
+
+#[tokio::test]
+async fn public_seo_pwa_invite_and_app_shell_routes_are_served() {
+    let state = AppState::new("test-version", None, None);
+
+    let (status, robots) = get(state.clone(), "/robots.txt").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(robots.contains("User-agent: *"));
+    assert!(robots.contains("Sitemap:"));
+    assert!(robots.contains("Disallow: /api/"));
+
+    let (status, sitemap) = get(state.clone(), "/sitemap.xml").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(sitemap.contains("<urlset"));
+    assert!(sitemap.contains("/servers"));
+    assert!(sitemap.contains("/discord-alternative"));
+
+    let (status, manifest) = get(state.clone(), "/manifest.webmanifest").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(manifest.contains("\"name\""));
+    assert!(manifest.contains("/icon-512.png"));
+    let (status, alias) = get(state.clone(), "/site.webmanifest").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(alias, manifest);
+
+    let (status, worker) = get(state.clone(), "/service-worker").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(worker.contains("self.addEventListener"));
+    assert!(!worker.contains("__COVE_BUILD__"));
+    assert!(worker.contains("push"));
+
+    for (uri, content_type) in [
+        ("/icon-192.png", "image/png"),
+        ("/icon-512.png", "image/png"),
+        ("/icon-maskable-512.png", "image/png"),
+        ("/apple-touch-icon.png", "image/png"),
+    ] {
+        let response = public_response(uri).await;
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        assert_eq!(response.headers()["content-type"], content_type, "{uri}");
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        assert!(!bytes.is_empty(), "{uri}");
+    }
+
+    let response = public_response("/invite/0123456789abcdef").await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()["location"],
+        "/app?invite=0123456789abcdef"
+    );
+    let (status, gone) = get(state.clone(), "/invite/0123456789abcdef01234567").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(gone.contains("This invitation is gone"));
+
+    let response = public_response("/settings/account?billing=success&session_id=test").await;
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()["location"],
+        "/app?settings=account&billing=success&session_id=test"
+    );
+
+    for uri in [
+        "/servers?tag=gaming",
+        "/app",
+        "/dms",
+        "/friends",
+        "/g/example/example",
+        "/dm/example",
+        "/settings/profile",
+        "/settings/notifications",
+    ] {
+        let (status, body) = get(state.clone(), uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri} returned {status}");
+        assert!(
+            body.contains("data-cove-app") || uri.starts_with("/servers"),
+            "{uri}"
+        );
+    }
+    let (_, tag_page) = get(state.clone(), "/servers?tag=gaming").await;
+    assert!(tag_page.contains("Filter servers by topic"));
+    assert!(tag_page.contains("/servers?tag=music"));
+    assert!(tag_page.contains("No server uses this tag yet"));
+
+    let response = app(state)
+        .oneshot(
+            Request::builder()
+                .uri("/faq?from=www")
+                .header("host", "www.covevoice.com")
+                .body(Body::empty())
+                .expect("request builds"),
+        )
+        .await
+        .expect("router answers");
+    assert_eq!(response.status(), StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(
+        response.headers()["location"],
+        "https://covevoice.com/faq?from=www"
+    );
+}

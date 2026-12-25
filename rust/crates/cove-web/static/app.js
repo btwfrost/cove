@@ -394,6 +394,15 @@
       settingsBackgroundBusy: false,
       settingsDeleteOpen: false,
       settingsDeleteBusy: false,
+      settingsBilling: null,
+      settingsBillingError: '',
+      settingsBillingBusy: '',
+      settingsBillingNotice: '',
+      settingsBlocked: null,
+      settingsBlockedError: '',
+      settingsBlockedBusy: '',
+      settingsConfig: null,
+      settingsMic: { stream: null, ctx: null, frame: 0 },
       flags: {},
       membersById: {},
       usersById: {},
@@ -2953,6 +2962,592 @@
       renderUser();
     }
 
+    var SETTINGS_SOUNDS = [
+      { id: 'message', label: 'Channel message', freq: 660 },
+      { id: 'dm', label: 'Direct message', freq: 720 },
+      { id: 'mention', label: 'Mention', freq: 880 },
+      { id: 'friend', label: 'Friend request', freq: 780 },
+      { id: 'join', label: 'Someone joins voice', freq: 560 },
+      { id: 'leave', label: 'Someone leaves voice', freq: 480 },
+      { id: 'mute', label: 'Mute', freq: 360 },
+      { id: 'unmute', label: 'Unmute', freq: 520 },
+      { id: 'deafen', label: 'Deafen', freq: 320 },
+      { id: 'undeafen', label: 'Undeafen', freq: 500 },
+      { id: 'error', label: 'Error', freq: 280 },
+    ];
+
+    function settingsSoundOn() {
+      try {
+        return localStorage.getItem('cove:sounds') !== 'off';
+      } catch (error) {
+        return true;
+      }
+    }
+
+    function settingsSoundPrefs() {
+      try {
+        var parsed = JSON.parse(localStorage.getItem('cove:sound.preferences') || '{}');
+        return parsed && typeof parsed === 'object' ? parsed : {};
+      } catch (error) {
+        return {};
+      }
+    }
+
+    function settingsSoundChoice(name) {
+      return settingsSoundPrefs()[name] !== false;
+    }
+
+    function playSettingsTone(name) {
+      var entry = null;
+      SETTINGS_SOUNDS.forEach(function (item) {
+        if (item.id === name) entry = item;
+      });
+      if (!entry || !settingsSoundOn() || !settingsSoundChoice(name)) return;
+      try {
+        var Ctor = window.AudioContext || window.webkitAudioContext;
+        if (!Ctor) return;
+        var ctx = new Ctor();
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = entry.freq;
+        gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.08, ctx.currentTime + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.22);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.24);
+        window.setTimeout(function () {
+          try {
+            ctx.close();
+          } catch (error) {
+            /* already closed */
+          }
+        }, 400);
+      } catch (error) {
+        /* sound is a bonus */
+      }
+    }
+
+    function renderSettingsBilling() {
+      var status = $('[data-settings-billing-status]');
+      var box = $('[data-settings-billing-plans]');
+      var notice = $('[data-settings-billing-notice]');
+      var portal = $('[data-settings-billing-portal]');
+      var terms = $('[data-settings-billing-terms]');
+      if (!status || !box) return;
+      box.textContent = '';
+      if (notice) {
+        notice.hidden = !state.settingsBillingNotice;
+        notice.textContent = state.settingsBillingNotice || '';
+      }
+      if (state.settingsBillingError) {
+        status.textContent = state.settingsBillingError;
+        if (portal) portal.hidden = true;
+        return;
+      }
+      var billing = state.settingsBilling;
+      if (!billing) {
+        status.textContent = 'Loading your plan…';
+        if (portal) portal.hidden = true;
+        if (terms) terms.disabled = true;
+        return;
+      }
+      if (terms) {
+        terms.disabled = false;
+        if (billing.termsAccepted) terms.checked = true;
+      }
+      var current = billing.plan || (state.user && state.user.plan) || 'free';
+      var renews = billing.renewsAt ? ' · renews ' + formatTime(billing.renewsAt) : '';
+      status.textContent =
+        'Current plan: ' + (billing.planName || current) + renews +
+        (billing.configured === false ? ' · Payments are not switched on for this instance yet.' : '');
+      var plans = Array.isArray(billing.plans) ? billing.plans.slice() : [];
+      plans.sort(function (left, right) {
+        return Number((left && left.priceCents) || 0) - Number((right && right.priceCents) || 0);
+      });
+      plans.forEach(function (plan) {
+        if (!plan || !plan.id) return;
+        var card = el('div', 'settings-plan-card');
+        card.setAttribute('data-plan', plan.id);
+        if (plan.id === current) card.classList.add('active');
+        card.appendChild(el('div', 'settings-plan-name', plan.name || plan.id));
+        var cents = Number(plan.priceCents || 0);
+        var price = cents === 0 ? 'Free forever' : '$' + (cents % 100 === 0 ? cents / 100 : (cents / 100).toFixed(2)) + ' / month';
+        card.appendChild(el('div', 'settings-plan-price', price + (plan.servers ? ' · ' + plan.servers + ' servers' : '')));
+        var button = el('button', 'button ' + (plan.id === current ? 'ghost' : 'secondary') + ' small');
+        button.type = 'button';
+        button.setAttribute('data-settings-billing-choose', plan.id);
+        button.disabled = state.settingsBillingBusy !== '' || plan.id === current;
+        button.textContent =
+          plan.id === current
+            ? 'Current plan'
+            : state.settingsBillingBusy === plan.id
+              ? 'Updating…'
+              : plan.id === 'free'
+                ? 'Go to billing'
+                : 'Choose ' + (plan.name || plan.id);
+        card.appendChild(button);
+        box.appendChild(card);
+      });
+      if (portal) portal.hidden = !billing.canManage;
+    }
+
+    async function loadSettingsBilling() {
+      state.settingsBillingError = '';
+      try {
+        var query = new URLSearchParams(window.location.search);
+        var sessionId = query.get('session_id');
+        if (query.get('billing') === 'success' && sessionId) {
+          try {
+            await api('/api/billing/confirm', { method: 'POST', body: { sessionId: sessionId } });
+            state.settingsBillingNotice = 'Your plan is active. Thank you.';
+          } catch (confirmError) {
+            state.settingsBillingError = confirmError.message || 'Could not confirm the payment.';
+          }
+        }
+        var billing = await api('/api/billing');
+        state.settingsBilling = billing && typeof billing === 'object' ? billing : {};
+        if (state.user && state.settingsBilling.plan) {
+          state.user.plan = state.settingsBilling.plan;
+        }
+      } catch (error) {
+        if (error.status === 401) return;
+        state.settingsBillingError = error.message || 'Could not read your plan.';
+      }
+      renderSettingsBilling();
+    }
+
+    function renderSettingsBlocked() {
+      var box = $('[data-settings-blocked]');
+      if (!box) return;
+      box.textContent = '';
+      if (state.settingsBlockedError) {
+        box.appendChild(el('p', 'settings-help', state.settingsBlockedError));
+        return;
+      }
+      if (!state.settingsBlocked) {
+        box.appendChild(el('p', 'settings-help', 'Loading blocked people…'));
+        return;
+      }
+      var blocked = Array.isArray(state.settingsBlocked.blocked) ? state.settingsBlocked.blocked : [];
+      if (!blocked.length) {
+        box.appendChild(el('p', 'settings-help', 'Nobody is blocked.'));
+        return;
+      }
+      blocked.forEach(function (entry) {
+        var person = (entry && entry.user) || {};
+        var row = el('div', 'settings-blocked-row');
+        var info = el('div', 'settings-blocked-info');
+        info.appendChild(el('div', 'settings-device-name', person.displayName || person.username || 'Unknown user'));
+        if (person.username) info.appendChild(el('div', 'settings-device-meta', '@' + person.username));
+        row.appendChild(info);
+        var button = el('button', 'button ghost small', state.settingsBlockedBusy === person.id ? '…' : 'Unblock');
+        button.type = 'button';
+        button.disabled = Boolean(state.settingsBlockedBusy);
+        button.setAttribute('data-settings-unblock', person.id || '');
+        row.appendChild(button);
+        box.appendChild(row);
+      });
+    }
+
+    async function loadSettingsBlocked() {
+      state.settingsBlockedError = '';
+      renderSettingsBlocked();
+      try {
+        var data = await api('/api/blocks');
+        state.settingsBlocked = data && typeof data === 'object' ? data : { blocked: [] };
+      } catch (error) {
+        if (error.status === 401) return;
+        state.settingsBlockedError = error.message || 'Could not load the blocked list.';
+      }
+      renderSettingsBlocked();
+    }
+
+    function settingsPushSupported() {
+      return (
+        'serviceWorker' in navigator &&
+        'PushManager' in window &&
+        typeof Notification !== 'undefined'
+      );
+    }
+
+    function settingsPushRegistration() {
+      if (!('serviceWorker' in navigator)) return Promise.resolve(null);
+      return Promise.race([
+        navigator.serviceWorker.ready.catch(function () {
+          return null;
+        }),
+        new Promise(function (resolve) {
+          window.setTimeout(function () {
+            resolve(null);
+          }, 1800);
+        }),
+      ]);
+    }
+
+    function settingsPushKeyBytes(base64) {
+      var padded = String(base64 || '').replace(/-/g, '+').replace(/_/g, '/');
+      var raw = window.atob(padded.padEnd(Math.ceil(padded.length / 4) * 4, '='));
+      var bytes = new Uint8Array(raw.length);
+      for (var i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+      return bytes;
+    }
+
+    async function settingsPushState() {
+      if (!settingsPushSupported()) return 'unsupported';
+      var registration = await settingsPushRegistration();
+      if (!registration) return 'off';
+      try {
+        var subscription = await registration.pushManager.getSubscription();
+        if (!subscription) return 'off';
+        return Notification.permission === 'granted' ? 'on' : 'off';
+      } catch (error) {
+        return 'off';
+      }
+    }
+
+    function renderSettingsPushButton() {
+      var button = $('[data-settings-push-toggle]');
+      var status = $('[data-settings-push-status]');
+      if (!button) return;
+      if (!settingsPushSupported()) {
+        button.disabled = true;
+        button.setAttribute('aria-pressed', 'false');
+        button.textContent = 'Not supported in this browser';
+        if (status) status.textContent = 'This browser cannot show notices. On an iPhone, add Cove to the Home Screen first.';
+        return;
+      }
+      button.disabled = false;
+      button.textContent = 'Checking…';
+      settingsPushState().then(function (pushState) {
+        button.setAttribute('aria-pressed', pushState === 'on' ? 'true' : 'false');
+        button.textContent = pushState === 'on' ? 'Notices on for this device' : 'Turn on notices';
+        if (status) {
+          status.textContent =
+            pushState === 'on'
+              ? 'Notices are on for this device.'
+              : 'A call, a mention or a direct message arrives as a system notice while Cove is closed.';
+        }
+      });
+    }
+
+    async function toggleSettingsPush() {
+      var button = $('[data-settings-push-toggle]');
+      if (!button || button.disabled || !settingsPushSupported()) return;
+      button.disabled = true;
+      var turningOn = button.getAttribute('aria-pressed') !== 'true';
+      try {
+        if (turningOn) {
+          if (typeof Notification.requestPermission === 'function') {
+            var permission = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
+            if (permission !== 'granted') throw new Error('Notices are blocked in this browser.');
+          }
+          var registration = await settingsPushRegistration();
+          if (!registration) throw new Error('The offline worker is not ready yet. Try again in a moment.');
+          var key = await api('/api/push/key');
+          var publicKey = (key && (key.publicKey || key.public_key)) || '';
+          if (!publicKey) throw new Error('Notices are off on this server.');
+          var existing = await registration.pushManager.getSubscription();
+          var subscription =
+            existing ||
+            (await registration.pushManager.subscribe({
+              userVisibleOnly: true,
+              applicationServerKey: settingsPushKeyBytes(publicKey),
+            }));
+          await api('/api/push/subscribe', { method: 'POST', body: subscription.toJSON() });
+          try {
+            localStorage.removeItem('cove.push.off');
+          } catch (storageError) {
+            /* optional */
+          }
+          showSettingsAlert('notice', 'Notices on for this device.');
+        } else {
+          try {
+            localStorage.setItem('cove.push.off', '1');
+          } catch (storageError) {
+            /* optional */
+          }
+          var current = await settingsPushRegistration();
+          if (current) {
+            var active = await current.pushManager.getSubscription();
+            if (active) {
+              await api('/api/push/unsubscribe', { method: 'POST', body: { endpoint: active.endpoint } }).catch(function () {});
+              await active.unsubscribe();
+            }
+          }
+          showSettingsAlert('notice', 'Notices off.');
+        }
+      } catch (error) {
+        showSettingsAlert('error', error.message || 'Could not change notices.');
+      } finally {
+        renderSettingsPushButton();
+      }
+    }
+
+    function renderSettingsNotifications() {
+      var noticeButton = $('[data-settings-notices-toggle]');
+      if (noticeButton) {
+        var on = noticesEnabled();
+        noticeButton.setAttribute('aria-pressed', on ? 'true' : 'false');
+        noticeButton.textContent = on ? 'Desktop notices on' : 'Desktop notices off';
+      }
+      renderSettingsPushButton();
+      var master = $('[data-settings-sounds-master]');
+      if (master) master.checked = settingsSoundOn();
+      var list = $('[data-settings-sound-list]');
+      if (list && !list.getAttribute('data-built')) {
+        list.setAttribute('data-built', '1');
+        SETTINGS_SOUNDS.forEach(function (entry) {
+          var row = el('div', 'settings-sound-row');
+          var label = el('label', 'settings-sound-label');
+          var input = document.createElement('input');
+          input.type = 'checkbox';
+          input.setAttribute('data-settings-sound', entry.id);
+          label.appendChild(input);
+          label.appendChild(document.createTextNode(' ' + entry.label));
+          var play = el('button', 'button ghost small', 'Play');
+          play.type = 'button';
+          play.setAttribute('data-settings-sound-play', entry.id);
+          play.setAttribute('aria-label', 'Play ' + entry.label.toLowerCase());
+          row.appendChild(label);
+          row.appendChild(play);
+          list.appendChild(row);
+        });
+      }
+      $all('[data-settings-sound]').forEach(function (input) {
+        var name = input.getAttribute('data-settings-sound');
+        input.checked = settingsSoundChoice(name);
+        input.disabled = !settingsSoundOn();
+      });
+    }
+
+    function renderSettingsLegal() {
+      var version = $('[data-settings-version]');
+      if (!version) return;
+      var config = state.settingsConfig || {};
+      version.textContent = config.desktop_version ? config.desktop_version : '';
+    }
+
+    async function loadSettingsConfig() {
+      try {
+        var config = await api('/api/config');
+        state.settingsConfig = config && typeof config === 'object' ? config : {};
+      } catch (error) {
+        state.settingsConfig = {};
+      }
+      renderSettingsLegal();
+    }
+
+    function settingsVoicePref(key, fallback) {
+      try {
+        var value = localStorage.getItem('cove.voice.' + key);
+        return value === null ? fallback : value;
+      } catch (error) {
+        return fallback;
+      }
+    }
+
+    function setSettingsVoicePref(key, value) {
+      try {
+        localStorage.setItem('cove.voice.' + key, String(value));
+      } catch (error) {
+        /* optional */
+      }
+    }
+
+    function renderSettingsVoice() {
+      var gate = $('[data-settings-voice-gate]');
+      var suppression = $('[data-settings-voice-suppression]');
+      var ptt = $('[data-settings-voice-ptt]');
+      var bitrate = $('[data-settings-voice-bitrate]');
+      if (gate) gate.checked = settingsVoicePref('gate', 'on') !== 'off';
+      if (suppression) suppression.checked = settingsVoicePref('suppression', 'on') !== 'off';
+      if (ptt) ptt.checked = settingsVoicePref('ptt', 'off') === 'on';
+      if (bitrate) bitrate.value = settingsVoicePref('bitrate', '32');
+      var mic = $('[data-settings-mic]');
+      var speaker = $('[data-settings-speaker]');
+      if (mic) mic.value = settingsVoicePref('mic', '');
+      if (speaker) speaker.value = settingsVoicePref('speaker', '');
+    }
+
+    async function loadSettingsVoiceDevices() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+      try {
+        var devices = await navigator.mediaDevices.enumerateDevices();
+        var inputs = devices.filter(function (device) {
+          return device.kind === 'audioinput';
+        });
+        var outputs = devices.filter(function (device) {
+          return device.kind === 'audiooutput';
+        });
+        var mic = $('[data-settings-mic]');
+        var speaker = $('[data-settings-speaker]');
+        if (mic) {
+          var micValue = settingsVoicePref('mic', '');
+          mic.textContent = '';
+          var micDefault = el('option', '', 'System default');
+          micDefault.value = '';
+          mic.appendChild(micDefault);
+          inputs.forEach(function (device, index) {
+            var option = el('option', '', device.label || 'Microphone ' + (index + 1));
+            option.value = device.deviceId || '';
+            mic.appendChild(option);
+          });
+          mic.value = micValue;
+        }
+        if (speaker) {
+          var speakerValue = settingsVoicePref('speaker', '');
+          speaker.textContent = '';
+          var speakerDefault = el('option', '', 'System default');
+          speakerDefault.value = '';
+          speaker.appendChild(speakerDefault);
+          outputs.forEach(function (device, index) {
+            var option = el('option', '', device.label || 'Speaker ' + (index + 1));
+            option.value = device.deviceId || '';
+            speaker.appendChild(option);
+          });
+          speaker.value = speakerValue;
+          speaker.disabled = !outputs.length;
+        }
+      } catch (error) {
+        /* device names need permission */
+      }
+    }
+
+    function stopSettingsMic() {
+      var mic = state.settingsMic;
+      if (!mic) return;
+      if (mic.frame) {
+        window.cancelAnimationFrame(mic.frame);
+        mic.frame = 0;
+      }
+      if (mic.stream) {
+        mic.stream.getTracks().forEach(function (track) {
+          track.stop();
+        });
+      }
+      if (mic.ctx) {
+        try {
+          mic.ctx.close();
+        } catch (error) {
+          /* already closed */
+        }
+      }
+      state.settingsMic = { stream: null, ctx: null, frame: 0 };
+      var meter = $('[data-settings-mic-meter]');
+      if (meter) {
+        meter.textContent = '';
+        meter.setAttribute('aria-valuenow', '0');
+      }
+      var button = $('[data-settings-mic-start]');
+      if (button) button.textContent = 'Start test';
+      var status = $('[data-settings-mic-status]');
+      if (status) status.textContent = 'Press start, then speak.';
+    }
+
+    async function startSettingsMic() {
+      if (state.settingsMic && state.settingsMic.stream) {
+        stopSettingsMic();
+        return;
+      }
+      var status = $('[data-settings-mic-status]');
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        if (status) status.textContent = 'This browser cannot open a microphone.';
+        return;
+      }
+      var button = $('[data-settings-mic-start]');
+      if (button) {
+        button.disabled = true;
+        button.textContent = 'Starting…';
+      }
+      var micId = ($('[data-settings-mic]') && $('[data-settings-mic]').value) || '';
+      var suppression = settingsVoicePref('suppression', 'on') !== 'off';
+      try {
+        var stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: suppression,
+            autoGainControl: true,
+            deviceId: micId ? { ideal: micId } : undefined,
+          },
+          video: false,
+        });
+        var Ctor = window.AudioContext || window.webkitAudioContext;
+        var ctx = new Ctor();
+        var source = ctx.createMediaStreamSource(stream);
+        var analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        analyser.smoothingTimeConstant = 0.4;
+        source.connect(analyser);
+        if (ctx.state === 'suspended' && ctx.resume) ctx.resume().catch(function () {});
+        var meter = $('[data-settings-mic-meter]');
+        var bars = [];
+        if (meter) {
+          meter.textContent = '';
+          for (var i = 0; i < 22; i += 1) {
+            var bar = el('span', 'settings-mic-bar');
+            bar.style.height = 6 + Math.round((i / 21) * 16) + 'px';
+            meter.appendChild(bar);
+            bars.push(bar);
+          }
+        }
+        var buffer = new Uint8Array(analyser.fftSize);
+        var smooth = 0;
+        var micState = { stream: stream, ctx: ctx, frame: 0 };
+        state.settingsMic = micState;
+        var tick = function () {
+          analyser.getByteTimeDomainData(buffer);
+          var sum = 0;
+          for (var j = 0; j < buffer.length; j += 1) {
+            var value = (buffer[j] - 128) / 128;
+            sum += value * value;
+          }
+          var rms = Math.sqrt(sum / buffer.length);
+          var scaled = Math.min(1, Math.pow(rms / 0.22, 0.65));
+          smooth = scaled > smooth ? scaled : smooth * 0.8 + scaled * 0.2;
+          var lit = Math.round(smooth * 22);
+          bars.forEach(function (node, index) {
+            var on = index < lit;
+            node.style.background = on
+              ? index > 18
+                ? '#f3c567'
+                : 'var(--accent)'
+              : 'var(--bg-input)';
+          });
+          if (meter) meter.setAttribute('aria-valuenow', String(Math.round(smooth * 100)));
+          if (status) {
+            status.textContent =
+              smooth < 0.02
+                ? 'Quiet. Speak, or move closer to the mic.'
+                : smooth > 0.88
+                  ? 'Very loud. Lower the input or move back a little.'
+                  : 'Good. Your voice comes through.';
+          }
+          micState.frame = window.requestAnimationFrame(tick);
+        };
+        tick();
+        if (button) {
+          button.disabled = false;
+          button.textContent = 'Stop test';
+        }
+      } catch (error) {
+        var name = error && error.name ? error.name : '';
+        var message =
+          name === 'NotAllowedError' || name === 'SecurityError'
+            ? 'The browser blocked the microphone. Allow it for Cove, then try again.'
+            : name === 'NotFoundError'
+              ? 'No microphone found. Plug one in, then try again.'
+              : 'Could not open the microphone.';
+        if (status) status.textContent = message;
+        if (button) {
+          button.disabled = false;
+          button.textContent = 'Start test';
+        }
+      }
+    }
+
     function renderSettingsPictures() {
       var user = state.user || {};
       var entries = [
@@ -3350,7 +3945,17 @@
     }
 
     function selectSettingsTab(tab) {
-      var names = ['profile', 'account', 'appearance', 'devices', 'data'];
+      var names = [
+        'profile',
+        'appearance',
+        'account',
+        'notifications',
+        'privacy',
+        'developer',
+        'legal',
+        'devices',
+        'data',
+      ];
       if (names.indexOf(tab) === -1) tab = 'profile';
       state.settingsTab = tab;
       var modal = $('[data-settings-modal]');
@@ -3404,6 +4009,10 @@
     }
 
     async function loadSettingsData(request) {
+      loadSettingsBilling();
+      loadSettingsBlocked();
+      loadSettingsConfig();
+      loadSettingsVoiceDevices();
       try {
         var data = await api('/api/me');
         if (request !== state.settingsRequest) return;
@@ -3450,6 +4059,14 @@
       state.settings2faSetup = null;
       state.settingsDevices = null;
       state.settingsDevicesError = '';
+      state.settingsBilling = null;
+      state.settingsBillingError = '';
+      state.settingsBillingBusy = '';
+      state.settingsBillingNotice = '';
+      state.settingsBlocked = null;
+      state.settingsBlockedError = '';
+      state.settingsBlockedBusy = '';
+      stopSettingsMic();
       var user = state.user || {};
       var profile = $('[data-settings-profile]', modal);
       if (profile) {
@@ -3474,6 +4091,11 @@
       renderSettingsPictures();
       renderSettingsAppearance();
       renderSettingsAccount();
+      renderSettingsBilling();
+      renderSettingsBlocked();
+      renderSettingsLegal();
+      renderSettingsVoice();
+      renderSettingsNotifications();
       renderSettings2fa();
       renderSettingsRecovery();
       renderSettingsDevices();
@@ -3484,6 +4106,7 @@
     }
 
     function closeSettings() {
+      stopSettingsMic();
       var modal = $('[data-settings-modal]');
       if (modal) modal.hidden = true;
       state.settingsRequest += 1;
@@ -8774,6 +9397,196 @@
         });
       }
 
+      var openTabButton = $all('[data-settings-open-tab]', modal);
+      openTabButton.forEach(function (button) {
+        button.addEventListener('click', function () {
+          selectSettingsTab(button.getAttribute('data-settings-open-tab'));
+        });
+      });
+
+      var noticesToggle = $('[data-settings-notices-toggle]', modal);
+      if (noticesToggle) {
+        noticesToggle.addEventListener('click', function () {
+          var next = !noticesEnabled();
+          try {
+            localStorage.setItem('cove.notify', next ? 'on' : 'off');
+          } catch (error) {
+            /* optional */
+          }
+          if (next && typeof Notification !== 'undefined' && typeof Notification.requestPermission === 'function') {
+            Notification.requestPermission().catch(function () {});
+          }
+          renderSettingsNotifications();
+          showSettingsAlert('notice', next ? 'Desktop notices on.' : 'Desktop notices off.');
+        });
+      }
+
+      var pushToggle = $('[data-settings-push-toggle]', modal);
+      if (pushToggle) pushToggle.addEventListener('click', toggleSettingsPush);
+
+      var soundsMaster = $('[data-settings-sounds-master]', modal);
+      if (soundsMaster) {
+        soundsMaster.addEventListener('change', function () {
+          try {
+            localStorage.setItem('cove:sounds', soundsMaster.checked ? 'on' : 'off');
+          } catch (error) {
+            /* optional */
+          }
+          renderSettingsNotifications();
+          showSettingsAlert('notice', soundsMaster.checked ? 'Sounds on.' : 'Sounds off.');
+        });
+      }
+      var soundList = $('[data-settings-sound-list]', modal);
+      if (soundList) {
+        soundList.addEventListener('change', function (event) {
+          var input = event.target && event.target.closest ? event.target.closest('[data-settings-sound]') : null;
+          if (!input) return;
+          var prefs = settingsSoundPrefs();
+          prefs[input.getAttribute('data-settings-sound')] = Boolean(input.checked);
+          try {
+            localStorage.setItem('cove:sound.preferences', JSON.stringify(prefs));
+          } catch (error) {
+            /* optional */
+          }
+        });
+        soundList.addEventListener('click', function (event) {
+          var play = event.target && event.target.closest ? event.target.closest('[data-settings-sound-play]') : null;
+          if (play) playSettingsTone(play.getAttribute('data-settings-sound-play'));
+        });
+      }
+
+      var billingPlans = $('[data-settings-billing-plans]', modal);
+      var billingTerms = $('[data-settings-billing-terms]', modal);
+      if (billingTerms) {
+        billingTerms.addEventListener('change', renderSettingsBilling);
+      }
+      if (billingPlans) {
+        billingPlans.addEventListener('click', async function (event) {
+          var button = event.target && event.target.closest ? event.target.closest('[data-settings-billing-choose]') : null;
+          if (!button || button.disabled) return;
+          var plan = button.getAttribute('data-settings-billing-choose') || '';
+          if (!plan) return;
+          if (plan !== 'free' && billingTerms && !billingTerms.checked) {
+            showSettingsAlert('error', 'Read and accept the plan terms first.');
+            return;
+          }
+          state.settingsBillingBusy = plan;
+          state.settingsBillingNotice = '';
+          renderSettingsBilling();
+          showSettingsAlert('notice', 'Updating your plan…');
+          try {
+            if (plan === 'free') {
+              var portalResult = await api('/api/billing/portal', { method: 'POST', body: {} });
+              if (portalResult && portalResult.url) window.location.assign(portalResult.url);
+            } else {
+              var result = await api('/api/billing/checkout', {
+                method: 'POST',
+                body: { plan: plan, acceptTerms: true },
+              });
+              if (result && result.changed) {
+                state.settingsBillingNotice = 'You are now on ' + (result.plan || plan) + '.';
+                state.settingsBillingBusy = '';
+                await loadSettingsBilling();
+                showSettingsAlert('notice', state.settingsBillingNotice);
+                return;
+              }
+              if (!result || !result.url) throw new Error('Stripe did not return a checkout link.');
+              window.location.assign(result.url);
+              return;
+            }
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not change your plan.');
+          } finally {
+            state.settingsBillingBusy = '';
+            renderSettingsBilling();
+          }
+        });
+      }
+      var billingPortal = $('[data-settings-billing-portal]', modal);
+      if (billingPortal) {
+        billingPortal.addEventListener('click', async function () {
+          if (state.settingsBillingBusy) return;
+          state.settingsBillingBusy = 'portal';
+          renderSettingsBilling();
+          showSettingsAlert('notice', 'Opening billing…');
+          try {
+            var result = await api('/api/billing/portal', { method: 'POST', body: {} });
+            if (result && result.url) window.location.assign(result.url);
+            else throw new Error('Stripe did not return a billing link.');
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not open billing.');
+          } finally {
+            state.settingsBillingBusy = '';
+            renderSettingsBilling();
+          }
+        });
+      }
+      var billingRefresh = $('[data-settings-billing-refresh]', modal);
+      if (billingRefresh) {
+        billingRefresh.addEventListener('click', function () {
+          loadSettingsBilling();
+        });
+      }
+
+      var blockedBox = $('[data-settings-blocked]', modal);
+      if (blockedBox) {
+        blockedBox.addEventListener('click', async function (event) {
+          var button = event.target && event.target.closest ? event.target.closest('[data-settings-unblock]') : null;
+          if (!button || button.disabled) return;
+          var userId = button.getAttribute('data-settings-unblock') || '';
+          if (!userId) return;
+          state.settingsBlockedBusy = userId;
+          renderSettingsBlocked();
+          try {
+            await api('/api/blocks/' + encodeURIComponent(userId), { method: 'DELETE' });
+            showSettingsAlert('notice', 'Person unblocked.');
+            await loadSettingsBlocked();
+          } catch (error) {
+            showSettingsAlert('error', error.message || 'Could not unblock that person.');
+          } finally {
+            state.settingsBlockedBusy = '';
+            renderSettingsBlocked();
+          }
+        });
+      }
+
+      ['mic', 'speaker'].forEach(function (key) {
+        var select = $('[data-settings-' + key + ']', modal);
+        if (!select) return;
+        select.addEventListener('change', function () {
+          setSettingsVoicePref(key, select.value || '');
+          if (key === 'mic' && state.settingsMic && state.settingsMic.stream) stopSettingsMic();
+          showSettingsAlert('notice', key === 'mic' ? 'Microphone saved.' : 'Speaker saved.');
+        });
+      });
+      var gateInput = $('[data-settings-voice-gate]', modal);
+      if (gateInput) {
+        gateInput.addEventListener('change', function () {
+          setSettingsVoicePref('gate', gateInput.checked ? 'on' : 'off');
+        });
+      }
+      var suppressionInput = $('[data-settings-voice-suppression]', modal);
+      if (suppressionInput) {
+        suppressionInput.addEventListener('change', function () {
+          setSettingsVoicePref('suppression', suppressionInput.checked ? 'on' : 'off');
+          if (state.settingsMic && state.settingsMic.stream) stopSettingsMic();
+        });
+      }
+      var pttInput = $('[data-settings-voice-ptt]', modal);
+      if (pttInput) {
+        pttInput.addEventListener('change', function () {
+          setSettingsVoicePref('ptt', pttInput.checked ? 'on' : 'off');
+        });
+      }
+      var bitrateInput = $('[data-settings-voice-bitrate]', modal);
+      if (bitrateInput) {
+        bitrateInput.addEventListener('change', function () {
+          setSettingsVoicePref('bitrate', bitrateInput.value || '32');
+        });
+      }
+      var micStart = $('[data-settings-mic-start]', modal);
+      if (micStart) micStart.addEventListener('click', startSettingsMic);
+
       var deleteToggle = $('[data-settings-delete-toggle]', modal);
       var deleteForm = $('[data-settings-delete-form]', modal);
       var deleteSubmit = $('[data-settings-delete-submit]', modal);
@@ -11933,8 +12746,9 @@
 
     function pickInitialTarget() {
       var params = new URLSearchParams(window.location.search);
-      var wantedChannel = params.get('channel');
-      var wantedGuild = params.get('guild');
+      var pathGuild = window.location.pathname.match(/^\/g\/([^/]+)(?:\/([^/]+))?\/?$/);
+      var wantedChannel = params.get('channel') || (pathGuild && pathGuild[2] ? decodeURIComponent(pathGuild[2]) : '');
+      var wantedGuild = params.get('guild') || (pathGuild && pathGuild[1] ? decodeURIComponent(pathGuild[1]) : '');
       var guilds = state.guilds || [];
       var target = null;
       if (wantedChannel) target = findChannel(wantedChannel);
@@ -13583,7 +14397,9 @@
         if (node.parentNode) node.parentNode.removeChild(node);
       });
       var params = new URLSearchParams(window.location.search);
-      var wantedChannel = params.get('channel');
+      var bootPathGuild = window.location.pathname.match(/^\/g\/([^/]+)(?:\/([^/]+))?\/?$/);
+      var wantedChannel =
+        params.get('channel') || (bootPathGuild && bootPathGuild[2] ? decodeURIComponent(bootPathGuild[2]) : '');
       var bootPath = '/api/bootstrap';
       if (wantedChannel && /^[0-9a-fA-F-]{36}$/.test(wantedChannel)) {
         bootPath += '?channel=' + encodeURIComponent(wantedChannel);
@@ -13631,12 +14447,17 @@
       }
       applyAppearance(state.appearance || {});
       var bootParams = new URLSearchParams(window.location.search);
-      var wantedDm = bootParams.get('dm');
-      var wantedView = bootParams.get('view');
+      var pathDm = window.location.pathname.match(/^\/dm\/([^/]+)\/?$/);
+      var pathSettings = window.location.pathname.match(/^\/settings\/([^/]+)\/?$/);
+      var wantedDm = bootParams.get('dm') || (pathDm ? decodeURIComponent(pathDm[1]) : '');
+      var wantedView =
+        bootParams.get('view') ||
+        (window.location.pathname === '/dms' ? 'dms' : window.location.pathname === '/friends' ? 'friends' : '');
       var target = pickInitialTarget();
       var wantedHangout = bootParams.get('hangout');
       var wantedJoin = bootParams.get('join');
-      var wantedSettings = bootParams.get('settings');
+      var wantedEmailInvite = bootParams.get('emailInvite');
+      var wantedSettings = bootParams.get('settings') || (pathSettings ? decodeURIComponent(pathSettings[1]) : '');
       if (wantedDm) {
         state.view = 'dms';
         state.activeDmId = wantedDm;
@@ -13667,6 +14488,21 @@
           }
         } catch (joinError) {
           pushToast(joinError.message || 'Could not join that server.', 'error');
+        }
+      }
+      if (wantedEmailInvite) {
+        try {
+          var emailJoin = await api(
+            '/api/invite-email/' + encodeURIComponent(wantedEmailInvite) + '/accept',
+            { method: 'POST' },
+          );
+          if (emailJoin && emailJoin.guild && emailJoin.guild.id) {
+            adoptGuild(emailJoin.guild);
+            selectGuild(emailJoin.guild.id);
+            renderAll();
+          }
+        } catch (emailError) {
+          pushToast(emailError.message || 'Could not accept that invitation.', 'error');
         }
       }
       if (state.view === 'dms') {
@@ -13722,6 +14558,13 @@
   function start() {
     var body = document.body;
     if (!body) return;
+    if ('serviceWorker' in navigator) {
+      try {
+        navigator.serviceWorker.register('/service-worker').catch(function () {});
+      } catch (error) {
+        /* offline support is optional */
+      }
+    }
     if (body.hasAttribute('data-auth-page')) {
       initAuth(body.getAttribute('data-auth-page'));
       return;

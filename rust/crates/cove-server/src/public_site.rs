@@ -9,8 +9,9 @@ use crate::status::{region_blurb, region_codes_from, region_name};
 use crate::{now_ms, AppState};
 use axum::{
     body::Body,
-    extract::{Path, Query, State},
+    extract::{ConnectInfo, Path, Query, Request, State},
     http::{header, HeaderMap, HeaderValue, StatusCode, Uri},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::get,
     Router,
@@ -20,6 +21,7 @@ use cove_web::render::{escape_html, render_app_shell};
 use serde_json::Value;
 use sqlx::Row;
 use std::collections::HashMap;
+use std::net::SocketAddr;
 
 const STATUS_JS: &str = include_str!("../../../../public/public-status.js");
 const STATUS_VIEW_JS: &str = include_str!("../../../../shared/statusView.js");
@@ -36,6 +38,21 @@ const LANDING_APP_SMALL: &[u8] = include_bytes!("../../../../public/landing-app-
 const LANDING_APP_PHONE: &[u8] = include_bytes!("../../../../public/landing-app-phone.webp");
 const OG_IMAGE: &[u8] = include_bytes!("../../../../public/og.png");
 const ICON_192: &[u8] = include_bytes!("../../../../public/icon-192.png");
+const ICON_512: &[u8] = include_bytes!("../../../../public/icon-512.png");
+const ICON_MASKABLE_512: &[u8] = include_bytes!("../../../../public/icon-maskable-512.png");
+const APPLE_TOUCH_ICON: &[u8] = include_bytes!("../../../../public/apple-touch-icon.png");
+const MANIFEST: &str = include_str!("../../../../public/manifest.webmanifest");
+const SERVICE_WORKER: &str = include_str!("../../../../public/sw.js");
+const DIRECTORY_TAGS: [&str; 8] = [
+    "gaming",
+    "music",
+    "tech",
+    "art",
+    "study",
+    "sports",
+    "community",
+    "voice",
+];
 const LEGAL_JSON: &str = include_str!("public_legal.json");
 const CONTENT_JSON: &str = include_str!("public_content.json");
 const ABOUT_BODY: &str = include_str!("public_fragments/about.html");
@@ -74,6 +91,16 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/bots/directory", get(bot_directory_page))
         .route("/servers", get(servers_page))
         .route("/servers/{guild_id}", get(server_detail_page))
+        .route("/invite/{code}", get(invite_landing))
+        .route("/robots.txt", get(robots_txt))
+        .route("/sitemap.xml", get(sitemap_xml))
+        .route("/manifest.webmanifest", get(manifest))
+        .route("/site.webmanifest", get(manifest))
+        .route("/service-worker", get(service_worker))
+        .route("/icon-192.png", get(icon_192))
+        .route("/icon-512.png", get(icon_512))
+        .route("/icon-maskable-512.png", get(icon_maskable_512))
+        .route("/apple-touch-icon.png", get(apple_touch_icon))
         .route("/settings/account", get(settings_redirect))
         .route("/public-status.js", get(status_script))
         .route("/shared/statusView.js", get(status_view_script))
@@ -90,6 +117,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/landing-app-phone.webp", get(landing_app_phone))
         .route("/og.png", get(og_image))
         .route("/favicon.ico", get(favicon))
+        .layer(middleware::from_fn(public_page_limiter))
 }
 
 fn site_origin() -> String {
@@ -284,6 +312,260 @@ async fn favicon() -> Response {
     binary_asset("image/png", ICON_192, "public, max-age=604800")
 }
 
+async fn icon_192() -> Response {
+    binary_asset("image/png", ICON_192, REVALIDATE)
+}
+
+async fn icon_512() -> Response {
+    binary_asset("image/png", ICON_512, REVALIDATE)
+}
+
+async fn icon_maskable_512() -> Response {
+    binary_asset("image/png", ICON_MASKABLE_512, REVALIDATE)
+}
+
+async fn apple_touch_icon() -> Response {
+    binary_asset("image/png", APPLE_TOUCH_ICON, REVALIDATE)
+}
+
+async fn manifest() -> Response {
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/manifest+json; charset=utf-8"),
+            ),
+            (header::CACHE_CONTROL, HeaderValue::from_static(REVALIDATE)),
+        ],
+        MANIFEST,
+    )
+        .into_response()
+}
+
+async fn service_worker() -> Response {
+    let build = std::env::var("COVE_BUILD")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    let worker = SERVICE_WORKER.replace("__COVE_BUILD__", build.trim());
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/javascript; charset=utf-8"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("no-store, must-revalidate"),
+            ),
+        ],
+        worker,
+    )
+        .into_response()
+}
+
+async fn robots_txt() -> Response {
+    let origin = site_origin();
+    let body = format!(
+        "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\nDisallow: /invite/\nDisallow: /g/\nDisallow: /dm/\nDisallow: /dm-invite/\nDisallow: /turnstile-embed\nDisallow: /download/windows\n\nSitemap: {origin}/sitemap.xml\n"
+    );
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=3600"),
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn sitemap_xml(State(state): State<AppState>) -> Response {
+    let origin = escape_html(&site_origin());
+    let static_entries: [(&str, &str, &str); 16] = [
+        ("/", "daily", "1.0"),
+        ("/discord-alternative", "monthly", "0.8"),
+        ("/servers", "daily", "0.9"),
+        ("/about", "monthly", "0.7"),
+        ("/faq", "monthly", "0.7"),
+        ("/import", "monthly", "0.8"),
+        ("/download", "weekly", "0.8"),
+        ("/bots/directory", "weekly", "0.6"),
+        ("/plans", "monthly", "0.7"),
+        ("/support", "monthly", "0.6"),
+        ("/donate", "monthly", "0.5"),
+        ("/rules", "monthly", "0.6"),
+        ("/terms", "monthly", "0.6"),
+        ("/privacy", "monthly", "0.6"),
+        ("/contact", "monthly", "0.6"),
+        ("/status", "daily", "0.6"),
+    ];
+    let mut urls = String::new();
+    for (path, frequency, priority) in static_entries {
+        let loc = if path == "/" {
+            format!("{origin}/")
+        } else {
+            format!("{origin}{path}")
+        };
+        urls.push_str(&format!(
+            "  <url>\n    <loc>{loc}</loc>\n    <lastmod>2026-12-25</lastmod>\n    <changefreq>{frequency}</changefreq>\n    <priority>{priority}</priority>\n  </url>\n"
+        ));
+    }
+    if let Some(pool) = state.db.as_ref() {
+        if let Ok(rows) = sqlx::query(
+            "SELECT id FROM guilds WHERE listed = TRUE AND directory_blocked = FALSE ORDER BY name LIMIT 500",
+        )
+        .fetch_all(pool)
+        .await
+        {
+            for row in rows {
+                if let Ok(id) = row.try_get::<String, _>("id") {
+                    urls.push_str(&format!(
+                        "  <url>\n    <loc>{origin}/servers/{}</loc>\n    <lastmod>2026-12-25</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.7</priority>\n  </url>\n",
+                        escape_html(&id)
+                    ));
+                }
+            }
+        }
+    }
+    let body = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n{urls}</urlset>\n"
+    );
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/xml; charset=utf-8"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=3600"),
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn public_page_limiter(req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    let limited = path == "/"
+        || path == "/servers"
+        || path.starts_with("/servers/")
+        || path == "/invite"
+        || path.starts_with("/invite/")
+        || path == "/bots/directory"
+        || path == "/contact"
+        || path == "/status";
+    if limited {
+        let forwarded = req
+            .headers()
+            .get("x-forwarded-for")
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.split(',').next())
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
+        let address = forwarded
+            .or_else(|| {
+                req.extensions()
+                    .get::<ConnectInfo<SocketAddr>>()
+                    .map(|ConnectInfo(peer)| peer.ip().to_string())
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+        if !crate::auth::take_rate_limit(&format!("public-page:{address}"), 300, 60_000, now_ms()) {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                [
+                    (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+                    (header::RETRY_AFTER, "60"),
+                ],
+                "Too many requests. Try again in a minute.",
+            )
+                .into_response();
+        }
+    }
+    next.run(req).await
+}
+
+async fn invite_landing(State(state): State<AppState>, Path(code): Path<String>) -> Response {
+    let clean = code.trim();
+    if !(8..=64).contains(&clean.len()) || !clean.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return redirect_response("/app");
+    }
+    if clean.len() == 16 {
+        return redirect_response(&format!("/app?invite={}", clean.to_ascii_lowercase()));
+    }
+    let row = match state.db.as_ref() {
+        Some(pool) => sqlx::query(
+            "SELECT e.accepted_at, g.name, u.display_name AS inviter
+               FROM email_invites e
+               JOIN guilds g ON g.id = e.guild_id
+               LEFT JOIN users u ON u.id = e.invited_by
+              WHERE e.code = $1",
+        )
+        .bind(clean)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten(),
+        None => None,
+    };
+    let active = row.as_ref().is_some_and(|row| {
+        row.try_get::<Option<i64>, _>("accepted_at")
+            .ok()
+            .flatten()
+            .unwrap_or(0)
+            == 0
+    });
+    let encoded = crate::media::encode_uri_component(clean);
+    let body = if active {
+        let row = row.expect("active invite has a row");
+        let name: String = row
+            .try_get("name")
+            .unwrap_or_else(|_| "Cove server".to_string());
+        let inviter: Option<String> = row.try_get("inviter").ok().flatten();
+        let inviter = inviter.unwrap_or_else(|| "A member".to_string());
+        format!(
+            r##"<section class="p-hero" style="text-align:left; margin-left:0">
+        <p class="p-kicker">Email invitation</p>
+        <h1>Join {name}</h1>
+        <p class="p-lede" style="margin-left:0">{inviter} invited you to this server on Cove.</p>
+      </section>
+      <section class="p-panel">
+        <p class="p-muted">A free account is needed. The link works once.</p>
+        <p style="margin-top:1rem"><a class="p-btn p-btn-main" href="/app?emailInvite={encoded}">Join {name}</a></p>
+        <p class="p-small">New to Cove? <a href="/app?mode=register&amp;emailInvite={encoded}">Create an account</a>.</p>
+      </section>"##,
+            name = escape_html(&name),
+            inviter = escape_html(&inviter),
+            encoded = escape_html(&encoded),
+        )
+    } else {
+        r##"<section class="p-hero" style="text-align:left; margin-left:0">
+        <p class="p-kicker">Email invitation</p>
+        <h1>This invitation is gone</h1>
+        <p class="p-lede" style="margin-left:0">The link was used already, or the invitation was cancelled. Ask the person who invited you for a new one.</p>
+      </section>
+      <section class="p-panel">
+        <p><a class="p-btn p-btn-main" href="/servers">Browse public servers</a></p>
+      </section>"##
+            .to_string()
+    };
+    private_html(public_document(
+        "Join a server on Cove",
+        "You are invited to a Cove server. Sign in or create a free account to join.",
+        &format!("/invite/{}", clean),
+        &body,
+        true,
+        "",
+    ))
+}
+
 fn has_session_cookie(headers: &HeaderMap) -> bool {
     headers.get_all(header::COOKIE).iter().any(|value| {
         value
@@ -304,8 +586,12 @@ async fn root_page(State(state): State<AppState>, headers: HeaderMap) -> Respons
     landing_response(&state).await
 }
 
-async fn settings_redirect() -> Response {
-    redirect_response("/app?settings=account")
+async fn settings_redirect(uri: axum::http::Uri) -> Response {
+    let target = match uri.query() {
+        Some(query) if !query.is_empty() => format!("/app?settings=account&{query}"),
+        _ => "/app?settings=account".to_string(),
+    };
+    redirect_response(&target)
 }
 
 const CONTENT_STYLE: &str = r##"
@@ -1154,7 +1440,9 @@ async fn privacy_page() -> Response {
 
 fn directory_card(server: &Value) -> String {
     let id = text(server, "id");
-    let href = format!("/servers/{}", crate::media::encode_uri_component(id));
+    let encoded = escape_html(&crate::media::encode_uri_component(id));
+    let href = format!("/servers/{id_encoded}", id_encoded = encoded);
+    let join_href = format!("/app?join={encoded}");
     let name = text(server, "name");
     let blurb = text(server, "directory_blurb").trim();
     let line = if blurb.is_empty() {
@@ -1166,34 +1454,144 @@ fn directory_card(server: &Value) -> String {
         .get("member_count")
         .and_then(Value::as_i64)
         .unwrap_or(0);
+    let color = server
+        .get("icon_color")
+        .and_then(Value::as_str)
+        .filter(|value| {
+            value.len() == 7
+                && value.starts_with('#')
+                && value[1..].chars().all(|ch| ch.is_ascii_hexdigit())
+        })
+        .unwrap_or("#5865f2");
+    let icon = match server.get("icon_media_id").and_then(Value::as_str) {
+        Some(media) if !media.is_empty() => format!(
+            "<img src=\"/api/media/{}\" alt=\"\" loading=\"lazy\" style=\"width:100%;height:100%;object-fit:cover\" />",
+            crate::media::encode_uri_component(media)
+        ),
+        _ => escape_html(
+            &name
+                .chars()
+                .next()
+                .unwrap_or('?')
+                .to_uppercase()
+                .to_string(),
+        ),
+    };
+    let official = server
+        .get("directory_official")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let official_badge = if official {
+        r##" <span style="display:inline-block;font-size:.68rem;letter-spacing:.04em;text-transform:uppercase;color:#fff;background:#5865f2;border-radius:999px;padding:.08rem .42rem">Official</span>"##
+    } else {
+        ""
+    };
+    let tags = server
+        .get("directory_tags")
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(Value::as_str)
+                .filter(|tag| DIRECTORY_TAGS.contains(tag))
+                .map(|tag| {
+                    format!(
+                        "<a href=\"/servers?tag={}\" style=\"font-size:.68rem;letter-spacing:.03em;text-transform:uppercase;color:#c9cdfb;border:1px solid #3c45a5;border-radius:999px;padding:.08rem .42rem;text-decoration:none\">{}</a>",
+                        escape_html(&crate::media::encode_uri_component(tag)),
+                        escape_html(&format!("{}{}", tag[..1].to_ascii_uppercase(), &tag[1..]))
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("")
+        })
+        .unwrap_or_default();
+    let tags_line = if tags.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<div style=\"display:flex;flex-wrap:wrap;gap:.3rem;margin-top:.4rem\">{tags}</div>"
+        )
+    };
     format!(
-        r##"<a class="p-link-card" href="{href}">
-            <span class="p-card-title">{name}</span>
-            <span class="p-card-body">{line}</span>
-            <span class="p-card-open">{count} {member} · Open →</span>
-          </a>"##,
+        r##"<article class="p-panel" style="margin:0;display:flex;gap:.85rem;align-items:flex-start">
+            <a href="{join_href}" aria-hidden="true" tabindex="-1" style="width:46px;height:46px;border-radius:13px;flex:none;display:grid;place-items:center;overflow:hidden;font-weight:700;font-size:1.1rem;color:#fff;text-decoration:none;background:{color}">{icon}</a>
+            <div style="min-width:0;flex:1">
+              <h2 class="p-card-title" style="margin:0"><a href="{href}" style="color:#f8fafc">{name}</a>{official_badge}</h2>
+              <p class="p-muted" style="margin:.15rem 0 0">{line}</p>
+              <p class="p-small" style="margin:.3rem 0 0;color:#64748b">{count} {member}</p>
+              {tags_line}
+            </div>
+            <a class="p-btn p-btn-main" style="flex:none;padding:.45rem .85rem;font-size:.85rem;text-decoration:none" href="{join_href}">Join</a>
+          </article>"##,
+        join_href = escape_html(&join_href),
         href = escape_html(&href),
         name = escape_html(name),
+        color = escape_html(color),
+        icon = icon,
+        official_badge = official_badge,
         line = escape_html(line),
         count = count,
         member = if count == 1 { "member" } else { "members" },
+        tags_line = tags_line,
     )
 }
 
-async fn servers_page(State(state): State<AppState>) -> Response {
-    let list = public_server_rows(&state, None).await;
+async fn servers_page(
+    State(state): State<AppState>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let active_tag = query
+        .get("tag")
+        .map(|value| value.trim().to_lowercase())
+        .filter(|value| DIRECTORY_TAGS.contains(&value.as_str()));
+    let list = public_server_rows(&state, None, active_tag.as_deref()).await;
     let cards = list
         .iter()
         .map(directory_card)
         .collect::<Vec<_>>()
         .join("\n");
+    let mut filters = format!(
+        "<a href=\"/servers\"{}{}>All</a>",
+        if active_tag.is_none() {
+            " aria-current=\"page\" style=\"color:#fff;background:#5865f2;border-color:#5865f2\""
+        } else {
+            " style=\"color:#94a3b8;border:1px solid #3f4147;border-radius:999px;padding:.25rem .7rem;text-decoration:none;font-size:.82rem\""
+        },
+        ""
+    );
+    for tag in DIRECTORY_TAGS {
+        let active = active_tag.as_deref() == Some(tag);
+        filters.push_str(&format!(
+            "<a href=\"/servers?tag={}\"{}>{}</a>",
+            escape_html(tag),
+            if active {
+                " aria-current=\"page\" style=\"color:#fff;background:#5865f2;border-color:#5865f2;border-radius:999px;padding:.25rem .7rem;text-decoration:none;font-size:.82rem\""
+            } else {
+                " style=\"color:#94a3b8;border:1px solid #3f4147;border-radius:999px;padding:.25rem .7rem;text-decoration:none;font-size:.82rem\""
+            },
+            escape_html(&format!("{}{}", tag[..1].to_ascii_uppercase(), &tag[1..]))
+        ));
+    }
+    let filter_nav = format!(
+        "<nav style=\"display:flex;flex-wrap:wrap;gap:.4rem;margin:1rem 0\" aria-label=\"Filter servers by topic\">{filters}</nav>"
+    );
+    let empty_message = if active_tag.is_some() {
+        "No server uses this tag yet. Try another topic, or All."
+    } else {
+        "A server owner can list a server in the public directory from server settings. Until then, use an invite code in the app."
+    };
     let body = if list.is_empty() {
-        r##"<section class="p-hero">
+        format!(
+            r##"<section class="p-hero">
         <p class="p-kicker">Servers</p>
         <h1>Public servers</h1>
         <p class="p-lede">Servers whose owners chose to list them. Open one and join with your account, or make your own.</p>
       </section>
-      <div class="p-panel"><h2>No public servers yet</h2><p class="p-muted">A server owner can list a server in the public directory from server settings. Until then, use an invite code in the app.</p></div>"##.to_string()
+      {filter_nav}
+      <div class="p-panel"><h2>No public servers yet</h2><p class="p-muted">{empty_message}</p></div>"##,
+            filter_nav = filter_nav,
+            empty_message = escape_html(empty_message),
+        )
     } else {
         format!(
             r##"<section class="p-hero">
@@ -1201,15 +1599,21 @@ async fn servers_page(State(state): State<AppState>) -> Response {
         <h1>Public servers</h1>
         <p class="p-lede">Servers whose owners chose to list them. Open one and join with your account, or make your own.</p>
       </section>
+      {filter_nav}
       <section class="p-grid p-grid-3" aria-label="Public servers">{cards}</section>"##,
+            filter_nav = filter_nav,
             cards = cards,
         )
+    };
+    let canonical = match active_tag.as_deref() {
+        Some(tag) => format!("/servers?tag={}", crate::media::encode_uri_component(tag)),
+        None => "/servers".to_string(),
     };
     cached_html(
         public_document(
             "Public servers — Cove",
             "Browse public Cove servers. Each one was listed by its owner; open a page to see more and join with your account.",
-            "/servers",
+            &canonical,
             &body,
             true,
             "",
@@ -1218,45 +1622,59 @@ async fn servers_page(State(state): State<AppState>) -> Response {
     )
 }
 
-async fn public_server_rows(state: &AppState, only: Option<&str>) -> Vec<Value> {
+async fn public_server_rows(state: &AppState, only: Option<&str>, tag: Option<&str>) -> Vec<Value> {
     let Some(pool) = state.db.as_ref() else {
         return Vec::new();
     };
-    let rows = match only {
-        Some(id) => {
-            sqlx::query(
-                "SELECT g.id, g.name, g.directory_blurb,
+    let select = "SELECT g.id, g.name, g.icon_color, g.icon_media_id, g.directory_blurb,
+                        g.directory_tags, g.directory_official,
                         (SELECT count(*)::int FROM guild_members m WHERE m.guild_id = g.id) AS member_count
-                   FROM guilds g
-                  WHERE g.id = $1 AND g.listed = TRUE AND g.directory_blocked = FALSE
-                  LIMIT 1",
-            )
-            .bind(id)
-            .fetch_all(pool)
-            .await
-        }
-        None => {
-            sqlx::query(
-                "SELECT g.id, g.name, g.directory_blurb,
-                        (SELECT count(*)::int FROM guild_members m WHERE m.guild_id = g.id) AS member_count
-                   FROM guilds g
-                  WHERE g.listed = TRUE AND g.directory_blocked = FALSE
-                  ORDER BY g.directory_official DESC, g.directory_featured DESC,
-                           member_count DESC, g.name ASC
-                  LIMIT 60",
-            )
-            .fetch_all(pool)
-            .await
-        }
+                   FROM guilds g";
+    let rows = if let Some(id) = only {
+        sqlx::query(&format!(
+            "{select} WHERE g.id = $1 AND g.listed = TRUE AND g.directory_blocked = FALSE LIMIT 1"
+        ))
+        .bind(id)
+        .fetch_all(pool)
+        .await
+    } else if let Some(tag) = tag {
+        sqlx::query(&format!(
+            "{select} WHERE g.listed = TRUE AND g.directory_blocked = FALSE
+                AND $1 = ANY(g.directory_tags)
+              ORDER BY g.directory_official DESC, g.directory_featured DESC,
+                       member_count DESC, g.name ASC
+              LIMIT 60"
+        ))
+        .bind(tag)
+        .fetch_all(pool)
+        .await
+    } else {
+        sqlx::query(&format!(
+            "{select} WHERE g.listed = TRUE AND g.directory_blocked = FALSE
+              ORDER BY g.directory_official DESC, g.directory_featured DESC,
+                       member_count DESC, g.name ASC
+              LIMIT 60"
+        ))
+        .fetch_all(pool)
+        .await
     };
     match rows {
         Ok(rows) => rows
             .into_iter()
             .map(|row| {
+                let tags: Vec<String> = row
+                    .try_get::<Option<Vec<String>>, _>("directory_tags")
+                    .ok()
+                    .flatten()
+                    .unwrap_or_default();
                 serde_json::json!({
                     "id": row.try_get::<Option<String>, _>("id").ok().flatten().unwrap_or_default(),
                     "name": row.try_get::<Option<String>, _>("name").ok().flatten().unwrap_or_else(|| "Cove server".to_string()),
+                    "icon_color": row.try_get::<Option<String>, _>("icon_color").ok().flatten().unwrap_or_default(),
+                    "icon_media_id": row.try_get::<Option<String>, _>("icon_media_id").ok().flatten(),
                     "directory_blurb": row.try_get::<Option<String>, _>("directory_blurb").ok().flatten().unwrap_or_default(),
+                    "directory_tags": tags,
+                    "directory_official": row.try_get::<Option<bool>, _>("directory_official").ok().flatten().unwrap_or(false),
                     "member_count": row.try_get::<Option<i32>, _>("member_count").ok().flatten().unwrap_or(0),
                 })
             })
@@ -1275,7 +1693,7 @@ async fn server_detail_page(
     if !crate::preferences::is_uuid(&guild_id) {
         return redirect_response("/servers");
     }
-    let list = public_server_rows(&state, Some(&guild_id)).await;
+    let list = public_server_rows(&state, Some(&guild_id), None).await;
     let Some(server) = list.first() else {
         return redirect_response("/servers");
     };

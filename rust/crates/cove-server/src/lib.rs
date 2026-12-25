@@ -604,4 +604,5 @@ pub fn app(state: AppState) -> Router {
         .layer(axum::middleware::from_fn(middleware::origin_guard))
         .layer(axum::middleware::from_fn(middleware::api_rate_limit))
         .layer(axum::middleware::from_fn(middleware::security_headers))
+        .layer(axum::middleware::from_fn(middleware::canonical_host))
 }

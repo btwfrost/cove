@@ -9,6 +9,52 @@ use axum::extract::{ConnectInfo, Request};
 use axum::http::header::{self, HeaderName};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::Next;
+use axum::response::IntoResponse;
+
+/// Sends `www.<site-host>` requests to the canonical site origin.
+pub async fn canonical_host(req: Request, next: Next) -> Response {
+    let host = req
+        .headers()
+        .get(axum::http::header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| {
+            value
+                .split(':')
+                .next()
+                .unwrap_or(value)
+                .to_ascii_lowercase()
+        });
+    let origin = std::env::var("SITE_ORIGIN")
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "https://covevoice.com".to_string());
+    let host_only = origin
+        .split_once("://")
+        .map(|(_, rest)| rest)
+        .unwrap_or(&origin)
+        .split('/')
+        .next()
+        .unwrap_or("covevoice.com")
+        .to_ascii_lowercase();
+    if let Some(current) = host {
+        if current == format!("www.{host_only}") {
+            let path = req
+                .uri()
+                .path_and_query()
+                .map(|value| value.as_str())
+                .unwrap_or("/");
+            let location = format!("{}{path}", origin.trim_end_matches('/'));
+            if let Ok(location) = axum::http::HeaderValue::from_str(&location) {
+                return (
+                    axum::http::StatusCode::MOVED_PERMANENTLY,
+                    [(axum::http::header::LOCATION, location)],
+                )
+                    .into_response();
+            }
+        }
+    }
+    next.run(req).await
+}
 use axum::response::Response;
 use flate2::read::{GzDecoder, ZlibDecoder};
 use std::io::Read;

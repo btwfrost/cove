@@ -2764,6 +2764,73 @@ async function main() {
     );
     note('owner hands over a server to another member from Members settings');
 
+    // Public directory: list a server with tags, find it as a guest, then
+    // open the Join link with an account and confirm the membership.
+    const dirOwner = await registerUser(base, `dir_${suffix}`, 'Directory Owner');
+    const dirOwnerApi = await request.newContext({ baseURL: base, storageState: dirOwner.state });
+    const dirJoinUser = await registerUser(base, `dirj_${suffix}`, 'Directory Joiner');
+    let dirGuildId = '';
+    let dirGuildName = `Public ${suffix}`;
+    try {
+      const bootResponse = await dirOwnerApi.get('/api/bootstrap');
+      const boot = await bootResponse.json();
+      const starter = (boot.guilds || []).find((guild) => guild.role === 'owner');
+      assert.ok(starter, 'directory owner starts with a server');
+      dirGuildId = starter.id;
+      const listed = await dirOwnerApi.patch(`/api/guilds/${encodeURIComponent(dirGuildId)}/directory`, {
+        data: {
+          listed: true,
+          blurb: 'A tagged public server for the directory check.',
+          tags: ['gaming', 'voice'],
+        },
+      });
+      assert.ok(listed.ok(), `directory list status: ${listed.status()}`);
+      const listedBody = await listed.json();
+      if (listedBody.guild && listedBody.guild.name) dirGuildName = listedBody.guild.name;
+    } finally {
+      await dirOwnerApi.dispose();
+    }
+    const guestApi = await request.newContext({ baseURL: base });
+    try {
+      const gaming = await guestApi.get('/servers?tag=gaming');
+      assert.ok(gaming.ok(), 'tag filter page loads for a guest');
+      const gamingHtml = await gaming.text();
+      assert.ok(gamingHtml.includes(`/servers/${dirGuildId}`), 'tagged server is in its tag filter');
+      assert.ok(gamingHtml.includes(`/app?join=${dirGuildId}`), 'directory card has a join link');
+      const music = await guestApi.get('/servers?tag=music');
+      assert.ok(!(await music.text()).includes(`/servers/${dirGuildId}`), 'server is hidden under another tag');
+    } finally {
+      await guestApi.dispose();
+    }
+    const dirJoiner = await attachPage(browser, base, dirJoinUser, 'directory');
+    try {
+      await dirJoiner.page.goto('/servers?tag=gaming');
+      await dirJoiner.page.locator(`a[href="/servers/${dirGuildId}"]`).first().waitFor({ state: 'visible', timeout: 15000 });
+      await dirJoiner.page.locator(`a[href="/servers/${dirGuildId}"]`).first().click();
+      await dirJoiner.page.waitForURL((url) => url.pathname === `/servers/${dirGuildId}`, { timeout: 15000 });
+      assert.ok((await dirJoiner.page.locator('body').textContent()).includes('A tagged public server'), 'server detail shows the blurb');
+      await dirJoiner.page.locator(`a[href="/app?join=${dirGuildId}"]`).click();
+      await dirJoiner.page.waitForURL((url) => url.pathname === '/app', { timeout: 15000 });
+      await dirJoiner.page.locator('[data-cove-app]').waitFor({ state: 'visible', timeout: 20000 });
+      await waitGuildName(dirJoiner.page, dirGuildName);
+      assert.ok(
+        await until(async () => {
+          const joined = await dirJoiner.page.evaluate(async (guildId) => {
+            const response = await fetch('/api/bootstrap', { credentials: 'same-origin' });
+            const data = await response.json();
+            const guild = (data.guilds || []).find((entry) => entry.id === guildId);
+            return Boolean(guild && (guild.role === 'member' || guild.role === 'owner' || (data.user && guild.ownerId === data.user.id)));
+          }, dirGuildId);
+          return joined;
+        }),
+        'join link adds the signed-in account to the listed server',
+      );
+      assert.deepEqual(dirJoiner.errors, [], `directory browser errors: ${dirJoiner.errors.join('; ')}`);
+    } finally {
+      await dirJoiner.context.close();
+    }
+    note('public directory filters by tag and the Join link joins a listed server');
+
     // Public pages for a guest, then the same root for a signed-in visitor.
     const publicApi = await request.newContext({ baseURL: base });
     try {
@@ -2871,6 +2938,38 @@ async function main() {
         ),
         'account tab shows the current verified email',
       );
+
+      assert.ok(
+        await until(async () =>
+          ((await accountSection.locator('[data-settings-billing-status]').textContent()) || '').includes('Current plan'),
+        ),
+        'account tab loads the current plan',
+      );
+      await accountSettings.locator('[data-settings-tab="notifications"]').click();
+      const notificationsSection = accountSettings.locator('[data-settings-section="notifications"]');
+      await notificationsSection.waitFor({ state: 'visible', timeout: 10000 });
+      const noticesButton = notificationsSection.locator('[data-settings-notices-toggle]');
+      const noticesBefore = (await noticesButton.textContent()) || '';
+      await noticesButton.click();
+      assert.notEqual((await noticesButton.textContent()) || '', noticesBefore, 'desktop notices toggle changes state');
+      await noticesButton.click();
+      assert.equal((await notificationsSection.locator('[data-settings-sound]').count()), 11, 'sound list has all choices');
+      await accountSettings.locator('[data-settings-tab="privacy"]').click();
+      const privacySection = accountSettings.locator('[data-settings-section="privacy"]');
+      await privacySection.waitFor({ state: 'visible', timeout: 10000 });
+      await privacySection.locator('[data-settings-blocked]').filter({ hasText: 'Nobody is blocked.' }).waitFor({ state: 'visible', timeout: 10000 });
+      await accountSettings.locator('[data-settings-tab="developer"]').click();
+      const developerSection = accountSettings.locator('[data-settings-section="developer"]');
+      await developerSection.waitFor({ state: 'visible', timeout: 10000 });
+      assert.equal(await developerSection.locator('a[href="/bots"]').count(), 1, 'developer tab links to bots');
+      await accountSettings.locator('[data-settings-tab="legal"]').click();
+      const legalSection = accountSettings.locator('[data-settings-section="legal"]');
+      await legalSection.waitFor({ state: 'visible', timeout: 10000 });
+      assert.ok((await legalSection.locator('a[href="/privacy"]').count()) >= 1, 'legal tab links to privacy');
+      assert.ok((await legalSection.locator('a[href="/terms"]').count()) >= 1, 'legal tab links to terms');
+      await accountSettings.locator('[data-settings-tab="account"]').click();
+      await accountSection.waitFor({ state: 'visible', timeout: 10000 });
+      note('account plan, notifications, privacy, developer and legal settings load');
 
       const nextEmail = `acct_new_${suffix}@example.test`;
       await accountSection.locator('[data-settings-email-form] input[name="email"]').fill(nextEmail);
