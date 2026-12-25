@@ -6,11 +6,23 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { installer } from '../pages.mjs';
+import { RUST_PREVIEW, installer } from '../pages.mjs';
 import { take } from '../rate.mjs';
 
 export function installDownloadRoutes(app) {
   const DOWNLOAD_CACHE = path.join(os.tmpdir(), 'cove-downloads');
+
+  // Optional Cove Rust Preview. The rolling pre-release always holds the
+  // current installer under one stable name, so this link survives in-app
+  // updates. The standard Electron download above stays the default.
+  app.get(['/download/rust', '/download/rust/exe'], (req, res) => {
+    const downloadAddress = req.clientIp || req.socket.remoteAddress || 'unknown';
+    if (!take(`download-rust:${downloadAddress}`, 12, 60 * 60_000)) {
+      return res.status(429).send('Too many downloads. Try again later.');
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.redirect(302, RUST_PREVIEW.downloadUrl);
+  });
 
   // A first-party download address. The browser sees covevoice.com, and the route
   // always reads latest.yml, so a new release needs no page edit. The first click

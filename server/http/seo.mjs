@@ -142,6 +142,7 @@ export function installSeoRoutes(app, { dist }) {
         'Disallow: /dm-invite/',
         'Disallow: /turnstile-embed',
         'Disallow: /download/windows',
+        'Disallow: /download/rust',
         '',
         `Sitemap: ${PUBLIC_ORIGIN}/sitemap.xml`,
         '',

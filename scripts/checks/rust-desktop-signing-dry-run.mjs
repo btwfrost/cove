@@ -23,7 +23,7 @@ function argValue(name) {
 const defaultInstaller = path.join(
   repoRoot,
   'rust/target/release/bundle/nsis',
-  `Cove-${version}-setup.exe`,
+  `Cove-Rust-Preview-${version}-setup.exe`,
 );
 const installer = path.resolve(repoRoot, argValue('--installer') || defaultInstaller);
 if (!fs.existsSync(installer)) {
@@ -104,10 +104,10 @@ const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cove-signing-dry-run-'));
 try {
   const keyPath = path.join(tempDir, 'dry-run.key');
   const otherKeyPath = path.join(tempDir, 'other.key');
-  const signedInstaller = path.join(tempDir, `Cove-${version}-setup.exe`);
+  const signedInstaller = path.join(tempDir, `Cove-Rust-Preview-${version}-setup.exe`);
   const signaturePath = `${signedInstaller}.sig`;
-  const tamperedInstaller = path.join(tempDir, `tampered-Cove-${version}-setup.exe`);
-  const renamedInstaller = path.join(tempDir, `renamed-Cove-${version}-setup.exe`);
+  const tamperedInstaller = path.join(tempDir, `tampered-Cove-Rust-Preview-${version}-setup.exe`);
+  const renamedInstaller = path.join(tempDir, `renamed-Cove-Rust-Preview-${version}-setup.exe`);
 
   for (const targetKeyPath of [keyPath, otherKeyPath]) {
     const generate = npxInvocation([
@@ -162,7 +162,7 @@ try {
   if (good.status !== 0) {
     throw new Error(`valid Tauri signature was rejected\n${output(good)}`);
   }
-  if (!good.stdout.includes(`Tauri signature is valid for Cove-${version}-setup.exe`)) {
+  if (!good.stdout.includes(`Tauri signature is valid for Cove-Rust-Preview-${version}-setup.exe`)) {
     throw new Error(`unexpected verifier output\n${output(good)}`);
   }
   console.log('ok   verifier accepted the Tauri signature, file name and version');
@@ -187,7 +187,7 @@ try {
 
   fs.copyFileSync(signedInstaller, renamedInstaller);
   const renamed = verify(renamedInstaller, version);
-  if (renamed.status === 0 || !output(renamed).includes(`signature is for Cove-${version}-setup.exe`)) {
+  if (renamed.status === 0 || !output(renamed).includes(`signature is for Cove-Rust-Preview-${version}-setup.exe`)) {
     throw new Error(`renamed-file check failed\n${output(renamed)}`);
   }
   console.log('ok   verifier rejected the wrong version, wrong key, tampered bytes and renamed file');

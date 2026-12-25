@@ -93,7 +93,7 @@ fn user_data_dir(app: &tauri::AppHandle) -> PathBuf {
     }
     app.path()
         .app_data_dir()
-        .unwrap_or_else(|_| std::env::temp_dir().join("com.cove.desktop"))
+        .unwrap_or_else(|_| std::env::temp_dir().join("com.cove.desktop.rust"))
 }
 
 fn current_exe() -> PathBuf {
@@ -122,7 +122,7 @@ fn log_failure(app: &tauri::AppHandle, what: &str, error: &str) {
 /* ------------------------------------------------------------ injected bridges */
 
 fn desktop_bridge_script(version: &str) -> String {
-    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.21\"".into());
+    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.22\"".into());
     format!(
         r#"(function () {{
   'use strict';
@@ -204,7 +204,7 @@ fn desktop_bridge_script(version: &str) -> String {
 }
 
 fn login_bridge_script(config: &DesktopConfig) -> String {
-    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.21\"".into());
+    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.22\"".into());
     let site = serde_json::to_string(&config.origin).unwrap_or_else(|_| "\"\"".into());
     format!(
         r#"(function () {{

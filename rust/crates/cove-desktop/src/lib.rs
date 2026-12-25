@@ -19,11 +19,11 @@ use url::Url;
 
 pub const DEFAULT_SITE: &str = "https://covevoice.com";
 pub const CANONICAL_ORIGIN: &str = "https://www.covevoice.com";
-pub const UPDATE_FEED: &str = "https://github.com/btwfrost/cove/releases/latest/download/";
+pub const UPDATE_FEED: &str = "https://github.com/btwfrost/cove/releases/download/rust-latest/";
 pub const UPDATE_CHECK_MS: u64 = 60 * 60 * 1000;
 pub const COOKIE_NAME: &str = "cove_session";
-pub const APP_USER_MODEL_ID: &str = "com.cove.desktop";
-pub const STARTUP_NAME: &str = "Cove";
+pub const APP_USER_MODEL_ID: &str = "com.cove.desktop.rust";
+pub const STARTUP_NAME: &str = "Cove Rust Preview";
 pub const STARTUP_ARG: &str = "--hidden";
 pub const SPLASH_MIN_MS: u64 = 600;
 pub const CALL_POPUP_WIDTH: f64 = 356.0;
@@ -368,8 +368,9 @@ pub fn write_prefs(user_data: &Path, prefs: &DesktopPrefs) -> bool {
     std::fs::write(prefs_path(user_data), raw).is_ok()
 }
 
-/// Registry arguments for the per-user Windows `Run` entry. The Electron shell
-/// stores the same `"Cove"` value with `--hidden` so startup stays in the tray.
+/// Registry arguments for the per-user Windows `Run` entry. The side-by-side
+/// preview uses its own value name so it does not replace Electron's startup
+/// entry; `--hidden` keeps startup in the tray.
 pub fn windows_run_args(exe: &Path, enabled: bool) -> Vec<String> {
     let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
     if enabled {
@@ -1075,7 +1076,7 @@ mod tests {
         assert_eq!(cfg.site, "https://covevoice.com");
         assert_eq!(cfg.origin, "https://covevoice.com");
         assert_eq!(cfg.app_url(), "https://covevoice.com/app");
-        assert_eq!(cfg.user_agent(), "CoveDesktop/1.0.21");
+        assert_eq!(cfg.user_agent(), "CoveDesktop/1.0.22");
 
         let local = config(Some("http://127.0.0.1:8787/"), &["--hidden"]);
         assert_eq!(local.site, "http://127.0.0.1:8787");
@@ -1165,7 +1166,7 @@ mod tests {
         assert!(args.contains(&"\"C:\\Apps\\Cove.exe\" --hidden".to_string()));
         let off = windows_run_args(Path::new(r"C:\Apps\Cove.exe"), false);
         assert_eq!(off[0], "delete");
-        assert!(off.contains(&"Cove".to_string()));
+        assert!(off.contains(&STARTUP_NAME.to_string()));
     }
 
     #[test]
@@ -1489,7 +1490,7 @@ mod tests {
         assert_eq!(installer.size, Some(1234));
         assert_eq!(
             update_download_url(UPDATE_FEED, &installer.url),
-            "https://github.com/btwfrost/cove/releases/latest/download/Cove-1.0.21-setup.exe"
+            "https://github.com/btwfrost/cove/releases/download/rust-latest/Cove-1.0.21-setup.exe"
         );
         assert_eq!(
             installer_file_name("https://example.test/Cove%20Setup.exe?token=1"),

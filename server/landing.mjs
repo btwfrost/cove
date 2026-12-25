@@ -674,9 +674,15 @@ __COMMUNITY__
               itself. Calls and direct messages reach you even when the window is
               closed. The browser works just as well if you would rather not install.
             </p>
+            <p>
+              Want to try the new Rust build? <strong>Cove Rust Preview</strong> is an optional
+              preview that installs alongside Cove as a separate app and updates itself. It does
+              not replace the standard app.
+            </p>
           </div>
           <div class="l-dl-actions">
             <a class="l-btn l-btn-primary" href="/download/windows">Download for Windows</a>
+            <a class="l-btn l-btn-ghost" href="/download/rust">Try Rust Preview (optional)</a>
             <a class="l-btn l-btn-ghost" href="/download">Install notes</a>
             <p class="l-note">Not signed with a paid certificate yet, so Windows shows one SmartScreen warning on the first install.</p>
           </div>
@@ -809,6 +815,7 @@ function structuredData(build) {
             'Screen share',
             'Pictures, GIFs, files and short clips',
             'A Windows app that updates itself',
+            'An optional side-by-side Rust Preview that updates itself',
             'Two-factor sign-in and account recovery codes',
           ],
           offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },

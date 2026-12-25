@@ -86,6 +86,8 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/download", get(download_page))
         .route("/download/windows", get(download_file))
         .route("/download/exe", get(download_file))
+        .route("/download/rust", get(download_rust_file))
+        .route("/download/rust/exe", get(download_rust_file))
         .route("/import", get(import_page))
         .route("/bots", get(bots_page))
         .route("/bots/directory", get(bot_directory_page))
@@ -367,7 +369,7 @@ async fn service_worker() -> Response {
 async fn robots_txt() -> Response {
     let origin = site_origin();
     let body = format!(
-        "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\nDisallow: /invite/\nDisallow: /g/\nDisallow: /dm/\nDisallow: /dm-invite/\nDisallow: /turnstile-embed\nDisallow: /download/windows\n\nSitemap: {origin}/sitemap.xml\n"
+        "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\nDisallow: /invite/\nDisallow: /g/\nDisallow: /dm/\nDisallow: /dm-invite/\nDisallow: /turnstile-embed\nDisallow: /download/windows\nDisallow: /download/rust\n\nSitemap: {origin}/sitemap.xml\n"
     );
     (
         [
@@ -878,7 +880,17 @@ async fn download_file() -> Response {
     let version = build.version;
     let file = build.file;
     let url = format!("https://github.com/btwfrost/cove/releases/download/v{version}/{file}");
-    let Ok(location) = HeaderValue::from_str(&url) else {
+    download_redirect(&url)
+}
+
+async fn download_rust_file() -> Response {
+    download_redirect(
+        "https://github.com/btwfrost/cove/releases/download/rust-latest/Cove-Rust-Preview-setup.exe",
+    )
+}
+
+fn download_redirect(url: &str) -> Response {
+    let Ok(location) = HeaderValue::from_str(url) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     (

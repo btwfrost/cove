@@ -77,7 +77,7 @@ jobs:
         with:
           name: cove-desktop-rust-windows
           path: |
-            rust/target/release/bundle/nsis/Cove-*-setup.exe
+            rust/target/release/bundle/nsis/Cove-Rust-Preview-*-setup.exe
             rust/target/release/bundle/nsis/latest.yml
             rust/target/release/bundle/nsis/*.sig
           if-no-files-found: error

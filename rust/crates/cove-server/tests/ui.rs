@@ -216,6 +216,8 @@ async fn public_written_pages_render_with_the_shared_copy() {
             &[
                 "Cove for Windows",
                 "href=\"/download/windows\"",
+                "href=\"/download/rust\"",
+                "Cove Rust Preview",
                 "Windows 10 or 11",
             ],
         ),
@@ -416,6 +418,10 @@ async fn public_redirects_keep_queries_and_download_links() {
         (
             "/download/windows",
             "https://github.com/btwfrost/cove/releases/download/v1.0.20/Cove-1.0.20-setup.exe",
+        ),
+        (
+            "/download/rust",
+            "https://github.com/btwfrost/cove/releases/download/rust-latest/Cove-Rust-Preview-setup.exe",
         ),
     ] {
         let response = public_response(uri).await;

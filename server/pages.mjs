@@ -76,6 +76,18 @@ export function installer() {
   }
 }
 
+/**
+ * The optional Rust preview is a separate side-by-side app. The rolling GitHub
+ * release always holds the current installer under a stable asset name, so this
+ * link keeps working after an in-app update without a site edit.
+ */
+export const RUST_PREVIEW = {
+  version: '1.0.22',
+  file: 'Cove-Rust-Preview-1.0.22-setup.exe',
+  downloadUrl:
+    'https://github.com/btwfrost/cove/releases/download/rust-latest/Cove-Rust-Preview-setup.exe',
+};
+
 const STYLE = `
       :root { color-scheme: dark; }
       * { box-sizing: border-box; }
@@ -211,6 +223,7 @@ const LANDING_FOOTER = `
             <ul>
               <li><a href="/app?mode=register">Create free account</a></li>
               <li><a href="/download">Download for Windows</a></li>
+              <li><a href="/download/rust">Rust Preview (optional)</a></li>
               <li><a href="/discord-alternative">Discord alternative</a></li>
               <li><a href="/import">Move from Discord</a></li>
               <li><a href="/servers">Public server list</a></li>
@@ -450,6 +463,21 @@ const DOWNLOAD = `
         <p>About __MB__ MB. Windows 10 or 11, 64-bit.</p>
       </div>
 
+      <h2>Optional: try Cove Rust Preview</h2>
+      <div class="card">
+        <p>
+          <a href="/download/rust">
+            Download Cove Rust Preview (optional)
+          </a>
+        </p>
+        <p>
+          A preview of the new Rust desktop app, version 1.0.22. It installs alongside the
+          standard app as <strong>Cove Rust Preview</strong>, so it does not replace Cove.
+          It updates itself from inside the app on its own preview channel. The standard
+          Windows app above stays the default.
+        </p>
+      </div>
+
       <h2>What the app is</h2>
       <p>
         The Windows app is the same Cove you know from the browser, in its own window. It keeps you
@@ -470,7 +498,8 @@ const DOWNLOAD = `
         after an hour, it asks whether a newer build exists. If one does, it downloads it in the
         background and asks you to restart. The Cove menu has <strong>Check for updates</strong> if
         you want to look now. You never fetch an installer by hand, and nothing else has to be
-        installed first.
+        installed first. Cove Rust Preview uses the same self-update flow on its own preview
+        channel, separately from the standard app.
       </p>
 
       <h2>Questions</h2>
@@ -702,6 +731,7 @@ const FAQ_ITEMS = [
     q: 'How does the Windows app update itself?',
     a: [
       'Install it once. After that the app checks for a new build 15 seconds after it starts, every hour, and when you come back to it after an hour. It downloads in the background and offers Restart now. The Cove menu has a Check for updates item.',
+      'The optional Cove Rust Preview installs alongside the standard app as a separate app, updates itself from its own preview channel, and does not replace Cove. The standard Windows app stays the default download.',
       'The build is not signed with a paid certificate, so the first install asks SmartScreen for More info, then Run anyway. Later updates arrive inside the app, from the project repository, not from a store.',
     ],
   },

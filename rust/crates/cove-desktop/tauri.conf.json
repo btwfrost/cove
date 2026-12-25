@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Cove",
-  "version": "1.0.21",
-  "identifier": "com.cove.desktop",
+  "productName": "Cove Rust Preview",
+  "version": "1.0.22",
+  "identifier": "com.cove.desktop.rust",
   "build": {
     "frontendDist": "ui"
   },
@@ -18,7 +18,7 @@
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "icons/icon.png"],
     "publisher": "Cove",
-    "shortDescription": "Cove for Windows",
+    "shortDescription": "Cove Rust Preview for Windows",
     "windows": {
       "nsis": {
         "installMode": "currentUser",

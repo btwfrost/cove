@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing release tag to build and publish, for example v1.0.21 (must match v<version> in tauri.conf.json)'
+        description: 'Existing release tag to build and publish, for example v1.0.22 (must match v<version> in tauri.conf.json)'
         required: true
         type: string
       publish:
@@ -100,7 +100,7 @@ jobs:
           Add-Content -Path $env:GITHUB_OUTPUT -Value "version=$version" -Encoding utf8
           Add-Content -Path $env:GITHUB_OUTPUT -Value "windows_signed=$windowsSignedValue" -Encoding utf8
           Add-Content -Path $env:GITHUB_OUTPUT -Value "ready=true" -Encoding utf8
-          Write-Host "Tauri updater signing is configured for Cove $version; tag $tag. Windows Authenticode: $authenticode."
+          Write-Host "Tauri updater signing is configured for Cove Rust Preview $version; tag $tag. Windows Authenticode: $authenticode."
 
       - name: Report skipped release build
         if: steps.guard.outputs.ready != 'true'
@@ -202,6 +202,8 @@ jobs:
         run: |
           node scripts/prepare-rust-desktop-release.mjs
           if ($LASTEXITCODE -ne 0) { throw 'release preparation failed' }
+          node scripts/prepare-rust-desktop-release.mjs --rolling
+          if ($LASTEXITCODE -ne 0) { throw 'rolling update feed preparation failed' }
 
       - name: Sign installer for the updater
         if: steps.guard.outputs.ready == 'true'
@@ -211,10 +213,14 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           VERSION: ${{ steps.guard.outputs.version }}
         run: |
-          $installer = "rust/target/release/bundle/nsis/Cove-$env:VERSION-setup.exe"
+          $installer = "rust/target/release/bundle/nsis/Cove-Rust-Preview-$env:VERSION-setup.exe"
+          $rollingInstaller = 'rust/target/release/bundle/nsis/rolling/Cove-Rust-Preview-setup.exe'
           if (-not (Test-Path $installer)) { throw "Installer is missing: $installer" }
+          if (-not (Test-Path $rollingInstaller)) { throw "Rolling installer is missing: $rollingInstaller" }
           npx --yes @tauri-apps/cli@2 signer sign --app-version $env:VERSION $installer
           if ($LASTEXITCODE -ne 0) { throw 'Tauri updater signing failed' }
+          npx --yes @tauri-apps/cli@2 signer sign --app-version $env:VERSION $rollingInstaller
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri rolling feed signing failed' }
 
       - name: Verify Authenticode and updater signatures
         if: steps.guard.outputs.ready == 'true'
@@ -224,7 +230,7 @@ jobs:
           WINDOWS_SIGNED: ${{ steps.guard.outputs.windows_signed }}
           TAURI_SIGNING_PUBLIC_KEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
         run: |
-          $installer = "rust/target/release/bundle/nsis/Cove-$env:VERSION-setup.exe"
+          $installer = "rust/target/release/bundle/nsis/Cove-Rust-Preview-$env:VERSION-setup.exe"
           if (-not (Test-Path $installer)) { throw "Release installer is missing: $installer" }
           if ($env:WINDOWS_SIGNED -eq 'true') {
             $signature = Get-AuthenticodeSignature -FilePath $installer
@@ -253,15 +259,31 @@ jobs:
           }
           Write-Host 'Tauri signature and latest.yml SHA-512 match the release installer.'
 
+          $rollingInstaller = 'rust/target/release/bundle/nsis/rolling/Cove-Rust-Preview-setup.exe'
+          $rollingSignature = "$rollingInstaller.sig"
+          if (-not (Test-Path $rollingSignature) -or (Get-Item $rollingSignature).Length -eq 0) {
+            throw "Rolling updater signature is missing or empty: $rollingSignature"
+          }
+          cargo run --quiet --manifest-path rust/Cargo.toml -p cove-desktop --example verify-tauri-signature -- --file $rollingInstaller --signature $rollingSignature --version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { throw 'Tauri rolling updater signature verification failed' }
+          $rollingFeed = 'rust/target/release/bundle/nsis/rolling/latest.yml'
+          $rollingMatch = Select-String -Path $rollingFeed -Pattern '^sha512: (.+)$' | Select-Object -Last 1
+          if (-not $rollingMatch) { throw "rolling latest.yml has no top-level sha512: $rollingFeed" }
+          if ($rollingMatch.Matches[0].Groups[1].Value.Trim() -ne $actual) {
+            throw 'rolling latest.yml SHA-512 does not match the release installer.'
+          }
+          Write-Host 'Tauri signatures and update feed SHA-512 match both release and rolling installers.'
+
       - name: Upload updater-signed installer
         if: steps.guard.outputs.ready == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: cove-desktop-rust-windows-signed
           path: |
-            rust/target/release/bundle/nsis/Cove-*-setup.exe
-            rust/target/release/bundle/nsis/Cove-*-setup.exe.sig
+            rust/target/release/bundle/nsis/Cove-Rust-Preview-*-setup.exe
+            rust/target/release/bundle/nsis/Cove-Rust-Preview-*-setup.exe.sig
             rust/target/release/bundle/nsis/latest.yml
+            rust/target/release/bundle/nsis/rolling/*
           if-no-files-found: error
           retention-days: 14
 
@@ -274,15 +296,17 @@ jobs:
           VERSION: ${{ steps.guard.outputs.version }}
         run: |
           $releaseTag = $env:RELEASE_TAG.Trim()
-          $installer = "rust/target/release/bundle/nsis/Cove-$env:VERSION-setup.exe"
+          $installer = "rust/target/release/bundle/nsis/Cove-Rust-Preview-$env:VERSION-setup.exe"
           $signature = "$installer.sig"
           $feed = 'rust/target/release/bundle/nsis/latest.yml'
+          $rollingDir = 'rust/target/release/bundle/nsis/rolling'
+          $rollingTag = 'rust-latest'
 
           gh release view $releaseTag | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Release $releaseTag does not exist. Create the release first." }
           $existing = @(gh release view $releaseTag --json assets --jq '.assets[].name')
           if ($LASTEXITCODE -ne 0) { throw "Could not read the assets of release $releaseTag." }
-          $names = @("Cove-$env:VERSION-setup.exe", "Cove-$env:VERSION-setup.exe.sig", 'latest.yml')
+          $names = @("Cove-Rust-Preview-$env:VERSION-setup.exe", "Cove-Rust-Preview-$env:VERSION-setup.exe.sig", 'latest.yml')
           $conflicts = @($existing | Where-Object { $_ -in $names })
           if ($conflicts.Count -gt 0) {
             throw "Release $releaseTag already has matching assets ($($conflicts -join ', ')). Bump the version or remove the old assets first."
@@ -290,7 +314,15 @@ jobs:
 
           gh release upload $releaseTag $installer $signature $feed
           if ($LASTEXITCODE -ne 0) { throw "Uploading signed assets to release $releaseTag failed." }
-          Write-Host "Published Cove $env:VERSION with a verified Tauri updater signature to release $releaseTag."
+
+          gh release view $rollingTag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $rollingTag --prerelease --title 'Cove Rust Preview update feed' --notes 'Rolling update feed for the optional Cove Rust Preview Windows app. Install from https://covevoice.com/download/rust. The versioned release is the archive; this pre-release always carries the current self-update feed.'
+            if ($LASTEXITCODE -ne 0) { throw "Could not create the rolling release $rollingTag." }
+          }
+          gh release upload $rollingTag "$rollingDir/Cove-Rust-Preview-setup.exe" "$rollingDir/Cove-Rust-Preview-setup.exe.sig" "$rollingDir/latest.yml" --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Uploading the rolling update feed to $rollingTag failed." }
+          Write-Host "Published Cove Rust Preview $env:VERSION to release $releaseTag and updated the rolling feed $rollingTag."
 
       - name: Report unpublished build
         if: steps.guard.outputs.ready == 'true' && inputs.publish != 'true'
@@ -299,4 +331,4 @@ jobs:
           VERSION: ${{ steps.guard.outputs.version }}
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
-          Write-Host "Cove $env:VERSION was built, checked and uploaded as the workflow artifact only. Run again with publish=true to upload it to release $env:RELEASE_TAG."
+          Write-Host "Cove Rust Preview $env:VERSION was built, checked and uploaded as the workflow artifact only. Run again with publish=true to upload it to release $env:RELEASE_TAG."
