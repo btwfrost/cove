@@ -995,7 +995,7 @@ pub struct UpdatePlan {
     pub version: String,
     pub url: String,
     pub file_name: String,
-    pub sha512: Option<String>,
+    pub sha512: String,
     pub size: Option<u64>,
 }
 
@@ -1016,7 +1016,13 @@ pub fn plan_update(
     let base = update_feed_base(Some(feed_base));
     let url = update_download_url(&base, &file.url);
     let file_name = installer_file_name(&url);
-    let sha512 = file.sha512.clone();
+    let sha512 = file
+        .sha512
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "update feed has no checksum".to_string())?
+        .to_string();
     let size = file.size;
     Ok(Some(UpdatePlan {
         version: feed.version,
@@ -1028,16 +1034,15 @@ pub fn plan_update(
 }
 
 /// Verifies an update download and writes it to `updates/` under the app data
-/// directory. The installer is staged only after the hash and size match.
+/// directory. A SHA-512 checksum is required; the installer is staged only
+/// after the checksum and optional size match.
 pub fn stage_update_bytes(
     user_data: &Path,
     plan: &UpdatePlan,
     bytes: &[u8],
 ) -> Result<PathBuf, String> {
-    if let Some(expected) = plan.sha512.as_deref() {
-        if !verify_sha512_base64(bytes, expected) {
-            return Err("update checksum did not match".to_string());
-        }
+    if !verify_sha512_base64(bytes, &plan.sha512) {
+        return Err("update checksum did not match".to_string());
     }
     if let Some(size) = plan.size {
         if bytes.len() as u64 != size {
@@ -1430,7 +1435,7 @@ mod tests {
         assert_eq!(plan.version, "9.9.9");
         assert_eq!(plan.file_name, "Cove-9.9.9-setup.exe");
         assert_eq!(plan.url, "http://127.0.0.1:9/feed/Cove-9.9.9-setup.exe");
-        assert_eq!(plan.sha512.as_deref(), Some(digest.as_str()));
+        assert_eq!(plan.sha512, digest);
         assert_eq!(plan.size, Some(bytes.len() as u64));
         assert_eq!(
             plan_update("http://127.0.0.1:9/feed", &feed, "9.9.9").expect("current"),
@@ -1439,6 +1444,11 @@ mod tests {
         assert_eq!(
             plan_update("http://127.0.0.1:9/feed", "files: []\n", "1.0.20").unwrap_err(),
             "update feed has no version"
+        );
+        let no_checksum = "version: 9.9.9\nfiles:\n  - url: Cove-9.9.9-setup.exe\n    size: 15\n";
+        assert_eq!(
+            plan_update("http://127.0.0.1:9/feed", no_checksum, "1.0.20").unwrap_err(),
+            "update feed has no checksum"
         );
 
         let dir =

@@ -9,6 +9,48 @@ warning at once: Microsoft builds reputation from the signing identity and the
 number of clean installs. A new certificate starts with little reputation.
 EV certificates no longer bypass SmartScreen immediately; that changed in 2024.
 
+## Rust desktop (Tauri) signing and release
+
+The Rust desktop installer uses `.github/workflows/rust-desktop-release.yml`.
+It is a manual workflow that signs, checks and optionally publishes
+`Cove-<version>-setup.exe`, `Cove-<version>-setup.exe.sig` and `latest.yml`.
+It does not replace the Electron release jobs.
+
+Add these GitHub Actions repository secrets:
+
+| Secret | Value |
+| --- | --- |
+| `WINDOWS_CERTIFICATE` | Base64 of the code-signing PFX. In PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes("C:\keys\cove.pfx"))` |
+| `WINDOWS_CERTIFICATE_PASSWORD` | Password for the PFX |
+| `TAURI_SIGNING_PRIVATE_KEY` | Tauri updater private key content, or a path to the key file. Generate a pair with `npx --yes @tauri-apps/cli@2 signer generate -w ~/.tauri/cove.key` |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Password for the Tauri key, if it has one |
+
+The workflow has four safeguards:
+
+- Set all four secrets, or none. With none it prints a skip notice and does not
+  build, sign or publish. A partial set fails before the build.
+- The tag input must already exist and must equal `v<version>` from
+  `rust/crates/cove-desktop/tauri.conf.json`. Bump `tauri.conf.json` and
+  `Cargo.toml` together before a new release.
+- With `publish=false` (the default), it runs format, clippy and GUI tests,
+  builds with the imported PFX, runs the six desktop smoke checks, renames the
+  installer, writes `latest.yml`, signs the installer with the Tauri key, checks
+  `Get-AuthenticodeSignature` on the installer, requires a non-empty `.sig`,
+  checks the `latest.yml` SHA-512 against the installer, and uploads the signed
+  files as a 14-day workflow artifact only.
+- With `publish=true`, it also uploads the three files to the existing release.
+  It refuses to overwrite matching assets that are already on the release.
+
+The app updater requires the base64 SHA-512 in `latest.yml` and always checks
+it before staging an update. The `.sig` file is the Tauri updater signature for
+the installer; the current custom updater does not read it.
+
+Run it from **Actions → Release Rust desktop installer → Run workflow**. With no
+signing secrets configured it exits successfully after the guard notice. After
+adding the secrets, run once with `publish=false`, download and check the signed
+artifact, then run again with `publish=true`. The production Windows download
+stays on Electron until the signed build and a clean Windows retest pass.
+
 ## The cheap options
 
 Prices checked 12 December 2026. Check the provider's page before paying.

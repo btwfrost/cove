@@ -60,18 +60,17 @@ for (let index = 0; index < updatePayload.length; index += 1) {
 const updateHash = createHash('sha512').update(updatePayload).digest('base64');
 const badHash = createHash('sha512').update('not the installer').digest('base64');
 
-function feedText(hash) {
-  return [
+function feedText(hash, includeChecksum = true) {
+  const lines = [
     `version: ${updateVersion}`,
     'files:',
     `  - url: ${updateName}`,
-    `    sha512: ${hash}`,
-    `    size: ${updatePayload.length}`,
-    `path: ${updateName}`,
-    `sha512: ${hash}`,
-    "releaseDate: '2026-12-25T00:00:00.000Z'",
-    '',
-  ].join('\n');
+  ];
+  if (includeChecksum) lines.push(`    sha512: ${hash}`);
+  lines.push(`    size: ${updatePayload.length}`, `path: ${updateName}`);
+  if (includeChecksum) lines.push(`sha512: ${hash}`);
+  lines.push("releaseDate: '2026-12-25T00:00:00.000Z'", '');
+  return lines.join('\n');
 }
 
 const html =
@@ -79,8 +78,14 @@ const html =
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://127.0.0.1');
-  if (url.pathname === '/good/latest.yml' || url.pathname === '/bad/latest.yml') {
-    const body = feedText(url.pathname.startsWith('/good/') ? updateHash : badHash);
+  if (
+    url.pathname === '/good/latest.yml' ||
+    url.pathname === '/bad/latest.yml' ||
+    url.pathname === '/missing/latest.yml'
+  ) {
+    const body = url.pathname.startsWith('/missing/')
+      ? feedText('', false)
+      : feedText(url.pathname.startsWith('/good/') ? updateHash : badHash);
     res.writeHead(200, { 'content-type': 'text/yaml; charset=utf-8', 'cache-control': 'no-store' });
     res.end(body);
     return;
@@ -311,6 +316,23 @@ try {
         throw new Error('a wrong SHA-512 still staged an installer file');
       }
       console.log('ok   --smoke-update rejected a wrong SHA-512 without staging a file');
+    });
+    await withProfile('update-missing', async (profile) => {
+      const result = await runExe('--smoke-update', profile, siteUrl, {
+        COVE_UPDATE_FEED: `${siteUrl}/missing`,
+      });
+      if (result.timedOut) {
+        throw new Error(`--smoke-update missing checksum timed out\n${formatOutput(result)}`);
+      }
+      if (result.code === 0) {
+        throw new Error(`--smoke-update accepted a feed without a SHA-512\n${formatOutput(result)}`);
+      }
+      expectContains(result, 'update feed has no checksum', '--smoke-update');
+      const staged = path.join(profile, 'updates', updateName);
+      if (fs.existsSync(staged)) {
+        throw new Error('a feed without a SHA-512 still staged an installer file');
+      }
+      console.log('ok   --smoke-update rejected a feed without a SHA-512 checksum');
     });
   }
   console.log('Rust desktop smoke passed');

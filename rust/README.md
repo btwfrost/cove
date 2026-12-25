@@ -146,24 +146,31 @@ for username/password/2FA/forgot/Turnstile, warning dialogs for manual updater
 errors, notice map cleanup, `devtools` window flags, unminimize on restore and
 the full Cove-origin check. `COVE_USER_DATA_DIR` now isolates prefs,
 `updater.log` and staged updates. The updater uses shared `plan_update` and
-`stage_update_bytes` helpers that check the feed version, base64 SHA-512 and
-byte size before staging; `--smoke-update` tests a local feed download and
+`stage_update_bytes` helpers that require a non-empty base64 SHA-512 and check
+the feed version, SHA-512 and optional byte size before staging; a missing
+checksum fails before download. `--smoke-update` tests a local feed download and
 verification without a dialog or installer launch. `scripts/checks/rust-desktop-smoke.mjs`
-runs `--smoke`, `--smoke-call`, `--smoke-tray`, good and bad `--smoke-update`
-checks with a temp profile and local HTTP stub, and
+runs `--smoke`, `--smoke-call`, `--smoke-tray` and good/wrong-hash/missing-checksum
+`--smoke-update` checks with a temp profile and local HTTP stub, and
 `scripts/prepare-rust-desktop-release.mjs` renames the Tauri NSIS output to
-`Cove-<version>-setup.exe` with a matching `latest.yml`. On 25 December 2026
-format, clippy, 20 `cargo test -p cove-desktop --features gui` tests, the
-Tauri release NSIS build, all five smoke checks and release preparation passed
-locally; `.github/workflows/rust-desktop-windows.yml` now runs the same smoke
-and release prep, and its windows-latest run 51723796479 passed all steps and
-uploaded the unsigned exe and manifest. The desktop still
+`Cove-<version>-setup.exe`, renames an optional `.sig`, writes a matching
+`latest.yml`, and supports `--require-signature`. On 25 December 2026 format,
+clippy, 20 `cargo test -p cove-desktop --features gui` tests, the Tauri release
+NSIS build, all six smoke checks and release preparation passed locally;
+`.github/workflows/rust-desktop-windows.yml` run 51723796479 passed all steps
+and uploaded the unsigned exe and manifest. New
+`.github/workflows/rust-desktop-release.yml` adds guarded signing and publish
+with repository secrets: it skips when no secrets are set, fails partial
+signing config, verifies Authenticode and updater signatures and `latest.yml`
+SHA-512, uploads a signed artifact, and uploads to a release only with explicit
+`publish=true` without overwriting existing assets. It has not been live-run
+with signing secrets because none are configured. The desktop still
 differs from Electron in screen capture (WebView2 picker), popup topmost level
 (boolean always-on-top, not screen-saver), tray notice (native toast, not
 `displayBalloon`), menus (always visible, no auto-hide or login menu) and
 updater (custom feed downloader without electron-updater progress/message-detail
 dialogs), and lacks a load-failure logging hook, a spellcheck setter and call
-popup movable/fullscreenable flags. Code signing/updater signing secrets and a
+popup movable/fullscreenable flags. Signing secrets, a signed-workflow run and a
 clean installed Windows VM retest are still needed. The Electron app remains
 the production Windows client.
 The manual workflow `.github/workflows/live-vendor-checks.yml` also checks the

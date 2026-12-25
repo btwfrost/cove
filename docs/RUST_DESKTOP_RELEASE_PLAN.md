@@ -28,20 +28,35 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
   feed test, and `COVE_USER_DATA_DIR` isolates the app's own data
   (`updater.log`, prefs and staged updates) under a chosen folder.
 - The updater logic now has a shared `plan_update` and `stage_update_bytes`
-  path: it checks the feed version, selects the Windows `.exe`, verifies the
-  base64 SHA-512 and byte size, and only then writes
-  `updates/Cove-<version>-setup.exe`. `--smoke-update` exercises the whole
-  local feed download, verification and staging flow without showing a dialog
-  or starting the installer; a wrong hash must fail without staging a file.
+  path: it checks the feed version, selects the Windows `.exe`, requires a
+  non-empty base64 SHA-512, verifies the SHA-512 and optional byte size, and only
+  then writes `updates/Cove-<version>-setup.exe`. A missing or blank checksum
+  fails with `update feed has no checksum` before download. `--smoke-update`
+  exercises the whole local feed download, verification and staging flow without
+  showing a dialog or starting the installer; a wrong hash and a missing
+  checksum must fail without staging a file.
 - `scripts/checks/rust-desktop-smoke.mjs` runs the built release exe through
-  `--smoke`, `--smoke-call`, `--smoke-tray` and `--smoke-update` with a fresh
-  temporary profile and a local HTTP stub. It also checks that a wrong SHA-512
-  is rejected.
+  `--smoke`, `--smoke-call`, `--smoke-tray` and three `--smoke-update` feeds
+  (good, wrong SHA-512 and missing SHA-512) with a fresh temporary profile and a
+  local HTTP stub.
 - `scripts/prepare-rust-desktop-release.mjs` renames the Tauri NSIS output
   `Cove_<version>_x64-setup.exe` to the site/release name
-  `Cove-<version>-setup.exe` and writes `latest.yml` with the base64 SHA-512,
-  byte size and release date. The format matches both the Rust updater parser
-  and the existing release feed layout.
+  `Cove-<version>-setup.exe`, renames an optional `.sig` next to it, and writes
+  `latest.yml` with the base64 SHA-512, byte size and release date. The format
+  matches both the Rust updater parser and the existing release feed layout.
+  `--require-signature` fails when a non-empty `.sig` is missing.
+- `.github/workflows/rust-desktop-release.yml` is the manual guarded signing and
+  publish workflow. It checks out the input tag and requires `tag == v<version>`.
+  With no signing secrets it skips the build and publish; a partial set fails
+  before the build. With `WINDOWS_CERTIFICATE`, `WINDOWS_CERTIFICATE_PASSWORD`,
+  `TAURI_SIGNING_PRIVATE_KEY` and optional `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`
+  it imports the PFX, builds the NSIS installer with Authenticode signing and a
+  timestamp, runs the desktop smoke checks, prepares the renamed installer and
+  `latest.yml`, signs the installer with `tauri signer sign --app-version`, checks
+  the installer Authenticode signature, `.sig`, and the `latest.yml` SHA-512,
+  and uploads the signed files as an artifact. `publish=true` is a second opt-in; it uploads
+  `Cove-<version>-setup.exe`, `Cove-<version>-setup.exe.sig` and `latest.yml` to
+  the existing release and refuses to overwrite matching assets.
 - `.github/workflows/rust-desktop-windows.yml` runs format, clippy,
   `cargo test -p cove-desktop --features gui`, builds the NSIS installer with
   `npx --yes @tauri-apps/cli@2 build --features gui --bundles nsis`, runs the
@@ -50,11 +65,12 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
   publish, or replace Electron release jobs.
 - Local checks on 25 December 2026 passed: `cargo fmt --all -- --check`,
   `cargo clippy -p cove-desktop --features gui --all-targets -- -D warnings`,
-  20 GUI tests, the Tauri release NSIS build
-  (`Cove_1.0.20_x64-setup.exe`, 3.86 MiB), all five desktop smoke checks
-  (`--smoke`, `--smoke-call`, `--smoke-tray`, good and bad `--smoke-update`),
-  and release preparation (`Cove-1.0.20-setup.exe`, 4,051,573 bytes with a
-  matching `latest.yml`).
+  20 GUI tests (including missing-checksum rejection), the Tauri release NSIS
+  build, all six desktop smoke checks (`--smoke`, `--smoke-call`, `--smoke-tray`,
+  good, wrong-hash and missing-checksum `--smoke-update`), release preparation
+  with a temporary `.sig` rename and `--require-signature` failure check, and the
+  two Node R2 DELETE signing regression tests in
+  `scripts/checks/r2-signing.mjs` (`check:regressions`).
 - Earlier manual Windows checks recorded login to the main window, a live DM
   call popup (Open, Dismiss, call-end close), screen/mic/camera capture from
   an installed NSIS build, and clean install/run/uninstall of the previous
@@ -66,11 +82,12 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
 
 ## Latest release check (25 December 2026)
 
-- The release exe smoke checks pass locally against a temp profile. The site
-  download and Electron production release still use Electron's
-  `desktop/builds/latest.yml` and `Cove-1.0.20-setup.exe`; the Rust workflow
-  now prepares matching unsigned files, but nothing has been published to a
-  release and the production download was not changed.
+- The release exe smoke checks pass locally against a temp profile, including
+  rejection of a missing SHA-512. The site download and Electron production
+  release still use Electron's `desktop/builds/latest.yml` and
+  `Cove-1.0.20-setup.exe`. The new release workflow is guarded and has not
+  published anything; the signed path needs repository secrets and has not been
+  live-run yet.
 
 ## Remaining work before it can replace the Electron `.exe`
 
@@ -92,16 +109,19 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
    expired session, sign-out, 2FA/password-reset and Turnstile on Windows.
 6. **Deep links**: the Electron app does not register a protocol handler, so
    keep none for parity unless a product requirement says otherwise.
-7. **Updates**: the local feed check, download, size/SHA-512 verification and
-   staging path now pass in automated smoke, including rejection of a wrong
-   hash. Still point the updater at a real signed release feed and test check,
-   download, install, restart and manual-update error dialogs on Windows.
-8. **Signing and publish**: add code signing and Tauri updater signing to the
-   Windows workflow using repository secrets (for example a Windows
-   code-signing certificate/service and `TAURI_SIGNING_PRIVATE_KEY` /
-   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`), then add a guarded publish job for
-   `Cove-<version>-setup.exe` and `latest.yml`. Do not add fake keys to the
-   workflow. Keep Electron release jobs until this is verified.
+7. **Updates**: the local feed check, required SHA-512, size/SHA-512
+   verification and staging path now pass in automated smoke, including
+   rejection of a wrong hash and a missing checksum. Still point the updater at
+   a real signed release feed and test check, download, install, restart and
+   manual-update error dialogs on Windows.
+8. **Signing and publish**: `.github/workflows/rust-desktop-release.yml` is
+   added with repository-secret guards, Authenticode signing, Tauri updater
+   signing, signature checks, artifact upload and guarded publish. The signed
+   path has not been run because no signing secrets are configured. Add the
+   secrets in `docs/CODE_SIGNING.md`, bump the desktop version, push a tag and
+   create the release, then run the workflow with `publish=false`, inspect the
+   signed artifact, and run it again with `publish=true`. Keep Electron release
+   jobs until this is verified.
 9. **Fresh smoke on a clean Windows machine or VM**: install from the CI
    artifact, run login, guild/channel/message, DM/call, popup,
    screen/mic/camera, tray close/reopen, update install, and uninstall. The
@@ -119,7 +139,8 @@ credible path is:
 
 - First, close defects 1-5 and 9 on one Windows test machine; this is the
   critical path and needs live Windows GUI time.
-- In parallel, finish 8 (signing/publish) and 7 (updater against the test feed).
+- In parallel, configure the secrets and verify 8 (signing/publish) and test 7
+  (updater against the signed release feed).
 - Last, run 9 on a clean machine and a small opt-in beta beside Electron.
 
 Only after the beta passes should Electron production builds be retired.
