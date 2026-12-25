@@ -5,7 +5,8 @@ Updated: 25 December 2026.
 Status: **not a full replacement yet**. Production Windows builds still use
 Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
 `desktop-release.yml`). Rust `cove-desktop` is a Tauri 2 shell at version
-`1.0.21` behind the `gui` feature.
+`1.0.21` behind the `gui` feature; `v1.0.21` is published as a Tauri-signed
+pre-release and is not marked latest.
 
 ## What exists now
 
@@ -108,16 +109,30 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
 
 ## Latest release check (25 December 2026)
 
-- The release exe smoke checks pass locally against a temp profile, including
-  rejection of a missing SHA-512. The site download and Electron production
-  release still use Electron's `desktop/builds/latest.yml` and
-  `Cove-1.0.20-setup.exe`. The new release workflow is guarded and has not
-  published anything; the signed path needs repository secrets (including
-  `TAURI_SIGNING_PUBLIC_KEY`) and has not been live-run yet. A manual dispatch
-  with tag `v1.0.20` and `publish=false` (GitHub Actions run 51726607707)
-  passed the no-secrets guard and skip notice; all build, sign, upload and
-  publish steps were skipped. The Tauri signing and verification path passed a
-  local dry run with temporary keys against the built installer.
+- Rust desktop `1.0.21` is published as a pre-release at
+  <https://github.com/btwfrost/cove/releases/tag/v1.0.21> with
+  `Cove-1.0.21-setup.exe` (4,021,244 bytes), `Cove-1.0.21-setup.exe.sig` and
+  `latest.yml`. The release is not marked latest: `releases/latest` and the
+  production site download still use Electron `v1.0.20`
+  (`desktop/builds/latest.yml`). Electron release assets were not changed.
+- Repository Tauri secrets `TAURI_SIGNING_PRIVATE_KEY`,
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` and `TAURI_SIGNING_PUBLIC_KEY` are set;
+  Windows Authenticode secrets remain unset, so the installer is `NotSigned` as
+  expected for this open-source pre-release. Tauri updater signing and
+  verification are active.
+- `rust-desktop-release.yml` run 51731394262 attempt 2 (`publish=false`) passed
+  format, clippy, tests, NSIS build, six smoke checks, release prep, Tauri
+  signing, signature/feed verification and artifact upload. Attempt 1 failed
+  the smoke step and was rerun; a local 1.0.21 build and full smoke also passed.
+- Publish run 51734734860 (`publish=true`) passed and uploaded the three assets.
+  The published files were re-downloaded and independently verified: the Tauri
+  `.sig` is valid for `Cove-1.0.21-setup.exe` version `1.0.21`, SHA-512 matches
+  `latest.yml`, Authenticode status is `NotSigned`, and version metadata is
+  `1.0.21`.
+- Unsigned tag build `rust-desktop-windows.yml` run 51731374213 passed every
+  step for `v1.0.21`.
+- A clean Windows VM install/update/uninstall test of the published installer
+  is still pending. No production download or Fly configuration was changed.
 
 ## Remaining work before it can replace the Electron `.exe`
 
@@ -144,15 +159,14 @@ Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
    rejection of a wrong hash and a missing checksum. Still point the updater at
    a real signed release feed and test check, download, install, restart and
    manual-update error dialogs on Windows.
-8. **Signing and publish**: `.github/workflows/rust-desktop-release.yml` is
-   added with repository-secret guards, Authenticode signing, Tauri updater
-   signing, cryptographic Tauri signature verification, signature checks,
-   artifact upload and guarded publish. The signed path has not been run because
-   no signing secrets are configured. Add the secrets in `docs/CODE_SIGNING.md`
-   (including `TAURI_SIGNING_PUBLIC_KEY`), bump the desktop version, push a tag
-   and create the release, then run the workflow with `publish=false`, inspect
-   the signed artifact, and run it again with `publish=true`. Keep Electron
-   release jobs until this is verified.
+8. **Signing and publish**: Tauri signing secrets and the guarded workflow are
+   configured, and `v1.0.21` is published as a pre-release (not latest) with a
+   verified Tauri `.sig` and `latest.yml` SHA-512. Windows Authenticode remains
+   optional and is not configured (`NotSigned`). `releases/latest` stays on
+   Electron `v1.0.20`. Still open: clean Windows VM install/update/uninstall
+   test, update to the published feed, and separate approval before switching
+   production downloads or Electron auto-updates. Keep Electron release jobs
+   until then.
 9. **Fresh smoke on a clean Windows machine or VM**: install from the CI
    artifact, run login, guild/channel/message, DM/call, popup,
    screen/mic/camera, tray close/reopen, update install, and uninstall. The

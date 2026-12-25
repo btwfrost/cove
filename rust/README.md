@@ -166,9 +166,13 @@ signing config, verifies Authenticode, cryptographically verifies the Tauri
 `examples/verify-tauri-signature.rs` (public key, file name, app version and
 bytes), checks `latest.yml` SHA-512, uploads a signed artifact, and uploads to a
 release only with explicit `publish=true` without overwriting existing assets.
-It has not been live-run with signing secrets because none are configured; a
-manual no-secrets guard dispatch (`v1.0.20`, `publish=false`) passed in GitHub
-Actions run 51726607707 and skipped the build, sign, upload and publish steps.
+The guarded path was live-run for `v1.0.21` with repository Tauri secrets:
+`publish=false` run 51731394262 (attempt 2) passed build, smoke, signing,
+verification and artifact upload; `publish=true` run 51734734860 published
+`Cove-1.0.21-setup.exe` (4,021,244 bytes), `.sig` and `latest.yml` as a
+pre-release at <https://github.com/btwfrost/cove/releases/tag/v1.0.21>. The
+published files were re-downloaded and verified against the repository public
+key and `latest.yml` SHA-512; Authenticode is `NotSigned` as configured.
 `scripts/checks/rust-desktop-signing-dry-run.mjs` passed locally against the
 built installer: temporary Tauri keys signed a copy, the verifier accepted the
 valid signature and rejected wrong version, wrong key, tampered bytes and a
@@ -176,15 +180,15 @@ renamed copy, the feed SHA-512 matched, and temp files were removed. It now runs
 `rust-desktop-windows.yml` to dry-run this path on every build. GitHub Actions
 run 51729273465 passed every step, including this dry run, and uploaded the
 unsigned artifact; release guard run 51729273349 passed and skipped build,
-sign, upload and publish because no signing secrets are configured. The desktop still
-differs from Electron in screen capture (WebView2 picker), popup topmost level
-(boolean always-on-top, not screen-saver), tray notice (native toast, not
-`displayBalloon`), menus (always visible, no auto-hide or login menu) and
-updater (custom feed downloader without electron-updater progress/message-detail
-dialogs), and lacks a load-failure logging hook, a spellcheck setter and call
-popup movable/fullscreenable flags. Signing secrets, a signed-workflow run and a
-clean installed Windows VM retest are still needed. The Electron app remains
-the production Windows client.
+sign, upload and publish when no signing secrets were configured then. The
+desktop still differs from Electron in screen capture (WebView2 picker), popup
+topmost level (boolean always-on-top, not screen-saver), tray notice (native
+toast, not `displayBalloon`), menus (always visible, no auto-hide or login
+menu) and updater (custom feed downloader without electron-updater
+progress/message-detail dialogs), and lacks a load-failure logging hook, a
+spellcheck setter and call popup movable/fullscreenable flags. A clean installed
+Windows VM retest and update install from the published feed are still needed.
+`releases/latest` and the website download remain Electron `v1.0.20`.
 The manual workflow `.github/workflows/live-vendor-checks.yml` also checks the
 Rust server's own vendor paths with repository secrets. Its `rust-vendor` job
 starts a throwaway Rust server and PostgreSQL database and runs

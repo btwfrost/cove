@@ -76,6 +76,15 @@ Run the signing workflow from **Actions → Release Rust desktop installer → R
 workflow**. With no signing secrets configured it exits successfully after the
 guard notice.
 
+Current Rust release (25 December 2026): `v1.0.21` is published as a
+pre-release at <https://github.com/btwfrost/cove/releases/tag/v1.0.21> with
+`Cove-1.0.21-setup.exe` (4,021,244 bytes, SHA-256
+`fb69f61b9e376006791282e1cec7194df9e837d85587c59383f72864ceb00a85`),
+`Cove-1.0.21-setup.exe.sig` and `latest.yml`. The published assets were
+verified against the repository Tauri public key and the feed SHA-512. Windows
+Authenticode is not configured (`NotSigned`). `releases/latest` remains Electron
+`v1.0.20`, and the site download is unchanged.
+
 ### Rust release checklist
 
 1. Add `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PUBLIC_KEY` (the `.key.pub`
