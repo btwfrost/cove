@@ -364,9 +364,23 @@ pub(crate) async fn delete_object_with(
 ) -> Result<bool, R2Error> {
     let (host, _) = config.host_and_scheme();
     let path = config.object_path(key)?;
-    let headers = BTreeMap::new();
+    // R2 requires x-amz-content-sha256 on DELETE too; without it the request
+    // returns 400 Missing x-amz-content-sha256.
+    let mut headers = BTreeMap::new();
+    headers.insert(
+        "x-amz-content-sha256".to_string(),
+        "UNSIGNED-PAYLOAD".to_string(),
+    );
     let (amz_date, _) = amz_dates(SystemTime::now());
-    let signed = sign_with_date(config, "DELETE", &host, &path, &headers, None, &amz_date);
+    let signed = sign_with_date(
+        config,
+        "DELETE",
+        &host,
+        &path,
+        &headers,
+        Some("UNSIGNED-PAYLOAD"),
+        &amz_date,
+    );
     let mut request = Client::new()
         .delete(url(config, &path))
         .timeout(Duration::from_millis(timeout_ms));
@@ -464,19 +478,20 @@ mod tests {
             get["authorization"],
             "AWS4-HMAC-SHA256 Credential=key/20261223/auto/s3/aws4_request, SignedHeaders=host;range;x-amz-content-sha256;x-amz-date, Signature=98f51f157bfbd58425370f793cf7ea395cd7f95ed90717020d7500103e61f46a"
         );
-        let empty = BTreeMap::new();
+        let mut delete_headers = BTreeMap::new();
+        delete_headers.insert("x-amz-content-sha256".into(), "UNSIGNED-PAYLOAD".into());
         let delete = sign_with_date(
             &config,
             "DELETE",
             "127.0.0.1:9000",
             "/bucket/media/id",
-            &empty,
-            None,
+            &delete_headers,
+            Some("UNSIGNED-PAYLOAD"),
             "20261223T010203Z",
         );
         assert_eq!(
             delete["authorization"],
-            "AWS4-HMAC-SHA256 Credential=key/20261223/auto/s3/aws4_request, SignedHeaders=host;x-amz-date, Signature=cc1eb25c4cf05d3ab367090a00c18dac0752a9e35447f9cf8a17bfcc73826eee"
+            "AWS4-HMAC-SHA256 Credential=key/20261223/auto/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=abf2939308c03438d358719fd3093a17b8b541e7b274cc21c59409b017581c60"
         );
     }
 
@@ -525,8 +540,9 @@ mod tests {
             .unwrap_or("");
         if !authorization.starts_with("AWS4-HMAC-SHA256 Credential=test-key/")
             || headers.get("x-amz-date").is_none()
+            || headers.get("x-amz-content-sha256").is_none()
         {
-            return (StatusCode::FORBIDDEN, "bad signature").into_response();
+            return (StatusCode::BAD_REQUEST, "Missing x-amz-content-sha256").into_response();
         }
         let path = uri.path().to_string();
         match method {

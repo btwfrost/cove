@@ -217,11 +217,15 @@ export async function deleteObject(key) {
 
   const host = endpoint(config);
   const path = objectPath(config, key);
+  // R2 requires x-amz-content-sha256 on DELETE too; without it the request
+  // returns 400 Missing x-amz-content-sha256.
+  const headers = { 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD' };
   const signed = signRequest({
     method: 'DELETE',
     host,
     path,
-    headers: {},
+    headers,
+    payloadHash: 'UNSIGNED-PAYLOAD',
     accessKeyId: config.accessKeyId,
     secretAccessKey: config.secretAccessKey,
   });
