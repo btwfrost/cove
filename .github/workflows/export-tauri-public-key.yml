@@ -1,0 +1,28 @@
+name: Export Tauri public key
+
+# Temporary helper workflow: writes the public verification key to an artifact
+# so the desktop app can embed it. The key is public by design.
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Write Tauri public key
+        env:
+          TAURI_SIGNING_PUBLIC_KEY: ${{ secrets.TAURI_SIGNING_PUBLIC_KEY }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PUBLIC_KEY" ]; then
+            echo "TAURI_SIGNING_PUBLIC_KEY is not configured" >&2
+            exit 1
+          fi
+          printf '%s' "$TAURI_SIGNING_PUBLIC_KEY" > tauri.pub.key
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tauri-public-key
+          path: tauri.pub.key
+          retention-days: 1
