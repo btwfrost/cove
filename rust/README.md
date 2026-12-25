@@ -26,8 +26,10 @@ Node field set. SFU per-region config (`SFU_URL_<REGION>`,
 for every configured SFU origin, DM/hangout call tokens behind `SFU_DM=1`, and
 LiveKit Twirp admin calls (`UpdateParticipant`, `RemoveParticipant`,
 `DeleteRoom`, disabled by `SFU_SERVER_API=off`) are ported in Node and Rust;
-the Rust side is covered by unit, mock Twirp and PostgreSQL tests, not by a
-live LiveKit server yet. `cove-web` is a server-rendered Rust web UI served by
+the Rust side passed a 54-check live run against LiveKit 1.14.1
+(`scripts/checks/rust-sfu-live.mjs`) covering live Twirp calls, webhooks,
+voice/DM/hangout SFU audio, stage changes, room delete and mesh fallback.
+`cove-web` is a server-rendered Rust web UI served by
 `cove-server` on the same origin; it includes auth, attachments, DMs/friends,
 message edit/delete, group DM management, voice/stage controls, DM/group calls
 and hangout calls with WebRTC, Hangouts chat, a soundboard button, speaking
@@ -43,12 +45,14 @@ disconnect, and the server voice dock shows an `SFU` chip. Live-testing passed
 two browsers with a 440 Hz SFU tone, mesh camera/screen video, a 503 mesh
 fallback and stage promotion/demotion, and LiveKit logged HTTP 200 for
 `UpdateParticipant` on promotion/demotion and `RemoveParticipant` on leave; a
-live browser DM/hangout SFU call, a mic switch while SFU is active, a mid-call
-SFU network drop, remote TLS LiveKit and a real multi-region SFU were not
-live-tested. SFU and mesh are chosen per client: if one participant falls back
-to mesh while others stay on SFU, those participants hear no audio from each
-other; a mixed SFU/mesh call was not live-tested. The Rust `cove-web` client
-keeps direct calls on mesh and uses SFU only for server voice/stage. A later
+live browser DM/hangout SFU call in the Node React client, a mic switch while
+SFU is active, a mid-call SFU network drop, remote TLS LiveKit and a real
+multi-region SFU were not live-tested. SFU and mesh are chosen per client: if
+one participant falls back to mesh while others stay on SFU, those
+participants hear no audio from each other; a mixed SFU/mesh call was not
+live-tested. The Rust `cove-web` client now uses SFU for server voice/stage and
+DM/group/hangout calls behind `SFU_DM=1`; its DM and hangout SFU calls passed
+the live LiveKit browser check. A later
 `cove-web` chat parity pass added channel reactions (quick picker and reaction
 chips), inline reply previews, thread panel replies, pinned messages panel and
 pin/unpin, saved messages panel, message search panel with jump-to-message,

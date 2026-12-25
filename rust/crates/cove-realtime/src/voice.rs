@@ -97,12 +97,17 @@ pub type RingPushHook = Arc<dyn Fn(RingPushNotice) + Send + Sync>;
 /// update the chair's LiveKit publish permission.
 pub type StageRoleHook = Arc<dyn Fn(&str, &str, bool) + Send + Sync>;
 
+/// Told when a client leaves or disconnects from a voice seat; the server
+/// uses it to remove the LiveKit participant, like Node `leaveRoom`.
+pub type SeatLeaveHook = Arc<dyn Fn(&str, &str) + Send + Sync>;
+
 /// In-memory voice and call seats per room, like Node `voiceRooms`.
 #[derive(Default)]
 pub struct VoiceStore {
     inner: Mutex<VoiceInner>,
     ring_push: Mutex<Option<RingPushHook>>,
     stage_role: Mutex<Option<StageRoleHook>>,
+    seat_leave: Mutex<Option<SeatLeaveHook>>,
 }
 
 impl VoiceStore {
@@ -126,6 +131,14 @@ impl VoiceStore {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
     }
 
+    /// Installs (or clears) the callback used when a client leaves a seat.
+    pub fn set_seat_leave_hook(&self, hook: Option<SeatLeaveHook>) {
+        *self
+            .seat_leave
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = hook;
+    }
+
     fn notify_stage_role(&self, room_id: &str, user_id: &str, can_publish: bool) {
         let hook = self
             .stage_role
@@ -134,6 +147,17 @@ impl VoiceStore {
             .clone();
         if let Some(hook) = hook {
             hook(room_id, user_id, can_publish);
+        }
+    }
+
+    fn notify_seat_leave(&self, room_id: &str, user_id: &str) {
+        let hook = self
+            .seat_leave
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        if let Some(hook) = hook {
+            hook(room_id, user_id);
         }
     }
 
@@ -1300,6 +1324,7 @@ async fn voice_join(
             continue;
         }
         if hub.voice().leave(&old_room, user_id) {
+            hub.voice().notify_seat_leave(&old_room, user_id);
             removed_old_rooms.push(old_room);
         }
     }
@@ -1448,7 +1473,9 @@ async fn voice_leave(
     if !hub.voice_members_all(&room_id).await.contains(&auth.id) {
         return Vec::new();
     }
-    hub.voice().leave(&room_id, &auth.id);
+    if hub.voice().leave(&room_id, &auth.id) {
+        hub.voice().notify_seat_leave(&room_id, &auth.id);
+    }
     hub.bus().forget_remote_voice();
     announce(
         pool,
@@ -1931,11 +1958,17 @@ pub(crate) async fn leave_all_on_close(state: &RealtimeState, user_id: &str) {
     let Some(pool) = state.db.as_ref() else {
         return;
     };
+    // A reconnect can register its new socket before this close cleanup runs.
+    // Do not clear seats that belong to the newer connection.
+    if state.hub.has_sockets(user_id) {
+        return;
+    }
     let left = state.hub.voice().leave_all(user_id);
     if !left.is_empty() {
         state.hub.bus().forget_remote_voice();
     }
     for room_id in left {
+        state.hub.voice().notify_seat_leave(&room_id, user_id);
         announce(
             pool,
             &state.hub,
@@ -2065,6 +2098,33 @@ mod tests {
         assert_eq!(store.room_members("c3"), vec!["u4".to_string()]);
         assert!(store.leave_room("c3", "u4"));
         assert!(store.room_members("c3").is_empty());
+    }
+
+    #[test]
+    fn seat_leave_hook_receives_leaves_and_can_be_cleared() {
+        let store = VoiceStore::new();
+        let seen: Arc<Mutex<Vec<(String, String)>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        store.set_seat_leave_hook(Some(Arc::new(move |room_id, user_id| {
+            sink.lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push((room_id.to_string(), user_id.to_string()));
+        })));
+        store.notify_seat_leave("channel:c1", "u1");
+        assert_eq!(
+            seen.lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_slice(),
+            &[("channel:c1".to_string(), "u1".to_string())]
+        );
+        store.set_seat_leave_hook(None);
+        store.notify_seat_leave("channel:c1", "u2");
+        assert_eq!(
+            seen.lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .len(),
+            1
+        );
     }
 
     #[test]

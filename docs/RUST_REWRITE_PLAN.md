@@ -456,10 +456,13 @@ non-API frontend, static and SEO routes. Older checklist notes below can lag
 behind these ports. SFU per-region config, webhook verification across all configured
 SFUs, DM/group/hangout call token routes behind `SFU_DM=1` and LiveKit Twirp
 `UpdateParticipant`/`RemoveParticipant`/`DeleteRoom` hooks are now built in
-both Node and Rust (mock Twirp and DB tests pass; the Node voice client passed
-live LiveKit stage/leave admin calls). A live browser DM/hangout SFU call, a
-multi-region SFU deployment, Rust admin calls against real LiveKit and Fly
-production SFU secrets are not done. The web app is still
+both Node and Rust. The Rust server and `cove-web` passed 54 live checks against
+a real local LiveKit 1.14.1 server, including Rust Twirp admin calls, signed
+webhook seat cleanup, server voice and DM/hangout SFU audio, stage
+promote/demote on one connection, room delete and 503 mesh fallback. Still not
+done: hosted/remote-TLS or multi-region SFU, production Fly SFU secrets, Node
+React DM/hangout SFU calls in a live browser, mixed SFU/mesh bridging and Rust
+camera/screen share while SFU is active. The web app is still
 TypeScript/React (using the SFU transport for server voice/stage and, behind
 `SFU_DM=1`, DM/group/hangout calls), the live server still runs on Node.js, and
 the Windows `.exe` is still Electron. No Rust claim is on the site or forum.

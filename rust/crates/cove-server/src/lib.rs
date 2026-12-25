@@ -117,6 +117,11 @@ impl AppState {
                     );
                 },
             )));
+        realtime_hub
+            .voice()
+            .set_seat_leave_hook(Some(std::sync::Arc::new(|room_id, user_id| {
+                crate::sfu::spawn_remove_sfu_participant(room_id.to_string(), user_id.to_string());
+            })));
         if let Some(pool) = db.clone() {
             let push_pool = pool.clone();
             realtime_hub

@@ -10655,14 +10655,108 @@
       return livekitLoader;
     }
 
+    function sfuShouldPublish(voice) {
+      if (!voice) return false;
+      if (voice.kind === 'stage') return voice.stageRole === 'speaker';
+      return true;
+    }
+
+    function syncSfuAudio(voice) {
+      if (!voice || state.voice !== voice || !voice.sfuRoom || !voice.sfu || voice.sfu.status !== 'connected') {
+        return;
+      }
+      var participant = voice.sfuRoom.localParticipant;
+      if (!participant) return;
+      var track =
+        voice.localStream && voice.localStream.getAudioTracks
+          ? voice.localStream.getAudioTracks()[0]
+          : null;
+      var should = sfuShouldPublish(voice) && !!track;
+      if (!should && voice.sfuAudioPublished) {
+        var oldTrack = voice.sfuAudioTrack || track;
+        voice.sfuAudioPublished = false;
+        voice.sfuAudioTrack = null;
+        try {
+          var removed = participant.unpublishTrack(oldTrack, true);
+          if (removed && removed.catch) removed.catch(function () {});
+        } catch (error) {
+          /* ignore */
+        }
+        return;
+      }
+      if (!should || voice.sfuAudioPublished || voice.sfuPublishing) return;
+      voice.sfuPublishing = true;
+      var attempt = function (remaining) {
+        if (
+          state.voice !== voice ||
+          !voice.sfuRoom ||
+          !voice.sfu ||
+          voice.sfu.status !== 'connected' ||
+          !sfuShouldPublish(voice)
+        ) {
+          voice.sfuPublishing = false;
+          return;
+        }
+        var publishing;
+        try {
+          publishing = participant.publishTrack(track);
+        } catch (error) {
+          publishing = Promise.reject(error);
+        }
+        Promise.resolve(publishing)
+          .then(function () {
+            if (state.voice !== voice || !voice.sfuRoom || voice.sfu.status !== 'connected') {
+              voice.sfuPublishing = false;
+              return;
+            }
+            if (!sfuShouldPublish(voice)) {
+              voice.sfuPublishing = false;
+              try {
+                participant.unpublishTrack(track, true);
+              } catch (error) {
+                /* ignore */
+              }
+              return;
+            }
+            voice.sfuPublishing = false;
+            voice.sfuAudioPublished = true;
+            voice.sfuAudioTrack = track;
+          })
+          .catch(function () {
+            if (remaining > 0 && state.voice === voice && sfuShouldPublish(voice)) {
+              window.setTimeout(function () {
+                attempt(remaining - 1);
+              }, 400);
+            } else {
+              voice.sfuPublishing = false;
+            }
+          });
+      };
+      attempt(10);
+    }
+
     async function startSfuJoin(voice, roomId, kind) {
-      if (!voice || (kind !== 'voice' && kind !== 'stage')) return 'mesh';
-      if (!findChannel(roomId)) return 'mesh';
+      if (!voice) return 'mesh';
+      var tokenUrl = null;
+      if (kind === 'voice' || kind === 'stage') {
+        if (!findChannel(roomId)) return 'mesh';
+        tokenUrl = '/api/channels/' + encodeURIComponent(roomId) + '/voice/sfu-token';
+      } else if (kind === 'dm') {
+        var dmId = String(roomId).indexOf('dm:') === 0 ? String(roomId).slice(3) : '';
+        if (!dmId) return 'mesh';
+        tokenUrl = '/api/dms/' + encodeURIComponent(dmId) + '/call/sfu-token';
+      } else if (kind === 'hangout') {
+        var hangoutId = String(roomId).indexOf('hangout:') === 0 ? String(roomId).slice(8) : '';
+        if (!hangoutId) return 'mesh';
+        tokenUrl = '/api/hangouts/' + encodeURIComponent(hangoutId) + '/call/sfu-token';
+      } else {
+        return 'mesh';
+      }
       voice.sfu = { status: 'checking' };
       renderVoicePanel();
       var data;
       try {
-        data = await api('/api/channels/' + encodeURIComponent(roomId) + '/voice/sfu-token', {
+        data = await api(tokenUrl, {
           method: 'POST',
           body: {},
         });
@@ -10709,9 +10803,12 @@
           renderVoicePanel();
         });
         room.on('disconnected', function () {
-          if (state.voice !== voice) return;
+          if (state.voice !== voice || voice.sfuRefreshing) return;
           voice.sfu = { status: 'mesh' };
           voice.sfuRoom = null;
+          voice.sfuAudioPublished = false;
+          voice.sfuAudioTrack = null;
+          voice.sfuPublishing = false;
           connectMeshPeers(voice);
           renderVoicePanel();
         });
@@ -10731,15 +10828,8 @@
           room: data.room,
           canPublish: !!data.canPublish,
         };
-        if (data.canPublish && voice.localStream && room.localParticipant) {
-          voice.localStream.getTracks().forEach(function (track) {
-            try {
-              room.localParticipant.publishTrack(track);
-            } catch (error) {
-              /* publish errors leave mesh audio active */
-            }
-          });
-        }
+        pauseMeshAudio(voice);
+        syncSfuAudio(voice);
         renderVoicePanel();
         return 'connected';
       } catch (error) {
@@ -10752,9 +10842,57 @@
       }
     }
 
+    function pauseMeshAudio(voice) {
+      if (!voice || !voice.localStream) return;
+      var track = voice.localStream.getAudioTracks ? voice.localStream.getAudioTracks()[0] : null;
+      if (!track) return;
+      if (!voice.sfuMeshAudioSenders) voice.sfuMeshAudioSenders = [];
+      Object.keys(voice.pcs || {}).forEach(function (peerId) {
+        var pc = voice.pcs[peerId];
+        if (!pc) return;
+        try {
+          pc.getSenders().forEach(function (sender) {
+            if (!sender || !sender.track || sender.track.kind !== 'audio') return;
+            if (voice.sfuMeshAudioSenders.indexOf(sender) === -1) {
+              voice.sfuMeshAudioSenders.push(sender);
+            }
+            try {
+              var paused = sender.replaceTrack(null);
+              if (paused && paused.catch) paused.catch(function () {});
+            } catch (error) {
+              /* ignore */
+            }
+          });
+        } catch (error) {
+          /* ignore */
+        }
+      });
+    }
+
+    function resumeMeshAudio(voice) {
+      if (!voice) return;
+      var senders = voice.sfuMeshAudioSenders || [];
+      if (!senders.length) return;
+      var track =
+        voice.localStream && voice.localStream.getAudioTracks
+          ? voice.localStream.getAudioTracks()[0]
+          : null;
+      voice.sfuMeshAudioSenders = [];
+      if (!track) return;
+      senders.forEach(function (sender) {
+        try {
+          var resumed = sender.replaceTrack(track);
+          if (resumed && resumed.catch) resumed.catch(function () {});
+        } catch (error) {
+          /* ignore */
+        }
+      });
+    }
+
     function connectMeshPeers(voice) {
       if (!voice || state.voice !== voice) return;
       if (voice.sfu && voice.sfu.status === 'connected') return;
+      resumeMeshAudio(voice);
       var myId = state.user ? state.user.id : '';
       (voice.peers || []).forEach(function (peerId) {
         if (!peerId || peerId === myId) return;
@@ -10825,6 +10963,7 @@
     function cleanupLocalVoice() {
       var voice = state.voice;
       if (voice) {
+        voice.sfuRefreshing = true;
         if (voice.sfuRoom) {
           try {
             voice.sfuRoom.disconnect();
@@ -13648,6 +13787,9 @@
                 track.enabled = false;
               });
             }
+          }
+          if (data.stageRole !== undefined && state.voice.kind === 'stage') {
+            syncSfuAudio(state.voice);
           }
         }
         renderVoicePanel();

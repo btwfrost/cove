@@ -406,15 +406,37 @@ or secret was changed, and no secret values were printed.
   against the Rust server with `SFU_URL`, `SFU_API_KEY` and `SFU_API_SECRET`
   set; LiveKit logs showed RTC sessions and a published media track from the
   Rust web client.
+- **GitHub-secret vendor checks (25 December 2026)**: the manual read-only
+  workflow `.github/workflows/live-vendor-checks.yml` ran against repository
+  secrets without changing production. Brevo: account answered, one active
+  sender and two authenticated/verified sender domains, and Brevo accepted one
+  test email from `no-reply@covevoice.com`. R2: one temporary 44-byte object
+  in `cove-media` was written, read back byte-for-byte and deleted. Stripe:
+  the repository `STRIPE_API` key is a test-mode key; the account answered
+  HTTP 200 and the enabled Cove webhook endpoint exists with 5 events. These
+  checks used the Node/shared helper scripts, not Rust server live sends.
+- **Rust SFU (25 December 2026)**: `scripts/checks/rust-sfu-live.mjs` passed
+  all 54 live checks against a throwaway PostgreSQL database, the Rust server
+  and LiveKit 1.14.1 in Docker with a real webhook URL. It covered server
+  voice two-way 440 Hz SFU audio, mesh audio silent while SFU is active,
+  `RemoveParticipant` on normal leave, signed webhook seat cleanup after a
+  direct LiveKit removal, stage listener receive-only then promote/demote on
+  the same connection, DM and hangout SFU calls behind `SFU_DM=1`, active
+  channel delete calling `DeleteRoom`, LiveKit Twirp `UpdateParticipant`,
+  `RemoveParticipant` and `DeleteRoom` calls, and 503 fallback to mesh audio.
+  The run exposed and fixed missing Rust leave cleanup, mesh audio playing
+  beside SFU, stage reconnect clearing the seat through the webhook, and a
+  stale socket-close cleanup race.
 - **Not live-tested here**: real push delivery (headless Chromium denied the
-  push subscription with `Registration failed - permission denied`); hosted
-  LiveKit (no cloud SFU credentials; only the real local LiveKit server was
-  used); R2 uploads/reads (the `cove-media` bucket exists, but no R2 S3 access
-  keys are available locally); Brevo email (no `BREVO_API_KEY`); and Stripe
-  checkout/portal/webhook (the connected Stripe account is a different
-  live-mode account, and no Cove `STRIPE_API` or webhook secret is available
-  locally). These need test credentials or a test key before they can be
-  called live-tested.
+  push subscription with `Registration failed - permission denied`); Rust
+  server Brevo send and R2 upload paths (the shared Node helpers passed the
+  live checks); live-mode Stripe checkout/portal/webhook delivery (the
+  repository key is test mode and no webhook signing secret is available
+  locally); hosted or remote-TLS LiveKit and multi-region SFU (only one local
+  LiveKit container was used); mixed SFU/mesh calls (transports are not
+  bridged); and Rust camera/screen share while SFU is active. These need
+  additional test credentials or implementation before they can be called
+  live-tested.
 
 ## 8. Exit criteria
 

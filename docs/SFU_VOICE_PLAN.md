@@ -78,10 +78,13 @@ SFU, and small calls, continue to work exactly as they do now.
   shows an `SFU` chip in the voice dock while connected, and requests
   `/api/dms/:id/call/sfu-token` or `/api/hangouts/:id/call/sfu-token` for
   DM/group/hangout calls when `SFU_DM=1` (stays on mesh when the flag is off or
-  the SFU fails). The Rust `cove-web` client keeps DM/group/hangout calls on
-  mesh. Transport is chosen per client: if one client falls back to mesh while
-  others stay on SFU, the two sides do not exchange audio (a mixed SFU/mesh
-  call does not bridge the transports).
+  the SFU fails). The Rust `cove-web` client now also requests the
+  DM/group/hangout token routes when `SFU_DM=1`, pauses mesh audio senders
+  while SFU is connected and restores them on fallback/disconnect, and
+  publishes or unpublishes stage audio on the same SFU connection when a
+  listener is promoted or demoted. Transport is chosen per client: if one
+  client falls back to mesh while others stay on SFU, the two sides do not
+  exchange audio (a mixed SFU/mesh call does not bridge the transports).
 - Live test against a real local LiveKit server 1.14.1 (Docker, one node,
   `127.0.0.1:7880`) passed: two browser tabs both showed `SFU` and `Connected`,
   each opened one WebRTC connection, LiveKit logged both `starting RTC session`
@@ -94,7 +97,13 @@ SFU, and small calls, continue to work exactly as they do now.
   listener was promoted and demoted correctly. This covers one local SFU only;
   mic device switch while SFU is active, a mid-call SFU network drop, remote TLS
   LiveKit, a mixed SFU/mesh call, production SFU capacity, per-region routing
-  and DM/hangout SFU calls in a live browser were not live-tested.
+  and Node React DM/hangout SFU calls in a live browser were not live-tested.
+  The Rust `cove-web` SFU path later passed 54 live checks in
+  `scripts/checks/rust-sfu-live.mjs` against LiveKit 1.14.1: two-way server
+  voice tone, mesh audio silent during SFU, signed webhook cleanup,
+  normal-leave `RemoveParticipant`, stage promote/demote on one connection,
+  DM and hangout SFU calls, active channel delete `DeleteRoom`, Twirp admin
+  calls received by LiveKit, and 503 mesh fallback.
 - LiveKit server API enforcement is built in Node and Rust: best-effort Twirp
   `UpdateParticipant`, `RemoveParticipant` and `DeleteRoom` calls over HTTP
   with a 10-minute HS256 admin JWT (`roomAdmin` with the room, or `roomCreate`
@@ -104,9 +113,9 @@ SFU, and small calls, continue to work exactly as they do now.
   timeouts, permission/role losses, stage seat evictions and channel/server
   deletes remove participants or close rooms. Bare channel ids map to
   `channel:<id>`. In the live LiveKit 1.14.1 check, `UpdateParticipant` on
-  stage promotion and demotion and `RemoveParticipant` on leave returned HTTP
-  200; `DeleteRoom` against a live room and admin calls in Rust were not
-  tested against a real LiveKit server.
+  stage promotion and demotion, `RemoveParticipant` on leave and `DeleteRoom`
+  against an active Rust channel all reached LiveKit; the Rust live check now
+  also exercises all three Twirp methods against a real LiveKit server.
 - SFU webhooks are built in Node and Rust at `POST /api/sfu/webhook`.
   LiveKit signs the raw body with an HS256 JWT in `Authorization` (bare or
   `Bearer`), `iss` = one of the configured SFU API keys, required `exp` with 10 s tolerance and
@@ -130,15 +139,16 @@ SFU, and small calls, continue to work exactly as they do now.
   `POST /api/hangouts/:hangoutId/call/sfu-token` check accepted membership (or
   the hangout member list), rate limit, and return a speaker token for
   `dm:<id>` or `hangout:<id>` with metadata `{dmId|hangoutId, channelId, role,
-  displayName}`. The Node React client uses these routes when the flag is on;
-  Rust `cove-web` direct calls stay on mesh. Covered by the `sfu.mjs` feature
-  check and Rust `tests/sfu_calls.rs`; a live browser DM/hangout SFU call was
-  not run.
+  displayName}`. Both web clients use these routes when the flag is on; Rust
+  `cove-web` DM and hangout SFU calls passed the live LiveKit browser check.
+  Covered by the `sfu.mjs` feature check, Rust `tests/sfu_calls.rs` and
+  `scripts/checks/rust-sfu-live.mjs`; Node React DM/hangout SFU calls in a live
+  browser were not run.
 - Not built yet: Go Live/video publishing through the SFU, SFU-mode room and
   stage cap increases, multi-node SFU per region, server API state
   reconciliation, and production SFU deployment on Fly. Room and stage caps
   are unchanged; DM, group and hangout calls stay on mesh unless `SFU_DM=1`
-  with a configured SFU (React web only).
+  with a configured SFU in either web client.
 
 ## Recommended architecture
 
