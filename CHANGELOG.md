@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Rust desktop updater
+
+- **Rust updates reopen the app:** The updater now starts the installer with `/S /UPDATE /R`, and an installer hook restarts the app after silent in-place installs from 1.0.33 and older, which pass only `/S`. A local signed-feed reinstall check on 26 December 2026 updated published 1.0.33 to a rebuilt 1.0.33 and reopened the app, then updated again through `/S /UPDATE /R` and reopened once. Fresh silent installs still stay closed. This is not yet in published 1.0.33; the next Rust release carries it.
+
 ## 1.0.36
 
 ### Cove for Windows 1.0.36 and Cove Rust Preview 1.0.33

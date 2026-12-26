@@ -119,7 +119,11 @@ feed. It installs beside Electron and does not replace it.
   exercises the local feed download, verification and staging flow without a
   dialog or installer launch; `--smoke-update-apply` also starts the staged
   installer for the real update test. A wrong hash, wrong signature or missing
-  checksum must fail without staging a file.
+  checksum must fail without staging a file. The app launches the installer
+  with `/S /UPDATE /R`. The hook in `windows/installer-hooks.nsh` also restarts
+  the app after silent in-place installs from 1.0.33 and older, which pass only
+  `/S`; fresh silent installs do not open the app. See `CHANGELOG.md` for the
+  26 December 2026 local signed-feed reinstall check.
 - `scripts/checks/rust-desktop-smoke.mjs` runs the built release exe through
   `--smoke`, `--smoke-call`, `--smoke-tray` and four `--smoke-update` feeds
   (good, wrong SHA-512, wrong Tauri signature and missing SHA-512) with a fresh

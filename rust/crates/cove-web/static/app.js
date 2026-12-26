@@ -4801,7 +4801,14 @@
       }
       if (state.serverRetentionRequest !== request) return;
       if (serverSettingsModalOpen() && state.serverSettingsTab === 'overview') {
-        rerenderServerSettingsPreservingDraft();
+        var modal = $('[data-server-settings-modal]');
+        var card = modal ? $('[data-server-retention-card]', modal) : null;
+        var current = activeGuild();
+        if (current && card) {
+          card.replaceWith(serverRetentionCard(memberHasPermission(current, 'manageGuild')));
+        } else {
+          rerenderServerSettingsPreservingDraft();
+        }
       }
     }
 

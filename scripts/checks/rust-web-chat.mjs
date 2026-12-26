@@ -1261,6 +1261,15 @@ async function main() {
     const settingsModal = ownerPage.locator('[data-server-settings-modal]');
     await settingsModal.waitFor({ state: 'visible', timeout: 10000 });
     assert.equal(await settingsModal.locator('[data-server-settings-title]').textContent(), renamedServer);
+    // Opening the overview starts a retention request. Wait for its controls
+    // before editing the form, and reuse the locator below.
+    const retention30 = settingsModal.locator('[data-server-retention="30"]');
+    await retention30.waitFor({ state: 'visible', timeout: 10000 });
+    assert.equal(
+      await until(async () => retention30.isEnabled()),
+      true,
+      'retention controls finish loading before overview edits',
+    );
     const welcomeMessage = `Welcome to ${renamedServer} ${suffix}`;
     await settingsModal.locator('[data-server-overview-color]').fill('not-a-color');
     await settingsModal
@@ -1296,9 +1305,6 @@ async function main() {
         const response = await fetch(`/api/guilds/${id}/retention`, { credentials: 'same-origin' });
         return (await response.json()).retentionDays;
       }, settingsGuildId);
-    const retention30 = settingsModal.locator('[data-server-retention="30"]');
-    await retention30.waitFor({ state: 'visible', timeout: 10000 });
-    await until(async () => retention30.isEnabled());
     const retentionDraftName = `${renamedServer} keep`;
     await settingsModal.locator('[data-server-overview-name]').fill(retentionDraftName);
     await retention30.click();

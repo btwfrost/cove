@@ -1106,8 +1106,9 @@ pub fn verify_update_signature(
 }
 
 /// Silent NSIS installer arguments used when the app quits or restarts.
+/// `/UPDATE` uses the installer's update path and `/R` opens the new app.
 pub fn installer_launch_args() -> Vec<String> {
-    vec!["/S".to_string()]
+    vec!["/S".to_string(), "/UPDATE".to_string(), "/R".to_string()]
 }
 
 /// A newer installer selected from `latest.yml`, ready to download and stage.
@@ -1767,10 +1768,29 @@ mod tests {
         let digest = sha512_base64(bytes);
         assert!(verify_sha512_base64(bytes, &digest));
         assert!(!verify_sha512_base64(bytes, "wrong"));
-        assert_eq!(installer_launch_args(), vec!["/S".to_string()]);
+        assert_eq!(
+            installer_launch_args(),
+            vec!["/S".to_string(), "/UPDATE".to_string(), "/R".to_string()]
+        );
         let top = "version: 2.0.0\npath: Cove-2.0.0-setup.exe\nsha512: hash\n";
         let legacy = parse_update_feed(top).expect("legacy feed");
         assert_eq!(legacy.files[0].url, "Cove-2.0.0-setup.exe");
         assert_eq!(legacy.files[0].sha512.as_deref(), Some("hash"));
+    }
+
+    #[test]
+    fn installer_hook_is_wired_and_restarts_legacy_silent_updates() {
+        let config = include_str!("../tauri.conf.json");
+        assert!(config.contains("\"installerHooks\": \"windows/installer-hooks.nsh\""));
+        let hooks = include_str!("../windows/installer-hooks.nsh");
+        assert!(hooks.contains("!macro NSIS_HOOK_PREINSTALL"));
+        assert!(hooks.contains("!macro NSIS_HOOK_POSTINSTALL"));
+        assert!(hooks.contains("${FileExists}"));
+        assert!(hooks.contains("RunAsUser"));
+        assert!(hooks.contains("\"/R\""));
+        assert_eq!(
+            installer_launch_args(),
+            vec!["/S".to_string(), "/UPDATE".to_string(), "/R".to_string()]
+        );
     }
 }

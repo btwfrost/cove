@@ -96,7 +96,11 @@ through the ROG PG27U monitor output arriving on both remote audio streams.
 Installed `1.0.32` downloaded and verified the `1.0.33` signature, staged and
 silently installed `1.0.33` in place, and did not reopen by itself; installed
 Electron `1.0.35` downloaded `1.0.36`, restarted from **Restart now** and
-reopened as `1.0.36.0`. Windows
+reopened as `1.0.36.0`. The app updater now starts the installer with
+`/S /UPDATE /R`, and the NSIS hook restarts the app after silent updates from
+`1.0.33` and older. A local signed-feed reinstall check on 26 December 2026
+reopened the app on both paths. Published `1.0.33` still has the old behavior;
+the next release carries the fix. See `CHANGELOG.md`. Windows
 Authenticode is not configured (`NotSigned`). `releases/latest` is Electron
 `v1.0.36`; the website download keeps Electron as default and offers Rust
 Preview at `/download/rust`. A clean Windows VM test was not run because no VM
