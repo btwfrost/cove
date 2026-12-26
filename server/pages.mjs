@@ -24,7 +24,7 @@ const HOST = PUBLIC_HOST;
  * needs no edit here: the page reads the file name and its size.
  */
 export function installer() {
-  const fallback = { file: 'Cove-1.0.34-setup.exe', version: '1.0.34', mb: 117 };
+  const fallback = { file: 'Cove-1.0.35-setup.exe', version: '1.0.35', mb: 117 };
   const dir = path.join(process.cwd(), 'desktop', 'builds');
   // The runtime image carries only latest.yml, not the 117 MB installer. Read
   // the same file the desktop updater reads, so the page cannot point at an

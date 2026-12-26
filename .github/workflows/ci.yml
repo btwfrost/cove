@@ -164,6 +164,9 @@ jobs:
       - name: Check the desktop main file parses
         run: node --check desktop/main.js
 
+      - name: Check the one-click updater hooks and release manifest
+        run: node desktop/scripts/check-updater.mjs
+
       - name: Check the updater test files parse
         run: |
           node --check desktop/test-update/check-real.js

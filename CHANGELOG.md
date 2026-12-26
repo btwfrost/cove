@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.35
+
+### Cove for Windows 1.0.35
+
+- **One-click updates for older installs too:** The installer now detects the updater's `--updated` flag, switches itself to silent mode and opens Cove again after the install. Updating from 1.0.31 or earlier to 1.0.35 now takes one **Restart now** click and shows no setup wizard. Newer versions keep using the silent update path added in 1.0.34.
+- **Voice test mode:** `check:call` now accepts `CALL_AUDIO_FILE=/path/voice.wav` to feed a spoken WAV through Chromium's fake microphone instead of the built-in test tone, so the real voice capture path can be tested with spoken audio.
+- The web app and Cove for Windows are 1.0.35. Cove Rust Preview stays at 1.0.32.
+
 ## 1.0.34
 
 ### Cove for Windows 1.0.34

@@ -8,12 +8,16 @@
 // It checks received audio and decoded video, mute, deafen, and recovery after
 // a socket interruption. Browser-generated media goes through real WebRTC;
 // only the microphone and headless screen picker are replaced with test media.
+// Set CALL_AUDIO_FILE=/path/voice.wav to feed that WAV through Chromium's fake
+// microphone instead of the built-in tone, so spoken audio tests the real
+// getUserMedia capture path too.
 import { chromium } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 const BASE = String(process.env.CALL_BASE || 'http://127.0.0.1:8787').replace(/\/$/, '');
+const AUDIO_FILE = String(process.env.CALL_AUDIO_FILE || '').trim();
 const STAMP = Date.now().toString(36);
 const PASSWORD = 'Cove-call-test-2026';
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -52,7 +56,7 @@ async function api(context, method, pathname, data) {
 
 async function makeAccount(browser, name) {
   const context = await browser.newContext();
-  await context.addInitScript(() => {
+  await context.addInitScript(({ useAudioFile }) => {
     window.__wsLog = [];
     window.__callSockets = [];
     window.__callPeers = [];
@@ -135,7 +139,7 @@ async function makeAccount(browser, name) {
     // Use a steady audible tone instead of depending on the runner's audio
     // device. It is a real track encoded and sent by the browser.
     localStorage.setItem('cove.noisegate', 'off');
-    if (navigator.mediaDevices) {
+    if (!useAudioFile && navigator.mediaDevices) {
       const getUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       navigator.mediaDevices.getUserMedia = async (constraints) => {
         if (!constraints?.audio || constraints.video) return getUserMedia(constraints);
@@ -171,7 +175,7 @@ async function makeAccount(browser, name) {
         return stream;
       };
     }
-  });
+  }, { useAudioFile: Boolean(AUDIO_FILE) });
   const page = await context.newPage();
   const username = `${name}_${STAMP}`;
   const displayNames = {
@@ -299,14 +303,13 @@ async function decodedVideoStreams(page) {
   });
 }
 
-const browser = await chromium.launch({
-  headless: true,
-  args: [
-    '--use-fake-ui-for-media-stream',
-    '--use-fake-device-for-media-stream',
-    '--autoplay-policy=no-user-gesture-required',
-  ],
-});
+const browserArgs = [
+  '--use-fake-ui-for-media-stream',
+  '--use-fake-device-for-media-stream',
+  '--autoplay-policy=no-user-gesture-required',
+];
+if (AUDIO_FILE) browserArgs.push(`--use-file-for-fake-audio-capture=${AUDIO_FILE}`);
+const browser = await chromium.launch({ headless: true, args: browserArgs });
 
 let a = null;
 let b = null;
