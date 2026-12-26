@@ -25,8 +25,10 @@ const LIMITS = {
   // and fallback) measured 285.3 KB total; the largest file stayed under 155.
   // Discord-style call cards, missed-call controls and focus handling measured
   // 287.2 KB total and 154.6 KB for the largest file.
+  // Clearer voice, low-latency capture and announced remote video measured
+  // 287.8 KB total and 155.1 KB for the largest file.
   totalKb: 289,
-  fileKb: 155,
+  fileKb: 156,
 };
 
 const files = fs.existsSync(DIST)

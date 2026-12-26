@@ -175,6 +175,14 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
   // ringtone all read it, so they agree on what is still ringing.
   const dialing = useApp((state) => state.voice.dialingDmId === dmId);
   const [missed, setMissed] = useState<MissedCall[]>([]);
+  const dismissMissed = async (missedId: string) => {
+    try {
+      await api.dismissMissedCall(dmId, missedId);
+      setMissed((list) => list.filter((item) => item.id !== missedId));
+    } catch {
+      // Keep the card so the dismissal can be tried again.
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -375,8 +383,7 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
                 <button
                   type="button"
                   onClick={() => {
-                    setMissed((list) => list.filter((item) => item.id !== entry.id));
-                    void api.dismissMissedCall(dmId, entry.id).catch(() => undefined);
+                    void dismissMissed(entry.id);
                     toggleCall();
                   }}
                   className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#248046] px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#1a6334]"
@@ -387,10 +394,7 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
               <button
                 type="button"
                 aria-label="Dismiss missed call"
-                onClick={() => {
-                  setMissed((list) => list.filter((item) => item.id !== entry.id));
-                  void api.dismissMissedCall(dmId, entry.id).catch(() => undefined);
-                }}
+                onClick={() => void dismissMissed(entry.id)}
                 className="rounded-full p-1.5 text-slate-500 transition hover:bg-white/10 hover:text-white"
               >
                 <X size={13} />
