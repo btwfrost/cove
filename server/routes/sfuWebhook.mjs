@@ -2,11 +2,17 @@
 // only a verified event reaches the voice cleanup below. This route must be
 // mounted before the browser cross-site guard and JSON reader, like Stripe.
 import { sfuConfigs, verifySfuWebhook } from '../sfu.mjs';
-import { forgetRemoteVoice, noteVoiceEvictions, postEveryPeer } from '../bus.mjs';
+import {
+  forgetRemoteVoice,
+  noteVoiceEvictions,
+  postEveryPeer,
+  remoteVoiceMembers,
+} from '../bus.mjs';
 import { sendToUser } from '../hub.mjs';
 import {
   guildIdForChannel,
   leaveRoomLocal,
+  leaveRoomLocalBefore,
   roomMembers,
   roomSnapshot,
   roomSnapshotAll,
@@ -82,18 +88,37 @@ function participantLeftCutoff(event) {
   return millis > 0 ? millis : secondsCutoff(timestampMs(participant?.joinedAt));
 }
 
-/** When the finished SFU room was created, in ms. Zero means unknown. */
+/** When LiveKit sent the webhook event (the room finish time), in ms. */
+function eventCreatedCutoff(event) {
+  const millis = timestampMs(event?.createdAtMs);
+  if (millis > 0) return millis;
+  return secondsCutoff(timestampMs(event?.createdAt));
+}
+
+/** Fallback when a finished event has no send time: the room creation time. */
 function roomCreatedCutoff(event) {
   const room = event?.room;
   const millis = timestampMs(room?.creationTimeMs);
   return millis > 0 ? millis : secondsCutoff(timestampMs(room?.creationTime));
 }
 
+function roomFinishedCutoff(event) {
+  return eventCreatedCutoff(event) || roomCreatedCutoff(event);
+}
+
 async function seatJoinedAt(roomId, userId) {
-  const entry = (await roomSnapshotAll(true).catch(() => [])).find(
-    (item) => item.channelId === roomId && item.userId === userId,
-  );
-  return timestampMs(entry?.joinedAt);
+  let latest = 0;
+  for (const entry of roomSnapshot(true)) {
+    if (entry.channelId === roomId && entry.userId === userId) {
+      latest = Math.max(latest, timestampMs(entry.joinedAt));
+    }
+  }
+  for (const entry of await remoteVoiceMembers().catch(() => [])) {
+    if (entry.channelId === roomId && entry.userId === userId) {
+      latest = Math.max(latest, timestampMs(entry.joinedAt));
+    }
+  }
+  return latest;
 }
 
 async function evictPeers(guildId, body) {
@@ -113,8 +138,11 @@ async function participantLeft(event, room) {
   if (cutoff > 0) {
     const joinedAt = await seatJoinedAt(room.roomId, userId);
     if (joinedAt > cutoff) {
-      // The user is in a newer session for this room. Clear only an older
-      // copy on another machine and do not tell clients to leave.
+      // The user is in a newer session for this room. Clear only older copies
+      // here and on other machines and do not tell clients to leave.
+      const removedLocal = leaveRoomLocalBefore(room.roomId, userId, cutoff);
+      forgetRemoteVoice();
+      if (removedLocal) noteVoiceEvictions(1);
       await evictPeerSeats([{ roomId: room.roomId, userId, maxJoinedAt: cutoff }]);
       return;
     }
@@ -135,7 +163,7 @@ async function participantLeft(event, room) {
 }
 
 async function roomFinished(event, room) {
-  const cutoff = roomCreatedCutoff(event);
+  const cutoff = roomFinishedCutoff(event);
   const guildId = room.kind === 'channel' ? await channelGuild(room.channelId) : null;
   const users = new Set();
   let localCount = 0;

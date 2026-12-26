@@ -144,7 +144,8 @@ test('SFU webhook route checks config, signature and raw JSON, then cleans up a 
       JSON.stringify({
         event: 'room_finished',
         id: crypto.randomUUID(),
-        room: { name: `channel:${staleChannel}`, creationTimeMs: joinedAt - 60_000 },
+        createdAt: Math.floor((joinedAt - 60_000) / 1000),
+        room: { name: `channel:${staleChannel}`, creationTimeMs: joinedAt - 120_000 },
       }),
     );
     mock = mockResponse();
@@ -154,6 +155,24 @@ test('SFU webhook route checks config, signature and raw JSON, then cleans up a 
     );
     assert.equal(mock.out.status, 200, JSON.stringify(mock.out));
     assert.deepEqual(roomMembers(staleChannel), ['user-rejoined']);
+
+    // A finish webhook for the old room removes a seat that is still in that
+    // room, even when the room was created before the participant joined.
+    const freshFinishedBody = Buffer.from(
+      JSON.stringify({
+        event: 'room_finished',
+        id: crypto.randomUUID(),
+        createdAt: Math.floor(Date.now() / 1000),
+        room: { name: `channel:${staleChannel}`, creationTimeMs: joinedAt - 120_000 },
+      }),
+    );
+    mock = mockResponse();
+    await sfuWebhook(
+      { body: freshFinishedBody, headers: { authorization: webhookToken(freshFinishedBody) } },
+      mock.res,
+    );
+    assert.equal(mock.out.status, 200, JSON.stringify(mock.out));
+    assert.deepEqual(roomMembers(staleChannel), []);
   } finally {
     for (const [key, value] of Object.entries(oldEnv)) {
       if (value === undefined) delete process.env[key];

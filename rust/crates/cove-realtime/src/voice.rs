@@ -449,6 +449,29 @@ impl VoiceStore {
         left
     }
 
+    /// Removes one user's seat only when it joined at or before the cutoff;
+    /// zero removes the seat regardless. A newer seat stays.
+    pub fn leave_user_joined_before(
+        &self,
+        room_id: &str,
+        user_id: &str,
+        max_joined_at: u64,
+    ) -> bool {
+        let mut inner = self.lock();
+        let Some(room) = inner.rooms.get_mut(room_id) else {
+            return false;
+        };
+        let before = room.len();
+        room.retain(|(id, seat)| {
+            !(id == user_id && (max_joined_at == 0 || seat.joined_at <= max_joined_at))
+        });
+        let removed = room.len() != before;
+        if room.is_empty() {
+            inner.rooms.remove(room_id);
+        }
+        removed
+    }
+
     /// Removes one seat and drops an empty room.
     pub fn leave(&self, room_id: &str, user_id: &str) -> bool {
         let mut inner = self.lock();

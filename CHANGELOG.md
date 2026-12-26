@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.38
+
+### Cove for Windows 1.0.38 and Cove Rust Preview 1.0.36
+
+- **Finished SFU rooms clear the right seats:** A `room_finished` webhook now compares each seat's join time with the time the finished event was sent, instead of the room creation time. A seat still in the old room is cleared when the room ends, while a seat that joins the same room after the finish event stays. Regression tests use a room created before the participant joined and cover both stale and fresh finish events in Node and Rust. A delayed `participant_left` event also clears only older copies of that seat when a newer seat exists on another machine, without telling the newer session to leave.
+- **Rust web message load errors can be retried:** If a direct message fails to load, the Rust web client now shows the error with a Try again button instead of a permanent Loading messages row.
+- The web app and Cove for Windows are 1.0.38. Cove Rust Preview is 1.0.36. These builds also include the 1.0.37 and Rust 1.0.35 changes: immediate direct-message switching, live SFU bitrate changes and stale SFU webhook guards.
+
 ## 1.0.37
 
 ### Cove for Windows 1.0.37 and Cove Rust Preview 1.0.35

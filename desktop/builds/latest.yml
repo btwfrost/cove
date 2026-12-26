@@ -1,8 +1,8 @@
-version: 1.0.37
+version: 1.0.38
 files:
-  - url: Cove-1.0.37-setup.exe
-    sha512: 8hB8C/jmW3v0Y7tZMSuyX+537eogP1TMHx1yd8FnSkiNJr843Ox9lrO70nyZY1qjtSUnpkHmjgbEyELWUSVI5Q==
-    size: 122083571
-path: Cove-1.0.37-setup.exe
-sha512: 8hB8C/jmW3v0Y7tZMSuyX+537eogP1TMHx1yd8FnSkiNJr843Ox9lrO70nyZY1qjtSUnpkHmjgbEyELWUSVI5Q==
-releaseDate: '2026-12-26T11:54:48.056Z'
+  - url: Cove-1.0.38-setup.exe
+    sha512: tlwq6aUSN4g+MA/WngpQ3rwXSKbuZ9YR7PZ4yItntZNA82bKgr5gZqLyHlroYvLezKoiywgHjcWX4cR8B0mOcA==
+    size: 122083683
+path: Cove-1.0.38-setup.exe
+sha512: tlwq6aUSN4g+MA/WngpQ3rwXSKbuZ9YR7PZ4yItntZNA82bKgr5gZqLyHlroYvLezKoiywgHjcWX4cR8B0mOcA==
+releaseDate: '2026-12-26T12:34:34.731Z'

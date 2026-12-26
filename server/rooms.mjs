@@ -124,6 +124,15 @@ export function leaveRoomLocal(channelId, userId) {
   return had;
 }
 
+/** Removes one local seat only when it joined at or before cutoff; zero removes it regardless. */
+export function leaveRoomLocalBefore(channelId, userId, cutoff) {
+  const room = voiceRooms.get(channelId);
+  const seat = room?.get(userId);
+  if (!seat) return false;
+  if (cutoff > 0 && Number(seat.joinedAt) > cutoff) return false;
+  return leaveRoomLocal(channelId, userId);
+}
+
 /** Clears local voice rooms by channel id. */
 export function clearVoiceChannels(channelIds) {
   for (const channelId of channelIds) {

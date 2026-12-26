@@ -380,6 +380,7 @@
       dmCache: {},
       dmLoading: {},
       dmLoaded: {},
+      dmErrors: {},
       dmWarmTimer: null,
       friends: { friends: [], incoming: [], outgoing: [] },
       friendsLoaded: false,
@@ -2180,6 +2181,15 @@
           messageScroll.appendChild(pendingBox);
         }
         if (!state.dmMessages.length) {
+          if (!state.dmLoaded[dm.id] && state.dmErrors[dm.id]) {
+            var errorBox = emptyState(dmTitle(dm), state.dmErrors[dm.id]);
+            var retryBtn = el('button', 'button small', 'Try again');
+            retryBtn.type = 'button';
+            retryBtn.setAttribute('data-dm-retry', dm.id);
+            errorBox.appendChild(retryBtn);
+            messageScroll.appendChild(errorBox);
+            return;
+          }
           messageScroll.appendChild(
             emptyState(
               dmTitle(dm),
@@ -2796,6 +2806,7 @@
     async function loadDmMessages(dmId, background) {
       if (!dmId || state.dmLoading[dmId]) return;
       state.dmLoading[dmId] = true;
+      delete state.dmErrors[dmId];
       try {
         var data = await api('/api/dms/' + encodeURIComponent(dmId) + '/messages?limit=50');
         var messages = Array.isArray(data.messages) ? data.messages : [];
@@ -2836,8 +2847,9 @@
           window.location.href = '/login';
           return;
         }
+        state.dmErrors[dmId] = error.message || 'Could not load messages.';
         if (!background) {
-          showNotice(error.message || 'Could not load messages.');
+          showNotice(state.dmErrors[dmId]);
           renderMessages();
         }
       } finally {
@@ -15228,6 +15240,12 @@
         if (dmDecline) {
           event.preventDefault();
           declineDm(dmDecline.getAttribute('data-dm-decline'));
+          return;
+        }
+        var dmRetry = target.closest('[data-dm-retry]');
+        if (dmRetry) {
+          event.preventDefault();
+          loadDmMessages(dmRetry.getAttribute('data-dm-retry'));
           return;
         }
         var dmOpenUser = target.closest('[data-dm-open-user]');

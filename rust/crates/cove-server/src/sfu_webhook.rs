@@ -6,8 +6,8 @@
 //! cleanup here. `participant_left` removes one Cove seat and `room_finished`
 //! clears the room's seats; both tell viewers with `voice:leave` and clear
 //! seats on the other machines through the private bus. Events carry the SFU
-//! join or room creation time, so a delayed cleanup never removes a Cove seat
-//! that joined the same room again after the SFU session started.
+//! join time or the finish time, so a delayed cleanup never removes a Cove
+//! seat that joined the same room again after the old SFU session ended.
 
 use crate::auth::error;
 use crate::sfu::{sfu_configs_from_env, verify_sfu_webhook};
@@ -117,9 +117,28 @@ fn participant_left_cutoff(event: &Value) -> u64 {
     }
 }
 
-/// The creation time of the LiveKit room that finished, not the finish time:
-/// a seat that joined after the room was created is part of a newer session.
-fn room_created_cutoff(event: &Value) -> u64 {
+/// When LiveKit sent the webhook event (the room finish time), in ms.
+/// `createdAt` is Unix seconds; `createdAtMs` is accepted when present.
+fn event_created_cutoff(event: &Value) -> u64 {
+    let millis = timestamp_ms(event.get("createdAtMs"));
+    if millis > 0 {
+        return millis;
+    }
+    let seconds = timestamp_ms(event.get("createdAt"));
+    if seconds > 0 {
+        seconds.saturating_mul(1000).saturating_add(999)
+    } else {
+        0
+    }
+}
+
+/// Finish cutoff: the event send time, falling back to the room creation time
+/// only when the event has no send time.
+fn room_finished_cutoff(event: &Value) -> u64 {
+    let finished = event_created_cutoff(event);
+    if finished > 0 {
+        return finished;
+    }
     let Some(room) = event.get("room") else {
         return 0;
     };
@@ -251,23 +270,26 @@ fn evict_peer_seat(room_id: String, user_id: String, max_joined_at: u64) {
 }
 
 async fn seat_joined_at(state: &AppState, room_name: &str, user_id: &str) -> Option<u64> {
-    if let Some(seat) = state.realtime_hub().voice().seat(room_name, user_id) {
-        return Some(seat.joined_at);
-    }
+    let mut latest = state
+        .realtime_hub()
+        .voice()
+        .seat(room_name, user_id)
+        .map(|seat| seat.joined_at)
+        .unwrap_or(0);
     let remote = tokio::time::timeout(
         Duration::from_millis(700),
         crate::bus_bridge::remote_voice_members(),
     )
     .await
     .unwrap_or_default();
-    remote
-        .iter()
-        .find(|entry| {
-            entry.get("channelId").and_then(Value::as_str) == Some(room_name)
-                && entry.get("userId").and_then(Value::as_str) == Some(user_id)
-        })
-        .map(|entry| timestamp_ms(entry.get("joinedAt")))
-        .filter(|joined_at| *joined_at > 0)
+    for entry in &remote {
+        if entry.get("channelId").and_then(Value::as_str) == Some(room_name)
+            && entry.get("userId").and_then(Value::as_str) == Some(user_id)
+        {
+            latest = latest.max(timestamp_ms(entry.get("joinedAt")));
+        }
+    }
+    (latest > 0).then_some(latest)
 }
 
 async fn participant_left(state: &AppState, room: &SfuRoom, event: &Value) {
@@ -284,8 +306,16 @@ async fn participant_left(state: &AppState, room: &SfuRoom, event: &Value) {
     if cutoff > 0 {
         if let Some(joined_at) = seat_joined_at(state, &room_name, user_id).await {
             if joined_at > cutoff {
-                // The user is in a newer session for this room. Clear only an
-                // older copy on another machine and do not tell clients to leave.
+                // The user is in a newer session for this room. Clear only older
+                // copies here and on other machines and do not tell clients to leave.
+                let removed_local = state
+                    .realtime_hub()
+                    .voice()
+                    .leave_user_joined_before(&room_name, user_id, cutoff);
+                crate::bus_bridge::forget_remote_voice();
+                if removed_local {
+                    crate::bus_bridge::note_voice_evictions(1);
+                }
                 evict_peer_seat(room_name, user_id.to_string(), cutoff);
                 return;
             }
@@ -314,7 +344,7 @@ async fn room_finished(state: &AppState, room: &SfuRoom, event: &Value) {
         Some(id) => channel_guild(state, id).await,
         None => None,
     };
-    let cutoff = room_created_cutoff(event);
+    let cutoff = room_finished_cutoff(event);
     let base_audience = if matches!(room, SfuRoom::Hangout(_)) {
         Vec::new()
     } else {

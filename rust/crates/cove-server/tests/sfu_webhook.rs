@@ -218,9 +218,10 @@ async fn sfu_webhook_checks_signature_and_cleans_up_voice_seats() {
     let stale_finished = json!({
         "event": "room_finished",
         "id": "evt-finished-stale",
+        "createdAt": now_seconds().saturating_sub(60) as u64,
         "room": {
             "name": "channel:room-stale",
-            "creationTimeMs": joined_ms.saturating_sub(60_000),
+            "creationTimeMs": joined_ms.saturating_sub(120_000),
         },
     });
     let stale_finished = serde_json::to_vec(&stale_finished).unwrap();
@@ -239,12 +240,15 @@ async fn sfu_webhook_checks_signature_and_cleans_up_voice_seats() {
         rx_rejoin.try_recv().is_err(),
         "a stale room finish must not tell the newer seat to leave"
     );
+    // The room was created before the participant joined; the finish event
+    // time still clears their seat when the old room ends.
     let fresh_finished = json!({
         "event": "room_finished",
         "id": "evt-finished-fresh",
+        "createdAt": now_seconds() as u64,
         "room": {
             "name": "channel:room-stale",
-            "creationTimeMs": joined_ms,
+            "creationTimeMs": joined_ms.saturating_sub(120_000),
         },
     });
     let fresh_finished = serde_json::to_vec(&fresh_finished).unwrap();
