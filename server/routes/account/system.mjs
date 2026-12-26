@@ -1,7 +1,7 @@
 import { NAME_POLICY } from '../../names.mjs';
 import { turnstileEnabled, turnstileSiteKey } from '../../turnstile.mjs';
 import { OPERATOR_NAME, SUPPORT_EMAIL } from '../../instance.mjs';
-import { installer } from '../../pages.mjs';
+import { RUST_PREVIEW, installer } from '../../pages.mjs';
 import { cachedIceServers } from '../../rtc.mjs';
 import { emailSignupOn } from './emailCodes.mjs';
 import { DESKTOP_MINIMUM, desktopVersionOf, versionOlder } from './shared.mjs';
@@ -26,6 +26,8 @@ export function registerSystemRoutes(router, deps) {
       desktopVersion: installer().version,
       desktopMinimum: DESKTOP_MINIMUM,
       downloadUrl: '/download/windows',
+      rustDesktopVersion: RUST_PREVIEW.version,
+      rustDownloadUrl: '/download/rust',
       // Old shells do not report a usable version to the page. Their own user
       // agent still names the build, so an already signed-in window can show
       // the update banner too.

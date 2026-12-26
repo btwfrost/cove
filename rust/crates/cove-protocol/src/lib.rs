@@ -45,6 +45,8 @@ pub struct ConfigResponse {
     pub desktop_version: String,
     pub desktop_minimum: String,
     pub download_url: String,
+    pub rust_desktop_version: String,
+    pub rust_download_url: String,
     pub desktop_outdated: bool,
 }
 
@@ -200,6 +202,8 @@ mod tests {
             desktop_version: "1.0.20".to_string(),
             desktop_minimum: "1.0.11".to_string(),
             download_url: "/download/windows".to_string(),
+            rust_desktop_version: "1.0.33".to_string(),
+            rust_download_url: "/download/rust".to_string(),
             desktop_outdated: false,
         };
         let json = serde_json::to_value(&config).expect("config serializes");
@@ -214,6 +218,8 @@ mod tests {
                 "desktopVersion": "1.0.20",
                 "desktopMinimum": "1.0.11",
                 "downloadUrl": "/download/windows",
+                "rustDesktopVersion": "1.0.33",
+                "rustDownloadUrl": "/download/rust",
                 "desktopOutdated": false
             })
         );

@@ -129,11 +129,15 @@ checks with `scripts/checks/rust-node-rollback.mjs`; the run log is in
 behaviors behind a `gui` feature: local login window with 2FA/forgot/reset,
 Turnstile embed support, cookie session check, splash, native call popups,
 notification bridge, menus/tray, permission handler, update-feed
-check/download/SHA-512 verify/install staging and single instance; version is
-`1.0.24` as the optional **Cove Rust Preview** with in-app Tauri signature
-verification, Tauri-origin Turnstile embed support and a hidden release console.
-The published `1.0.23` to `1.0.24` rolling update, installed smoke checks and
-clean uninstall passed on 25 December 2026; a clean-VM test remains blocked. Live login to the signed-in main window passed, and a real DM call
+check/download/SHA-512 verify/install staging and single instance; the current
+preview is `1.0.33` as the optional **Cove Rust Preview** with in-app Tauri
+signature verification, Tauri-origin Turnstile embed support and a hidden
+release console. The published `1.0.23` to `1.0.24` rolling update, installed
+smoke checks and clean uninstall passed on 25 December 2026. The `1.0.33`
+rolling installer was published and fresh-installed on 26 December 2026, and
+production calls with Electron `1.0.36` passed popup ringtone confirmation and
+two-way audio; an in-place update from `1.0.32` and a clean-VM test remain
+blocked. Live login to the signed-in main window passed, and a real DM call
 to the debug desktop app showed the native always-on-top call popup; Open,
 Dismiss and closing on call end were verified live. The NSIS installer
 (`Cove_1.0.20_x64-setup.exe`) installed, ran and uninstalled cleanly in a temp

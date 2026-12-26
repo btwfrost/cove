@@ -36,6 +36,8 @@ export async function boot() {
         desktopVersion: config.desktopVersion ?? '',
         desktopMinimum: config.desktopMinimum ?? '1.0.11',
         downloadUrl: config.downloadUrl ?? '/download/windows',
+        rustDesktopVersion: config.rustDesktopVersion ?? '',
+        rustDownloadUrl: config.rustDownloadUrl ?? '/download/rust',
         desktopOutdated: Boolean(config.desktopOutdated),
       });
     })

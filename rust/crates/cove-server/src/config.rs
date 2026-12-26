@@ -9,6 +9,8 @@ use url::Url;
 
 pub(crate) const DESKTOP_MINIMUM: &str = "1.0.11";
 const DESKTOP_FALLBACK_VERSION: &str = "1.0.20";
+// Keep in sync with RUST_PREVIEW.version in server/pages.mjs.
+const RUST_PREVIEW_VERSION: &str = "1.0.33";
 
 /// Node `turnstileEnabled() ? turnstileSiteKey() : ''`, validated to the same
 /// safe characters for the embed page's `data-sitekey`.
@@ -158,6 +160,8 @@ fn config_from(
         desktop_version,
         desktop_minimum: DESKTOP_MINIMUM.to_string(),
         download_url: "/download/windows".to_string(),
+        rust_desktop_version: RUST_PREVIEW_VERSION.to_string(),
+        rust_download_url: "/download/rust".to_string(),
         desktop_outdated,
     }
 }
@@ -240,6 +244,8 @@ mod tests {
                 desktop_version: "1.0.20".to_string(),
                 desktop_minimum: "1.0.11".to_string(),
                 download_url: "/download/windows".to_string(),
+                rust_desktop_version: "1.0.33".to_string(),
+                rust_download_url: "/download/rust".to_string(),
                 desktop_outdated: false,
             }
         );

@@ -28,6 +28,8 @@ export const accountApi = {
       desktopVersion?: string;
       desktopMinimum?: string;
       downloadUrl?: string;
+      rustDesktopVersion?: string;
+      rustDownloadUrl?: string;
       desktopOutdated?: boolean;
     }>('/config'),
 

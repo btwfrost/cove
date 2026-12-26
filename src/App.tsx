@@ -292,7 +292,6 @@ function NoConnection({ onRetry }: { onRetry: () => void }) {
 /** A fixed reminder for a Windows build that cannot sign in any more. */
 function DesktopNotice() {
   const outdated = useDesktopOutdated();
-  const downloadUrl = useApp((state) => state.downloadUrl);
   const [closed, setClosed] = useState(false);
   if (!outdated || closed) return null;
 
@@ -311,7 +310,7 @@ function DesktopNotice() {
           {outdated.latest} is ready. Update to get the newest fixes.
         </p>
         <a
-          href={downloadUrl || '/download/windows'}
+          href={outdated.downloadUrl || '/download/windows'}
           className="shrink-0 rounded-lg bg-amber-300 px-2.5 py-1 text-xs font-semibold text-ink-900 hover:bg-amber-200"
         >
           Download

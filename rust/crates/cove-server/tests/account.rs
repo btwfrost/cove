@@ -130,7 +130,7 @@ async fn config_route_has_the_node_contract() {
     .await;
     assert_eq!(status, StatusCode::OK);
     let object = json.as_object().expect("config is an object");
-    assert_eq!(object.len(), 9);
+    assert_eq!(object.len(), 11);
     assert!(json["turnstileSiteKey"].is_string());
     assert!(json["siteOrigin"].is_null() || json["siteOrigin"].is_string());
     assert!(json["supportEmail"].is_string());
@@ -143,6 +143,8 @@ async fn config_route_has_the_node_contract() {
         .is_empty());
     assert_eq!(json["desktopMinimum"], "1.0.11");
     assert_eq!(json["downloadUrl"], "/download/windows");
+    assert_eq!(json["rustDesktopVersion"], "1.0.33");
+    assert_eq!(json["rustDownloadUrl"], "/download/rust");
     assert_eq!(json["desktopOutdated"], true);
 
     let (_, current) = get_json(

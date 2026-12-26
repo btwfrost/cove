@@ -7,6 +7,7 @@
 - **Popup ringtone confirmation:** Both Windows apps now wait for the call popup to confirm that its ringtone is playing. If the popup cannot play audio, closes unexpectedly or times out, the app closes it and the page ringtone starts, so an incoming call does not stay quiet. Accept, Decline and Dismiss close the popup without starting the page ringtone.
 - **Direct calls ring through Do Not Disturb:** A direct one-to-one call now rings a recipient who has Do Not Disturb on. Group calls still stay quiet under Do Not Disturb. The web app, Cove for Windows and Cove Rust Preview all include this change.
 - The web app and Cove for Windows are 1.0.36. Cove Rust Preview is 1.0.33.
+- The `/download` page now names Cove Rust Preview 1.0.33, and the update notice compares against the newest build on the app's own channel and links to that channel's download.
 
 ## 1.0.35
 

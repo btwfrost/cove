@@ -13,7 +13,7 @@ EV certificates no longer bypass SmartScreen immediately; that changed in 2024.
 
 The Rust desktop installer uses `.github/workflows/rust-desktop-release.yml`.
 It is a manual workflow that signs, checks and optionally publishes
-`Cove-<version>-setup.exe`, `Cove-<version>-setup.exe.sig` and `latest.yml`.
+`Cove-Rust-Preview-<version>-setup.exe`, its `.sig` file and `latest.yml`.
 It does not replace the Electron release jobs.
 
 Required GitHub Actions repository secrets for the Tauri updater signature:
@@ -79,20 +79,19 @@ Run the signing workflow from **Actions → Release Rust desktop installer → R
 workflow**. With no signing secrets configured it exits successfully after the
 guard notice.
 
-Current Rust release (25 December 2026): the rolling `rust-latest` pre-release
-holds **Cove Rust Preview `v1.0.24`** (`Cove-Rust-Preview-setup.exe`, 4,038,784
+Current Rust release (26 December 2026): the rolling `rust-latest` pre-release
+holds **Cove Rust Preview `v1.0.33`** (`Cove-Rust-Preview-setup.exe`, 3,969,582
 bytes, SHA-256
-`f2843c27e2e12746484e470ea2b9a542356cc2c9a68222b25c17536e82048378`,
-`Cove-Rust-Preview-setup.exe.sig` and `latest.yml`). `v1.0.24` is also at
-<https://github.com/btwfrost/cove/releases/tag/v1.0.24> and `v1.0.23` remains at
-<https://github.com/btwfrost/cove/releases/tag/v1.0.23>. Guarded release runs
-51742836225 and 51743548988 published `v1.0.23`; run 51744431320 published
-`v1.0.24` and updated the rolling feed. Published `.sig` files and feed
-SHA-512s were verified against the embedded repository public key. The real
-`1.0.23` to `1.0.24` rolling update, in-app signature verification, installed
-smoke checks and clean uninstall passed on 25 December 2026. Windows
-Authenticode is not configured (`NotSigned`). `releases/latest` remains Electron
-`v1.0.20`; the website download keeps Electron as default and offers Rust
+`f57355b1cfe5c94769e291be29f3c29c9404215705712463b11c1118572dc466`,
+`Cove-Rust-Preview-setup.exe.sig` and `latest.yml`). `v1.0.33` is also at
+<https://github.com/btwfrost/cove/releases/tag/v1.0.33>. Guarded release run
+51912980713 published `v1.0.33` and updated the rolling feed. Published `.sig`
+files and feed SHA-512s were verified against the embedded repository public
+key. Installed `1.0.33` passed the build smoke checks and production calls in
+both directions with Electron `v1.0.36`, including popup ringtone confirmation
+and two-way audio. An in-place update from `1.0.32` was not exercised. Windows
+Authenticode is not configured (`NotSigned`). `releases/latest` is Electron
+`v1.0.36`; the website download keeps Electron as default and offers Rust
 Preview at `/download/rust`. A clean Windows VM test was not run because no VM
 software or usable Windows image is available on the host.
 

@@ -82,8 +82,8 @@ export function installer() {
  * link keeps working after an in-app update without a site edit.
  */
 export const RUST_PREVIEW = {
-  version: '1.0.22',
-  file: 'Cove-Rust-Preview-1.0.22-setup.exe',
+  version: '1.0.33',
+  file: 'Cove-Rust-Preview-1.0.33-setup.exe',
   downloadUrl:
     'https://github.com/btwfrost/cove/releases/download/rust-latest/Cove-Rust-Preview-setup.exe',
 };
@@ -471,7 +471,7 @@ const DOWNLOAD = `
           </a>
         </p>
         <p>
-          A preview of the new Rust desktop app, version 1.0.22. It installs alongside the
+          A preview of the new Rust desktop app, version ${RUST_PREVIEW.version}. It installs alongside the
           standard app as <strong>Cove Rust Preview</strong>, so it does not replace Cove.
           It updates itself from inside the app on its own preview channel. The standard
           Windows app above stays the default.

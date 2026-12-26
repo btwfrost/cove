@@ -32,6 +32,9 @@ export type State = {
   desktopVersion: string;
   desktopMinimum: string;
   downloadUrl: string;
+  /** Newest Cove Rust Preview build and its download page, for the Rust shell. */
+  rustDesktopVersion: string;
+  rustDownloadUrl: string;
   /** The server saw an old desktop agent, even if the shell cannot name it. */
   desktopOutdated: boolean;
   activeGuildId: string | null;
@@ -131,6 +134,8 @@ export const initialState: State = {
   desktopVersion: '',
   desktopMinimum: '1.0.11',
   downloadUrl: '/download/windows',
+  rustDesktopVersion: '',
+  rustDownloadUrl: '/download/rust',
   desktopOutdated: false,
   activeGuildId: null,
   activeChannelId: null,
