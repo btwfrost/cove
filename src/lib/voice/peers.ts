@@ -2,6 +2,7 @@ import { unwatchPeer, watchPeer } from '../callQuality';
 import { store } from '../store';
 import { attachAnalyser, makeAudio, removeRemoteAudio, startSpeakingLoop } from './audio';
 import { clearConnectTimer, connectReason, scheduleConnectCheck, setHealth } from './health';
+import { applyVoiceBitrate } from './preferences';
 import { setVoiceState, state } from './state';
 import type { Signal, VideoRole } from './types';
 import type { VoicePeer } from '../types';
@@ -10,6 +11,7 @@ import {
   dropRemoteVideo,
   hasVideoLines,
   hideRemoteVideo,
+  hideRemoteVideoSignal,
   localVideo,
   placeRemoteVideo,
   refreshRemoteVideo,
@@ -60,11 +62,10 @@ export function createPeer(remoteId: string, initiator: boolean) {
     // While the SFU carries call audio, the mesh audio line stays for
     // fallback but must not play a second copy of anyone's voice.
     if (state.sfuActive) return;
-    // The browser defaults to a large jitter buffer: smooth on a bad network,
-    // but it adds a quarter of a second or more to every reply. Ask for a
-    // shorter one; the browser still grows it when packets arrive late.
+    // A short jitter target keeps replies close to live; the browser still
+    // grows it when packets arrive late on a bad network.
     try {
-      event.receiver.jitterBufferTarget = 100;
+      event.receiver.jitterBufferTarget = 60;
     } catch {
       /* older browser: keep its default */
     }
@@ -81,6 +82,9 @@ export function createPeer(remoteId: string, initiator: boolean) {
       state.reconnectAttempts.delete(remoteId);
       clearConnectTimer();
       setHealth({ failed: false, reason: null, retrying: false });
+      for (const sender of pc.getSenders()) {
+        if (sender.track?.kind === 'audio') void applyVoiceBitrate(sender);
+      }
       return;
     }
     if (pc.connectionState === 'failed') {
@@ -347,13 +351,13 @@ export function handleSignal(from: string, data: Signal) {
 
   if (data.kind === 'screen') {
     if (data.sharing) refreshRemoteVideo(from, 'screen');
-    else hideRemoteVideo(from, 'screen');
+    else hideRemoteVideoSignal(from, 'screen');
     return;
   }
 
   if (data.kind === 'camera') {
     if (data.on) refreshRemoteVideo(from, 'camera');
-    else hideRemoteVideo(from, 'camera');
+    else hideRemoteVideoSignal(from, 'camera');
     return;
   }
 

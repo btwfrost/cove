@@ -13,7 +13,12 @@ export function buildGatedStream(source: MediaStream): MediaStream | null {
     const Ctor =
       window.AudioContext ??
       (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctor();
+    let ctx: AudioContext;
+    try {
+      ctx = new Ctor({ latencyHint: 'interactive', sampleRate: 48_000 });
+    } catch {
+      ctx = new Ctor({ latencyHint: 'interactive' });
+    }
     const input = ctx.createMediaStreamSource(source);
     const highpass = ctx.createBiquadFilter();
     highpass.type = 'highpass';
@@ -37,6 +42,12 @@ export function buildGatedStream(source: MediaStream): MediaStream | null {
     compressor.connect(meter);
 
     const destination = ctx.createMediaStreamDestination();
+    try {
+      destination.channelCount = 1;
+      destination.channelCountMode = 'explicit';
+    } catch {
+      /* keep the browser default channel count */
+    }
     gain.connect(destination);
 
     const buffer = new Uint8Array(512);
@@ -50,8 +61,8 @@ export function buildGatedStream(source: MediaStream): MediaStream | null {
       const loud = Math.sqrt(sum / buffer.length) > 0.02;
       const now = ctx.currentTime;
       gain.gain.cancelScheduledValues(now);
-      gain.gain.setTargetAtTime(loud ? 1 : 0.15, now, 0.04);
-    }, 60);
+      gain.gain.setTargetAtTime(loud ? 1 : 0.15, now, 0.03);
+    }, 30);
 
     gateRef = { ctx, timer };
     return destination.stream;

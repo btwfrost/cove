@@ -139,7 +139,10 @@ feed. It installs beside Electron and does not replace it.
 - `.github/workflows/rust-desktop-release.yml` is the manual guarded signing and
   publish workflow. It checks out the input tag; with signing secrets configured
   it requires the tag to contain the Rust desktop crate and equal
-  `v<version>`. With no Tauri updater signing secrets it skips the build and
+  `v<version>` or `rust-v<version>`. The `rust-v<version>` form keeps a Rust
+  release separate when `v<version>` already belongs to an Electron release
+  (Rust 1.0.34 uses `rust-v1.0.34`; Electron keeps `v1.0.34`). With no Tauri
+  updater signing secrets it skips the build and
   publish; a partial set fails before the build, including a Tauri private key
   without `TAURI_SIGNING_PUBLIC_KEY`. With `TAURI_SIGNING_PRIVATE_KEY`,
   `TAURI_SIGNING_PUBLIC_KEY` and optional `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`

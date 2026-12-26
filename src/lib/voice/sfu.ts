@@ -13,6 +13,7 @@
 import { store } from '../store';
 import { attachAnalyser, makeAudio, removeRemoteAudio, startSpeakingLoop } from './audio';
 import { clearConnectTimer, setHealth } from './health';
+import { applyVoiceBitrate, voiceBitrate } from './preferences';
 import { setVoiceState, state } from './state';
 
 interface LivekitTrack {
@@ -26,8 +27,17 @@ interface LivekitPublication {
 interface LivekitParticipant {
   identity?: string;
 }
+interface LivekitPublishOptions {
+  audioPreset: { maxBitrate: number; priority: 'high' };
+  dtx: boolean;
+  red: boolean;
+  forceStereo: boolean;
+}
 interface LivekitLocalParticipant {
-  publishTrack?: (track: MediaStreamTrack) => Promise<LivekitPublication | undefined>;
+  publishTrack?: (
+    track: MediaStreamTrack,
+    options?: LivekitPublishOptions,
+  ) => Promise<LivekitPublication | undefined>;
   unpublishTrack?: (target: unknown, stopOnUnpublish?: boolean) => Promise<void>;
 }
 interface LivekitRoom {
@@ -67,6 +77,16 @@ function queueMeshSwitch(task: () => Promise<void>): Promise<void> {
   const next = meshSwitch.then(task, task);
   meshSwitch = next.catch(() => undefined);
   return next;
+}
+
+/** Clear mono voice with redundant audio, without silence gaps between words. */
+function voicePublishOptions(): LivekitPublishOptions {
+  return {
+    audioPreset: { maxBitrate: voiceBitrate() * 1000, priority: 'high' },
+    dtx: false,
+    red: true,
+    forceStereo: false,
+  };
 }
 
 function serverVoiceKind(channelId: string): 'voice' | 'stage' | null {
@@ -195,6 +215,7 @@ async function restoreMeshAudio() {
       try {
         await line.sender.replaceTrack(localTrack);
         line.sender.setStreams(state.localStream);
+        void applyVoiceBitrate(line.sender);
       } catch {
         /* a later offer can attach it again */
       }
@@ -214,7 +235,7 @@ async function publishLocal(room: LivekitRoom): Promise<boolean> {
   const participant = room.localParticipant;
   if (!track || !participant?.publishTrack) return false;
   try {
-    const result = await participant.publishTrack(track);
+    const result = await participant.publishTrack(track, voicePublishOptions());
     localPublication = result ?? null;
     localPublishedTrack = track;
     return true;
@@ -466,7 +487,7 @@ export async function replaceSfuMicrophoneTrack(track: MediaStreamTrack): Promis
     return;
   }
   try {
-    const result = await participant.publishTrack(track);
+    const result = await participant.publishTrack(track, voicePublishOptions());
     if (currentRoom !== room) return;
     localPublication = result ?? null;
     localPublishedTrack = track;

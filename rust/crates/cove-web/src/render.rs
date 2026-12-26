@@ -1006,7 +1006,7 @@ pub fn render_app_shell(shell: &AppShell) -> String {
             <div class="settings-check-row"><input id="settings-voice-suppression" type="checkbox" data-settings-voice-suppression> <label for="settings-voice-suppression">Browser noise suppression <span class="settings-help">Removes background noise before it reaches the call.</span></label></div>
             <div class="settings-check-row"><input id="settings-voice-ptt" type="checkbox" data-settings-voice-ptt> <label for="settings-voice-ptt">Hold-to-talk <span class="settings-help">Hold Space or the mic button while you speak.</span></label></div>
             <label class="settings-label" for="settings-voice-bitrate">Voice quality</label>
-            <select id="settings-voice-bitrate" data-settings-voice-bitrate><option value="24">Low (24 kbps)</option><option value="32">Normal (32 kbps)</option><option value="48">High (48 kbps)</option></select>
+            <select id="settings-voice-bitrate" data-settings-voice-bitrate><option value="32">Low (32 kbps)</option><option value="48">Normal (48 kbps)</option><option value="64">High (64 kbps)</option><option value="96">Studio (96 kbps)</option></select>
           </div>
           <div class="settings-card" data-settings-mic-test>
             <h3>Test your microphone</h3>

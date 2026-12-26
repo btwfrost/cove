@@ -1,10 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.0.34 — Cove Rust Preview
 
-### Rust desktop updater
-
-- **Rust updates reopen the app:** The updater now starts the installer with `/S /UPDATE /R`, and an installer hook restarts the app after silent in-place installs from 1.0.33 and older, which pass only `/S`. A local signed-feed reinstall check on 26 December 2026 updated published 1.0.33 to a rebuilt 1.0.33 and reopened the app, then updated again through `/S /UPDATE /R` and reopened once. Fresh silent installs still stay closed. This is not yet in published 1.0.33; the next Rust release carries it.
+- **Clearer voice with lower delay:** Voice quality now defaults to **High (64 kbps)** for both direct calls and server voice channels, with Low (32), Normal (48), High (64) and Studio (96) choices in Settings. The send limit and high network priority apply when a call connects and when the setting changes, instead of waiting for a manual change.
+- **Microphone capture:** Both clients ask for mono 48 kHz audio with echo cancellation, noise suppression and automatic gain control. The web noise gate now runs in a low-latency 48 kHz mono context and checks the microphone every 30 ms instead of 60 ms, so speech opens the gate faster.
+- **Lower call latency:** Mesh calls target a 60 ms jitter buffer (down from 100 ms in the web app) while still growing it on a bad network; the selected send limit and high network priority now apply as soon as each new peer connects. When the optional SFU is enabled, published voice uses the selected bitrate with high priority, redundant audio on, silence gaps off and mono output.
+- **No empty camera tiles:** A remote camera or screen appears only after the other side announces that picture, so an empty video line can no longer add a black camera tile beside the real pictures.
+- **Rust web client audio:** Remote audio players are no longer rebuilt on each panel redraw, which could interrupt playback, and the Rust web client now uses the same mono 48 kHz capture, bitrate choices, bundled mesh setup and 60 ms jitter target.
+- **Rust updates reopen the app:** The updater starts the installer with `/S /UPDATE /R`, and an installer hook restarts the app after silent in-place installs from 1.0.33 and older, which pass only `/S`. Local signed-feed checks updated published 1.0.33 to a rebuilt 1.0.33 and reopened the app, then updated again through `/S /UPDATE /R` and reopened once. Fresh silent installs still stay closed.
+- Cove Rust Preview 1.0.34 is published under tag `rust-v1.0.34`; the existing Electron `v1.0.34` release is unchanged. The web app, Cove for Windows and Cove Rust Preview load these voice changes from the same site.
 
 ## 1.0.36
 

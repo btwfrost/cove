@@ -25,9 +25,10 @@ import {
 } from '../lib/audioDevices';
 
 const QUALITY_LABEL: Record<number, string> = {
-  24: 'Low',
-  32: 'Normal',
-  48: 'High',
+  32: 'Low',
+  48: 'Normal',
+  64: 'High',
+  96: 'Studio',
 };
 
 const selectClass =
@@ -222,7 +223,7 @@ export function VoiceControls() {
           Voice quality
           <span className="normal-case tracking-normal text-slate-500">kilobits a second</span>
         </p>
-        <div className="grid grid-cols-3 gap-1 rounded-lg border border-ink-700 bg-ink-900/50 p-1">
+        <div className="grid grid-cols-4 gap-1 rounded-lg border border-ink-700 bg-ink-900/50 p-1">
           {BITRATE_CHOICES.map((value) => (
             <button
               key={value}
@@ -244,7 +245,7 @@ export function VoiceControls() {
           ))}
         </div>
         <p className="mt-1.5 text-[11px] text-slate-500">
-          Applies at once to everyone in the call. Low is kind to weak connections.
+          High (64 kbps) is the default for clear voice. Low is kind to weak connections.
         </p>
       </div>
     </div>

@@ -471,6 +471,27 @@ try {
   note(audioFromA.ok, 'B receives audible audio packets from A', JSON.stringify(audioFromA.sample));
   note(audioFromB.ok, 'A receives audible audio packets from B', JSON.stringify(audioFromB.sample));
   if (!audioFromA.ok || !audioFromB.ok) throw new Error('the initial audio path did not connect');
+  const voiceTuning = await a.page.evaluate(() => {
+    const peer = (window.__callPeers || []).find((entry) => entry.connectionState === 'connected');
+    const audioSender = peer?.getSenders().find((sender) => sender.track?.kind === 'audio');
+    const audioReceiver = peer?.getReceivers().find((receiver) => receiver.track?.kind === 'audio');
+    const encoding = audioSender?.getParameters().encodings?.[0];
+    return {
+      maxBitrate: encoding?.maxBitrate ?? null,
+      priority: encoding?.priority ?? null,
+      jitterBufferTarget: audioReceiver?.jitterBufferTarget ?? null,
+    };
+  });
+  note(
+    voiceTuning.maxBitrate === 64_000 && voiceTuning.priority === 'high',
+    'voice sends use the 64 kbps default limit with high priority',
+    JSON.stringify(voiceTuning),
+  );
+  note(
+    voiceTuning.jitterBufferTarget === 60,
+    'voice receives use the 60 ms jitter target',
+    JSON.stringify(voiceTuning),
+  );
 
   await a.page.locator('[data-call-bar] [title="Mute"]').first().click();
   const muted = await waitForAudio(b.page, false);

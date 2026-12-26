@@ -121,10 +121,14 @@ Earlier Rust release: `v1.0.21` is a separate pre-release at
    signing path with temporary keys.
 2. Set the new Rust Preview version in root `version.json` under `rustDesktop`,
    run `npm run version:sync` to update the manifests and `Cargo.lock`, run
-   `npm run version:check`, commit and push, then push tag `v<version>`.
-3. Create a GitHub release for `v<version>`. Do not add Rust assets to the
-   existing Electron releases. A Rust-only release can be a pre-release or not
-   marked latest until the production download switch is approved.
+   `npm run version:check`, commit and push, then push tag `v<version>`. If
+   `v<version>` already belongs to an Electron release (for example `v1.0.34`),
+   push `rust-v<version>` instead and use that tag for the Rust release. Never
+   reuse or move an Electron tag for a Rust release.
+3. Create a GitHub release for that tag (`v<version>` or `rust-v<version>`). Do
+   not add Rust assets to the existing Electron releases. A Rust-only release
+   can be a pre-release or not marked latest until the production download
+   switch is approved.
 4. Run the workflow with that tag and `publish=false`. Download the
    `cove-desktop-rust-windows-signed` artifact and check the `.sig`, `latest.yml`
    and, when Windows signing is configured, the Authenticode signature. The

@@ -2585,6 +2585,7 @@ async function main() {
     await waitGuildName(gatePage, renamedServer);
     const gateOverlay = gatePage.locator('[data-onboarding-gate]');
     await gateOverlay.waitFor({ state: 'visible', timeout: 15000 });
+    await gateOverlay.locator('[data-onboarding-rule]').first().waitFor({ state: 'visible', timeout: 15000 });
     assert.match(await gateOverlay.textContent(), /Welcome to/, 'member gate title');
     assert.equal(
       await gatePage.locator('[data-composer-input]').isDisabled(),

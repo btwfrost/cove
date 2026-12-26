@@ -14,6 +14,10 @@ const remoteCams = new Map<string, MediaStream>();
 // stopped. A restart swaps a track onto the same line, and the signal can put
 // the window back without waiting for a browser mute event that may not fire.
 const remoteLineVideos = new Map<string, Partial<Record<VideoRole, MediaStream>>>();
+// A picture is shown only after the other side announces that role. An empty
+// sendrecv line can briefly look unmuted with no frames; it must not add a
+// black camera tile beside the real pictures.
+const remoteAnnounced = new Map<string, Partial<Record<VideoRole, boolean>>>();
 // Every peer has three media lines in the same order: audio, the shared
 // screen, then the camera. A picture added later is swapped onto its own line,
 // so the line count never changes and both tracks fit in the first answer.
@@ -373,6 +377,7 @@ export function rememberRemoteVideoLine(
 }
 
 export function placeRemoteVideo(remoteId: string, role: VideoRole, stream: MediaStream) {
+  if (!remoteAnnounced.get(remoteId)?.[role]) return;
   const list = role === 'camera' ? remoteCams : remoteScreens;
   if (list.get(remoteId) === stream) return;
   list.set(remoteId, stream);
@@ -394,12 +399,26 @@ export function hideRemoteVideo(
 
 /** Puts a named line back on screen from the signal, even without a mute event. */
 export function refreshRemoteVideo(remoteId: string, role: VideoRole) {
+  const announced = remoteAnnounced.get(remoteId) ?? {};
+  announced[role] = true;
+  remoteAnnounced.set(remoteId, announced);
   const stream = remoteLineVideos.get(remoteId)?.[role];
   if (stream) placeRemoteVideo(remoteId, role, stream);
 }
 
+/** The other side turned this picture off; remove it and its announcement. */
+export function hideRemoteVideoSignal(remoteId: string, role: VideoRole) {
+  const announced = remoteAnnounced.get(remoteId);
+  if (announced) {
+    delete announced[role];
+    if (!announced.camera && !announced.screen) remoteAnnounced.delete(remoteId);
+  }
+  hideRemoteVideo(remoteId, role);
+}
+
 export function dropRemoteVideo(remoteId: string) {
   remoteLineVideos.delete(remoteId);
+  remoteAnnounced.delete(remoteId);
   for (const map of [remoteScreens, remoteCams]) map.delete(remoteId);
   changedScreens();
   changedCameras();
@@ -417,6 +436,7 @@ export function clearVideosOnLeave() {
   remoteCams.clear();
   remoteScreens.clear();
   remoteLineVideos.clear();
+  remoteAnnounced.clear();
   changedCameras();
   changedScreens();
 }

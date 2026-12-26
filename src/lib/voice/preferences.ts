@@ -5,7 +5,8 @@ export const NOISE_SUPPRESSION_KEY = 'cove.noisesuppress';
 export const HOLD_TO_TALK_KEY = 'cove.holdtotalk';
 const VOLUMES_KEY = 'cove.volumes';
 const BITRATE_KEY = 'cove.bitrate';
-export const BITRATE_CHOICES = [24, 32, 48] as const;
+export const BITRATE_CHOICES = [32, 48, 64, 96] as const;
+const DEFAULT_BITRATE = 64;
 
 /** Noise gate is on unless someone turned it off. */
 export function noiseGateEnabled(): boolean {
@@ -75,9 +76,9 @@ export function setPersonVolume(userId: string, value: number) {
 function readBitrate(): number {
   try {
     const value = Number(localStorage.getItem(BITRATE_KEY));
-    return (BITRATE_CHOICES as readonly number[]).includes(value) ? value : 32;
+    return (BITRATE_CHOICES as readonly number[]).includes(value) ? value : DEFAULT_BITRATE;
   } catch {
-    return 32;
+    return DEFAULT_BITRATE;
   }
 }
 
@@ -89,7 +90,7 @@ export function voiceBitrate(): number {
 
 /** Changes the ceiling on what we send. No audio restart. */
 export function setVoiceBitrate(kbps: number) {
-  const next = (BITRATE_CHOICES as readonly number[]).includes(kbps) ? kbps : 32;
+  const next = (BITRATE_CHOICES as readonly number[]).includes(kbps) ? kbps : DEFAULT_BITRATE;
   bitrateKbps = next;
   try {
     localStorage.setItem(BITRATE_KEY, String(next));
@@ -99,16 +100,21 @@ export function setVoiceBitrate(kbps: number) {
   for (const pc of state.peers.values()) {
     for (const sender of pc.getSenders()) {
       if (sender.track?.kind !== 'audio') continue;
-      void applyBitrate(sender);
+      void applyVoiceBitrate(sender);
     }
   }
 }
 
-async function applyBitrate(sender: RTCRtpSender) {
+/** Raises the audio send ceiling and gives voice priority on the network. */
+export async function applyVoiceBitrate(sender: RTCRtpSender) {
   try {
     const params = sender.getParameters();
     if (!params.encodings || params.encodings.length === 0) params.encodings = [{}];
-    params.encodings[0].maxBitrate = bitrateKbps * 1000;
+    for (const encoding of params.encodings) {
+      encoding.maxBitrate = bitrateKbps * 1000;
+      encoding.priority = 'high';
+      (encoding as RTCRtpEncodingParameters & { networkPriority?: string }).networkPriority = 'high';
+    }
     await sender.setParameters(params);
   } catch {
     /* the browser keeps its default bitrate */

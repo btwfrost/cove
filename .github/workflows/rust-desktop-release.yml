@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing release tag to build and publish, for example v1.0.33 (must match version.json and tauri.conf.json)'
+        description: 'Existing release tag to build and publish, for example rust-v1.0.34 or v1.0.33 (must match v<version> or rust-v<version>)'
         required: true
         type: string
       publish:
@@ -91,8 +91,8 @@ jobs:
           }
           $tauri = Get-Content -Raw $configPath | ConvertFrom-Json
           $version = [string]$tauri.version
-          if ($tag -ne "v$version") {
-            throw "Release tag '$tag' does not match v$version in tauri.conf.json. Bump the desktop version before signing a release."
+          if ($tag -ne "v$version" -and $tag -ne "rust-v$version") {
+            throw "Release tag '$tag' does not match v$version or rust-v$version in tauri.conf.json. Bump the desktop version before signing a release. Use rust-v<version> when the v<version> tag already belongs to an Electron release."
           }
           $versionSource = Get-Content -Raw 'version.json' | ConvertFrom-Json
           if ([string]$versionSource.rustDesktop -ne $version) {

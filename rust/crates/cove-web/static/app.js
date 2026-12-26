@@ -544,6 +544,8 @@
     };
 
     var speakingAudio = { ctx: null, analysers: {}, sources: {}, timer: null };
+    var voiceAudioHost = null;
+    var voiceAudioPlayers = {};
     var messageScroll = document.getElementById('message-scroll');
     var noticeBox = $('[data-app-notice]');
 
@@ -3485,6 +3487,8 @@
         echoCancellation: true,
         noiseSuppression: suppression || gate,
         autoGainControl: true,
+        channelCount: 1,
+        sampleRate: { ideal: 48000 },
         deviceId: micId ? { ideal: micId } : undefined,
       };
     }
@@ -3492,11 +3496,13 @@
     function tuneVoiceSender(sender) {
       try {
         if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;
-        var kbps = Number(settingsVoicePref('bitrate', '32')) || 32;
+        var kbps = Number(settingsVoicePref('bitrate', '64')) || 64;
         var params = sender.getParameters();
         if (!params.encodings || !params.encodings.length) params.encodings = [{}];
         params.encodings.forEach(function (encoding) {
           encoding.maxBitrate = kbps * 1000;
+          encoding.priority = 'high';
+          encoding.networkPriority = 'high';
         });
         var applied = sender.setParameters(params);
         if (applied && applied.catch) applied.catch(function () {});
@@ -3551,7 +3557,7 @@
       if (gate) gate.checked = settingsVoicePref('gate', 'on') !== 'off';
       if (suppression) suppression.checked = settingsVoicePref('suppression', 'on') !== 'off';
       if (ptt) ptt.checked = settingsVoicePref('ptt', 'off') === 'on';
-      if (bitrate) bitrate.value = settingsVoicePref('bitrate', '32');
+      if (bitrate) bitrate.value = settingsVoicePref('bitrate', '64');
       var mic = $('[data-settings-mic]');
       var speaker = $('[data-settings-speaker]');
       if (mic) mic.value = settingsVoicePref('mic', '');
@@ -10165,7 +10171,7 @@
           setSettingsVoicePref(key, select.value || '');
           if (key === 'mic' && state.settingsMic && state.settingsMic.stream) stopSettingsMic();
           if (key === 'speaker') {
-            $all('.voice-media audio').forEach(function (audio) {
+            $all('[data-voice-audio]').forEach(function (audio) {
               applyVoiceOutput(audio);
             });
           }
@@ -10194,7 +10200,16 @@
       var bitrateInput = $('[data-settings-voice-bitrate]', modal);
       if (bitrateInput) {
         bitrateInput.addEventListener('change', function () {
-          setSettingsVoicePref('bitrate', bitrateInput.value || '32');
+          setSettingsVoicePref('bitrate', bitrateInput.value || '64');
+          if (state.voice && state.voice.pcs) {
+            Object.keys(state.voice.pcs).forEach(function (peerId) {
+              var pc = state.voice.pcs[peerId];
+              if (!pc) return;
+              pc.getSenders().forEach(function (sender) {
+                if (sender && sender.track && sender.track.kind === 'audio') tuneVoiceSender(sender);
+              });
+            });
+          }
         });
       }
       var micStart = $('[data-settings-mic-start]', modal);
@@ -10918,6 +10933,50 @@
       refreshSpeakingChips();
     }
 
+    function syncVoiceAudioPlayer(peerId, stream, deafened) {
+      if (!peerId || !stream) return;
+      var audio = voiceAudioPlayers[peerId];
+      if (!audio) {
+        audio = document.createElement('audio');
+        audio.autoplay = true;
+        audio.setAttribute('playsinline', 'true');
+        audio.setAttribute('data-voice-audio', peerId);
+        audio.style.display = 'none';
+        if (!voiceAudioHost) {
+          voiceAudioHost = document.createElement('div');
+          voiceAudioHost.hidden = true;
+          voiceAudioHost.setAttribute('aria-hidden', 'true');
+          document.body.appendChild(voiceAudioHost);
+        }
+        voiceAudioHost.appendChild(audio);
+        voiceAudioPlayers[peerId] = audio;
+      }
+      audio.muted = !!deafened;
+      if (audio.srcObject !== stream) {
+        audio.srcObject = stream;
+        applyVoiceOutput(audio);
+        try {
+          var played = audio.play();
+          if (played && played.catch) played.catch(function () {});
+        } catch (error) {
+          /* the browser will start it on the next click */
+        }
+      }
+    }
+
+    function removeVoiceAudioPlayer(peerId) {
+      var audio = voiceAudioPlayers[peerId];
+      if (!audio) return;
+      try {
+        audio.pause();
+      } catch (error) {
+        /* ignore */
+      }
+      audio.srcObject = null;
+      if (audio.parentNode) audio.parentNode.removeChild(audio);
+      delete voiceAudioPlayers[peerId];
+    }
+
     function attachVoiceAnalyser(key, stream) {
       if (!key || !stream) return;
       var ctx = audioContext();
@@ -11047,6 +11106,16 @@
       return true;
     }
 
+    function voiceSfuPublishOptions() {
+      var kbps = Number(settingsVoicePref('bitrate', '64')) || 64;
+      return {
+        audioPreset: { maxBitrate: kbps * 1000, priority: 'high' },
+        dtx: false,
+        red: true,
+        forceStereo: false,
+      };
+    }
+
     function syncSfuAudio(voice) {
       if (!voice || state.voice !== voice || !voice.sfuRoom || !voice.sfu || voice.sfu.status !== 'connected') {
         return;
@@ -11085,7 +11154,7 @@
         }
         var publishing;
         try {
-          publishing = participant.publishTrack(track);
+          publishing = participant.publishTrack(track, voiceSfuPublishOptions());
         } catch (error) {
           publishing = Promise.reject(error);
         }
@@ -11180,6 +11249,7 @@
             track && track.mediaStreamTrack ? new MediaStream([track.mediaStreamTrack]) : null;
           if (!stream || !state.voice) return;
           state.remoteStreams[peerId] = stream;
+          syncVoiceAudioPlayer(peerId, stream, !!(state.voice && state.voice.deafened));
           attachVoiceAnalyser(peerId, stream);
           renderVoicePanel();
         });
@@ -11341,6 +11411,7 @@
       }
       delete state.voice.candidates[peerId];
       delete state.remoteStreams[peerId];
+      removeVoiceAudioPlayer(peerId);
       state.voice.peers = state.voice.peers.filter(function (id) {
         return id !== peerId;
       });
@@ -11384,8 +11455,10 @@
       }
       Object.keys(state.remoteStreams || {}).forEach(function (peerId) {
         detachVoiceAnalyser(peerId);
+        removeVoiceAudioPlayer(peerId);
         delete state.remoteStreams[peerId];
       });
+      Object.keys(voiceAudioPlayers || {}).forEach(removeVoiceAudioPlayer);
       stopSpeakingAudio();
       state.soundboard.open = false;
       state.soundboard.sounds = [];
@@ -11445,7 +11518,11 @@
       if (state.voice.pcs[peerId]) return state.voice.pcs[peerId];
       if (typeof RTCPeerConnection === 'undefined') return null;
       var iceServers = (state.rtcConfig && state.rtcConfig.iceServers) || [];
-      var pc = new RTCPeerConnection({ iceServers: iceServers });
+      var pc = new RTCPeerConnection({
+        iceServers: iceServers,
+        bundlePolicy: 'max-bundle',
+        iceCandidatePoolSize: 2,
+      });
       state.voice.pcs[peerId] = pc;
       state.voice.candidates[peerId] = [];
       if (state.voice.localStream) {
@@ -11483,6 +11560,14 @@
             ? event.streams[0]
             : new MediaStream([event.track]);
         state.remoteStreams[peerId] = stream;
+        if (event.track && event.track.kind === 'audio') {
+          try {
+            event.receiver.jitterBufferTarget = 60;
+          } catch (error) {
+            /* keep the browser default */
+          }
+        }
+        syncVoiceAudioPlayer(peerId, stream, !!(state.voice && state.voice.deafened));
         attachVoiceAnalyser(peerId, stream);
         if (state.voice) {
           var room = voicePresenceFor(state.voice.roomId);
@@ -11708,6 +11793,9 @@
       if (!state.voice) return;
       state.voice.deafened = !!deafened;
       if (state.voice.deafened && !state.voice.muted) setVoiceMuted(true);
+      Object.keys(voiceAudioPlayers || {}).forEach(function (peerId) {
+        voiceAudioPlayers[peerId].muted = !!state.voice.deafened;
+      });
       var room = voicePresenceFor(state.voice.roomId);
       var self = state.user ? room[state.user.id] : null;
       if (self) self.deafened = state.voice.deafened;
@@ -12221,13 +12309,7 @@
         Object.keys(state.remoteStreams || {}).forEach(function (peerId) {
           var stream = state.remoteStreams[peerId];
           if (!stream) return;
-          var audio = document.createElement('audio');
-          audio.autoplay = true;
-          audio.playsInline = true;
-          audio.muted = !!active.deafened;
-          audio.srcObject = stream;
-          applyVoiceOutput(audio);
-          media.appendChild(audio);
+          syncVoiceAudioPlayer(peerId, stream, !!active.deafened);
           var hasVideo = stream.getVideoTracks().some(function (track) {
             return track.readyState === 'live';
           });
