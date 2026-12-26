@@ -47,6 +47,7 @@ pub struct DesktopState {
     login_show_pending: AtomicBool,
     smoke_scheduled: AtomicBool,
     tray_hint_shown: AtomicBool,
+    last_tray_show: Mutex<Option<Instant>>,
     last_update_check: AtomicU64,
     pending_notice_clicks: Mutex<Vec<String>>,
     pending_notice_actions: Mutex<Vec<(String, String)>>,
@@ -72,6 +73,7 @@ impl DesktopState {
             login_show_pending: AtomicBool::new(false),
             smoke_scheduled: AtomicBool::new(false),
             tray_hint_shown: AtomicBool::new(false),
+            last_tray_show: Mutex::new(None),
             last_update_check: AtomicU64::new(0),
             pending_notice_clicks: Mutex::new(Vec::new()),
             pending_notice_actions: Mutex::new(Vec::new()),
@@ -124,7 +126,7 @@ fn log_failure(app: &tauri::AppHandle, what: &str, error: &str) {
 /* ------------------------------------------------------------ injected bridges */
 
 fn desktop_bridge_script(version: &str) -> String {
-    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.28\"".into());
+    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.30\"".into());
     format!(
         r#"(function () {{
   'use strict';
@@ -228,7 +230,7 @@ fn desktop_bridge_script(version: &str) -> String {
 }
 
 fn login_bridge_script(config: &DesktopConfig) -> String {
-    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.28\"".into());
+    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.30\"".into());
     let site = serde_json::to_string(&config.origin).unwrap_or_else(|_| "\"\"".into());
     format!(
         r#"(function () {{
@@ -775,6 +777,9 @@ fn create_splash(app: &tauri::AppHandle) -> Result<(), String> {
             .resizable(false)
             .decorations(false)
             .transparent(true)
+            // Without WS_EX_NOREDIRECTIONBITMAP Windows paints the area outside
+            // the rounded splash card white before the webview draws.
+            .no_redirection_bitmap(true)
             .always_on_top(true)
             .skip_taskbar(true)
             .center()
@@ -942,6 +947,18 @@ fn handle_menu_event(app: &tauri::AppHandle, id: &str) {
     }
 }
 
+// Windows sends Click (Up) for each press in a double click, and also a
+// DoubleClick event. Handle one event and collapse the burst into one reopen.
+// Closing to the tray clears the timer so the next open always works.
+const TRAY_REOPEN_DEBOUNCE: Duration = Duration::from_millis(1_000);
+
+fn tray_show_allowed(last: Option<Instant>, now: Instant) -> bool {
+    match last {
+        None => true,
+        Some(last) => now.duration_since(last) >= TRAY_REOPEN_DEBOUNCE,
+    }
+}
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))?;
     let menu = build_tray_menu(app.handle())?;
@@ -958,14 +975,24 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
                     button: MouseButton::Left,
                     button_state: MouseButtonState::Up,
                     ..
-                } | TrayIconEvent::DoubleClick {
-                    button: MouseButton::Left,
-                    ..
                 }
             );
-            if show {
-                show_main(tray.app_handle());
+            if !show {
+                return;
             }
+            let handle = tray.app_handle();
+            let state = handle.state::<DesktopState>();
+            let now = Instant::now();
+            let mut last = state
+                .last_tray_show
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if !tray_show_allowed(*last, now) {
+                return;
+            }
+            *last = Some(now);
+            drop(last);
+            show_main(handle);
         })
         .build(app)?;
     log_event(app.handle(), "tray ready icon=file");
@@ -2583,6 +2610,10 @@ pub fn run() {
                         && app.tray_by_id("cove-tray").is_some()
                     {
                         api.prevent_close();
+                        *state
+                            .last_tray_show
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
                         let _ = window.hide();
                         if !state.tray_hint_shown.swap(true, Ordering::SeqCst) {
                             let _ = app
@@ -2684,6 +2715,20 @@ mod tests {
         assert!(!is_tauri_local_url("https://tauri.localhost:8443/"));
         assert!(!is_tauri_local_url("tauri://evil/index.html"));
         assert!(!is_tauri_local_url("https://evil.example/"));
+    }
+
+    #[test]
+    fn tray_reopen_collapses_a_double_click_burst() {
+        let base = Instant::now();
+        let at = |ms: u64| base + Duration::from_millis(ms);
+        assert!(tray_show_allowed(None, at(0)));
+        let opened = at(0);
+        assert!(!tray_show_allowed(Some(opened), at(50)));
+        assert!(!tray_show_allowed(Some(opened), at(999)));
+        assert!(tray_show_allowed(Some(opened), at(1_000)));
+        // A slow double click stays one reopen; close-to-tray resets to None.
+        assert!(!tray_show_allowed(Some(at(1_000)), at(1_500)));
+        assert!(tray_show_allowed(None, at(1_200)));
     }
 
     #[test]

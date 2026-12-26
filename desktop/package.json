@@ -1,6 +1,6 @@
 {
   "name": "cove-desktop",
-  "version": "1.0.27",
+  "version": "1.0.29",
   "private": true,
   "description": "Cove for Windows: the chat and voice app in its own window.",
   "author": {
@@ -21,6 +21,11 @@
   "devDependencies": {
     "electron": "^45.7.0",
     "electron-builder": "^26.18.0"
+  },
+  "overrides": {
+    "electron-updater": {
+      "semver": "7.8.6"
+    }
   },
   "build": {
     "appId": "com.cove.desktop",
@@ -56,6 +61,25 @@
       "build/icon.png",
       "package.json"
     ],
+    "asarUnpack": [
+      "login.html",
+      "login.css",
+      "login.js",
+      "login-preload.js",
+      "call-popup.html",
+      "call-popup-preload.js",
+      "splash.html",
+      "build/icon.png"
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
+    },
     "win": {
       "icon": "build/icon.ico",
       "signtoolOptions": {

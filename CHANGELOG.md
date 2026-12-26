@@ -2,6 +2,10 @@
 
 ## 1.0.31
 
+### Cove for Windows 1.0.29 and Cove Rust Preview 1.0.30
+
+- **Cove Rust Preview 1.0.30** removes the white pixels outside the rounded splash corners on first load by using a non-redirection window surface. A tray click or double click now restores the hidden window once instead of running the reopen three times. Remote pages in the main window can use only the event listen/unlisten commands and the app's own commands, not the rest of the Tauri core API.
+- **Cove for Windows 1.0.29** enables the Electron fuses: ASAR integrity validation, only loading the app from the ASAR, no `RunAsNode`, `NODE_OPTIONS` or inspector arguments, encrypted cookies and no extra `file://` privileges. Its sign-in, splash and call popup pages are unpacked beside the archive so they still load with the file protocol fuse off. Main-window navigation redirects and IPC senders, call-popup senders and the screen-share origin are checked, and the updater's `semver` parser is updated to 7.8.6 for the ReDoS advisory.
 - The landing page and status page now use the live production region (`iad`, Virginia) instead of London. The landing page reads correctly with one place, and the helper bot now runs on the `iad` machine.
 - A one-to-one call still ends for both people on a deliberate hang-up. A dropped socket now keeps the call room open while the other person is seated, so reconnect recovery works again on both servers.
 

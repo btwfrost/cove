@@ -178,10 +178,19 @@ function setLoginStartup(enabled) {
   refreshMenus();
 }
 
+function isCoveOrigin(origin) {
+  return origin === SITE_ORIGIN || origin === 'https://www.covevoice.com';
+}
+
+// The file protocol fuse is off, so Chromium cannot read pages inside app.asar.
+// electron-builder unpacks these shell files next to the archive.
+function localFile(name) {
+  return app.isPackaged ? path.join(process.resourcesPath, 'app.asar.unpacked', name) : path.join(__dirname, name);
+}
+
 function isCoveUrl(target) {
   try {
-    const url = new URL(target);
-    return url.origin === SITE_ORIGIN || url.origin === 'https://www.covevoice.com';
+    return isCoveOrigin(new URL(target).origin);
   } catch {
     return false;
   }
@@ -469,6 +478,19 @@ function isLoginSender(event) {
   );
 }
 
+function isMainSender(event) {
+  if (!mainWindow || mainWindow.isDestroyed() || event?.sender !== mainWindow.webContents) {
+    return false;
+  }
+  const frame = event.senderFrame;
+  if (frame && frame !== mainWindow.webContents.mainFrame) return false;
+  try {
+    return isCoveUrl(frame?.url || mainWindow.webContents.getURL());
+  } catch {
+    return false;
+  }
+}
+
 function registerLoginBridge() {
   ipcMain.handle('cove:sign-in', async (event, payload) => {
     if (!isLoginSender(event)) return { error: 'Bad request.' };
@@ -607,7 +629,7 @@ function showCallPopup(payload) {
     backgroundColor: '#1e1f22',
     title: 'Cove call',
     webPreferences: {
-      preload: path.join(__dirname, 'call-popup-preload.js'),
+      preload: localFile('call-popup-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
@@ -617,6 +639,9 @@ function showCallPopup(payload) {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (event) => {
     event.preventDefault();
+  });
+  win.webContents.on('will-redirect', (details) => {
+    if (details.isMainFrame) details.preventDefault();
   });
   try {
     win.setAlwaysOnTop(true, 'screen-saver');
@@ -641,7 +666,7 @@ function showCallPopup(payload) {
   const timer = setTimeout(() => closeCallPopup(id), 45_000);
   timer.unref?.();
   callPopups.set(id, { win, timer, tag });
-  void win.loadFile(path.join(__dirname, 'call-popup.html'), {
+  void win.loadFile(localFile('call-popup.html'), {
     query: { title, body, ring: ring ? '1' : '0' },
   });
   return true;
@@ -658,7 +683,7 @@ function showDesktopNotice(payload) {
   if (typeof NativeNotification?.isSupported === 'function' && !NativeNotification.isSupported()) {
     return false;
   }
-  const icon = path.join(__dirname, 'build', 'icon.png');
+  const icon = localFile(path.join('build', 'icon.png'));
   const notice = new NativeNotification({
     title,
     body,
@@ -776,9 +801,11 @@ function finishSmoke(code) {
     smokeTimer = null;
   }
   // Chromium holds profile files until this process exits. For a direct run,
-  // start a detached Node-mode helper with this app's own executable. It waits
-  // for the exit, then removes the profile. The npm wrapper owns its profile
-  // and cleans it from the parent; a caller's --user-data-dir is left alone.
+  // start a detached helper that waits for the exit and removes the profile.
+  // The packaged app has RunAsNode disabled by its fuses, so it uses node.exe
+  // (or COVE_NODE_EXECUTABLE); a dev run uses Electron in Node mode. The npm
+  // wrapper owns its profile and cleans it from the parent; a caller's
+  // --user-data-dir is left alone.
   const dir = smokeOwnProfile;
   if (dir) {
     smokeOwnProfile = '';
@@ -792,12 +819,21 @@ function clean() {
   setTimeout(clean, 200);
 }
 setTimeout(clean, 400);`;
+    const cleanupExe = app.isPackaged
+      ? process.env.COVE_NODE_EXECUTABLE || 'node'
+      : process.execPath;
+    const cleanupEnv = app.isPackaged
+      ? { ...process.env }
+      : { ...process.env, ELECTRON_RUN_AS_NODE: '1' };
     try {
-      const child = spawn(process.execPath, ['-e', script], {
+      const child = spawn(cleanupExe, ['-e', script], {
         detached: true,
         stdio: 'ignore',
         windowsHide: true,
-        env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+        env: cleanupEnv,
+      });
+      child.on('error', (error) => {
+        console.error(`alert smoke cleanup failed to start: ${error.message}`);
       });
       child.unref();
     } catch (error) {
@@ -887,7 +923,7 @@ async function runTrayAlertSmoke() {
 function registerNotifyBridge() {
   ipcMain.handle('cove:notify', (event, payload) => {
     // Only the signed-in app window may ask for a system notice.
-    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+    if (!isMainSender(event)) {
       return false;
     }
     try {
@@ -900,7 +936,7 @@ function registerNotifyBridge() {
 
   // The page closes a call popup when its call is answered, ignored or over.
   ipcMain.on('cove:dismiss-call-notice', (event, tag) => {
-    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents) {
+    if (!isMainSender(event)) {
       return;
     }
     const wanted = String(tag ?? '').slice(0, 90);
@@ -912,7 +948,12 @@ function registerNotifyBridge() {
   // The buttons on a call popup run Accept, Decline or Open in the page.
   ipcMain.on('cove:call-popup-action', (event, action) => {
     for (const [id, entry] of callPopups) {
-      if (!entry.win || entry.win.isDestroyed() || entry.win.webContents !== event.sender) {
+      if (
+        !entry.win ||
+        entry.win.isDestroyed() ||
+        entry.win.webContents !== event.sender ||
+        (event.senderFrame && event.senderFrame !== entry.win.webContents.mainFrame)
+      ) {
         continue;
       }
       if (action === 'dismiss') {
@@ -962,7 +1003,7 @@ function createLoginWindow() {
     backgroundColor: '#1e1f22',
     autoHideMenuBar: true,
     webPreferences: {
-      preload: path.join(__dirname, 'login-preload.js'),
+      preload: localFile('login-preload.js'),
       // The local page shows the real installed version, not a hard-coded one.
       additionalArguments: [
         `--cove-version=${app.getVersion()}`,
@@ -985,6 +1026,11 @@ function createLoginWindow() {
   loginWindow.webContents.on('will-navigate', (event, target) => {
     event.preventDefault();
     if (/^https?:\/\//i.test(target)) openExternal(target);
+  });
+  loginWindow.webContents.on('will-redirect', (details) => {
+    if (!details.isMainFrame) return;
+    details.preventDefault();
+    if (/^https?:\/\//i.test(details.url)) openExternal(details.url);
   });
 
   loginWindow.webContents.on('did-finish-load', () => {
@@ -1020,7 +1066,7 @@ function createLoginWindow() {
     if (!switchingToApp && !mainWindow && !SMOKE) app.quit();
   });
 
-  void loginWindow.loadFile(path.join(__dirname, 'login.html'));
+  void loginWindow.loadFile(localFile('login.html'));
 
   setTimeout(() => {
     if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
@@ -1052,7 +1098,7 @@ function createSplash() {
     },
   });
 
-  splashWindow.loadFile(path.join(__dirname, 'splash.html'));
+  void splashWindow.loadFile(localFile('splash.html'));
   splashWindow.once('ready-to-show', () => {
     splashOpenedAt = Date.now();
     splashWindow.show();
@@ -1101,6 +1147,12 @@ function createMainWindow(hidden = false) {
     if (isCoveUrl(target)) return;
     event.preventDefault();
     openExternal(target);
+  });
+
+  mainWindow.webContents.on('will-redirect', (details) => {
+    if (!details.isMainFrame || isCoveUrl(details.url)) return;
+    details.preventDefault();
+    openExternal(details.url);
   });
 
   mainWindow.webContents.on('did-finish-load', () => {
@@ -1207,7 +1259,7 @@ function lockPermissions() {
         return '';
       }
     })();
-    const cove = origin === SITE_ORIGIN || origin === 'https://www.covevoice.com';
+    const cove = isCoveOrigin(origin);
     // 'media' is the microphone; 'notifications' lets a call or a mention show
     // a Windows notice while the window is behind another one.
     callback(
@@ -1217,7 +1269,7 @@ function lockPermissions() {
   });
 
   session.defaultSession.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
-    const cove = requestingOrigin === SITE_ORIGIN || requestingOrigin === 'https://www.covevoice.com';
+    const cove = isCoveOrigin(requestingOrigin);
     return (
       cove &&
       (permission === 'media' || permission === 'notifications' || permission === 'display-capture')
@@ -1227,6 +1279,10 @@ function lockPermissions() {
   // The web page asks for a screen. Electron has no picker of its own here, so
   // show a small native list and hand back only the chosen screen or window.
   session.defaultSession.setDisplayMediaRequestHandler(async (request, callback) => {
+    if (!request || !isCoveOrigin(request.securityOrigin)) {
+      callback({});
+      return;
+    }
     try {
       const sources = await desktopCapturer.getSources({
         types: ['screen', 'window'],
@@ -1420,8 +1476,8 @@ async function createTray() {
   if (SMOKE || SMOKE_CALL || tray) return;
   try {
     const localIcons = [
-      path.join(__dirname, 'build', 'icon.ico'),
       path.join(process.resourcesPath ?? '', 'icon.ico'),
+      path.join(__dirname, 'build', 'icon.ico'),
     ];
     const found = localIcons.find((candidate) => fs.existsSync(candidate));
     // The packaged app's own icon is always present, even if the build folder
