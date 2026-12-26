@@ -77,18 +77,17 @@ export function loadDmMessages(dmId: string, markReadAfter = true): Promise<void
 
 const dmWarm = createWarmQueue();
 
-/** Reads the first page of the first few conversations after the list lands.
+/** Reads the first page of every conversation after the list lands.
  * A DM click then shows its words at once, like a channel that was warmed. */
 export function warmDmList() {
   const ids = store
     .get()
-    .dms.slice(0, 4)
-    .map((entry) => entry.dm.id)
+    .dms.map((entry) => entry.dm.id)
     .filter((id) => !store.get().dmMessages[id]);
   dmWarm.start({
     ids,
-    delay: 500,
-    gap: 150,
+    delay: 250,
+    gap: 60,
     ready: () => store.get().phase === 'ready',
     has: (id) => Boolean(store.get().dmMessages[id] || dmLoads.has(id)),
     load: (id) => loadDmMessages(id, false),

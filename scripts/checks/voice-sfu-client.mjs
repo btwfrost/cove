@@ -431,6 +431,25 @@ try {
       }
       return out;
     }, duration);
+  const audioSendParams = async (page) =>
+    page.evaluate(() => {
+      const out = [];
+      for (const item of window.__rtcPeers ?? []) {
+        const peer = item.peer;
+        if (!peer || !item.livekit || peer.connectionState !== 'connected') continue;
+        for (const sender of peer.getSenders()) {
+          if (!sender.track || sender.track.kind !== 'audio') continue;
+          const params = sender.getParameters();
+          const encoding = (params.encodings ?? [])[0] ?? {};
+          out.push({
+            maxBitrate: encoding.maxBitrate ?? null,
+            priority: encoding.priority ?? null,
+            networkPriority: encoding.networkPriority ?? null,
+          });
+        }
+      }
+      return out;
+    });
 
   const made = await api(owner.context, 'POST', '/api/guilds', {
     name: 'SFU Client Lab',
@@ -472,6 +491,9 @@ try {
     'member SFU connected chip is shown',
   );
 
+  for (const page of [owner.page, member.page]) {
+    await until(async () => (await audioSnapshot(page)).players >= 1, 15000, 250);
+  }
   const ownerSnap = await audioSnapshot(owner.page);
   const memberSnap = await audioSnapshot(member.page);
   const ownerDeltas = await measurePeers(owner.page);
@@ -510,6 +532,54 @@ try {
   note(ownerAudio.ok, 'owner hears the remote tone through SFU', JSON.stringify(ownerAudio.sample));
   const memberAudio = await sampleAudible(member.page);
   note(memberAudio.ok, 'member hears the remote tone through SFU', JSON.stringify(memberAudio.sample));
+
+  // A live quality change republishes the SFU audio with a new bitrate cap and
+  // must keep the call and both audio paths working.
+  const startParams = await audioSendParams(owner.page);
+  note(
+    startParams.length === 1 && startParams[0].maxBitrate === 64000,
+    'SFU audio sender starts at 64 kbps',
+    JSON.stringify(startParams),
+  );
+  await owner.page.locator('[title="Account settings"]').click();
+  await owner.page.locator('.settings-pane').getByRole('button', { name: 'Account and plans' }).click();
+  await owner.page.getByRole('button', { name: /Studio/ }).click();
+  const studioChanged = await until(async () => {
+    const params = await audioSendParams(owner.page);
+    return params.length === 1 && params[0].maxBitrate === 96000;
+  }, 15000, 200);
+  const studioParams = await audioSendParams(owner.page);
+  note(studioChanged, 'live SFU bitrate changes to 96 kbps', JSON.stringify(studioParams));
+  note(
+    studioChanged &&
+      (studioParams[0].priority === 'high' || studioParams[0].networkPriority === 'high'),
+    'retuned SFU sender keeps high priority',
+    JSON.stringify(studioParams),
+  );
+  await owner.page.getByRole('button', { name: /Low/ }).click();
+  const lowChanged = await until(async () => {
+    const params = await audioSendParams(owner.page);
+    return params.length === 1 && params[0].maxBitrate === 32000;
+  }, 15000, 200);
+  const lowParams = await audioSendParams(owner.page);
+  note(lowChanged, 'live SFU bitrate changes to 32 kbps', JSON.stringify(lowParams));
+  const ownerAfterRetune = await sampleAudible(owner.page);
+  const memberAfterRetune = await sampleAudible(member.page);
+  note(ownerAfterRetune.ok, 'owner still hears audio after live bitrate changes');
+  note(memberAfterRetune.ok, 'member still hears audio after live bitrate changes');
+  const ownerRetuneDeltas = await measurePeers(owner.page);
+  const memberRetuneDeltas = await measurePeers(member.page);
+  note(
+    ownerRetuneDeltas.some((peer) => peer.livekit && peer.outboundAudio > 0),
+    'owner keeps sending SFU audio after live bitrate changes',
+    JSON.stringify(ownerRetuneDeltas),
+  );
+  note(
+    memberRetuneDeltas.some((peer) => peer.livekit && peer.inboundAudio > 0),
+    'member keeps receiving SFU audio after live bitrate changes',
+    JSON.stringify(memberRetuneDeltas),
+  );
+  await owner.page.locator('[title="Back"]').click();
 
   // Speaking indicators read the local microphone analyser; the tone should make
   // the mic button show Talking.

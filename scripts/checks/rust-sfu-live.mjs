@@ -423,6 +423,27 @@ async function measurePeers(page, duration = 1200) {
   }, duration);
 }
 
+async function audioSendParams(page) {
+  return page.evaluate(() => {
+    const out = [];
+    for (const item of window.__rtcPeers ?? []) {
+      const peer = item.peer;
+      if (!peer || !item.livekit || peer.connectionState !== 'connected') continue;
+      for (const sender of peer.getSenders()) {
+        if (!sender.track || sender.track.kind !== 'audio') continue;
+        const params = sender.getParameters();
+        const encoding = (params.encodings ?? [])[0] ?? {};
+        out.push({
+          maxBitrate: encoding.maxBitrate ?? null,
+          priority: encoding.priority ?? null,
+          networkPriority: encoding.networkPriority ?? null,
+        });
+      }
+    }
+    return out;
+  });
+}
+
 async function sampleAudible(page, timeout = 20000) {
   let sample = null;
   const ok = await until(async () => {
@@ -568,6 +589,57 @@ try {
   }
   note((await sampleAudible(ownerPage)).ok, 'owner hears the remote SFU tone');
   note((await sampleAudible(memberPage)).ok, 'member hears the remote SFU tone');
+
+  // A live quality change republishes the SFU audio with a new bitrate cap and
+  // must keep the call and both audio paths working.
+  const startParams = await audioSendParams(ownerPage);
+  note(
+    startParams.length === 1 && startParams[0].maxBitrate === 64000,
+    'SFU audio sender starts at 64 kbps',
+    JSON.stringify(startParams),
+  );
+  await ownerPage.locator('[data-open-settings]').click();
+  await ownerPage.locator('[data-settings-modal]').waitFor({ state: 'visible', timeout: 10000 });
+  await ownerPage.locator('[data-settings-tab="account"]').click();
+  const bitrateSelect = ownerPage.locator('[data-settings-voice-bitrate]');
+  await bitrateSelect.waitFor({ state: 'visible', timeout: 10000 });
+  await bitrateSelect.selectOption('96');
+  const studioChanged = await until(async () => {
+    const params = await audioSendParams(ownerPage);
+    return params.length === 1 && params[0].maxBitrate === 96000;
+  }, 15000, 200);
+  const studioParams = await audioSendParams(ownerPage);
+  note(studioChanged, 'live SFU bitrate changes to 96 kbps', JSON.stringify(studioParams));
+  note(
+    studioChanged &&
+      (studioParams[0].priority === 'high' || studioParams[0].networkPriority === 'high'),
+    'retuned SFU sender keeps high priority',
+    JSON.stringify(studioParams),
+  );
+  await bitrateSelect.selectOption('32');
+  const lowChanged = await until(async () => {
+    const params = await audioSendParams(ownerPage);
+    return params.length === 1 && params[0].maxBitrate === 32000;
+  }, 15000, 200);
+  const lowParams = await audioSendParams(ownerPage);
+  note(lowChanged, 'live SFU bitrate changes to 32 kbps', JSON.stringify(lowParams));
+  const ownerAfterRetune = await sampleAudible(ownerPage);
+  const memberAfterRetune = await sampleAudible(memberPage);
+  note(ownerAfterRetune.ok, 'owner still hears audio after live bitrate changes');
+  note(memberAfterRetune.ok, 'member still hears audio after live bitrate changes');
+  const ownerRetuneDeltas = await measurePeers(ownerPage);
+  const memberRetuneDeltas = await measurePeers(memberPage);
+  note(
+    ownerRetuneDeltas.some((peer) => peer.livekit && peer.outboundAudio > 0),
+    'owner keeps sending SFU audio after live bitrate changes',
+    JSON.stringify(ownerRetuneDeltas),
+  );
+  note(
+    memberRetuneDeltas.some((peer) => peer.livekit && peer.inboundAudio > 0),
+    'member keeps receiving SFU audio after live bitrate changes',
+    JSON.stringify(memberRetuneDeltas),
+  );
+  await ownerPage.locator('[data-close-settings]').click();
 
   // Maybe verify live participants include both identities; then member leaves via UI.
   const voiceRoomName = `channel:${voiceId}`;
@@ -743,8 +815,14 @@ try {
   );
   note((await sampleAudible(ownerPage)).ok, 'DM caller hears the SFU tone');
   note((await sampleAudible(memberPage)).ok, 'DM callee hears the SFU tone');
-  await ownerPage.locator('[data-voice-panel] [data-voice-leave]').click();
-  await memberPage.locator('[data-voice-panel] [data-voice-leave]').click();
+  for (const page of [ownerPage, memberPage]) {
+    await page.evaluate(() => document.querySelector('[data-voice-panel] [data-voice-leave]')?.click());
+  }
+  await until(async () =>
+    (await ownerPage.locator('[data-voice-panel] [data-voice-leave]').count()) === 0 &&
+    (await memberPage.locator('[data-voice-panel] [data-voice-leave]').count()) === 0,
+  15000,
+  );
 
   // Hangout call uses SFU.
   const hangoutRes = await api(owner.context, 'POST', '/api/hangouts', {

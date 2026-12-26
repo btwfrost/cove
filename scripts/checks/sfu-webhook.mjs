@@ -120,6 +120,40 @@ test('SFU webhook route checks config, signature and raw JSON, then cleans up a 
     assert.equal(mock.out.status, 200, JSON.stringify(mock.out));
     assert.deepEqual(mock.out.body, { ok: true });
     assert.deepEqual(roomMembers(channelId), []);
+
+    // A delayed SFU cleanup never evicts a newer seat in the same room.
+    const staleChannel = `sfu-webhook-stale-${crypto.randomUUID()}`;
+    joinRoom(staleChannel, 'user-rejoined', { muted: true });
+    const joinedAt = Date.now();
+    const staleLeftBody = Buffer.from(
+      JSON.stringify({
+        event: 'participant_left',
+        id: crypto.randomUUID(),
+        room: { name: `channel:${staleChannel}` },
+        participant: { identity: 'user-rejoined', joinedAtMs: joinedAt - 60_000 },
+      }),
+    );
+    mock = mockResponse();
+    await sfuWebhook(
+      { body: staleLeftBody, headers: { authorization: webhookToken(staleLeftBody) } },
+      mock.res,
+    );
+    assert.equal(mock.out.status, 200, JSON.stringify(mock.out));
+    assert.deepEqual(roomMembers(staleChannel), ['user-rejoined']);
+    const staleFinishedBody = Buffer.from(
+      JSON.stringify({
+        event: 'room_finished',
+        id: crypto.randomUUID(),
+        room: { name: `channel:${staleChannel}`, creationTimeMs: joinedAt - 60_000 },
+      }),
+    );
+    mock = mockResponse();
+    await sfuWebhook(
+      { body: staleFinishedBody, headers: { authorization: webhookToken(staleFinishedBody) } },
+      mock.res,
+    );
+    assert.equal(mock.out.status, 200, JSON.stringify(mock.out));
+    assert.deepEqual(roomMembers(staleChannel), ['user-rejoined']);
   } finally {
     for (const [key, value] of Object.entries(oldEnv)) {
       if (value === undefined) delete process.env[key];

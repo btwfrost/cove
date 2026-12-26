@@ -423,6 +423,32 @@ impl VoiceStore {
         self.leave(room_id, user_id)
     }
 
+    /// Removes seats in one room that joined at or before `max_joined_at`.
+    /// A newer seat is kept, so a delayed SFU cleanup cannot evict a user who
+    /// already rejoined the same room. Zero keeps the old clear-all behavior.
+    pub fn leave_joined_before(&self, room_id: &str, max_joined_at: u64) -> Vec<String> {
+        if max_joined_at == 0 {
+            return self.clear_room(room_id);
+        }
+        let mut inner = self.lock();
+        let Some(room) = inner.rooms.get_mut(room_id) else {
+            return Vec::new();
+        };
+        let mut left = Vec::new();
+        room.retain(|(user_id, seat)| {
+            if seat.joined_at <= max_joined_at {
+                left.push(user_id.clone());
+                false
+            } else {
+                true
+            }
+        });
+        if room.is_empty() {
+            inner.rooms.remove(room_id);
+        }
+        left
+    }
+
     /// Removes one seat and drops an empty room.
     pub fn leave(&self, room_id: &str, user_id: &str) -> bool {
         let mut inner = self.lock();

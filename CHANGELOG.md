@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.37
+
+### Cove for Windows 1.0.37 and Cove Rust Preview 1.0.35
+
+- **Direct message switching is immediate:** Switching between direct messages no longer leaves the previous conversation on screen for several seconds while the new one loads. The web app and Cove for Windows now recompute state selectors on every render, warm all accepted direct messages in the background and wait for a fresh page before clearing the message list. Cove Rust Preview 1.0.35 adds a per-conversation message cache, warms accepted direct messages in the background and shows a loading row instead of an empty state until the first page arrives.
+- **Live SFU quality changes:** Changing the voice quality setting during a connected SFU call now republishes the audio sender at the new bitrate. The live SFU checks in both clients change the setting from Studio (96 kbps) to Low (32 kbps) while connected and confirm that one audio sender stays published, priority stays high and both sides still hear audio.
+- **Stale SFU webhooks no longer drop calls:** A delayed `participant_left` or `room_finished` webhook from LiveKit now ignores seats that joined after the event. Both the Node and Rust servers compare the event time with the seat join time or room creation time, so a person who rejoins a room before an old webhook arrives keeps their seat. Regression tests cover both events on both servers.
+- The web app and Cove for Windows are 1.0.37. Cove Rust Preview is 1.0.35.
+
 ## 1.0.34 — Cove Rust Preview
 
 - **Clearer voice with lower delay:** Voice quality now defaults to **High (64 kbps)** for both direct calls and server voice channels, with Low (32), Normal (48), High (64) and Studio (96) choices in Settings. The send limit and high network priority apply when a call connects and when the setting changes, instead of waiting for a manual change.

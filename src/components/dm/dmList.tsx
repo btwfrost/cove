@@ -363,6 +363,7 @@ export function DmSidebar() {
                   key={entry.dm.id}
                   type="button"
                   onClick={() => setActiveDm(entry.dm.id)}
+                  onPointerDown={() => prefetchDm(entry.dm.id)}
                   onPointerEnter={() => startDmPrefetch(entry.dm.id)}
                   onPointerLeave={stopDmPrefetch}
                   onFocus={() => startDmPrefetch(entry.dm.id)}

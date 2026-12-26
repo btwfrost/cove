@@ -1117,6 +1117,71 @@ async function main() {
     );
     note('unread inbox row opens the direct message');
 
+    // Direct message switching: a second conversation is warmed or cached, so
+    // clicks paint the thread at once and never flash an empty placeholder.
+    const firstDmId = dmResult.dmId;
+    const secondDmText = `second-dm-${suffix}`;
+    const dmExtra = await registerUser(base, `dmx_${suffix}`, 'DM Extra');
+    const extraApi = await request.newContext({ baseURL: base, storageState: dmExtra.state });
+    const ownerDmApi = await request.newContext({ baseURL: base, storageState: ownerUser.state });
+    let secondDmId = null;
+    try {
+      const [extraMeRes, ownerMeRes] = await Promise.all([extraApi.get('/api/me'), ownerDmApi.get('/api/me')]);
+      const extraMe = await extraMeRes.json();
+      const ownerMe = await ownerMeRes.json();
+      const requestRes = await ownerDmApi.post('/api/friends/request', {
+        data: { username: dmExtra.username },
+      });
+      assert.ok(requestRes.ok(), `second DM friend request: ${requestRes.status()}`);
+      const acceptRes = await extraApi.post('/api/friends/accept', {
+        data: { userId: ownerMe.user.id },
+      });
+      assert.ok(acceptRes.ok(), `second DM friend accept: ${acceptRes.status()}`);
+      const openRes = await ownerDmApi.post('/api/dms', { data: { userId: extraMe.user.id } });
+      const opened = await openRes.json();
+      secondDmId = opened.dm && opened.dm.id;
+      assert.ok(secondDmId, `second DM open: ${JSON.stringify(opened)}`);
+      const sent = await extraApi.post(`/api/dms/${secondDmId}/messages`, {
+        data: { content: secondDmText, mediaIds: [] },
+      });
+      assert.ok([200, 201].includes(sent.status()), `second DM message: ${sent.status()}`);
+    } finally {
+      await extraApi.dispose().catch(() => undefined);
+      await ownerDmApi.dispose().catch(() => undefined);
+    }
+    await ownerPage.reload({ waitUntil: 'domcontentloaded' });
+    await ownerPage.locator('[data-cove-app]').waitFor({ state: 'visible', timeout: 20000 });
+    await ownerPage.locator('[data-connection].online').waitFor({ state: 'visible', timeout: 30000 });
+    await ownerPage.locator('[data-view-dms]').first().click();
+    await ownerPage.locator(`[data-dm-id="${firstDmId}"]`).first().waitFor({ state: 'visible', timeout: 15000 });
+    await ownerPage.locator(`[data-dm-id="${secondDmId}"]`).first().waitFor({ state: 'visible', timeout: 15000 });
+    await waitMessage(ownerPage, dmMessageText);
+    const switchSecondStart = Date.now();
+    await ownerPage.locator(`[data-dm-id="${secondDmId}"]`).first().click();
+    await waitMessage(ownerPage, secondDmText, 5000);
+    const switchSecondMs = Date.now() - switchSecondStart;
+    assert.ok(switchSecondMs < 1500, `switching to a warmed DM took ${switchSecondMs} ms`);
+    const cachedSwitch = await ownerPage.evaluate(
+      ({ firstId, secondId, firstText, secondText }) => {
+        const scroll = () => document.getElementById('message-scroll')?.textContent || '';
+        const check = (id, text) => {
+          const row = document.querySelector(`[data-dm-id="${id}"]`);
+          if (!row) return { ok: false, reason: 'missing row' };
+          row.click();
+          const words = scroll();
+          return {
+            ok: words.includes(text) && !words.includes('No messages here yet') && !words.includes('Loading messages'),
+            words: words.slice(0, 120),
+          };
+        };
+        return { first: check(firstId, firstText), second: check(secondId, secondText) };
+      },
+      { firstId: firstDmId, secondId: secondDmId, firstText: dmMessageText, secondText: secondDmText },
+    );
+    assert.ok(cachedSwitch.first.ok, `cached first DM paints at once: ${JSON.stringify(cachedSwitch.first)}`);
+    assert.ok(cachedSwitch.second.ok, `cached second DM paints at once: ${JSON.stringify(cachedSwitch.second)}`);
+    note('switching between direct messages shows cached content without a loading flash');
+
     await ownerPage.locator('[data-open-inbox]').click();
     await ownerInbox.waitFor({ state: 'visible', timeout: 10000 });
     await ownerPage.keyboard.press('Escape');

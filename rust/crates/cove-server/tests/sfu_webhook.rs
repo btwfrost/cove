@@ -180,6 +180,74 @@ async fn sfu_webhook_checks_signature_and_cleans_up_voice_seats() {
     assert_eq!(value, json!({ "ok": true }));
     assert!(hub.voice().room_members("room-1").is_empty());
 
+    // A delayed SFU cleanup never evicts a seat that joined the same room
+    // again after the old SFU participant or room started.
+    let joined_ms = now_seconds() as u64 * 1000;
+    hub.voice()
+        .join("room-stale", "user-rejoined", Seat::voice(true, false, joined_ms));
+    let (tx_rejoin, mut rx_rejoin) = tokio::sync::mpsc::channel(64);
+    hub.register("user-rejoined", tx_rejoin);
+    let stale_left = json!({
+        "event": "participant_left",
+        "id": "evt-left-stale",
+        "room": { "name": "channel:room-stale" },
+        "participant": {
+            "identity": "user-rejoined",
+            "joinedAtMs": joined_ms.saturating_sub(60_000),
+        },
+    });
+    let stale_left = serde_json::to_vec(&stale_left).unwrap();
+    let (status, _) =
+        post_webhook(&state, &stale_left, Some(&webhook_token(&stale_left, json!({})))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(hub.voice().room_members("room-stale"), vec!["user-rejoined"]);
+    assert!(
+        rx_rejoin.try_recv().is_err(),
+        "a stale leave must not tell the newer seat to leave"
+    );
+    let stale_finished = json!({
+        "event": "room_finished",
+        "id": "evt-finished-stale",
+        "room": {
+            "name": "channel:room-stale",
+            "creationTimeMs": joined_ms.saturating_sub(60_000),
+        },
+    });
+    let stale_finished = serde_json::to_vec(&stale_finished).unwrap();
+    let (status, _) = post_webhook(
+        &state,
+        &stale_finished,
+        Some(&webhook_token(&stale_finished, json!({}))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(hub.voice().room_members("room-stale"), vec!["user-rejoined"]);
+    assert!(
+        rx_rejoin.try_recv().is_err(),
+        "a stale room finish must not tell the newer seat to leave"
+    );
+    let fresh_finished = json!({
+        "event": "room_finished",
+        "id": "evt-finished-fresh",
+        "room": {
+            "name": "channel:room-stale",
+            "creationTimeMs": joined_ms,
+        },
+    });
+    let fresh_finished = serde_json::to_vec(&fresh_finished).unwrap();
+    let (status, _) = post_webhook(
+        &state,
+        &fresh_finished,
+        Some(&webhook_token(&fresh_finished, json!({}))),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(hub.voice().room_members("room-stale").is_empty());
+    assert_eq!(
+        rx_rejoin.try_recv().expect("fresh finish sends leave")["type"],
+        "voice:leave"
+    );
+
     // A signed unknown event is acknowledged.
     let other =
         br#"{"event":"participant_joined","id":"evt-joined-1","room":{"name":"channel:room-1"}}"#;

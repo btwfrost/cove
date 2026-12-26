@@ -14,8 +14,12 @@ import { useScrollRestore } from '../../lib/useScrollRestore';
 /** The messages of one conversation, with pictures, edit and delete. */
 export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
   const messages = useApp((state) => state.dmMessages[dmId] ?? NO_MESSAGES);
-  const loading = useApp((state) => state.dmMessagesLoading[dmId] === true);
   const error = useApp((state) => state.dmMessagesError[dmId] ?? '');
+  const loading = useApp(
+    (state) =>
+      state.dmMessagesLoading[dmId] === true ||
+      (!state.dmMessages[dmId] && !state.dmMessagesError[dmId]),
+  );
   const currentUserId = useApp((state) => state.user?.id ?? null);
   const own = useApp((state) => state.user);
   const [editingId, setEditingId] = useState<string | null>(null);

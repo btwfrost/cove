@@ -27,6 +27,10 @@ export function useApp<T>(selector: (state: State) => T): T {
   // The value is cached per state object: selectors that build a fresh array
   // (for example `?? []`) would otherwise make React re-render forever.
   const cache = useRef<{ state: State | null; value: T }>({ state: null, value: undefined as T });
+  // A render can pass a new selector that closes over new props, such as the
+  // open DM id. Start this render with a fresh cache so a value from the
+  // previous selector is never returned for the new one.
+  cache.current = { state: null, value: undefined as T };
 
   const getSnapshot = () => {
     const current = store.get();

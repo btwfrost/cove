@@ -377,7 +377,10 @@
       dmsLoaded: false,
       activeDmId: null,
       dmMessages: [],
+      dmCache: {},
+      dmLoading: {},
       dmLoaded: {},
+      dmWarmTimer: null,
       friends: { friends: [], incoming: [], outgoing: [] },
       friendsLoaded: false,
       friendSearchResults: null,
@@ -2178,7 +2181,10 @@
         }
         if (!state.dmMessages.length) {
           messageScroll.appendChild(
-            emptyState(dmTitle(dm), 'No messages here yet. Say hello.'),
+            emptyState(
+              dmTitle(dm),
+              state.dmLoaded[dm.id] ? 'No messages here yet. Say hello.' : 'Loading messages…',
+            ),
           );
           return;
         }
@@ -2787,15 +2793,19 @@
       }
     }
 
-    async function loadDmMessages(dmId) {
+    async function loadDmMessages(dmId, background) {
+      if (!dmId || state.dmLoading[dmId]) return;
+      state.dmLoading[dmId] = true;
       try {
         var data = await api('/api/dms/' + encodeURIComponent(dmId) + '/messages?limit=50');
-        if (state.activeDmId !== dmId) return;
-        state.dmMessages = Array.isArray(data.messages) ? data.messages : [];
-        state.dmLoaded[dmId] = true;
-        state.dmMessages.forEach(function (message) {
+        var messages = Array.isArray(data.messages) ? data.messages : [];
+        messages.forEach(function (message) {
           if (message && message.author) rememberAuthor(message.author);
         });
+        state.dmCache[dmId] = messages;
+        state.dmLoaded[dmId] = true;
+        if (state.activeDmId !== dmId || background) return;
+        state.dmMessages = messages.slice();
         renderChatHeader();
         renderMessages();
         renderComposer();
@@ -2826,36 +2836,88 @@
           window.location.href = '/login';
           return;
         }
-        showNotice(error.message || 'Could not load messages.');
-        renderMessages();
+        if (!background) {
+          showNotice(error.message || 'Could not load messages.');
+          renderMessages();
+        }
+      } finally {
+        delete state.dmLoading[dmId];
       }
     }
 
-    function upsertDmMessage(message, scroll) {
-      if (!message || !message.id) return;
-      if (message.author) rememberAuthor(message.author);
+    function mergeDmMessage(list, message) {
       var index = -1;
-      for (var i = 0; i < state.dmMessages.length; i += 1) {
-        if (state.dmMessages[i].id === message.id) {
+      for (var i = 0; i < list.length; i += 1) {
+        if (list[i].id === message.id) {
           index = i;
           break;
         }
       }
       if (index >= 0) {
         var merged = {};
-        Object.keys(state.dmMessages[index]).forEach(function (key) {
-          merged[key] = state.dmMessages[index][key];
+        Object.keys(list[index]).forEach(function (key) {
+          merged[key] = list[index][key];
         });
         Object.keys(message).forEach(function (key) {
           merged[key] = message[key];
         });
-        state.dmMessages[index] = merged;
+        list[index] = merged;
       } else {
-        state.dmMessages.push(message);
+        list.push(message);
       }
+      return list;
+    }
+
+    function cacheActiveDm() {
+      if (state.activeDmId && state.dmLoaded[state.activeDmId]) {
+        state.dmCache[state.activeDmId] = state.dmMessages.slice();
+      }
+    }
+
+    function warmDmMessages(exceptId) {
+      if (state.dmWarmTimer) {
+        clearTimeout(state.dmWarmTimer);
+        state.dmWarmTimer = null;
+      }
+      var ids = state.dms
+        .filter(function (entry) {
+          return entry.dm && entry.dm.requestState !== 'pending' && entry.dm.id !== exceptId;
+        })
+        .map(function (entry) {
+          return entry.dm.id;
+        });
+      var index = 0;
+      function next() {
+        if (state.view !== 'dms' || index >= ids.length) return;
+        var dmId = ids[index++];
+        var finish = function () {
+          state.dmWarmTimer = setTimeout(next, 80);
+        };
+        if (state.dmCache[dmId] || state.dmLoading[dmId]) {
+          finish();
+          return;
+        }
+        Promise.resolve(loadDmMessages(dmId, true)).then(finish, finish);
+      }
+      state.dmWarmTimer = setTimeout(next, 250);
+    }
+
+    function upsertDmMessage(message, scroll) {
+      if (!message || !message.id) return;
+      if (message.author) rememberAuthor(message.author);
+      if (message.dmId && message.dmId !== state.activeDmId) {
+        if (state.dmCache[message.dmId] || state.dmLoaded[message.dmId]) {
+          state.dmCache[message.dmId] = mergeDmMessage(state.dmCache[message.dmId] || [], message);
+        }
+        var otherEntry = findDmEntry(message.dmId);
+        if (otherEntry) otherEntry.dm.lastMessage = message;
+        return;
+      }
+      state.dmMessages = mergeDmMessage(state.dmMessages, message);
       if (message.dmId) {
         var entry = findDmEntry(message.dmId);
         if (entry) entry.dm.lastMessage = message;
+        cacheActiveDm();
       }
       renderMessages();
       if (scroll) scrollToBottom();
@@ -2917,18 +2979,26 @@
         state.pendingJumpChannel = null;
         state.pendingJumpDm = null;
       }
+      var previousDmId = state.activeDmId;
+      if (previousDmId && previousDmId !== dmId) {
+        cacheActiveDm();
+      }
       state.view = 'dms';
       state.activeDmId = dmId;
       state.replyTarget = null;
       state.reactionPickerFor = null;
       if (state.sidePanel === 'pins' || state.sidePanel === 'thread') state.sidePanel = null;
-      state.dmMessages = [];
-      state.dmLoaded[dmId] = false;
+      if (previousDmId !== dmId) {
+        var cachedDm = state.dmCache[dmId];
+        state.dmMessages = cachedDm ? cachedDm.slice() : [];
+        state.dmLoaded[dmId] = Boolean(cachedDm);
+      }
       if (updateHistory !== false) history.replaceState(null, '', '/app?dm=' + encodeURIComponent(dmId));
       setComposerHint('', false);
       renderAll();
       loadDmMessages(dmId);
       loadDmMissed(dmId);
+      warmDmMessages(dmId);
     }
 
     async function openDmWithUser(userId) {
@@ -10599,6 +10669,7 @@
           state.dmMessages = state.dmMessages.filter(function (item) {
             return item.id !== messageId;
           });
+          cacheActiveDm();
           var entry = state.activeDmId ? findDmEntry(state.activeDmId) : null;
           if (entry && entry.dm && entry.dm.lastMessage && entry.dm.lastMessage.id === messageId) {
             entry.dm.lastMessage = null;
@@ -12828,6 +12899,7 @@
             if (message && message.author) rememberAuthor(message.author);
           });
           state.dmMessages = mergeOlderMessages(state.dmMessages, older);
+          cacheActiveDm();
         } else {
           state.messages = mergeOlderMessages(state.messages, older);
         }
@@ -14247,7 +14319,12 @@
           state.dmMessages = state.dmMessages.filter(function (message) {
             return message.id !== data.messageId;
           });
+          cacheActiveDm();
           renderMessages();
+        } else if (data.dmId && state.dmCache[data.dmId]) {
+          state.dmCache[data.dmId] = state.dmCache[data.dmId].filter(function (message) {
+            return message.id !== data.messageId;
+          });
         }
         var deletedEntry = data.dmId ? findDmEntry(data.dmId) : null;
         if (deletedEntry && data.unread !== undefined) deletedEntry.unread = data.unread;
