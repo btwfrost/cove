@@ -4,38 +4,50 @@ Updated: 26 December 2026.
 
 Status: **optional side-by-side preview**. Production Windows builds still use
 Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
-`desktop-release.yml`, `v1.0.36` is the repository latest release). Rust
-`cove-desktop` is a Tauri 2 shell at version `1.0.34` behind the `gui` feature,
+`desktop-release.yml`, `v1.0.37` is the repository latest release). Rust
+`cove-desktop` is a Tauri 2 shell at version `1.0.35` behind the `gui` feature,
 published as **Cove Rust Preview** on its own pre-release and rolling update
 feed. It installs beside Electron and does not replace it.
 
-## Current Rust Preview (1.0.34, 26 December 2026)
+## Current Rust Preview (1.0.35, 26 December 2026)
 
-- `rust-v1.0.34` is a pre-release at
-  <https://github.com/btwfrost/cove/releases/tag/rust-v1.0.34>; the existing
-  Electron `v1.0.34` release is unchanged. The rolling `rust-latest`
-  pre-release holds `1.0.34` with `Cove-Rust-Preview-setup.exe` (3,966,475
+- `rust-v1.0.35` is a pre-release at
+  <https://github.com/btwfrost/cove/releases/tag/rust-v1.0.35>; Electron
+  `v1.0.37` is a separate, non-prerelease release. The rolling `rust-latest`
+  pre-release holds `1.0.35` with `Cove-Rust-Preview-setup.exe` (3,965,371
   bytes, SHA-256
-  `00a022ac3f82c2f12136a752d158950b7299191ef31c9a165e47e1103a8d076d`), its
-  signed `.sig` and `latest.yml`. `releases/latest` remains Electron `v1.0.36`.
-- Guarded release run 51932850307 passed format, clippy, tests, the seven smoke
-  checks, signing, signature/feed verification and publish, then updated the
-  rolling feed. The versioned and rolling installers are identical and their
-  `latest.yml` SHA-512 and `.sig` files were verified.
-- Production update test on 26 December 2026: installed published `1.0.33` used
-  `--smoke-update-apply` with the default production feed to download and
-  verify the signed `1.0.34` build, install it in place and reopen once as
-  `1.0.34`; the restarted app logged the feed as current. The updater starts
-  the installer with `/S /UPDATE /R`, and the NSIS hook restarts after silent
-  updates from `1.0.33` and older. Fresh silent installs stay closed.
-- Voice changes shared by the web app and Rust Preview: default High 64 kbps
-  with 32/48/64/96 kbps choices, mono 48 kHz capture, 60 ms jitter buffer
-  target and high network priority. Fly deployment 297 serves the matching web
-  build and `/api/config` reports `rustDesktopVersion: "1.0.34"`.
-- Clean Windows VM test is still blocked on this host (no VM tooling or usable
-  Windows image); the Turnstile widget was not visually confirmed inside
-  WebView2 after the embed header fix. A real two-party call on `1.0.34` was
-  not run by the release checks.
+  `154cd10d7558e79c9856c7ef826f09450ed0736ce0fb9b00f90f392b47fae28f`), its
+  signed `.sig` and `latest.yml`. `releases/latest` is Electron `v1.0.37`.
+- Guarded release run 51945898090 passed format, clippy, tests, Node
+  database/account parity, the Rust web browser check, the seven smoke checks,
+  signing, signature/feed verification and publish, then updated the rolling
+  feed. The versioned and rolling installers are identical, and both
+  `latest.yml` SHA-512 values and both `.sig` files were verified from the
+  downloaded assets.
+- Electron release run 51944289827 published `Cove-1.0.37-setup.exe` (122,083,571
+  bytes, SHA-256
+  `9398cd5dd1d7c510c6252d675b9d1d12346ff2dfa5b730276046f0f77548e1b6`),
+  its `.blockmap` and `latest.yml`; the downloaded copy matches the local build.
+  Fly deployment 298 serves the matching web build and `/api/config` reports
+  `desktopVersion: "1.0.37"` and `rustDesktopVersion: "1.0.35"`.
+- Shared 1.0.37/1.0.35 changes: direct-message switching shows cached content
+  at once in both clients, live SFU quality changes republish the active audio
+  sender at the new bitrate, and stale `participant_left`/`room_finished`
+  webhooks ignore seats that joined after the event. The Rust live SFU check
+  passed 62 checks; the Rust browser check passed 86 checks including DM
+  switching; the React live SFU check and Node/Rust webhook regressions passed.
+- Real production call on 26 December 2026: installed Electron 1.0.36 and
+  installed Cove Rust Preview 1.0.34 signed in as two temporary production
+  accounts and placed a direct call with the real Turtle Beach headset. Rust
+  showed the incoming call card and native popup (`ringing=on`); Accept closed
+  the popup. Both apps showed the connected call UI and playing remote audio,
+  with RTP in both directions (626 inbound, 625–626 outbound packets per side
+  after 12.5 s). Leave cleared both call bars. The temporary accounts were
+  deleted.
+- Not repeated this round: in-place update from Rust `1.0.34` to `1.0.35` or
+  Electron `1.0.36` to `1.0.37`, clean Windows VM install/update/uninstall, and
+  visual WebView2 Turnstile confirmation. The production update path from
+  `1.0.33` to `1.0.34` passed earlier (release run 51932850307).
 
 ## Historical: Rust Preview update (v1.0.23 and v1.0.24, 25 December 2026)
 
@@ -169,7 +181,7 @@ feed. It installs beside Electron and does not replace it.
   it requires the tag to contain the Rust desktop crate and equal
   `v<version>` or `rust-v<version>`. The `rust-v<version>` form keeps a Rust
   release separate when `v<version>` already belongs to an Electron release
-  (Rust 1.0.34 uses `rust-v1.0.34`; Electron keeps `v1.0.34`). With no Tauri
+  (Rust 1.0.35 uses `rust-v1.0.35`; Electron keeps `v1.0.37`). With no Tauri
   updater signing secrets it skips the build and
   publish; a partial set fails before the build, including a Tauri private key
   without `TAURI_SIGNING_PUBLIC_KEY`. With `TAURI_SIGNING_PRIVATE_KEY`,
@@ -230,7 +242,7 @@ feed. It installs beside Electron and does not replace it.
 
 ## Historical release check (v1.0.21, 25 December 2026)
 
-> The current **Cove Rust Preview `1.0.34`** section at the top is newer than
+> The current **Cove Rust Preview `1.0.35`** section at the top is newer than
 > this `v1.0.21` release record; the details below are kept for history.
 
 - Rust desktop `1.0.21` is published as a pre-release at

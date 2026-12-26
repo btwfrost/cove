@@ -82,33 +82,47 @@ Run the signing workflow from **Actions → Release Rust desktop installer → R
 workflow**. With no signing secrets configured it exits successfully after the
 guard notice.
 
-Current Rust release (26 December 2026): the rolling `rust-latest` pre-release
-holds **Cove Rust Preview `1.0.34`** (`Cove-Rust-Preview-setup.exe`, 3,966,475
+Current releases (26 December 2026): the rolling `rust-latest` pre-release
+holds **Cove Rust Preview `1.0.35`** (`Cove-Rust-Preview-setup.exe`, 3,965,371
 bytes, SHA-256
-`00a022ac3f82c2f12136a752d158950b7299191ef31c9a165e47e1103a8d076d`,
+`154cd10d7558e79c9856c7ef826f09450ed0736ce0fb9b00f90f392b47fae28f`,
 `Cove-Rust-Preview-setup.exe.sig` and `latest.yml`). The versioned release is
-`rust-v1.0.34` at
-<https://github.com/btwfrost/cove/releases/tag/rust-v1.0.34>; the existing
-Electron `v1.0.34` release is unchanged. Guarded release run 51932850307 passed
-format, clippy, tests, the seven desktop smoke checks, signing and signature
-verification, then published `rust-v1.0.34` and updated the rolling feed. The
-versioned and rolling installers are identical; both `latest.yml` files match
-the downloaded installer size and SHA-512, and the `.sig` files were verified
-against the repository public key. On 26 December 2026, installed published
-`1.0.33` used `--smoke-update-apply` with the default production feed to
-download and verify the signed `1.0.34` update, install it in place, and reopen
-once as `1.0.34`; the restarted app then logged the production feed as current.
-The updater now starts installers with `/S /UPDATE /R`, and the NSIS hook
-restarts the app after silent updates from `1.0.33` and older. A fresh silent
-install stays closed. The web app and Cove Rust Preview use the same voice
-changes: High (64 kbps) default with 32/48/64/96 kbps choices, mono 48 kHz
-capture, a 60 ms jitter buffer target and high network priority on connected
-peers. Production Fly deployment 297 serves that web build and `/api/config`
-reports `rustDesktopVersion: "1.0.34"`. Windows Authenticode is not configured
-(`NotSigned`). `releases/latest` is Electron `v1.0.36`; the website download
-keeps Electron as default and offers Rust Preview at `/download/rust`. A clean
-Windows VM test was not run because no VM software or usable Windows image is
-available on the host.
+`rust-v1.0.35` at
+<https://github.com/btwfrost/cove/releases/tag/rust-v1.0.35>, with
+`Cove-Rust-Preview-1.0.35-setup.exe`, its `.sig` and `latest.yml`. Electron
+`v1.0.37` is a separate, non-prerelease release at
+<https://github.com/btwfrost/cove/releases/tag/v1.0.37> with
+`Cove-1.0.37-setup.exe` (122,083,571 bytes, SHA-256
+`9398cd5dd1d7c510c6252d675b9d1d12346ff2dfa5b730276046f0f77548e1b6`), its
+`.blockmap` and `latest.yml`. Publish run 51944289827 uploaded the Electron
+assets; the downloaded release copy matches the local installer byte for byte
+and the feed SHA-512. Guarded Rust release run 51945898090 passed format,
+clippy, tests, Node database/account parity, the Rust web browser check, the
+seven desktop smoke checks, signing and signature verification, then published
+`rust-v1.0.35` and updated the rolling feed. The versioned and rolling Rust
+installers are identical (3,965,371 bytes, SHA-512
+`PaAWPmPk0p2mbxR0S+vkqx9VjUz7NvTHMAhXPW8FfS/isfAtxuW3JdhZdOqvC7P9Chl/nf/5Cbmz3zgBtdX47A==`);
+both `latest.yml` files match the downloaded installer size and SHA-512, and
+both `.sig` files were verified against the repository public key with the
+signed file name and version 1.0.35. `releases/latest` is Electron `v1.0.37`;
+the website keeps Electron as default and offers Rust Preview at
+`/download/rust`. Fly deployment 298 serves both clients' web build and
+`/api/config` reports `desktopVersion: "1.0.37"` and `rustDesktopVersion:
+"1.0.35"`. Windows Authenticode is not configured (`NotSigned`).
+
+On 26 December 2026, installed published `1.0.33` used `--smoke-update-apply`
+with the default production feed to download and verify the signed `1.0.34`
+update, install it in place, and reopen once as `1.0.34`; the restarted app then
+logged the production feed as current. The updater starts installers with
+`/S /UPDATE /R`, and the NSIS hook restarts the app after silent updates from
+`1.0.33` and older. A fresh silent install stays closed. In-place updates from
+Rust `1.0.34` to `1.0.35` and Electron `1.0.36` to `1.0.37` were not exercised
+in this round. Installed Cove 1.0.36 and Cove Rust Preview 1.0.34 placed a real
+production direct call with the Turtle Beach headset: the Rust call popup rang
+(`ringing=on`) and closed on Accept, both apps reached the connected call UI,
+remote audio played, RTP flowed in both directions, and Leave cleared both
+call bars. A clean Windows VM test was not run because no VM software or usable
+Windows image is available on the host.
 
 Earlier Rust release: `v1.0.21` is a separate pre-release at
 <https://github.com/btwfrost/cove/releases/tag/v1.0.21> with
