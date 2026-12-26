@@ -710,7 +710,7 @@ dependencies = [
 
 [[package]]
 name = "cove-desktop"
-version = "1.0.32"
+version = "1.0.33"
 dependencies = [
  "base64 0.22.1",
  "cookie",

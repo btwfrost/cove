@@ -1241,7 +1241,7 @@ mod tests {
         assert_eq!(cfg.site, "https://covevoice.com");
         assert_eq!(cfg.origin, "https://covevoice.com");
         assert_eq!(cfg.app_url(), "https://covevoice.com/app");
-        assert_eq!(cfg.user_agent(), "CoveDesktop/1.0.32");
+        assert_eq!(cfg.user_agent(), "CoveDesktop/1.0.33");
 
         let local = config(Some("http://127.0.0.1:8787/"), &["--hidden"]);
         assert_eq!(local.site, "http://127.0.0.1:8787");
