@@ -8,6 +8,9 @@
 - **Direct calls ring through Do Not Disturb:** A direct one-to-one call now rings a recipient who has Do Not Disturb on. Group calls still stay quiet under Do Not Disturb. The web app, Cove for Windows and Cove Rust Preview all include this change.
 - The web app and Cove for Windows are 1.0.36. Cove Rust Preview is 1.0.33.
 - The `/download` page now names Cove Rust Preview 1.0.33, and the update notice compares against the newest build on the app's own channel and links to that channel's download.
+- **One version source:** both release versions now live in `version.json`. `npm run version:sync` updates the package locks and Rust manifests, `npm run version:check` runs with the checks, and the Node server, Rust server and both download pages take their versions from the same file.
+- **In-place updates on 26 December 2026:** installed Cove 1.0.35 downloaded 1.0.36, restarted from **Restart now**, installed `1.0.36.0` and reopened. Installed Cove Rust Preview 1.0.32 downloaded 1.0.33, verified the signature, staged and silently installed 1.0.33; it did not reopen by itself.
+- **Real-device call on 26 December 2026:** installed Cove 1.0.36 and Cove Rust Preview 1.0.33 placed a production DM call with the real Turtle Beach headset microphone and output, connected in both directions, rang and closed the Rust call popup on Accept, and carried a real tone played through the ROG PG27U monitor output into the real microphone and both remote audio streams.
 
 ## 1.0.35
 

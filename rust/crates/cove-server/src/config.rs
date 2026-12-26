@@ -8,9 +8,9 @@ use std::path::Path;
 use url::Url;
 
 pub(crate) const DESKTOP_MINIMUM: &str = "1.0.11";
-const DESKTOP_FALLBACK_VERSION: &str = "1.0.20";
-// Keep in sync with RUST_PREVIEW.version in server/pages.mjs.
-const RUST_PREVIEW_VERSION: &str = "1.0.33";
+// build.rs reads root version.json, so the Rust server uses the same releases.
+pub(crate) const DESKTOP_FALLBACK_VERSION: &str = env!("COVE_DESKTOP_VERSION");
+pub(crate) const RUST_PREVIEW_VERSION: &str = env!("COVE_RUST_DESKTOP_VERSION");
 
 /// Node `turnstileEnabled() ? turnstileSiteKey() : ''`, validated to the same
 /// safe characters for the embed page's `data-sitekey`.
@@ -244,7 +244,7 @@ mod tests {
                 desktop_version: "1.0.20".to_string(),
                 desktop_minimum: "1.0.11".to_string(),
                 download_url: "/download/windows".to_string(),
-                rust_desktop_version: "1.0.33".to_string(),
+                rust_desktop_version: RUST_PREVIEW_VERSION.to_string(),
                 rust_download_url: "/download/rust".to_string(),
                 desktop_outdated: false,
             }
@@ -353,7 +353,10 @@ mod tests {
             manifest_version("version: '1.4.0'\n"),
             Some("1.4.0".to_string())
         );
-        assert_eq!(desktop_version_from_parts(None, &[]), "1.0.20");
+        assert_eq!(
+            desktop_version_from_parts(None, &[]),
+            DESKTOP_FALLBACK_VERSION
+        );
         let names: Vec<String> = [
             "Cove-1.0.9-setup.exe",
             "Cove-1.0.10-setup.exe",

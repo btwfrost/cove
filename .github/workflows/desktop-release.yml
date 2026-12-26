@@ -27,6 +27,15 @@ jobs:
         with:
           lfs: true
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Verify version sources and update manifest
+        run: |
+          node scripts/versions.mjs check
+          node desktop/scripts/check-updater.mjs
+
       - name: Upload installer and update manifest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -37,6 +46,8 @@ jobs:
           test -f "desktop/builds/Cove-${VERSION}-setup.exe"
           test -f "desktop/builds/Cove-${VERSION}-setup.exe.blockmap"
           test -f "desktop/builds/latest.yml"
+          test "$TAG" = "v$VERSION"
+          test "$(node -p 'require("./version.json").desktop')" = "$VERSION"
           gh release view "$TAG" >/dev/null
           gh release upload "$TAG" \
             "desktop/builds/Cove-${VERSION}-setup.exe" \

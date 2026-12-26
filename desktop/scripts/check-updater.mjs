@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readVersions } from '../../scripts/versions.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
@@ -27,35 +28,50 @@ assert.match(
   'a silent update from an older app must reopen Cove',
 );
 
+const versions = readVersions();
+const version = versions.desktop;
 const pkg = JSON.parse(read('desktop/package.json'));
 assert.equal(pkg.build?.nsis?.include, 'build/installer.nsh', 'the NSIS hook must be configured');
+assert.equal(pkg.version, version, 'desktop/package.json must match version.json');
 const lock = JSON.parse(read('desktop/package-lock.json'));
-assert.equal(lock.version, pkg.version, 'desktop package-lock version must match package.json');
-assert.equal(lock.packages?.['']?.version, pkg.version, 'desktop lock root version must match');
+assert.equal(lock.version, version, 'desktop package-lock version must match version.json');
+assert.equal(lock.packages?.['']?.version, version, 'desktop lock root version must match version.json');
 
 const manifest = read('desktop/builds/latest.yml');
 const manifestVersion = /^version:\s*['"]?([^'"\s]+)/m.exec(manifest)?.[1];
-assert.equal(manifestVersion, pkg.version, 'latest.yml version must match desktop/package.json');
-const versionPattern = escape(pkg.version);
+assert.equal(manifestVersion, version, 'latest.yml version must match version.json');
+const versionPattern = escape(version);
 assert.match(
   manifest,
   new RegExp(`url:\\s*Cove-${versionPattern}-setup\\.exe`),
   'latest.yml must point at the current installer',
 );
 
+const versionSource = read('server/versionSource.mjs');
+assert.match(
+  versionSource,
+  /new URL\('\.\.\/version\.json', import\.meta\.url\)/,
+  'the shared version reader must read version.json',
+);
 const pages = read('server/pages.mjs');
 assert.match(
   pages,
-  new RegExp(`Cove-${versionPattern}-setup\\.exe`),
-  'the download page fallback must name the current installer',
+  /from '\.\/versionSource\.mjs'/,
+  'the download page must use the shared version reader',
 );
 assert.match(
   pages,
-  new RegExp(`version:\\s*'${versionPattern}'`),
-  'the download page fallback version must match',
+  /version:\s*VERSIONS\.rustDesktop/,
+  'the Rust preview version must come from version.json',
+);
+const downloads = read('server/http/downloads.mjs');
+assert.match(
+  downloads,
+  /`Cove-\$\{VERSIONS\.desktop\}-setup\.exe`/,
+  'the download fallback must come from version.json',
 );
 
 const changelog = read('CHANGELOG.md');
 assert.match(changelog, new RegExp(`^## ${versionPattern}\\s*$`, 'm'), 'CHANGELOG must have this release');
 
-console.log(`updater and release manifest checks passed for ${pkg.version}`);
+console.log(`updater and release manifest checks passed for ${version}`);

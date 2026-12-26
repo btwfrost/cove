@@ -826,14 +826,14 @@ struct Installer {
 
 fn installer() -> Installer {
     let mut fallback = Installer {
-        file: "Cove-1.0.20-setup.exe".to_string(),
-        version: "1.0.20".to_string(),
+        file: format!("Cove-{}-setup.exe", crate::config::DESKTOP_FALLBACK_VERSION),
+        version: crate::config::DESKTOP_FALLBACK_VERSION.to_string(),
         mb: 117,
     };
     let manifest = std::fs::read_to_string("desktop/builds/latest.yml").or_else(|_| {
         std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../../../desktop/builds/latest.yml"
+            "/../../../desktop/builds/latest.yml"
         ))
     });
     let Ok(text) = manifest else {
@@ -864,8 +864,9 @@ fn installer() -> Installer {
 
 async fn download_page() -> Response {
     let build = installer();
-    let body =
-        fill_site_copy(DOWNLOAD_BODY).replace("About 117 MB", &format!("About {} MB", build.mb));
+    let body = fill_site_copy(DOWNLOAD_BODY)
+        .replace("About 117 MB", &format!("About {} MB", build.mb))
+        .replace("__RUST_VERSION__", crate::config::RUST_PREVIEW_VERSION);
     cached_html(
         public_document(
             "Download Cove for Windows — free, self-updating app",

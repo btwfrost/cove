@@ -199,10 +199,10 @@ mod tests {
             support_email: "support@covevoice.com".to_string(),
             operator_name: "the operator".to_string(),
             email_signup: false,
-            desktop_version: "1.0.20".to_string(),
+            desktop_version: "2.0.0".to_string(),
             desktop_minimum: "1.0.11".to_string(),
             download_url: "/download/windows".to_string(),
-            rust_desktop_version: "1.0.33".to_string(),
+            rust_desktop_version: "2.0.1".to_string(),
             rust_download_url: "/download/rust".to_string(),
             desktop_outdated: false,
         };
@@ -215,10 +215,10 @@ mod tests {
                 "supportEmail": "support@covevoice.com",
                 "operatorName": "the operator",
                 "emailSignup": false,
-                "desktopVersion": "1.0.20",
+                "desktopVersion": "2.0.0",
                 "desktopMinimum": "1.0.11",
                 "downloadUrl": "/download/windows",
-                "rustDesktopVersion": "1.0.33",
+                "rustDesktopVersion": "2.0.1",
                 "rustDownloadUrl": "/download/rust",
                 "desktopOutdated": false
             })

@@ -17,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Existing release tag to build and publish, for example v1.0.22 (must match v<version> in tauri.conf.json)'
+        description: 'Existing release tag to build and publish, for example v1.0.33 (must match version.json and tauri.conf.json)'
         required: true
         type: string
       publish:
@@ -94,6 +94,10 @@ jobs:
           if ($tag -ne "v$version") {
             throw "Release tag '$tag' does not match v$version in tauri.conf.json. Bump the desktop version before signing a release."
           }
+          $versionSource = Get-Content -Raw 'version.json' | ConvertFrom-Json
+          if ([string]$versionSource.rustDesktop -ne $version) {
+            throw "tauri.conf.json has $version, but version.json rustDesktop has $($versionSource.rustDesktop). Run npm run version:sync."
+          }
           $keyPath = 'rust/crates/cove-desktop/tauri.pub.key'
           if (-not (Test-Path $keyPath)) {
             throw "Release tag '$tag' is missing the embedded update public key ($keyPath)."
@@ -123,6 +127,10 @@ jobs:
         if: steps.guard.outputs.ready == 'true'
         with:
           node-version: '22'
+
+      - name: Check version sources
+        if: steps.guard.outputs.ready == 'true'
+        run: node scripts/versions.mjs check
 
       - uses: dtolnay/rust-toolchain@stable
         if: steps.guard.outputs.ready == 'true'

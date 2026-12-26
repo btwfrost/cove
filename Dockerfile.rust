@@ -7,6 +7,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends pkg-config ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 COPY rust/ /app/rust/
+COPY version.json /app/version.json
 COPY public/ /app/public/
 COPY shared/ /app/shared/
 COPY server/migrations/ /app/server/migrations/

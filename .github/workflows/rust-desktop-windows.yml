@@ -16,7 +16,10 @@ on:
   pull_request:
     paths:
       - 'rust/crates/cove-desktop/**'
+      - 'rust/crates/cove-server/**'
       - 'rust/Cargo.lock'
+      - 'version.json'
+      - 'scripts/versions.mjs'
       - 'scripts/checks/rust-desktop-smoke.mjs'
       - 'scripts/checks/rust-desktop-signing-dry-run.mjs'
       - 'scripts/prepare-rust-desktop-release.mjs'
@@ -38,6 +41,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+
+      - name: Check version sources
+        run: node scripts/versions.mjs check
 
       - uses: dtolnay/rust-toolchain@stable
         with:

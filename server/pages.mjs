@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { PUBLIC_HOST, PUBLIC_ORIGIN, analyticsScriptTag } from './instance.mjs';
+import { readVersionSource } from './versionSource.mjs';
 
 /** Text that goes into a title or an attribute. `page` owns this, not callers. */
 function escapeText(value) {
@@ -19,12 +20,15 @@ function escapeText(value) {
 const ORIGIN = PUBLIC_ORIGIN;
 const HOST = PUBLIC_HOST;
 
+/** Release versions come from version.json; other files are synced to it. */
+export const VERSIONS = readVersionSource();
+
 /**
  * The newest Windows build that really sits in this checkout. A new release
  * needs no edit here: the page reads the file name and its size.
  */
 export function installer() {
-  const fallback = { file: 'Cove-1.0.36-setup.exe', version: '1.0.36', mb: 117 };
+  const fallback = { file: `Cove-${VERSIONS.desktop}-setup.exe`, version: VERSIONS.desktop, mb: 117 };
   const dir = path.join(process.cwd(), 'desktop', 'builds');
   // The runtime image carries only latest.yml, not the 117 MB installer. Read
   // the same file the desktop updater reads, so the page cannot point at an
@@ -82,8 +86,8 @@ export function installer() {
  * link keeps working after an in-app update without a site edit.
  */
 export const RUST_PREVIEW = {
-  version: '1.0.33',
-  file: 'Cove-Rust-Preview-1.0.33-setup.exe',
+  version: VERSIONS.rustDesktop,
+  file: `Cove-Rust-Preview-${VERSIONS.rustDesktop}-setup.exe`,
   downloadUrl:
     'https://github.com/btwfrost/cove/releases/download/rust-latest/Cove-Rust-Preview-setup.exe',
 };

@@ -11,6 +11,8 @@
     "dev:client": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build && node scripts/fix-head.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
+    "version:sync": "node scripts/versions.mjs sync",
+    "version:check": "node scripts/versions.mjs check",
     "start": "node --env-file-if-exists=.env server/index.mjs",
     "icons": "node scripts/make-icons.mjs",
     "seed": "node --env-file-if-exists=.env scripts/seed.mjs",

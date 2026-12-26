@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { RUST_PREVIEW, installer } from '../pages.mjs';
+import { RUST_PREVIEW, VERSIONS, installer } from '../pages.mjs';
 import { take } from '../rate.mjs';
 
 export function installDownloadRoutes(app) {
@@ -35,7 +35,7 @@ export function installDownloadRoutes(app) {
     // from becoming a path or a header injection.
     const file = /^Cove-[A-Za-z0-9._-]+\.exe$/.test(latest.file)
       ? latest.file
-      : 'Cove-1.0.27-setup.exe';
+      : `Cove-${VERSIONS.desktop}-setup.exe`;
     // Ask for the exact version, not the stable alias. During a release the
     // stable alias can still point at the old installer while latest.yml already
     // names the new one. The raw build is a fallback until the release exists.

@@ -26,6 +26,9 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: desktop/package-lock.json
+      - name: Check version sources
+        working-directory: .
+        run: node scripts/versions.mjs check
       - run: npm ci
       - name: Build the installer
         env:

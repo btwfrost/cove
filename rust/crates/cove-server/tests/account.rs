@@ -131,19 +131,18 @@ async fn config_route_has_the_node_contract() {
     assert_eq!(status, StatusCode::OK);
     let object = json.as_object().expect("config is an object");
     assert_eq!(object.len(), 11);
+    let versions: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../version.json"))
+            .expect("version.json parses");
     assert!(json["turnstileSiteKey"].is_string());
     assert!(json["siteOrigin"].is_null() || json["siteOrigin"].is_string());
     assert!(json["supportEmail"].is_string());
     assert!(json["operatorName"].is_string());
     assert!(json["emailSignup"].is_boolean());
-    assert!(json["desktopVersion"].is_string());
-    assert!(!json["desktopVersion"]
-        .as_str()
-        .unwrap_or_default()
-        .is_empty());
+    assert_eq!(json["desktopVersion"], versions["desktop"]);
     assert_eq!(json["desktopMinimum"], "1.0.11");
     assert_eq!(json["downloadUrl"], "/download/windows");
-    assert_eq!(json["rustDesktopVersion"], "1.0.33");
+    assert_eq!(json["rustDesktopVersion"], versions["rustDesktop"]);
     assert_eq!(json["rustDownloadUrl"], "/download/rust");
     assert_eq!(json["desktopOutdated"], true);
 

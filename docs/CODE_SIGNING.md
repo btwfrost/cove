@@ -41,7 +41,9 @@ The workflow has four safeguards:
   contain the Rust desktop crate and equal `v<version>` from
   `rust/crates/cove-desktop/tauri.conf.json` and must match
   `rust/crates/cove-desktop/tauri.pub.key` (the base64-encoded public key).
-  Bump `tauri.conf.json` and `Cargo.toml` together before a new release.
+  Set the new version in root `version.json` and run `npm run version:sync`
+  before a new release; the tag must match `version.json` and
+  `tauri.conf.json`.
 - With `publish=false` (the default), it runs format, clippy and GUI tests,
   builds the NSIS installer (with the imported PFX when the Windows pair is
   set, otherwise without Authenticode signing), runs the seven desktop smoke
@@ -88,8 +90,13 @@ bytes, SHA-256
 51912980713 published `v1.0.33` and updated the rolling feed. Published `.sig`
 files and feed SHA-512s were verified against the embedded repository public
 key. Installed `1.0.33` passed the build smoke checks and production calls in
-both directions with Electron `v1.0.36`, including popup ringtone confirmation
-and two-way audio. An in-place update from `1.0.32` was not exercised. Windows
+both directions with Electron `v1.0.36`, including popup ringtone confirmation,
+real Turtle Beach headset capture and playback, and an acoustic tone played
+through the ROG PG27U monitor output arriving on both remote audio streams.
+Installed `1.0.32` downloaded and verified the `1.0.33` signature, staged and
+silently installed `1.0.33` in place, and did not reopen by itself; installed
+Electron `1.0.35` downloaded `1.0.36`, restarted from **Restart now** and
+reopened as `1.0.36.0`. Windows
 Authenticode is not configured (`NotSigned`). `releases/latest` is Electron
 `v1.0.36`; the website download keeps Electron as default and offers Rust
 Preview at `/download/rust`. A clean Windows VM test was not run because no VM
@@ -108,9 +115,9 @@ Earlier Rust release: `v1.0.21` is a separate pre-release at
    Run `node scripts/checks/rust-desktop-signing-dry-run.mjs` after a local
    build and `node scripts/prepare-rust-desktop-release.mjs` to test the Tauri
    signing path with temporary keys.
-2. Bump `rust/crates/cove-desktop/Cargo.toml` and
-   `rust/crates/cove-desktop/tauri.conf.json` to the same new version, refresh
-   `Cargo.lock`, commit and push, then push tag `v<version>`.
+2. Set the new Rust Preview version in root `version.json` under `rustDesktop`,
+   run `npm run version:sync` to update the manifests and `Cargo.lock`, run
+   `npm run version:check`, commit and push, then push tag `v<version>`.
 3. Create a GitHub release for `v<version>`. Do not add Rust assets to the
    existing Electron releases. A Rust-only release can be a pre-release or not
    marked latest until the production download switch is approved.

@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readVersions } from './versions.mjs';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -23,12 +24,20 @@ const desktopDir = path.join(repoRoot, 'rust/crates/cove-desktop');
 const tauri = JSON.parse(fs.readFileSync(path.join(desktopDir, 'tauri.conf.json'), 'utf8'));
 const cargo = fs.readFileSync(path.join(desktopDir, 'Cargo.toml'), 'utf8');
 const cargoVersion = cargo.match(/^\s*version\s*=\s*"([^"]+)"/m)?.[1];
-const version = argValue('--version', tauri.version);
+const versions = readVersions();
+const version = argValue('--version', versions.rustDesktop);
 if (!version || typeof version !== 'string') {
-  throw new Error('Could not read the desktop version from tauri.conf.json');
+  throw new Error('Could not read the Rust preview version from version.json');
 }
-if (cargoVersion && cargoVersion !== version) {
-  throw new Error(`Version mismatch: Cargo.toml has ${cargoVersion}, tauri.conf.json has ${version}`);
+if (tauri.version !== version) {
+  throw new Error(
+    `Version mismatch: tauri.conf.json has ${tauri.version}, version.json has ${versions.rustDesktop}. Run npm run version:sync.`,
+  );
+}
+if (!cargoVersion || cargoVersion !== version) {
+  throw new Error(
+    `Version mismatch: Cargo.toml has ${cargoVersion ?? '(missing)'}, version.json has ${version}. Run npm run version:sync.`,
+  );
 }
 
 const requireSignature = process.argv.includes('--require-signature');

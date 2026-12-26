@@ -20,6 +20,7 @@ ENV HOST=0.0.0.0
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
+COPY version.json ./version.json
 COPY server ./server
 COPY shared ./shared
 COPY scripts/operator-recover.mjs ./scripts/operator-recover.mjs

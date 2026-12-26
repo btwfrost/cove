@@ -39,6 +39,9 @@ jobs:
       - name: Install
         run: npm ci
 
+      - name: Version sources
+        run: npm run version:check
+
       - name: Typecheck
         run: npm run typecheck
 
@@ -161,6 +164,9 @@ jobs:
         with:
           node-version: '22'
 
+      - name: Check version sources
+        run: node scripts/versions.mjs check
+
       - name: Check the desktop main file parses
         run: node --check desktop/main.js
 
@@ -276,6 +282,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+
+      - name: Version sources
+        working-directory: .
+        run: node scripts/versions.mjs check
 
       - name: Format
         run: cargo fmt --check
