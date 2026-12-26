@@ -2,7 +2,13 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { Phone, PhoneOff } from 'lucide-react';
 import { bumpMissedCalls, dismissDmCall, setActiveDm, store, toast, useApp } from '../../lib/store';
 import { api } from '../../lib/api';
-import { askNotifyPermission, desktopRingsCalls, notifyEnabled } from '../../lib/notify';
+import {
+  askNotifyPermission,
+  desktopCallRings,
+  desktopRingsCalls,
+  notifyEnabled,
+  subscribeDesktopCallRing,
+} from '../../lib/notify';
 import { joinVoice, leaveVoice } from '../../lib/socket';
 import { soundsEnabled, startRinging, stopRinging, subscribeSounds } from '../../lib/sounds';
 import { setCallDialing } from '../../lib/voice';
@@ -149,8 +155,13 @@ export function CallRinger() {
   const ringMode: 'incoming' | 'outgoing' | null =
     live.length > 0 ? 'incoming' : outgoing ? 'outgoing' : null;
   // New desktop shells ring incoming calls in their own popup window, so the
-  // page stays quiet there. Browser tabs and older shells still ring here.
-  const nativeRing = ringMode === 'incoming' && desktopRingsCalls() && notifyEnabled();
+  // page stays quiet there. Browser tabs, older shells, and a shell whose call
+  // popup failed still ring here, so an incoming call is never silent.
+  const currentTag = currentId ? `call:${currentId}` : '';
+  const desktopOk = useSyncExternalStore(subscribeDesktopCallRing, () =>
+    desktopCallRings(currentTag),
+  );
+  const nativeRing = ringMode === 'incoming' && desktopRingsCalls() && notifyEnabled() && desktopOk;
   useEffect(() => {
     if (ringMode && soundOn && !nativeRing) startRinging(ringMode);
     else stopRinging();

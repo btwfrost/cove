@@ -51,7 +51,6 @@ export function refreshDms(force = true): Promise<void> {
         const nextCalls = { ...state.dmActiveCalls };
         const nextDmCalls = { ...state.dmCalls };
         const at = Date.now();
-        const dnd = state.user?.status === 'dnd';
         for (const entry of dms) {
           if (entry.dm.isGroup) {
             const count = entry.activeCall?.count ?? 0;
@@ -61,7 +60,8 @@ export function refreshDms(force = true): Promise<void> {
           }
           if (state.dmCalls[entry.dm.id]) continue;
           const peer = entry.dm.peer;
-          if (dnd || !entry.activeCall?.ringing || !peer) continue;
+          // Direct calls ring even on Do Not Disturb; group calls are handled above.
+          if (!entry.activeCall?.ringing || !peer) continue;
           nextDmCalls[entry.dm.id] = {
             userId: peer.id,
             displayName: peer.displayName,

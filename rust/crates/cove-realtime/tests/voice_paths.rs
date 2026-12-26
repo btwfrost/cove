@@ -599,6 +599,73 @@ async fn dm_call_join_answer_relay_and_leave_paths() {
 }
 
 #[tokio::test]
+async fn direct_call_rings_a_do_not_disturb_user() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let now = now_ms();
+    let (a_id, a_token) = insert_user(&pool, "a", now).await;
+    let (b_id, b_token) = insert_user(&pool, "b", now).await;
+    sqlx::query("UPDATE users SET status = 'dnd' WHERE id = $1")
+        .bind(&b_id)
+        .execute(&pool)
+        .await
+        .expect("set callee dnd");
+    let dm_id = insert_dm(&pool, &a_id, &b_id, false, now).await;
+    let room_id = format!("dm:{dm_id}");
+
+    let hub = Arc::new(Hub::new());
+    let state = RealtimeState::new(Some(pool.clone()), None)
+        .with_hub(hub.clone())
+        .with_ring_timeout_ms(1_000);
+    let address = serve(state).await;
+    let mut a = open_ready(address, &a_token).await;
+    let mut b = open_ready(address, &b_token).await;
+
+    a.send(Message::Text(
+        json!({ "type": "voice:join", "channelId": room_id, "muted": false, "deafened": false })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .expect("call join");
+    assert_eq!(
+        wait_for_type(&mut a, "voice:joined").await["channelId"],
+        room_id
+    );
+    let ring = wait_for_type(&mut b, "dm:call").await;
+    assert_eq!(ring["dmId"], dm_id, "a direct call reaches a DND user");
+    assert_eq!(ring["group"], false);
+    assert_eq!(ring["from"]["id"], a_id);
+
+    a.send(Message::Text(
+        json!({ "type": "voice:leave", "channelId": room_id })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .expect("caller leave");
+    assert_eq!(wait_for_type(&mut b, "dm:call-end").await["dmId"], dm_id);
+    a.close(None).await.expect("close caller");
+    b.close(None).await.expect("close callee");
+
+    let _ = sqlx::query("DELETE FROM dm_missed_calls WHERE dm_id = $1")
+        .bind(&dm_id)
+        .execute(&pool)
+        .await;
+    let _ = sqlx::query("DELETE FROM dms WHERE id = $1")
+        .bind(&dm_id)
+        .execute(&pool)
+        .await;
+    for id in [&a_id, &b_id] {
+        let _ = sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await;
+    }
+}
+
+#[tokio::test]
 async fn direct_call_stays_open_when_a_socket_drops_while_the_other_stays() {
     let Some(pool) = test_pool().await else {
         return;

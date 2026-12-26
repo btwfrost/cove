@@ -269,7 +269,10 @@ try {
       expectSuccess(result, '--smoke-call');
       expectContains(result, 'call popup visible=true onTop=true onScreen=true', '--smoke-call');
       expectContains(result, 'ringing=on', '--smoke-call');
+      expectContains(result, 'call popup ring confirmed=true', '--smoke-call');
       expectContains(result, 'call popup closed=true', '--smoke-call');
+      expectContains(result, 'call popup silent fallback=ok', '--smoke-call');
+      expectContains(result, 'call popup unexpected close fallback=ok', '--smoke-call');
       expectContains(result, 'call popup smoke ok', '--smoke-call');
       console.log('ok   --smoke-call showed and closed the call popup');
     });

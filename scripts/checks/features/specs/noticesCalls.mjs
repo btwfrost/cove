@@ -241,6 +241,7 @@ export async function runGroupNoticeInviteCallChecks(ctx) {
       (data) => data.type === 'dm:call' && data.dmId === comfortGroup.id,
     );
     assert.equal(memberRing.from.id, ownerId, 'online members ring');
+    assert.equal(memberRing.group, true, 'a group ring is marked as a group call');
     const callSnapshot = await apiFetch(base, '/api/dms', { cookie: member });
     const snapshotEntry = callSnapshot.data.dms.find((entry) => entry.dm.id === comfortGroup.id);
     assert.equal(
@@ -327,6 +328,7 @@ export async function runGroupNoticeInviteCallChecks(ctx) {
       2000,
     );
     assert.equal(directRing.from.id, ownerId, 'the other person rings for a direct call');
+    assert.equal(directRing.group, false, 'a direct ring is marked as a direct call');
     const guestList = await apiFetch(base, '/api/dms', { cookie: comfortGuest });
     const guestEntry = guestList.data.dms.find((entry) => entry.dm.id === directDmId);
     assert.equal(
@@ -483,6 +485,34 @@ export async function runGroupNoticeInviteCallChecks(ctx) {
     );
     directOwnerSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: directRoom }));
     await sleep(150);
+
+    // A direct call rings the one person it is for even on Do Not Disturb,
+    // and the DM list snapshot restores that ring after a reload.
+    await db.run("UPDATE users SET status = 'dnd' WHERE id = $1", [comfortGuestId]);
+    const dndStart = Date.now();
+    directOwnerSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: directRoom }));
+    await directOwnerSocket.next(
+      (data) => data.type === 'voice:joined' && data.channelId === directRoom,
+    );
+    const dndRing = await directGuestSocket.next(
+      (data) =>
+        data.type === 'dm:call' && data.dmId === directDmId && data.at >= dndStart,
+      2000,
+    );
+    assert.equal(dndRing.from.id, ownerId, 'a direct call still reaches a Do Not Disturb person');
+    const dndList = await apiFetch(base, '/api/dms', { cookie: comfortGuest });
+    const dndEntry = dndList.data.dms.find((entry) => entry.dm.id === directDmId);
+    assert.equal(
+      dndEntry?.activeCall?.ringing,
+      true,
+      'the DM list still marks a waiting direct ring on Do Not Disturb',
+    );
+    directOwnerSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: directRoom }));
+    await directGuestSocket.next(
+      (data) => data.type === 'dm:call-end' && data.dmId === directDmId,
+      2000,
+    );
+    await db.run("UPDATE users SET status = 'online' WHERE id = $1", [comfortGuestId]);
   } finally {
     directOwnerSocket.ws.close();
     directGuestSocket.ws.close();

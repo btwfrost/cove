@@ -1256,15 +1256,19 @@ async fn ring_call_targets(
             .find(|(target, _)| target == id)
             .map(|(_, status)| status.as_str())
     };
+    // Group calls respect Do Not Disturb. A direct call always rings the one
+    // person it is for, even when their status is Do Not Disturb.
+    let quiet_dnd = dm.is_group;
     let at = now_ms();
     for target_id in targets {
-        if status_of(target_id) == Some("dnd") {
+        if quiet_dnd && status_of(target_id) == Some("dnd") {
             continue;
         }
         let event = json!({
             "type": "dm:call",
             "dmId": dm.id,
             "channelId": room_id,
+            "group": dm.is_group,
             "from": {
                 "id": caller.id,
                 "displayName": caller.display_name,

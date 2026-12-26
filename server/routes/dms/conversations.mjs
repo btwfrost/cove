@@ -191,7 +191,6 @@ export function registerConversations(router, ctx) {
           !members.has(req.user.id) &&
           entry.dm.peer &&
           entry.dm.requestState !== 'pending' &&
-          req.user.status !== 'dnd' &&
           freshRing;
         return ringing ? { ...entry, activeCall: { count, ringing: true } } : entry;
       }),

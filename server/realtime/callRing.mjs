@@ -144,8 +144,8 @@ export async function cancelRingOnLeave({ roomId, dm, user, present = [] }) {
  */
 export async function ringCallTargets({ roomId, dm, targets, user }) {
   const userId = user.id;
-  // People on Do Not Disturb still see the open call card, but their tabs and
-  // phones do not ring.
+  // Group calls respect Do Not Disturb. A direct call always rings the one
+  // person it is for, even when their status is Do Not Disturb.
   const statuses = new Map(
     targets.length
       ? (
@@ -154,11 +154,12 @@ export async function ringCallTargets({ roomId, dm, targets, user }) {
       : [],
   );
   for (const targetId of targets) {
-    if (statuses.get(targetId) === 'dnd') continue;
+    if (dm.is_group && statuses.get(targetId) === 'dnd') continue;
     sendToUser(targetId, {
       type: 'dm:call',
       dmId: dm.id,
       channelId: roomId,
+      group: Boolean(dm.is_group),
       from: {
         id: userId,
         displayName: user.displayName,

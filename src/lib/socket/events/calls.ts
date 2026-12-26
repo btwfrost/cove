@@ -19,8 +19,11 @@ export function handleDmCall(payload: Record<string, unknown>) {
   if (!dmId || !from?.id) return;
   const state = store.get();
   if (state.voice.channelId === `dm:${dmId}` || state.user?.id === from.id) return;
-  // Do Not Disturb shows the open call card but never rings.
-  if (state.user?.status === 'dnd') return;
+  // Group calls respect Do Not Disturb. A direct call always rings the one
+  // person it is for, even when their status is Do Not Disturb.
+  const entry = state.dms.find((item) => item.dm.id === dmId);
+  const group = payload.group === true || entry?.dm.isGroup === true;
+  if (group && state.user?.status === 'dnd') return;
   const at = Number(payload.at) || Date.now();
   const existing = state.dmCalls[dmId];
   if (existing && existing.at >= at) return;

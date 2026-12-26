@@ -147,6 +147,118 @@ test('a call reaches the desktop shell while the window is focused', () => {
   globalThis.document = { hidden: true, hasFocus: () => false };
 });
 
+test('a call whose desktop popup fails turns the page ringtone back on', async () => {
+  permission = 'granted';
+  desktopResult = false;
+  const before = webShown.length;
+  notify.showNotice('Incoming call', 'Ada is calling you', undefined, {
+    force: true,
+    kind: 'call',
+    tag: 'call:dm-2',
+  });
+  assert.equal(
+    notify.desktopCallRings('call:dm-2'),
+    true,
+    'the shell popup gets the first chance to ring',
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(
+    notify.desktopCallRings('call:dm-2'),
+    false,
+    'a failed popup must not keep the page quiet',
+  );
+  assert.equal(webShown.length, before + 1);
+});
+
+test('a rejected desktop call popup also turns the page ringtone back on', async () => {
+  permission = 'granted';
+  const before = webShown.length;
+  const seen = [];
+  const unsubscribe = notify.subscribeDesktopCallRing(() =>
+    seen.push(notify.desktopCallRings('call:dm-3')),
+  );
+  window.coveDesktop.notify = (notice) => {
+    desktopShown.push(notice);
+    return Promise.reject(new Error('popup blocked'));
+  };
+  notify.showNotice('Incoming call', 'Ada is calling you', undefined, {
+    force: true,
+    kind: 'call',
+    tag: 'call:dm-3',
+  });
+  assert.equal(notify.desktopCallRings('call:dm-3'), true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  unsubscribe();
+  assert.equal(notify.desktopCallRings('call:dm-3'), false);
+  assert.deepEqual(seen, [false]);
+  assert.equal(notify.desktopCallRings('call:dm-2'), false, 'an earlier failure stays recorded');
+  assert.equal(webShown.length, before + 1);
+});
+
+test('a new call gives the desktop popup a fresh chance after a failure', async () => {
+  desktopResult = true;
+  window.coveDesktop.notify = (notice) => {
+    desktopShown.push(notice);
+    return Promise.resolve(desktopResult);
+  };
+  notify.showNotice('Incoming call', 'Ada is calling you', undefined, {
+    force: true,
+    kind: 'call',
+    tag: 'call:dm-4',
+  });
+  assert.equal(notify.desktopCallRings('call:dm-4'), true);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(notify.desktopCallRings('call:dm-4'), true);
+  assert.equal(notify.desktopCallRings('call:dm-3'), false, 'another call stays on its own state');
+});
+
+test('a failed popup only switches its own call to the page ringtone', async () => {
+  permission = 'granted';
+  const pending = new Map();
+  window.coveDesktop.notify = (notice) => {
+    desktopShown.push(notice);
+    return new Promise((resolve, reject) => pending.set(notice.tag, { resolve, reject }));
+  };
+  notify.showNotice('Incoming call', 'Ada is calling you', undefined, {
+    force: true,
+    kind: 'call',
+    tag: 'call:dm-5',
+  });
+  notify.showNotice('Incoming call', 'Grace is calling you', undefined, {
+    force: true,
+    kind: 'call',
+    tag: 'call:dm-6',
+  });
+  pending.get('call:dm-6').resolve(true);
+  pending.get('call:dm-5').reject(new Error('popup blocked'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(notify.desktopCallRings('call:dm-5'), false);
+  assert.equal(notify.desktopCallRings('call:dm-6'), true);
+});
+
+test('a late failure from a replaced popup does not silence the newer ring', async () => {
+  permission = 'granted';
+  const pending = [];
+  window.coveDesktop.notify = (notice) => {
+    desktopShown.push(notice);
+    return new Promise((resolve, reject) => pending.push({ resolve, reject }));
+  };
+  notify.showNotice('Incoming call', 'Ada is calling you', undefined, {
+    force: true,
+    kind: 'call',
+    tag: 'call:dm-7',
+  });
+  notify.showNotice('Incoming call', 'Ada is calling you', undefined, {
+    force: true,
+    kind: 'call',
+    tag: 'call:dm-7',
+  });
+  pending[1].resolve(true);
+  pending[0].reject(new Error('old popup closed'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(notify.desktopCallRings('call:dm-7'), true);
+});
+
 test('a quiet message stays in the app while the window is focused', () => {
   desktopResult = true;
   globalThis.document = { hidden: false, hasFocus: () => true };

@@ -14268,7 +14268,7 @@
       if (data.type === 'dm:call') {
         var callRoom = 'dm:' + data.dmId;
         if (state.voice && state.voice.roomId === callRoom) return;
-        if (state.user && state.user.status === 'dnd') return;
+        if (state.user && state.user.status === 'dnd' && data.group) return;
         if (state.call && state.call.incoming && state.call.incoming.dmId === data.dmId) return;
         if (state.call && state.call.ringTimer) clearTimeout(state.call.ringTimer);
         state.call.incoming = {

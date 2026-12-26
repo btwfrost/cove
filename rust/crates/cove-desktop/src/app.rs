@@ -53,6 +53,7 @@ pub struct DesktopState {
     pending_notice_actions: Mutex<Vec<(String, String)>>,
     splash_opened: Mutex<Option<Instant>>,
     popups: Mutex<Vec<CallPopupEntry>>,
+    popup_closes: Mutex<HashMap<String, bool>>,
     popup_seq: AtomicU64,
     notices: Mutex<HashMap<i32, String>>,
     next_notice_id: AtomicI32,
@@ -79,6 +80,7 @@ impl DesktopState {
             pending_notice_actions: Mutex::new(Vec::new()),
             splash_opened: Mutex::new(None),
             popups: Mutex::new(Vec::new()),
+            popup_closes: Mutex::new(HashMap::new()),
             popup_seq: AtomicU64::new(0),
             notices: Mutex::new(HashMap::new()),
             next_notice_id: AtomicI32::new(1),
@@ -1691,6 +1693,38 @@ fn layout_call_popups(app: &tauri::AppHandle) {
     }
 }
 
+fn remember_popup_close(app: &tauri::AppHandle, id: &str, handled: bool) {
+    if id.is_empty() {
+        return;
+    }
+    let state = app.state::<DesktopState>();
+    let mut closes = state
+        .popup_closes
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if closes.len() >= 64 && !closes.contains_key(id) {
+        closes.clear();
+    }
+    closes.insert(id.to_string(), handled);
+}
+
+fn popup_close_state(app: &tauri::AppHandle, id: &str) -> Option<bool> {
+    app.state::<DesktopState>()
+        .popup_closes
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(id)
+        .copied()
+}
+
+fn forget_popup_close(app: &tauri::AppHandle, id: &str) {
+    app.state::<DesktopState>()
+        .popup_closes
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .remove(id);
+}
+
 fn close_popup_by_id(app: &tauri::AppHandle, id: &str) {
     let label = {
         let state = app.state::<DesktopState>();
@@ -1704,6 +1738,7 @@ fn close_popup_by_id(app: &tauri::AppHandle, id: &str) {
         let entry = popups.remove(index);
         entry.label
     };
+    remember_popup_close(app, id, true);
     if let Some(window) = app.get_webview_window(&label) {
         let _ = window.close();
     }
@@ -1733,8 +1768,9 @@ fn show_call_popup(
     if title.is_empty() {
         return false;
     }
+    forget_popup_close(app, id);
     let state = app.state::<DesktopState>();
-    let mut close_labels: Vec<String> = Vec::new();
+    let mut close_popups: Vec<(String, String)> = Vec::new();
     let label = {
         let mut popups = state
             .popups
@@ -1747,7 +1783,7 @@ fn show_call_popup(
         if !tag.is_empty() {
             popups.retain(|entry| {
                 if entry.tag == tag {
-                    close_labels.push(entry.label.clone());
+                    close_popups.push((entry.id.clone(), entry.label.clone()));
                     false
                 } else {
                     true
@@ -1755,7 +1791,8 @@ fn show_call_popup(
             });
         }
         if popups.len() >= MAX_CALL_POPUPS {
-            close_labels.push(popups.remove(0).label);
+            let old = popups.remove(0);
+            close_popups.push((old.id, old.label));
         }
         let seq = state.popup_seq.fetch_add(1, Ordering::SeqCst) + 1;
         let label = format!("call-popup-{seq}");
@@ -1766,8 +1803,9 @@ fn show_call_popup(
         });
         label
     };
-    for old in close_labels {
-        if let Some(window) = app.get_webview_window(&old) {
+    for (old_id, old_label) in close_popups {
+        remember_popup_close(app, &old_id, true);
+        if let Some(window) = app.get_webview_window(&old_label) {
             let _ = window.close();
         }
     }
@@ -1848,14 +1886,20 @@ async fn cove_notify(app: tauri::AppHandle, window: WebviewWindow, payload: Opti
         return false;
     };
     if notice.is_call() {
-        return show_call_popup(
+        if !show_call_popup(
             &app,
             &notice.id,
             &notice.tag,
             &notice.title,
             &notice.body,
             notice.ring,
-        );
+        ) {
+            return false;
+        }
+        if !notice.ring {
+            return true;
+        }
+        return confirm_call_popup_ringing(&app, &notice.id).await;
     }
     let state = app.state::<DesktopState>();
     let numeric = state.next_notice_id.fetch_add(1, Ordering::SeqCst).max(1);
@@ -2029,8 +2073,8 @@ async fn wait_call_popup_state(
     }
 }
 
-async fn wait_popup_ringing(window: &tauri::WebviewWindow) -> String {
-    let deadline = Instant::now() + Duration::from_secs(4);
+async fn wait_popup_ringing(window: &tauri::WebviewWindow, timeout: Duration) -> String {
+    let deadline = Instant::now() + timeout;
     let mut state = String::from("unknown");
     loop {
         // Read the ringtone state back through the window URL; eval has no return value.
@@ -2041,7 +2085,7 @@ async fn wait_popup_ringing(window: &tauri::WebviewWindow) -> String {
         if let Ok(url) = window.url() {
             if let Some(value) = url.as_str().split("ringing=").nth(1) {
                 state = value.to_string();
-                if matches!(state.as_str(), "on" | "blocked" | "unsupported") {
+                if matches!(state.as_str(), "on" | "blocked" | "unsupported" | "off") {
                     return state;
                 }
             }
@@ -2075,6 +2119,58 @@ fn popup_label_for(app: &tauri::AppHandle, id: &str) -> Option<String> {
         .map(|entry| entry.label.clone())
 }
 
+/// Waits until a call popup reports that its ringtone is actually playing.
+/// A popup that cannot play sound is closed, so the page can ring instead.
+async fn confirm_call_popup_ringing(app: &tauri::AppHandle, id: &str) -> bool {
+    let Some(label) = popup_label_for(app, id) else {
+        let handled = popup_close_state(app, id);
+        forget_popup_close(app, id);
+        return handled == Some(true);
+    };
+    let Some(popup) = app.get_webview_window(&label) else {
+        return false;
+    };
+    let deadline = Instant::now() + Duration::from_millis(2500);
+    let mut state = String::from("unknown");
+    loop {
+        // Accept, Decline, Dismiss and call end close the popup on purpose. Any
+        // other close means the ringtone never started, so the page must ring.
+        if popup_label_for(app, id).is_none() {
+            let handled = popup_close_state(app, id);
+            forget_popup_close(app, id);
+            return handled == Some(true);
+        }
+        let _ = popup.eval(
+            "location.hash = 'ringing=' + (document.documentElement.dataset.ringing || 'none')",
+        );
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        if let Ok(url) = popup.url() {
+            if let Some(value) = url.as_str().split("ringing=").nth(1) {
+                state = value.to_string();
+                if matches!(state.as_str(), "on" | "blocked" | "unsupported" | "off") {
+                    break;
+                }
+            }
+        }
+        if Instant::now() >= deadline {
+            break;
+        }
+    }
+    if popup_label_for(app, id).is_none() {
+        let handled = popup_close_state(app, id);
+        forget_popup_close(app, id);
+        return handled == Some(true);
+    }
+    forget_popup_close(app, id);
+    if state == "on" {
+        return true;
+    }
+    log_failure(app, "call popup ring not playing", &state);
+    close_popup_by_id(app, id);
+    forget_popup_close(app, id);
+    false
+}
+
 async fn run_call_popup_smoke(app: &tauri::AppHandle) -> Result<(), String> {
     let started = Instant::now();
     let id = "smoke-call";
@@ -2093,11 +2189,16 @@ async fn run_call_popup_smoke(app: &tauri::AppHandle) -> Result<(), String> {
     let popup = app
         .get_webview_window(&label)
         .ok_or_else(|| "popup window missing".to_string())?;
-    let ringing = wait_popup_ringing(&popup).await;
+    let ringing = wait_popup_ringing(&popup, Duration::from_secs(4)).await;
     let text = serde_json::to_string("Incoming call|Cove popup test").unwrap_or_default();
     println!(
         "call popup visible={visible} onTop={on_top} onScreen={on_screen} ringing={ringing} text={text}"
     );
+    let confirmed = confirm_call_popup_ringing(app, id).await;
+    if !confirmed {
+        return Err("call popup ring was not confirmed".into());
+    }
+    println!("call popup ring confirmed=true");
     close_popup_by_id(app, id);
     let closed = wait_call_popup_closed(app, &label).await;
     println!(
@@ -2107,6 +2208,50 @@ async fn run_call_popup_smoke(app: &tauri::AppHandle) -> Result<(), String> {
     if !closed {
         return Err("call popup did not close on Dismiss".into());
     }
+    // A popup that cannot ring must close so the page can ring instead.
+    let silent_id = "smoke-call-silent";
+    if !show_call_popup(
+        app,
+        silent_id,
+        "call:smoke-silent",
+        "Incoming call",
+        "Silent popup test",
+        false,
+    ) {
+        return Err("silent popup did not start".into());
+    }
+    if confirm_call_popup_ringing(app, silent_id).await {
+        return Err("a silent popup was reported as ringing".into());
+    }
+    if popup_label_for(app, silent_id).is_some() {
+        return Err("silent popup stayed open after confirmation failed".into());
+    }
+    println!("call popup silent fallback=ok");
+    // A popup that crashes or is closed before it rings must also fall back.
+    let lost_id = "smoke-call-lost";
+    if !show_call_popup(
+        app,
+        lost_id,
+        "call:smoke-lost",
+        "Incoming call",
+        "Lost popup test",
+        false,
+    ) {
+        return Err("lost popup did not start".into());
+    }
+    let lost_label =
+        popup_label_for(app, lost_id).ok_or_else(|| "lost popup window missing".to_string())?;
+    if let Some(window) = app.get_webview_window(&lost_label) {
+        let _ = window.close();
+    }
+    if confirm_call_popup_ringing(app, lost_id).await {
+        return Err("unexpected popup close was treated as ringing".into());
+    }
+    let closed_lost = wait_call_popup_closed(app, &lost_label).await;
+    if !closed_lost {
+        return Err("lost popup stayed open after confirmation failed".into());
+    }
+    println!("call popup unexpected close fallback=ok");
     println!("call popup smoke ok");
     Ok(())
 }
@@ -2166,7 +2311,7 @@ async fn run_tray_alert_smoke(app: &tauri::AppHandle) -> Result<(), String> {
     let popup = app
         .get_webview_window(&label)
         .ok_or_else(|| "tray call popup missing".to_string())?;
-    let ringing = wait_popup_ringing(&popup).await;
+    let ringing = wait_popup_ringing(&popup, Duration::from_secs(4)).await;
     let hidden = app
         .get_webview_window("main")
         .is_some_and(|window| !window.is_visible().unwrap_or(true));
@@ -2694,11 +2839,19 @@ pub fn run() {
                 }
                 tauri::WindowEvent::Destroyed if label.starts_with("call-popup-") => {
                     let state = app.state::<DesktopState>();
-                    state
-                        .popups
-                        .lock()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner())
-                        .retain(|entry| entry.label != label);
+                    let closed_id = {
+                        let mut popups = state
+                            .popups
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        popups
+                            .iter()
+                            .position(|entry| entry.label == label)
+                            .map(|index| popups.remove(index).id)
+                    };
+                    if let Some(id) = closed_id {
+                        remember_popup_close(app, &id, false);
+                    }
                     layout_call_popups(app);
                 }
                 _ => {}

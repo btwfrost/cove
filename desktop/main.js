@@ -577,10 +577,11 @@ function layoutCallPopups() {
   }
 }
 
-function closeCallPopup(id) {
+function closeCallPopup(id, unexpected = false) {
   const key = String(id);
   const entry = callPopups.get(key);
   if (!entry) return;
+  entry.unexpected = unexpected;
   callPopups.delete(key);
   clearTimeout(entry.timer);
   if (entry.win && !entry.win.isDestroyed()) entry.win.close();
@@ -656,6 +657,8 @@ function showCallPopup(payload) {
   win.on('closed', () => {
     const entry = callPopups.get(id);
     if (entry && entry.win === win) {
+      // Closed outside the normal Accept, Decline, Dismiss or end path.
+      entry.unexpected = true;
       callPopups.delete(id);
       clearTimeout(entry.timer);
       layoutCallPopups();
@@ -665,7 +668,7 @@ function showCallPopup(payload) {
   // This longer lifetime is only the fallback for a closed renderer.
   const timer = setTimeout(() => closeCallPopup(id), 45_000);
   timer.unref?.();
-  callPopups.set(id, { win, timer, tag });
+  callPopups.set(id, { win, timer, tag, unexpected: false });
   void win.loadFile(localFile('call-popup.html'), {
     query: { title, body, ring: ring ? '1' : '0' },
   });
@@ -717,6 +720,43 @@ async function waitFor(check, timeoutMs = 10_000, stepMs = 50) {
     }
     await new Promise((resolve) => setTimeout(resolve, stepMs));
   }
+  return false;
+}
+
+/**
+ * Waits until a call popup reports that its ringtone is actually playing.
+ * A popup that cannot play sound is closed, so the page can ring instead.
+ */
+async function confirmCallPopupRinging(id, timeoutMs = 2500) {
+  const key = String(id);
+  const entry = callPopups.get(key);
+  if (!entry || !entry.win) return false;
+  if (entry.win.isDestroyed()) return !entry.unexpected;
+  const win = entry.win;
+  let state = '';
+  const end = Date.now() + timeoutMs;
+  while (Date.now() < end) {
+    // Accept, Decline, Dismiss and call end close the popup on purpose. Any
+    // other close means the ringtone never started, so the page must ring.
+    if (win.isDestroyed() || callPopups.get(key) !== entry) return !entry.unexpected;
+    try {
+      // Do not let a closing page hold the check past its timeout.
+      const read = win.webContents
+        .executeJavaScript("document.documentElement.dataset.ringing || ''")
+        .catch(() => '');
+      const empty = new Promise((resolve) => setTimeout(() => resolve(''), 250));
+      state = String(await Promise.race([read, empty]));
+      if (win.isDestroyed() || callPopups.get(key) !== entry) return !entry.unexpected;
+      if (state === 'on') return true;
+      if (state === 'blocked' || state === 'unsupported' || state === 'off') break;
+    } catch {
+      /* the popup is still loading */
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  if (win.isDestroyed() || callPopups.get(key) !== entry) return !entry.unexpected;
+  logUpdate(`call popup ring not playing: ${state || 'unknown'}`);
+  if (callPopups.get(key) === entry) closeCallPopup(key);
   return false;
 }
 
@@ -783,8 +823,47 @@ async function runCallPopupSmoke() {
     console.log(
       `call popup visible=${metrics.visible} onTop=${metrics.onTop} onScreen=${metrics.onScreen} ringing=${metrics.ringing} text=${JSON.stringify(metrics.text)}`,
     );
+    const confirmed = await confirmCallPopupRinging(id, 2500);
+    if (!confirmed) throw new Error('call popup ring was not confirmed');
+    console.log('call popup ring confirmed=true');
     const closed = await closeCallPopupOnDismiss(win, id, 'call popup');
     console.log(`call popup closed=${closed} ms=${Date.now() - started}`);
+    // A popup that cannot ring must close so the page can ring instead.
+    const silentId = 'smoke-call-silent';
+    if (
+      !showCallPopup({
+        id: silentId,
+        title: 'Incoming call',
+        body: 'Silent popup test',
+        tag: 'call:smoke-silent',
+        ring: false,
+      })
+    ) {
+      throw new Error('silent popup did not start');
+    }
+    const silentConfirmed = await confirmCallPopupRinging(silentId, 2500);
+    if (silentConfirmed) throw new Error('a silent popup was reported as ringing');
+    if (callPopups.has(silentId)) throw new Error('silent popup stayed open after confirmation failed');
+    console.log('call popup silent fallback=ok');
+    // A popup that crashes or is closed before it rings must also fall back.
+    const lostId = 'smoke-call-lost';
+    if (
+      !showCallPopup({
+        id: lostId,
+        title: 'Incoming call',
+        body: 'Lost popup test',
+        tag: 'call:smoke-lost',
+        ring: false,
+      })
+    ) {
+      throw new Error('lost popup did not start');
+    }
+    const lostEntry = callPopups.get(lostId);
+    if (!lostEntry || !lostEntry.win) throw new Error('lost popup window missing');
+    lostEntry.win.close();
+    const lostConfirmed = await confirmCallPopupRinging(lostId, 2500);
+    if (lostConfirmed) throw new Error('unexpected popup close was treated as ringing');
+    console.log('call popup unexpected close fallback=ok');
     console.log('call popup smoke ok');
     finishSmoke(0);
   } catch (error) {
@@ -921,13 +1000,18 @@ async function runTrayAlertSmoke() {
 }
 
 function registerNotifyBridge() {
-  ipcMain.handle('cove:notify', (event, payload) => {
+  ipcMain.handle('cove:notify', async (event, payload) => {
     // Only the signed-in app window may ask for a system notice.
     if (!isMainSender(event)) {
       return false;
     }
     try {
-      return showDesktopNotice(payload);
+      const shown = showDesktopNotice(payload);
+      if (!shown) return false;
+      if (payload?.kind !== 'call' || payload?.ring === false) return true;
+      const id = String(payload?.id ?? '').slice(0, 80);
+      if (!id) return true;
+      return await confirmCallPopupRinging(id);
     } catch (error) {
       logUpdate(`notice failed: ${error.message}`);
       return false;

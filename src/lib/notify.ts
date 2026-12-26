@@ -62,6 +62,35 @@ export function desktopRingsCalls(): boolean {
   return desktopBridge()?.ringsCalls === true;
 }
 
+// The page ringtone is the fallback when the shell cannot open its call popup.
+// Failures are kept per call, so one failed popup never silences another call.
+const desktopCallFailed = new Set<string>();
+const desktopCallAttempts = new Map<string, number>();
+const desktopCallListeners = new Set<() => void>();
+
+function desktopCallChanged() {
+  for (const listener of [...desktopCallListeners]) {
+    try {
+      listener();
+    } catch {
+      /* a listener that is gone must not block the others */
+    }
+  }
+}
+
+/** True while the latest desktop notice for this call tag was accepted by the shell. */
+export function desktopCallRings(tag = ''): boolean {
+  return tag ? !desktopCallFailed.has(tag) : desktopCallFailed.size === 0;
+}
+
+/** Lets the call ringer switch to its own ringtone when the popup fails. */
+export function subscribeDesktopCallRing(listener: () => void): () => void {
+  desktopCallListeners.add(listener);
+  return () => {
+    desktopCallListeners.delete(listener);
+  };
+}
+
 export function setNotifyEnabled(next: boolean) {
   enabled = next;
   try {
@@ -209,6 +238,21 @@ function desktopNotice(
       timer,
     });
   }
+  const callKey =
+    options.kind === 'call' ? String(options.tag || id).slice(0, 80) : '';
+  const callAttempt = callKey ? (desktopCallAttempts.get(callKey) ?? 0) + 1 : 0;
+  if (callKey) {
+    desktopCallAttempts.set(callKey, callAttempt);
+    // A new ring for the same call gets a fresh chance to use the shell popup,
+    // even if the earlier popup for it failed.
+    if (desktopCallFailed.delete(callKey)) desktopCallChanged();
+  }
+  const markFailed = () => {
+    if (!callKey || desktopCallAttempts.get(callKey) !== callAttempt) return;
+    if (desktopCallFailed.has(callKey)) return;
+    desktopCallFailed.add(callKey);
+    desktopCallChanged();
+  };
   try {
     const result = bridge.notify({
       id,
@@ -218,17 +262,25 @@ function desktopNotice(
       ...(options.tag ? { tag: options.tag.slice(0, 80) } : {}),
       ...(typeof options.ring === 'boolean' ? { ring: options.ring } : {}),
     });
-    if (result === false) return false;
+    if (result === false) {
+      markFailed();
+      return false;
+    }
     if (result && typeof (result as Promise<boolean>).then === 'function') {
       // A shell without notice support falls back to the page notice below.
-      void (result as Promise<boolean>)
-        .then((shown) => {
-          if (!shown) webNotice(title, body, onClick, options.force === true);
-        })
-        .catch(() => undefined);
+      const failed = () => {
+        // A late answer for a popup that a newer ring already replaced is ignored.
+        if (callKey && desktopCallAttempts.get(callKey) !== callAttempt) return;
+        markFailed();
+        webNotice(title, body, onClick, options.force === true);
+      };
+      void (result as Promise<boolean>).then((shown) => {
+        if (!shown) failed();
+      }, failed);
     }
     return true;
   } catch {
+    markFailed();
     return false;
   }
 }
