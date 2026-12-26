@@ -115,14 +115,25 @@ with the default production feed to download and verify the signed `1.0.34`
 update, install it in place, and reopen once as `1.0.34`; the restarted app then
 logged the production feed as current. The updater starts installers with
 `/S /UPDATE /R`, and the NSIS hook restarts the app after silent updates from
-`1.0.33` and older. A fresh silent install stays closed. In-place updates to
-`1.0.38` and Rust `1.0.36` were not exercised in this round. Before this patch,
-installed Cove 1.0.36 and Cove Rust Preview 1.0.34 placed a real production
-direct call with the Turtle Beach headset: the Rust call popup rang
-(`ringing=on`) and closed on Accept, both apps reached the connected call UI,
-remote audio played, RTP flowed in both directions, and Leave cleared both
-call bars. A clean Windows VM test was not run because no VM software or usable
-Windows image is available on the host.
+`1.0.33` and older. A fresh silent install stays closed. On 26 December 2026,
+installed published Cove 1.0.37 found and downloaded 1.0.38 from the production
+feed, installed it in place after **Restart now**, and reopened as 1.0.38.
+Installed published Cove Rust Preview 1.0.35 found and downloaded 1.0.36,
+verified its signature, installed it in place after **Restart now**, and
+reopened as 1.0.36; the restarted app logged the production feed as current.
+Installed Cove 1.0.38 and Cove Rust Preview 1.0.36 then signed in as two
+temporary production accounts and made two direct production calls. The Rust
+call popup rang (`ringing=on`) and closed on Accept in both calls, both apps
+reached the connected call bar, RTP flowed in both directions, and Leave from
+Cove 1.0.38 and Leave from Rust 1.0.36 each cleared both call bars. The first
+call used the default Turtle Beach headset devices. The physical microphone
+returned zero samples even though Windows showed its endpoints unmuted, so
+real microphone audio could not be confirmed. Test tones supplied as the
+capture input in both apps reached both remote streams (mean RMS 0.26, peak
+0.38 on each side; 368 RTP packets each way), confirming decoded audio in both
+directions. The temporary accounts were deleted. A clean Windows VM test was
+not run because no VM software or usable Windows image is available on the
+host.
 
 Earlier Rust release: `v1.0.21` is a separate pre-release at
 <https://github.com/btwfrost/cove/releases/tag/v1.0.21> with

@@ -141,15 +141,23 @@ cleanup that uses the finish time for `room_finished` and protects newer seats.
 The published `1.0.23` to `1.0.24` rolling update, installed smoke checks and
 clean uninstall passed on 25 December 2026. The `1.0.33` rolling installer was
 published and fresh-installed on 26 December 2026, and production calls with
-Electron `1.0.36` passed popup ringtone confirmation and two-way audio.
-Installed published `1.0.33` updated from the production feed to the signed
-`1.0.34` build, installed it in place and reopened once as `1.0.34`. On
-26 December 2026, installed `1.0.34` and Electron `1.0.36` made a real
-production direct call: the popup rang and closed on Accept, both sides
-connected, RTP flowed both ways and Leave cleared both call bars. Release run
-51948588343 published `1.0.36` to `rust-v1.0.36` and `rust-latest`. A clean-VM
-test remains blocked, and in-place updates to `1.0.38`/Rust `1.0.36` were not
-exercised this round.
+Electron `1.0.36` passed popup ringtone confirmation and RTP in both
+directions. Installed published `1.0.33` updated from the production feed to
+the signed `1.0.34` build, installed it in place and reopened once as `1.0.34`.
+On 26 December 2026, installed published `1.0.35` found and downloaded `1.0.36`
+from the production feed, verified its signature, installed it in place after
+**Restart now**, and reopened as `1.0.36`; the restarted app logged the feed as
+current. Installed published Cove `1.0.37` also found and downloaded `1.0.38`,
+installed it after **Restart now**, and reopened as `1.0.38`. On
+26 December 2026, installed Electron `1.0.38` and Rust `1.0.36` made two
+production direct calls: the native call popup rang (`ringing=on`) and closed
+on Accept each time, both sides connected, RTP flowed both ways, and Leave from
+Electron and from Rust each cleared both call bars. The physical microphone
+returned zero samples while Windows showed its endpoints unmuted, so real
+microphone audio was not confirmed; test tones supplied as the capture input in
+both apps reached both remote streams (mean RMS 0.26, peak 0.38 on each side),
+confirming decoded audio both ways. Release run 51948588343 published `1.0.36`
+to `rust-v1.0.36` and `rust-latest`. A clean-VM test remains blocked.
 Live login to the signed-in main window passed, and a real DM call
 to the debug desktop app showed the native always-on-top call popup; Open,
 Dismiss and closing on call end were verified live. The NSIS installer
@@ -215,12 +223,18 @@ feed (`Cove-Rust-Preview-setup.exe`, 3,964,324 bytes, SHA-256
 run 51948588343 passed signing, signature/feed verification and publish; the
 downloaded versioned and rolling `.sig` files and `latest.yml` SHA-512 values
 were verified. Fly deployment 299 serves the matching web build and reports
-`rustDesktopVersion: "1.0.36"`. Installed Cove Rust Preview `1.0.34` and
-Electron `1.0.36` placed a real production direct call on 26 December 2026:
-the native call popup rang and closed on Accept, both apps connected with real
-Turtle Beach headset capture and playback, RTP flowed both ways, and Leave
-cleared both call bars. In-place updates to `1.0.38`/Rust `1.0.36` were not
-exercised in this round.
+`rustDesktopVersion: "1.0.36"`. Installed published `1.0.35` updated in place
+to `1.0.36`, and installed published Cove `1.0.37` updated in place to
+`1.0.38`; both apps reopened after **Restart now**, and the restarted Rust app
+logged the feed as current. Installed Cove Rust Preview `1.0.36` and Electron
+`1.0.38` placed two real production direct calls on 26 December 2026: the
+native call popup rang and closed on Accept each time, RTP flowed both ways,
+and Leave from Electron and from Rust each cleared both call bars. The default
+Turtle Beach headset devices were used, but the physical microphone returned
+zero samples while Windows showed the microphone endpoints unmuted, so real
+microphone audio was not confirmed; test tones supplied as the capture input in
+both apps reached both remote streams (mean RMS 0.26, peak 0.38 on each side),
+confirming decoded audio both ways.
 The manual workflow `.github/workflows/live-vendor-checks.yml` also checks the
 Rust server's own vendor paths with repository secrets. Its `rust-vendor` job
 starts a throwaway Rust server and PostgreSQL database and runs

@@ -41,18 +41,36 @@ feed. It installs beside Electron and does not replace it.
   webhook guards. Checks: Node webhook tests 2 passed, Rust webhook test
   passed, Node regressions 57 passed, Rust browser check 86 passed, and the
   earlier Rust live SFU check passed 62.
-- Real production call on 26 December 2026 (before this patch): installed
-  Electron 1.0.36 and installed Cove Rust Preview 1.0.34 signed in as two
-  temporary production accounts and placed a direct call with the real Turtle
-  Beach headset. Rust showed the incoming call card and native popup
+- In-place updates on 26 December 2026: installed published Cove 1.0.37
+  found and downloaded 1.0.38 from the production feed, installed it in place
+  after **Restart now**, and reopened as 1.0.38. Installed published Cove Rust
+  Preview 1.0.35 found and downloaded 1.0.36, verified its signature, installed
+  it in place after **Restart now**, and reopened as 1.0.36; the restarted app
+  logged the production feed as current.
+- Real production calls on 26 December 2026: installed Cove 1.0.38 and Cove
+  Rust Preview 1.0.36 signed in as two temporary production accounts and made
+  two direct calls. In both calls Rust showed the incoming call popup
+  (`ringing=on`) and Accept closed it. Both apps reached the connected call
+  bar, RTP flowed both ways, and Leave from Cove 1.0.38 (first call) and from
+  Rust 1.0.36 (second call) each cleared both call bars. The first call used
+  the default Turtle Beach headset devices. The physical microphone returned
+  zero samples even though Windows showed its endpoints unmuted, so real
+  microphone audio could not be confirmed. Test tones supplied as the capture
+  input in both apps reached both remote streams (mean RMS 0.26, peak 0.38 on
+  each side; 368 RTP packets each way), confirming decoded audio both ways.
+  The temporary accounts were deleted.
+- Earlier real production call on 26 December 2026 (before this patch):
+  installed Electron 1.0.36 and installed Cove Rust Preview 1.0.34 signed in as
+  two temporary production accounts and placed a direct call with the real
+  Turtle Beach headset. Rust showed the incoming call card and native popup
   (`ringing=on`); Accept closed the popup. Both apps showed the connected call
   UI and playing remote audio, with RTP in both directions (626 inbound,
   625–626 outbound packets per side after 12.5 s). Leave cleared both call
   bars. The temporary accounts were deleted.
-- Not repeated this round: in-place updates to `1.0.38`/Rust `1.0.36` (or from
-  `1.0.34` to `1.0.35`), clean Windows VM install/update/uninstall, and visual
-  WebView2 Turnstile confirmation. The production update path from `1.0.33` to
-  `1.0.34` passed earlier (release run 51932850307).
+- Not repeated this round: update from `1.0.34` to `1.0.35`, clean Windows VM
+  install/update/uninstall, and visual WebView2 Turnstile confirmation. The
+  production update path from `1.0.33` to `1.0.34` passed earlier (release run
+  51932850307).
 
 ## Historical: Rust Preview update (v1.0.23 and v1.0.24, 25 December 2026)
 
