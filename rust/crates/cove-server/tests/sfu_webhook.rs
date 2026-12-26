@@ -183,8 +183,11 @@ async fn sfu_webhook_checks_signature_and_cleans_up_voice_seats() {
     // A delayed SFU cleanup never evicts a seat that joined the same room
     // again after the old SFU participant or room started.
     let joined_ms = now_seconds() as u64 * 1000;
-    hub.voice()
-        .join("room-stale", "user-rejoined", Seat::voice(true, false, joined_ms));
+    hub.voice().join(
+        "room-stale",
+        "user-rejoined",
+        Seat::voice(true, false, joined_ms),
+    );
     let (tx_rejoin, mut rx_rejoin) = tokio::sync::mpsc::channel(64);
     hub.register("user-rejoined", tx_rejoin);
     let stale_left = json!({
@@ -197,10 +200,17 @@ async fn sfu_webhook_checks_signature_and_cleans_up_voice_seats() {
         },
     });
     let stale_left = serde_json::to_vec(&stale_left).unwrap();
-    let (status, _) =
-        post_webhook(&state, &stale_left, Some(&webhook_token(&stale_left, json!({})))).await;
+    let (status, _) = post_webhook(
+        &state,
+        &stale_left,
+        Some(&webhook_token(&stale_left, json!({}))),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(hub.voice().room_members("room-stale"), vec!["user-rejoined"]);
+    assert_eq!(
+        hub.voice().room_members("room-stale"),
+        vec!["user-rejoined"]
+    );
     assert!(
         rx_rejoin.try_recv().is_err(),
         "a stale leave must not tell the newer seat to leave"
@@ -221,7 +231,10 @@ async fn sfu_webhook_checks_signature_and_cleans_up_voice_seats() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(hub.voice().room_members("room-stale"), vec!["user-rejoined"]);
+    assert_eq!(
+        hub.voice().room_members("room-stale"),
+        vec!["user-rejoined"]
+    );
     assert!(
         rx_rejoin.try_recv().is_err(),
         "a stale room finish must not tell the newer seat to leave"
