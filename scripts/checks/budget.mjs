@@ -23,7 +23,9 @@ const LIMITS = {
   // 149.5 KB for the largest file; the forward picker is a lazy chunk.
   // The React SFU audio transport (server voice and stage, with mesh video
   // and fallback) measured 285.3 KB total; the largest file stayed under 155.
-  totalKb: 286,
+  // Discord-style call cards, missed-call controls and focus handling measured
+  // 287.2 KB total and 154.6 KB for the largest file.
+  totalKb: 289,
   fileKb: 155,
 };
 
