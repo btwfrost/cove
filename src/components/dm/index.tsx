@@ -321,48 +321,65 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
       ) : null}
 
       {isGroup && activeCall && !inCall && !dialing && !incomingCall ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-700 bg-tide-500/10 px-4 py-2 text-xs text-slate-200">
-          <span className="flex items-center gap-2">
-            <Phone size={14} className="text-tide-300" />
-            <span>
-              {activeCall.count === 1
-                ? '1 person is in a call in this group.'
-                : `${activeCall.count} people are in a call in this group.`}
+        <div className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#232428] px-3.5 py-3 shadow-panel sm:mx-5">
+          <span className="flex min-w-0 items-center gap-3">
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-400">
+              <Phone size={18} />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-white">Voice call in progress</span>
+              <span className="block text-xs text-slate-400">
+                {activeCall.count === 1
+                  ? '1 person is in a call in this group.'
+                  : `${activeCall.count} people are in a call in this group.`}
+              </span>
             </span>
           </span>
           <button
             type="button"
             onClick={() => void joinVoice(`dm:${dmId}`)}
-            className="rounded-[4px] bg-tide-400 px-3 py-1.5 text-[11px] font-semibold text-white transition hover:bg-tide-500"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#248046] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1a6334]"
           >
-            Join call
+            <Phone size={13} /> Join call
           </button>
         </div>
       ) : null}
 
       {missed.length > 0 ? (
-        <div className="space-y-1 border-b border-ink-700 bg-ink-850/60 px-4 py-2">
+        <div data-missed-calls className="mx-3 mt-2 space-y-1.5 sm:mx-5">
           {missed.map((entry) => (
-            <div key={entry.id} className="flex items-center gap-2 text-xs text-slate-300">
-              <PhoneMissed size={13} className="shrink-0 text-rose-400" />
-              <span className="min-w-0 flex-1 truncate">
-                {isGroup ? 'Missed group call' : 'Missed call'} from{' '}
-                <strong>{entry.caller.displayName}</strong> ·{' '}
-                {new Date(entry.createdAt).toLocaleString([], {
-                  month: 'short',
-                  day: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
+            <div
+              key={entry.id}
+              data-missed-call
+              className="flex items-center gap-2.5 rounded-xl border border-white/[0.06] bg-[#232428]/90 px-3 py-2"
+            >
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-rose-500/15 text-rose-400">
+                <PhoneMissed size={15} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-semibold text-white">
+                  {isGroup ? 'Missed group call' : 'Missed call'} from{' '}
+                  {entry.caller.displayName}
+                </span>
+                <span className="block truncate text-[11px] text-slate-400">
+                  {new Date(entry.createdAt).toLocaleString([], {
+                    month: 'short',
+                    day: 'numeric',
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                  {isGroup ? '' : ' · Voice call'}
+                </span>
               </span>
               {!inCall && !dialing && !requestPending ? (
                 <button
                   type="button"
                   onClick={() => {
                     setMissed((list) => list.filter((item) => item.id !== entry.id));
+                    void api.dismissMissedCall(dmId, entry.id).catch(() => undefined);
                     toggleCall();
                   }}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-[4px] border border-ink-600 px-2 py-1 text-[11px] font-medium text-slate-200 transition hover:border-tide-400 hover:text-white"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#248046] px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#1a6334]"
                 >
                   <Phone size={11} /> Call back
                 </button>
@@ -374,9 +391,9 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
                   setMissed((list) => list.filter((item) => item.id !== entry.id));
                   void api.dismissMissedCall(dmId, entry.id).catch(() => undefined);
                 }}
-                className="rounded p-1 text-slate-500 hover:bg-ink-700 hover:text-white"
+                className="rounded-full p-1.5 text-slate-500 transition hover:bg-white/10 hover:text-white"
               >
-                <X size={12} />
+                <X size={13} />
               </button>
             </div>
           ))}

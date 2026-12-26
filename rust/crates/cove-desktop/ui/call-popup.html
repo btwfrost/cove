@@ -29,26 +29,40 @@
         display: flex;
         flex-direction: column;
         height: 100%;
-        padding: 12px 14px;
-        gap: 2px;
+        padding: 9px 11px 10px;
+        gap: 3px;
+        background:
+          radial-gradient(circle at 12% 42%, rgba(35, 165, 90, 0.2), transparent 42%),
+          #232428;
       }
       .top {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        height: 18px;
+        height: 15px;
       }
-      .badge {
-        font-size: 10px;
-        letter-spacing: 0.18em;
-        font-weight: 700;
-        color: #8b9bff;
+      .brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 9px;
+        line-height: 1;
+        letter-spacing: 0.16em;
+        font-weight: 800;
+        color: #949ba4;
+      }
+      .dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        background: #23a55a;
+        box-shadow: 0 0 0 3px rgba(35, 165, 90, 0.16);
       }
       .close {
         border: 0;
         background: transparent;
         color: #949ba4;
-        font-size: 18px;
+        font-size: 17px;
         line-height: 1;
         cursor: pointer;
         padding: 0 4px;
@@ -58,34 +72,80 @@
         color: #fff;
         background: #35373d;
       }
+      .main {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        min-height: 0;
+        flex: 1;
+      }
+      .avatar {
+        position: relative;
+        flex: 0 0 38px;
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        background: #5865f2;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        color: #fff;
+      }
+      .avatar::before {
+        content: '';
+        position: absolute;
+        inset: -4px;
+        border-radius: 50%;
+        border: 2px solid rgba(35, 165, 90, 0.7);
+        animation: ringPulse 1.6s ease-out infinite;
+      }
+      .avatar svg {
+        width: 18px;
+        height: 18px;
+      }
+      .text {
+        min-width: 0;
+        flex: 1;
+      }
       .title {
-        margin: 2px 0 0;
-        font-size: 15px;
+        margin: 0;
+        font-size: 14px;
         font-weight: 700;
+        line-height: 1.2;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
       }
       .body {
-        margin: 0;
-        font-size: 13px;
-        color: #c8ccd2;
+        margin: 2px 0 0;
+        font-size: 12px;
+        color: #b5bac1;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
       .actions {
-        margin-top: auto;
         display: flex;
+        align-items: center;
         justify-content: flex-end;
-        gap: 8px;
+        gap: 6px;
       }
       .actions button {
         border: 0;
-        border-radius: 6px;
+        border-radius: 999px;
         color: #fff;
         font: inherit;
         font-size: 12px;
-        font-weight: 600;
-        padding: 6px 16px;
+        font-weight: 700;
+        padding: 6px 12px;
         cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+      }
+      .actions button svg {
+        width: 13px;
+        height: 13px;
       }
       .decline {
         background: #da373c;
@@ -99,19 +159,51 @@
       .accept:hover {
         background: #1a6334;
       }
+      @keyframes ringPulse {
+        0% {
+          transform: scale(0.96);
+          opacity: 0.9;
+        }
+        70% {
+          transform: scale(1.2);
+          opacity: 0;
+        }
+        100% {
+          opacity: 0;
+        }
+      }
     </style>
   </head>
   <body>
     <main class="card">
       <div class="top">
-        <span class="badge">COVE</span>
+        <span class="brand"><span class="dot"></span>COVE · VOICE</span>
         <button id="dismiss" class="close" type="button" aria-label="Dismiss">×</button>
       </div>
-      <p id="title" class="title">Incoming call</p>
-      <p id="body" class="body"></p>
+      <div class="main">
+        <span class="avatar" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+          </svg>
+        </span>
+        <div class="text">
+          <p id="title" class="title">Incoming call</p>
+          <p id="body" class="body"></p>
+        </div>
+      </div>
       <div class="actions">
-        <button id="decline" class="decline" type="button">Decline</button>
-        <button id="accept" class="accept" type="button">Accept</button>
+        <button id="decline" class="decline" type="button" aria-label="Decline">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67M2 2l20 20M5.35 5.35A19.8 19.8 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91" />
+          </svg>
+          Decline
+        </button>
+        <button id="accept" class="accept" type="button" aria-label="Accept">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
+          </svg>
+          Accept
+        </button>
       </div>
     </main>
     <script>

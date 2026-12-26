@@ -180,6 +180,8 @@ async function makeAccount(browser, name) {
     call_g1: 'Call G1',
     call_g2: 'Call G2',
     call_g3: 'Call G3',
+    call_m1: 'Call M1',
+    call_m2: 'Call M2',
   };
   const registered = await api(context, 'POST', '/api/auth/register', {
     username,
@@ -311,6 +313,8 @@ let b = null;
 let g1 = null;
 let g2 = null;
 let g3 = null;
+let m1 = null;
+let m2 = null;
 try {
   const config = await fetch(`${BASE}/api/config`);
   note(config.ok, 'the server answers', `${BASE}`);
@@ -356,13 +360,31 @@ try {
   }, 10000);
   note(callerRinging, 'the caller sees Ringing before the other side answers');
   const ringing = await until(
-    async () => (await b.page.getByRole('button', { name: 'Join', exact: true }).count()) > 0,
+    async () => (await b.page.getByRole('button', { name: 'Accept', exact: true }).count()) > 0,
     20000,
   );
   note(ringing, 'the other side rings');
   if (!ringing) throw new Error('no ring');
   const ringCardsInThread = await b.page.locator('text=Call A is calling').count();
   note(ringCardsInThread === 1, 'the open conversation shows one ring card', String(ringCardsInThread));
+  const ringCardControls =
+    (await b.page.locator('[data-call-incoming]').count()) === 1 &&
+    (await b.page.locator('[data-call-incoming]').getByRole('button', { name: 'Decline', exact: true }).count()) === 1 &&
+    (await b.page.locator('[data-call-incoming]').getByRole('button', { name: 'Accept', exact: true }).count()) === 1;
+  note(ringCardControls, 'the Discord-style incoming card has Decline and Accept');
+  const ringFocusInThread = await until(
+    async () =>
+      await b.page.evaluate(() => {
+        const active = document.activeElement;
+        return (
+          active instanceof HTMLElement &&
+          active.getAttribute('aria-label') === 'Accept' &&
+          Boolean(active.closest('[data-call-incoming]'))
+        );
+      }),
+    3000,
+  );
+  note(ringFocusInThread, 'the incoming call takes keyboard focus on Accept');
   const ringNotice = await until(
     async () =>
       (await b.page.evaluate(() => window.__notices)).some(
@@ -388,12 +410,25 @@ try {
     10000,
   );
   note(floatingRing, 'the ringer shows on another view');
+  const ringFocusInDialog = await until(
+    async () =>
+      await b.page.evaluate(() => {
+        const active = document.activeElement;
+        return (
+          active instanceof HTMLElement &&
+          active.getAttribute('aria-label') === 'Accept' &&
+          Boolean(active.closest('[data-call-incoming]'))
+        );
+      }),
+    3000,
+  );
+  note(ringFocusInDialog, 'the floating ringer keeps keyboard focus inside the dialog');
   await b.page.screenshot({ path: path.join(results, 'incoming-ringer.png') }).catch(() => {});
   // Reload while the call still rings. The DM list snapshot must restore the
   // ring card and Join button even though the socket ring event is gone.
   await b.page.reload({ waitUntil: 'domcontentloaded' });
   const restoredRing = await until(
-    async () => (await b.page.getByRole('button', { name: 'Join', exact: true }).count()) > 0,
+    async () => (await b.page.getByRole('button', { name: 'Accept', exact: true }).count()) > 0,
     20000,
   );
   note(restoredRing, 'a reloaded person still gets the ring and can answer');
@@ -404,7 +439,7 @@ try {
   await a.page.evaluate((id) => {
     window.__dropVoiceJoinFrom = id;
   }, b.user.id);
-  await b.page.getByRole('button', { name: 'Join', exact: true }).first().click();
+  await b.page.getByRole('button', { name: 'Accept', exact: true }).first().click();
 
   const joined = await until(
     async () => (await b.page.locator('text=In a call with').count()) > 0,
@@ -586,6 +621,103 @@ try {
   }, 15000);
   note(quietAfterLeave, 'the caller left alone after the other person leaves does not ring');
 
+  /* --------------------------------------------------------- missed call */
+
+  m1 = await makeAccount(browser, 'call_m1');
+  m2 = await makeAccount(browser, 'call_m2');
+  const missedFriendAsk = await api(m1.context, 'POST', '/api/friends/request', { username: m2.username });
+  const missedFriendYes = await api(m2.context, 'POST', '/api/friends/accept', { userId: m1.user.id });
+  note(missedFriendAsk.status === 201 && missedFriendYes.status === 200, 'missed-call accounts are friends');
+  const missedDm = await api(m1.context, 'POST', '/api/dms', { userId: m2.user.id });
+  const missedDmId = missedDm.body?.dm?.id ?? missedDm.body?.id;
+  note(missedDm.status === 201 && Boolean(missedDmId), 'missed-call conversation opened');
+  if (!missedDmId) throw new Error('no missed-call dm id');
+  for (const side of [m1, m2]) {
+    await side.page.goto(`${BASE}/dm/${missedDmId}`, { waitUntil: 'domcontentloaded' });
+    await side.page.locator('[title="Call"]').first().waitFor({ timeout: 20000 });
+  }
+  await m1.page.locator('[title="Call"]').first().click();
+  const m2Rang = await until(
+    async () => (await m2.page.getByRole('button', { name: 'Decline', exact: true }).count()) > 0,
+    20000,
+  );
+  note(m2Rang, 'the second person rings for the missed-call test');
+  if (!m2Rang) throw new Error('missed-call ring did not show');
+  const missedFocus = await until(
+    async () =>
+      await m2.page.evaluate(() => {
+        const active = document.activeElement;
+        return (
+          active instanceof HTMLElement &&
+          active.getAttribute('aria-label') === 'Accept' &&
+          Boolean(active.closest('[data-call-incoming]'))
+        );
+      }),
+    3000,
+  );
+  note(missedFocus, 'the incoming call focuses Accept for keyboard users');
+  await m2.page.screenshot({ path: path.join(results, 'incoming-discord-card.png') }).catch(() => {});
+  await m2.page.keyboard.press('Escape');
+  const missedCard = await until(async () => {
+    const text = await m2.page.locator('[data-missed-call]').first().innerText().catch(() => '');
+    return text.includes('Missed call from Call M1');
+  }, 15000);
+  note(missedCard, 'Escape declines the call and adds a Discord-style missed-call card');
+  const missedControls =
+    (await m2.page.locator('[data-missed-call]').getByRole('button', { name: 'Call back', exact: true }).count()) > 0 &&
+    (await m2.page.getByRole('button', { name: 'Dismiss missed call', exact: true }).count()) > 0;
+  note(missedControls, 'the missed-call card has Call back and Dismiss');
+  const callerEnded = await until(
+    async () =>
+      (await m1.page.locator('[title="Call"]').count()) > 0 &&
+      (await m1.page.locator('[data-call-bar]').count()) === 0,
+    15000,
+  );
+  note(callerEnded, 'the caller call ends after the decline');
+  await m2.page.screenshot({ path: path.join(results, 'missed-call-card.png') }).catch(() => {});
+  await m2.page.reload({ waitUntil: 'domcontentloaded' });
+  await m2.page.locator('[title="Call"]').first().waitFor({ timeout: 20000 });
+  const missedPersists = await until(
+    async () =>
+      (await m2.page.locator('[data-missed-call]').first().innerText().catch(() => '')).includes(
+        'Missed call from Call M1',
+      ),
+    15000,
+  );
+  note(missedPersists, 'the missed-call card stays after a reload');
+  await m2.page.locator('[data-missed-call]').getByRole('button', { name: 'Call back', exact: true }).click();
+  const missedCleared = await until(async () => {
+    const list = await api(m2.context, 'GET', `/api/dms/${missedDmId}/missed`);
+    return list.status === 200 && (list.body?.missed ?? []).every((item) => item.caller?.displayName !== 'Call M1');
+  }, 10000);
+  note(missedCleared, 'Call back clears the missed call on the server');
+  const callbackRang = await until(
+    async () => (await m1.page.getByRole('button', { name: 'Decline', exact: true }).count()) > 0,
+    20000,
+  );
+  note(callbackRang, 'Call back starts a new call and rings the other person');
+  if (callbackRang) await m1.page.getByRole('button', { name: 'Decline', exact: true }).click();
+  const backMissed = await until(
+    async () =>
+      (await m1.page.locator('[data-missed-call]').first().innerText().catch(() => '')).includes(
+        'Missed call from Call M2',
+      ),
+    15000,
+  );
+  note(backMissed, 'the declined call back leaves a missed-call card for the caller');
+  if (backMissed) {
+    await m1.page.getByRole('button', { name: 'Dismiss missed call', exact: true }).first().click();
+    const dismissed = await until(
+      async () => (await m1.page.locator('[data-missed-call]').count()) === 0,
+      5000,
+    );
+    note(dismissed, 'Dismiss removes the missed-call card');
+    await m1.page.reload({ waitUntil: 'domcontentloaded' });
+    await m1.page.locator('[title="Call"]').first().waitFor({ timeout: 20000 });
+    await wait(600);
+    note((await m1.page.locator('[data-missed-call]').count()) === 0, 'a dismissed missed call stays gone after a reload');
+  }
+
   /* --------------------------------------------------------- group call */
 
   g1 = await makeAccount(browser, 'call_g1');
@@ -645,7 +777,7 @@ try {
   );
   note(g1Connected, 'the caller sees the group call answer');
 
-  await g3.page.getByRole('button', { name: 'Join', exact: true }).first().click();
+  await g3.page.getByRole('button', { name: 'Accept', exact: true }).first().click();
   const g3Joined = await until(
     async () => (await g3.page.locator(`text=In ${groupName} call`).count()) > 0,
     20000,
@@ -708,7 +840,7 @@ try {
 } catch (error) {
   failures += 1;
   console.error('error:', error.message);
-  for (const [name, side] of [['a', a], ['b', b], ['g1', g1], ['g2', g2], ['g3', g3]]) {
+  for (const [name, side] of [['a', a], ['b', b], ['g1', g1], ['g2', g2], ['g3', g3], ['m1', m1], ['m2', m2]]) {
     if (side) {
       await side.page
         .screenshot({ path: path.join(results, `error-${name}.png`) })
@@ -719,6 +851,8 @@ try {
   await cleanup(g1);
   await cleanup(g2);
   await cleanup(g3);
+  await cleanup(m1);
+  await cleanup(m2);
   await cleanup(a);
   await cleanup(b);
   await browser.close();

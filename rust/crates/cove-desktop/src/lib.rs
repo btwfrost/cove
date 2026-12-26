@@ -40,15 +40,46 @@ pub const CALL_POPUP_HTML: &str = "call-popup.html";
 pub const LOGIN_HTML: &str = "login.html";
 pub const SPLASH_HTML: &str = "splash.html";
 
-pub const MAIN_WIDTH: f64 = 1280.0;
-pub const MAIN_HEIGHT: f64 = 832.0;
-pub const MAIN_MIN_WIDTH: f64 = 980.0;
-pub const MAIN_MIN_HEIGHT: f64 = 640.0;
+pub const MAIN_WIDTH: f64 = 1120.0;
+pub const MAIN_HEIGHT: f64 = 720.0;
+pub const MAIN_MIN_WIDTH: f64 = 860.0;
+pub const MAIN_MIN_HEIGHT: f64 = 560.0;
 pub const LOGIN_WIDTH: f64 = 980.0;
 pub const LOGIN_HEIGHT: f64 = 740.0;
 pub const LOGIN_MIN_WIDTH: f64 = 420.0;
 pub const LOGIN_MIN_HEIGHT: f64 = 560.0;
 pub const WINDOW_BACKGROUND: (u8, u8, u8, u8) = (0x1e, 0x1f, 0x22, 0xff);
+
+/// Fits a first-start window inside the monitor work area. A window never
+/// takes more than 90 percent of the screen, and leaves a margin around it.
+/// This keeps the Rust Preview usable on a small laptop screen.
+pub fn fit_window_to_work_area(
+    desired: (f64, f64),
+    min: (f64, f64),
+    work_area: (f64, f64),
+) -> (f64, f64) {
+    const MARGIN: f64 = 24.0;
+    let max_width = (work_area.0 - MARGIN * 2.0).max(min.0);
+    let max_height = (work_area.1 - MARGIN * 2.0).max(min.1);
+    let cap_width = (work_area.0 * 0.9).min(max_width).max(min.0);
+    let cap_height = (work_area.1 * 0.9).min(max_height).max(min.1);
+    (
+        desired.0.min(cap_width).max(min.0),
+        desired.1.min(cap_height).max(min.1),
+    )
+}
+
+/// Centers a window inside a monitor work area, in logical pixels.
+pub fn center_window_in_work_area(
+    work_pos: (f64, f64),
+    work_size: (f64, f64),
+    window: (f64, f64),
+) -> (f64, f64) {
+    (
+        work_pos.0 + (work_size.0 - window.0).max(0.0) / 2.0,
+        work_pos.1 + (work_size.1 - window.1).max(0.0) / 2.0,
+    )
+}
 
 #[cfg(all(windows, feature = "gui"))]
 pub mod app;
@@ -1210,7 +1241,7 @@ mod tests {
         assert_eq!(cfg.site, "https://covevoice.com");
         assert_eq!(cfg.origin, "https://covevoice.com");
         assert_eq!(cfg.app_url(), "https://covevoice.com/app");
-        assert_eq!(cfg.user_agent(), "CoveDesktop/1.0.30");
+        assert_eq!(cfg.user_agent(), "CoveDesktop/1.0.32");
 
         let local = config(Some("http://127.0.0.1:8787/"), &["--hidden"]);
         assert_eq!(local.site, "http://127.0.0.1:8787");
@@ -1486,6 +1517,29 @@ mod tests {
         }
         assert!(!permission_allowed(true, "geolocation"));
         assert!(!permission_allowed(true, "clipboard-read"));
+    }
+
+    #[test]
+    fn first_start_window_fits_a_small_screen() {
+        // A 1366x768 laptop with the taskbar leaves about 1366x728 logical px.
+        let fitted = fit_window_to_work_area((1120.0, 720.0), (980.0, 640.0), (1366.0, 728.0));
+        assert!(fitted.0 <= 1366.0 && fitted.1 <= 728.0, "{fitted:?}");
+        assert!(fitted.0 <= 1229.4 && fitted.1 <= 655.2, "{fitted:?}");
+        assert_eq!(fitted.0, 1120.0);
+        assert_eq!(fitted.1, 655.2);
+        // A 1366x768 screen at 125% scaling has about 1092x582 logical px.
+        let scaled = fit_window_to_work_area((1120.0, 720.0), (860.0, 560.0), (1092.0, 582.0));
+        assert!(scaled.0 <= 1092.0 && scaled.1 <= 582.0, "{scaled:?}");
+        assert!((scaled.0 - 982.8).abs() < 0.01, "{scaled:?}");
+        assert!((scaled.1 - 560.0).abs() < 0.01, "{scaled:?}");
+        // A large 4K screen keeps the smaller default instead of stretching.
+        let large = fit_window_to_work_area((1120.0, 720.0), (860.0, 560.0), (2194.0, 1234.0));
+        assert_eq!(large, (1120.0, 720.0));
+        // The window is centered inside the work area.
+        let position = center_window_in_work_area((0.0, 0.0), (1366.0, 728.0), fitted);
+        assert!(position.0 >= 0.0 && position.1 >= 0.0);
+        assert!(position.0 + fitted.0 <= 1366.0);
+        assert!(position.1 + fitted.1 <= 728.0);
     }
 
     #[test]

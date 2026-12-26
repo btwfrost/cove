@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.32
+
+### Cove for Windows 1.0.31 and Cove Rust Preview 1.0.32
+
+- **Discord-style calling UI:** Incoming calls now use a ringing card or dialog with the caller avatar, a pulsing green ring, Decline and Accept. Active calls use a centered voice stage with a connected badge, avatar, timer and round mute, screen, camera and leave controls. The call dock and missed-call cards use the same dark Discord palette, with a green Call back button.
+- **Missed calls:** Declining an incoming call adds a missed-call card with Call back and Dismiss. Call back starts a new call and clears the missed call on the server, so it stays gone after a reload. A dismissed missed call also stays gone. `check:call` now covers the incoming card controls, focus and Escape decline, missed-call card, Call back clearing and dismiss flow.
+- **Incoming call focus:** The ringing card and the floating incoming call dialog take keyboard focus on Accept, keep Tab inside the dialog, and decline on Escape.
+- **Cove Rust Preview 1.0.32** opens at a smaller 1120x720 first-start window and fits both the main and sign-in windows inside the primary monitor work area, including scaled laptop screens, so they no longer open larger than the display. The main window minimum is now 860x560 and the window is centered in the work area.
+- **Cove for Windows 1.0.31** and **Cove Rust Preview 1.0.32** include the new calling UI and missed-call cards from the shared web app. The download page now offers the new Windows installer.
+
 ## 1.0.31
 
 ### Cove for Windows 1.0.29 and Cove Rust Preview 1.0.30

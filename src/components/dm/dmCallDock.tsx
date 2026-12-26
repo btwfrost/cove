@@ -25,8 +25,9 @@ import { callTime, dmAvatarMember, dmTitle } from './shared';
 const NO_ROOM: { userId: string; muted: boolean; deafened: boolean }[] = [];
 
 /**
- * Keeps a one-to-one call in sight when the conversation is not on screen.
- * The DM thread shows the full call bar itself, so this card stays away there.
+ * Keeps a call in sight when the conversation is not on screen, in the same
+ * Discord-style voice panel as the thread. The thread shows its own call
+ * stage, so this card stays away there.
  */
 export function DmCallDock() {
   const voice = useApp((state) => state.voice);
@@ -77,28 +78,42 @@ export function DmCallDock() {
   const nameFor = (userId: string) =>
     dm.members?.find((member) => member.id === userId)?.displayName ??
     (!isGroup ? dm.peer?.displayName : null);
+  const round =
+    'flex h-9 w-9 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-40';
 
   return (
-    <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-[60] w-[min(330px,calc(100vw-2rem))] overflow-hidden rounded-lg border border-ink-650 bg-ink-850/95 shadow-panel backdrop-blur md:bottom-4">
+    <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-[60] w-[min(320px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-white/10 bg-[#232428]/95 shadow-panel backdrop-blur md:bottom-4">
+      <div className="flex items-center gap-2 bg-[#1e1f22]/90 px-3 py-2 text-[11px] font-bold uppercase tracking-[0.12em] text-emerald-400">
+        <span
+          className={`h-2 w-2 rounded-full bg-emerald-400 ${ringing ? 'animate-pulse' : ''}`}
+        />
+        {ringing ? 'Calling' : 'Voice Connected'}
+      </div>
       <button
         type="button"
         onClick={() => {
           store.set({ view: 'dms' });
           setActiveDm(dmId);
         }}
-        className="flex w-full items-center gap-3 px-3 pt-3 text-left transition hover:bg-white/[0.03]"
+        className="flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-white/[0.03]"
         title="Open this conversation"
       >
-        <Avatar
-          name={isGroup ? title : (face?.displayName ?? callName)}
-          color={face?.avatarColor ?? '#5865f2'}
-          size={38}
-          src={isGroup ? null : (face?.avatarUrl ?? null)}
-          speaking={speaking}
-        />
+        <span
+          className={`relative shrink-0 rounded-full ring-2 ring-offset-2 ring-offset-[#232428] ${
+            speaking && !voice.muted ? 'ring-emerald-400' : 'ring-white/10'
+          }`}
+        >
+          <Avatar
+            name={isGroup ? title : (face?.displayName ?? callName)}
+            color={face?.avatarColor ?? '#5865f2'}
+            size={42}
+            src={isGroup ? null : (face?.avatarUrl ?? null)}
+            speaking={speaking}
+          />
+        </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-semibold text-white">{heading}</span>
-          <span className="flex items-center gap-1.5 text-[11px] text-slate-400">
+          <span className="block truncate text-sm font-bold text-white">{heading}</span>
+          <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
             {ringing ? 'Ringing…' : callTime(voice.connectedAt ? now - voice.connectedAt : 0)}
             {' · '}
             {isGroup ? 'Group call' : 'Direct message'}
@@ -107,16 +122,16 @@ export function DmCallDock() {
         </span>
       </button>
 
-      <div className="flex items-center justify-end gap-1 px-3 py-2">
+      <div className="flex items-center justify-center gap-2 border-t border-white/[0.06] bg-black/20 px-3 py-2.5">
         <button
           type="button"
           onClick={() => setMuted(!voice.muted)}
           title={voice.muted ? 'Unmute' : 'Mute'}
           aria-label={voice.muted ? 'Unmute' : 'Mute'}
-          className={`rounded-[4px] p-2 transition ${
+          className={`${round} ${
             voice.muted || voice.deafened
-              ? 'text-amber-300 hover:bg-ink-700'
-              : 'text-slate-300 hover:bg-ink-700'
+              ? 'bg-amber-400/15 text-amber-300 hover:bg-amber-400/25'
+              : 'bg-[#2b2d31] text-slate-100 hover:bg-[#383a40]'
           }`}
         >
           {voice.muted || voice.deafened ? <MicOff size={16} /> : <Mic size={16} />}
@@ -130,8 +145,10 @@ export function DmCallDock() {
           disabled={!canShare && !sharing}
           title={sharing ? 'Stop sharing' : 'Share screen'}
           aria-label={sharing ? 'Stop sharing' : 'Share screen'}
-          className={`rounded-[4px] p-2 transition disabled:cursor-not-allowed disabled:opacity-40 ${
-            sharing ? 'bg-tide-500/20 text-tide-200' : 'text-slate-300 hover:bg-ink-700'
+          className={`${round} ${
+            sharing
+              ? 'bg-emerald-500/20 text-emerald-300'
+              : 'bg-[#2b2d31] text-slate-100 hover:bg-[#383a40]'
           }`}
         >
           <MonitorUp size={16} />
@@ -145,8 +162,10 @@ export function DmCallDock() {
           disabled={voice.connecting && !camera}
           title={camera ? 'Turn the camera off' : 'Turn the camera on'}
           aria-label={camera ? 'Turn the camera off' : 'Turn the camera on'}
-          className={`rounded-[4px] p-2 transition disabled:cursor-not-allowed disabled:opacity-40 ${
-            camera ? 'bg-tide-500/20 text-tide-200' : 'text-slate-300 hover:bg-ink-700'
+          className={`${round} ${
+            camera
+              ? 'bg-emerald-500/20 text-emerald-300'
+              : 'bg-[#2b2d31] text-slate-100 hover:bg-[#383a40]'
           }`}
         >
           {camera ? <VideoOff size={16} /> : <Video size={16} />}
@@ -156,7 +175,7 @@ export function DmCallDock() {
           onClick={() => leaveVoice()}
           title="Leave call"
           aria-label="Leave call"
-          className="rounded-[4px] bg-rose-500/90 p-2 text-white transition hover:bg-rose-500"
+          className={`${round} bg-[#da373c] text-white hover:bg-[#a12828]`}
         >
           <PhoneOff size={16} />
         </button>

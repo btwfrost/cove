@@ -7,15 +7,115 @@ import { joinVoice, leaveVoice } from '../../lib/socket';
 import { soundsEnabled, startRinging, stopRinging, subscribeSounds } from '../../lib/sounds';
 import { setCallDialing } from '../../lib/voice';
 import { Avatar } from '../ui';
+import { useDialogFocus } from '../../lib/dialogFocus';
 import { dmTitle } from './shared';
 
 const NO_ROOM: { userId: string }[] = [];
 
+/** The floating incoming call dialog, with focus kept inside it. */
+function IncomingCallDialog({
+  currentId,
+  name,
+  avatarUrl,
+  avatarColor,
+  subtitle,
+  group,
+  waiting,
+  onAccept,
+  onDecline,
+}: {
+  currentId: string;
+  name: string;
+  avatarUrl?: string | null;
+  avatarColor: string;
+  subtitle: string;
+  group: boolean;
+  waiting: number;
+  onAccept: () => void;
+  onDecline: () => void;
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const acceptRef = useRef<HTMLButtonElement>(null);
+  useDialogFocus(dialogRef, {
+    onEscape: onDecline,
+    initialFocus: () => acceptRef.current,
+  });
+  return (
+    <div
+      data-call-incoming
+      data-call-id={currentId}
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+    >
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Incoming call"
+        tabIndex={-1}
+        className="w-full max-w-[400px] overflow-hidden rounded-2xl border border-white/10 bg-[#232428] shadow-2xl outline-none"
+      >
+        <div className="flex items-center justify-between bg-gradient-to-r from-emerald-500/15 via-transparent to-transparent px-4 py-3">
+          <span className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-400">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+            Incoming call
+          </span>
+          <span className="rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+            {group ? 'Group' : 'Voice'}
+          </span>
+        </div>
+        <div className="flex flex-col items-center px-5 pb-5 pt-3 text-center">
+          <span className="relative flex h-24 w-24 items-center justify-center">
+            <span className="absolute inset-0 animate-ping rounded-full bg-emerald-400/20" />
+            <span className="absolute inset-1 rounded-full border-2 border-emerald-400/50" />
+            <span className="relative rounded-full ring-2 ring-emerald-400 ring-offset-4 ring-offset-[#232428]">
+              <Avatar name={name} color={avatarColor} size={72} src={avatarUrl} />
+            </span>
+          </span>
+          <p className="mt-4 max-w-full truncate text-lg font-bold text-white">{name} is calling</p>
+          <p className="mt-1 max-w-full truncate text-sm text-slate-400">{subtitle}</p>
+          {waiting > 0 ? (
+            <p className="mt-2 text-[11px] text-slate-500">
+              {waiting} more {waiting === 1 ? 'call is' : 'calls are'} waiting
+            </p>
+          ) : null}
+          <div className="mt-5 flex w-full items-center justify-center gap-8">
+            <div className="flex w-[92px] flex-col items-center gap-1.5">
+              <button
+                type="button"
+                onClick={onDecline}
+                title="Decline"
+                aria-label="Decline"
+                className="flex h-14 w-14 items-center justify-center rounded-full bg-[#da373c] text-white shadow-lg transition hover:scale-105 hover:bg-[#a12828] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#232428]"
+              >
+                <PhoneOff size={22} />
+              </button>
+              <span className="text-xs font-medium text-slate-400">Decline</span>
+            </div>
+            <div className="flex w-[92px] flex-col items-center gap-1.5">
+              <button
+                ref={acceptRef}
+                type="button"
+                onClick={onAccept}
+                title="Accept"
+                aria-label="Accept"
+                className="flex h-14 w-14 items-center justify-center rounded-full bg-[#248046] text-white shadow-lg transition hover:scale-105 hover:bg-[#1a6334] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#232428]"
+              >
+                <Phone size={22} />
+              </button>
+              <span className="text-xs font-medium text-slate-400">Accept</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Rings for any call, not only the conversation on screen. The timer for a
  * missed call also lives here, so a call cannot ring forever in a hidden tab.
- * A small card names the caller and the conversation, with Join and Ignore,
- * wherever the person is in the app.
+ * A Discord-style incoming call dialog names the caller and the conversation,
+ * with Decline and Accept, wherever the person is in the app.
  */
 export function CallRinger() {
   const calls = useApp((state) => state.dmCalls);
@@ -145,8 +245,7 @@ export function CallRinger() {
 
   if (!currentId || !current) return null;
   // The open conversation shows its own ring banner at the top of the thread.
-  // Keep this floating card for every other view, so the Join button is not
-  // drawn twice on one screen.
+  // Keep this dialog for every other view, so Accept is not drawn twice.
   if (view === 'dms' && activeDmId === currentId) return null;
   const dm = dms.find((entry) => entry.dm.id === currentId)?.dm;
   const peer = dm?.peer;
@@ -154,56 +253,28 @@ export function CallRinger() {
   const title = dm ? dmTitle(dm, selfId) : '';
 
   return (
-    <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-[70] w-[min(330px,calc(100vw-2rem))] rounded-lg border border-ink-650 bg-ink-850/95 p-3 shadow-panel backdrop-blur md:bottom-4">
-      <div className="flex items-center gap-3">
-        <span className="relative">
-          <Avatar
-            name={current.displayName}
-            color={current.avatarColor}
-            size={40}
-            src={current.avatarUrl}
-            speaking
-          />
-          <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 animate-pulse rounded-full border-2 border-ink-850 bg-tide-400" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold text-white">{current.displayName} is calling</p>
-          <p className="truncate text-[11px] text-slate-400">
-            {isGroup && dm
-              ? `Group call · ${title}`
-              : `Direct message${peer ? ` · @${peer.username}` : ''}`}
-          </p>
-        </div>
-      </div>
-      <div className="mt-3 flex gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            askNotifyPermission();
-            setActiveDm(currentId);
-            void joinVoice(`dm:${currentId}`);
-          }}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-[4px] bg-tide-400 px-3 py-2 text-xs font-semibold text-white transition hover:bg-tide-500"
-        >
-          <Phone size={13} /> Join
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            dismissDmCall(currentId);
-            const entry = store.get().dms.find((item) => item.dm.id === currentId);
-            if (!entry?.dm.isGroup) void api.declineCall(currentId);
-          }}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-[4px] border border-ink-600 px-3 py-2 text-xs text-slate-300 transition hover:border-rose-500/50 hover:text-white"
-        >
-          <PhoneOff size={13} /> Ignore
-        </button>
-      </div>
-      {live.length > 1 ? (
-        <p className="mt-2 text-center text-[10px] text-slate-500">
-          {live.length - 1} more {live.length === 2 ? 'call is' : 'calls are'} waiting
-        </p>
-      ) : null}
-    </div>
+    <IncomingCallDialog
+      currentId={currentId}
+      name={current.displayName}
+      avatarUrl={current.avatarUrl}
+      avatarColor={current.avatarColor}
+      subtitle={
+        isGroup && dm
+          ? `Group call · ${title}`
+          : `Direct message${peer ? ` · @${peer.username}` : ''}`
+      }
+      group={isGroup}
+      waiting={live.length - 1}
+      onAccept={() => {
+        askNotifyPermission();
+        setActiveDm(currentId);
+        void joinVoice(`dm:${currentId}`);
+      }}
+      onDecline={() => {
+        dismissDmCall(currentId);
+        const entry = store.get().dms.find((item) => item.dm.id === currentId);
+        if (!entry?.dm.isGroup) void api.declineCall(currentId);
+      }}
+    />
   );
 }

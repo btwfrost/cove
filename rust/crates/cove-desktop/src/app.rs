@@ -2,15 +2,15 @@
 //! call popups, notifications, menus, permissions, splash and update staging.
 
 use crate::{
-    clean_desktop_notice, ensure_default_startup, failure_message, installer_launch_args,
-    is_cove_origin, is_http_url, log_update, login_startup_enabled, open_external,
-    parse_session_cookie, permission_allowed, plan_update, popup_position, prepare_forgot,
-    prepare_reset, prepare_sign_in, prepare_two_factor, set_login_startup, slice_utf16,
-    stage_verified_update, unix_ms, update_feed_base, DesktopConfig, SessionCookie, UpdatePlan,
-    CALL_POPUP_HEIGHT, CALL_POPUP_HTML, CALL_POPUP_LIFETIME_MS, CALL_POPUP_WIDTH, COOKIE_NAME,
-    LOGIN_HEIGHT, LOGIN_HTML, LOGIN_MIN_HEIGHT, LOGIN_MIN_WIDTH, LOGIN_WIDTH, MAIN_HEIGHT,
-    MAIN_MIN_HEIGHT, MAIN_MIN_WIDTH, MAIN_WIDTH, MAX_CALL_POPUPS, SPLASH_HTML, SPLASH_MIN_MS,
-    UPDATE_CHECK_MS, UPDATE_PUBLIC_KEY,
+    center_window_in_work_area, clean_desktop_notice, ensure_default_startup, failure_message,
+    fit_window_to_work_area, installer_launch_args, is_cove_origin, is_http_url, log_update,
+    login_startup_enabled, open_external, parse_session_cookie, permission_allowed, plan_update,
+    popup_position, prepare_forgot, prepare_reset, prepare_sign_in, prepare_two_factor,
+    set_login_startup, slice_utf16, stage_verified_update, unix_ms, update_feed_base,
+    DesktopConfig, SessionCookie, UpdatePlan, CALL_POPUP_HEIGHT, CALL_POPUP_HTML,
+    CALL_POPUP_LIFETIME_MS, CALL_POPUP_WIDTH, COOKIE_NAME, LOGIN_HEIGHT, LOGIN_HTML,
+    LOGIN_MIN_HEIGHT, LOGIN_MIN_WIDTH, LOGIN_WIDTH, MAIN_HEIGHT, MAIN_MIN_HEIGHT, MAIN_MIN_WIDTH,
+    MAIN_WIDTH, MAX_CALL_POPUPS, SPLASH_HTML, SPLASH_MIN_MS, UPDATE_CHECK_MS, UPDATE_PUBLIC_KEY,
 };
 use cookie::time::OffsetDateTime;
 use cookie::{Cookie, SameSite};
@@ -126,7 +126,7 @@ fn log_failure(app: &tauri::AppHandle, what: &str, error: &str) {
 /* ------------------------------------------------------------ injected bridges */
 
 fn desktop_bridge_script(version: &str) -> String {
-    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.30\"".into());
+    let version = serde_json::to_string(version).unwrap_or_else(|_| "\"1.0.32\"".into());
     format!(
         r#"(function () {{
   'use strict';
@@ -230,7 +230,7 @@ fn desktop_bridge_script(version: &str) -> String {
 }
 
 fn login_bridge_script(config: &DesktopConfig) -> String {
-    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.30\"".into());
+    let version = serde_json::to_string(config.version()).unwrap_or_else(|_| "\"1.0.32\"".into());
     let site = serde_json::to_string(&config.origin).unwrap_or_else(|_| "\"\"".into());
     format!(
         r#"(function () {{
@@ -463,6 +463,33 @@ fn show_main_window_only(app: &tauri::AppHandle) {
     }
 }
 
+/// The primary monitor work area in logical pixels. The first window uses
+/// this to stay inside the visible screen instead of opening off the edges.
+fn primary_work_area(app: &tauri::AppHandle) -> ((f64, f64), (f64, f64)) {
+    let monitor = app.primary_monitor().ok().flatten().or_else(|| {
+        app.available_monitors()
+            .ok()
+            .and_then(|list| list.into_iter().next())
+    });
+    match monitor {
+        Some(monitor) => {
+            let scale = monitor.scale_factor();
+            let area = monitor.work_area();
+            (
+                (
+                    area.position.x as f64 / scale,
+                    area.position.y as f64 / scale,
+                ),
+                (
+                    area.size.width as f64 / scale,
+                    area.size.height as f64 / scale,
+                ),
+            )
+        }
+        None => ((0.0, 0.0), (1280.0, 800.0)),
+    }
+}
+
 fn create_main_window(
     app: &tauri::AppHandle,
     config: &DesktopConfig,
@@ -488,10 +515,18 @@ fn create_main_window(
     let popup_handle = app.clone();
     let perm_config = config.clone();
     let script = desktop_bridge_script(config.version());
+    let (work_pos, work_size) = primary_work_area(app);
+    let window_size = fit_window_to_work_area(
+        (MAIN_WIDTH, MAIN_HEIGHT),
+        (MAIN_MIN_WIDTH, MAIN_MIN_HEIGHT),
+        work_size,
+    );
+    let window_pos = center_window_in_work_area(work_pos, work_size, window_size);
     let window = WebviewWindowBuilder::new(app, "main", initial)
         .title("Cove Rust Preview")
-        .inner_size(MAIN_WIDTH, MAIN_HEIGHT)
+        .inner_size(window_size.0, window_size.1)
         .min_inner_size(MAIN_MIN_WIDTH, MAIN_MIN_HEIGHT)
+        .position(window_pos.0, window_pos.1)
         .visible(show)
         .background_color((0x1e, 0x1f, 0x22, 0xff).into())
         // A hidden tray window must still receive call events and timers.
@@ -697,12 +732,19 @@ fn create_login_window(app: &tauri::AppHandle, config: &DesktopConfig) -> Result
         return Ok(());
     }
     let script = login_bridge_script(config);
+    let (work_pos, work_size) = primary_work_area(app);
+    let window_size = fit_window_to_work_area(
+        (LOGIN_WIDTH, LOGIN_HEIGHT),
+        (LOGIN_MIN_WIDTH, LOGIN_MIN_HEIGHT),
+        work_size,
+    );
+    let window_pos = center_window_in_work_area(work_pos, work_size, window_size);
     let window =
         WebviewWindowBuilder::new(app, "login", WebviewUrl::App(PathBuf::from(LOGIN_HTML)))
             .title("Cove Rust Preview")
-            .inner_size(LOGIN_WIDTH, LOGIN_HEIGHT)
+            .inner_size(window_size.0, window_size.1)
             .min_inner_size(LOGIN_MIN_WIDTH, LOGIN_MIN_HEIGHT)
-            .center()
+            .position(window_pos.0, window_pos.1)
             // The smoke run must load a visible page: WebView2 can defer
             // page-load events for a window that never becomes visible.
             .visible(config.options.smoke)
