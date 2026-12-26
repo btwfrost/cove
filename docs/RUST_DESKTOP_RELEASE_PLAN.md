@@ -4,50 +4,55 @@ Updated: 26 December 2026.
 
 Status: **optional side-by-side preview**. Production Windows builds still use
 Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
-`desktop-release.yml`, `v1.0.37` is the repository latest release). Rust
-`cove-desktop` is a Tauri 2 shell at version `1.0.35` behind the `gui` feature,
+`desktop-release.yml`, `v1.0.38` is the repository latest release). Rust
+`cove-desktop` is a Tauri 2 shell at version `1.0.36` behind the `gui` feature,
 published as **Cove Rust Preview** on its own pre-release and rolling update
 feed. It installs beside Electron and does not replace it.
 
-## Current Rust Preview (1.0.35, 26 December 2026)
+## Current Rust Preview (1.0.36, 26 December 2026)
 
-- `rust-v1.0.35` is a pre-release at
-  <https://github.com/btwfrost/cove/releases/tag/rust-v1.0.35>; Electron
-  `v1.0.37` is a separate, non-prerelease release. The rolling `rust-latest`
-  pre-release holds `1.0.35` with `Cove-Rust-Preview-setup.exe` (3,965,371
+- `rust-v1.0.36` is a pre-release at
+  <https://github.com/btwfrost/cove/releases/tag/rust-v1.0.36>; Electron
+  `v1.0.38` is a separate, non-prerelease release. The rolling `rust-latest`
+  pre-release holds `1.0.36` with `Cove-Rust-Preview-setup.exe` (3,964,324
   bytes, SHA-256
-  `154cd10d7558e79c9856c7ef826f09450ed0736ce0fb9b00f90f392b47fae28f`), its
-  signed `.sig` and `latest.yml`. `releases/latest` is Electron `v1.0.37`.
-- Guarded release run 51945898090 passed format, clippy, tests, Node
+  `24a7971646a8d49675f3a288f9e623b0604d3120626f1558f92987388435ce2e`), its
+  signed `.sig` and `latest.yml`. `releases/latest` is Electron `v1.0.38`.
+- Guarded release run 51948588343 passed format, clippy, tests, Node
   database/account parity, the Rust web browser check, the seven smoke checks,
   signing, signature/feed verification and publish, then updated the rolling
   feed. The versioned and rolling installers are identical, and both
   `latest.yml` SHA-512 values and both `.sig` files were verified from the
   downloaded assets.
-- Electron release run 51944289827 published `Cove-1.0.37-setup.exe` (122,083,571
+- Electron release run 51948588175 published `Cove-1.0.38-setup.exe` (122,083,683
   bytes, SHA-256
-  `9398cd5dd1d7c510c6252d675b9d1d12346ff2dfa5b730276046f0f77548e1b6`),
-  its `.blockmap` and `latest.yml`; the downloaded copy matches the local build.
-  Fly deployment 298 serves the matching web build and `/api/config` reports
-  `desktopVersion: "1.0.37"` and `rustDesktopVersion: "1.0.35"`.
-- Shared 1.0.37/1.0.35 changes: direct-message switching shows cached content
-  at once in both clients, live SFU quality changes republish the active audio
-  sender at the new bitrate, and stale `participant_left`/`room_finished`
-  webhooks ignore seats that joined after the event. The Rust live SFU check
-  passed 62 checks; the Rust browser check passed 86 checks including DM
-  switching; the React live SFU check and Node/Rust webhook regressions passed.
-- Real production call on 26 December 2026: installed Electron 1.0.36 and
-  installed Cove Rust Preview 1.0.34 signed in as two temporary production
-  accounts and placed a direct call with the real Turtle Beach headset. Rust
-  showed the incoming call card and native popup (`ringing=on`); Accept closed
-  the popup. Both apps showed the connected call UI and playing remote audio,
-  with RTP in both directions (626 inbound, 625–626 outbound packets per side
-  after 12.5 s). Leave cleared both call bars. The temporary accounts were
-  deleted.
-- Not repeated this round: in-place update from Rust `1.0.34` to `1.0.35` or
-  Electron `1.0.36` to `1.0.37`, clean Windows VM install/update/uninstall, and
-  visual WebView2 Turnstile confirmation. The production update path from
-  `1.0.33` to `1.0.34` passed earlier (release run 51932850307).
+  `7b8ff03caa1d1669208f3e35285f0d52e2addc858475b9a60731bc3696637fea`),
+  its `.blockmap` and `latest.yml`; the downloaded assets match the local build.
+  Checks run 51948484157, `Desktop macOS build`, `Desktop Windows build` and
+  `Rust desktop Windows build` passed for `v1.0.38`. Fly deployment 299 serves
+  the matching web build and `/api/config` reports `desktopVersion: "1.0.38"`
+  and `rustDesktopVersion: "1.0.36"`.
+- Shared 1.0.38/1.0.36 fixes: `room_finished` now clears seats by the webhook
+  finish time with room creation time only as a fallback, and a delayed
+  `participant_left` clears only older seat copies on every machine when a
+  newer seat exists. Rust DM load failures show an error and Try again button.
+  These builds include the 1.0.37/1.0.35 changes: immediate cached DM
+  switching, live SFU bitrate changes (Studio 96 to Low 32 kbps) and stale
+  webhook guards. Checks: Node webhook tests 2 passed, Rust webhook test
+  passed, Node regressions 57 passed, Rust browser check 86 passed, and the
+  earlier Rust live SFU check passed 62.
+- Real production call on 26 December 2026 (before this patch): installed
+  Electron 1.0.36 and installed Cove Rust Preview 1.0.34 signed in as two
+  temporary production accounts and placed a direct call with the real Turtle
+  Beach headset. Rust showed the incoming call card and native popup
+  (`ringing=on`); Accept closed the popup. Both apps showed the connected call
+  UI and playing remote audio, with RTP in both directions (626 inbound,
+  625–626 outbound packets per side after 12.5 s). Leave cleared both call
+  bars. The temporary accounts were deleted.
+- Not repeated this round: in-place updates to `1.0.38`/Rust `1.0.36` (or from
+  `1.0.34` to `1.0.35`), clean Windows VM install/update/uninstall, and visual
+  WebView2 Turnstile confirmation. The production update path from `1.0.33` to
+  `1.0.34` passed earlier (release run 51932850307).
 
 ## Historical: Rust Preview update (v1.0.23 and v1.0.24, 25 December 2026)
 
@@ -181,7 +186,7 @@ feed. It installs beside Electron and does not replace it.
   it requires the tag to contain the Rust desktop crate and equal
   `v<version>` or `rust-v<version>`. The `rust-v<version>` form keeps a Rust
   release separate when `v<version>` already belongs to an Electron release
-  (Rust 1.0.35 uses `rust-v1.0.35`; Electron keeps `v1.0.37`). With no Tauri
+  (Rust 1.0.36 uses `rust-v1.0.36`; Electron keeps `v1.0.38`). With no Tauri
   updater signing secrets it skips the build and
   publish; a partial set fails before the build, including a Tauri private key
   without `TAURI_SIGNING_PUBLIC_KEY`. With `TAURI_SIGNING_PRIVATE_KEY`,
@@ -242,7 +247,7 @@ feed. It installs beside Electron and does not replace it.
 
 ## Historical release check (v1.0.21, 25 December 2026)
 
-> The current **Cove Rust Preview `1.0.35`** section at the top is newer than
+> The current **Cove Rust Preview `1.0.36`** section at the top is newer than
 > this `v1.0.21` release record; the details below are kept for history.
 
 - Rust desktop `1.0.21` is published as a pre-release at
@@ -335,7 +340,7 @@ resulting task list, not guessed here.
 Current channels:
 
 - **Electron (default):** `desktop/builds/latest.yml`, GitHub `releases/latest`
-  (`v1.0.36`) and `/download/windows`.
+  (`v1.0.38`) and `/download/windows`.
 - **Cove Rust Preview (optional):** rolling `rust-latest` pre-release feed and
   `/download/rust`.
 
@@ -381,7 +386,7 @@ switch.
    Electron using `desktop/builds/latest.yml`. Update `/download`, landing text,
    FAQ, structured data, `/api/config` version/download URL, login minimum
    version and docs to match.
-3. Keep Electron `v1.0.36` assets and `releases/latest` untouched. Do not retire
+3. Keep Electron `v1.0.38` assets and `releases/latest` untouched. Do not retire
    Electron release jobs until the rollback window has passed.
 4. Record the current Fly release/image, deploy with
    `flyctl deploy --remote-only`, then verify live HTML, download headers, file
@@ -393,5 +398,5 @@ switch.
 
 Revert the website commit and redeploy it, or use `flyctl releases -a covevoice`
 and `flyctl rollback <version> -a covevoice`. Rust `rust-latest` assets and the
-Electron `v1.0.36` release remain independent, so no desktop assets need to be
+Electron `v1.0.38` release remain independent, so no desktop assets need to be
 deleted for a website rollback.

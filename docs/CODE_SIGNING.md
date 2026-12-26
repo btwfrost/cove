@@ -83,42 +83,42 @@ workflow**. With no signing secrets configured it exits successfully after the
 guard notice.
 
 Current releases (26 December 2026): the rolling `rust-latest` pre-release
-holds **Cove Rust Preview `1.0.35`** (`Cove-Rust-Preview-setup.exe`, 3,965,371
+holds **Cove Rust Preview `1.0.36`** (`Cove-Rust-Preview-setup.exe`, 3,964,324
 bytes, SHA-256
-`154cd10d7558e79c9856c7ef826f09450ed0736ce0fb9b00f90f392b47fae28f`,
+`24a7971646a8d49675f3a288f9e623b0604d3120626f1558f92987388435ce2e`,
 `Cove-Rust-Preview-setup.exe.sig` and `latest.yml`). The versioned release is
-`rust-v1.0.35` at
-<https://github.com/btwfrost/cove/releases/tag/rust-v1.0.35>, with
-`Cove-Rust-Preview-1.0.35-setup.exe`, its `.sig` and `latest.yml`. Electron
-`v1.0.37` is a separate, non-prerelease release at
-<https://github.com/btwfrost/cove/releases/tag/v1.0.37> with
-`Cove-1.0.37-setup.exe` (122,083,571 bytes, SHA-256
-`9398cd5dd1d7c510c6252d675b9d1d12346ff2dfa5b730276046f0f77548e1b6`), its
-`.blockmap` and `latest.yml`. Publish run 51944289827 uploaded the Electron
+`rust-v1.0.36` at
+<https://github.com/btwfrost/cove/releases/tag/rust-v1.0.36>, with
+`Cove-Rust-Preview-1.0.36-setup.exe`, its `.sig` and `latest.yml`. Electron
+`v1.0.38` is a separate, non-prerelease release at
+<https://github.com/btwfrost/cove/releases/tag/v1.0.38> with
+`Cove-1.0.38-setup.exe` (122,083,683 bytes, SHA-256
+`7b8ff03caa1d1669208f3e35285f0d52e2addc858475b9a60731bc3696637fea`), its
+`.blockmap` and `latest.yml`. Publish run 51948588175 uploaded the Electron
 assets; the downloaded release copy matches the local installer byte for byte
-and the feed SHA-512. Guarded Rust release run 51945898090 passed format,
+and the feed SHA-512. Guarded Rust release run 51948588343 passed format,
 clippy, tests, Node database/account parity, the Rust web browser check, the
 seven desktop smoke checks, signing and signature verification, then published
-`rust-v1.0.35` and updated the rolling feed. The versioned and rolling Rust
-installers are identical (3,965,371 bytes, SHA-512
-`PaAWPmPk0p2mbxR0S+vkqx9VjUz7NvTHMAhXPW8FfS/isfAtxuW3JdhZdOqvC7P9Chl/nf/5Cbmz3zgBtdX47A==`);
+`rust-v1.0.36` and updated the rolling feed. The versioned and rolling Rust
+installers are identical (3,964,324 bytes, SHA-512
+`D5EjY1BAxPaPkz6gW0xUsuzqSkOwr6jhmMumSzOW/EdC+vFPG5gmGjcpusetXRheJlLGVlKbyCLGjN00mCegzQ==`);
 both `latest.yml` files match the downloaded installer size and SHA-512, and
 both `.sig` files were verified against the repository public key with the
-signed file name and version 1.0.35. `releases/latest` is Electron `v1.0.37`;
+signed file name and version 1.0.36. `releases/latest` is Electron `v1.0.38`;
 the website keeps Electron as default and offers Rust Preview at
-`/download/rust`. Fly deployment 298 serves both clients' web build and
-`/api/config` reports `desktopVersion: "1.0.37"` and `rustDesktopVersion:
-"1.0.35"`. Windows Authenticode is not configured (`NotSigned`).
+`/download/rust`. Fly deployment 299 serves both clients' web build and
+`/api/config` reports `desktopVersion: "1.0.38"` and `rustDesktopVersion:
+"1.0.36"`. Windows Authenticode is not configured (`NotSigned`).
 
 On 26 December 2026, installed published `1.0.33` used `--smoke-update-apply`
 with the default production feed to download and verify the signed `1.0.34`
 update, install it in place, and reopen once as `1.0.34`; the restarted app then
 logged the production feed as current. The updater starts installers with
 `/S /UPDATE /R`, and the NSIS hook restarts the app after silent updates from
-`1.0.33` and older. A fresh silent install stays closed. In-place updates from
-Rust `1.0.34` to `1.0.35` and Electron `1.0.36` to `1.0.37` were not exercised
-in this round. Installed Cove 1.0.36 and Cove Rust Preview 1.0.34 placed a real
-production direct call with the Turtle Beach headset: the Rust call popup rang
+`1.0.33` and older. A fresh silent install stays closed. In-place updates to
+`1.0.38` and Rust `1.0.36` were not exercised in this round. Before this patch,
+installed Cove 1.0.36 and Cove Rust Preview 1.0.34 placed a real production
+direct call with the Turtle Beach headset: the Rust call popup rang
 (`ringing=on`) and closed on Accept, both apps reached the connected call UI,
 remote audio played, RTP flowed in both directions, and Leave cleared both
 call bars. A clean Windows VM test was not run because no VM software or usable
