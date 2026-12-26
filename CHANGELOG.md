@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.34
+
+### Cove for Windows 1.0.34
+
+- **One-click Windows updates:** Clicking **Restart now** now installs the downloaded update in silent mode and opens the new version automatically. The setup wizard no longer appears during an update. Versions before 1.0.34 still use their older updater for the first update, so updating from 1.0.31 or earlier to 1.0.34 can show the setup wizard once; updates from 1.0.34 onward are one-click.
+- The web app and Cove for Windows are 1.0.34. Cove Rust Preview stays at 1.0.32.
+
 ## 1.0.32
 
 ### Cove for Windows 1.0.31 and Cove Rust Preview 1.0.32

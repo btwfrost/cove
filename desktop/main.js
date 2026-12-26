@@ -1388,7 +1388,11 @@ function setupUpdater() {
       message: `Cove ${info?.version} is ready.`,
       detail: 'Restart Cove to use it. Your account and messages stay on the server.',
     });
-    if (choice === 0) autoUpdater.quitAndInstall();
+    if (choice === 0) {
+      // Silent mode (/S) installs the update without the setup wizard, and
+      // force-run (--force-run) opens the new version after one Restart click.
+      autoUpdater.quitAndInstall(true, true);
+    }
   });
 
   return autoUpdater;
