@@ -103,7 +103,7 @@ restarts the app after silent updates from `1.0.33` and older. A fresh silent
 install stays closed. The web app and Cove Rust Preview use the same voice
 changes: High (64 kbps) default with 32/48/64/96 kbps choices, mono 48 kHz
 capture, a 60 ms jitter buffer target and high network priority on connected
-peers. Production Fly deployment 296 serves that web build and `/api/config`
+peers. Production Fly deployment 297 serves that web build and `/api/config`
 reports `rustDesktopVersion: "1.0.34"`. Windows Authenticode is not configured
 (`NotSigned`). `releases/latest` is Electron `v1.0.36`; the website download
 keeps Electron as default and offers Rust Preview at `/download/rust`. A clean

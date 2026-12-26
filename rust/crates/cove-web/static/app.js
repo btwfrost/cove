@@ -3493,10 +3493,15 @@
       };
     }
 
+    function voiceBitrateKbps() {
+      var value = Number(settingsVoicePref('bitrate', '64'));
+      return [32, 48, 64, 96].indexOf(value) >= 0 ? value : 64;
+    }
+
     function tuneVoiceSender(sender) {
       try {
         if (!sender || typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;
-        var kbps = Number(settingsVoicePref('bitrate', '64')) || 64;
+        var kbps = voiceBitrateKbps();
         var params = sender.getParameters();
         if (!params.encodings || !params.encodings.length) params.encodings = [{}];
         params.encodings.forEach(function (encoding) {
@@ -3557,7 +3562,7 @@
       if (gate) gate.checked = settingsVoicePref('gate', 'on') !== 'off';
       if (suppression) suppression.checked = settingsVoicePref('suppression', 'on') !== 'off';
       if (ptt) ptt.checked = settingsVoicePref('ptt', 'off') === 'on';
-      if (bitrate) bitrate.value = settingsVoicePref('bitrate', '64');
+      if (bitrate) bitrate.value = String(voiceBitrateKbps());
       var mic = $('[data-settings-mic]');
       var speaker = $('[data-settings-speaker]');
       if (mic) mic.value = settingsVoicePref('mic', '');
@@ -10210,6 +10215,7 @@
               });
             });
           }
+          retuneVoiceSfu();
         });
       }
       var micStart = $('[data-settings-mic-start]', modal);
@@ -11107,13 +11113,52 @@
     }
 
     function voiceSfuPublishOptions() {
-      var kbps = Number(settingsVoicePref('bitrate', '64')) || 64;
+      var kbps = voiceBitrateKbps();
       return {
         audioPreset: { maxBitrate: kbps * 1000, priority: 'high' },
         dtx: false,
         red: true,
         forceStereo: false,
       };
+    }
+
+    function retuneVoiceSfu() {
+      var voice = state.voice;
+      if (
+        !voice ||
+        !voice.sfuRoom ||
+        !voice.sfu ||
+        voice.sfu.status !== 'connected' ||
+        !voice.sfuAudioPublished ||
+        !sfuShouldPublish(voice)
+      ) {
+        return;
+      }
+      var participant = voice.sfuRoom.localParticipant;
+      var track =
+        voice.sfuAudioTrack ||
+        (voice.localStream && voice.localStream.getAudioTracks
+          ? voice.localStream.getAudioTracks()[0]
+          : null);
+      if (!participant || !track || typeof participant.unpublishTrack !== 'function') return;
+      voice.sfuAudioPublished = false;
+      voice.sfuAudioTrack = null;
+      voice.sfuPublishing = true;
+      var republish = function () {
+        voice.sfuPublishing = false;
+        if (state.voice !== voice) return;
+        syncSfuAudio(voice);
+      };
+      try {
+        var removed = participant.unpublishTrack(track, false);
+        if (removed && removed.then) {
+          removed.then(republish, republish);
+          return;
+        }
+      } catch (error) {
+        /* publish again below */
+      }
+      republish();
     }
 
     function syncSfuAudio(voice) {

@@ -475,6 +475,25 @@ export async function handleSfuStageRole(role: 'speaker' | 'listener'): Promise<
   }
 }
 
+/** Republishes audio with the new quality after the setting changes during a call. */
+export async function retuneSfuBitrate(): Promise<void> {
+  const room = currentRoom;
+  if (!room || !state.sfuActive || !sfuCanPublish || !localPublishedTrack) return;
+  const track = state.localStream?.getAudioTracks()[0] ?? localPublishedTrack;
+  const participant = room.localParticipant;
+  if (!participant?.publishTrack) return;
+  await unpublishLocal(room);
+  if (currentRoom !== room || !state.sfuActive || !sfuCanPublish) return;
+  try {
+    const result = await participant.publishTrack(track, voicePublishOptions());
+    if (currentRoom !== room) return;
+    localPublication = result ?? null;
+    localPublishedTrack = track;
+  } catch {
+    await fallbackRoom(room);
+  }
+}
+
 /** Replaces the published microphone after a device switch. */
 export async function replaceSfuMicrophoneTrack(track: MediaStreamTrack): Promise<void> {
   const room = currentRoom;

@@ -26,7 +26,7 @@ const LIMITS = {
   // Discord-style call cards, missed-call controls and focus handling measured
   // 287.2 KB total and 154.6 KB for the largest file.
   // Clearer voice, low-latency capture and announced remote video measured
-  // 287.8 KB total and 155.1 KB for the largest file.
+  // 287.8 KB total and 155.2 KB for the largest file.
   totalKb: 289,
   fileKb: 156,
 };

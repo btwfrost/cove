@@ -23,6 +23,7 @@ import {
   setPreferredOutput,
   type AudioChoice,
 } from '../lib/audioDevices';
+import { retuneSfuBitrate } from '../lib/voice/sfu';
 
 const QUALITY_LABEL: Record<number, string> = {
   32: 'Low',
@@ -231,6 +232,7 @@ export function VoiceControls() {
               onClick={() => {
                 setKbps(value);
                 setVoiceBitrate(value);
+                void retuneSfuBitrate();
                 toast(`Voice quality: ${QUALITY_LABEL[value]}.`, 'info');
               }}
               className={`rounded-lg px-2 py-2 text-xs font-medium transition ${

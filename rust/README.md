@@ -130,14 +130,18 @@ behaviors behind a `gui` feature: local login window with 2FA/forgot/reset,
 Turnstile embed support, cookie session check, splash, native call popups,
 notification bridge, menus/tray, permission handler, update-feed
 check/download/SHA-512 verify/install staging and single instance; the current
-preview is `1.0.33` as the optional **Cove Rust Preview** with in-app Tauri
-signature verification, Tauri-origin Turnstile embed support and a hidden
-release console. The published `1.0.23` to `1.0.24` rolling update, installed
-smoke checks and clean uninstall passed on 25 December 2026. The `1.0.33`
-rolling installer was published and fresh-installed on 26 December 2026, and
-production calls with Electron `1.0.36` passed popup ringtone confirmation and
-two-way audio; an in-place update from `1.0.32` and a clean-VM test remain
-blocked. Live login to the signed-in main window passed, and a real DM call
+preview is `1.0.34` as the optional **Cove Rust Preview** with in-app Tauri
+signature verification, Tauri-origin Turnstile embed support, a hidden release
+console and the shared voice changes (High 64 kbps default, 32/48/64/96 kbps
+choices, mono 48 kHz capture and a 60 ms jitter target). The published
+`1.0.23` to `1.0.24` rolling update, installed smoke checks and clean uninstall
+passed on 25 December 2026. The `1.0.33` rolling installer was published and
+fresh-installed on 26 December 2026, and production calls with Electron
+`1.0.36` passed popup ringtone confirmation and two-way audio. On 26 December
+2026, installed published `1.0.33` updated from the production feed to the
+signed `1.0.34` build, installed it in place and reopened once as `1.0.34`; the
+restarted app logged the feed as current. A clean-VM test remains blocked.
+Live login to the signed-in main window passed, and a real DM call
 to the debug desktop app showed the native always-on-top call popup; Open,
 Dismiss and closing on call end were verified live. The NSIS installer
 (`Cove_1.0.20_x64-setup.exe`) installed, ran and uninstalled cleanly in a temp
@@ -195,7 +199,7 @@ menu) and updater (custom feed downloader without electron-updater
 progress/message-detail dialogs), and lacks a load-failure logging hook, a
 spellcheck setter and call popup movable/fullscreenable flags. A clean installed
 Windows VM retest and update install from the published feed are still needed.
-`releases/latest` and the website download remain Electron `v1.0.20`.
+`releases/latest` and the website download remain Electron `v1.0.36`.
 The manual workflow `.github/workflows/live-vendor-checks.yml` also checks the
 Rust server's own vendor paths with repository secrets. Its `rust-vendor` job
 starts a throwaway Rust server and PostgreSQL database and runs
@@ -355,8 +359,8 @@ are the Rust replacements in progress.
   and local and remote speaking dots toggled on and off with real speech
 audio. Mesh paths were not retested live after the SFU-only change. No WASM
   build; React app remains production.
-- `crates/cove-desktop` — Tauri 2 desktop crate (version `1.0.21`) with pure
-  Rust helpers (16 tests) and a `gui` feature porting the Electron shell's main
+- `crates/cove-desktop` — Tauri 2 desktop crate (version `1.0.34`) with pure
+  Rust helpers and a `gui` feature porting the Electron shell's main
   behavior: local login window (2FA/forgot/reset, Turnstile embed), cookie
   session check, splash, main window, native call popups, `window.coveDesktop`
   notification bridge, app/tray menus, permission handler for

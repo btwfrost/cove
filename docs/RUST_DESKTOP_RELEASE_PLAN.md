@@ -1,15 +1,43 @@
 # Rust Windows desktop release plan
 
-Updated: 25 December 2026.
+Updated: 26 December 2026.
 
 Status: **optional side-by-side preview**. Production Windows builds still use
 Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
-`desktop-release.yml`, `v1.0.20` is still the repository latest release). Rust
-`cove-desktop` is a Tauri 2 shell at version `1.0.24` behind the `gui` feature,
+`desktop-release.yml`, `v1.0.36` is the repository latest release). Rust
+`cove-desktop` is a Tauri 2 shell at version `1.0.34` behind the `gui` feature,
 published as **Cove Rust Preview** on its own pre-release and rolling update
 feed. It installs beside Electron and does not replace it.
 
-## Optional Rust Preview update (v1.0.23 and v1.0.24, 25 December 2026)
+## Current Rust Preview (1.0.34, 26 December 2026)
+
+- `rust-v1.0.34` is a pre-release at
+  <https://github.com/btwfrost/cove/releases/tag/rust-v1.0.34>; the existing
+  Electron `v1.0.34` release is unchanged. The rolling `rust-latest`
+  pre-release holds `1.0.34` with `Cove-Rust-Preview-setup.exe` (3,966,475
+  bytes, SHA-256
+  `00a022ac3f82c2f12136a752d158950b7299191ef31c9a165e47e1103a8d076d`), its
+  signed `.sig` and `latest.yml`. `releases/latest` remains Electron `v1.0.36`.
+- Guarded release run 51932850307 passed format, clippy, tests, the seven smoke
+  checks, signing, signature/feed verification and publish, then updated the
+  rolling feed. The versioned and rolling installers are identical and their
+  `latest.yml` SHA-512 and `.sig` files were verified.
+- Production update test on 26 December 2026: installed published `1.0.33` used
+  `--smoke-update-apply` with the default production feed to download and
+  verify the signed `1.0.34` build, install it in place and reopen once as
+  `1.0.34`; the restarted app logged the feed as current. The updater starts
+  the installer with `/S /UPDATE /R`, and the NSIS hook restarts after silent
+  updates from `1.0.33` and older. Fresh silent installs stay closed.
+- Voice changes shared by the web app and Rust Preview: default High 64 kbps
+  with 32/48/64/96 kbps choices, mono 48 kHz capture, 60 ms jitter buffer
+  target and high network priority. Fly deployment 297 serves the matching web
+  build and `/api/config` reports `rustDesktopVersion: "1.0.34"`.
+- Clean Windows VM test is still blocked on this host (no VM tooling or usable
+  Windows image); the Turnstile widget was not visually confirmed inside
+  WebView2 after the embed header fix. A real two-party call on `1.0.34` was
+  not run by the release checks.
+
+## Historical: Rust Preview update (v1.0.23 and v1.0.24, 25 December 2026)
 
 - `v1.0.23` is a pre-release at
   <https://github.com/btwfrost/cove/releases/tag/v1.0.23> and `v1.0.24` is at
@@ -200,11 +228,10 @@ feed. It installs beside Electron and does not replace it.
   updated no-secrets guard and skip notice; build, sign, upload and publish
   steps were skipped.
 
-## Latest release check (25 December 2026)
+## Historical release check (v1.0.21, 25 December 2026)
 
-> The optional side-by-side **Cove Rust Preview `v1.0.22`** section at the top
-> is newer than this `v1.0.21` release record; the details below are kept for
-> history.
+> The current **Cove Rust Preview `1.0.34`** section at the top is newer than
+> this `v1.0.21` release record; the details below are kept for history.
 
 - Rust desktop `1.0.21` is published as a pre-release at
   <https://github.com/btwfrost/cove/releases/tag/v1.0.21> with
@@ -296,7 +323,7 @@ resulting task list, not guessed here.
 Current channels:
 
 - **Electron (default):** `desktop/builds/latest.yml`, GitHub `releases/latest`
-  (`v1.0.20`) and `/download/windows`.
+  (`v1.0.36`) and `/download/windows`.
 - **Cove Rust Preview (optional):** rolling `rust-latest` pre-release feed and
   `/download/rust`.
 
@@ -312,16 +339,17 @@ switch.
 - Full interactive test on a clean Windows VM: install, login, server/channel
   messages, DM/call popup, microphone/camera/screen share, notification click,
   close-to-tray, reopen, update and uninstall.
-- Live update test from installed `1.0.22` to a newer `rust-latest` build:
-  background download, SHA-512 check, restart, new version shown, data kept.
+- Live update test from installed `1.0.33` to `1.0.34`: passed on 26 December
+  2026 with signature verification, in-place install, one reopen and the
+  restarted app logging the feed as current.
 - Close remaining desktop parity gaps in `docs/RUST_PARITY.md` (menu/tray,
   screen picker, window flags) or explicitly accept each difference.
 - Decide whether to keep the separate `Cove Rust Preview` identity or rename it
   to `Cove`; do not reuse Electron's `com.cove.desktop` identifier or data
   directory without a migration plan.
 - Decide on Windows Authenticode signing; until then keep the SmartScreen note.
-  Runtime update verification still relies on the feed SHA-512, not the Tauri
-  `.sig`, so document or add `.sig` verification before a production switch.
+  Runtime update verification checks the feed SHA-512 and the Tauri `.sig` with
+  the embedded production key; Authenticode remains unset.
 
 ### Gate 1: staging rehearsal
 
@@ -341,7 +369,7 @@ switch.
    Electron using `desktop/builds/latest.yml`. Update `/download`, landing text,
    FAQ, structured data, `/api/config` version/download URL, login minimum
    version and docs to match.
-3. Keep Electron `v1.0.20` assets and `releases/latest` untouched. Do not retire
+3. Keep Electron `v1.0.36` assets and `releases/latest` untouched. Do not retire
    Electron release jobs until the rollback window has passed.
 4. Record the current Fly release/image, deploy with
    `flyctl deploy --remote-only`, then verify live HTML, download headers, file
@@ -353,5 +381,5 @@ switch.
 
 Revert the website commit and redeploy it, or use `flyctl releases -a covevoice`
 and `flyctl rollback <version> -a covevoice`. Rust `rust-latest` assets and the
-Electron `v1.0.20` release remain independent, so no desktop assets need to be
+Electron `v1.0.36` release remain independent, so no desktop assets need to be
 deleted for a website rollback.
