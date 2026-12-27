@@ -2738,6 +2738,9 @@ pub fn run() {
         // One app-wide handler covers the window menu and the tray menu.
         .on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()))
         .setup(move |app| {
+            // Dark preferred color scheme keeps WebView2's native date and time
+            // picker popup dark even when Windows uses a light theme.
+            app.set_theme(Some(tauri::Theme::Dark));
             let handle = app.handle().clone();
             register_notification_actions(&handle);
             if smoke_update {

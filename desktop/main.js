@@ -26,8 +26,14 @@ const {
   shell,
   ipcMain,
   desktopCapturer,
+  nativeTheme,
   Notification: NativeNotification,
 } = require('electron');
+
+// The app shell is always dark. Chromium's native date and time picker follows
+// the preferred color scheme, not CSS color-scheme, so force dark even when
+// Windows uses a light theme.
+nativeTheme.themeSource = 'dark';
 
 const SITE = (process.env.COVE_URL || 'https://covevoice.com').replace(/\/$/, '');
 const SITE_ORIGIN = new URL(SITE).origin;

@@ -50,6 +50,11 @@ assert.match(
   /function showManualUpdateDialog\(options\)/,
   'Windows manual result dialogs must share one guard until they close',
 );
+assert.match(
+  main,
+  /nativeTheme\.themeSource = 'dark'/,
+  'the Windows app must force the dark preferred color scheme for native date pickers',
+);
 const rustApp = read('rust/crates/cove-desktop/src/app.rs');
 assert.equal(
   (rustApp.match(/\.on_menu_event\s*\(/g) ?? []).length,
@@ -75,6 +80,11 @@ assert.match(
   rustApp,
   /Cove Rust Preview \{\} is ready\./,
   'the Rust update-ready dialog must name the Rust Preview channel',
+);
+assert.match(
+  rustApp,
+  /app\.set_theme\(Some\(tauri::Theme::Dark\)\)/,
+  'the Rust app must force the dark preferred color scheme for native date pickers',
 );
 
 const nsis = read('desktop/build/installer.nsh');
