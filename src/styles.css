@@ -3,6 +3,8 @@
 @tailwind utilities;
 
 :root {
+  /* Native controls and scrollbars match the dark app shell. */
+  color-scheme: dark;
   /* Blurple accent used by buttons and highlights. Users can change it in settings. */
   --accent: #5865f2;
   --tide-100: 224 227 255;
@@ -625,7 +627,3 @@ body[data-cove-theme='midnight'] .settings-pane {
   display: none;
 }
 
-/* Native controls and scrollbars match the dark app shell. */
-:root {
-  color-scheme: dark;
-}
