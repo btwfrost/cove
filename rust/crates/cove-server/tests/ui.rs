@@ -257,6 +257,7 @@ async fn public_written_pages_render_with_the_shared_copy() {
             &[
                 "Cove for Windows",
                 "href=\"/download/windows\"",
+                "href=\"/download/standard\"",
                 "href=\"/download/rust\"",
                 "Cove Rust Preview",
                 "Windows 10 or 11",
@@ -429,6 +430,7 @@ async fn public_home_and_landing_assets_are_served() {
         "A lighter Cove, built in Rust.",
         "More servers will be added as more people join and interest in Cove grows.",
         "href=\"/download/rust\"",
+        "href=\"/download/standard\"",
         "src=\"/landing-app.webp?v=2\"",
         "href=\"/app?mode=register\"",
         "href=\"/plans\"",
@@ -517,6 +519,9 @@ async fn public_redirects_keep_queries_and_download_links() {
     let windows_url = format!(
         "https://github.com/btwfrost/cove/releases/download/v{desktop}/Cove-{desktop}-setup.exe"
     );
+    let rust_url =
+        "https://github.com/btwfrost/cove/releases/download/rust-latest/Cove-Rust-Preview-setup.exe"
+            .to_string();
     for (uri, expected) in [
         (
             "/support?donation=thanks&session_id=abc",
@@ -524,12 +529,11 @@ async fn public_redirects_keep_queries_and_download_links() {
         ),
         ("/settings/account", "/app?settings=account".to_string()),
         ("/servers/not-a-uuid", "/servers".to_string()),
-        ("/download/windows", windows_url),
-        (
-            "/download/rust",
-            "https://github.com/btwfrost/cove/releases/download/rust-latest/Cove-Rust-Preview-setup.exe"
-                .to_string(),
-        ),
+        ("/download/windows", rust_url.clone()),
+        ("/download/exe", rust_url.clone()),
+        ("/download/rust", rust_url.clone()),
+        ("/download/standard", windows_url.clone()),
+        ("/download/electron", windows_url.clone()),
     ] {
         let response = public_response(uri).await;
         assert_eq!(response.status(), StatusCode::FOUND, "{uri}");
@@ -559,6 +563,7 @@ async fn public_seo_pwa_invite_and_app_shell_routes_are_served() {
     assert!(robots.contains("User-agent: *"));
     assert!(robots.contains("Sitemap:"));
     assert!(robots.contains("Disallow: /api/"));
+    assert!(robots.contains("Disallow: /download/standard"));
 
     let (status, sitemap) = get(state.clone(), "/sitemap.xml").await;
     assert_eq!(status, StatusCode::OK);

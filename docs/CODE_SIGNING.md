@@ -104,11 +104,12 @@ installers are identical (3,964,324 bytes, SHA-512
 `D5EjY1BAxPaPkz6gW0xUsuzqSkOwr6jhmMumSzOW/EdC+vFPG5gmGjcpusetXRheJlLGVlKbyCLGjN00mCegzQ==`);
 both `latest.yml` files match the downloaded installer size and SHA-512, and
 both `.sig` files were verified against the repository public key with the
-signed file name and version 1.0.36. `releases/latest` is Electron `v1.0.38`;
-the website keeps Electron as default and offers Rust Preview at
-`/download/rust`. Fly deployment 299 serves both clients' web build and
-`/api/config` reports `desktopVersion: "1.0.38"` and `rustDesktopVersion:
-"1.0.36"`. Windows Authenticode is not configured (`NotSigned`).
+signed file name and version 1.0.36. `releases/latest` is Electron `v1.0.38`.
+Since the default download switch on 27 December 2026, `/download/windows` and
+`/download/rust` serve the rolling Rust Preview installer; the standard app is
+at `/download/standard` and `/download/electron`. `/api/config` reports
+`desktopVersion: "1.0.38"` and `rustDesktopVersion: "1.0.36"`. Windows
+Authenticode is not configured (`NotSigned`) for either installer.
 
 On 26 December 2026, installed published `1.0.33` used `--smoke-update-apply`
 with the default production feed to download and verify the signed `1.0.34`

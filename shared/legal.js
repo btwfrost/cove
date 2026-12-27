@@ -169,7 +169,7 @@ const TERMS = {
     {
       heading: 'Changes and law',
       body: [
-        'These terms can change. A change is shown on this page with a new date. If you keep using Cove after that, you accept it.',
+        'These terms can change. A change is shown on this page with a new date. For a material change, the operator will also post a notice on this page or email account holders at least 14 days before it takes effect, except where a legal or security reason needs a faster change. If you keep using Cove after the change takes effect, you accept it.',
         'If one part of these terms cannot be enforced, the other parts still apply.',
         'These terms follow the law that applies to the operator of this Cove instance, without removing rights your local consumer law gives you.',
         'Questions or complaints: use the contact page or write to support@covevoice.com.',

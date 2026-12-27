@@ -85,10 +85,14 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/status", get(status_page))
         .route("/discord-alternative", get(guide_page))
         .route("/download", get(download_page))
-        .route("/download/windows", get(download_file))
-        .route("/download/exe", get(download_file))
+        .route("/download/windows", get(download_rust_file))
+        .route("/download/exe", get(download_rust_file))
         .route("/download/rust", get(download_rust_file))
         .route("/download/rust/exe", get(download_rust_file))
+        .route("/download/standard", get(download_file))
+        .route("/download/standard/exe", get(download_file))
+        .route("/download/electron", get(download_file))
+        .route("/download/electron/exe", get(download_file))
         .route("/import", get(import_page))
         .route("/bots", get(bots_page))
         .route("/bots/directory", get(bot_directory_page))
@@ -324,7 +328,7 @@ fn landing_schema(origin: &str, build: &Installer, rust_version: &str) -> String
                 "@type": "WebSite",
                 "name": "Cove",
                 "url": format!("{origin}/"),
-                "description": "A free, open source chat and voice app for small groups, with servers, channels, roles, peer-to-peer voice and an optional Rust desktop preview.",
+                "description": "A free, open source chat and voice app for small groups, with servers, channels, roles, peer-to-peer voice and a lighter Rust Windows app.",
                 "inLanguage": "en",
             },
             {
@@ -354,7 +358,7 @@ fn landing_schema(origin: &str, build: &Installer, rust_version: &str) -> String
                 "operatingSystem": "Web, Windows 10, Windows 11",
                 "softwareVersion": build.version,
                 "screenshot": format!("{origin}/landing-app.webp?v=2"),
-                "downloadUrl": format!("{origin}/download/windows"),
+                "downloadUrl": format!("{origin}/download/standard"),
                 "fileSize": format!("{}MB", build.mb),
                 "license": "https://github.com/btwfrost/cove/blob/main/LICENSE",
                 "codeRepository": "https://github.com/btwfrost/cove",
@@ -367,8 +371,8 @@ fn landing_schema(origin: &str, build: &Installer, rust_version: &str) -> String
                     "Peer-to-peer voice rooms for up to eight people",
                     "Screen share",
                     "Pictures, GIFs, files and short clips",
-                    "A Windows app that updates itself",
-                    "An optional side-by-side Rust Preview that updates itself",
+                    "A standard Windows app that updates itself",
+                    "Cove Rust Preview, the default lighter Windows app, updates itself",
                     "Two-factor sign-in and account recovery codes",
                 ],
                 "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -377,11 +381,11 @@ fn landing_schema(origin: &str, build: &Installer, rust_version: &str) -> String
                 "@type": "SoftwareApplication",
                 "name": "Cove Rust Preview",
                 "url": format!("{origin}/download/rust"),
-                "description": "Optional lightweight Windows preview of Cove, built with Rust and Tauri, with the same account, servers, chats and calls.",
+                "description": "The default lightweight Windows app for Cove, built with Rust and Tauri, with the same account, servers, chats and calls.",
                 "applicationCategory": "CommunicationApplication",
                 "operatingSystem": "Windows 10, Windows 11",
                 "softwareVersion": rust_version,
-                "downloadUrl": format!("{origin}/download/rust"),
+                "downloadUrl": format!("{origin}/download/windows"),
                 "license": "https://github.com/btwfrost/cove/blob/main/LICENSE",
                 "codeRepository": "https://github.com/btwfrost/cove",
                 "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -564,7 +568,7 @@ async fn service_worker() -> Response {
 async fn robots_txt() -> Response {
     let origin = site_origin();
     let body = format!(
-        "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\nDisallow: /invite/\nDisallow: /g/\nDisallow: /dm/\nDisallow: /dm-invite/\nDisallow: /turnstile-embed\nDisallow: /download/windows\nDisallow: /download/rust\n\nSitemap: {origin}/sitemap.xml\n"
+        "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\nDisallow: /invite/\nDisallow: /g/\nDisallow: /dm/\nDisallow: /dm-invite/\nDisallow: /turnstile-embed\nDisallow: /download/windows\nDisallow: /download/exe\nDisallow: /download/standard\nDisallow: /download/electron\nDisallow: /download/rust\n\nSitemap: {origin}/sitemap.xml\n"
     );
     (
         [
@@ -1140,7 +1144,7 @@ async fn download_page() -> Response {
         public_document(
             "Download Cove for Windows — free, self-updating app",
             &format!(
-                "Download Cove for Windows 10 or 11, 64-bit, about {} MB. One installer, then the free open source app updates itself in the background.",
+                "Download Cove for Windows 10 or 11, 64-bit. Cove Rust Preview is the default lightweight app at about 4 MB; the standard Electron app is about {} MB. Both update themselves.",
                 build.mb
             ),
             "/download",
@@ -2281,7 +2285,7 @@ async fn landing_response(state: &AppState) -> Response {
         .replace("__PLACES__", &places)
         .replace("__MB__", &build.mb.to_string());
     let title = "Cove — free Discord alternative for chat and voice";
-    let description = "Cove is a free Discord alternative for small groups: chat, voice and screen sharing in your browser. No ads, no Nitro, and an optional Rust Preview for Windows.";
+    let description = "Cove is a free Discord alternative for small groups: chat, voice and screen sharing in your browser. No ads, no Nitro, and a lighter Rust Windows app.";
     let origin = site_origin();
     let canonical = format!("{origin}/");
     let schema = landing_schema(&origin, &build, crate::config::RUST_PREVIEW_VERSION);

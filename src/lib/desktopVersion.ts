@@ -52,15 +52,15 @@ export function useDesktopOutdated(): {
   const latestRust = useApp((state) => state.rustDesktopVersion);
   const minimum = useApp((state) => state.desktopMinimum);
   const serverOutdated = useApp((state) => state.desktopOutdated);
-  const desktopDownload = useApp((state) => state.downloadUrl);
   const rustDownload = useApp((state) => state.rustDownloadUrl);
   const rust = isRustDesktopShell();
   const latest = rust ? latestRust : latestDesktop;
   const target = rust ? latest : latest || minimum;
   if (!target) return null;
   const current = desktopBuild();
-  const downloadUrl =
-    (rust ? rustDownload : desktopDownload) || (rust ? '/download/rust' : '/download/windows');
+  // Rust Preview is the default download. The standard Electron shell keeps
+  // its own installer link so an outdated window updates to the same app.
+  const downloadUrl = rust ? rustDownload || '/download/rust' : '/download/standard';
   if (!rust && serverOutdated) return { current: current ?? 'older', latest: target, downloadUrl };
   // A current shell with no usable version is only flagged once a build newer
   // than the login minimum exists. This avoids warning 1.0.11 users about 1.0.11.

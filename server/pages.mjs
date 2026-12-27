@@ -83,9 +83,10 @@ export function installer() {
 }
 
 /**
- * The optional Rust preview is a separate side-by-side app. The rolling GitHub
- * release always holds the current installer under a stable asset name, so this
- * link keeps working after an in-app update without a site edit.
+ * Cove Rust Preview is the default Windows download and a separate side-by-side
+ * app from the standard Electron app. The rolling GitHub release always holds
+ * the current installer under a stable asset name, so this link keeps working
+ * after an in-app update without a site edit.
  */
 export const RUST_PREVIEW = {
   version: VERSIONS.rustDesktop,
@@ -438,7 +439,8 @@ const ABOUT = `
         The web app is React and TypeScript. The server is Node with Express, a WebSocket for live
         events, and PostgreSQL for messages and accounts. Pictures and clips live in Cove's own
         object storage. A service worker keeps the page shell on your disk, so a second visit opens
-        quickly. An optional Windows preview, Cove Rust Preview, is built with Rust and Tauri.
+        quickly. The default Windows app, Cove Rust Preview, is built with Rust and Tauri. A
+        standard Electron app is also available.
       </p>
 
       <h2>If something goes wrong</h2>
@@ -468,23 +470,28 @@ const DOWNLOAD = `
             Download Cove for Windows
           </a>
         </p>
-        <p>About __MB__ MB. Windows 10 or 11, 64-bit.</p>
+        <p>
+          Cove Rust Preview, version ${RUST_PREVIEW.version}. About 4 MB. Windows 10 or 11, 64-bit.
+        </p>
       </div>
 
-      <h2>Cove Rust Preview: the lighter Windows app</h2>
+      <h2>Cove Rust Preview: the default Windows app</h2>
+      <p>
+        Cove Rust Preview is the default Windows app. It is built with Rust and Tauri and uses
+        the same account, servers, chats and calls as Cove. It installs as a separate app, so it
+        never replaces the standard app. <a href="/download/rust">Direct Rust Preview link</a>.
+      </p>
+
+      <h2>Prefer the standard app?</h2>
       <div class="card">
         <p>
-          <a href="/download/rust">
-            Download Cove Rust Preview
+          <a href="/download/standard">
+            Download the standard Windows app
           </a>
         </p>
         <p>
-          An optional preview of the new Windows app built with Rust and Tauri, version
-          ${RUST_PREVIEW.version}. It is a small download that uses the same account, servers,
-          chats and calls as Cove. It installs alongside the standard app as
-          <strong>Cove Rust Preview</strong>, so it does not replace Cove. It updates itself from
-          inside the app on its own preview channel. The standard Windows app above stays the
-          default.
+          About __MB__ MB. This is the older Electron build. It installs beside Rust Preview and
+          updates itself on its own release feed.
         </p>
       </div>
 
@@ -508,8 +515,8 @@ const DOWNLOAD = `
         after an hour, it asks whether a newer build exists. If one does, it downloads it in the
         background and asks you to restart. The Cove menu has <strong>Check for updates</strong> if
         you want to look now. You never fetch an installer by hand, and nothing else has to be
-        installed first. Cove Rust Preview uses the same self-update flow on its own preview
-        channel, separately from the standard app.
+        installed first. Cove Rust Preview and the standard app each update themselves, on
+        separate release feeds.
       </p>
 
       <h2>Questions</h2>
@@ -568,7 +575,7 @@ const GUIDE = `
         <li>Up to eight people in a peer-to-peer voice room, with screen share</li>
         <li>Direct messages, calls, friends, blocking and reports</li>
         <li>A Windows app that updates itself, and the same app in a browser</li>
-        <li>An optional Rust Preview for Windows, built with Rust and Tauri</li>
+        <li>Cove Rust Preview, the default Windows app built with Rust and Tauri</li>
       </ul>
 
       <h2>Where Cove is different</h2>
@@ -732,19 +739,37 @@ function downloadJsonLd(build) {
   return JSON.stringify(
     {
       '@context': 'https://schema.org',
-      '@type': 'SoftwareApplication',
-      name: 'Cove for Windows',
-      applicationCategory: 'CommunicationApplication',
-      operatingSystem: 'Windows 10, Windows 11',
-      description:
-        'The Windows app for Cove, a free and open source chat and voice service for small groups.',
-      softwareVersion: build.version,
-      downloadUrl: `${ORIGIN}/download/windows`,
-      fileSize: `${build.mb}MB`,
-      screenshot: `${ORIGIN}/landing-app.webp?v=2`,
-      license: 'https://github.com/btwfrost/cove/blob/main/LICENSE',
-      codeRepository: 'https://github.com/btwfrost/cove',
-      offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      '@graph': [
+        {
+          '@type': 'SoftwareApplication',
+          name: 'Cove Rust Preview',
+          applicationCategory: 'CommunicationApplication',
+          operatingSystem: 'Windows 10, Windows 11',
+          description:
+            'The default Windows app for Cove, built with Rust and Tauri, for a free and open source chat and voice service.',
+          softwareVersion: RUST_PREVIEW.version,
+          downloadUrl: `${ORIGIN}/download/windows`,
+          screenshot: `${ORIGIN}/landing-app.webp?v=2`,
+          license: 'https://github.com/btwfrost/cove/blob/main/LICENSE',
+          codeRepository: 'https://github.com/btwfrost/cove',
+          offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+        },
+        {
+          '@type': 'SoftwareApplication',
+          name: 'Cove Standard',
+          applicationCategory: 'CommunicationApplication',
+          operatingSystem: 'Windows 10, Windows 11',
+          description:
+            'The standard Electron Windows app for Cove, a free and open source chat and voice service for small groups.',
+          softwareVersion: build.version,
+          downloadUrl: `${ORIGIN}/download/standard`,
+          fileSize: `${build.mb}MB`,
+          screenshot: `${ORIGIN}/landing-app.webp?v=2`,
+          license: 'https://github.com/btwfrost/cove/blob/main/LICENSE',
+          codeRepository: 'https://github.com/btwfrost/cove',
+          offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+        },
+      ],
     },
     null,
     2,
@@ -781,8 +806,8 @@ export function contentPages() {
         html: page({
           path: '/download',
           title: 'Download Cove for Windows — free, self-updating app',
-          description: `Download Cove for Windows 10 or 11, 64-bit, about ${build.mb} MB. One installer, then the free open source app updates itself in the background.`,
-          body: DOWNLOAD.replace(/__EXE__/g, build.file).replace(/__MB__/g, String(build.mb)),
+          description: `Download Cove for Windows 10 or 11, 64-bit. Cove Rust Preview is the default lightweight app at about 4 MB; the standard Electron app is about ${build.mb} MB. Both update themselves.`,
+          body: DOWNLOAD.replace(/__MB__/g, String(build.mb)),
           jsonLd: downloadJsonLd(build),
         }),
       };

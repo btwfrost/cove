@@ -332,7 +332,7 @@ jobs:
 
           gh release view $rollingTag *> $null
           if ($LASTEXITCODE -ne 0) {
-            gh release create $rollingTag --prerelease --title 'Cove Rust Preview update feed' --notes 'Rolling update feed for the optional Cove Rust Preview Windows app. Install from https://covevoice.com/download/rust. The versioned release is the archive; this pre-release always carries the current self-update feed.'
+            gh release create $rollingTag --prerelease --title 'Cove Rust Preview update feed' --notes 'Rolling update feed for the Cove Rust Preview Windows app, the default Windows download. Install from https://covevoice.com/download/windows. The versioned release is the archive; this pre-release always carries the current self-update feed.'
             if ($LASTEXITCODE -ne 0) { throw "Could not create the rolling release $rollingTag." }
           }
           gh release upload $rollingTag "$rollingDir/Cove-Rust-Preview-setup.exe" "$rollingDir/Cove-Rust-Preview-setup.exe.sig" "$rollingDir/latest.yml" --clobber

@@ -310,7 +310,7 @@ function DesktopNotice() {
           {outdated.latest} is ready. Update to get the newest fixes.
         </p>
         <a
-          href={outdated.downloadUrl || '/download/windows'}
+          href={outdated.downloadUrl || '/download/standard'}
           className="shrink-0 rounded-lg bg-amber-300 px-2.5 py-1 text-xs font-semibold text-ink-900 hover:bg-amber-200"
         >
           Download

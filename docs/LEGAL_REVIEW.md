@@ -4,6 +4,27 @@ This file is a practical checklist for the operator of the hosted Cove service.
 It is not legal advice. Laws differ by country, and a lawyer should review the
 public pages before the operator relies on them.
 
+## Status on 27 December 2026
+
+Done:
+
+- The terms now promise at least 14 days' notice on the page or by email
+  before a material change takes effect, except where a legal or security
+  reason needs a faster change.
+- The privacy notice names the controller as the operator on the contact page
+  (Hunter on the official instance) and gives support@covevoice.com for
+  privacy requests. The contact page shows the operator name.
+
+Still needed from the operator (do not invent these):
+
+- The legal name of the controller (person or company) and the postal address
+  for the privacy notice and the terms.
+- The country and legal jurisdiction for governing law and the courts in the
+  terms section "Changes and law".
+- Whether the operator is a sole trader or a company, so the same identity is
+  used on the site, invoices and domain records.
+- A lawyer's review of the terms, privacy notice and liability wording.
+
 The public text lives in `shared/legal.js` and is served at `/terms`,
 `/privacy` and `/rules` by the server-rendered pages. The React fallback
 (`src/components/legal.tsx`) and the Rust server's copy
@@ -32,8 +53,10 @@ check:regressions` checks that the Rust copy matches `shared/legal.js`.
       clause that tries to remove them.
 - [ ] Record acceptance of the terms at sign-up (time, version, account) if the
       operator needs to prove agreement later.
-- [ ] Set a notice period for material changes. The current text says continued
-      use accepts a change; some countries require more.
+- [x] Set a notice period for material changes. The terms now promise at least
+      14 days' notice on this page or by email before a material change takes
+      effect, except where a legal or security reason needs a faster change.
+      Check that this period is enough in the operator's country.
 - [ ] Check the liability cap and the "as is" wording with a lawyer. A total
       exclusion is not valid everywhere.
 

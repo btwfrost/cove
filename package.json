@@ -22,6 +22,7 @@
     "backup:rotate": "node --env-file-if-exists=.env scripts/backup-rotate.mjs",
     "smoke": "node --env-file-if-exists=.env scripts/smoke.mjs",
     "check:live": "node scripts/checks/live-check.mjs",
+    "check:signup-live": "node scripts/checks/signup-live.mjs",
     "check:security": "node --env-file-if-exists=.env scripts/checks/security.mjs",
     "check:staging:setup": "node scripts/checks/staging-voice-setup.mjs",
     "check:staging:clean": "node scripts/checks/staging-voice-clean.mjs",

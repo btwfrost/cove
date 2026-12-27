@@ -656,7 +656,7 @@ async fn login_errors_and_special_branches_match_node() {
     assert_eq!(
         json,
         json!({
-            "error": "This Cove is 1.0.10. Update to 1.0.11 or newer to sign in: covevoice.com/download/windows"
+            "error": "This Cove is 1.0.10. Update to 1.0.11 or newer to sign in: covevoice.com/download/standard"
         })
     );
     assert!(set_cookie(&headers).is_none());

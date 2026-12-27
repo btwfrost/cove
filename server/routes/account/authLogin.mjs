@@ -27,7 +27,7 @@ export function registerAuthLoginRoutes(router, deps) {
       return fail(
         res,
         426,
-        `This Cove is ${desktop}. Update to ${DESKTOP_MINIMUM} or newer to sign in: covevoice.com/download/windows`,
+        `This Cove is ${desktop}. Update to ${DESKTOP_MINIMUM} or newer to sign in: covevoice.com/download/standard`,
       );
     }
 

@@ -1,12 +1,44 @@
 # Backlink directories for Cove
 
-Last checked: 12 December 2026.
+Last checked: 27 December 2026.
 
 This is a short, ranked list of places to list Cove. The goal is a relevant
 referral link and real visitors, not a large number of low-quality links.
 
 Link types below are observed, not promised by the directory. Check the current
 page before you rely on a followed link.
+
+## Status on 27 December 2026
+
+- No existing Cove listing was found on AlternativeTo, SaaSHub, LibHunt,
+  selfh.st or Open Source Alternative in a web search on this date. Check
+  again before submitting.
+- AlternativeTo already has an unrelated product named `cove` (a torrent
+  client) at `/software/cove`. Use a different display name and slug for this
+  project, such as **Cove Voice**, and link to https://covevoice.com.
+- **LibHunt listing submitted and auto-approved on 27 December 2026:**
+  https://www.libhunt.com/r/btwfrost/cove (also
+  https://www.libhunt.com/btwfrost/cove). It uses the description and homepage
+  from the kit, language TypeScript, licence MIT and the self-hosted box
+  checked. No account was needed for this one.
+- The other account-based directories were not submitted yet. AlternativeTo
+  and SaaSHub need an account login. Open Source Alternative asks for an email
+  address and offers a free waitlist (6+ months) or a $29 48-hour review.
+  selfh.st opens a project form and asks for a contact email. Product Hunt,
+  Slant, SourceForge and the Free Software Directory also need the operator's
+  account. The copy-ready facts are in "Before you submit" below, updated for
+  the Rust Preview default.
+- Awesome Selfhosted needs the first release to be more than four months old.
+  GitHub release `v1.0.0` was published on 11 December 2026, so the earliest
+  eligible date is **11 April 2027**. Do not submit before then.
+- Search Console on 27 December 2026 showed the home page, `/download`, `/faq`
+  and `/discord-alternative` indexed, with a sitemap of 17 URLs and very few
+  search impressions so far. Directory links are a longer-term referral
+  channel, not an instant traffic fix.
+- Next: after each deploy, submit the same sitemap in Search Console and run
+  `node scripts/indexnow.mjs`; then sign in to the top five directories and
+  submit with the text below. Record the date, URL and outcome here so the
+  same directory is not submitted twice.
 
 ## Do these first
 
@@ -50,7 +82,14 @@ Prepare one consistent set of facts:
 - One line: Free, open-source chat and voice for small groups.
 - Short description: Servers, channels, roles, threads, direct messages and
   peer-to-peer voice rooms. MIT licensed. No ads, free core with optional paid plans,
-  and an optional Rust Preview for Windows.
+  and a small Rust Preview app for Windows (the default download; a standard
+  Electron app is also available).
+- Windows download: https://covevoice.com/download/windows (Cove Rust Preview,
+  about 4 MB, updates itself). Standard app:
+  https://covevoice.com/download/standard (Electron, about 117 MB).
+- Download page: https://covevoice.com/download
+- FAQ: https://covevoice.com/faq
+- Discord comparison: https://covevoice.com/discord-alternative
 - Categories: chat, voice, team communication, self-hosted, open source.
 - Competitors: Discord, Slack, Element, Mattermost, TeamSpeak.
 - Logo and two real screenshots.

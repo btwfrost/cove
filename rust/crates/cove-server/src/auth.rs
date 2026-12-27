@@ -70,7 +70,7 @@ pub(crate) async fn login(
             return error(
                 StatusCode::UPGRADE_REQUIRED,
                 &format!(
-                    "This Cove is {desktop}. Update to {DESKTOP_MINIMUM} or newer to sign in: covevoice.com/download/windows"
+                    "This Cove is {desktop}. Update to {DESKTOP_MINIMUM} or newer to sign in: covevoice.com/download/standard"
                 ),
             );
         }

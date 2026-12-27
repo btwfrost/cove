@@ -1,0 +1,102 @@
+name: Fly monthly usage check
+
+# Reports the previous calendar month's Fly usage before credits on the 1st of
+# each month. The check fails, and opens or updates one GitHub issue, when the
+# usage is at or above the monthly limit. Keep FLY_MONTHLY_LIMIT_USD equal to
+# the Fly spend alert (currently $10; the alert emails at $9 and $10).
+#
+# Needs a repository secret that can read organisation usage:
+#   FLY_USAGE_TOKEN  optional dedicated org-admin token; when it is absent the
+#                    workflow falls back to FLY_API_TOKEN.
+# The job summary always shows the month, the total and the per-app usage.
+
+on:
+  schedule:
+    - cron: '20 9 1 * *'
+  workflow_dispatch:
+    inputs:
+      month:
+        description: 'Month to check as YYYY-MM (default: previous calendar month, UTC)'
+        type: string
+        default: ''
+      limit_usd:
+        description: 'Monthly limit in US dollars'
+        type: string
+        default: '10'
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  usage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+
+      - name: Check previous month Fly usage
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_USAGE_TOKEN || secrets.FLY_API_TOKEN }}
+          FLY_ORG: personal
+          FLY_MONTHLY_LIMIT_USD: ${{ inputs.limit_usd || '10' }}
+          FLY_USAGE_MONTH: ${{ inputs.month }}
+        run: node scripts/checks/fly-usage.mjs
+
+      - name: Open an issue when the check fails
+        if: failure()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = 'Fly monthly usage check failed';
+            const body = `The monthly Fly usage check failed at ${new Date().toISOString()}.\n\nOpen the run for the month, total and per-app usage: ${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
+            const open = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 50,
+            });
+            const existing = open.data.find((issue) => issue.title === title);
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: existing.number,
+                body,
+              });
+            } else {
+              await github.rest.issues.create({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                title,
+                body,
+              });
+            }
+
+      - name: Close the failure issue after a good check
+        if: success()
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = 'Fly monthly usage check failed';
+            const open = await github.rest.issues.listForRepo({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              state: 'open',
+              per_page: 50,
+            });
+            for (const issue of open.data.filter((entry) => entry.title === title)) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                body: `The monthly Fly usage check passed again at ${new Date().toISOString()}.`,
+              });
+              await github.rest.issues.update({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                state: 'closed',
+              });
+            }

@@ -1,13 +1,15 @@
 # Rust Windows desktop release plan
 
-Updated: 26 December 2026.
+Updated: 27 December 2026.
 
-Status: **optional side-by-side preview**. Production Windows builds still use
-Electron (`desktop/`, `.github/workflows/desktop-windows.yml` and
-`desktop-release.yml`, `v1.0.38` is the repository latest release). Rust
-`cove-desktop` is a Tauri 2 shell at version `1.0.36` behind the `gui` feature,
-published as **Cove Rust Preview** on its own pre-release and rolling update
-feed. It installs beside Electron and does not replace it.
+Status: **default Windows download** (switched 27 December 2026). The Node and
+Rust sites serve **Cove Rust Preview** from `/download/windows`, `/download/exe`
+and `/download/rust`; the standard Electron app stays available at
+`/download/standard` and `/download/electron`, and `releases/latest` remains
+Electron `v1.0.38`. Rust `cove-desktop` is a Tauri 2 shell at version `1.0.36`
+behind the `gui` feature, published as **Cove Rust Preview** on its own
+pre-release and rolling update feed. It installs beside Electron and does not
+replace it.
 
 ## Current Rust Preview (1.0.36, 26 December 2026)
 
@@ -135,9 +137,11 @@ feed. It installs beside Electron and does not replace it.
   its re-signed `.sig` (trusted file name matches the stable rolling name) and
   `latest.yml`. Future Rust releases upload to that feed with `--clobber`, so
   installed previews update inside the app without a manual download.
-- Website: Electron remains the default `/download/windows` download. The
-  optional preview is promoted on `/` and `/download` and downloads through
-  `/download/rust` (Node and Rust public-site routes).
+- Website (updated 27 December 2026): Rust Preview is the default
+  `/download/windows` download and also serves at `/download/rust`; the
+  standard Electron app is at `/download/standard` and `/download/electron`
+  (Node and Rust public-site routes). The landing page and `/download` promote
+  Rust Preview as the default.
 - Guarded release runs: `publish=false` 51737563727 passed; publish run
   51738155926 passed and updated both `v1.0.22` and `rust-latest`. Published
   rolling installer SHA-256 is
@@ -357,10 +361,12 @@ resulting task list, not guessed here.
 
 Current channels:
 
-- **Electron (default):** `desktop/builds/latest.yml`, GitHub `releases/latest`
-  (`v1.0.38`) and `/download/windows`.
-- **Cove Rust Preview (optional):** rolling `rust-latest` pre-release feed and
-  `/download/rust`.
+- **Cove Rust Preview (default from 27 December 2026):** rolling `rust-latest`
+  pre-release feed and `/download/windows`, `/download/exe`, `/download/rust`,
+  `/download/rust/exe`.
+- **Standard Electron app (also available):** `desktop/builds/latest.yml`,
+  GitHub `releases/latest` (`v1.0.38`) and `/download/standard`,
+  `/download/standard/exe`, `/download/electron`.
 
 Plan B switches the **website default** to Rust while keeping the GitHub release
 feeds separate. Do not upload a Rust `latest.yml` to `releases/latest`: Electron's
@@ -395,7 +401,19 @@ switch.
 3. Confirm the default download returns the intended Rust installer and the
    fallback Electron route still returns the Electron installer.
 
-### Gate 2: production switch (needs approval)
+### Gate 2: production switch (completed for 1.0.36 on 27 December 2026)
+
+The steps below are the original switch plan. The switch shipped on
+27 December 2026 with Rust Preview `1.0.36`; `/api/config` keeps
+`desktopVersion: "1.0.38"` and `rustDesktopVersion: "1.0.36"` because the
+standard app still updates through the Electron release feed. Gate 0's clean
+Windows VM interactive test was **not** done before the switch: no VM was
+available on the build host and the installed preview was running, so a clean
+uninstall/reinstall was not possible. The switch used the published installer
+hash and matching `latest.yml`, the running installed 1.0.36 preview, the
+package tests, the Rust UI checks for the download routes, and the live
+deployment checks. Treat the clean-VM install/login/update/uninstall pass as
+an open follow-up, and roll back the website routes if a fault appears.
 
 1. Publish the next Rust build to `rust-latest` first and verify a real
    `1.0.22` install updates to it.

@@ -59,8 +59,8 @@
     {
       "q": "What is Cove Rust Preview?",
       "a": [
-        "Cove Rust Preview is an optional Windows app built with Rust and Tauri. It uses the same account, servers, chats and calls as Cove, installs beside the standard app as a separate app, and updates itself from its own preview channel.",
-        "It does not replace the standard app, and the standard Windows app stays the default download. Like the standard app, it is not yet signed with a paid certificate, so Windows shows one SmartScreen warning on the first install."
+        "Cove Rust Preview is the default Windows app, built with Rust and Tauri. It uses the same account, servers, chats and calls as Cove, installs as a separate app beside the standard build, and updates itself from its own preview channel.",
+        "The older standard app is still available if you prefer it. Like the standard app, Cove Rust Preview is not yet signed with a paid certificate, so Windows shows one SmartScreen warning on the first install."
       ]
     },
     {
@@ -126,7 +126,7 @@
     {
       "q": "What is Cove Rust Preview?",
       "a": [
-        "Cove Rust Preview is an optional Windows app built with Rust and Tauri. It uses the same account, servers, chats and calls as Cove, installs beside the standard app as a separate app, and updates itself from its own preview channel. It does not replace the standard app, and the standard Windows app stays the default download. Like the standard app, it is not yet signed with a paid certificate, so Windows shows one SmartScreen warning on the first install."
+        "Cove Rust Preview is the default Windows app built with Rust and Tauri. It uses the same account, servers, chats and calls as Cove, installs as a separate app beside the standard build, and updates itself from its own preview channel. The older standard app is still available if you prefer it. Like the standard app, Cove Rust Preview is not yet signed with a paid certificate, so Windows shows one SmartScreen warning on the first install."
       ]
     },
     {

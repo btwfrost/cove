@@ -648,18 +648,18 @@ __COMMUNITY__
           <div class="l-card"><span class="l-tick"></span><span><b>Invites</b><span>A code for the door, and you can revoke it</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Moderation</b><span>Slow mode, reports and account blocking</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Windows app</b><span>The same Cove in its own window, self-updating</span></span></div>
-          <div class="l-card"><span class="l-tick"></span><span><b>Rust Preview</b><span>A lighter Windows app that installs beside Cove</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Rust Preview</b><span>The default lighter Windows app</span></span></div>
         </div>
       </section>
 
       <section class="l-sec l-rust" id="rust" aria-labelledby="rust-title">
         <div class="l-rust-box">
           <div>
-            <p class="l-label">New · Rust Preview</p>
+            <p class="l-label">Default · Rust Preview</p>
             <h2 class="l-h2" id="rust-title">A lighter Cove, built in Rust.</h2>
             <p class="l-sub">
-              Meet <strong>Cove Rust Preview</strong>: a new Windows app built with Rust and
-              Tauri. It uses the same account, servers, chats and calls as Cove, installs
+              <strong>Cove Rust Preview</strong> is now the default Windows app. It is built with
+              Rust and Tauri, uses the same account, servers, chats and calls as Cove, installs
               beside the standard app, and updates itself from its own preview channel.
             </p>
             <div class="l-cta">
@@ -672,9 +672,9 @@ __COMMUNITY__
             </p>
           </div>
           <ul class="l-rust-facts">
-            <li><b>About 4 MB today</b><span>The standard installer is about __MB__ MB. Rust Preview uses the Windows web runtime.</span></li>
+            <li><b>About 4 MB today</b><span>The older Electron installer is about __MB__ MB. Rust Preview uses the Windows web runtime.</span></li>
             <li><b>Same account</b><span>Your servers, chats, calls and screen share carry over.</span></li>
-            <li><b>Side by side</b><span>Installs as a separate app, updates on its own preview channel and never replaces Cove.</span></li>
+            <li><b>Side by side</b><span>Installs as a separate app, so it sits beside the standard app and never replaces it.</span></li>
           </ul>
         </div>
       </section>
@@ -748,20 +748,20 @@ __COMMUNITY__
             <p class="l-label">Windows</p>
             <h2 id="download-title">The same Cove, in its own window.</h2>
             <p>
-              Windows 10 or 11, 64-bit, about __MB__ MB. Install it once and it updates
-              itself. Calls and direct messages reach you even when the window is
-              closed. The browser works just as well if you would rather not install.
+              Windows 10 or 11, 64-bit. <strong>Cove Rust Preview</strong> is the default download,
+              about 4 MB and built with Rust and Tauri. Install it once and it updates itself.
+              Calls and direct messages reach you even when the window is closed. The browser
+              works just as well if you would rather not install.
             </p>
             <p>
-              Want the lighter build? <a href="#rust"><strong>Cove Rust Preview</strong></a> is a
-              small Windows app built with Rust and Tauri. It installs alongside Cove, uses the
-              same account, and updates itself on its own preview channel without replacing the
-              standard app.
+              Prefer the older build? <a href="/download/standard"><strong>The standard Electron
+              app</strong></a> is about __MB__ MB and updates itself on its own release feed. It
+              installs beside Rust Preview.
             </p>
           </div>
           <div class="l-dl-actions">
             <a class="l-btn l-btn-primary" href="/download/windows">Download for Windows</a>
-            <a class="l-btn l-btn-ghost" href="/download/rust">Download Rust Preview</a>
+            <a class="l-btn l-btn-ghost" href="/download/standard">Standard app</a>
             <a class="l-btn l-btn-ghost" href="/download">Install notes</a>
             <p class="l-note">Not signed with a paid certificate yet, so Windows shows one SmartScreen warning on the first install.</p>
           </div>
@@ -799,7 +799,7 @@ function structuredData(build) {
           name: 'Cove',
           url: `${PUBLIC_ORIGIN}/`,
           description:
-            'A free, open source chat and voice app for small groups, with servers, channels, roles, peer-to-peer voice and an optional Rust desktop preview.',
+            'A free, open source chat and voice app for small groups, with servers, channels, roles, peer-to-peer voice and a lighter Rust Windows app.',
           inLanguage: 'en',
         },
         {
@@ -830,7 +830,7 @@ function structuredData(build) {
           operatingSystem: 'Web, Windows 10, Windows 11',
           softwareVersion: build.version,
           screenshot: `${PUBLIC_ORIGIN}/landing-app.webp?v=2`,
-          downloadUrl: `${PUBLIC_ORIGIN}/download/windows`,
+          downloadUrl: `${PUBLIC_ORIGIN}/download/standard`,
           fileSize: `${build.mb}MB`,
           license: 'https://github.com/btwfrost/cove/blob/main/LICENSE',
           codeRepository: 'https://github.com/btwfrost/cove',
@@ -843,8 +843,8 @@ function structuredData(build) {
             'Peer-to-peer voice rooms for up to eight people',
             'Screen share',
             'Pictures, GIFs, files and short clips',
-            'A Windows app that updates itself',
-            'An optional side-by-side Rust Preview that updates itself',
+            'A standard Windows app that updates itself',
+            'Cove Rust Preview, the default lighter Windows app, updates itself',
             'Two-factor sign-in and account recovery codes',
           ],
           offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
@@ -854,11 +854,11 @@ function structuredData(build) {
           name: 'Cove Rust Preview',
           url: `${PUBLIC_ORIGIN}/download/rust`,
           description:
-            'Optional lightweight Windows preview of Cove, built with Rust and Tauri, with the same account, servers, chats and calls.',
+            'The default lightweight Windows app for Cove, built with Rust and Tauri, with the same account, servers, chats and calls.',
           applicationCategory: 'CommunicationApplication',
           operatingSystem: 'Windows 10, Windows 11',
           softwareVersion: RUST_PREVIEW.version,
-          downloadUrl: `${PUBLIC_ORIGIN}/download/rust`,
+          downloadUrl: `${PUBLIC_ORIGIN}/download/windows`,
           license: 'https://github.com/btwfrost/cove/blob/main/LICENSE',
           codeRepository: 'https://github.com/btwfrost/cove',
           offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
@@ -925,10 +925,9 @@ export function landingPage(servers = []) {
     path: '/',
     title: 'Cove — free Discord alternative for chat and voice',
     description:
-      'Cove is a free Discord alternative for small groups: chat, voice and screen sharing in your browser. No ads, no Nitro, and an optional Rust Preview for Windows.',
+      'Cove is a free Discord alternative for small groups: chat, voice and screen sharing in your browser. No ads, no Nitro, and a lighter Rust Windows app.',
     body: BODY.replace(/__COMMUNITY__/g, communitySection(servers))
       .replace(/__HOME_FAQ__/g, homeFaqHtml())
-      .replace(/__EXE__/g, build.file)
       .replace(/__MB__/g, String(build.mb))
       .replace(/__REGION_COUNT_N__/g, String(regions.length))
       .replace(/__REGION_COUNT__/g, placeCount)

@@ -147,6 +147,17 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
   assert.ok(landingHtml.includes('id="rust"'), 'the landing page promotes the Rust Preview');
   assert.ok(landingHtml.includes('/download/rust'), 'the landing page links to the Rust Preview');
   assert.ok(
+    landingHtml.includes('/download/standard'),
+    'the landing page links to the standard app as the fallback',
+  );
+  const rustInstaller =
+    'https://github.com/btwfrost/cove/releases/download/rust-latest/Cove-Rust-Preview-setup.exe';
+  for (const path of ['/download/windows', '/download/exe', '/download/rust', '/download/rust/exe']) {
+    const download = await fetch(`${base}${path}`, { redirect: 'manual' });
+    assert.equal(download.status, 302, `${path} redirects to the default Rust installer`);
+    assert.equal(download.headers.get('location'), rustInstaller, `${path} points at Rust Preview`);
+  }
+  assert.ok(
     landingHtml.includes('More servers will be added as more people join and interest in Cove grows.'),
     'the landing page says more servers will be added as Cove grows',
   );
@@ -543,6 +554,7 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
   assert.equal(robotsResponse.status, 200, 'robots.txt answers');
   assert.ok(robots.includes(`Sitemap: ${base}/sitemap.xml`), 'robots.txt points at the sitemap');
   assert.ok(robots.includes('Disallow: /api/'), 'robots.txt keeps the API out of search');
+  assert.ok(robots.includes('Disallow: /download/standard'), 'robots.txt keeps the standard installer out of search');
 
   const importResponse = await fetch(`${base}/import`);
   assert.equal(importResponse.status, 200, 'the import page answers');
