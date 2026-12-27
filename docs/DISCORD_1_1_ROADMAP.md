@@ -32,14 +32,16 @@ are real.
 
 ### 1. Voice, video and streaming
 
-- **SFU voice** (Selective Forwarding Unit): today voice is peer to peer, so a
-  room holds 8 people and a stage holds 16 with 8 speakers. Each browser sends
-  its audio to every other browser. An SFU (for example LiveKit or mediasoup)
-  would let one room hold hundreds and let stage listeners receive audio
-  without opening a microphone. This is the largest single item.
-- **Receive-only stage listeners**: with an SFU, audience members stream
-  nothing at all. Today a listener joins muted but the browser still creates
-  an audio sender.
+- **SFU voice** (Selective Forwarding Unit): the hosted instance and the mesh
+  default run voice peer to peer, so a room holds 8 people and a stage holds 16
+  with 8 speakers. Optional LiveKit SFU support now exists in both web clients
+  for server voice, stages and DM/group/hangout calls (`SFU_DM=1`), with
+  webhooks and server API enforcement. Still missing: larger SFU room and stage
+  caps, Go Live video through the SFU, multi-node SFU capacity and a production
+  SFU deployment.
+- **Receive-only stage listeners**: SFU stage listeners connect receive-only
+  and publish only when promoted. On the mesh path a listener joins muted but
+  the browser still creates an audio sender.
 - **Go Live / streaming**: one person streams video to a large audience, with
   one stream out and many viewers.
 - **Noise suppression**: replace the current gate with WebRTC noise
@@ -215,7 +217,7 @@ are real.
 | 0.6 (done) | Incoming webhooks and embeds, SFU join token minting, welcome screen, ordered stage speaker queue | Completes the webhook/embed basics, starts the SFU path with real tokens, and closes two visible community gaps |
 | 1 | Announcement channels, threads list, per-channel notification overrides, channel topics everywhere, message forwarding, stage text chat | Small, visible parity items that do not need new infrastructure |
 | 2 (part 1 done) | Bot platform: message components, command choices/autocomplete, gateway resume, modals, intents, OAuth2 install and webhook message edit/delete are in; context menu commands and per-server command permissions remain | Turns bots into real apps and unlocks the ecosystem |
-| 3 | SFU voice: receive-only listeners, rooms over 8, stages over 16, Go Live, noise suppression, larger soundboard limits (see [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md)) | Removes the biggest scale limits and makes stages work for large audiences |
+| 3 | SFU scale: Go Live video, rooms over 8, stages over 16, receive-only stage listeners on the mesh path, noise suppression, larger soundboard limits (see [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md); optional SFU audio and server hooks exist) | Removes the biggest scale limits and makes stages work for large audiences |
 | 4 | Activities, embedded apps, bot marketplace, global emoji/sticker packs, boosts and subscriptions | Community and monetisation features that depend on the bot and voice work |
 | 5 | Native mobile apps, macOS/Linux desktop, localization, accessibility | Wider reach and daily-use parity |
 | 6 | Advanced safety (raid protection, appeals, age assurance), compliance, infrastructure at scale | Long-term trust and growth work |
@@ -229,9 +231,10 @@ are real.
    defaults.
 3. Review queue: let staff open a DM with an applicant before approving or
    denying, and show a "rules accepted" badge in the member list.
-4. Voice: build the SFU browser transport from
-   [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md) on top of the token endpoint, then
-   give stage listeners a receive-only path and raise the stage cap above 16.
+4. Voice: the optional SFU browser transport, webhooks and server hooks are
+   built in both clients and servers. Next are production SFU capacity, Go Live
+   video, a receive-only path for mesh stage listeners and a stage cap above 16
+   (see [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md)).
 5. Soundboard: add per-user soundboards and preview playback inside the
    picker; keep the server length check as the source of truth.
 6. Keep this roadmap and [`NEXT_BATCH.md`](NEXT_BATCH.md) updated after each

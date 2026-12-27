@@ -20,8 +20,8 @@ SFU, and small calls, continue to work exactly as they do now.
 
 ## Current state
 
-- Browsers use `RTCPeerConnection` in a full mesh. Each peer creates one
-  connection per other participant.
+- The hosted instance uses `RTCPeerConnection` in a full mesh. Each peer
+  creates one connection per other participant.
 - Signaling runs in `server/realtime/voiceHandlers.mjs` and the room state is
   in `server/rooms.mjs`. Cross-machine presence uses `server/bus.mjs` with
   internal peer posts, and voice seats are mirrored between Fly machines.
@@ -30,12 +30,14 @@ SFU, and small calls, continue to work exactly as they do now.
   before a join or a seat change is announced.
 - Client voice code lives in `src/lib/voice/` with UI in
   `src/components/chat/voiceStage.tsx` and the call dock.
-- Rooms are announced over the existing `/ws` socket. Media never touches the
-  Cove Node process today.
-- SFU join token minting exists: `server/sfu.mjs` and
-  `POST /api/channels/:channelId/voice/sfu-token` (see "Built so far").
+- Rooms are announced over the existing `/ws` socket. On the hosted instance,
+  media goes between browsers and not through the Cove Node process.
+- Optional LiveKit SFU support is built in Node and Rust: join tokens, browser
+  audio transport in both web clients, webhooks and server API enforcement (see
+  "Built so far"). The hosted instance does not enable it; mesh stays the
+  default when no SFU is configured and the fallback if SFU fails.
 
-## Built so far: join token minting
+## Built so far
 
 - `POST /api/channels/:channelId/voice/sfu-token` (signed in) returns
   `{ enabled, url, room, token, expiresAt, canPublish }` for voice and stage
@@ -328,7 +330,8 @@ kick is routed over the internal bus to the owning machine.
 
 ### Phase 3: stage channels (1 week)
 
-- Stage listeners use `canPublish: false`; remove the muted-sender workaround.
+- Stage listeners use `canPublish: false` over SFU; remove the muted-sender
+  workaround on the mesh path.
 - Raise the stage cap above 16 with a speaker cap of 8; keep the existing
   raise-hand and speaker controls.
 - The ordered talk-on queue is already built (raised hands sort by

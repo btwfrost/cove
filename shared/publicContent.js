@@ -26,7 +26,7 @@ export const SHOWN_PLANS = [
     features: [
       '10 servers you own',
       'Voice rooms and screen share',
-      '20 MB pictures and files',
+      '20 MB files, 10 MB pictures',
       'Three years of message search',
       'A Plus badge on your profile',
       'Unlimited direct messages',
@@ -41,7 +41,7 @@ export const SHOWN_PLANS = [
     features: [
       '25 servers you own',
       'Voice rooms and screen share',
-      '30 MB pictures and files',
+      '30 MB files, 10 MB pictures',
       'Search every message, with no time limit',
       'A Pro badge on your profile',
       'Unlimited direct messages',

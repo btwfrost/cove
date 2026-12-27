@@ -6,6 +6,45 @@ use cove_server::{app, AppState};
 use http_body_util::BodyExt;
 use tower::ServiceExt;
 
+fn json_ld_blocks(html: &str) -> Vec<serde_json::Value> {
+    const OPEN: &str = "<script type=\"application/ld+json\">";
+    const CLOSE: &str = "</script>";
+    let mut blocks = Vec::new();
+    let mut rest = html;
+    while let Some(start) = rest.find(OPEN) {
+        let after = &rest[start + OPEN.len()..];
+        let Some(end) = after.find(CLOSE) else {
+            break;
+        };
+        let raw = after[..end].trim();
+        blocks.push(serde_json::from_str(raw).expect("JSON-LD parses"));
+        rest = &after[end + CLOSE.len()..];
+    }
+    blocks
+}
+
+fn faq_questions(schema: &serde_json::Value) -> Vec<&str> {
+    schema["mainEntity"]
+        .as_array()
+        .expect("FAQ mainEntity is an array")
+        .iter()
+        .map(|question| question["name"].as_str().expect("question has a name"))
+        .collect()
+}
+
+fn assert_plain_faq_answers(schema: &serde_json::Value) {
+    for question in schema["mainEntity"]
+        .as_array()
+        .expect("FAQ mainEntity is an array")
+    {
+        let text = question["acceptedAnswer"]["text"]
+            .as_str()
+            .expect("answer has text");
+        assert!(!text.is_empty(), "answer text is not empty");
+        assert!(!text.contains('<'), "answer text has no HTML tags");
+    }
+}
+
 async fn public_response(uri: &str) -> axum::response::Response {
     app(AppState::new("test-version", None, None))
         .oneshot(
@@ -196,6 +235,8 @@ async fn public_written_pages_render_with_the_shared_copy() {
             "public, max-age=600",
             &[
                 "Is Cove free to use?",
+                "Will you add more servers?",
+                "What is Cove Rust Preview?",
                 "How good is the voice",
                 "Can I delete my data?",
                 "github.com/btwfrost/cove",
@@ -341,6 +382,31 @@ async fn public_written_pages_render_with_the_shared_copy() {
             "{uri} content-type"
         );
     }
+    let (_, faq) = get(state.clone(), "/faq").await;
+    let faq_blocks = json_ld_blocks(&faq);
+    assert_eq!(faq_blocks.len(), 1, "FAQ page has one JSON-LD block");
+    assert_eq!(faq_blocks[0]["@type"], "FAQPage");
+    assert_plain_faq_answers(&faq_blocks[0]);
+    let faq_headings = faq
+        .split("<h2>")
+        .skip(1)
+        .filter_map(|part| part.split("</h2>").next())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        faq_questions(&faq_blocks[0]),
+        faq_headings,
+        "FAQ schema questions match the visible questions"
+    );
+    let (_, guide) = get(state, "/discord-alternative").await;
+    let guide_blocks = json_ld_blocks(&guide);
+    assert_eq!(guide_blocks.len(), 1, "guide has one JSON-LD block");
+    let graph = guide_blocks[0]["@graph"]
+        .as_array()
+        .expect("guide schema has a graph");
+    assert!(graph
+        .iter()
+        .any(|item| { item["@type"] == "Article" && item["dateModified"] == "2026-12-27" }));
+    assert!(graph.iter().any(|item| item["@type"] == "BreadcrumbList"));
 }
 
 #[tokio::test]
@@ -359,13 +425,47 @@ async fn public_home_and_landing_assets_are_served() {
         "id=\"features\"",
         "id=\"compare\"",
         "id=\"questions\"",
+        "id=\"rust\"",
+        "A lighter Cove, built in Rust.",
+        "More servers will be added as more people join and interest in Cove grows.",
+        "href=\"/download/rust\"",
         "src=\"/landing-app.webp?v=2\"",
         "href=\"/app?mode=register\"",
         "href=\"/plans\"",
+        "name=\"twitter:image\"",
+        "property=\"og:image:width\" content=\"1200\"",
         "Code under the MIT licence.",
     ] {
         assert!(html.contains(marker), "landing missing {marker}");
     }
+    let landing_blocks = json_ld_blocks(&html);
+    assert_eq!(landing_blocks.len(), 1, "landing has one JSON-LD block");
+    let graph = landing_blocks[0]["@graph"]
+        .as_array()
+        .expect("landing schema has a graph");
+    assert!(graph
+        .iter()
+        .any(|item| item["@type"] == "SoftwareApplication" && item["name"] == "Cove Rust Preview"));
+    let landing_faq = graph
+        .iter()
+        .find(|item| item["@type"] == "FAQPage")
+        .expect("landing has FAQ schema");
+    assert_plain_faq_answers(landing_faq);
+    let faq_block = html
+        .split("<div class=\"l-faq\">")
+        .nth(1)
+        .and_then(|part| part.split("</div>").next())
+        .expect("landing FAQ block exists");
+    let visible_questions = faq_block
+        .split("<summary>")
+        .skip(1)
+        .filter_map(|part| part.split("</summary>").next())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        faq_questions(landing_faq),
+        visible_questions,
+        "landing FAQ schema questions match the visible questions"
+    );
     for (uri, content_type) in [
         ("/landing-app.webp", "image/webp"),
         ("/landing-app.webp?v=2", "image/webp"),
@@ -506,6 +606,21 @@ async fn public_seo_pwa_invite_and_app_shell_routes_are_served() {
     assert_eq!(
         response.headers()["location"],
         "/app?invite=0123456789abcdef"
+    );
+    let gone_response = public_response("/invite/0123456789abcdef01234567").await;
+    assert_eq!(gone_response.status(), StatusCode::OK);
+    assert_eq!(gone_response.headers()["x-robots-tag"], "noindex, nofollow");
+    let gone_bytes = gone_response
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    let gone = String::from_utf8_lossy(&gone_bytes);
+    assert!(gone.contains("This invitation is gone"));
+    assert!(
+        !gone.contains("name=\"robots\" content=\"index"),
+        "private invite page must not claim to be indexable"
     );
     let (status, gone) = get(state.clone(), "/invite/0123456789abcdef01234567").await;
     assert_eq!(status, StatusCode::OK);

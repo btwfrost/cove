@@ -1,7 +1,7 @@
 # Next batch brainstorm
 
-This is the brainstorm for the batch after webhooks and embeds, SFU join
-token minting, the welcome screen and the stage speaker queue. It is ordered
+This is the brainstorm for the next batch after the recent webhook, SFU
+audio, welcome screen and stage speaker queue work. It is ordered
 by impact per day of work. Nothing here is a promise; the full map is in
 [`DISCORD_1_1_ROADMAP.md`](DISCORD_1_1_ROADMAP.md).
 
@@ -47,12 +47,11 @@ by impact per day of work. Nothing here is a promise; the full map is in
   (or the owner's), rate limited and audited. Embeds render as cards in chat;
   bot messages and interaction responses accept embeds; unsafe URLs are
   dropped. See [`BOT_PLATFORM.md`](BOT_PLATFORM.md).
-- **SFU token minting**: `POST /api/channels/:channelId/voice/sfu-token`
-  returns a two-hour HS256 LiveKit-compatible JWT when `SFU_URL`,
-  `SFU_API_KEY` and `SFU_API_SECRET` are set, after view, screening and timeout
-  checks; only seated stage speakers get `canPublish: true` (up to the
-  8-speaker cap) and listeners get `canPublish: false`. The browser still uses
-  mesh voice. See
+- **Optional LiveKit SFU**: join tokens, browser audio in both web clients
+  (server voice and stages, plus DM, group and hangout calls with `SFU_DM=1`),
+  per-region settings, signed webhooks and Twirp admin calls are built. Stage
+  listeners connect receive-only over SFU unless promoted. The hosted instance
+  does not enable an SFU and stays on mesh voice. See
   [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md).
 - **Welcome screen**: Server settings → Welcome turns on a member dialog with
   a description (up to 300 characters) and up to 8 featured channels with
@@ -81,7 +80,8 @@ by impact per day of work. Nothing here is a promise; the full map is in
    command scopes.
 
 Why first: this is the shortest path to a full bot ecosystem now that
-webhooks, embeds, commands and interactions exist.
+webhooks, embeds, commands and interactions exist (the pieces listed under
+"Already done" do not need a second build).
 
 ### Batch B: finish the community surface (about 2-3 days)
 
@@ -98,17 +98,18 @@ webhooks, embeds, commands and interactions exist.
 
 Why second: small visible parity items that need no new infrastructure.
 
-### Batch C: SFU phase 1 integration (about 3-5 days)
+### Batch C: SFU scale and Go Live (about 3-5 days)
 
-1. Deploy LiveKit on one Fly region with a test app and run the phase 0
-   checks from [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md).
-2. Add the browser transport abstraction (`mesh` and `sfu`) with mesh
-   fallback, plus DM/group token routes and the `SFU_DM` flag.
-3. Add SFU webhook verification and kick/ban/timeout eviction calls.
-4. Then stage receive-only listeners and raise stage caps.
+1. Deploy LiveKit to one Fly region for staging and measure media capacity,
+   latency and cost from [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md).
+2. Raise room and stage caps with SFU and keep mesh as the default for small
+   calls; give mesh stage listeners a receive-only path.
+3. Add Go Live video through the SFU, mixed SFU/mesh handling, server state
+   reconciliation and multi-node SFU capacity.
+4. Test camera and screen share with an active SFU in both web clients.
 
-Why third: biggest infrastructure item; the token endpoint exists, and the
-spike should prove media capacity before committing to every region.
+Why third: the browser transport, tokens, webhooks and server hooks are built;
+capacity, Go Live, larger rooms and a staging deployment remain.
 
 ### Batch D: polish and trust (about 2 days)
 
@@ -124,15 +125,17 @@ spike should prove media capacity before committing to every region.
 ## Recommendation for the next batch
 
 Finish the rest of **Batch A** (context menu commands and per-server command
-permissions) or start **Batch C (SFU browser transport on top of the token
-endpoint)**. The bot platform now has components, modals, OAuth2 install,
-intents, resume and webhook message edit/delete; the SFU transport is the
-biggest remaining scale limit and now has a token endpoint to build on.
+permissions) or work on the next SFU step: larger rooms and stages, Go Live
+video and multi-node capacity. The bot platform now has components, modals,
+OAuth2 install, intents, resume and webhook message edit/delete. The SFU
+browser transport is built in both web clients, and webhooks and server API
+enforcement are built in both servers. The hosted instance stays on mesh voice.
 
 ## What still blocks a literal 1:1 clone
 
-- SFU voice has token minting only: voice is still a mesh, so rooms cap at 8
-  and stages at 16; no browser SFU transport, SFU webhooks or kick API yet.
+- Optional LiveKit SFU audio, webhooks and server API enforcement exist, but
+  rooms still cap at 8 and stages at 16, and Go Live video through the SFU and
+  multi-node SFU capacity are not built. The hosted instance stays on mesh.
 - Bot gateway, components, modals, OAuth2 install, intents and webhook
   message edit/delete exist; no bot marketplace, reviews, paid bots, context
   menu commands or per-server command permissions yet.

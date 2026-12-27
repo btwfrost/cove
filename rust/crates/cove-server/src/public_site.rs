@@ -18,7 +18,7 @@ use axum::{
 };
 use cove_web::model::AppShell;
 use cove_web::render::{escape_html, render_app_shell};
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::Row;
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -57,6 +57,7 @@ const LEGAL_JSON: &str = include_str!("public_legal.json");
 const CONTENT_JSON: &str = include_str!("public_content.json");
 const ABOUT_BODY: &str = include_str!("public_fragments/about.html");
 const FAQ_BODY: &str = include_str!("public_fragments/faq.html");
+const FAQ_JSON: &str = include_str!("../../../../shared/faq.json");
 const GUIDE_BODY: &str = include_str!("public_fragments/guide.html");
 const DOWNLOAD_BODY: &str = include_str!("public_fragments/download.html");
 const IMPORT_BODY: &str = include_str!("public_fragments/import.html");
@@ -197,6 +198,200 @@ fn fill_site_copy(template: &str) -> String {
         .replace("__host__", &host)
         .replace("__EMAIL__", &escape_html(&support_email()))
         .replace("__OPERATOR__", &escape_html(&operator_name()))
+}
+
+fn json_ld(value: &Value) -> String {
+    serde_json::to_string(value)
+        .unwrap_or_else(|_| "{}".to_string())
+        .replace('<', "\\u003c")
+}
+
+fn page_schema(title: &str, description: &str, canonical: &str, origin: &str) -> String {
+    json_ld(&json!({
+        "@context": "https://schema.org",
+        "@type": "WebPage",
+        "name": title,
+        "description": description,
+        "url": canonical,
+        "inLanguage": "en",
+        "isPartOf": { "@type": "WebSite", "name": "Cove", "url": format!("{origin}/") },
+    }))
+}
+
+fn faq_section(section: &str) -> Vec<(String, Vec<String>)> {
+    let Ok(data) = serde_json::from_str::<Value>(FAQ_JSON) else {
+        return Vec::new();
+    };
+    data.get(section)
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let q = item.get("q")?.as_str()?.to_string();
+                    let answers = item
+                        .get("a")?
+                        .as_array()?
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_string)
+                        .collect::<Vec<_>>();
+                    Some((q, answers))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn strip_html(text: &str) -> String {
+    let mut plain = String::new();
+    let mut in_tag = false;
+    for ch in text.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => plain.push(ch),
+            _ => {}
+        }
+    }
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn faq_entities_for(section: &str, host: &str) -> Vec<Value> {
+    faq_section(section)
+        .iter()
+        .map(|(question, answers)| {
+            let text = answers
+                .iter()
+                .map(|answer| strip_html(&answer.replace("{{host}}", host)))
+                .collect::<Vec<_>>()
+                .join(" ");
+            json!({
+                "@type": "Question",
+                "name": question,
+                "acceptedAnswer": { "@type": "Answer", "text": text },
+            })
+        })
+        .collect()
+}
+
+fn faq_schema() -> String {
+    json_ld(&json!({
+        "@context": "https://schema.org",
+        "@type": "FAQPage",
+        "mainEntity": faq_entities_for("page", &site_host()),
+    }))
+}
+
+fn guide_schema(origin: &str) -> String {
+    json_ld(&json!({
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "Article",
+                "headline": "A free Discord alternative for small groups",
+                "description": "Cove compared with Discord for small private groups: what it keeps, where it differs, the real limits, and how to move.",
+                "datePublished": "2026-12-12",
+                "dateModified": "2026-12-27",
+                "inLanguage": "en",
+                "image": format!("{origin}/og.png"),
+                "mainEntityOfPage": format!("{origin}/discord-alternative"),
+                "author": { "@type": "Organization", "name": "Cove", "url": format!("{origin}/") },
+                "publisher": {
+                    "@type": "Organization",
+                    "name": "Cove",
+                    "url": format!("{origin}/"),
+                    "logo": { "@type": "ImageObject", "url": format!("{origin}/icon-512.png") },
+                },
+            },
+            {
+                "@type": "BreadcrumbList",
+                "itemListElement": [
+                    { "@type": "ListItem", "position": 1, "name": "Home", "item": format!("{origin}/") },
+                    { "@type": "ListItem", "position": 2, "name": "Discord alternative", "item": format!("{origin}/discord-alternative") },
+                ],
+            },
+        ],
+    }))
+}
+
+fn landing_schema(origin: &str, build: &Installer, rust_version: &str) -> String {
+    let faq_entities = faq_entities_for("home", &site_host());
+    json_ld(&json!({
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "WebSite",
+                "name": "Cove",
+                "url": format!("{origin}/"),
+                "description": "A free, open source chat and voice app for small groups, with servers, channels, roles, peer-to-peer voice and an optional Rust desktop preview.",
+                "inLanguage": "en",
+            },
+            {
+                "@type": "Organization",
+                "name": "Cove",
+                "url": format!("{origin}/"),
+                "logo": {
+                    "@type": "ImageObject",
+                    "url": format!("{origin}/icon-512.png"),
+                    "width": 512,
+                    "height": 512,
+                },
+                "sameAs": ["https://github.com/btwfrost/cove"],
+                "contactPoint": {
+                    "@type": "ContactPoint",
+                    "contactType": "customer support",
+                    "email": support_email(),
+                    "url": format!("{origin}/contact"),
+                },
+            },
+            {
+                "@type": "SoftwareApplication",
+                "name": "Cove",
+                "url": format!("{origin}/"),
+                "description": "Open source chat and voice app with servers, roles, channels, direct messages, screen share and peer-to-peer voice.",
+                "applicationCategory": "CommunicationApplication",
+                "operatingSystem": "Web, Windows 10, Windows 11",
+                "softwareVersion": build.version,
+                "screenshot": format!("{origin}/landing-app.webp?v=2"),
+                "downloadUrl": format!("{origin}/download/windows"),
+                "fileSize": format!("{}MB", build.mb),
+                "license": "https://github.com/btwfrost/cove/blob/main/LICENSE",
+                "codeRepository": "https://github.com/btwfrost/cove",
+                "sameAs": ["https://github.com/btwfrost/cove"],
+                "featureList": [
+                    "Servers, text channels and folders",
+                    "Roles and per-channel permissions",
+                    "Threads, replies, message search and pinned messages",
+                    "Direct messages and calls",
+                    "Peer-to-peer voice rooms for up to eight people",
+                    "Screen share",
+                    "Pictures, GIFs, files and short clips",
+                    "A Windows app that updates itself",
+                    "An optional side-by-side Rust Preview that updates itself",
+                    "Two-factor sign-in and account recovery codes",
+                ],
+                "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+            },
+            {
+                "@type": "SoftwareApplication",
+                "name": "Cove Rust Preview",
+                "url": format!("{origin}/download/rust"),
+                "description": "Optional lightweight Windows preview of Cove, built with Rust and Tauri, with the same account, servers, chats and calls.",
+                "applicationCategory": "CommunicationApplication",
+                "operatingSystem": "Windows 10, Windows 11",
+                "softwareVersion": rust_version,
+                "downloadUrl": format!("{origin}/download/rust"),
+                "license": "https://github.com/btwfrost/cove/blob/main/LICENSE",
+                "codeRepository": "https://github.com/btwfrost/cove",
+                "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+            },
+            {
+                "@type": "FAQPage",
+                "mainEntity": faq_entities,
+            },
+        ],
+    }))
 }
 
 fn asset(content_type: &'static str, body: &'static str) -> Response {
@@ -415,7 +610,7 @@ async fn sitemap_xml(State(state): State<AppState>) -> Response {
             format!("{origin}{path}")
         };
         urls.push_str(&format!(
-            "  <url>\n    <loc>{loc}</loc>\n    <lastmod>2026-12-25</lastmod>\n    <changefreq>{frequency}</changefreq>\n    <priority>{priority}</priority>\n  </url>\n"
+            "  <url>\n    <loc>{loc}</loc>\n    <lastmod>2026-12-27</lastmod>\n    <changefreq>{frequency}</changefreq>\n    <priority>{priority}</priority>\n  </url>\n"
         ));
     }
     if let Some(pool) = state.db.as_ref() {
@@ -428,7 +623,7 @@ async fn sitemap_xml(State(state): State<AppState>) -> Response {
             for row in rows {
                 if let Ok(id) = row.try_get::<String, _>("id") {
                     urls.push_str(&format!(
-                        "  <url>\n    <loc>{origin}/servers/{}</loc>\n    <lastmod>2026-12-25</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.7</priority>\n  </url>\n",
+                        "  <url>\n    <loc>{origin}/servers/{}</loc>\n    <lastmod>2026-12-27</lastmod>\n    <changefreq>daily</changefreq>\n    <priority>0.7</priority>\n  </url>\n",
                         escape_html(&id)
                     ));
                 }
@@ -691,6 +886,8 @@ const FOOTER: &str = r##"<footer>
           <li><a href="/terms">Terms</a></li>
           <li><a href="/privacy">Privacy</a></li>
           <li><a href="/plans">Plans</a></li>
+          <li><a href="/download">Windows download</a></li>
+          <li><a href="/download/rust">Rust Preview</a></li>
           <li><a href="/donate">Donate</a></li>
           <li><a href="/support">Support</a></li>
           <li><a href="/contact">Contact</a></li>
@@ -710,6 +907,14 @@ fn public_document(
 ) -> String {
     let origin = site_origin();
     let canonical = format!("{origin}{path}");
+    let schema_block = if extra_head.contains("application/ld+json") {
+        String::new()
+    } else {
+        format!(
+            "<script type=\"application/ld+json\">\n{}\n    </script>",
+            page_schema(title, description, &canonical, &origin)
+        )
+    };
     let header = if public_chrome { PUBLIC_HEADER } else { HEADER };
     let analytics = analytics_tag();
     format!(
@@ -728,11 +933,22 @@ fn public_document(
     <meta property="og:title" content="{title}" />
     <meta property="og:description" content="{description}" />
     <meta property="og:image" content="{origin}/og.png" />
+    <meta property="og:image:secure_url" content="{origin}/og.png" />
     <meta property="og:image:alt" content="Cove, a calm chat and voice app for small groups" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="en_GB" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="{title}" />
+    <meta name="twitter:description" content="{description}" />
+    <meta name="twitter:image" content="{origin}/og.png" />
+    <meta name="twitter:image:alt" content="Cove, a calm chat and voice app for small groups" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg?v=2" />
     <link rel="stylesheet" href="/public-pages.css" />
-    <style>{style}{extra_head}</style>
+    <style>{style}</style>
+    {extra_head}
+    {schema_block}
     {analytics}
   </head>
   <body>
@@ -751,6 +967,7 @@ fn public_document(
         origin = escape_html(&origin),
         style = CONTENT_STYLE,
         extra_head = extra_head,
+        schema_block = schema_block,
         analytics = analytics,
         header = header,
         body = body,
@@ -773,16 +990,63 @@ async fn about_page() -> Response {
     )
 }
 
+fn faq_page_body() -> String {
+    let host = site_host();
+    let items = faq_section("page")
+        .iter()
+        .map(|(question, answers)| {
+            let mut block = format!("      <h2>{}</h2>", escape_html(question));
+            for answer in answers {
+                block.push_str(&format!(
+                    "\n      <p>{}</p>",
+                    answer.replace("{{host}}", &host)
+                ));
+            }
+            block
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    fill_site_copy(FAQ_BODY).replace("__FAQ_ITEMS__", &items)
+}
+
+fn home_faq_html() -> String {
+    let host = site_host();
+    faq_section("home")
+        .iter()
+        .map(|(question, answers)| {
+            let paragraphs = answers
+                .iter()
+                .map(|answer| {
+                    format!(
+                        "            <p>\n              {}\n            </p>",
+                        answer.replace("{{host}}", &host)
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!(
+                "          <details>\n            <summary>{}</summary>\n{paragraphs}\n          </details>",
+                escape_html(question)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 async fn faq_page() -> Response {
-    let body = fill_site_copy(FAQ_BODY);
+    let body = faq_page_body();
+    let schema = format!(
+        "<script type=\"application/ld+json\">\n{}\n    </script>",
+        faq_schema()
+    );
     cached_html(
         public_document(
             "Cove questions — cost, privacy, voice and the Windows app",
-            "Answers about Cove: free use, the open source licence, self-hosting, voice quality, what is stored, deletion, self-updates, rate limits and reporting abuse.",
+            "Answers about Cove: free use, more servers, Rust Preview, the open source licence, self-hosting, voice quality, what is stored, deletion, self-updates, rate limits and reporting abuse.",
             "/faq",
             &body,
             false,
-            "",
+            &schema,
         ),
         "public, max-age=600",
     )
@@ -790,6 +1054,11 @@ async fn faq_page() -> Response {
 
 async fn guide_page() -> Response {
     let body = fill_site_copy(GUIDE_BODY);
+    let origin = site_origin();
+    let schema = format!(
+        "<script type=\"application/ld+json\">\n{}\n    </script>",
+        guide_schema(&origin)
+    );
     cached_html(
         public_document(
             "Free hosted Discord alternative for small groups — Cove",
@@ -797,7 +1066,7 @@ async fn guide_page() -> Response {
             "/discord-alternative",
             &body,
             false,
-            "",
+            &schema,
         ),
         "public, max-age=600",
     )
@@ -2003,20 +2272,19 @@ async fn landing_response(state: &AppState) -> Response {
         .join("");
     let servers = pinned_servers(state).await;
     let build = installer();
-    let host = site_host();
     let body = fill_site_copy(LANDING_BODY)
         .replace("__COMMUNITY__", &community_section(&servers))
+        .replace("__HOME_FAQ__", &home_faq_html())
         .replace("__REGION_COUNT_N__", &region_count_n)
         .replace("__REGION_COUNT__", &region_count)
         .replace("__WHERE__", &escape_html(&region_sentence(&codes)))
         .replace("__PLACES__", &places)
         .replace("__MB__", &build.mb.to_string());
-    let title = "Cove — free hosted Discord alternative for small groups";
-    let description = format!(
-        "Cove is a free Discord alternative you can use in your browser now at {host}. Make a server, send one invite, and talk with fast voice. No install, no ads, no Nitro."
-    );
+    let title = "Cove — free Discord alternative for chat and voice";
+    let description = "Cove is a free Discord alternative for small groups: chat, voice and screen sharing in your browser. No ads, no Nitro, and an optional Rust Preview for Windows.";
     let origin = site_origin();
     let canonical = format!("{origin}/");
+    let schema = landing_schema(&origin, &build, crate::config::RUST_PREVIEW_VERSION);
     let analytics = analytics_tag();
     let html = format!(
         r##"<!doctype html>
@@ -2034,10 +2302,23 @@ async fn landing_response(state: &AppState) -> Response {
     <meta property="og:title" content="{title}" />
     <meta property="og:description" content="{description}" />
     <meta property="og:image" content="{origin}/og.png" />
+    <meta property="og:image:secure_url" content="{origin}/og.png" />
+    <meta property="og:image:alt" content="Cove, a calm chat and voice app for small groups" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:locale" content="en_GB" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="{title}" />
+    <meta name="twitter:description" content="{description}" />
+    <meta name="twitter:image" content="{origin}/og.png" />
+    <meta name="twitter:image:alt" content="Cove, a calm chat and voice app for small groups" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg?v=2" />
     <link rel="preload" as="image" href="/landing-app.webp?v=2" fetchpriority="high" />
     <style>{css}</style>
+    <script type="application/ld+json">
+{schema}
+    </script>
     {analytics}
   </head>
   <body>
@@ -2046,10 +2327,11 @@ async fn landing_response(state: &AppState) -> Response {
 </html>
 "##,
         title = escape_html(title),
-        description = escape_html(&description),
+        description = escape_html(description),
         canonical = escape_html(&canonical),
         origin = escape_html(&origin),
         css = LANDING_CSS,
+        schema = schema,
         analytics = analytics,
         body = body,
     );

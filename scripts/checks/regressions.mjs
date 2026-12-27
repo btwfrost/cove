@@ -2,6 +2,8 @@
 // Run with: npm run check:regressions
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { LEGAL_DOCS } from '../../shared/legal.js';
 import { lastSeenLabel, nextLastSeen, nextPresence, shownPresence } from '../../src/lib/presence.ts';
 import { qualityLevel } from '../../src/lib/callQuality.ts';
 import {
@@ -1116,4 +1118,14 @@ test('the helper bot starts in the US East production region or when asked local
   assert.equal(helperBotWanted({ FLY_REGION: 'lhr' }), false);
   assert.equal(helperBotWanted({ FLY_REGION: 'lhr', COVE_HELPER: '1' }), true);
   assert.equal(helperBotWanted({}), false);
+});
+
+test('the Rust legal pages stay identical to the shared legal text', () => {
+  const rust = JSON.parse(
+    readFileSync(
+      new URL('../../rust/crates/cove-server/src/public_legal.json', import.meta.url),
+      'utf8',
+    ),
+  );
+  assert.deepEqual(rust, LEGAL_DOCS);
 });

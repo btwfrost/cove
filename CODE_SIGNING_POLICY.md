@@ -18,10 +18,9 @@ It builds the NSIS installer from a tag or by hand and uploads the unsigned
 artifact. A signing request uses that artifact.
 
 Until the application is accepted, releases are unsigned. A release is not
-presented as signed when it is not. The installer already in `desktop/builds/`
-was built before this workflow existed and is unsigned; it is not submitted as
-a signed artifact. The current status is stated in
-[`docs/CODE_SIGNING.md`](docs/CODE_SIGNING.md).
+presented as signed when it is not. The installers in `desktop/builds/` are
+unsigned, and none is submitted as a signed artifact. The current status is
+stated in [`docs/CODE_SIGNING.md`](docs/CODE_SIGNING.md).
 
 If the SignPath application is declined, the maintainer may use a Certum Open
 Source Code Signing certificate for the same non-commercial open-source builds.

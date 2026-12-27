@@ -8,12 +8,27 @@
 // - no web font and no app code: the whole page is HTML and one inline
 //   stylesheet, plus one deferred Umami analytics script, so it paints in one
 //   round trip.
-import { installer, page } from './pages.mjs';
+import { HOME_FAQ_ITEMS, RUST_PREVIEW, installer, page } from './pages.mjs';
 import { PUBLIC_HOST, PUBLIC_ORIGIN, SUPPORT_EMAIL } from './instance.mjs';
 import { regionBlurb, regionList, regionSentence } from './regions.mjs';
 
 function escapeHtml(text) {
   return String(text).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+}
+
+function plainText(html) {
+  return String(html).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function homeFaqHtml() {
+  return HOME_FAQ_ITEMS.map((item) =>
+    [
+      '          <details>',
+      `            <summary>${escapeHtml(item.q)}</summary>`,
+      ...item.a.map((text) => `            <p>\n              ${text}\n            </p>`),
+      '          </details>',
+    ].join('\n'),
+  ).join('\n');
 }
 
 const CSS = `
@@ -71,7 +86,7 @@ const CSS = `
   .l-nav { display: flex; align-items: center; gap: 0.15rem; margin-left: 1.25rem; }
   /* No app script on this page, so the small screen keeps the two ways in and
      drops the section links, which are reachable by scrolling anyway. */
-  @media (max-width: 960px) { .l-nav { display: none; } }
+  @media (max-width: 1120px) { .l-nav { display: none; } }
   .l-nav a {
     color: #b5bac1; padding: 0.55rem 0.7rem; border-radius: 8px;
     font-size: 0.92rem; min-height: 40px; display: inline-flex; align-items: center;
@@ -235,6 +250,14 @@ const CSS = `
   }
   .l-place-foot { margin: 0.9rem 0 0; color: #949ba4; font-size: 0.86rem; }
   .l-place-foot a { color: #c9cdfb; border-bottom: 1px solid rgba(201,205,251,0.35); }
+  .l-grow {
+    margin: 1.15rem 0 0; padding: 1rem 1.15rem; max-width: 52rem;
+    border: 1px solid rgba(88,101,242,0.26); border-left: 3px solid var(--mint);
+    border-radius: 0 12px 12px 0; background: rgba(88,101,242,0.075);
+    color: #b5bac1; font-size: 0.92rem; line-height: 1.62;
+  }
+  .l-grow strong { color: #f2f3f5; }
+  .l-grow a { color: #c9cdfb; border-bottom: 1px solid rgba(201,205,251,0.35); }
 
   /* ------------------------------------------------------------- community */
   .l-community-list {
@@ -376,6 +399,27 @@ const CSS = `
   .l-dl-actions .l-btn { width: 100%; }
   .l-note { font-size: 0.79rem; color: #949ba4; margin: 0; }
 
+  /* ------------------------------------------------------------------- rust */
+  .l-rust-box {
+    display: grid; gap: 2rem; align-items: center;
+    border: 1px solid var(--line-strong); border-radius: 18px;
+    background:
+      radial-gradient(80% 130% at 0% 0%, rgba(88,101,242,0.18), transparent 55%),
+      linear-gradient(180deg, #23252b, #1e1f22);
+    padding: clamp(1.4rem, 3.5vw, 2.6rem);
+  }
+  @media (min-width: 880px) { .l-rust-box { grid-template-columns: 1.15fr 0.85fr; gap: 2.5rem; } }
+  .l-rust-box .l-sub { max-width: 48ch; }
+  .l-rust-box .l-cta { margin-top: 1.35rem; }
+  .l-rust-box .l-note { margin-top: 0.9rem; max-width: 46ch; line-height: 1.55; }
+  .l-rust-facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.7rem; }
+  .l-rust-facts li {
+    background: rgba(17,18,20,0.55); border: 1px solid var(--line);
+    border-radius: 12px; padding: 0.9rem 1rem;
+  }
+  .l-rust-facts b { display: block; color: #f2f3f5; font-size: 1rem; letter-spacing: -0.01em; }
+  .l-rust-facts span { display: block; margin-top: 0.15rem; color: #949ba4; font-size: 0.85rem; line-height: 1.5; }
+
   /* -------------------------------------------------------------------- faq */
   .l-faq { margin-top: 1.5rem; border-top: 1px solid var(--line); }
   .l-faq details { border-bottom: 1px solid var(--line); padding: 0; }
@@ -460,7 +504,7 @@ const BODY = `
           <div class="l-cta">
             <a class="l-btn l-btn-primary" href="/app?mode=register">Create your free account</a>
             <a class="l-btn l-btn-ghost" href="/app">Sign in</a>
-            <a class="l-btn l-btn-ghost" href="/donate">Donate</a>
+            <a class="l-btn l-btn-ghost" href="#rust">Try Rust Preview</a>
           </div>
           <ul class="l-trust">
             <li>No phone number</li>
@@ -495,8 +539,8 @@ const BODY = `
       <section class="l-strip" aria-label="Cove at a glance">
         <ul>
           <li><b>8 seats</b><span>per voice room, peer to peer</span></li>
-          <li><b>__REGION_COUNT__</b><span>one shared Cove, close to you</span></li>
-          <li><b>10 MB · 8 MB</b><span>pictures, files and short clips</span></li>
+          <li><b>__REGION_COUNT__ today</b><span>more as more people join</span></li>
+          <li><b>10 MB · 8 MB</b><span>free pictures, files and clips</span></li>
           <li><b>MIT</b><span>all of the code, free to run</span></li>
         </ul>
       </section>
@@ -515,6 +559,11 @@ __COMMUNITY__
         </div>
         <p class="l-place-foot">
           Every place runs the same small machine. <a href="/status">See them live</a>.
+        </p>
+        <p class="l-grow">
+          <strong>More servers are coming.</strong> More servers will be added as more people
+          join and interest in Cove grows. <a href="/app?mode=register">Join early</a> and help
+          us grow.
         </p>
       </section>
 
@@ -593,12 +642,40 @@ __COMMUNITY__
           <div class="l-card"><span class="l-tick"></span><span><b>Threads</b><span>Move a side talk out of the main room</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Search</b><span>Find an old message by word or by person</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Pinned messages</b><span>Keep the rules and links one click away</span></span></div>
-          <div class="l-card"><span class="l-tick"></span><span><b>Pictures, GIFs, clips, files</b><span>Send a picture, a clip or any file up to 10 MB</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Pictures, GIFs, clips, files</b><span>Pictures and clips; files up to 10 MB on Free</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Notifications</b><span>Desktop push, even with the app closed</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Two-factor sign-in</b><span>Any authenticator app, plus recovery codes</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Invites</b><span>A code for the door, and you can revoke it</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Moderation</b><span>Slow mode, reports and account blocking</span></span></div>
           <div class="l-card"><span class="l-tick"></span><span><b>Windows app</b><span>The same Cove in its own window, self-updating</span></span></div>
+          <div class="l-card"><span class="l-tick"></span><span><b>Rust Preview</b><span>A lighter Windows app that installs beside Cove</span></span></div>
+        </div>
+      </section>
+
+      <section class="l-sec l-rust" id="rust" aria-labelledby="rust-title">
+        <div class="l-rust-box">
+          <div>
+            <p class="l-label">New · Rust Preview</p>
+            <h2 class="l-h2" id="rust-title">A lighter Cove, built in Rust.</h2>
+            <p class="l-sub">
+              Meet <strong>Cove Rust Preview</strong>: a new Windows app built with Rust and
+              Tauri. It uses the same account, servers, chats and calls as Cove, installs
+              beside the standard app, and updates itself from its own preview channel.
+            </p>
+            <div class="l-cta">
+              <a class="l-btn l-btn-primary" href="/download/rust">Download Rust Preview</a>
+              <a class="l-btn l-btn-ghost" href="/download">Windows install notes</a>
+            </div>
+            <p class="l-note">
+              Preview build. Like the standard app, it is not yet signed with a paid
+              certificate, so Windows shows one SmartScreen warning on the first install.
+            </p>
+          </div>
+          <ul class="l-rust-facts">
+            <li><b>About 4 MB today</b><span>The standard installer is about __MB__ MB. Rust Preview uses the Windows web runtime.</span></li>
+            <li><b>Same account</b><span>Your servers, chats, calls and screen share carry over.</span></li>
+            <li><b>Side by side</b><span>Installs as a separate app, updates on its own preview channel and never replaces Cove.</span></li>
+          </ul>
         </div>
       </section>
 
@@ -676,14 +753,15 @@ __COMMUNITY__
               closed. The browser works just as well if you would rather not install.
             </p>
             <p>
-              Want to try the new Rust build? <strong>Cove Rust Preview</strong> is an optional
-              preview that installs alongside Cove as a separate app and updates itself. It does
-              not replace the standard app.
+              Want the lighter build? <a href="#rust"><strong>Cove Rust Preview</strong></a> is a
+              small Windows app built with Rust and Tauri. It installs alongside Cove, uses the
+              same account, and updates itself on its own preview channel without replacing the
+              standard app.
             </p>
           </div>
           <div class="l-dl-actions">
             <a class="l-btn l-btn-primary" href="/download/windows">Download for Windows</a>
-            <a class="l-btn l-btn-ghost" href="/download/rust">Try Rust Preview (optional)</a>
+            <a class="l-btn l-btn-ghost" href="/download/rust">Download Rust Preview</a>
             <a class="l-btn l-btn-ghost" href="/download">Install notes</a>
             <p class="l-note">Not signed with a paid certificate yet, so Windows shows one SmartScreen warning on the first install.</p>
           </div>
@@ -694,57 +772,7 @@ __COMMUNITY__
         <p class="l-label">Questions</p>
         <h2 class="l-h2" id="questions-title">The things people ask first.</h2>
         <div class="l-faq">
-          <details>
-            <summary>Is Cove really free?</summary>
-            <p>
-              Yes. Cove is free to use. Plus and Pro add more servers and a badge if you
-              want them; there is no Nitro. Voice goes straight between browsers, so a
-              call adds no per-minute bill. The code is MIT, so you can run your own copy
-              too.
-            </p>
-          </details>
-          <details>
-            <summary>How is this different from Discord?</summary>
-            <p>
-              Discord is a large company product with a paid tier. Cove is a small
-              hosted service and an open source app: no phone number, no ad tracking and
-              no heavy client. A cookie-free Umami counter records page views only. Use
-              ${PUBLIC_HOST}, or run your own copy. It has fewer features, and it says so.
-            </p>
-          </details>
-          <details>
-            <summary>Why choose Cove over Fluxer or Stoat?</summary>
-            <p>
-              Both are good projects, and both need far more services to run. Cove aims
-              at the same chat and voice basics in one small app, so it stays quick and
-              cheap to run. It is a private room for a small group, not a large public
-              network.
-            </p>
-          </details>
-          <details>
-            <summary>Do you record calls?</summary>
-            <p>
-              No. Audio passes between the browsers. The Cove app server only helps the two
-              sides find each other. When a direct path is blocked, a TURN relay
-              carries the call; Cove does not record it.
-            </p>
-          </details>
-          <details>
-            <summary>Can I delete my account?</summary>
-            <p>
-              Ask the operator from the contact page. Your profile, messages and pictures
-              go with the account. A server owner can also set an old-message limit of 30,
-              90 or 365 days.
-            </p>
-          </details>
-          <details>
-            <summary>Can I run my own Cove?</summary>
-            <p>
-              The MIT licence lets you. The repository includes a self-hosting guide with
-              Docker Compose, a manual Node/Postgres install and Fly.io steps. You need
-              Node, PostgreSQL and a host that keeps a WebSocket open.
-            </p>
-          </details>
+__HOME_FAQ__
         </div>
       </section>
 
@@ -771,7 +799,7 @@ function structuredData(build) {
           name: 'Cove',
           url: `${PUBLIC_ORIGIN}/`,
           description:
-            'A free, open source chat and voice app for small groups, with servers, channels, roles and peer-to-peer voice.',
+            'A free, open source chat and voice app for small groups, with servers, channels, roles, peer-to-peer voice and an optional Rust desktop preview.',
           inLanguage: 'en',
         },
         {
@@ -822,57 +850,29 @@ function structuredData(build) {
           offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
         },
         {
+          '@type': 'SoftwareApplication',
+          name: 'Cove Rust Preview',
+          url: `${PUBLIC_ORIGIN}/download/rust`,
+          description:
+            'Optional lightweight Windows preview of Cove, built with Rust and Tauri, with the same account, servers, chats and calls.',
+          applicationCategory: 'CommunicationApplication',
+          operatingSystem: 'Windows 10, Windows 11',
+          softwareVersion: RUST_PREVIEW.version,
+          downloadUrl: `${PUBLIC_ORIGIN}/download/rust`,
+          license: 'https://github.com/btwfrost/cove/blob/main/LICENSE',
+          codeRepository: 'https://github.com/btwfrost/cove',
+          offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+        },
+        {
           '@type': 'FAQPage',
-          mainEntity: [
-            {
-              '@type': 'Question',
-              name: 'Is Cove really free?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'Yes. Cove is free to use. Plus and Pro add more servers and a profile badge; there is no Nitro. Voice goes straight between browsers, so a call adds no per-minute bill. The code is MIT, so you can run your own copy too.',
-              },
+          mainEntity: HOME_FAQ_ITEMS.map((item) => ({
+            '@type': 'Question',
+            name: item.q,
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: item.a.map(plainText).join(' '),
             },
-            {
-              '@type': 'Question',
-              name: 'How is this different from Discord?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'Discord is a large company product with a paid tier. Cove is one small open source app: no phone number, no ad tracking, no heavy client, and you can host it yourself. A cookie-free Umami counter records page views only. It has fewer features, and it says so.',
-              },
-            },
-            {
-              '@type': 'Question',
-              name: 'Why choose Cove over Fluxer or Stoat?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'Both are good projects, and both need far more services to run. Cove aims at the same chat and voice basics with one app and one database, so a small group can host it on a cheap machine and keep it quick. If you want a large public network, they are the better fit.',
-              },
-            },
-            {
-              '@type': 'Question',
-              name: 'Do you record calls?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'No. Audio passes between the browsers. The Cove app server only helps the two sides find each other. When a direct path is blocked, a TURN relay carries the call; Cove does not record it.',
-              },
-            },
-            {
-              '@type': 'Question',
-              name: 'Can I delete my account?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'Ask the operator from the contact page. Your profile, messages and pictures go with the account. A server owner can also set an old-message limit of 30, 90 or 365 days.',
-              },
-            },
-            {
-              '@type': 'Question',
-              name: 'Can I run my own Cove?',
-              acceptedAnswer: {
-                '@type': 'Answer',
-                text: 'The MIT licence lets you. The repository includes a self-hosting guide with Docker Compose, a manual Node/Postgres install and Fly.io steps. You need Node, PostgreSQL and a host that keeps a WebSocket open.',
-              },
-            },
-          ],
+          })),
         },
       ],
     },
@@ -923,10 +923,11 @@ export function landingPage(servers = []) {
   const placeCount = `${regions.length} ${regions.length === 1 ? 'place' : 'places'}`;
   return page({
     path: '/',
-    title: 'Cove — free hosted Discord alternative for small groups',
+    title: 'Cove — free Discord alternative for chat and voice',
     description:
-      'Cove is a free Discord alternative you can use in your browser now. Make a server, send one invite, and talk with fast voice. No install, no ads, no Nitro.',
+      'Cove is a free Discord alternative for small groups: chat, voice and screen sharing in your browser. No ads, no Nitro, and an optional Rust Preview for Windows.',
     body: BODY.replace(/__COMMUNITY__/g, communitySection(servers))
+      .replace(/__HOME_FAQ__/g, homeFaqHtml())
       .replace(/__EXE__/g, build.file)
       .replace(/__MB__/g, String(build.mb))
       .replace(/__REGION_COUNT_N__/g, String(regions.length))

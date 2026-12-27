@@ -7,9 +7,9 @@ with your own database. This guide covers the three common paths:
 2. **Manual install** — Node 22, Postgres 15, systemd and nginx.
 3. **Fly.io** — the same setup the official instance uses.
 
-The code does not need a paid service. Voice is peer to peer, so a small
-machine is enough for a small group. You need a host that keeps a WebSocket
-open and a Postgres database.
+The code does not need a paid service. By default voice is peer to peer, so a
+small machine is enough for a small group. You need a host that keeps a
+WebSocket open and a Postgres database.
 
 ## What you need
 
@@ -106,7 +106,7 @@ sign-in creates the operator's server, a `#general` channel and a voice lounge.
 Open `http://localhost:8787` and sign in with `OPERATOR_USERNAME` and that
 password.
 
-### 6. Before you invite people
+### 5. Before you invite people
 
 - Set `SITE_ORIGIN` to the address people will use. The pages use it for
   canonical links, share cards and email links.
@@ -119,7 +119,7 @@ password.
 - Set `ALLOW_SIGNUP=false` after you make the accounts you need, if the
   instance is private.
 
-### 5. Optional demo data
+### 6. Optional demo data
 
 To try the app with two demo accounts, run this **on a test database only**:
 
@@ -350,9 +350,13 @@ it, then unset the value.
 
 ## Voice and TURN
 
-Voice is peer to peer. Most home and office networks connect without a relay.
-Some offices, mobile carriers and VPNs block the direct path; those calls need
-TURN.
+By default, voice is peer to peer. Most home and office networks connect
+without a relay. Some offices, mobile carriers and VPNs block the direct path;
+those calls need TURN.
+
+Cove also has optional LiveKit SFU voice support, off by default. Most
+self-hosted copies do not need it; see [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md)
+for the settings. If you turn it on, add the SFU provider to your legal pages.
 
 ### Cloudflare TURN
 

@@ -12,7 +12,7 @@ exist in Cove. For the full gap list and the phased plan to get closer to a
 | --- | --- |
 | Servers and channels | Invite codes, roles, categories, text, voice, stage and forum channels, per-channel permissions, server folders and drag order |
 | Text chat | Edit, delete, reactions, reply threads, pins, search, mentions, markdown, attachments, GIFs, polls, saved messages, scheduled messages, drafts |
-| Voice | Peer-to-peer voice rooms up to 8 people, **stage channels** (up to 16 people, up to 8 speakers, listeners muted, raise hand, invite to speak and move to audience), camera, screen share, noise gate, quality picker, push to talk, DM and group calls |
+| Voice | Peer-to-peer voice rooms up to 8 people, **stage channels** (up to 16 people, up to 8 speakers, listeners muted, raise hand, invite to speak and move to audience), camera, screen share, noise gate, quality picker, push to talk, DM and group calls; optional LiveKit SFU audio in both web clients for server voice/stage and DM/group/hangout calls (`SFU_DM=1`), off on the hosted instance |
 | Direct messages and friends | One-to-one and group DMs (up to 10), message requests, friend requests, blocking, reporting, calls |
 | Moderation | Kick, ban, ban list, timeouts, audit log, AutoMod (keywords, invites, mass mentions, links; alert/block/timeout), admin two-factor rule |
 | Community | Public server directory, tags, official servers, email invites, Discord import (channels, roles, emoji, messages where possible), server templates |
@@ -29,7 +29,7 @@ exist in Cove. For the full gap list and the phased plan to get closer to a
 | **Notice choices and timed mute** | Server and channel notice choices support On, Mentions and Off. Channel overrides can reset to the server default or mute for 1 hour, 8 hours, 1 day or 1 week (`expires_at`). Expired mutes fall back to the server choice for pushes and bootstrap state. Per-category defaults are not built. |
 | **Membership review queue** | With screening on, owners/admins turn on "Review new members before they can post". A member who accepts the rules and answers the join questions waits with a "Waiting for approval" screen, a chat banner and no composer. Server settings → Onboarding lists each pending request with the member's answers and Approve/Deny buttons; approval opens posting and sends a live notice, denial removes the member with a live notice and audit rows (`onboarding_approve`, `onboarding_deny`). Turning review off accepts waiting members; changing rules restarts pending requests. |
 | Bots | Bot accounts, tokens, profiles, public bot directory, **bot gateway** on `/ws` (token auth, `bot:ready` with `sessionId` and `intents`, heartbeat, `resume` with missed-event replay, sequenced `MESSAGE_CREATE`/`UPDATE`/`DELETE` and `INTERACTION_CREATE` dispatches), **gateway intents** (messages `1`, interactions `2`, both `3`, none `0`) filtering dispatches and replay, **slash commands** with options/choices/autocomplete (`/api/bot/commands`), a `/` command picker with choice and autocomplete menus, **message components** (buttons and select menus on bot messages, component interactions, update-in-place responses), **modals** (one to five text inputs, targeted `modal:open`, `modal_submit` interactions, update-in-place answers), **OAuth2 install** (client id/secret, redirect URIs, `/oauth2/authorize` approval page, one-time code exchange for a 30-day Bearer token), one-time interaction responses that post as the bot, and embeds on bot messages and responses; see [`BOT_PLATFORM.md`](BOT_PLATFORM.md) |
-| SFU voice | Plan in [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md) plus **join token minting**: `POST /api/channels/:channelId/voice/sfu-token` returns a two-hour HS256 LiveKit-compatible JWT for voice/stage channels when `SFU_URL`, `SFU_API_KEY` and `SFU_API_SECRET` are set, after access, screening and timeout checks (`canPublish: false` for stage listeners unless the stage is empty or they already speak). Media is still a peer-to-peer mesh; the browser SFU transport, SFU webhooks and kick API are not built. |
+| SFU voice | Optional LiveKit SFU in Node and Rust, off on the hosted instance. Join tokens, both web clients' SFU audio (server voice/stage, and DM/group/hangout calls with `SFU_DM=1`), per-region settings, LiveKit webhooks, Twirp admin calls (`UpdateParticipant`, `RemoveParticipant`, `DeleteRoom`) and fallback to the mesh are built. Stage listeners connect receive-only over SFU unless promoted. The Node React client keeps mesh camera and screen video while SFU carries audio; the Rust client stays SFU-only while connected, and its camera and screen share with an active SFU is not live-tested. See [`SFU_VOICE_PLAN.md`](SFU_VOICE_PLAN.md). |
 | Platform | Web app, installable PWA, Windows app, self-hosting docs |
 
 ## Still missing for a 1:1 Discord clone
@@ -56,13 +56,13 @@ full brainstorm with phases is in
    presence/activity API. Bots can post messages, but there is no activity SDK.
 6. **Forum and thread extras**: tags on threads, forum media galleries and
    per-thread notification settings.
-7. **Voice and video extras**: SFU token minting exists, but the browser SFU
-   transport, SFU webhooks and kick API, receive-only stage listeners (today
-   listeners join muted but still open a microphone sender), larger rooms and
-   stages (still capped at 8/16 by the mesh), video backgrounds, stronger
-   noise suppression, Go Live streaming and native mobile apps are missing.
-   The soundboard covers server clips only; per-user soundboards and picker
-   preview are not built.
+7. **Voice and video extras**: optional LiveKit SFU audio, webhooks and server
+   API enforcement exist, but SFU room and stage cap increases, Go Live video
+   through the SFU, multi-node SFU capacity, receive-only stage listeners on
+   the mesh path (listeners join muted but still open a microphone sender),
+   video backgrounds, stronger noise suppression, Go Live streaming and native
+   mobile apps are missing. The soundboard covers server clips only; per-user
+   soundboards and picker preview are not built.
 8. **Nitro-style extras**: animated avatars/banners and profile effects,
    custom themes and global sticker/emoji packs. Larger uploads are already
    plan-based.
@@ -76,7 +76,7 @@ timed mute and reset** (On/Mentions/Off, 1 hour to 1 week mute, expired mutes
 fall back) and **server channel message forwarding** with a source snapshot
 and target checks. The brainstorm for the next batch is in
 [`NEXT_BATCH.md`](NEXT_BATCH.md): context menu commands and per-server command
-permissions; the SFU phase 1 browser transport; thread browser and
+permissions; SFU room and stage scale and Go Live video; thread browser and
 announcement channels.
 
 The full list of what is done and what is missing stays in

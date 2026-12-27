@@ -4,8 +4,11 @@ This file is a practical checklist for the operator of the hosted Cove service.
 It is not legal advice. Laws differ by country, and a lawyer should review the
 public pages before the operator relies on them.
 
-The public text is in `src/components/legal.tsx` and is served at `/terms`,
-`/privacy` and `/rules`.
+The public text lives in `shared/legal.js` and is served at `/terms`,
+`/privacy` and `/rules` by the server-rendered pages. The React fallback
+(`src/components/legal.tsx`) and the Rust server's copy
+(`rust/crates/cove-server/src/public_legal.json`) read the same text. `npm run
+check:regressions` checks that the Rust copy matches `shared/legal.js`.
 
 ## Identity and contact
 
@@ -36,8 +39,9 @@ The public text is in `src/components/legal.tsx` and is served at `/terms`,
 
 ## Privacy and data protection
 
-- [ ] Sign or accept the data processing terms for Cloudflare, Fly.io, Neon
-      Postgres, Brevo, Stripe and any TURN provider.
+- [ ] Sign or accept the data processing terms for Cloudflare (including R2
+      object storage and TURN), Fly.io, Neon Postgres, Brevo, Stripe and any SFU
+      voice provider.
 - [ ] Confirm the international transfer mechanism for each provider (for
       example the UK Addendum or the EU Standard Contractual Clauses).
 - [ ] Keep a record of processing, a retention schedule and a breach procedure.
@@ -47,7 +51,9 @@ The public text is in `src/components/legal.tsx` and is served at `/terms`,
       are still true after a migration.
 - [ ] Delete or anonymise data when the retention period ends. A promise in the
       notice is not a retention policy by itself.
-- [ ] Provide a data export in a common format, not only a manual reply.
+- [x] Provide a data export in a common format, not only a manual reply. The
+      app offers a JSON export in Account settings for the profile, servers and
+      messages; keep it aligned with this notice.
 - [ ] Review whether voice metadata, IP addresses and server logs are personal
       data under the operator's law. The notice says voice audio is not stored;
       make sure relay and access logs match that statement.

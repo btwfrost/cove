@@ -7,6 +7,8 @@ import path from 'node:path';
 import { PUBLIC_HOST, PUBLIC_ORIGIN, analyticsScriptTag } from './instance.mjs';
 import { readVersionSource } from './versionSource.mjs';
 
+const FAQ_DATA = JSON.parse(fs.readFileSync(new URL('../shared/faq.json', import.meta.url), 'utf8'));
+
 /** Text that goes into a title or an attribute. `page` owns this, not callers. */
 function escapeText(value) {
   return String(value ?? '')
@@ -195,6 +197,7 @@ const LANDING_HEADER = `
           <a href="#why">Why Cove</a>
           <a href="#servers">Servers</a>
           <a href="#features">Features</a>
+          <a href="#rust">Rust</a>
           <a href="#compare">Compare</a>
           <a href="/servers">Directory</a>
           <a href="#questions">Questions</a>
@@ -227,7 +230,7 @@ const LANDING_FOOTER = `
             <ul>
               <li><a href="/app?mode=register">Create free account</a></li>
               <li><a href="/download">Download for Windows</a></li>
-              <li><a href="/download/rust">Rust Preview (optional)</a></li>
+              <li><a href="/download/rust">Rust Preview</a></li>
               <li><a href="/discord-alternative">Discord alternative</a></li>
               <li><a href="/import">Move from Discord</a></li>
               <li><a href="/servers">Public server list</a></li>
@@ -395,10 +398,11 @@ const ABOUT = `
 
       <h2>Who runs it</h2>
       <p>
-        One person runs this instance, <a href="${ORIGIN}">${HOST}</a>. The same person answers
-        the         contact form, reads the reports and pays the bill. There is no company behind Cove;
+                One person runs this instance, <a href="${ORIGIN}">${HOST}</a>. The same person answers
+        the contact form, reads the reports and pays the bill. There is no company behind Cove;
         optional Plus and Pro plans help pay for it. The code is public, so you can read exactly
-        what the server does with your messages.
+        what the server does with your messages. More servers will be added as more people join
+        and interest in Cove grows.
       </p>
 
       <h2>Why voice is cheap here</h2>
@@ -434,7 +438,7 @@ const ABOUT = `
         The web app is React and TypeScript. The server is Node with Express, a WebSocket for live
         events, and PostgreSQL for messages and accounts. Pictures and clips live in Cove's own
         object storage. A service worker keeps the page shell on your disk, so a second visit opens
-        quickly.
+        quickly. An optional Windows preview, Cove Rust Preview, is built with Rust and Tauri.
       </p>
 
       <h2>If something goes wrong</h2>
@@ -467,18 +471,20 @@ const DOWNLOAD = `
         <p>About __MB__ MB. Windows 10 or 11, 64-bit.</p>
       </div>
 
-      <h2>Optional: try Cove Rust Preview</h2>
+      <h2>Cove Rust Preview: the lighter Windows app</h2>
       <div class="card">
         <p>
           <a href="/download/rust">
-            Download Cove Rust Preview (optional)
+            Download Cove Rust Preview
           </a>
         </p>
         <p>
-          A preview of the new Rust desktop app, version ${RUST_PREVIEW.version}. It installs alongside the
-          standard app as <strong>Cove Rust Preview</strong>, so it does not replace Cove.
-          It updates itself from inside the app on its own preview channel. The standard
-          Windows app above stays the default.
+          An optional preview of the new Windows app built with Rust and Tauri, version
+          ${RUST_PREVIEW.version}. It is a small download that uses the same account, servers,
+          chats and calls as Cove. It installs alongside the standard app as
+          <strong>Cove Rust Preview</strong>, so it does not replace Cove. It updates itself from
+          inside the app on its own preview channel. The standard Windows app above stays the
+          default.
         </p>
       </div>
 
@@ -562,6 +568,7 @@ const GUIDE = `
         <li>Up to eight people in a peer-to-peer voice room, with screen share</li>
         <li>Direct messages, calls, friends, blocking and reports</li>
         <li>A Windows app that updates itself, and the same app in a browser</li>
+        <li>An optional Rust Preview for Windows, built with Rust and Tauri</li>
       </ul>
 
       <h2>Where Cove is different</h2>
@@ -577,6 +584,10 @@ const GUIDE = `
         no automatic import from Discord, and no Nitro-style extras. It also has no native
         phone app; the browser works on a phone. Those limits keep the app small and the live
         site cheap to run.
+      </p>
+      <p>
+        More servers will be added as more people join and interest in Cove grows. Every new
+        place brings Cove closer to the people who use it.
       </p>
 
       <h2>Who it fits</h2>
@@ -651,7 +662,7 @@ const GUIDE_JSON_LD = JSON.stringify(
         description:
           'How the hosted Cove service compares with Discord for a small private group: the core chat and voice features, the real limits, and how to move.',
         datePublished: '2026-12-12',
-        dateModified: '2026-12-12',
+        dateModified: '2026-12-27',
         inLanguage: 'en',
         image: `${ORIGIN}/og.png`,
         mainEntityOfPage: `${ORIGIN}/discord-alternative`,
@@ -681,79 +692,12 @@ const GUIDE_JSON_LD = JSON.stringify(
   2,
 ).replace(/</g, '\\u003c');
 
-const FAQ_ITEMS = [
-  {
-    q: 'Is Cove free to use?',
-    a: [
-      'Yes. The core features are free: servers, channels, roles, direct messages, voice rooms, screen share and the Windows app. Plus and Pro add more servers and a profile badge. There is no message limit you can buy your way out of, and no advertising.',
-      'The live site runs on a small set of machines. Voice is peer to peer, so a long call does not add a per-minute bill.',
-    ],
-  },
-  {
-    q: 'Is Cove open source?',
-    a: [
-      'Yes. The server, the web app, the deploy files and the smoke tests are public under the MIT licence at github.com/btwfrost/cove. You can read what happens to a message, change the code, and run your own copy.',
-      'The name and the logo are not part of the licence. If you run a copy, give it another name.',
-    ],
-  },
-  {
-    q: 'Can I run my own Cove server?',
-    a: [
-      'The licence lets you. The repository includes a self-hosting guide with Docker Compose, a manual Node/Postgres install and Fly.io steps.',
-      'You need Node, PostgreSQL and a host that can keep a WebSocket open. A small machine is enough, because audio does not go through the server.',
-    ],
-  },
-  {
-    q: 'Can I find a server without an invite?',
-    a: [
-      'Yes. The <a href="/servers">public server directory</a> lists the servers that their owners chose to show. Open one and you join it with your account; no invite code is needed.',
-      'A server that is not listed stays private: it takes an invite code to enter. Only the owner can list a server. The operator can remove a listing, and a removed server stays off the list until the operator restores it. The listing never shows channels or messages.',
-    ],
-  },
-  {
-    q: 'How good is the voice, and how many people fit in a room?',
-    a: [
-      'Voice goes straight between browsers, so the delay is one hop, not two. You can pick 24, 32 or 48 kbps in Account, and a noise gate cuts background hiss when you are not talking.',
-      'A room holds eight people. That limit keeps the upload from each browser small and the quality high. When a network blocks the direct path, Cove uses a TURN relay and the call still connects.',
-    ],
-  },
-  {
-    q: 'What does Cove store about me?',
-    a: [
-      'Your username, a hashed password, your profile text and picture, your messages, your pictures and your sign-in sessions. If you turn on two-factor sign-in, Cove keeps a secret for your authenticator app and hashed recovery codes.',
-      'There is no advertising tracker. Cove loads Umami analytics from stats.pastesite.com to count page views; it sets no cookies and is not used for ads. Messages sit in the PostgreSQL database used by this Cove instance. The privacy notice lists each item and how long it stays.',
-    ],
-  },
-  {
-    q: 'Can I delete my data?',
-    a: [
-      'Yes. You can delete a message, a picture or your account. Ask through the contact page and the operator answers a data request: a copy of what is held, or deletion of the account.',
-      'A server owner can also set an old-message limit of 30, 90 or 365 days, and Cove then removes older messages in that server by itself.',
-    ],
-  },
-  {
-    q: 'How does the Windows app update itself?',
-    a: [
-      'Install it once. After that the app checks for a new build 15 seconds after it starts, every hour, and when you come back to it after an hour. It downloads in the background and offers Restart now. The Cove menu has a Check for updates item.',
-      'The optional Cove Rust Preview installs alongside the standard app as a separate app, updates itself from its own preview channel, and does not replace Cove. The standard Windows app stays the default download.',
-      'The build is not signed with a paid certificate, so the first install asks SmartScreen for More info, then Run anyway. Later updates arrive inside the app, from the project repository, not from a store.',
-    ],
-  },
-  {
-    q: 'Why do I see a slow-mode message or a rate limit?',
-    a: [
-      'A channel owner can turn on slow mode: off, 5, 10, 30 or 60 seconds between messages. It keeps a busy channel readable. The server answers with the number of seconds to wait, and your text stays in the box.',
-      'The server also limits requests per visitor: 600 reads and 120 writes a minute, 12 messages in ten seconds, and 20 picture uploads an hour. Normal talk never reaches these numbers. They exist to stop floods and scrapers.',
-    ],
-  },
-  {
-    q: 'How do I report abuse?',
-    a: [
-      'Use the report button on the message or in the conversation. Pick a reason, add a note if you want, and send it. The operator sees the message, the person and your note in a private inbox, and nobody else can read it.',
-      'For anything urgent, or for a security problem, use the contact page. Reports about a child, a threat or a crime are read first.',
-    ],
-  },
-];
+const FAQ_ITEMS = FAQ_DATA.page;
+
+export const HOME_FAQ_ITEMS = FAQ_DATA.home.map((item) => ({
+  q: item.q,
+  a: item.a.map((text) => text.replaceAll('{{host}}', HOST)),
+}));
 
 const FAQ_BODY = `
       <h1>Questions about Cove</h1>
@@ -766,6 +710,10 @@ ${FAQ_ITEMS.map(
 ).join('\n')}
 `;
 
+function plainText(html) {
+  return String(html).replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+}
+
 const FAQ_JSON_LD = JSON.stringify(
   {
     '@context': 'https://schema.org',
@@ -773,7 +721,7 @@ const FAQ_JSON_LD = JSON.stringify(
     mainEntity: FAQ_ITEMS.map((item) => ({
       '@type': 'Question',
       name: item.q,
-      acceptedAnswer: { '@type': 'Answer', text: item.a.join(' ') },
+      acceptedAnswer: { '@type': 'Answer', text: item.a.map(plainText).join(' ') },
     })),
   },
   null,

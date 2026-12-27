@@ -110,7 +110,7 @@
   .l-nav { display: flex; align-items: center; gap: 0.15rem; margin-left: 1.25rem; }
   /* No app script on this page, so the small screen keeps the two ways in and
      drops the section links, which are reachable by scrolling anyway. */
-  @media (max-width: 960px) { .l-nav { display: none; } }
+  @media (max-width: 1120px) { .l-nav { display: none; } }
   .l-nav a {
     color: #b5bac1; padding: 0.55rem 0.7rem; border-radius: 8px;
     font-size: 0.92rem; min-height: 40px; display: inline-flex; align-items: center;
@@ -274,6 +274,14 @@
   }
   .l-place-foot { margin: 0.9rem 0 0; color: #949ba4; font-size: 0.86rem; }
   .l-place-foot a { color: #c9cdfb; border-bottom: 1px solid rgba(201,205,251,0.35); }
+  .l-grow {
+    margin: 1.15rem 0 0; padding: 1rem 1.15rem; max-width: 52rem;
+    border: 1px solid rgba(88,101,242,0.26); border-left: 3px solid var(--mint);
+    border-radius: 0 12px 12px 0; background: rgba(88,101,242,0.075);
+    color: #b5bac1; font-size: 0.92rem; line-height: 1.62;
+  }
+  .l-grow strong { color: #f2f3f5; }
+  .l-grow a { color: #c9cdfb; border-bottom: 1px solid rgba(201,205,251,0.35); }
 
   /* ------------------------------------------------------------- community */
   .l-community-list {
@@ -414,6 +422,27 @@
   .l-dl-actions { display: grid; gap: 0.55rem; }
   .l-dl-actions .l-btn { width: 100%; }
   .l-note { font-size: 0.79rem; color: #949ba4; margin: 0; }
+
+  /* ------------------------------------------------------------------- rust */
+  .l-rust-box {
+    display: grid; gap: 2rem; align-items: center;
+    border: 1px solid var(--line-strong); border-radius: 18px;
+    background:
+      radial-gradient(80% 130% at 0% 0%, rgba(88,101,242,0.18), transparent 55%),
+      linear-gradient(180deg, #23252b, #1e1f22);
+    padding: clamp(1.4rem, 3.5vw, 2.6rem);
+  }
+  @media (min-width: 880px) { .l-rust-box { grid-template-columns: 1.15fr 0.85fr; gap: 2.5rem; } }
+  .l-rust-box .l-sub { max-width: 48ch; }
+  .l-rust-box .l-cta { margin-top: 1.35rem; }
+  .l-rust-box .l-note { margin-top: 0.9rem; max-width: 46ch; line-height: 1.55; }
+  .l-rust-facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.7rem; }
+  .l-rust-facts li {
+    background: rgba(17,18,20,0.55); border: 1px solid var(--line);
+    border-radius: 12px; padding: 0.9rem 1rem;
+  }
+  .l-rust-facts b { display: block; color: #f2f3f5; font-size: 1rem; letter-spacing: -0.01em; }
+  .l-rust-facts span { display: block; margin-top: 0.15rem; color: #949ba4; font-size: 0.85rem; line-height: 1.5; }
 
   /* -------------------------------------------------------------------- faq */
   .l-faq { margin-top: 1.5rem; border-top: 1px solid var(--line); }

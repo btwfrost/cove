@@ -3,6 +3,12 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { apiFetch, createUserWithSession } from '../helpers.mjs';
 
+function parseJsonLd(html) {
+  return [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map((match) =>
+    JSON.parse(match[1]),
+  );
+}
+
 export async function runAppearanceLayoutAndPageChecks(ctx) {
   const { base, db, owner, member, guild, hashPassword, password } = ctx;
 
@@ -138,6 +144,40 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
     !/no tracking/i.test(landingHtml),
     'the landing page no longer claims there is no analytics at all',
   );
+  assert.ok(landingHtml.includes('id="rust"'), 'the landing page promotes the Rust Preview');
+  assert.ok(landingHtml.includes('/download/rust'), 'the landing page links to the Rust Preview');
+  assert.ok(
+    landingHtml.includes('More servers will be added as more people join and interest in Cove grows.'),
+    'the landing page says more servers will be added as Cove grows',
+  );
+  const landingSchemas = parseJsonLd(landingHtml);
+  assert.equal(landingSchemas.length, 1, 'the landing page has one valid JSON-LD block');
+  const landingFaq = landingSchemas[0]['@graph'].find((item) => item['@type'] === 'FAQPage');
+  assert.ok(landingFaq?.mainEntity?.length, 'the landing page carries FAQ structured data');
+  const landingFaqBlock = /<div class="l-faq">([\s\S]*?)<\/div>/.exec(landingHtml)?.[1] ?? '';
+  const landingQuestions = [...landingFaqBlock.matchAll(/<summary>([\s\S]*?)<\/summary>/g)].map((match) =>
+    match[1].trim(),
+  );
+  assert.deepEqual(
+    landingFaq.mainEntity.map((question) => question.name),
+    landingQuestions,
+    'the landing FAQ schema matches the visible questions',
+  );
+  assert.ok(
+    landingFaq.mainEntity.every(
+      (question) =>
+        question.acceptedAnswer.text.length > 0 && !question.acceptedAnswer.text.includes('<'),
+    ),
+    'the landing FAQ schema answers are plain text',
+  );
+  assert.ok(
+    landingSchemas[0]['@graph'].some(
+      (item) => item['@type'] === 'SoftwareApplication' && item.name === 'Cove Rust Preview',
+    ),
+    'the structured data names the Rust Preview',
+  );
+  assert.ok(landingHtml.includes('name="twitter:image"'), 'the landing page sets a Twitter image');
+  assert.ok(landingHtml.includes('property="og:image:width"'), 'the landing page sets the share image size');
   const appShellResponse = await fetch(`${base}/app`);
   const appShellHtml = await appShellResponse.text();
   assert.ok(appShellHtml.includes(analyticsTag), 'the app shell loads the Umami script');
@@ -145,6 +185,36 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
   const faqHtml = await faqResponse.text();
   assert.ok(faqHtml.includes(analyticsTag), 'the FAQ page loads the Umami script');
   assert.match(faqHtml, /Umami analytics from stats\.pastesite\.com/, 'the FAQ names the analytics service');
+  assert.ok(faqHtml.includes('Will you add more servers?'), 'the FAQ explains that more servers will be added');
+  assert.ok(faqHtml.includes('What is Cove Rust Preview?'), 'the FAQ explains the Rust Preview');
+  const faqSchemas = parseJsonLd(faqHtml);
+  assert.equal(faqSchemas.length, 1, 'the FAQ page has one valid JSON-LD block');
+  assert.equal(faqSchemas[0]['@type'], 'FAQPage', 'the FAQ page carries FAQ structured data');
+  const faqHeadings = [...faqHtml.matchAll(/<h2>([\s\S]*?)<\/h2>/g)].map((match) => match[1].trim());
+  assert.deepEqual(
+    faqSchemas[0].mainEntity.map((question) => question.name),
+    faqHeadings,
+    'the FAQ schema matches the visible questions',
+  );
+  assert.ok(
+    faqSchemas[0].mainEntity.every(
+      (question) =>
+        question.acceptedAnswer.text.length > 0 && !question.acceptedAnswer.text.includes('<'),
+    ),
+    'the FAQ schema answers are plain text',
+  );
+  const guideResponse = await fetch(`${base}/discord-alternative`);
+  assert.equal(guideResponse.status, 200, 'the comparison guide answers');
+  const guideHtml = await guideResponse.text();
+  const guideSchemas = parseJsonLd(guideHtml);
+  assert.equal(guideSchemas.length, 1, 'the guide has one valid JSON-LD block');
+  const guideGraph = guideSchemas[0]['@graph'] ?? [];
+  const guideArticle = guideGraph.find((item) => item['@type'] === 'Article');
+  assert.equal(guideArticle?.dateModified, '2026-12-27', 'the guide modification date is current');
+  assert.ok(
+    guideGraph.some((item) => item['@type'] === 'BreadcrumbList'),
+    'the guide has breadcrumb structured data',
+  );
   const privacyShell = await fetch(`${base}/privacy`);
   const privacyHtml = await privacyShell.text();
   assert.ok(privacyHtml.includes(analyticsTag), 'the legal pages load the Umami script');

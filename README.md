@@ -1,6 +1,6 @@
 # Cove
 
-**Cove is a hosted chat and voice service, and an open source app you can run yourself.** Use the hosted instance at the address in `SITE_ORIGIN` for free: servers, channels, reactions, presence and peer-to-peer voice rooms, in one small web app. The official instance is <https://covevoice.com>. The code is MIT licensed, so you can also read it, change it and host your own copy.
+**Cove is a hosted chat and voice service, and an open source app you can run yourself.** Use the hosted instance at the address in `SITE_ORIGIN` for free: servers, channels, reactions, presence and voice rooms, in one small web app. The official instance is <https://covevoice.com>. The code is MIT licensed, so you can also read it, change it and host your own copy.
 
 | | |
 | --- | --- |
@@ -15,7 +15,7 @@
 | Status | <https://covevoice.com/status> |
 | Download page | <https://covevoice.com/download> — reads the newest installer and its size from `desktop/builds` |
 | Windows app | [Download the Windows installer](https://covevoice.com/download/windows) (x64, 117 MB). Install it once; after that the app updates itself. |
-| Rust Preview (optional) | [Download Cove Rust Preview](https://covevoice.com/download/rust) — optional side-by-side Rust build. It installs alongside the standard app as **Cove Rust Preview** and updates itself on its own channel. |
+| Rust Preview | [Download Cove Rust Preview](https://covevoice.com/download/rust) — smaller optional side-by-side Windows app built with Rust and Tauri. It installs alongside the standard app as **Cove Rust Preview** and updates itself on its own preview channel. |
 
 The hosted service is the main product. The project owner runs it, and the same code is public. Self-hosting is the optional second path for people who want their own copy; see the [self-hosting guide](docs/SELF_HOSTING.md).
 
@@ -25,7 +25,7 @@ The hosted service is the main product. The project owner runs it, and the same 
 2. Make a free account with a username and a password. No phone number and no card.
 3. Name your server, send one invite, and talk in a text channel or a voice room.
 
-The browser works on a phone and a computer. The optional [Windows app](https://covevoice.com/download) uses the same account. Hosted Cove is free to use, with optional Plus and Pro plans that add more servers and a profile badge. There is no Nitro.
+The browser works on a phone and a computer. The optional [Windows app](https://covevoice.com/download) uses the same account, and the smaller [Cove Rust Preview](https://covevoice.com/download/rust) is built with Rust and Tauri and installs beside it. Hosted Cove is free to use, with optional Plus and Pro plans that add more servers and a profile badge. There is no Nitro. More servers will be added as more people join and interest in Cove grows.
 
 ![Cove chat](docs/app.png)
 ![Direct messages and friends](docs/direct-messages.png)
@@ -35,12 +35,12 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 
 - **Hosted first:** most people should use the hosted instance at `SITE_ORIGIN` (the official one is <https://covevoice.com>). It needs no install, no database and no server work. The rest of this section is for people who want their own copy.
 - **Licence:** MIT (see [LICENSE](LICENSE)). Keep the copyright notice and you may use, change and share the code.
-- **Everything is public:** `server/`, `src/`, `deploy/`, `scripts/`, plus `Dockerfile`, `compose.yaml` and `fly.toml`. There is no closed part, and self-hosting the code has no paid tier.
+- **Everything is public:** the whole repository is public, including `server/`, `src/`, `rust/`, `desktop/`, `shared/`, `public/`, `deploy/`, `scripts/` and `docs/`, plus the Docker and Fly files. There is no closed part, and self-hosting the code has no paid tier.
 - **Self-hosting:** [docs/SELF_HOSTING.md](docs/SELF_HOSTING.md) covers Docker Compose, a manual Node/Postgres install, and Fly.io. It includes the operator account, HTTPS, TURN, email, backups and upgrades. [Backups and the restore drill](docs/RESTORE.md), [pictures in R2](docs/R2.md) and [staging](docs/STAGING.md) have their own steps. The same code runs the official instance and your own.
 - **Hosted service:** the owner runs the instance at `SITE_ORIGIN`. The official one is `covevoice.com`. A self-hosted copy is independent; its operator chooses the rules, the data location and the limits.
 - **Take part:** bugs about the code are welcome as issues at <https://github.com/btwfrost/cove/issues>. Read [CONTRIBUTING.md](CONTRIBUTING.md) before a pull request. Pull requests are read but not always merged, because the owner keeps the live instance on one known state.
 - **Brand:** the MIT licence covers the code, not the Cove name or logo. The name and logo identify the official instance. A public self-hosted copy should use its own name and logo unless you have permission, and must not present itself as the official service.
-- **No domain is hardcoded:** the origin comes from configuration, so the code is not tied to `covevoice.com`.
+- **The site origin comes from configuration:** `SITE_ORIGIN` sets links, share cards and email links. The official domain is only the fallback when it is unset. The Windows app reads `COVE_URL`, with `https://covevoice.com` as its default.
 
 ## Features
 
@@ -67,7 +67,7 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - Welcome screen: Server settings → Welcome turns on a welcome dialog with a description (up to 300 characters) and up to 8 featured channels, each with a short note. Members see the dialog with channel links when they open the server, choose Continue to server or a channel to dismiss it (saved for that account and server), and see later changes live. The server filters hidden channels for each member. Changes go to the audit log (`welcome_update`).
 - Bot gateway and slash commands: a bot connects to `/ws` with its token, receives `bot:ready` with its intents mask and a resume session, answers heartbeats, gets sequenced `MESSAGE_CREATE`/`UPDATE`/`DELETE` dispatches for channels it can view, and can resume with `resume` to replay missed events. Gateway intents (`1` messages, `2` interactions, `3` both, `0` none) filter live dispatches and replay. Bots register up to 25 slash commands with options, static choices or autocomplete via `PUT /api/bot/commands`; the composer shows a command picker when you type `/` and choice or autocomplete menus after `/name `. Actions on bot messages (buttons and select menus) arrive as component `INTERACTION_CREATE` events; a bot answers an interaction once with `POST /api/bot/interactions/:id/respond`, posting a message or editing the original message with `updateMessage: true`. A bot can also answer with a modal form; the app shows the fields, sends the values back and dispatches a `modal_submit` interaction. Every bot is an OAuth2 client with a client secret, redirect URIs and an install page at `/oauth2/authorize`; server managers approve the install and the bot swaps a one-time code for a Bearer token. Bot messages and interaction responses accept embeds and components. The current protocol is in [`docs/BOT_PLATFORM.md`](docs/BOT_PLATFORM.md); context menu commands, per-server command permissions and a bot marketplace are still missing.
 - Incoming webhooks and embeds: Server settings → Webhooks creates up to 10 webhooks per server for a text channel, shows the token URL once, rotates the token and deletes the webhook. `POST /api/webhooks/:id/:token` posts as the webhook name with an optional username and avatar, content and up to 10 embeds (title, description, http(s) link, colour, author, footer, image, thumbnail, timestamp, up to 25 fields). Unsafe links and bad payloads are dropped or refused; the post runs with the maker's channel permissions (or the owner's if the maker left), is rate limited and audited (`webhook_create`, `webhook_token`, `webhook_delete`). Chat renders embeds as colour-edged cards. The webhook URL can edit (`PATCH`) or delete (`DELETE`) `/api/webhooks/:id/:token/messages/:messageId` for messages that webhook posted, under the same actor checks; context menu commands and per-server command permissions are still missing.
-- SFU token minting: [`docs/SFU_VOICE_PLAN.md`](docs/SFU_VOICE_PLAN.md) gives the plan for moving voice from the peer-to-peer mesh to a LiveKit SFU. `POST /api/channels/:channelId/voice/sfu-token` mints a two-hour HS256 LiveKit-compatible join token when `SFU_URL`, `SFU_API_KEY` and `SFU_API_SECRET` are set (16+ characters for the secret), after the normal view, screening and timeout checks; stage listeners get `canPublish: false`. The endpoint returns `503` when SFU settings are missing. The browser still uses mesh voice today. The brainstorm for the next batch is in [`docs/NEXT_BATCH.md`](docs/NEXT_BATCH.md).
+- Optional LiveKit SFU voice: [`docs/SFU_VOICE_PLAN.md`](docs/SFU_VOICE_PLAN.md) gives the plan and current state. `POST /api/channels/:channelId/voice/sfu-token` (and the DM or hangout call token routes when `SFU_DM=1`) mints a two-hour HS256 LiveKit-compatible join token when `SFU_URL`, `SFU_API_KEY` and `SFU_API_SECRET` are set (16+ characters for the secret), after the normal membership, screening and timeout checks; stage listeners get `canPublish: false`. Both web clients use LiveKit for audio when it is enabled and fall back to the mesh if the token or connection fails. The official hosted instance does not enable an SFU, so it uses peer-to-peer voice with TURN. The brainstorm for the next batch is in [`docs/NEXT_BATCH.md`](docs/NEXT_BATCH.md).
 - Saved messages: the bookmark on a message keeps it in a private list, and the bookmark in the channel header opens that list from any server or direct message. The list has a search box. A deleted message leaves the list too.
 - Direct messages and friends: find people by username, send a friend request, accept it, then talk one to one with delivery, edit, delete and unread counts. **Online** means their app is connected right now; a status you saved earlier never makes you look online.
 - Voice calls in a direct message: the phone button in the DM header rings the other person, with a call strip, a timer, mute, a camera, screen share and ignore. A small quality dot shows the real round-trip time, packet loss and jitter when you hover it. A call is only open to the two people in that conversation. A direct call shows a camera and a shared screen at the same time, one above the other. A hangout has the same camera, screen share, microphone and leave controls.
@@ -86,7 +86,7 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - A mentions inbox and a notice choice for each server and channel: On, Mentions or Off. A channel override can be reset to the server default, or muted for 1 hour, 8 hours, 1 day or 1 week; an expired mute falls back to the server choice. A muted channel sends no phone notice, sound or popup, but its unread count still works.
 - Group voice in Hangouts: up to eight people in a hangout talk together, with mute, camera, screen share and leave in the same window. The camera and the screen show together in the hangout.
 - Group direct messages: up to 10 friends in one named conversation. Any member can rename the group, add friends, remove people, or leave; adding a friend to a one-to-one conversation turns it into a group and keeps its history. Messages, mentions, typing, unread counts, saved messages, search and attachments work for every member, and a removed member loses access to the conversation and its files. A group call rings every other member and carries audio, video and screen share for everyone who joins (up to 10); ignoring a ring only dismisses it locally, and one person leaving keeps the call open for the rest. Group safety controls let any member report the group, report or block a person, view profiles (even without a friendship), or leave. Blocking someone removes them from every group you share, takes them out of that group's call, and stops them being added back.
-- Paid plans change what people feel: Free keeps 10 MB uploads and one year of search, Plus gives 20 MB and three years, Pro gives 30 MB and every message.
+- Paid plans change what people feel: Free keeps 10 MB files and one year of search, Plus gives 20 MB files and three years, Pro gives 30 MB files and every message. Pictures stay at 10 MB and short clips at 8 MB on every plan.
 - A public `/import` page explains how to move a Discord server, with the six steps, the limits and what does not come over yet.
 - An installable phone app: manifest, home-screen icons, safe-area padding and a short iPhone hint.
 - Custom status: pick an emoji and write up to 128 characters in the status menu. It follows the account, updates live for other people, and shows under the name in the member list, profile card and user panel.
@@ -123,9 +123,9 @@ The browser works on a phone and a computer. The optional [Windows app](https://
 - Dialog keyboard focus: while a dialog is open, Tab and Shift+Tab stay inside it, Escape closes it, and focus returns to the control that opened it. This covers modal dialogs, profile cards, the side panel and attachment previews.
 - A person who is offline, or known only from an old answer from a slow place, shows **Last seen …** with a grey dot in the member list, the profile card and a direct conversation. The label uses the server clock, so a wrong computer clock does not change it. A reload starts with no invented time.
 - Reporting: a Report button on every message and in every conversation, seven reasons, an optional note, a private report log for the operator, and a 5-per-hour limit so the button cannot be used to flood.
-- Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone and camera access for voice, calls and notices only. One installer sits in `desktop/builds/` (Git LFS). After that first install, `electron-updater` reads `desktop/builds/latest.yml`, downloads the new build and swaps it on restart; the Cove menu has **Check for updates**.
-  - The app is currently **unsigned**, so the first install asks SmartScreen for **More info → Run anyway**. Later updates come from this repository, not from a store. Signing options and the cheap route (SignPath Foundation, then Certum Open Source at €49/year) are in [`docs/CODE_SIGNING.md`](docs/CODE_SIGNING.md). When a certificate exists, set `CSC_LINK` and `CSC_KEY_PASSWORD` for the build; `electron-builder` signs the installer, and no key is committed. The policy for a signing application is [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).
-  - Release versions live in `version.json`. Edit that file, run `npm run version:sync`, build the installers, and run `npm run version:check`. For the Electron app, run `npm run dist` and copy the new exe, its `.blockmap` and `latest.yml` into `desktop/builds/`. Cove Rust Preview releases use the signed manual workflow in [`docs/CODE_SIGNING.md`](docs/CODE_SIGNING.md) and the rolling `rust-latest` feed.
+- Windows desktop app in `desktop/`: an Electron window with a loader animation, locked to the site's origin, with microphone and camera access for voice, calls and notices only. Installers for current and past versions sit in `desktop/builds/` (Git LFS), and `latest.yml` points at the current one. After that first install, `electron-updater` reads the latest GitHub Release feed (`releases/latest/download/latest.yml`), downloads the new build and swaps it on restart; the Cove menu has **Check for updates**.
+  - The app is currently **unsigned**, so the first install asks SmartScreen for **More info → Run anyway**. Later updates come from this repository's GitHub releases, not from a store. Signing options and the cheap route (SignPath Foundation, then Certum Open Source at €49/year) are in [`docs/CODE_SIGNING.md`](docs/CODE_SIGNING.md). When a certificate exists, set `CSC_LINK` and `CSC_KEY_PASSWORD` for the build; `electron-builder` signs the installer, and no key is committed. The policy for a signing application is [`CODE_SIGNING_POLICY.md`](CODE_SIGNING_POLICY.md).
+  - Release versions live in `version.json`. Edit that file, run `npm run version:sync`, build the installers, and run `npm run version:check`. For the Electron app, run `npm run desktop:dist` and copy the new exe, its `.blockmap` and `latest.yml` into `desktop/builds/` for the site, then attach the same files to the GitHub release the app reads. Cove Rust Preview releases use the signed manual workflow in [`docs/CODE_SIGNING.md`](docs/CODE_SIGNING.md) and the rolling `rust-latest` feed.
 - Error boundaries: a broken view shows a retry card instead of a blank page.
 
 ## Security
@@ -136,19 +136,21 @@ A picture or clip sent in a chat needs a signed-in member of that channel or tha
 
 ## Checks on every push
 
-`.github/workflows/ci.yml` runs on each push and pull request to `main`: typecheck, build, a first-load budget (scripts and styles must stay under 275 KB gzipped, one file under 155 KB), the smoke checks against a Postgres service, the security and regression checks, the feature and seed checks, the billing checks (`npm run check:billing`), the versioned migration checks (`npm run check:migrations`), the R2 backup checks (`npm run check:r2-backup`), a parse check of the desktop files, and a check that every local link in this README points at a real file. `scripts/indexnow.mjs` asks Bing and its partners to read the site now; Google is asked through the submitted sitemap.
+`.github/workflows/ci.yml` runs on each push and pull request to `main`: version checks, typecheck, build, a first-load budget (all scripts and styles must stay under 289 KB gzipped, one file under 156 KB), the smoke, security, regression, feature, closed-alerts, seed, billing, migration and R2 backup checks, restore and signed-in canary checks, browser call and UI checks, desktop parse and updater checks, Windows desktop smoke checks, Rust format, clippy, tests, parity and web checks, and a check that every local link in this README points at a real file. `scripts/indexnow.mjs` asks Bing and its partners to read the site now; Google is asked through the submitted sitemap.
 
 ## What it costs
 
 **For people who use Cove: free.** Cove is free to use, with optional Plus and Pro plans that add more servers and a profile badge. There is no Nitro.
 
-The hosted instance runs one small Fly machine (`shared-cpu-1x`, 256 MB) in Virginia (`iad`), beside Neon Postgres in US East (`aws-us-east-1`). That keeps database reads on the same coast as the app, plus a yearly domain and any traffic above the small current amount. Cloudflare is on the free plan, and Cloudflare TURN is optional at this size. Pictures live in the database, so there is no bucket or CDN bill. Voice is peer to peer and the API only passes small setup messages, so a long call adds no per-minute cost.
+The hosted instance runs one small Fly machine (`shared-cpu-1x`, 256 MB) in Virginia (`iad`), beside Neon Postgres in US East (`aws-us-east-1`). That keeps database reads on the same coast as the app, plus a yearly domain and any traffic above the small current amount. Cloudflare sits in front, provides the TURN relay for strict networks and keeps pictures and clips in a private R2 bucket, served through the app after permission checks. Voice is peer to peer on this instance and the API only passes small setup messages, so a long call adds no per-minute cost.
 
 ## How voice stays cheap
 
-Voice is **peer to peer over WebRTC**. The server only passes small setup messages (offers, answers, ICE). Audio never goes through it, so there is no per-minute bill and the delay is one hop, not two. A room holds 8 people because each browser sends its audio to the other seven.
+On the hosted instance, voice is **peer to peer over WebRTC**. The server only passes small setup messages (offers, answers, ICE). Audio never goes through it, so there is no per-minute bill and the delay is one hop, not two. A room holds 8 people because each browser sends its audio to the other seven.
 
 When two networks block the direct path, a TURN relay is needed. Cove asks Cloudflare for a short-lived relay credential when the operator has set one, and otherwise runs peer to peer.
+
+The repository also has optional LiveKit SFU audio for server voice and stages, plus DM, group and hangout calls when `SFU_DM=1` is set. The hosted instance does not enable it, and both web clients fall back to the mesh if the SFU is off or cannot connect.
 
 ## Search engines
 
@@ -173,9 +175,9 @@ What is on by default:
 - Privacy and safety lists signed-in devices with recent sign-ins, and can sign out one device or all other devices; a new sign-in alerts open tabs.
 - Slow mode per text channel (off, 5, 10, 30 or 60 seconds) and an old-message limit per server (off, 30, 90 or 365 days).
 - Notices when Cove is closed, through the browser push service; the server reads `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and `VAPID_SUBJECT` and stays quiet when they are missing.
-- Message search in the quick palette (Ctrl K): words from the last year in the channels you can read and your own direct messages, 30 results, 30 searches a minute.
+- Message search in the quick palette (Ctrl K): Free searches the last year, Plus three years and Pro every message, in the channels you can read and your own direct messages, with 30 results and 30 searches a minute.
 - Desktop notices for an incoming call, a direct message and a mention while the window is hidden or unfocused, with a switch in User settings → Account.
-- One account can own five servers; delete one to make another.
+- The Free plan can own five servers; Plus allows 10 and Pro allows 25.
 - Account settings can add or change a verified email and change the password; both need the current password, and two-factor is required when it is on. A password change signs out the other devices.
 - Backups: `node --env-file=.env scripts/backup.mjs` writes every table (in foreign-key order) and every R2 media object into one gzipped line-per-row file in `backups/`, and `scripts/backup-rotate.mjs` keeps the newest seven. A nightly GitHub Actions job (03:15 UTC) runs the pair and keeps the file as a build artifact for 7 days.
 - The nightly job needs the repository secret `COVE_DATABASE_URL`, which is the Postgres connection string. When pictures and files live in R2, also set the repository secrets `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` and `R2_BUCKET`. If R2 media rows exist without those R2 settings, the backup exits 1 and does not finish the archive. Restore puts the media objects back into R2, or into Postgres bytes if R2 is not set.
@@ -193,7 +195,7 @@ What is on by default:
 - Sign-up can require a Cloudflare Turnstile token; the server checks it with the secret key, and the token check cannot be pointed at another host.
 - Every SQL statement is parameterised; message bodies are capped at 4,000 characters and JSON request bodies at 96 KB. Cross-site write checks run before any body is read. Picture and file uploads are checked for sign-in, rate limit, kind and plan size before any byte is read; the raw reader uses the exact cap for that account and kind. Malformed requests are logged without their body, so a password is never written to logs.
 - Pictures: the real type is read from the file bytes, only PNG, JPEG, WebP and GIF are accepted, SVG is refused, the size is capped, and the bytes are served back with `nosniff` and a long cache. Image ids are random and long, so a picture cannot be found by guessing.
-- Servers are private by default: people join with an invite code. A server owner can list a server in the public directory at `/servers`, and then anyone with an account can join it. Voice audio is never recorded, and the server does not relay it unless the operator adds TURN, which passes encrypted media through without storing it.
+- Servers are private by default: people join with an invite code. A server owner can list a server in the public directory at `/servers`, and then anyone with an account can join it. Voice audio is never recorded. Peer-to-peer calls pass through the server only for setup; when the operator adds TURN, it relays encrypted media without storing it. When an operator enables the optional SFU, it forwards encrypted audio without recording it.
 - Names: usernames are 3–20 characters of `a-z 0-9 . _ -`, display and server names 2–32, channels and roles 1–24. Reserved words (admin, owner, support, staff, cove and others) and a short list of slurs are refused, even when padded with dots, dashes or leetspeak.
 - Passwords are never logged. The database stores a bcrypt hash per account; nothing else keeps a copy of what you typed.
 
@@ -203,18 +205,18 @@ Three pages ship with the app and are linked from sign-in, from account settings
 
 - `/rules` — the community rules: what may not be posted, what counts as abuse of the service, voice recording, and how reporting works.
 - `/terms` — age (13+), the account, ownership of your messages, acceptable use, ending your use, limits of responsibility, changes and law.
-- `/privacy` — what is stored (account, messages, reports, appearance and server folders), what is never stored (voice audio, readable passwords), who processes it (Cloudflare, Fly.io, Neon, Brevo, Stripe, Google Fonts, Umami analytics), how long, your choices, cookies, analytics and where the data sits.
+- `/privacy` — what is stored (account, messages, reports, appearance and server folders, pictures and files, devices and invitations), what is never stored (voice audio, readable passwords), who processes it (Cloudflare including R2 object storage, TURN and Email Routing, Fly.io, Neon Postgres, Brevo, Stripe, Google Fonts, Umami analytics and an optional LiveKit or other SFU), how long, your choices, cookies, analytics and where the data sits.
 
-Reports go to a `reports` table with the reporter, the target, the reason, the note and the time. Nothing is auto-deleted: the operator reads the report and acts. The reported person is never told who reported them.
+Reports go to a `reports` table with the reporter, the target, the reason, the note, the time, a short message snapshot and the operator’s follow-up note. The operator reads the report and acts. The reported person is never told who reported them.
 
-There is no support mailbox. Questions about the rules, the terms or your data go to `/contact`, a private form that only the operator can read. Every legal page links to it. The operator reads the messages with `SELECT topic, message, created_at FROM contact_messages ORDER BY created_at DESC` or through `GET /api/contact`.
+Questions about the rules, the terms or your data go to `/contact`, a private form that only the operator can read, or to support@covevoice.com. Every legal page links to both. The operator reads contact messages with `SELECT topic, message, created_at FROM contact_messages ORDER BY created_at DESC` or through `GET /api/contact`.
 
 ## Limits worth knowing
 
 - 8 people per voice room and 16 per stage channel with up to 8 speakers (mesh design).
 - Custom emoji: 50 per server, each picture under 512 KB.
 - Saved messages: 200 per account.
-- Pictures: up to 10 MB to pick. The browser shrinks a still picture to about 2 MB; an animated GIF keeps its bytes up to 10 MB, and a larger Giphy pick is swapped for a smaller Giphy rendition of the same GIF. Any other file up to 10 MB, five files per message. Drop files on the message box or pick them together.
+- Pictures: up to 10 MB to pick on every plan. The browser shrinks a still picture to about 2 MB; an animated GIF keeps its bytes up to 10 MB, and a larger Giphy pick is swapped for a smaller Giphy rendition of the same GIF. Short MP4/WebM clips are up to 8 MB. Other files are up to 10 MB on Free, 20 MB on Plus and 30 MB on Pro, with five files per message. Drop files on the message box or pick them together.
 - Messages are 4,000 characters at most.
 - Invites do not expire. Delete the server to revoke every code for it.
 - The fixed roles are owner, admin and member. A server can also make up to 20 custom roles.
@@ -229,6 +231,9 @@ MIT — see [LICENSE](LICENSE).
 server/     express API, WebSocket hub, Postgres, voice rooms
 src/lib/    api client, store, socket, WebRTC engine, message rendering
 src/components/  auth, rail, sidebar, chat, voice stage, modals, error boundary
+rust/       Rust server, web client and Rust Preview desktop app
+shared/     text, plans and settings shared by the server, app and Rust server
+public/     public page helpers, fonts, service worker and LiveKit SDK
 brand/      logo, app icon and social card sources (SVG)
 desktop/    the Windows app (Electron) and its installer build
 deploy/     systemd unit, nginx site, coturn config, Pages worker
