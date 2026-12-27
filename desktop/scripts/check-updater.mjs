@@ -15,6 +15,67 @@ assert.match(
   /autoUpdater\.quitAndInstall\(true,\s*true\)/,
   'Restart now must install silently and reopen Cove',
 );
+assert.doesNotMatch(
+  main,
+  /autoHideMenuBar:\s*true/,
+  'the Windows app menu must stay visible so Check for updates is in both apps',
+);
+assert.equal(
+  (main.match(/autoHideMenuBar:\s*false/g) ?? []).length,
+  2,
+  'both the main and sign-in windows must show the Cove menu',
+);
+assert.doesNotMatch(
+  main,
+  /is downloading\./,
+  'a manual update check must show only one dialog',
+);
+assert.match(
+  main,
+  /`Cove for Windows \$\{app\.getVersion\(\)\} is the newest version\.`/,
+  'the Windows current-version dialog must name the Windows channel',
+);
+assert.match(
+  main,
+  /`Cove for Windows \$\{info\?\.version\} is ready\.`/,
+  'the Windows update-ready dialog must name the Windows channel',
+);
+assert.match(
+  main,
+  /if \(manualCheck\) return;/,
+  'a Windows manual update check must not stack on one that is open',
+);
+assert.match(
+  main,
+  /function showManualUpdateDialog\(options\)/,
+  'Windows manual result dialogs must share one guard until they close',
+);
+const rustApp = read('rust/crates/cove-desktop/src/app.rs');
+assert.equal(
+  (rustApp.match(/\.on_menu_event\s*\(/g) ?? []).length,
+  1,
+  'Rust must register one menu handler so a menu item runs once',
+);
+assert.match(
+  rustApp,
+  /MANUAL_UPDATE_CHECK/,
+  'Rust manual update checks must not queue duplicate dialogs',
+);
+assert.doesNotMatch(
+  rustApp,
+  /is downloading\./,
+  'a Rust manual update check must show only one dialog',
+);
+assert.match(
+  rustApp,
+  /Cove Rust Preview \{\} is the newest version\./,
+  'the Rust current-version dialog must name the Rust Preview channel',
+);
+assert.match(
+  rustApp,
+  /Cove Rust Preview \{\} is ready\./,
+  'the Rust update-ready dialog must name the Rust Preview channel',
+);
 
 const nsis = read('desktop/build/installer.nsh');
 assert.match(

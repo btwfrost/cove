@@ -1013,7 +1013,8 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .tooltip("Cove Rust Preview")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()))
+        // The app-level on_menu_event handler also receives tray menu
+        // clicks. A second handler here would run every item twice.
         .on_tray_icon_event(|tray, event| {
             let show = matches!(
                 event,
@@ -2506,8 +2507,37 @@ fn update_public_key(smoke: bool) -> String {
 }
 
 static UPDATE_CHECK_LOCK: Mutex<()> = Mutex::new(());
+static MANUAL_UPDATE_CHECK: AtomicBool = AtomicBool::new(false);
+
+/// Keeps one manual check open at a time, so repeated clicks cannot queue a
+/// second "newest version" or "update ready" dialog.
+struct ManualCheckGuard;
+
+impl ManualCheckGuard {
+    fn acquire() -> Option<Self> {
+        if MANUAL_UPDATE_CHECK.swap(true, Ordering::SeqCst) {
+            None
+        } else {
+            Some(Self)
+        }
+    }
+}
+
+impl Drop for ManualCheckGuard {
+    fn drop(&mut self) {
+        MANUAL_UPDATE_CHECK.store(false, Ordering::SeqCst);
+    }
+}
 
 fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
+    let _manual_guard = if manual {
+        match ManualCheckGuard::acquire() {
+            Some(guard) => Some(guard),
+            None => return,
+        }
+    } else {
+        None
+    };
     let _update_guard = UPDATE_CHECK_LOCK
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -2535,7 +2565,10 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
                     app,
                     MessageDialogKind::Info,
                     "Cove update",
-                    &format!("Cove {} is the newest version.", config.version()),
+                    &format!(
+                        "Cove Rust Preview {} is the newest version.",
+                        config.version()
+                    ),
                     MessageDialogButtons::Ok,
                 );
             }
@@ -2547,18 +2580,6 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
         }
     };
     log_update(&user_data, &format!("found {}", plan.version));
-    if manual {
-        show_dialog(
-            app,
-            MessageDialogKind::Info,
-            "Cove update",
-            &format!(
-                "Cove {} is downloading. It installs when you restart Cove, or when you close it.",
-                plan.version
-            ),
-            MessageDialogButtons::Ok,
-        );
-    }
     log_update(&user_data, "downloading 0%");
     let bytes = match fetch_update_bytes(&plan.url) {
         Ok(bytes) => bytes,
@@ -2612,7 +2633,7 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
         MessageDialogKind::Info,
         "Cove update ready",
         &format!(
-            "Cove {} is ready. Restart Cove to use it. Your account and messages stay on the server.",
+            "Cove Rust Preview {} is ready. Restart Cove to use it. Your account and messages stay on the server.",
             plan.version
         ),
         MessageDialogButtons::OkCancelCustom("Restart now".to_string(), "Later".to_string()),
@@ -2714,6 +2735,7 @@ pub fn run() {
             cove_reset_password
         ])
         .manage(DesktopState::new(managed_config, staged_for_state))
+        // One app-wide handler covers the window menu and the tray menu.
         .on_menu_event(|app, event| handle_menu_event(app, event.id().as_ref()))
         .setup(move |app| {
             let handle = app.handle().clone();

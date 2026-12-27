@@ -84,7 +84,8 @@ let tray = null;
 let trayHintShown = false;
 let splashOpenedAt = 0;
 let updater = null;
-let manualCheck = false;
+let manualCheck = false; // true while a manual check or its result dialog is open
+let manualDialogPromise = null;
 let lastUpdateCheck = 0;
 let quitting = false;
 // True while the login window hands over to the app, so closing it is not
@@ -1085,7 +1086,7 @@ function createLoginWindow() {
     show: false,
     title: 'Cove',
     backgroundColor: '#1e1f22',
-    autoHideMenuBar: true,
+    autoHideMenuBar: false,
     webPreferences: {
       preload: localFile('login-preload.js'),
       // The local page shows the real installed version, not a hard-coded one.
@@ -1205,7 +1206,7 @@ function createMainWindow(hidden = false) {
     show: false,
     title: 'Cove',
     backgroundColor: '#1e1f22',
-    autoHideMenuBar: true,
+    autoHideMenuBar: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       // The web app reads this to tell the user when a newer build is ready.
@@ -1425,24 +1426,15 @@ function setupUpdater() {
   autoUpdater.on('checking-for-update', () => logUpdate('checking'));
   autoUpdater.on('update-available', (info) => {
     logUpdate(`found ${info?.version}`);
-    if (manualCheck) {
-      void dialog.showMessageBox({
-        type: 'info',
-        buttons: ['OK'],
-        title: 'Cove update',
-        message: `Cove ${info?.version} is downloading.`,
-        detail: 'It installs when you restart Cove, or when you close it.',
-      });
-    }
   });
   autoUpdater.on('update-not-available', () => {
     logUpdate('current');
     if (manualCheck) {
-      void dialog.showMessageBox({
+      showManualUpdateDialog({
         type: 'info',
         buttons: ['OK'],
         title: 'Cove update',
-        message: `Cove ${app.getVersion()} is the newest version.`,
+        message: `Cove for Windows ${app.getVersion()} is the newest version.`,
       });
     }
   });
@@ -1452,7 +1444,7 @@ function setupUpdater() {
   autoUpdater.on('error', (error) => {
     logUpdate(`error: ${error.message}`);
     if (manualCheck) {
-      void dialog.showMessageBox({
+      showManualUpdateDialog({
         type: 'warning',
         buttons: ['OK'],
         title: 'Cove update',
@@ -1469,9 +1461,10 @@ function setupUpdater() {
       defaultId: 0,
       cancelId: 1,
       title: 'Cove update ready',
-      message: `Cove ${info?.version} is ready.`,
+      message: `Cove for Windows ${info?.version} is ready.`,
       detail: 'Restart Cove to use it. Your account and messages stay on the server.',
     });
+    manualCheck = false;
     if (choice === 0) {
       // Silent mode (/S) installs the update without the setup wizard, and
       // force-run (--force-run) opens the new version after one Restart click.
@@ -1482,7 +1475,19 @@ function setupUpdater() {
   return autoUpdater;
 }
 
+// Shows one manual result dialog and keeps the manual-check guard until it closes.
+function showManualUpdateDialog(options) {
+  manualDialogPromise = dialog
+    .showMessageBox(options)
+    .catch(() => {})
+    .finally(() => {
+      manualDialogPromise = null;
+      manualCheck = false;
+    });
+}
+
 async function checkForUpdates(showWhenCurrent) {
+  if (manualCheck) return;
   manualCheck = Boolean(showWhenCurrent);
   lastUpdateCheck = Date.now();
   if (!updater) {
@@ -1493,15 +1498,15 @@ async function checkForUpdates(showWhenCurrent) {
         title: 'Cove update',
         message: 'Updates are not available in this build.',
       });
+      manualCheck = false;
     }
     return;
   }
   try {
-    await updater.checkForUpdates();
+    const result = await updater.checkForUpdates();
+    if (!result && manualCheck && !manualDialogPromise) manualCheck = false;
   } catch (error) {
     logUpdate(`check failed: ${error.message}`);
-  } finally {
-    manualCheck = false;
   }
 }
 
@@ -1582,7 +1587,7 @@ async function createTray() {
   }
 }
 
-/** A plain menu, so "Check for updates" is reachable with Alt. */
+/** A plain visible menu with "Check for updates", like the Rust app's Cove menu. */
 function buildMenu() {
   Menu.setApplicationMenu(
     Menu.buildFromTemplate([
