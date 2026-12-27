@@ -624,3 +624,8 @@ body[data-cove-theme='midnight'] .settings-pane {
 .rail-scroll::-webkit-scrollbar {
   display: none;
 }
+
+/* Native controls and scrollbars match the dark app shell. */
+:root {
+  color-scheme: dark;
+}
