@@ -412,8 +412,10 @@ available on the build host and the installed preview was running, so a clean
 uninstall/reinstall was not possible. The switch used the published installer
 hash and matching `latest.yml`, the running installed 1.0.36 preview, the
 package tests, the Rust UI checks for the download routes, and the live
-deployment checks. Treat the clean-VM install/login/update/uninstall pass as
-an open follow-up, and roll back the website routes if a fault appears.
+deployment checks (Fly release 303; both machines healthy; `/download/windows`
+302 to the rolling installer with a matching SHA-256; 2 of 2 peers answered).
+Treat the clean-VM install/login/update/uninstall pass as an open follow-up,
+and roll back the website routes if a fault appears.
 
 1. Publish the next Rust build to `rust-latest` first and verify a real
    `1.0.22` install updates to it.

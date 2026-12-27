@@ -35,6 +35,10 @@ page before you rely on a followed link.
   and `/discord-alternative` indexed, with a sitemap of 17 URLs and very few
   search impressions so far. Directory links are a longer-term referral
   channel, not an instant traffic fix.
+- Done on 27 December 2026 after Fly release 303: the sitemap was resubmitted
+  in Search Console (accepted) and `node scripts/indexnow.mjs` answered HTTP
+  200 for all 17 addresses. Live `/download/windows` returned 302 to the Rust
+  installer with a matching SHA-256.
 - Next: after each deploy, submit the same sitemap in Search Console and run
   `node scripts/indexnow.mjs`; then sign in to the top five directories and
   submit with the text below. Record the date, URL and outcome here so the
