@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { MessageText } from '../../lib/text';
 import { gifLink } from '../../lib/gifLink';
 import type { Message } from '../../lib/types';
+import { Modal } from '../ui';
 import { AttachmentCard } from './attachmentCard';
 
 /** Files in a message: video, picture or a downloadable card. */
 export function MessageAttachments({ message }: { message: Message }) {
+  const [viewer, setViewer] = useState<string | null>(null);
   const files =
     message.attachments && message.attachments.length
       ? message.attachments
@@ -20,60 +22,69 @@ export function MessageAttachments({ message }: { message: Message }) {
           ]
         : [];
   if (files.length === 0) return null;
-  if (message.stickerId) {
-    const sticker = files.find((file) => file.type === 'image');
-    if (!sticker) return null;
-    return (
-      <div className="mt-1.5">
-        <button
-          type="button"
-          onClick={() => window.open(sticker.url, '_blank', 'noopener')}
-          title="Open the sticker"
-          className="block"
-        >
-          <img
-            src={sticker.url}
-            alt="Sticker"
-            loading="lazy"
-            className="h-40 w-40 max-w-full object-contain"
-          />
-        </button>
-      </div>
-    );
-  }
+  // A sticker is one big picture. A picture or sticker opens in the app's
+  // modal, never in a raw window: the desktop apps load this page, so a raw
+  // window would replace the app with no close button and no way back.
+  const sticker = message.stickerId ? files.find((file) => file.type === 'image') : null;
+  if (message.stickerId && !sticker) return null;
   return (
-    <div className="mt-1.5 flex flex-col items-start gap-2">
-      {files.map((file, index) =>
-        file.type === 'video' ? (
-          <video
-            key={`${file.url}-${index}`}
-            src={file.url}
-            controls
-            playsInline
-            preload="metadata"
-            title={file.name || 'Video in the message'}
-            className="block max-h-[300px] w-full max-w-[400px] rounded-lg border border-ink-900 bg-black"
-          />
-        ) : file.type === 'image' ? (
+    <>
+      {sticker ? (
+        <div className="mt-1.5">
           <button
-            key={`${file.url}-${index}`}
             type="button"
-            onClick={() => window.open(file.url, '_blank', 'noopener')}
-            title="Open the picture"
-            className="block max-w-[400px] overflow-hidden rounded-lg border border-ink-900 bg-ink-900"
+            onClick={() => setViewer(sticker.url)}
+            title="Open the sticker"
+            className="block"
           >
             <img
-              src={file.url}
-              alt={file.name || 'Picture in the message'}
+              src={sticker.url}
+              alt="Sticker"
               loading="lazy"
-              className="max-h-[260px] w-auto max-w-full object-contain"
+              className="h-40 w-40 max-w-full object-contain"
             />
           </button>
-        ) : (
-          <AttachmentCard key={`${file.url}-${index}`} attachment={file} />
-        ),
+        </div>
+      ) : (
+        <div className="mt-1.5 flex flex-col items-start gap-2">
+          {files.map((file, index) =>
+            file.type === 'video' ? (
+              <video
+                key={`${file.url}-${index}`}
+                src={file.url}
+                controls
+                playsInline
+                preload="metadata"
+                title={file.name || 'Video in the message'}
+                className="block max-h-[300px] w-full max-w-[400px] rounded-lg border border-ink-900 bg-black"
+              />
+            ) : file.type === 'image' ? (
+              <button
+                key={`${file.url}-${index}`}
+                type="button"
+                onClick={() => setViewer(file.url)}
+                title="Open the picture"
+                className="block max-w-[400px] overflow-hidden rounded-lg border border-ink-900 bg-ink-900"
+              >
+                <img
+                  src={file.url}
+                  alt={file.name || 'Picture in the message'}
+                  loading="lazy"
+                  className="max-h-[260px] w-auto max-w-full object-contain"
+                />
+              </button>
+            ) : (
+              <AttachmentCard key={`${file.url}-${index}`} attachment={file} />
+            ),
+          )}
+        </div>
       )}
-    </div>
+      {viewer ? (
+        <Modal title="Picture" onClose={() => setViewer(null)} width="max-w-5xl">
+          <img src={viewer} alt="Picture" className="max-h-[75vh]" />
+        </Modal>
+      ) : null}
+    </>
   );
 }
 

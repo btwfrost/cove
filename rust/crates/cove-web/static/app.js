@@ -1687,12 +1687,26 @@
     }
 
     function attachmentNode(attachment) {
+      var kind = attachment.type || 'file';
+      if (kind === 'image') {
+        var picture = el('button', 'attachment image');
+        picture.type = 'button';
+        picture.title = 'Open the picture';
+        picture.setAttribute('data-open-image', safeUrl(attachment.url));
+        picture.setAttribute('data-image-name', attachment.name || 'Picture');
+        picture.setAttribute('aria-label', 'Open the picture ' + (attachment.name || 'Picture'));
+        var thumb = document.createElement('img');
+        thumb.src = safeUrl(attachment.url);
+        thumb.alt = attachment.name || 'Picture in the message';
+        thumb.loading = 'lazy';
+        picture.appendChild(thumb);
+        return picture;
+      }
       var link = el('a', 'attachment');
       link.href = safeUrl(attachment.url);
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
-      var kind = attachment.type || 'file';
-      var icon = kind === 'image' ? '🖼' : kind === 'video' ? '🎬' : kind === 'audio' ? '🎵' : '📄';
+      var icon = kind === 'video' ? '🎬' : kind === 'audio' ? '🎵' : '📄';
       link.appendChild(el('span', 'file-icon', icon));
       var meta = el('span');
       meta.appendChild(el('span', 'file-name', attachment.name || 'file'));
@@ -9091,6 +9105,48 @@
       }
     }
 
+    function closeImageViewer() {
+      var viewer = $('[data-image-viewer]');
+      if (!viewer) return;
+      viewer.remove();
+      var returnFocus = state.imageViewerReturnFocus;
+      state.imageViewerReturnFocus = null;
+      if (returnFocus && document.body && document.body.contains(returnFocus)) {
+        try {
+          returnFocus.focus();
+        } catch (error) {
+          /* the original control may be gone */
+        }
+      }
+    }
+
+    function openImageViewer(url, name) {
+      var safe = safeUrl(url);
+      if (!safe || safe === '#') return;
+      closeImageViewer();
+      state.imageViewerReturnFocus = document.activeElement;
+      var overlay = el('div', 'image-viewer-overlay');
+      overlay.setAttribute('data-image-viewer', '');
+      overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-modal', 'true');
+      overlay.setAttribute('aria-label', name || 'Picture');
+      var close = el('button', 'image-viewer-close', '✕');
+      close.type = 'button';
+      close.title = 'Close the picture';
+      close.setAttribute('aria-label', 'Close the picture');
+      close.setAttribute('data-close-image-viewer', '');
+      var image = document.createElement('img');
+      image.src = safe;
+      image.alt = name || 'Picture';
+      overlay.appendChild(close);
+      overlay.appendChild(image);
+      overlay.addEventListener('click', function (event) {
+        if (event.target === overlay) closeImageViewer();
+      });
+      document.body.appendChild(overlay);
+      close.focus();
+    }
+
     function openReportModal(target) {
       var modal = $('[data-report-modal]');
       if (!modal || !target) return;
@@ -13269,7 +13325,7 @@
       var screen = state.welcomeScreen;
       var guild = state.view === 'guild' ? activeGuild() : null;
       var data = screen.data;
-      var blocked = Boolean($('[data-onboarding-gate]:not([hidden]), [data-settings-modal]:not([hidden]), [data-server-settings-modal]:not([hidden]), [data-guild-modal]:not([hidden]), [data-inbox-modal]:not([hidden]), [data-forward-modal]:not([hidden]), [data-report-modal]:not([hidden])'));
+      var blocked = Boolean($('[data-onboarding-gate]:not([hidden]), [data-settings-modal]:not([hidden]), [data-server-settings-modal]:not([hidden]), [data-guild-modal]:not([hidden]), [data-inbox-modal]:not([hidden]), [data-forward-modal]:not([hidden]), [data-report-modal]:not([hidden]), [data-image-viewer]'));
       var show = Boolean(guild && guild.id === screen.guildId && data && data.enabled && !screen.dismissed && !blocked);
       var wasVisible = !overlay.hidden;
       overlay.hidden = !show;
@@ -14846,6 +14902,21 @@
           openForwardModal(forwardMessageButton.getAttribute('data-forward-message'));
           return;
         }
+        var openImageButton = target.closest('[data-open-image]');
+        if (openImageButton) {
+          event.preventDefault();
+          openImageViewer(
+            openImageButton.getAttribute('data-open-image'),
+            openImageButton.getAttribute('data-image-name'),
+          );
+          return;
+        }
+        var closeImageViewerButton = target.closest('[data-close-image-viewer]');
+        if (closeImageViewerButton) {
+          event.preventDefault();
+          closeImageViewer();
+          return;
+        }
         var reportMessageButton = target.closest('[data-report-message]');
         if (reportMessageButton) {
           event.preventDefault();
@@ -15442,6 +15513,11 @@
           if (form) sendThreadReply(form);
         }
         if (event.key === 'Tab') {
+          var openImageViewer = $('[data-image-viewer]');
+          if (openImageViewer) {
+            trapModalFocus(event, openImageViewer);
+            return;
+          }
           var openGate = $('[data-onboarding-gate]');
           if (openGate && !openGate.hidden) {
             trapModalFocus(event, openGate);
@@ -15468,6 +15544,11 @@
           }
         }
         if (event.key === 'Escape') {
+          var openImageViewer = $('[data-image-viewer]');
+          if (openImageViewer) {
+            closeImageViewer();
+            return;
+          }
           var gateModal = $('[data-onboarding-gate]');
           if (gateModal && !gateModal.hidden) return;
           var welcomeModal = $('[data-welcome-modal]');

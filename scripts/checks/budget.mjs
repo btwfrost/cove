@@ -27,8 +27,10 @@ const LIMITS = {
   // 287.2 KB total and 154.6 KB for the largest file.
   // Clearer voice, low-latency capture and announced remote video measured
   // 287.8 KB total and 155.2 KB for the largest file.
+  // The in-app picture viewer measured 288.7 KB total and 156.0 KB for the
+  // largest file; one file is raised from 156 to 157 for it.
   totalKb: 289,
-  fileKb: 156,
+  fileKb: 157,
 };
 
 const files = fs.existsSync(DIST)

@@ -17,7 +17,7 @@ primary_region = "iad"
   COVE_PORT = "8787"
   TRUST_PROXY = "true"
   ALLOW_SIGNUP = "true"
-  # One machine in US East serves everyone; the landing and status pages read this.
+  # The machines run in US East; the landing and status pages read this.
   COVE_REGIONS = "iad"
   OPERATOR_NAME = "Hunter"
   SUPPORT_EMAIL = "support@covevoice.com"
@@ -40,8 +40,9 @@ primary_region = "iad"
 
 [[vm]]
   size = "shared-cpu-1x"
-  # One small US East machine runs beside the Neon database in us-east-1, so a
+  # Two small US East machines run beside the Neon database in us-east-1, so a
   # database read takes about a millisecond instead of crossing the Atlantic.
   # A measured 256 MB process held 1,500 open sockets at 145 MB. One Node
-  # process uses one core, so add a second machine only for uptime, not speed.
+  # process uses one core, so the second machine is for uptime through deploys
+  # and restarts, not raw speed.
   memory = "256mb"

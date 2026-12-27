@@ -4,6 +4,11 @@ import path from 'node:path';
 import { BASE, STAMP, note, skip, visible, hidden, untilValue, api } from '../harness.mjs';
 import { GIF_URL, mockGifPicker, pickGif, uploadAttachment } from '../composerTools.mjs';
 
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  'base64',
+);
+
 export async function checkComposers(ctx) {
   const { owner, member, channel, guild } = ctx;
   await owner.page.goto(`${BASE}/g/${guild.id}/${channel.id}`, { waitUntil: 'domcontentloaded' });
@@ -118,6 +123,54 @@ export async function checkComposers(ctx) {
     );
   } else {
     skip('sending a message with a file', 'the second upload or chip was not shown');
+  }
+
+  // A picture opens in an in-app viewer that closes with Escape or its button.
+  // The desktop apps load this page, so a raw window would have no way back.
+  const pictureName = `ui-picture-${STAMP}.png`;
+  const pictureUpload = owner.page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/media?kind=message') &&
+      response.request().method() === 'POST',
+    { timeout: 10000 },
+  );
+  await owner.page
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({ name: pictureName, mimeType: 'image/png', buffer: PNG });
+  const pictureResponse = await pictureUpload.catch(() => null);
+  note(Boolean(pictureResponse?.ok()), 'a picked picture uploads from the message box');
+  if (pictureResponse?.ok()) {
+    const picturePosted = owner.page.waitForResponse(
+      (response) =>
+        response.url().endsWith(`/api/channels/${channel.id}/messages`) &&
+        response.request().method() === 'POST' &&
+        response.ok(),
+      { timeout: 10000 },
+    );
+    await owner.page.getByRole('button', { name: 'Send', exact: true }).click();
+    note(Boolean(await picturePosted.catch(() => null)), 'a picture sends in a message');
+    const pictureButton = owner.page.getByTitle('Open the picture').last();
+    const pictureShown = await visible(pictureButton, 10000);
+    note(pictureShown, 'the sent picture appears in the channel');
+    if (pictureShown) {
+      await pictureButton.click();
+      const viewer = owner.page.getByRole('dialog', { name: 'Picture' });
+      note(await visible(viewer, 5000), 'the picture opens in a viewer inside the app');
+      await owner.page.keyboard.press('Escape');
+      note(await hidden(viewer, 5000), 'Escape closes the picture viewer');
+      await pictureButton.click();
+      const reopened = await visible(viewer, 5000);
+      note(reopened, 'the picture viewer opens again');
+      if (reopened) {
+        const close = viewer.getByRole('button', { name: 'Close', exact: true });
+        note(await visible(close, 3000), 'the picture viewer shows a close button');
+        await close.click();
+        note(await hidden(viewer, 5000), 'the close button closes the picture viewer');
+      }
+    }
+  } else {
+    skip('picture viewer checks', 'the picture did not upload');
   }
 
   // The DM composer uses the same shared parts.

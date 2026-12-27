@@ -136,13 +136,13 @@ A picture or clip sent in a chat needs a signed-in member of that channel or tha
 
 ## Checks on every push
 
-`.github/workflows/ci.yml` runs on each push and pull request to `main`: version checks, typecheck, build, a first-load budget (all scripts and styles must stay under 289 KB gzipped, one file under 156 KB), the smoke, security, regression, feature, closed-alerts, seed, billing, migration and R2 backup checks, restore and signed-in canary checks, browser call and UI checks, desktop parse and updater checks, Windows desktop smoke checks, Rust format, clippy, tests, parity and web checks, and a check that every local link in this README points at a real file. `scripts/indexnow.mjs` asks Bing and its partners to read the site now; Google is asked through the submitted sitemap.
+`.github/workflows/ci.yml` runs on each push and pull request to `main`: version checks, typecheck, build, a first-load budget (all scripts and styles must stay under 289 KB gzipped, one file under 157 KB), the smoke, security, regression, feature, closed-alerts, seed, billing, migration and R2 backup checks, restore and signed-in canary checks, browser call and UI checks, desktop parse and updater checks, Windows desktop smoke checks, Rust format, clippy, tests, parity and web checks, and a check that every local link in this README points at a real file. `scripts/indexnow.mjs` asks Bing and its partners to read the site now; Google is asked through the submitted sitemap.
 
 ## What it costs
 
 **For people who use Cove: free.** Cove is free to use, with optional Plus and Pro plans that add more servers and a profile badge. There is no Nitro.
 
-The hosted instance runs one small Fly machine (`shared-cpu-1x`, 256 MB) in Virginia (`iad`), beside Neon Postgres in US East (`aws-us-east-1`). That keeps database reads on the same coast as the app, plus a yearly domain and any traffic above the small current amount. Cloudflare sits in front, provides the TURN relay for strict networks and keeps pictures and clips in a private R2 bucket, served through the app after permission checks. Voice is peer to peer on this instance and the API only passes small setup messages, so a long call adds no per-minute cost.
+The hosted instance runs two small Fly machines (`shared-cpu-1x`, 256 MB each) in Virginia (`iad`), beside Neon Postgres in US East (`aws-us-east-1`). The second machine keeps Cove up through deploys and restarts. The machines cost about $4.38 a month in total, plus a yearly domain and any traffic above the small current amount. Cloudflare sits in front, provides the TURN relay for strict networks and keeps pictures and clips in a private R2 bucket, served through the app after permission checks. Voice is peer to peer on this instance and the API only passes small setup messages, so a long call adds no per-minute cost.
 
 ## How voice stays cheap
 
