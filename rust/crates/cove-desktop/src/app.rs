@@ -151,6 +151,15 @@ fn desktop_bridge_script(version: &str) -> String {
       version: {version},
       platform: 'windows',
       ringsCalls: true,
+      updateState: function () {{
+        return invoke('cove_update_state').then(function (state) {{
+          if (!state || typeof state !== 'object') return {{ ready: false, version: null }};
+          return {{ ready: state.ready === true, version: typeof state.version === 'string' ? state.version : null }};
+        }}).catch(function () {{ return {{ ready: false, version: null }}; }});
+      }},
+      restartToUpdate: function () {{
+        return invoke('cove_restart_update').then(function (ok) {{ return ok === true; }}).catch(function () {{ return false; }});
+      }},
       notify: function (notice) {{
         var payload = notice && typeof notice === 'object' ? notice : {{}};
         var kind = clean(payload.kind, 12) === 'call' ? 'call' : 'message';
@@ -1628,6 +1637,28 @@ fn cove_capture_picker(window: WebviewWindow, active: bool) -> bool {
     set_capture_exclusion(&window, active)
 }
 
+#[tauri::command]
+fn cove_update_state(app: tauri::AppHandle, window: WebviewWindow) -> Value {
+    if window.label() != "main" {
+        return json!({ "ready": false, "version": null });
+    }
+    let version = app
+        .state::<DesktopState>()
+        .update_ready_version
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone();
+    json!({ "ready": version.is_some(), "version": version })
+}
+
+#[tauri::command]
+fn cove_restart_update(app: tauri::AppHandle, window: WebviewWindow) -> bool {
+    if window.label() != "main" {
+        return false;
+    }
+    restart_to_update(&app)
+}
+
 /* -------------------------------------------------------------- call popups */
 
 fn monitor_work_area_at_cursor(app: &tauri::AppHandle) -> ((f64, f64), (f64, f64)) {
@@ -2397,37 +2428,45 @@ fn launch_installer(path: &Path) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn restart_to_update(app: &tauri::AppHandle) {
+fn restart_to_update(app: &tauri::AppHandle) -> bool {
     let state = app.state::<DesktopState>();
     let path = state
         .staged_installer
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
-    if let Some(path) = path {
-        match launch_installer(&path) {
-            Ok(()) => {
-                state
-                    .staged_installer
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .take();
-                state.quitting.store(true, Ordering::SeqCst);
-                app.exit(0);
-            }
-            Err(error) => {
-                log_update(
-                    &user_data_dir(app),
-                    &format!("installer launch failed: {error}"),
-                );
-                show_dialog(
-                    app,
-                    MessageDialogKind::Warning,
-                    "Cove update",
-                    "Could not start the update installer. Try Restart now again, or install the downloaded update by hand.",
-                    MessageDialogButtons::Ok,
-                );
-            }
+    let Some(path) = path else {
+        return false;
+    };
+    match launch_installer(&path) {
+        Ok(()) => {
+            state
+                .staged_installer
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+            state
+                .update_ready_version
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .take();
+            state.quitting.store(true, Ordering::SeqCst);
+            app.exit(0);
+            true
+        }
+        Err(error) => {
+            log_update(
+                &user_data_dir(app),
+                &format!("installer launch failed: {error}"),
+            );
+            show_dialog(
+                app,
+                MessageDialogKind::Warning,
+                "Cove update",
+                "Could not start the update installer. Try Restart now again, or install the downloaded update by hand.",
+                MessageDialogButtons::Ok,
+            );
+            false
         }
     }
 }
@@ -2639,7 +2678,7 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
         MessageDialogButtons::OkCancelCustom("Restart now".to_string(), "Later".to_string()),
     );
     if choice {
-        restart_to_update(app);
+        let _ = restart_to_update(app);
     }
 }
 
@@ -2729,6 +2768,8 @@ pub fn run() {
             cove_call_popup_action,
             cove_open,
             cove_capture_picker,
+            cove_update_state,
+            cove_restart_update,
             cove_sign_in,
             cove_two_factor,
             cove_forgot_password,

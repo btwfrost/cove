@@ -21,6 +21,15 @@ contextBridge.exposeInMainWorld('coveDesktop', {
   version: /^\d+(?:\.\d+){1,3}$/.test(version) ? version : '1.0.0',
   platform: 'windows',
   ringsCalls: true,
+  updateState: () =>
+    ipcRenderer
+      .invoke('cove:update-state')
+      .catch(() => ({ ready: false, version: null })),
+  restartToUpdate: () =>
+    ipcRenderer
+      .invoke('cove:restart-update')
+      .then((ok) => ok === true)
+      .catch(() => false),
   notify: (notice) => {
     const payload = notice && typeof notice === 'object' ? notice : {};
     const kind = clean(payload.kind, 12) === 'call' ? 'call' : 'message';

@@ -1,5 +1,5 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { Download, X } from 'lucide-react';
+import { RefreshCw, X } from 'lucide-react';
 import {
   closeModal,
   setActiveDm,
@@ -40,7 +40,11 @@ import { Toasts } from './components/Toasts';
 import { InstallHint } from './components/installHint';
 import { WebUpdateBar } from './components/webUpdateBar';
 import { Logo } from './components/ui';
-import { useDesktopOutdated } from './lib/desktopVersion';
+import {
+  restartDesktopToUpdate,
+  useDesktopUpdateReady,
+  type DesktopUpdateNotice,
+} from './lib/desktopVersion';
 import { syncBackgroundFromUser } from './lib/appearanceSync';
 import { armNotifyPrompt } from './lib/notify';
 
@@ -60,6 +64,7 @@ const BotAuthorizePage = lazy(() =>
 export default function App() {
   const phase = useApp((state) => state.phase);
   const view = useApp((state) => state.view);
+  const desktopUpdate = useDesktopUpdateReady();
   const [paletteOpen, setPaletteOpen] = useState(false);
   // A background tab still needs its badge. An open channel or conversation is
   // only "read" while this window has focus.
@@ -214,7 +219,7 @@ export default function App() {
     return (
       <>
         <AuthScreen onDone={() => void boot()} />
-        <DesktopNotice />
+        <DesktopNotice notice={desktopUpdate} />
       </>
     );
   if (publicPage === 'bots') {
@@ -243,7 +248,7 @@ export default function App() {
 
   return (
     <>
-      <Workspace />
+      <Workspace desktopUpdate={desktopUpdate} />
       <CallRinger />
       <PushToTalk />
       <DmCallDock />
@@ -290,35 +295,53 @@ function NoConnection({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-/** A fixed reminder for a Windows build that cannot sign in any more. */
-function DesktopNotice() {
-  const outdated = useDesktopOutdated();
-  const [closed, setClosed] = useState(false);
-  if (!outdated || closed) return null;
+/** A fixed reminder when the desktop updater has a new build ready on disk. */
+function DesktopNotice({ notice }: { notice: DesktopUpdateNotice }) {
+  const [closed, setClosed] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (!notice || closed === notice.latest) return null;
+
+  const restart = async () => {
+    if (busy) return;
+    setBusy(true);
+    setFailed(false);
+    const ok = await restartDesktopToUpdate();
+    if (!ok) {
+      setBusy(false);
+      setFailed(true);
+    }
+  };
 
   return (
     <div
       role="status"
+      data-desktop-update-bar
       className="fixed bottom-0 left-0 right-0 z-[70] border-t border-amber-400/30 bg-ink-850/98 px-3 py-2 text-amber-100 shadow-panel backdrop-blur"
     >
       <div className="mx-auto flex max-w-3xl items-center gap-2">
-        <Download size={15} className="shrink-0 text-amber-300" />
+        <RefreshCw
+          size={15}
+          className={`shrink-0 text-amber-300 ${busy ? 'animate-spin' : ''}`}
+        />
         <p className="min-w-0 flex-1 text-xs leading-snug">
           <span className="font-semibold">Update Cove.</span>{' '}
-          {outdated.current === 'older'
-            ? 'This build is out of date.'
-            : `This build is ${outdated.current}.`}{' '}
-          {outdated.latest} is ready. Update to get the newest fixes.
+          This build is {notice.current}. {notice.latest} is ready. Restart to use it. No download
+          needed.
+          {failed ? ' Could not restart. Use Check for updates in the Cove menu.' : ''}
         </p>
-        <a
-          href={outdated.downloadUrl || '/download/standard'}
-          className="shrink-0 rounded-lg bg-amber-300 px-2.5 py-1 text-xs font-semibold text-ink-900 hover:bg-amber-200"
-        >
-          Download
-        </a>
         <button
           type="button"
-          onClick={() => setClosed(true)}
+          data-desktop-update-restart
+          onClick={() => void restart()}
+          disabled={busy}
+          className="shrink-0 rounded-lg bg-amber-300 px-2.5 py-1 text-xs font-semibold text-ink-900 hover:bg-amber-200 disabled:opacity-70"
+        >
+          {busy ? 'Restarting…' : 'Restart'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setClosed(notice.latest)}
           aria-label="Close update notice"
           className="shrink-0 rounded-md p-1 text-amber-200/70 hover:bg-white/10 hover:text-amber-100"
         >
@@ -329,9 +352,8 @@ function DesktopNotice() {
   );
 }
 
-function Workspace() {
+function Workspace({ desktopUpdate }: { desktopUpdate: DesktopUpdateNotice }) {
   const mobile = useApp((state) => state.mobile);
-  const desktopOutdated = useDesktopOutdated();
   const voiceChannel = useApp((state) => state.voice.channelId);
   const socketState = useApp((state) => state.socketState);
   const view = useApp((state) => state.view);
@@ -366,7 +388,7 @@ function Workspace() {
   }, []);
 
   return (
-    <div className={`fixed inset-0 flex w-full flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-slate-200 ${desktopOutdated ? 'pb-9' : ''}`}>
+    <div className={`fixed inset-0 flex w-full flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-slate-200 ${desktopUpdate ? 'pb-9' : ''}`}>
       <WebUpdateBar />
       <div className="relative flex min-h-0 flex-1">
         <div
@@ -418,7 +440,7 @@ function Workspace() {
         ) : null}
       </div>
       <MobileTabs />
-      <DesktopNotice />
+      <DesktopNotice notice={desktopUpdate} />
     </div>
   );
 }

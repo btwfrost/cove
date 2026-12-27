@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.40
+
+### Cove for Windows 1.0.40 and Cove Rust Preview 1.0.38
+
+- **Desktop update bar uses Restart, not Download:** The in-app `Update Cove` bar now appears only after the app's own updater has downloaded and verified a new build. It shows a **Restart** button and says no download is needed; the browser download link is gone. Both Windows shells expose a small bridge so the page can read the ready build and ask the shell to install it and reopen. Older shells without that bridge no longer show the download bar; their native **Restart now** popup handles the update. The web app and Cove for Windows are 1.0.40. Cove Rust Preview is 1.0.38.
+- **Release details:** Pending publication.
+
 ## 1.0.39
 
 ### Cove for Windows 1.0.39 and Cove Rust Preview 1.0.37

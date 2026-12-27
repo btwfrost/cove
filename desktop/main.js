@@ -90,6 +90,7 @@ let tray = null;
 let trayHintShown = false;
 let splashOpenedAt = 0;
 let updater = null;
+let readyUpdate = null; // { version } once the update is downloaded and ready
 let manualCheck = false; // true while a manual check or its result dialog is open
 let manualDialogPromise = null;
 let lastUpdateCheck = 0;
@@ -1006,6 +1007,27 @@ async function runTrayAlertSmoke() {
   }
 }
 
+function registerUpdateBridge() {
+  ipcMain.handle('cove:update-state', (event) => {
+    if (!isMainSender(event)) return { ready: false, version: null };
+    return readyUpdate
+      ? { ready: true, version: readyUpdate.version }
+      : { ready: false, version: null };
+  });
+  ipcMain.handle('cove:restart-update', (event) => {
+    if (!isMainSender(event) || !updater || !readyUpdate) return false;
+    // Let this reply reach the page, then run the silent installer and reopen.
+    setTimeout(() => {
+      try {
+        updater.quitAndInstall(true, true);
+      } catch (error) {
+        logUpdate(`restart failed: ${error.message}`);
+      }
+    }, 50);
+    return true;
+  });
+}
+
 function registerNotifyBridge() {
   ipcMain.handle('cove:notify', async (event, payload) => {
     // Only the signed-in app window may ask for a system notice.
@@ -1460,6 +1482,7 @@ function setupUpdater() {
     }
   });
   autoUpdater.on('update-downloaded', (info) => {
+    readyUpdate = { version: String(info?.version ?? '') };
     logUpdate(`downloaded ${info?.version}`);
     const choice = dialog.showMessageBoxSync({
       type: 'info',
@@ -1472,6 +1495,7 @@ function setupUpdater() {
     });
     manualCheck = false;
     if (choice === 0) {
+      readyUpdate = null;
       // Silent mode (/S) installs the update without the setup wizard, and
       // force-run (--force-run) opens the new version after one Restart click.
       autoUpdater.quitAndInstall(true, true);
@@ -1679,6 +1703,7 @@ if (!gotLock) {
     lockPermissions();
     registerLoginBridge();
     registerNotifyBridge();
+    registerUpdateBridge();
 
     if (!SMOKE && !START_HIDDEN) createSplash();
     void openFirstWindow(START_HIDDEN);

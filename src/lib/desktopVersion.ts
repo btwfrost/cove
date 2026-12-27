@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { useApp } from './store';
 
 /**
@@ -42,6 +43,59 @@ export function versionOlder(given: string, than: string): boolean {
   return false;
 }
 
+type RawUpdateState = { ready?: unknown; version?: unknown } | null | undefined;
+
+type DesktopUpdateBridge = {
+  updateState?: () => Promise<RawUpdateState> | RawUpdateState;
+  restartToUpdate?: () => Promise<unknown> | unknown;
+};
+
+function desktopUpdateBridge(): DesktopUpdateBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as Window & { coveDesktop?: DesktopUpdateBridge }).coveDesktop;
+  if (
+    !bridge ||
+    typeof bridge.updateState !== 'function' ||
+    typeof bridge.restartToUpdate !== 'function'
+  ) {
+    return null;
+  }
+  return bridge;
+}
+
+function validVersion(value: unknown): string | null {
+  return typeof value === 'string' && /^\d+(?:\.\d+){1,3}$/.test(value) ? value : null;
+}
+
+/** True when the shell can report and install an update already on disk. */
+export function hasDesktopUpdateBridge(): boolean {
+  return desktopUpdateBridge() !== null;
+}
+
+/** The shell's staged update, if it has finished downloading one. */
+export async function desktopUpdateState(): Promise<{ ready: boolean; version: string | null }> {
+  const bridge = desktopUpdateBridge();
+  if (!bridge?.updateState) return { ready: false, version: null };
+  try {
+    const state = await bridge.updateState();
+    const version = validVersion(state?.version);
+    return { ready: Boolean(state?.ready && version), version };
+  } catch {
+    return { ready: false, version: null };
+  }
+}
+
+/** Ask the shell to install its staged update and open the new build. */
+export async function restartDesktopToUpdate(): Promise<boolean> {
+  const bridge = desktopUpdateBridge();
+  if (!bridge?.restartToUpdate) return false;
+  try {
+    return (await bridge.restartToUpdate()) === true;
+  } catch {
+    return false;
+  }
+}
+
 /** The build in this window, its channel's newest build and download page. */
 export function useDesktopOutdated(): {
   current: string;
@@ -71,4 +125,43 @@ export function useDesktopOutdated(): {
     return null;
   }
   return versionOlder(current, target) ? { current, latest: target, downloadUrl } : null;
+}
+
+export type DesktopUpdateNotice = { current: string; latest: string } | null;
+
+/**
+ * The in-app update bar waits for the native updater to finish its background
+ * download. Then it offers a restart only. Older shells have no update bridge;
+ * their own native dialog handles the update, so no download link is shown.
+ */
+export function useDesktopUpdateReady(): DesktopUpdateNotice {
+  const outdated = useDesktopOutdated();
+  const native = hasDesktopUpdateBridge();
+  const [ready, setReady] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!native) return;
+    let stopped = false;
+    const check = async () => {
+      const state = await desktopUpdateState();
+      if (stopped) return;
+      setReady(state.ready ? state.version : null);
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 3000);
+    const focused = () => void check();
+    window.addEventListener('focus', focused);
+    document.addEventListener('visibilitychange', focused);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', focused);
+      document.removeEventListener('visibilitychange', focused);
+    };
+  }, [native]);
+
+  const current = outdated?.current ?? desktopBuild();
+  if (!native || !ready || !current) return null;
+  if (current !== 'older' && !versionOlder(current, ready)) return null;
+  return { current, latest: ready };
 }

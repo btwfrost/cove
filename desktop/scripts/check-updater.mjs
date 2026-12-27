@@ -52,6 +52,23 @@ assert.match(
 );
 assert.match(
   main,
+  /ipcMain\.handle\('cove:update-state'/,
+  'the Windows app must report when its update is ready to install',
+);
+assert.match(
+  main,
+  /ipcMain\.handle\('cove:restart-update'/,
+  'the Windows app must let the page restart into the staged update',
+);
+const preload = read('desktop/preload.js');
+assert.match(preload, /updateState: \(\) =>/, 'the Windows preload must expose update state');
+assert.match(
+  preload,
+  /restartToUpdate: \(\) =>/,
+  'the Windows preload must expose restart to update',
+);
+assert.match(
+  main,
   /nativeTheme\.themeSource = 'dark'/,
   'the Windows app must force the dark preferred color scheme for native date pickers',
 );
@@ -85,6 +102,48 @@ assert.match(
   rustApp,
   /app\.set_theme\(Some\(tauri::Theme::Dark\)\)/,
   'the Rust app must force the dark preferred color scheme for native date pickers',
+);
+assert.match(
+  rustApp,
+  /fn cove_update_state\(/,
+  'the Rust app must report when its update is ready to install',
+);
+assert.match(
+  rustApp,
+  /fn cove_restart_update\(/,
+  'the Rust app must let the page restart into the staged update',
+);
+assert.match(
+  rustApp,
+  /updateState: function \(\)/,
+  'the Rust bridge must expose update state to the page',
+);
+assert.match(
+  rustApp,
+  /restartToUpdate: function \(\)/,
+  'the Rust bridge must expose restart to update to the page',
+);
+const appTsx = read('src/App.tsx');
+assert.doesNotMatch(
+  appTsx,
+  /href=\{outdated\.downloadUrl/,
+  'the desktop update bar must not send users to download an installer',
+);
+assert.match(
+  appTsx,
+  /data-desktop-update-restart/,
+  'the desktop update bar must offer a restart button',
+);
+assert.match(
+  appTsx,
+  /Restart to use it\. No download/,
+  'the desktop update bar must say that no download is needed',
+);
+const desktopVersion = read('src/lib/desktopVersion.ts');
+assert.match(
+  desktopVersion,
+  /restartToUpdate/,
+  'the page bridge must call the shell restart to update',
 );
 
 const nsis = read('desktop/build/installer.nsh');
