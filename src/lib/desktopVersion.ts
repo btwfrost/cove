@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { useApp } from './store';
 
 /**
  * The Windows shells expose their version on `window.coveDesktop`. The login
@@ -7,7 +6,7 @@ import { useApp } from './store';
  * may report 1.0.0 when they have no build argument, so that value is treated
  * as unknown rather than as a real, very old app.
  */
-export function desktopBuild(): string | null {
+function desktopBuild(): string | null {
   if (typeof window !== 'undefined') {
     const bridge = (window as Window & { coveDesktop?: { version?: string } }).coveDesktop;
     const version = bridge?.version;
@@ -18,21 +17,8 @@ export function desktopBuild(): string | null {
   return match ? match[1] : null;
 }
 
-/** True when this window belongs to a desktop shell, even if version is unknown. */
-export function isDesktopShell(): boolean {
-  if (typeof window === 'undefined') return false;
-  return Boolean((window as Window & { coveDesktop?: unknown }).coveDesktop);
-}
-
-/** True when this window is the Rust Preview shell, which exposes Tauri internals. */
-export function isRustDesktopShell(): boolean {
-  if (typeof window === 'undefined') return false;
-  const scope = window as Window & { __TAURI_INTERNALS__?: unknown; __TAURI__?: unknown };
-  return Boolean(scope.__TAURI_INTERNALS__ || scope.__TAURI__);
-}
-
 /** Numeric compare, so 1.0.9 is older than 1.0.11. */
-export function versionOlder(given: string, than: string): boolean {
+function versionOlder(given: string, than: string): boolean {
   const left = given.split('.').map(Number);
   const right = than.split('.').map(Number);
   for (let i = 0; i < Math.max(left.length, right.length); i += 1) {
@@ -67,64 +53,32 @@ function validVersion(value: unknown): string | null {
   return typeof value === 'string' && /^\d+(?:\.\d+){1,3}$/.test(value) ? value : null;
 }
 
-/** True when the shell can report and install an update already on disk. */
-export function hasDesktopUpdateBridge(): boolean {
-  return desktopUpdateBridge() !== null;
-}
-
-/** The shell's staged update, if it has finished downloading one. */
-export async function desktopUpdateState(): Promise<{ ready: boolean; version: string | null }> {
+/** The shell's staged update version, if it has finished downloading one. */
+async function desktopUpdateState(): Promise<string | null> {
   const bridge = desktopUpdateBridge();
-  if (!bridge?.updateState) return { ready: false, version: null };
+  if (!bridge?.updateState) return null;
   try {
     const state = await bridge.updateState();
-    const version = validVersion(state?.version);
-    return { ready: Boolean(state?.ready && version), version };
+    return state?.ready === true ? validVersion(state.version) : null;
   } catch {
-    return { ready: false, version: null };
+    return null;
   }
 }
+
+let restarting = false;
 
 /** Ask the shell to install its staged update and open the new build. */
 export async function restartDesktopToUpdate(): Promise<boolean> {
   const bridge = desktopUpdateBridge();
-  if (!bridge?.restartToUpdate) return false;
+  if (restarting || !bridge?.restartToUpdate) return false;
+  restarting = true;
   try {
-    return (await bridge.restartToUpdate()) === true;
+    if ((await bridge.restartToUpdate()) === true) return true;
   } catch {
-    return false;
+    // A failed call leaves the button ready to try again.
   }
-}
-
-/** The build in this window, its channel's newest build and download page. */
-export function useDesktopOutdated(): {
-  current: string;
-  latest: string;
-  downloadUrl: string;
-} | null {
-  const latestDesktop = useApp((state) => state.desktopVersion);
-  const latestRust = useApp((state) => state.rustDesktopVersion);
-  const minimum = useApp((state) => state.desktopMinimum);
-  const serverOutdated = useApp((state) => state.desktopOutdated);
-  const rustDownload = useApp((state) => state.rustDownloadUrl);
-  const rust = isRustDesktopShell();
-  const latest = rust ? latestRust : latestDesktop;
-  const target = rust ? latest : latest || minimum;
-  if (!target) return null;
-  const current = desktopBuild();
-  // Rust Preview is the default download. The standard Electron shell keeps
-  // its own installer link so an outdated window updates to the same app.
-  const downloadUrl = rust ? rustDownload || '/download/rust' : '/download/standard';
-  if (!rust && serverOutdated) return { current: current ?? 'older', latest: target, downloadUrl };
-  // A current shell with no usable version is only flagged once a build newer
-  // than the login minimum exists. This avoids warning 1.0.11 users about 1.0.11.
-  if (!current) {
-    if (!rust && isDesktopShell() && versionOlder(minimum, latest)) {
-      return { current: 'older', latest: target, downloadUrl };
-    }
-    return null;
-  }
-  return versionOlder(current, target) ? { current, latest: target, downloadUrl } : null;
+  restarting = false;
+  return false;
 }
 
 export type DesktopUpdateNotice = { current: string; latest: string } | null;
@@ -135,33 +89,29 @@ export type DesktopUpdateNotice = { current: string; latest: string } | null;
  * their own native dialog handles the update, so no download link is shown.
  */
 export function useDesktopUpdateReady(): DesktopUpdateNotice {
-  const outdated = useDesktopOutdated();
-  const native = hasDesktopUpdateBridge();
+  const native = Boolean(desktopUpdateBridge());
   const [ready, setReady] = useState<string | null>(null);
 
   useEffect(() => {
     if (!native) return;
     let stopped = false;
     const check = async () => {
-      const state = await desktopUpdateState();
-      if (stopped) return;
-      setReady(state.ready ? state.version : null);
+      const version = await desktopUpdateState();
+      if (!stopped) setReady(version);
     };
     void check();
-    const timer = window.setInterval(() => void check(), 3000);
-    const focused = () => void check();
-    window.addEventListener('focus', focused);
-    document.addEventListener('visibilitychange', focused);
+    const timer = window.setInterval(check, 3000);
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
     return () => {
       stopped = true;
       window.clearInterval(timer);
-      window.removeEventListener('focus', focused);
-      document.removeEventListener('visibilitychange', focused);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
     };
   }, [native]);
 
-  const current = outdated?.current ?? desktopBuild();
-  if (!native || !ready || !current) return null;
-  if (current !== 'older' && !versionOlder(current, ready)) return null;
+  const current = desktopBuild();
+  if (!native || !ready || !current || !versionOlder(current, ready)) return null;
   return { current, latest: ready };
 }

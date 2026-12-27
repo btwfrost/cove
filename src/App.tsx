@@ -298,20 +298,7 @@ function NoConnection({ onRetry }: { onRetry: () => void }) {
 /** A fixed reminder when the desktop updater has a new build ready on disk. */
 function DesktopNotice({ notice }: { notice: DesktopUpdateNotice }) {
   const [closed, setClosed] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
   if (!notice || closed === notice.latest) return null;
-
-  const restart = async () => {
-    if (busy) return;
-    setBusy(true);
-    setFailed(false);
-    const ok = await restartDesktopToUpdate();
-    if (!ok) {
-      setBusy(false);
-      setFailed(true);
-    }
-  };
 
   return (
     <div
@@ -320,24 +307,19 @@ function DesktopNotice({ notice }: { notice: DesktopUpdateNotice }) {
       className="fixed bottom-0 left-0 right-0 z-[70] border-t border-amber-400/30 bg-ink-850/98 px-3 py-2 text-amber-100 shadow-panel backdrop-blur"
     >
       <div className="mx-auto flex max-w-3xl items-center gap-2">
-        <RefreshCw
-          size={15}
-          className={`shrink-0 text-amber-300 ${busy ? 'animate-spin' : ''}`}
-        />
+        <RefreshCw size={15} className="shrink-0 text-amber-300" />
         <p className="min-w-0 flex-1 text-xs leading-snug">
           <span className="font-semibold">Update Cove.</span>{' '}
           This build is {notice.current}. {notice.latest} is ready. Restart to use it. No download
           needed.
-          {failed ? ' Could not restart. Use Check for updates in the Cove menu.' : ''}
         </p>
         <button
           type="button"
           data-desktop-update-restart
-          onClick={() => void restart()}
-          disabled={busy}
-          className="shrink-0 rounded-lg bg-amber-300 px-2.5 py-1 text-xs font-semibold text-ink-900 hover:bg-amber-200 disabled:opacity-70"
+          onClick={() => void restartDesktopToUpdate()}
+          className="shrink-0 rounded-lg bg-amber-300 px-2.5 py-1 text-xs font-semibold text-ink-900 hover:bg-amber-200"
         >
-          {busy ? 'Restarting…' : 'Restart'}
+          Restart
         </button>
         <button
           type="button"
