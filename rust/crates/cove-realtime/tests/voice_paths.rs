@@ -589,7 +589,112 @@ async fn dm_call_join_answer_relay_and_leave_paths() {
         .expect("ping barrier");
     assert_eq!(wait_for_type(&mut b, "pong").await["type"], "pong");
     assert!(hub.voice_seats(&room_id).is_empty());
+    let missed: i64 =
+        sqlx::query_scalar("SELECT COUNT(*)::bigint FROM dm_missed_calls WHERE dm_id = $1")
+            .bind(&dm_id)
+            .fetch_one(&pool)
+            .await
+            .expect("missed call count");
+    assert_eq!(missed, 0, "an answered call is not a missed call");
 
+    for id in [&a_id, &b_id] {
+        let _ = sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(id)
+            .execute(&pool)
+            .await;
+    }
+}
+
+#[tokio::test]
+async fn answered_call_callee_hangup_is_not_missed() {
+    let Some(pool) = test_pool().await else {
+        return;
+    };
+    let now = now_ms();
+    let (a_id, a_token) = insert_user(&pool, "a", now).await;
+    let (b_id, b_token) = insert_user(&pool, "b", now).await;
+    let dm_id = insert_dm(&pool, &a_id, &b_id, false, now).await;
+    let room_id = format!("dm:{dm_id}");
+
+    let hub = Arc::new(Hub::new());
+    let state = RealtimeState::new(Some(pool.clone()), None)
+        .with_hub(hub.clone())
+        .with_ring_timeout_ms(30_000);
+    let address = serve(state).await;
+    let mut a = open_ready(address, &a_token).await;
+    let mut b = open_ready(address, &b_token).await;
+
+    a.send(Message::Text(
+        json!({ "type": "voice:join", "channelId": room_id, "muted": false, "deafened": false })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .expect("caller join");
+    let _ = wait_for_type(&mut a, "voice:joined").await;
+    let _ = wait_for_type(&mut b, "dm:call").await;
+    b.send(Message::Text(
+        json!({ "type": "voice:join", "channelId": room_id, "muted": false, "deafened": false })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .expect("callee join");
+    let _ = wait_for_type(&mut b, "voice:joined").await;
+    let _ = wait_for_type(&mut a, "voice:join").await;
+
+    // The callee answers, then hangs up first. The caller leaves after the
+    // call-end event. No missed-call row may be stored for either person.
+    b.send(Message::Text(
+        json!({ "type": "voice:leave", "channelId": room_id })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .expect("callee leave");
+    let _ = wait_for_type(&mut a, "dm:call-end").await;
+    let _ = wait_for_type(&mut b, "dm:call-end").await;
+    a.send(Message::Text(
+        json!({ "type": "voice:leave", "channelId": room_id })
+            .to_string()
+            .into(),
+    ))
+    .await
+    .expect("caller leave");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+
+    let missed: i64 =
+        sqlx::query_scalar("SELECT COUNT(*)::bigint FROM dm_missed_calls WHERE dm_id = $1")
+            .bind(&dm_id)
+            .fetch_one(&pool)
+            .await
+            .expect("missed call count");
+    assert_eq!(
+        missed, 0,
+        "a callee hang-up after answering is not a missed call"
+    );
+    let session_caller: Option<String> =
+        sqlx::query_scalar("SELECT caller_id FROM dm_call_sessions WHERE room_id = $1")
+            .bind(&room_id)
+            .fetch_optional(&pool)
+            .await
+            .expect("call session");
+    assert_eq!(session_caller.as_deref(), Some(a_id.as_str()));
+    let join_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*)::bigint FROM dm_call_joins WHERE room_id = $1")
+            .bind(&room_id)
+            .fetch_one(&pool)
+            .await
+            .expect("call joins");
+    assert_eq!(
+        join_count, 2,
+        "both people are recorded in the answered call"
+    );
+
+    let _ = sqlx::query("DELETE FROM dm_missed_calls WHERE dm_id = $1")
+        .bind(&dm_id)
+        .execute(&pool)
+        .await;
     for id in [&a_id, &b_id] {
         let _ = sqlx::query("DELETE FROM users WHERE id = $1")
             .bind(id)

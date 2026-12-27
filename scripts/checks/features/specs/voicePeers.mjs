@@ -723,6 +723,96 @@ export async function runVoicePeerChecks(ctx) {
       }
     }
 
+    /* ------------------------- answered call across machines is not missed */
+    stage = 'answered-call';
+    {
+      const caller = await makeUser(ctx, 'caller');
+      const callee = await makeUser(ctx, 'callee');
+      await db.run(
+        `INSERT INTO friendships (id, requester_id, addressee_id, status, created_at)
+         VALUES ($1, $2, $3, 'accepted', $4)`,
+        [crypto.randomUUID(), caller.id, callee.id, Date.now()],
+      );
+      const dm = await apiFetch(baseA, '/api/dms', {
+        method: 'POST',
+        cookie: caller.cookie,
+        body: { userId: callee.id },
+      });
+      assert.equal(dm.status, 201, `answered call DM: ${JSON.stringify(dm.data)}`);
+      const dmId = dm.data.dm.id;
+      const room = `dm:${dmId}`;
+      const callerSocket = await socketForA(caller.cookie);
+      const calleeSocket = await socketForB(callee.cookie);
+      try {
+        await joinVoice(callerSocket, room);
+        const ring = await calleeSocket.next(
+          (data) => data.type === 'dm:call' && data.dmId === dmId,
+          2500,
+        );
+        assert.equal(ring.from.id, caller.id, 'the call rings the other machine');
+        await joinVoice(calleeSocket, room);
+        await callerSocket.next(
+          (data) =>
+            data.type === 'voice:join' &&
+            data.channelId === room &&
+            data.userId === callee.id,
+          3000,
+        );
+        callerSocket.clear();
+        calleeSocket.clear();
+        // The callee hangs up first. The caller's client then leaves after
+        // dm:call-end. Before the shared join record, the caller machine
+        // recorded the answered callee as a missed call.
+        calleeSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: room }));
+        const endedCaller = await callerSocket.next(
+          (data) => data.type === 'dm:call-end' && data.dmId === dmId,
+          3000,
+        );
+        assert.equal(
+          endedCaller.dmId,
+          dmId,
+          'a callee hang-up ends the call on the caller machine',
+        );
+        callerSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: room }));
+        await sleep(600);
+        const callerMissed = await apiFetch(baseA, `/api/dms/${dmId}/missed`, {
+          cookie: caller.cookie,
+        });
+        const calleeMissed = await apiFetch(baseA, `/api/dms/${dmId}/missed`, {
+          cookie: callee.cookie,
+        });
+        assert.equal(callerMissed.status, 200);
+        assert.equal(calleeMissed.status, 200);
+        assert.deepEqual(
+          callerMissed.data.missed,
+          [],
+          'the caller has no missed call after an answered hang-up',
+        );
+        assert.deepEqual(
+          calleeMissed.data.missed,
+          [],
+          'the callee has no missed call after hanging up an answered call',
+        );
+        assert.equal(
+          callerSocket.events.some(
+            (event) => event.type === 'dm:missed' && event.dmId === dmId,
+          ),
+          false,
+          'the caller receives no missed-call event for an answered call',
+        );
+        assert.equal(
+          calleeSocket.events.some(
+            (event) => event.type === 'dm:missed' && event.dmId === dmId,
+          ),
+          false,
+          'the callee receives no missed-call event after hanging up an answered call',
+        );
+      } finally {
+        callerSocket.ws.close();
+        calleeSocket.ws.close();
+      }
+    }
+
     /* --------------------------------- the peer bus drops a duplicate event id */
     stage = 'bus-dedupe';
     {

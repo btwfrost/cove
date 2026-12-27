@@ -2,6 +2,7 @@ import { NAME_POLICY } from '../../names.mjs';
 import { turnstileEnabled, turnstileSiteKey } from '../../turnstile.mjs';
 import { OPERATOR_NAME, SUPPORT_EMAIL } from '../../instance.mjs';
 import { RUST_PREVIEW, installer } from '../../pages.mjs';
+import { readWebBuild } from '../../webBuild.mjs';
 import { cachedIceServers } from '../../rtc.mjs';
 import { emailSignupOn } from './emailCodes.mjs';
 import { DESKTOP_MINIMUM, desktopVersionOf, versionOlder } from './shared.mjs';
@@ -32,6 +33,17 @@ export function registerSystemRoutes(router, deps) {
       // agent still names the build, so an already signed-in window can show
       // the update banner too.
       desktopOutdated: Boolean(desktop && versionOlder(desktop, DESKTOP_MINIMUM)),
+    });
+  });
+
+  // Open tabs poll this small answer. A new web build loads with a restart of
+  // the page, so a UI change needs no new Windows installer.
+  router.get('/update', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      webBuild: readWebBuild(),
+      desktopVersion: installer().version,
+      rustDesktopVersion: RUST_PREVIEW.version,
     });
   });
 

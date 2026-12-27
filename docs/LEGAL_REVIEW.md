@@ -11,19 +11,21 @@ Done:
 - The terms now promise at least 14 days' notice on the page or by email
   before a material change takes effect, except where a legal or security
   reason needs a faster change.
-- The privacy notice names the controller as the operator on the contact page
-  (Hunter on the official instance) and gives support@covevoice.com for
-  privacy requests. The contact page shows the operator name.
+- The terms name the operator (Hunter) and the State of Ohio, United States
+  for governing law and the courts. The privacy notice names the controller as
+  Hunter in Ohio, United States. The contact page shows the operator name and
+  gives support@covevoice.com for privacy requests.
 
 Still needed from the operator (do not invent these):
 
-- The legal name of the controller (person or company) and the postal address
-  for the privacy notice and the terms.
-- The country and legal jurisdiction for governing law and the courts in the
-  terms section "Changes and law".
+- The full legal name of the controller (person or company) and the postal
+  address for the privacy notice and the terms.
 - Whether the operator is a sole trader or a company, so the same identity is
   used on the site, invoices and domain records.
 - A lawyer's review of the terms, privacy notice and liability wording.
+- Confirmation that the operator is a person based in Ohio, United States.
+  If the operator is a company, the state of incorporation and registered
+  address are needed too.
 
 The public text lives in `shared/legal.js` and is served at `/terms`,
 `/privacy` and `/rules` by the server-rendered pages. The React fallback
@@ -33,9 +35,9 @@ check:regressions` checks that the Rust copy matches `shared/legal.js`.
 
 ## Identity and contact
 
-- [ ] Put the legal name and a postal address of the controller in the privacy
-      notice. An email address alone is often not enough for a UK/EU access
-      request or a regulator.
+- [ ] Put the full legal name and a postal address of the controller in the
+      privacy notice. An email address alone is often not enough for a UK/EU
+      access request or a regulator.
 - [ ] Decide whether the operator is a sole trader or a company, and use the
       same identity in the terms, privacy notice, invoices and domain records.
 - [ ] Keep the support mailbox monitored. The privacy notice promises an answer
@@ -47,8 +49,10 @@ check:regressions` checks that the Rust copy matches `shared/legal.js`.
 
 ## Contracts and consumer rights
 
-- [ ] State the governing law and the courts that hear disputes. The current
-      wording points at the operator's law but does not name a country.
+- [x] State the governing law and the courts that hear disputes. The terms
+      now name the State of Ohio, United States (27 December 2026). A lawyer
+      should still confirm that this choice is fair and enforceable for users
+      in other countries.
 - [ ] Keep the mandatory consumer rights of the user's country. Do not use a
       clause that tries to remove them.
 - [ ] Record acceptance of the terms at sign-up (time, version, account) if the

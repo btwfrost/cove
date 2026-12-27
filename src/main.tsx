@@ -5,6 +5,18 @@ import { initSounds } from './lib/sounds';
 import { applyAppearance } from './lib/appearanceSync';
 import './styles.css';
 
+// A restart after a web update adds a cache-busting query. Keep the address
+// clean once the new build has loaded.
+try {
+  const address = new URL(window.location.href);
+  if (address.searchParams.has('_update')) {
+    address.searchParams.delete('_update');
+    window.history.replaceState({}, '', `${address.pathname}${address.search}${address.hash}`);
+  }
+} catch {
+  // Keep the address as it is.
+}
+
 // Paint the chosen theme before the first React frame.
 applyAppearance();
 

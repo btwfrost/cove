@@ -1,6 +1,7 @@
 // Vite writes the entry script before the stylesheet and the module preloads.
 // The browser then finds the biggest file first and the CSS late. This script
 // puts the CSS and the preloads first, which shortens the first paint.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -25,9 +26,14 @@ html = html
   .replace(/\n\s*<link rel="modulepreload"[^>]*>/g, '')
   .replace(scriptTag[0], `\n${[...preloadTags, ...styleTags, scriptTag[0]].join('')}`);
 
-// The entry file name carries the build id. The page and the service worker
-// both need it, so a new deploy never serves an old shell from an old cache.
-const buildId = (scriptTag[0].match(/index-([A-Za-z0-9_-]+)\.js/) ?? [])[1] ?? 'dev';
+// Hash every script and stylesheet named in the shell. A CSS-only change then
+// also gets a new build id, so open apps learn about the update too.
+const shellAssets = [...html.matchAll(/(?:src|href)="\/assets\/([A-Za-z0-9_.-]+)"/g)]
+  .map((match) => match[1])
+  .sort();
+const buildId = shellAssets.length
+  ? crypto.createHash('sha256').update(shellAssets.join('|')).digest('hex').slice(0, 10)
+  : 'dev';
 if (!html.includes('name="cove-build"')) {
   html = html.replace('</head>', `    <meta name="cove-build" content="${buildId}" />\n  </head>`);
 }

@@ -464,7 +464,16 @@ export async function runGroupNoticeInviteCallChecks(ctx) {
     );
 
     // Leaving an answered one to one call ends it for both people, so the
-    // person still connected does not sit in the room alone.
+    // person still connected does not sit in the room alone. Neither hang-up
+    // may add a missed-call row: both people answered before the call ended.
+    const answeredBefore = await apiFetch(base, `/api/dms/${directDmId}/missed`, {
+      cookie: comfortGuest,
+    });
+    const answeredBeforeIds = new Set(answeredBefore.data.missed.map((entry) => entry.id));
+    const ownerBefore = await apiFetch(base, `/api/dms/${directDmId}/missed`, {
+      cookie: owner,
+    });
+    const ownerBeforeIds = new Set(ownerBefore.data.missed.map((entry) => entry.id));
     directOwnerSocket.ws.send(JSON.stringify({ type: 'voice:join', channelId: directRoom }));
     await directOwnerSocket.next(
       (data) => data.type === 'voice:joined' && data.channelId === directRoom,
@@ -484,7 +493,23 @@ export async function runGroupNoticeInviteCallChecks(ctx) {
       2000,
     );
     directOwnerSocket.ws.send(JSON.stringify({ type: 'voice:leave', channelId: directRoom }));
-    await sleep(150);
+    await sleep(300);
+    const answeredAfter = await apiFetch(base, `/api/dms/${directDmId}/missed`, {
+      cookie: comfortGuest,
+    });
+    assert.equal(
+      answeredAfter.data.missed.filter((entry) => !answeredBeforeIds.has(entry.id)).length,
+      0,
+      'hanging up an answered direct call does not add a missed call for the callee',
+    );
+    const ownerAfter = await apiFetch(base, `/api/dms/${directDmId}/missed`, {
+      cookie: owner,
+    });
+    assert.equal(
+      ownerAfter.data.missed.filter((entry) => !ownerBeforeIds.has(entry.id)).length,
+      0,
+      'hanging up an answered direct call does not add a missed call for the caller',
+    );
 
     // A direct call rings the one person it is for even on Do Not Disturb,
     // and the DM list snapshot restores that ring after a reload.

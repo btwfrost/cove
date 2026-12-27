@@ -34,6 +34,7 @@ import { VideoSurface } from '../videoSurface';
 import { ScreenCard } from '../screenCard';
 import { CallQualityDot } from '../callQuality';
 import { VoiceMixer } from '../voiceMixer';
+import { LiveEq } from '../liveEq';
 
 /** An empty room is closed after this long, so a call cannot sit open all day. */
 const ALONE_LIMIT_MS = 60 * 60 * 1000;
@@ -101,17 +102,30 @@ export function VoiceDock() {
   if (voice.channelId?.startsWith('hangout:')) return null;
 
   return (
-    <div className="mx-2 mb-2 rounded-lg border border-tide-500/25 bg-tide-500/[0.07] p-2.5">
-      <div className="flex items-start justify-between gap-2">
+    <div className="relative mx-2 mb-2 overflow-hidden rounded-xl border border-white/10 bg-[#111318]/90 p-2.5 shadow-[0_18px_40px_-26px_rgba(0,0,0,0.95)] backdrop-blur">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_0%_0%,rgba(88,101,242,0.22),transparent_48%),radial-gradient(circle_at_100%_100%,rgba(16,185,129,0.16),transparent_52%)]"
+      />
+      <div className="relative flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-xs font-semibold text-tide-200">
-            {voice.connecting
-              ? 'Connecting…'
-              : channel
-                ? `${channel.type === 'stage' ? 'Stage' : 'Voice'} · ${channel.name}`
-                : voice.channelId?.startsWith('dm:')
-                  ? 'Voice call'
-                  : 'Voice'}
+          <p className="flex min-w-0 items-center gap-1.5 text-xs font-semibold text-tide-100">
+            {!voice.connecting && channel ? (
+              <LiveEq
+                active={!silent && level > 0.02}
+                bars={3}
+                tone={silent ? 'bg-slate-500' : 'bg-emerald-300'}
+              />
+            ) : null}
+            <span className="truncate">
+              {voice.connecting
+                ? 'Connecting…'
+                : channel
+                  ? `${channel.type === 'stage' ? 'Stage' : 'Voice'} · ${channel.name}`
+                  : voice.channelId?.startsWith('dm:')
+                    ? 'Voice call'
+                    : 'Voice'}
+            </span>
           </p>
           <p className="mt-0.5 flex min-w-0 items-center gap-1.5 whitespace-nowrap text-[10px] text-slate-400">
             <span
@@ -143,7 +157,11 @@ export function VoiceDock() {
           <PhoneOff size={15} />
         </IconButton>
       </div>
-      <div className="mt-1.5 flex items-center gap-0.5" role="group" aria-label="Voice controls">
+      <div
+        className="relative mt-2 flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-xl border border-white/[0.07] bg-black/25 p-1"
+        role="group"
+        aria-label="Voice controls"
+      >
         {stageListener ? (
           <IconButton
             active={handRaised}
@@ -221,7 +239,7 @@ export function VoiceDock() {
       </div>
       <VoiceMixer people={mixerPeople} />
       <div
-        className="mt-2 h-1 overflow-hidden rounded-full bg-ink-700/70"
+        className="relative mt-2 h-1.5 overflow-hidden rounded-full bg-white/[0.07]"
         role="meter"
         aria-label="Your microphone level"
         aria-valuemin={0}
@@ -230,7 +248,9 @@ export function VoiceDock() {
       >
         <div
           className={`h-full rounded-full transition-[width] duration-75 ${
-            silent ? 'bg-ink-600' : 'bg-tide-400'
+            silent
+              ? 'bg-slate-600'
+              : 'bg-gradient-to-r from-tide-400 via-emerald-400 to-teal-300 shadow-[0_0_10px_rgba(52,211,153,0.55)]'
           }`}
           style={{ width: `${Math.round((silent ? 0 : level) * 100)}%` }}
         />

@@ -1280,19 +1280,50 @@ body[data-theme="glass"] { --bg-rail: #0b1017; --bg-sidebar: #121a24; --bg-chat:
 .dm-presence-badge { margin-left: auto; font-size: 10px; color: var(--green); }
 
 .call-banner {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  overflow: hidden;
   margin: 10px 18px 0;
   padding: 10px 12px;
-  border: 1px solid var(--accent);
-  border-radius: 10px;
-  background: linear-gradient(135deg, rgba(139, 124, 246, 0.22), rgba(63, 182, 139, 0.12));
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at 0% 0%, rgba(63, 182, 139, 0.22), transparent 52%),
+    radial-gradient(circle at 100% 100%, rgba(139, 124, 246, 0.24), transparent 56%),
+    linear-gradient(160deg, rgba(27, 30, 39, 0.97), rgba(17, 19, 24, 0.97));
+  box-shadow: 0 18px 40px -26px rgba(0, 0, 0, 0.9);
 }
-.call-banner .call-text { font-size: 13px; color: var(--text); }
-.call-banner .call-actions { display: flex; gap: 6px; }
-.call-banner .button { padding: 5px 10px; font-size: 12px; }
+.call-banner .call-text { min-width: 0; font-size: 13px; font-weight: 600; color: var(--text); }
+.call-banner .call-text::before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 10px var(--green);
+  animation: callPulse 1.6s ease-in-out infinite;
+}
+.call-banner .call-actions { display: flex; flex: none; gap: 6px; }
+.call-banner .button {
+  padding: 5px 10px;
+  font-size: 12px;
+  border-radius: 9px;
+  transition: filter 0.15s ease, transform 0.15s ease;
+}
+.call-banner .button:hover { filter: brightness(1.12); }
+.call-banner .button:active { transform: scale(0.97); }
+.call-banner [data-call-accept] { background: linear-gradient(180deg, #2f9e5b, #1f7a44); border-color: rgba(255, 255, 255, 0.14); color: #fff; }
+.call-banner [data-call-decline],
+.call-banner [data-call-end] { background: linear-gradient(180deg, #e24046, #c22c31); border-color: rgba(255, 255, 255, 0.14); color: #fff; }
+@keyframes callPulse {
+  0%, 100% { opacity: 0.55; transform: scale(0.88); }
+  50% { opacity: 1; transform: scale(1.16); }
+}
 .dm-missed-list { display: flex; flex-direction: column; gap: 4px; margin: 8px 18px 0; }
 .dm-missed-row {
   display: flex;
@@ -1307,11 +1338,16 @@ body[data-theme="glass"] { --bg-rail: #0b1017; --bg-sidebar: #121a24; --bg-chat:
 .dm-missed-row .button { padding: 3px 8px; font-size: 11px; }
 
 .voice-panel {
+  position: relative;
   margin: 10px 18px 0;
   padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--bg-panel);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 14px;
+  background:
+    radial-gradient(circle at 0% 0%, rgba(139, 124, 246, 0.22), transparent 50%),
+    radial-gradient(circle at 100% 100%, rgba(63, 182, 139, 0.16), transparent 52%),
+    linear-gradient(160deg, rgba(27, 30, 39, 0.97), rgba(17, 19, 24, 0.97));
+  box-shadow: 0 18px 40px -26px rgba(0, 0, 0, 0.9);
 }
 .voice-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .voice-title { font-size: 13px; font-weight: 700; }

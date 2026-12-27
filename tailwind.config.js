@@ -59,11 +59,27 @@ export default {
           '70%': { boxShadow: '0 0 0 7px rgb(88 101 242 / 0)' },
           '100%': { boxShadow: '0 0 0 0 rgb(88 101 242 / 0)' },
         },
+        'update-in': {
+          from: { opacity: '0', transform: 'translateY(-100%)' },
+          to: { opacity: '1', transform: 'translateY(0)' },
+        },
+        'call-drift': {
+          '0%': { transform: 'translate3d(0, 0, 0) scale(1)' },
+          '50%': { transform: 'translate3d(14px, -8px, 0) scale(1.08)' },
+          '100%': { transform: 'translate3d(-8px, 10px, 0) scale(0.96)' },
+        },
+        'eq-bar': {
+          '0%, 100%': { transform: 'scaleY(0.28)' },
+          '50%': { transform: 'scaleY(1)' },
+        },
       },
       animation: {
         'fade-up': 'fade-up 0.18s ease-out both',
         'pop-in': 'pop-in 0.16s ease-out both',
         'pulse-ring': 'pulse-ring 1.1s ease-out infinite',
+        'update-in': 'update-in 0.22s ease-out both',
+        'call-drift': 'call-drift 9s ease-in-out infinite',
+        'eq-bar': 'eq-bar 0.9s ease-in-out infinite',
       },
     },
   },

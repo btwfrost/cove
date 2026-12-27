@@ -38,6 +38,7 @@ import { OnboardingGate } from './components/onboardingGate';
 import { WelcomeScreen } from './components/welcomeScreen';
 import { Toasts } from './components/Toasts';
 import { InstallHint } from './components/installHint';
+import { WebUpdateBar } from './components/webUpdateBar';
 import { Logo } from './components/ui';
 import { useDesktopOutdated } from './lib/desktopVersion';
 import { syncBackgroundFromUser } from './lib/appearanceSync';
@@ -366,6 +367,7 @@ function Workspace() {
 
   return (
     <div className={`fixed inset-0 flex w-full flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-slate-200 ${desktopOutdated ? 'pb-9' : ''}`}>
+      <WebUpdateBar />
       <div className="relative flex min-h-0 flex-1">
         <div
           onClick={() => store.set({ mobile: 'chat' })}

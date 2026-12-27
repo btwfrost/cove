@@ -29,8 +29,10 @@ const LIMITS = {
   // 287.8 KB total and 155.2 KB for the largest file.
   // The in-app picture viewer measured 288.7 KB total and 156.0 KB for the
   // largest file; one file is raised from 156 to 157 for it.
-  totalKb: 289,
-  fileKb: 157,
+  // The web update bar and call design refresh measured 294.1 KB total and
+  // 159.6 KB for the largest file; raised to 295 total and 160 for one file.
+  totalKb: 295,
+  fileKb: 160,
 };
 
 const files = fs.existsSync(DIST)

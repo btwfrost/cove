@@ -14,6 +14,7 @@ import { soundsEnabled, startRinging, stopRinging, subscribeSounds } from '../..
 import { setCallDialing } from '../../lib/voice';
 import { Avatar } from '../ui';
 import { useDialogFocus } from '../../lib/dialogFocus';
+import { LiveEq } from '../liveEq';
 import { dmTitle } from './shared';
 
 const NO_ROOM: { userId: string }[] = [];
@@ -50,7 +51,7 @@ function IncomingCallDialog({
     <div
       data-call-incoming
       data-call-id={currentId}
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/65 p-4 backdrop-blur-md"
     >
       <div
         ref={dialogRef}
@@ -58,29 +59,41 @@ function IncomingCallDialog({
         aria-modal="true"
         aria-label="Incoming call"
         tabIndex={-1}
-        className="w-full max-w-[400px] overflow-hidden rounded-2xl border border-white/10 bg-[#232428] shadow-2xl outline-none"
+        className="relative w-full max-w-[400px] overflow-hidden rounded-3xl border border-white/10 bg-[#111318] shadow-[0_32px_90px_-30px_rgba(0,0,0,1)] outline-none"
       >
-        <div className="flex items-center justify-between bg-gradient-to-r from-emerald-500/15 via-transparent to-transparent px-4 py-3">
-          <span className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.16em] text-emerald-400">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_0%,rgba(16,185,129,0.26),transparent_48%),radial-gradient(circle_at_100%_100%,rgba(99,102,241,0.2),transparent_52%)]"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-12 -top-14 h-44 w-44 animate-call-drift rounded-full bg-emerald-400/15 blur-3xl"
+        />
+        <div className="relative flex items-center justify-between px-4 pb-1 pt-3.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/20 bg-emerald-400/10 px-2.5 py-1 text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-300">
+            <LiveEq active bars={3} tone="bg-emerald-300" />
             Incoming call
           </span>
-          <span className="rounded-full bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-slate-400">
+          <span className="rounded-full border border-white/10 bg-black/25 px-2.5 py-0.5 text-[10px] font-semibold text-slate-300">
             {group ? 'Group' : 'Voice'}
           </span>
         </div>
-        <div className="flex flex-col items-center px-5 pb-5 pt-3 text-center">
+        <div className="relative flex flex-col items-center px-5 pb-5 pt-3 text-center">
           <span className="relative flex h-24 w-24 items-center justify-center">
             <span className="absolute inset-0 animate-ping rounded-full bg-emerald-400/20" />
-            <span className="absolute inset-1 rounded-full border-2 border-emerald-400/50" />
-            <span className="relative rounded-full ring-2 ring-emerald-400 ring-offset-4 ring-offset-[#232428]">
-              <Avatar name={name} color={avatarColor} size={72} src={avatarUrl} />
+            <span className="absolute inset-1 rounded-full border border-emerald-300/30" />
+            <span className="relative rounded-full bg-gradient-to-br from-emerald-300 via-teal-400 to-indigo-500 p-[3px] shadow-[0_0_40px_-8px_rgba(52,211,153,0.55)]">
+              <span className="block rounded-full bg-[#111318] p-[3px]">
+                <Avatar name={name} color={avatarColor} size={70} src={avatarUrl} />
+              </span>
             </span>
           </span>
-          <p className="mt-4 max-w-full truncate text-lg font-bold text-white">{name} is calling</p>
+          <p className="mt-4 max-w-full truncate text-xl font-bold tracking-tight text-white">
+            {name} is calling
+          </p>
           <p className="mt-1 max-w-full truncate text-sm text-slate-400">{subtitle}</p>
           {waiting > 0 ? (
-            <p className="mt-2 text-[11px] text-slate-500">
+            <p className="mt-2 rounded-full border border-white/10 bg-white/[0.04] px-2.5 py-0.5 text-[11px] text-slate-400">
               {waiting} more {waiting === 1 ? 'call is' : 'calls are'} waiting
             </p>
           ) : null}
@@ -91,7 +104,7 @@ function IncomingCallDialog({
                 onClick={onDecline}
                 title="Decline"
                 aria-label="Decline"
-                className="flex h-14 w-14 items-center justify-center rounded-full bg-[#da373c] text-white shadow-lg transition hover:scale-105 hover:bg-[#a12828] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#232428]"
+                className="flex h-14 w-14 items-center justify-center rounded-full border border-white/10 bg-gradient-to-b from-[#e24046] to-[#c22c31] text-white shadow-[0_14px_30px_-12px_rgba(218,55,60,0.95)] transition hover:scale-105 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#111318]"
               >
                 <PhoneOff size={22} />
               </button>
@@ -104,7 +117,7 @@ function IncomingCallDialog({
                 onClick={onAccept}
                 title="Accept"
                 aria-label="Accept"
-                className="flex h-14 w-14 items-center justify-center rounded-full bg-[#248046] text-white shadow-lg transition hover:scale-105 hover:bg-[#1a6334] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#232428]"
+                className="flex h-14 w-14 items-center justify-center rounded-full border border-white/10 bg-gradient-to-b from-[#2f9e5b] to-[#1f7a44] text-white shadow-[0_14px_30px_-12px_rgba(36,128,70,0.95)] transition hover:scale-105 hover:brightness-110 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 focus-visible:ring-offset-2 focus-visible:ring-offset-[#111318]"
               >
                 <Phone size={22} />
               </button>

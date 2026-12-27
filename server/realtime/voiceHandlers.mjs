@@ -20,7 +20,12 @@ import {
 } from '../rooms.mjs';
 import { MESSAGE_WINDOW_MS } from './state.mjs';
 import { announce, endCallIfEmpty, isDmRoom, roomContext, syncCallActive } from './roomAccess.mjs';
-import { cancelRingOnLeave, markCallAnswered, ringCallTargets } from './callRing.mjs';
+import {
+  cancelRingOnLeave,
+  markCallAnswered,
+  noteDmCallJoin,
+  ringCallTargets,
+} from './callRing.mjs';
 import { admitVoice } from './voiceAdmission.mjs';
 import { updateSfuParticipant } from '../sfuAdmin.mjs';
 
@@ -164,6 +169,17 @@ export function createVoiceHandlers({ user, userId }) {
       await syncCallActive(oldRoomId);
     }
     if (!roomMembers(roomId).includes(userId) || !hasSockets(userId)) return;
+    // Record the join before anyone else hears about it, so a quick hang-up or
+    // timeout on another machine already sees the shared answer proof.
+    if (access.dm) {
+      await noteDmCallJoin({
+        roomId,
+        userId,
+        joinedAt: installedSeat?.joinedAt,
+        first: existing === 0,
+      });
+      markCallAnswered(roomId, userId);
+    }
     // Seats carry the stage role and hand state, so a late joiner sees who is
     // speaking and who is in the audience. Other rooms do not need this read.
     const seatRows = isStage
@@ -202,7 +218,6 @@ export function createVoiceHandlers({ user, userId }) {
 
     await syncCallActive(roomId);
     if (access.dm) {
-      markCallAnswered(roomId, userId);
       const roomNow = await roomMembersAll(roomId);
       // A first caller rings the group. A later joiner does not ring the
       // members already in the call, and a one to one call still rings

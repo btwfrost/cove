@@ -20,9 +20,12 @@ import {
 import { Avatar } from '../ui';
 import { ScreenCard } from '../screenCard';
 import { CallQualityDot } from '../callQuality';
+import { LiveEq } from '../liveEq';
 import { callTime, dmAvatarMember, dmTitle } from './shared';
 
 const NO_ROOM: { userId: string; muted: boolean; deafened: boolean }[] = [];
+const round =
+  'flex h-10 w-10 items-center justify-center rounded-xl transition-all duration-200 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70';
 
 /**
  * Keeps a call in sight when the conversation is not on screen, in the same
@@ -75,46 +78,98 @@ export function DmCallDock() {
   const speaking = isGroup
     ? room.some((entry) => entry.userId !== selfId && Boolean(voice.speaking[entry.userId]))
     : Boolean(face && voice.speaking[face.id]);
+  const live = speaking && !voice.muted && !voice.deafened;
   const nameFor = (userId: string) =>
     dm.members?.find((member) => member.id === userId)?.displayName ??
     (!isGroup ? dm.peer?.displayName : null);
-  const round =
-    'flex h-9 w-9 items-center justify-center rounded-full transition disabled:cursor-not-allowed disabled:opacity-40';
 
   return (
-    <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-[60] w-[min(320px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-white/10 bg-[#232428]/95 shadow-panel backdrop-blur md:bottom-4">
-      <div className="flex items-center gap-2 bg-[#1e1f22]/90 px-3 py-2 text-[11px] font-bold uppercase tracking-[0.12em] text-emerald-400">
+    <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-[60] w-[min(330px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-white/10 bg-[#111318]/95 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.95)] backdrop-blur-xl md:bottom-4">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_10%_0%,rgba(16,185,129,0.2),transparent_45%),radial-gradient(circle_at_90%_100%,rgba(99,102,241,0.24),transparent_52%)]"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-10 -top-16 h-36 w-36 animate-call-drift rounded-full bg-indigo-500/20 blur-3xl"
+      />
+
+      <div className="relative flex items-center justify-between gap-2 px-3.5 pt-3 text-[9px] font-bold uppercase tracking-[0.16em]">
         <span
-          className={`h-2 w-2 rounded-full bg-emerald-400 ${ringing ? 'animate-pulse' : ''}`}
-        />
-        {ringing ? 'Calling' : 'Voice Connected'}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 backdrop-blur ${
+            ringing
+              ? 'border-amber-300/25 bg-amber-400/10 text-amber-200'
+              : 'border-emerald-300/20 bg-emerald-400/10 text-emerald-300'
+          }`}
+        >
+          {ringing ? (
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-amber-300" />
+          ) : (
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.9)]" />
+          )}
+          {ringing ? 'Calling' : 'Voice Connected'}
+        </span>
+        <span className="inline-flex items-center gap-1.5 text-slate-400">
+          {isGroup ? 'Group call' : 'Direct call'}
+          {!ringing ? (
+            <LiveEq active={live} bars={3} tone={live ? 'bg-emerald-300' : 'bg-slate-500'} />
+          ) : null}
+        </span>
       </div>
+
       <button
         type="button"
         onClick={() => {
           store.set({ view: 'dms' });
           setActiveDm(dmId);
         }}
-        className="flex w-full items-center gap-3 px-3 py-3 text-left transition hover:bg-white/[0.03]"
+        className="relative flex w-full items-center gap-3 px-3.5 py-3 text-left transition hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/60"
         title="Open this conversation"
       >
-        <span
-          className={`relative shrink-0 rounded-full ring-2 ring-offset-2 ring-offset-[#232428] ${
-            speaking && !voice.muted ? 'ring-emerald-400' : 'ring-white/10'
-          }`}
-        >
-          <Avatar
-            name={isGroup ? title : (face?.displayName ?? callName)}
-            color={face?.avatarColor ?? '#5865f2'}
-            size={42}
-            src={isGroup ? null : (face?.avatarUrl ?? null)}
-            speaking={speaking}
-          />
+        <span className="relative flex h-12 w-12 shrink-0 items-center justify-center">
+          {ringing ? (
+            <span className="absolute inset-0 animate-ping rounded-full bg-amber-300/15" />
+          ) : null}
+          <span
+            className={`relative rounded-full p-[2px] ${
+              live
+                ? 'bg-gradient-to-br from-emerald-300 via-teal-400 to-indigo-500'
+                : ringing
+                  ? 'bg-gradient-to-br from-amber-300/80 to-orange-400/40'
+                  : 'bg-white/10'
+            }`}
+          >
+            <span className="block rounded-full bg-[#111318] p-[2px]">
+              <Avatar
+                name={isGroup ? title : (face?.displayName ?? callName)}
+                color={face?.avatarColor ?? '#5865f2'}
+                size={42}
+                src={isGroup ? null : (face?.avatarUrl ?? null)}
+                speaking={live}
+              />
+            </span>
+          </span>
+          {voice.muted ? (
+            <span className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full border-2 border-[#111318] bg-amber-400 text-[#1a1300]">
+              <MicOff size={10} />
+            </span>
+          ) : null}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-bold text-white">{heading}</span>
-          <span className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
-            {ringing ? 'Ringing…' : callTime(voice.connectedAt ? now - voice.connectedAt : 0)}
+          <span className="block truncate text-sm font-bold tracking-tight text-white">
+            {heading}
+          </span>
+          <span className="mt-1 flex items-center gap-1.5 text-[11px] font-medium text-slate-400">
+            {ringing ? (
+              <span className="inline-flex items-center gap-1 text-amber-200">
+                <span className="h-1 w-1 animate-pulse rounded-full bg-amber-300" />
+                Ringing…
+              </span>
+            ) : (
+              <span className="tabular-nums text-slate-200">
+                {callTime(voice.connectedAt ? now - voice.connectedAt : 0)}
+              </span>
+            )}
             {' · '}
             {isGroup ? 'Group call' : 'Direct message'}
             {!ringing && !isGroup && face ? <CallQualityDot peerId={face.id} /> : null}
@@ -122,83 +177,88 @@ export function DmCallDock() {
         </span>
       </button>
 
-      <div className="flex items-center justify-center gap-2 border-t border-white/[0.06] bg-black/20 px-3 py-2.5">
-        <button
-          type="button"
-          onClick={() => setMuted(!voice.muted)}
-          title={voice.muted ? 'Unmute' : 'Mute'}
-          aria-label={voice.muted ? 'Unmute' : 'Mute'}
-          className={`${round} ${
-            voice.muted || voice.deafened
-              ? 'bg-amber-400/15 text-amber-300 hover:bg-amber-400/25'
-              : 'bg-[#2b2d31] text-slate-100 hover:bg-[#383a40]'
-          }`}
-        >
-          {voice.muted || voice.deafened ? <MicOff size={16} /> : <Mic size={16} />}
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (sharing) void stopScreenShare();
-            else if (canShare) void startScreenShare();
-          }}
-          disabled={!canShare && !sharing}
-          title={sharing ? 'Stop sharing' : 'Share screen'}
-          aria-label={sharing ? 'Stop sharing' : 'Share screen'}
-          className={`${round} ${
-            sharing
-              ? 'bg-emerald-500/20 text-emerald-300'
-              : 'bg-[#2b2d31] text-slate-100 hover:bg-[#383a40]'
-          }`}
-        >
-          <MonitorUp size={16} />
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            if (camera) void stopCamera();
-            else void startCamera();
-          }}
-          disabled={voice.connecting && !camera}
-          title={camera ? 'Turn the camera off' : 'Turn the camera on'}
-          aria-label={camera ? 'Turn the camera off' : 'Turn the camera on'}
-          className={`${round} ${
-            camera
-              ? 'bg-emerald-500/20 text-emerald-300'
-              : 'bg-[#2b2d31] text-slate-100 hover:bg-[#383a40]'
-          }`}
-        >
-          {camera ? <VideoOff size={16} /> : <Video size={16} />}
-        </button>
-        <button
-          type="button"
-          onClick={() => leaveVoice()}
-          title="Leave call"
-          aria-label="Leave call"
-          className={`${round} bg-[#da373c] text-white hover:bg-[#a12828]`}
-        >
-          <PhoneOff size={16} />
-        </button>
+      <div className="relative flex items-center justify-center border-t border-white/[0.06] bg-black/25 px-3 py-2.5 backdrop-blur">
+        <div className="flex items-center gap-1.5 rounded-2xl border border-white/10 bg-[#1a1d24]/85 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_10px_24px_-16px_rgba(0,0,0,0.9)]">
+          <button
+            type="button"
+            onClick={() => setMuted(!voice.muted)}
+            title={voice.muted ? 'Unmute' : 'Mute'}
+            aria-label={voice.muted ? 'Unmute' : 'Mute'}
+            className={`${round} ${
+              voice.muted || voice.deafened
+                ? 'bg-amber-400/15 text-amber-300 ring-1 ring-inset ring-amber-300/30 hover:bg-amber-400/25'
+                : 'bg-white/[0.06] text-slate-100 hover:bg-white/[0.12]'
+            }`}
+          >
+            {voice.muted || voice.deafened ? <MicOff size={17} /> : <Mic size={17} />}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (sharing) void stopScreenShare();
+              else if (canShare) void startScreenShare();
+            }}
+            disabled={!canShare && !sharing}
+            title={sharing ? 'Stop sharing' : 'Share screen'}
+            aria-label={sharing ? 'Stop sharing' : 'Share screen'}
+            aria-pressed={sharing}
+            className={`${round} ${
+              sharing
+                ? 'bg-emerald-400/15 text-emerald-300 ring-1 ring-inset ring-emerald-300/30 hover:bg-emerald-400/25'
+                : 'bg-white/[0.06] text-slate-100 hover:bg-white/[0.12]'
+            }`}
+          >
+            <MonitorUp size={17} />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (camera) void stopCamera();
+              else void startCamera();
+            }}
+            disabled={voice.connecting && !camera}
+            title={camera ? 'Turn the camera off' : 'Turn the camera on'}
+            aria-label={camera ? 'Turn the camera off' : 'Turn the camera on'}
+            aria-pressed={camera}
+            className={`${round} ${
+              camera
+                ? 'bg-emerald-400/15 text-emerald-300 ring-1 ring-inset ring-emerald-300/30 hover:bg-emerald-400/25'
+                : 'bg-white/[0.06] text-slate-100 hover:bg-white/[0.12]'
+            }`}
+          >
+            {camera ? <VideoOff size={17} /> : <Video size={17} />}
+          </button>
+          <span aria-hidden="true" className="mx-0.5 h-7 w-px bg-white/10" />
+          <button
+            type="button"
+            onClick={() => leaveVoice()}
+            title="Leave call"
+            aria-label="Leave call"
+            className={`${round} border border-white/10 bg-gradient-to-b from-[#f0474c] to-[#c92a30] text-white shadow-[0_8px_20px_-8px_rgba(218,55,60,0.9)] hover:brightness-110`}
+          >
+            <PhoneOff size={17} />
+          </button>
+        </div>
       </div>
 
       {feeds.length > 0 || shares.length > 0 ? (
-        <div className="max-h-[42vh] space-y-2 overflow-y-auto border-t border-white/5 p-2">
+        <div className="relative max-h-[42vh] space-y-2 overflow-y-auto border-t border-white/[0.06] bg-black/20 p-2">
           {feeds.map((feed) => (
             <div
               key={`camera-${feed.userId}`}
-              className="overflow-hidden rounded-lg border border-ink-700 bg-black"
+              className="overflow-hidden rounded-xl border border-white/10 bg-black"
             >
-              <div className="flex items-center gap-1.5 px-2 py-1 text-[10px] text-slate-400">
+              <div className="flex items-center gap-1.5 border-b border-white/[0.06] bg-[#14171d]/90 px-2 py-1.5 text-[10px] text-slate-300">
                 <Video size={11} className="text-tide-300" />
-                <span className="truncate">
+                <span className="min-w-0 flex-1 truncate font-medium">
                   {feed.local
                     ? 'Your camera'
                     : nameFor(feed.userId)
                       ? `${nameFor(feed.userId)}'s camera`
                       : 'Their camera'}
                 </span>
-                <span className="ml-auto flex items-center gap-1 font-semibold text-tide-300">
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-tide-400" />
+                <span className="flex items-center gap-1 rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[9px] font-semibold tracking-wide text-rose-300">
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-400" />
                   LIVE
                 </span>
               </div>
@@ -230,7 +290,7 @@ export function DmCallDock() {
               }
               local={share.local}
               maxHeight="max-h-[30vh]"
-              className="rounded-lg border border-ink-700 bg-black"
+              className="rounded-xl border border-white/10 bg-black"
             />
           ))}
         </div>

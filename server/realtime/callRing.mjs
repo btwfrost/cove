@@ -1,7 +1,7 @@
 // Ring targets for a new DM or group call, plus the missed-call timer.
 
 import crypto from 'node:crypto';
-import { all, tx } from '../db.mjs';
+import { all, one, tx } from '../db.mjs';
 import { hasSockets, sendToUser } from '../hub.mjs';
 import { notifyUser } from '../push.mjs';
 import { roomMembersAll, roomSnapshotAll } from '../rooms.mjs';
@@ -14,6 +14,49 @@ const activeRings = new Map();
 
 function ringKey(roomId, userId) {
   return `${roomId}:${userId}`;
+}
+
+/**
+ * Remembers who is in a DM or group call across machines. A ring timer or a
+ * hang-up can land on a different machine than the join, so "was this call
+ * answered?" must not depend on one process's memory. The first person in an
+ * empty room starts a new call and moves the session start forward; a join at
+ * or after that time proves the call was answered. Old joins stay behind the
+ * new start time, so a rejoin never wipes proof of an answered call.
+ */
+export async function noteDmCallJoin({ roomId, userId, joinedAt, first = false }) {
+  const seatAt = Number(joinedAt) || Date.now();
+  try {
+    await tx(async (client) => {
+      if (first) {
+        await client.query(
+          `INSERT INTO dm_call_sessions (room_id, caller_id, started_at) VALUES ($1, $2, $3)
+           ON CONFLICT (room_id) DO UPDATE SET caller_id = EXCLUDED.caller_id, started_at = EXCLUDED.started_at`,
+          [roomId, userId, seatAt],
+        );
+      }
+      await client.query(
+        `INSERT INTO dm_call_joins (room_id, user_id, joined_at) VALUES ($1, $2, $3)
+         ON CONFLICT (room_id, user_id) DO UPDATE SET joined_at = EXCLUDED.joined_at`,
+        [roomId, userId, seatAt],
+      );
+    });
+  } catch (error) {
+    console.error('[call] join record', error?.message ?? error);
+  }
+}
+
+/** Targets that have not joined this call yet. Joined targets answered it. */
+async function unansweredTargets(roomId, targets) {
+  if (!targets.length) return [];
+  const rows = await all(
+    `SELECT j.user_id FROM dm_call_joins j
+       JOIN dm_call_sessions s ON s.room_id = j.room_id
+      WHERE j.room_id = $1 AND j.user_id = ANY($2::text[]) AND j.joined_at >= s.started_at`,
+    [roomId, targets],
+  );
+  const joined = new Set(rows.map((row) => row.user_id));
+  return targets.filter((id) => !joined.has(id));
 }
 
 function callerView(user) {
@@ -55,6 +98,16 @@ export async function recordMissedCalls({ dm, targets, caller, since = 0 }) {
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1)::bigint)', [
         `missed:${dmId}:${targetId}:${callerId}`,
       ]);
+      // The target joined this call on some machine, so the call was answered.
+      // A later hang-up or a dropped socket must not record a missed call.
+      const joined = await client.query(
+        `SELECT 1 FROM dm_call_joins j
+           JOIN dm_call_sessions s ON s.room_id = j.room_id
+          WHERE j.room_id = $1 AND j.user_id = $2 AND j.joined_at >= s.started_at
+          LIMIT 1`,
+        [`dm:${dmId}`, targetId],
+      );
+      if (joined.rows.length > 0) continue;
       if (since > 0) {
         const recent = await client.query(
           `SELECT id FROM dm_missed_calls
@@ -120,14 +173,23 @@ export async function cancelRingOnLeave({ roomId, dm, user, present = [] }) {
     since = entry.since;
   } else {
     // A reconnect can move the caller to another machine without the timer.
-    // Only a direct call with the caller alone is safe to record here.
+    // The shared session names the caller and start of this call, so a callee
+    // who leaves last is not mistaken for an unanswered caller.
     if (dm.is_group) return false;
+    const session = await one(
+      'SELECT caller_id, started_at FROM dm_call_sessions WHERE room_id = $1',
+      [roomId],
+    ).catch(() => null);
+    if (!session || session.caller_id !== user.id) return false;
     if (present.some((id) => id !== user.id)) return false;
     targets = [otherMember(dm, user.id)].filter(Boolean);
-    const seat = (await roomSnapshotAll(true).catch(() => [])).find(
-      (item) => item.channelId === roomId && item.userId === user.id,
-    );
-    since = Number(seat?.joinedAt) || 0;
+    since = Number(session.started_at) || 0;
+    if (!since) {
+      const seat = (await roomSnapshotAll(true).catch(() => [])).find(
+        (item) => item.channelId === roomId && item.userId === user.id,
+      );
+      since = Number(seat?.joinedAt) || 0;
+    }
   }
   const here = new Set(present);
   const absent = (targets || []).filter((id) => id && id !== user.id && !here.has(id));
@@ -211,7 +273,11 @@ export async function ringCallTargets({ roomId, dm, targets, user }) {
         const stillThere = new Set(present);
         const absent = targets.filter((id) => !stillThere.has(id));
         if (absent.length === 0) return;
-        await recordMissedCalls({ dm, targets: absent, caller: user, since: ringJoinedAt });
+        // A target who joined earlier answered the call. A socket drop after
+        // the answer is not a missed call and must not end it as a timeout.
+        const missed = await unansweredTargets(roomId, absent);
+        if (missed.length === 0) return;
+        await recordMissedCalls({ dm, targets: missed, caller: user, since: ringJoinedAt });
         if (!dm.is_group) {
           // End the unanswered one to one call for both people, so the caller
           // stops ringing and a reload cannot restore a dead ring.

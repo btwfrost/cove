@@ -47,6 +47,7 @@ import { runWebhookEmbedChecks } from './features/specs/webhooksEmbeds.mjs';
 import { runSfuChecks } from './features/specs/sfu.mjs';
 import { runWelcomeChecks } from './features/specs/welcome.mjs';
 import { runStageQueueChecks } from './features/specs/stageQueue.mjs';
+import { runWebUpdateChecks } from './features/specs/webUpdate.mjs';
 
 const STEPS = [
   ['account.mjs — account and billing', runAccountAndBillingChecks],
@@ -84,6 +85,7 @@ const STEPS = [
   ['sfu.mjs — SFU token minting', runSfuChecks],
   ['welcome.mjs — server welcome screen', runWelcomeChecks],
   ['stageQueue.mjs — ordered stage speaker queue', runStageQueueChecks],
+  ['webUpdate.mjs — web update manifest for open apps', runWebUpdateChecks],
 ];
 
 function stopAt(step, error) {

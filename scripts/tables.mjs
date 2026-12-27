@@ -37,6 +37,8 @@ export const TABLES = Object.freeze([
   'dm_invite_links',
   'dm_members',
   'dm_messages',
+  'dm_call_sessions',
+  'dm_call_joins',
   'dm_missed_calls',
   'dm_notify_prefs',
   'dm_reads',

@@ -100,9 +100,85 @@ fn mark_call_answered(room_id: &str, user_id: &str) {
     }
 }
 
+/// Records who joined a DM or group call so other machines can tell an
+/// answered call from an unanswered ring. The first person in an empty room
+/// starts a new call and moves the session start forward; joins at or after
+/// that time prove the call was answered. Old joins stay behind the new start
+/// time, so a rejoin never wipes proof of an answered call.
+async fn note_dm_call_join(
+    pool: &PgPool,
+    room_id: &str,
+    user_id: &str,
+    joined_at: u64,
+    first: bool,
+) {
+    let result: Result<(), sqlx::Error> = if first {
+        async {
+            let mut tx = pool.begin().await?;
+            sqlx::query(
+                "INSERT INTO dm_call_sessions (room_id, caller_id, started_at) VALUES ($1, $2, $3)
+                 ON CONFLICT (room_id) DO UPDATE SET caller_id = EXCLUDED.caller_id, started_at = EXCLUDED.started_at",
+            )
+            .bind(room_id)
+            .bind(user_id)
+            .bind(joined_at as i64)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO dm_call_joins (room_id, user_id, joined_at) VALUES ($1, $2, $3)
+                 ON CONFLICT (room_id, user_id) DO UPDATE SET joined_at = EXCLUDED.joined_at",
+            )
+            .bind(room_id)
+            .bind(user_id)
+            .bind(joined_at as i64)
+            .execute(&mut *tx)
+            .await?;
+            tx.commit().await
+        }
+        .await
+    } else {
+        sqlx::query(
+            "INSERT INTO dm_call_joins (room_id, user_id, joined_at) VALUES ($1, $2, $3)
+             ON CONFLICT (room_id, user_id) DO UPDATE SET joined_at = EXCLUDED.joined_at",
+        )
+        .bind(room_id)
+        .bind(user_id)
+        .bind(joined_at as i64)
+        .execute(pool)
+        .await
+        .map(|_| ())
+    };
+    if let Err(error) = result {
+        tracing::warn!(%error, "call join record failed");
+    }
+}
+
+/// Targets that have not joined this call yet. Joined targets answered it.
+async fn unanswered_targets(pool: &PgPool, room_id: &str, targets: &[String]) -> Vec<String> {
+    if targets.is_empty() {
+        return Vec::new();
+    }
+    let joined: Vec<String> = sqlx::query_scalar(
+        "SELECT j.user_id FROM dm_call_joins j
+           JOIN dm_call_sessions s ON s.room_id = j.room_id
+          WHERE j.room_id = $1 AND j.user_id = ANY($2::text[]) AND j.joined_at >= s.started_at",
+    )
+    .bind(room_id)
+    .bind(targets)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default();
+    targets
+        .iter()
+        .filter(|id| !joined.contains(id))
+        .cloned()
+        .collect()
+}
+
 /// Stores one missed-call row for each target not already recorded since the
 /// call started, then tells that person. Dedupe stops decline, cancel and the
-/// 30 second timeout from writing the same missed call twice.
+/// 30 second timeout from writing the same missed call twice. A target who
+/// joined this call answered it, so no missed-call row is written for them.
 async fn record_missed_calls(
     pool: &PgPool,
     hub: &Hub,
@@ -146,6 +222,7 @@ async fn record_missed_calls(
         }
     };
     let mut recorded: Vec<(String, String)> = Vec::new();
+    let room_id = format!("dm:{}", dm.id);
     for target_id in &wanted {
         if !member_set.contains(target_id) {
             continue;
@@ -157,6 +234,20 @@ async fn record_missed_calls(
             .await
         {
             tracing::warn!(%error, "missed call lock failed");
+            continue;
+        }
+        let joined: Option<i32> = sqlx::query_scalar(
+            "SELECT 1 FROM dm_call_joins j
+               JOIN dm_call_sessions s ON s.room_id = j.room_id
+              WHERE j.room_id = $1 AND j.user_id = $2 AND j.joined_at >= s.started_at
+              LIMIT 1",
+        )
+        .bind(&room_id)
+        .bind(target_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .unwrap_or(None);
+        if joined.is_some() {
             continue;
         }
         if since > 0 {
@@ -248,16 +339,32 @@ async fn cancel_ring_on_leave(
         }
         (entry.targets, entry.since)
     } else {
-        // Another machine may hold the timer after a reconnect. Only a direct
-        // call with the caller alone is safe to record here.
+        // Another machine may hold the timer after a reconnect. The shared
+        // session names the caller, so a callee who leaves last is not
+        // mistaken for an unanswered caller.
         if dm.is_group || present.iter().any(|id| id != &caller.id) {
             return;
         }
-        let since = hub
-            .voice()
-            .seat(room_id, &caller.id)
-            .map(|seat| seat.joined_at)
-            .unwrap_or(0);
+        let session: Option<(String, i64)> =
+            sqlx::query_as("SELECT caller_id, started_at FROM dm_call_sessions WHERE room_id = $1")
+                .bind(room_id)
+                .fetch_optional(pool)
+                .await
+                .unwrap_or(None);
+        let Some((session_caller, started_at)) = session else {
+            return;
+        };
+        if session_caller.as_str() != caller.id.as_str() {
+            return;
+        }
+        let since = if started_at > 0 {
+            started_at as u64
+        } else {
+            hub.voice()
+                .seat(room_id, &caller.id)
+                .map(|seat| seat.joined_at)
+                .unwrap_or(0)
+        };
         (dm.other_member(&caller.id).into_iter().collect(), since)
     };
     let absent: Vec<String> = targets
@@ -1401,11 +1508,17 @@ async fn ring_call_targets(
         if absent.is_empty() {
             return;
         }
+        // A target who joined earlier answered the call. A socket drop after
+        // the answer is not a missed call and must not end it as a timeout.
+        let unanswered = unanswered_targets(&task_pool, &task_room, &absent).await;
+        if unanswered.is_empty() {
+            return;
+        }
         record_missed_calls(
             &task_pool,
             &task_hub,
             &task_dm,
-            &absent,
+            &unanswered,
             &task_caller,
             ring_joined_at,
         )
@@ -1793,6 +1906,17 @@ async fn voice_join(
     {
         return Vec::new();
     }
+    // Record the join before anyone else hears about it, so a quick hang-up or
+    // timeout on another machine already sees the shared answer proof.
+    if access.dm.is_some() {
+        let joined_at = hub
+            .voice()
+            .seat(&room_id, user_id)
+            .map(|seat| seat.joined_at)
+            .unwrap_or_else(now_ms);
+        note_dm_call_join(pool, &room_id, user_id, joined_at, existing == 0).await;
+        mark_call_answered(&room_id, user_id);
+    }
     let peers: Vec<String> = admission_members
         .iter()
         .filter(|id| id.as_str() != user_id)
@@ -1850,7 +1974,6 @@ async fn voice_join(
 
     sync_call_active(pool, hub, &room_id).await;
     if let Some(dm) = access.dm {
-        mark_call_answered(&room_id, user_id);
         let room_now = hub.voice_members_all(&room_id).await;
         let targets: Vec<String> = if dm.is_group {
             if existing == 0 {
