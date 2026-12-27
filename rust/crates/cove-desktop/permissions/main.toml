@@ -1,8 +1,10 @@
 [[permission]]
 identifier = "cove-main"
-description = "Lets the main Cove page send desktop notices and use the capture picker."
+description = "Lets the main Cove page send desktop notices, use the capture picker, and restart into a staged update."
 commands.allow = [
   "cove_notify",
   "cove_dismiss_call_notice",
   "cove_capture_picker",
+  "cove_update_state",
+  "cove_restart_update",
 ]

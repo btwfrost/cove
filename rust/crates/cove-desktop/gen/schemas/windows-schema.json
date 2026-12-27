@@ -183,10 +183,10 @@
           "markdownDescription": "Lets the local sign-in page use the sign-in and browser commands."
         },
         {
-          "description": "Lets the main Cove page send desktop notices and use the capture picker.",
+          "description": "Lets the main Cove page send desktop notices, use the capture picker, and restart into a staged update.",
           "type": "string",
           "const": "cove-main",
-          "markdownDescription": "Lets the main Cove page send desktop notices and use the capture picker."
+          "markdownDescription": "Lets the main Cove page send desktop notices, use the capture picker, and restart into a staged update."
         },
         {
           "description": "Lets a call popup use its own action command.",

@@ -123,6 +123,17 @@ assert.match(
   /restartToUpdate: function \(\)/,
   'the Rust bridge must expose restart to update to the page',
 );
+const rustMainPermissions = read('rust/crates/cove-desktop/permissions/main.toml');
+assert.match(
+  rustMainPermissions,
+  /"cove_update_state"/,
+  'the Rust main window must be allowed to read update state',
+);
+assert.match(
+  rustMainPermissions,
+  /"cove_restart_update"/,
+  'the Rust main window must be allowed to restart into the staged update',
+);
 const appTsx = read('src/App.tsx');
 assert.doesNotMatch(
   appTsx,
