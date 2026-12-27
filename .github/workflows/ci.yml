@@ -129,6 +129,9 @@ jobs:
       - name: Install the test browser
         run: npx playwright install --with-deps chromium
 
+      - name: Desktop update bar
+        run: node scripts/checks/desktop-update-bar.mjs
+
       - name: Closed-tab push notice
         run: npm run check:push-notice
 

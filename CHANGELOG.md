@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.41
+
+### Cove for Windows 1.0.41 and Cove Rust Preview 1.0.39
+
+- **Restart-only update bar hardening:** After a staged update prompts, choosing **Later** no longer causes the updater to download the same build and prompt again every hour in either app; **Check for updates** still shows the ready dialog. The Rust shell stores the staged installer path and version in one place so the bar and Restart cannot disagree. A failed Electron restart restores the ready state, and the page lets **Restart** work again after a failed attempt. Dismissing the bar also clears its bottom layout gap. The web app and Cove for Windows are 1.0.41. Cove Rust Preview is 1.0.39.
+- **Regression coverage:** A committed Playwright check now runs in Checks and confirms the ready bar shows **Restart** and `No download needed` with no download link, while the bar stays hidden before an update is ready and on older shells without the bridge.
+- **Release details:** Pending publication.
+
 ## 1.0.40
 
 ### Cove for Windows 1.0.40 and Cove Rust Preview 1.0.38

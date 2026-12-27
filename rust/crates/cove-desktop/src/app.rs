@@ -35,6 +35,11 @@ struct CallPopupEntry {
     label: String,
 }
 
+struct StagedUpdate {
+    path: PathBuf,
+    version: String,
+}
+
 /// Shared desktop state held by Tauri.
 pub struct DesktopState {
     pub config: DesktopConfig,
@@ -57,12 +62,11 @@ pub struct DesktopState {
     popup_seq: AtomicU64,
     notices: Mutex<HashMap<i32, String>>,
     next_notice_id: AtomicI32,
-    staged_installer: Arc<Mutex<Option<PathBuf>>>,
-    pub update_ready_version: Mutex<Option<String>>,
+    staged_update: Arc<Mutex<Option<StagedUpdate>>>,
 }
 
 impl DesktopState {
-    fn new(config: DesktopConfig, staged_installer: Arc<Mutex<Option<PathBuf>>>) -> Self {
+    fn new(config: DesktopConfig, staged_update: Arc<Mutex<Option<StagedUpdate>>>) -> Self {
         Self {
             config,
             quitting: AtomicBool::new(false),
@@ -84,8 +88,7 @@ impl DesktopState {
             popup_seq: AtomicU64::new(0),
             notices: Mutex::new(HashMap::new()),
             next_notice_id: AtomicI32::new(1),
-            staged_installer,
-            update_ready_version: Mutex::new(None),
+            staged_update,
         }
     }
 }
@@ -1644,10 +1647,11 @@ fn cove_update_state(app: tauri::AppHandle, window: WebviewWindow) -> Value {
     }
     let version = app
         .state::<DesktopState>()
-        .update_ready_version
+        .staged_update
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
+        .as_ref()
+        .map(|update| update.version.clone());
     json!({ "ready": version.is_some(), "version": version })
 }
 
@@ -2431,22 +2435,18 @@ fn launch_installer(path: &Path) -> Result<(), String> {
 fn restart_to_update(app: &tauri::AppHandle) -> bool {
     let state = app.state::<DesktopState>();
     let path = state
-        .staged_installer
+        .staged_update
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
+        .as_ref()
+        .map(|update| update.path.clone());
     let Some(path) = path else {
         return false;
     };
     match launch_installer(&path) {
         Ok(()) => {
             state
-                .staged_installer
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .take();
-            state
-                .update_ready_version
+                .staged_update
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .take();
@@ -2619,6 +2619,23 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
         }
     };
     log_update(&user_data, &format!("found {}", plan.version));
+    let already_staged = {
+        let state = app.state::<DesktopState>();
+        let staged = state
+            .staged_update
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        staged
+            .as_ref()
+            .is_some_and(|update| update.version == plan.version)
+    };
+    if already_staged {
+        log_update(&user_data, "update already ready");
+        if manual && prompt_restart_update(app, &plan.version) {
+            let _ = restart_to_update(app);
+        }
+        return;
+    }
     log_update(&user_data, "downloading 0%");
     let bytes = match fetch_update_bytes(&plan.url) {
         Ok(bytes) => bytes,
@@ -2658,28 +2675,30 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
     {
         let state = app.state::<DesktopState>();
         *state
-            .staged_installer
+            .staged_update
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(target);
-        *state
-            .update_ready_version
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(plan.version.clone());
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(StagedUpdate {
+            path: target,
+            version: plan.version.clone(),
+        });
     }
     refresh_menus(app);
-    let choice = show_dialog(
+    if prompt_restart_update(app, &plan.version) {
+        let _ = restart_to_update(app);
+    }
+}
+
+fn prompt_restart_update(app: &tauri::AppHandle, version: &str) -> bool {
+    show_dialog(
         app,
         MessageDialogKind::Info,
         "Cove update ready",
         &format!(
             "Cove Rust Preview {} is ready. Restart Cove to use it. Your account and messages stay on the server.",
-            plan.version
+            version
         ),
         MessageDialogButtons::OkCancelCustom("Restart now".to_string(), "Later".to_string()),
-    );
-    if choice {
-        let _ = restart_to_update(app);
-    }
+    )
 }
 
 /// Checks, downloads, verifies the checksum and Tauri signature, and stages an
@@ -2754,8 +2773,8 @@ pub fn run() {
     let smoke_alert = config.options.smoke_alert();
     let startup_hidden = config.options.hidden;
     let managed_config = config.clone();
-    let staged_installer: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
-    let staged_for_state = staged_installer.clone();
+    let staged_update: Arc<Mutex<Option<StagedUpdate>>> = Arc::new(Mutex::new(None));
+    let staged_for_state = staged_update.clone();
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main(app);
@@ -2946,10 +2965,11 @@ pub fn run() {
     };
     match result {
         Ok(()) => {
-            let staged = staged_installer
+            let staged = staged_update
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .take();
+                .take()
+                .map(|update| update.path);
             if let Some(path) = staged {
                 if let Err(error) = launch_installer(&path) {
                     eprintln!("Cove installer could not start: {error}");

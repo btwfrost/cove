@@ -73,7 +73,13 @@ export async function restartDesktopToUpdate(): Promise<boolean> {
   if (restarting || !bridge?.restartToUpdate) return false;
   restarting = true;
   try {
-    if ((await bridge.restartToUpdate()) === true) return true;
+    if ((await bridge.restartToUpdate()) === true) {
+      // If the shell fails to close, let the button work again.
+      setTimeout(() => {
+        restarting = false;
+      }, 15000);
+      return true;
+    }
   } catch {
     // A failed call leaves the button ready to try again.
   }

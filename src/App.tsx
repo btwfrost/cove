@@ -65,6 +65,9 @@ export default function App() {
   const phase = useApp((state) => state.phase);
   const view = useApp((state) => state.view);
   const desktopUpdate = useDesktopUpdateReady();
+  const [closedUpdate, setClosedUpdate] = useState('');
+  const updateNotice = desktopUpdate?.latest === closedUpdate ? null : desktopUpdate;
+  const closeUpdate = () => setClosedUpdate(desktopUpdate?.latest ?? '');
   const [paletteOpen, setPaletteOpen] = useState(false);
   // A background tab still needs its badge. An open channel or conversation is
   // only "read" while this window has focus.
@@ -219,7 +222,7 @@ export default function App() {
     return (
       <>
         <AuthScreen onDone={() => void boot()} />
-        <DesktopNotice notice={desktopUpdate} />
+        <DesktopNotice notice={updateNotice} onClose={closeUpdate} />
       </>
     );
   if (publicPage === 'bots') {
@@ -248,7 +251,7 @@ export default function App() {
 
   return (
     <>
-      <Workspace desktopUpdate={desktopUpdate} />
+      <Workspace desktopUpdate={updateNotice} onCloseUpdate={closeUpdate} />
       <CallRinger />
       <PushToTalk />
       <DmCallDock />
@@ -296,9 +299,14 @@ function NoConnection({ onRetry }: { onRetry: () => void }) {
 }
 
 /** A fixed reminder when the desktop updater has a new build ready on disk. */
-function DesktopNotice({ notice }: { notice: DesktopUpdateNotice }) {
-  const [closed, setClosed] = useState('');
-  if (!notice || closed === notice.latest) return null;
+function DesktopNotice({
+  notice,
+  onClose,
+}: {
+  notice: DesktopUpdateNotice;
+  onClose: () => void;
+}) {
+  if (!notice) return null;
 
   return (
     <div
@@ -323,7 +331,7 @@ function DesktopNotice({ notice }: { notice: DesktopUpdateNotice }) {
         </button>
         <button
           type="button"
-          onClick={() => setClosed(notice.latest)}
+          onClick={onClose}
           aria-label="Close update notice"
           className="shrink-0 rounded-md p-1 text-amber-200/70 hover:bg-white/10 hover:text-amber-100"
         >
@@ -334,7 +342,13 @@ function DesktopNotice({ notice }: { notice: DesktopUpdateNotice }) {
   );
 }
 
-function Workspace({ desktopUpdate }: { desktopUpdate: DesktopUpdateNotice }) {
+function Workspace({
+  desktopUpdate,
+  onCloseUpdate,
+}: {
+  desktopUpdate: DesktopUpdateNotice;
+  onCloseUpdate: () => void;
+}) {
   const mobile = useApp((state) => state.mobile);
   const voiceChannel = useApp((state) => state.voice.channelId);
   const socketState = useApp((state) => state.socketState);
@@ -422,7 +436,7 @@ function Workspace({ desktopUpdate }: { desktopUpdate: DesktopUpdateNotice }) {
         ) : null}
       </div>
       <MobileTabs />
-      <DesktopNotice notice={desktopUpdate} />
+      <DesktopNotice notice={desktopUpdate} onClose={onCloseUpdate} />
     </div>
   );
 }

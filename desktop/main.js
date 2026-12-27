@@ -1016,11 +1016,15 @@ function registerUpdateBridge() {
   });
   ipcMain.handle('cove:restart-update', (event) => {
     if (!isMainSender(event) || !updater || !readyUpdate) return false;
+    // Clear the ready state so a double click cannot start two installers.
+    const staged = readyUpdate;
+    readyUpdate = null;
     // Let this reply reach the page, then run the silent installer and reopen.
     setTimeout(() => {
       try {
         updater.quitAndInstall(true, true);
       } catch (error) {
+        readyUpdate = staged;
         logUpdate(`restart failed: ${error.message}`);
       }
     }, 50);
@@ -1520,6 +1524,26 @@ async function checkForUpdates(showWhenCurrent) {
   if (manualCheck) return;
   manualCheck = Boolean(showWhenCurrent);
   lastUpdateCheck = Date.now();
+  if (readyUpdate && updater) {
+    if (showWhenCurrent) {
+      const info = readyUpdate;
+      const choice = dialog.showMessageBoxSync({
+        type: 'info',
+        buttons: ['Restart now', 'Later'],
+        defaultId: 0,
+        cancelId: 1,
+        title: 'Cove update ready',
+        message: `Cove for Windows ${info?.version} is ready.`,
+        detail: 'Restart Cove to use it. Your account and messages stay on the server.',
+      });
+      manualCheck = false;
+      if (choice === 0) {
+        readyUpdate = null;
+        updater.quitAndInstall(true, true);
+      }
+    }
+    return;
+  }
   if (!updater) {
     if (showWhenCurrent) {
       await dialog.showMessageBox({
