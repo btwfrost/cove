@@ -82,33 +82,32 @@ Run the signing workflow from **Actions → Release Rust desktop installer → R
 workflow**. With no signing secrets configured it exits successfully after the
 guard notice.
 
-Current releases (26 December 2026): the rolling `rust-latest` pre-release
-holds **Cove Rust Preview `1.0.36`** (`Cove-Rust-Preview-setup.exe`, 3,964,324
+Current releases (27 December 2026): the rolling `rust-latest` pre-release
+holds **Cove Rust Preview `1.0.37`** (`Cove-Rust-Preview-setup.exe`, 3,964,661
 bytes, SHA-256
-`24a7971646a8d49675f3a288f9e623b0604d3120626f1558f92987388435ce2e`,
+`9484c8ea563b71946a4c0300e27561c9748eecf22466cc9d77566f45cef7efc6`,
 `Cove-Rust-Preview-setup.exe.sig` and `latest.yml`). The versioned release is
-`rust-v1.0.36` at
-<https://github.com/btwfrost/cove/releases/tag/rust-v1.0.36>, with
-`Cove-Rust-Preview-1.0.36-setup.exe`, its `.sig` and `latest.yml`. Electron
-`v1.0.38` is a separate, non-prerelease release at
-<https://github.com/btwfrost/cove/releases/tag/v1.0.38> with
-`Cove-1.0.38-setup.exe` (122,083,683 bytes, SHA-256
-`7b8ff03caa1d1669208f3e35285f0d52e2addc858475b9a60731bc3696637fea`), its
-`.blockmap` and `latest.yml`. Publish run 51948588175 uploaded the Electron
-assets; the downloaded release copy matches the local installer byte for byte
-and the feed SHA-512. Guarded Rust release run 51948588343 passed format,
-clippy, tests, Node database/account parity, the Rust web browser check, the
-seven desktop smoke checks, signing and signature verification, then published
-`rust-v1.0.36` and updated the rolling feed. The versioned and rolling Rust
-installers are identical (3,964,324 bytes, SHA-512
-`D5EjY1BAxPaPkz6gW0xUsuzqSkOwr6jhmMumSzOW/EdC+vFPG5gmGjcpusetXRheJlLGVlKbyCLGjN00mCegzQ==`);
+`rust-v1.0.37` at
+<https://github.com/btwfrost/cove/releases/tag/rust-v1.0.37>, with
+`Cove-Rust-Preview-1.0.37-setup.exe`, its `.sig` and `latest.yml`. Electron
+`v1.0.39` is a separate, non-prerelease release at
+<https://github.com/btwfrost/cove/releases/tag/v1.0.39> with
+`Cove-1.0.39-setup.exe` (122,083,778 bytes, SHA-256
+`3bd4b5fd5861e7a3c9844c92abc67ed38917e9a5eec7fd712b61b5f68c5d037d`), its
+`.blockmap` and `latest.yml`. Publish run 52104400836 uploaded the Electron
+assets; the downloaded release copy matches the local installer and the feed
+SHA-512. Guarded Rust release run 52104400809 passed format, clippy, tests, the
+desktop smoke checks, signing and signature verification, then published
+`rust-v1.0.37` and updated the rolling feed. The versioned and rolling Rust
+installers are identical (3,964,661 bytes, SHA-512
+`aFRDNm3liAp3iGsVAnzyN9I/g1hzfOlvIxnSP4VLait5HraVL8EZ9VmYWS4wIewC92GAQ4S6kinB4r/t9fd1JQ==`);
 both `latest.yml` files match the downloaded installer size and SHA-512, and
 both `.sig` files were verified against the repository public key with the
-signed file name and version 1.0.36. `releases/latest` is Electron `v1.0.38`.
+signed file name and version 1.0.37. `releases/latest` is Electron `v1.0.39`.
 Since the default download switch on 27 December 2026, `/download/windows` and
 `/download/rust` serve the rolling Rust Preview installer; the standard app is
 at `/download/standard` and `/download/electron`. `/api/config` reports
-`desktopVersion: "1.0.38"` and `rustDesktopVersion: "1.0.36"`. Windows
+`desktopVersion: "1.0.39"` and `rustDesktopVersion: "1.0.37"`. Windows
 Authenticode is not configured (`NotSigned`) for either installer.
 
 On 26 December 2026, installed published `1.0.33` used `--smoke-update-apply`
