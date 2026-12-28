@@ -1154,6 +1154,7 @@ async fn category_channel_and_override_routes_follow_node_rules() {
             "topic": "",
             "categoryId": category_id,
             "forumTags": [],
+            "position": 3,
         })
     );
     let chat_id = json["channel"]["id"].as_str().unwrap().to_string();

@@ -483,6 +483,7 @@ async fn appearance_and_server_layout_validate_and_store() {
         json,
         json!({"appearance": {
             "theme": "aurora",
+            "icon": null,
             "customUrl": "https://example.com/Backdrop?x=1",
             "dim": 39,
         }})
@@ -494,7 +495,7 @@ async fn appearance_and_server_layout_validate_and_store() {
         .expect("stored appearance");
     assert_eq!(
         stored.as_deref(),
-        Some(r#"{"theme":"aurora","customUrl":"https://example.com/Backdrop?x=1","dim":39}"#)
+        Some(r#"{"theme":"aurora","icon":null,"customUrl":"https://example.com/Backdrop?x=1","dim":39}"#)
     );
 
     let media_url = format!("/api/media/{}", Uuid::new_v4());
@@ -514,7 +515,7 @@ async fn appearance_and_server_layout_validate_and_store() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         json["appearance"],
-        json!({"theme": "midnight", "customUrl": media_url, "dim": 42})
+        json!({"theme": "midnight", "icon": null, "customUrl": media_url, "dim": 42})
     );
     let (status, json) = put(
         state.clone(),
@@ -526,7 +527,7 @@ async fn appearance_and_server_layout_validate_and_store() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         json["appearance"],
-        json!({"theme": "space", "customUrl": "", "dim": 0})
+        json!({"theme": "space", "icon": null, "customUrl": "", "dim": 0})
     );
     let (status, json) = put(
         state.clone(),
