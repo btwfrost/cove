@@ -83,34 +83,45 @@ workflow**. With no signing secrets configured it exits successfully after the
 guard notice.
 
 Current releases (28 December 2026): the rolling `rust-latest` pre-release
-holds **Cove Rust Preview `1.0.42`** (`Cove-Rust-Preview-setup.exe`, 3,935,643
+holds **Cove Rust Preview `1.0.43`** (`Cove-Rust-Preview-setup.exe`, 3,912,408
 bytes, SHA-256
-`4273682e5e4e59024aeec612ed92b7d9f048ff133c02d8b140cb11df9b8b0e5a`,
+`a5d5b0f1aae53bbfad1b7b850036454630b438049ef200eb3da18b7d5ea81067`,
 `Cove-Rust-Preview-setup.exe.sig` and `latest.yml`). The versioned release is
-`rust-v1.0.42` at
-<https://github.com/btwfrost/cove/releases/tag/rust-v1.0.42>, with
-`Cove-Rust-Preview-1.0.42-setup.exe`, its `.sig` and `latest.yml`. Electron
-`v1.0.43` is a separate, non-prerelease release at
-<https://github.com/btwfrost/cove/releases/tag/v1.0.43> with
-`Cove-1.0.43-setup.exe` (121,875,740 bytes, SHA-256
-`129d12cbde5e8099047a7c0e67f660411415e330c12bd7cc0a7b7979c8232274`), its
-`.blockmap` and `latest.yml`. Publish run 52225166686 uploaded the Electron
-assets; the downloaded release copy matches the local installer and the feed
-SHA-512. Guarded Rust release run 52225166714 passed format, clippy, tests, the
-desktop smoke checks, signing and signature verification, then published
-`rust-v1.0.42` and updated the rolling feed. The versioned and rolling Rust
-installers are identical (3,935,643 bytes, SHA-512
-`9HnBNBLfaPGutUhj7ieeeSSA+CsCEc+9mS2dYd5Ehqyq0YYGlE2Jt8RlM5Rr0wC82pZaHZVGgLyxvEsKOpqADA==`);
+`rust-v1.0.43` at
+<https://github.com/btwfrost/cove/releases/tag/rust-v1.0.43>, with
+`Cove-Rust-Preview-1.0.43-setup.exe`, its `.sig` and `latest.yml`. Electron
+`v1.0.44` is a separate, non-prerelease release at
+<https://github.com/btwfrost/cove/releases/tag/v1.0.44> with
+`Cove-1.0.44-setup.exe` (121,896,532 bytes, SHA-256
+`16cfbc71ef354fb2eedecbd492e4202937b2c05300299fabf1841e75d456e941`), its
+`.blockmap` and `latest.yml`. Publish run 52238259320 uploaded the Electron
+assets; the downloaded release copy matches the local installer, blockmap and
+latest.yml, and the feed SHA-512
+`ooiMv2dyffq2f4w2vFAWewFNclb031LH7ih/lqMLflVhBZ1tqyEuIA6mr7J3TBoA8IlWhTQ0ol8qBktB2Wc6Ig==`.
+Guarded Rust release run 52238259133 passed format, clippy, tests, the desktop
+smoke checks, signing and signature verification, then published `rust-v1.0.43`
+and updated the rolling feed. The versioned and rolling Rust installers are
+identical (3,912,408 bytes, SHA-512
+`WqdeOcLBb36Shl9ua+LYy7vmk2i3ziA52Dj3H0GsQfvbF4qJtJuCnLkABwLcAp+uF1UPsfQ4IOJbzeHJ+bwxcg==`);
 both `latest.yml` files match the downloaded installer size and SHA-512, and
 both `.sig` files were verified against the repository public key with the
-signed file name and version 1.0.42. `releases/latest` is Electron `v1.0.43`.
+signed file name and version 1.0.43. `releases/latest` is Electron `v1.0.44`.
 Since the default download switch on 27 December 2026, `/download/windows` and
 `/download/rust` serve the rolling Rust Preview installer; the standard app is
 at `/download/standard` and `/download/electron`. `/api/config` reports
-`desktopVersion: "1.0.43"` and `rustDesktopVersion: "1.0.42"`. Checks run
-52227061955 (second attempt) and Self-host check run 52227061904 passed on the
-final code commit. Windows Authenticode is not configured (`NotSigned`) for
-either installer.
+`desktopVersion: "1.0.44"` and `rustDesktopVersion: "1.0.43"`. Checks run
+52238203421 passed after a rerun of the Rust web browser job; Self-host check
+run 52238203369 passed on the tagged code commit. Windows Authenticode is not
+configured (`NotSigned`) for either installer.
+
+Installed Cove `1.0.44` and Cove Rust Preview `1.0.43` were tested on 28
+December 2026. Window-visible launch time was measured on warm copied profiles:
+Cove for Windows showed its main window in 495–777 ms (was 1,076–1,147 ms for
+`1.0.43`), and Cove Rust Preview showed its main window in 1,720–1,888 ms (was
+1,860–1,984 ms for `1.0.42`). Both installed apps opened signed in, showed the
+sign-in window with a fresh profile, started hidden with a live session, and
+Cove for Windows closed to the tray without exiting and came back on a second
+launch.
 
 On 26 December 2026, installed published `1.0.33` used `--smoke-update-apply`
 with the default production feed to download and verify the signed `1.0.34`
