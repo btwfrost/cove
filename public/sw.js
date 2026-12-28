@@ -161,11 +161,6 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  if (/\.(?:js|css|png|webp|svg|ico)$/.test(url.pathname)) {
-    event.respondWith(assetFromNetwork(request, ASSET_CACHE));
-    return;
-  }
-
   if (request.mode === 'navigate') {
     event.respondWith(pageFromNetwork(request));
   }
