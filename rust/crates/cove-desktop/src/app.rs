@@ -1317,18 +1317,25 @@ async fn session_state(app: &tauri::AppHandle, config: &DesktopConfig) -> String
     let Ok(site_url) = url::Url::parse(&format!("{}/", config.site)) else {
         return "missing".to_string();
     };
+    // WebView2 fills the cookie jar shortly after a window opens. Check at
+    // once and poll every 40 ms: a signed-in launch goes on as soon as the
+    // cookie appears, while a signed-out launch still waits the same 200 ms
+    // before it decides the cookie is missing.
+    let started = Instant::now();
     let mut cookies = Vec::new();
-    for attempt in 0..5 {
+    loop {
         match main.cookies_for_url(site_url.clone()) {
             Ok(list) => {
+                let has_session = list.iter().any(|cookie| cookie.name() == COOKIE_NAME);
                 cookies = list;
-                break;
+                if has_session || started.elapsed() >= Duration::from_millis(200) {
+                    break;
+                }
             }
-            Err(_) if attempt < 4 => {
-                tokio::time::sleep(Duration::from_millis(150)).await;
-            }
+            Err(_) if started.elapsed() < Duration::from_millis(750) => {}
             Err(_) => break,
         }
+        tokio::time::sleep(Duration::from_millis(40)).await;
     }
     let token = cookies
         .iter()
@@ -1415,8 +1422,6 @@ fn spawn_hidden_retry(app: tauri::AppHandle) {
 async fn startup_window_flow(app: tauri::AppHandle, hidden: bool) {
     let config = app.state::<DesktopState>().config.clone();
     let smoke = config.options.smoke;
-    // WebView2 loads the persisted cookie jar shortly after the window opens.
-    tokio::time::sleep(Duration::from_millis(200)).await;
     let session = session_state(&app, &config).await;
     if smoke {
         match session.as_str() {
@@ -3006,14 +3011,15 @@ pub fn run() {
             if !smoke && !smoke_call && packaged() {
                 ensure_default_startup(&current_exe(), &user_data_dir(&handle));
             }
-            if !smoke && !smoke_call {
-                if let Err(error) = setup_tray(app) {
-                    log_failure(&handle, "tray is unavailable", &error.to_string());
-                }
-            }
             if !smoke && !startup_hidden {
                 if let Err(error) = create_splash(&handle) {
                     log_failure(&handle, "splash failed", &error);
+                }
+            }
+            // The tray exists before the main page can call its icon command.
+            if !smoke && !smoke_call {
+                if let Err(error) = setup_tray(app) {
+                    log_failure(&handle, "tray is unavailable", &error.to_string());
                 }
             }
             // Smoke must show the shell window so WebView2 delivers its

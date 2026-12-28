@@ -63,6 +63,19 @@ assert.match(
 assert.match(main, /ipcMain\.handle\('cove:tray-icon'/, 'the Windows app must accept a tray icon theme');
 assert.match(main, /function trayIconImage\(theme\)/, 'the Windows tray icon must come from theme files');
 assert.match(main, /win\.setIcon\(image\)/, 'the Windows taskbar icon must follow the chosen icon theme');
+assert.match(main, /function startLaunchProbe\(\)/, 'launch must check the session in parallel');
+assert.match(
+  main,
+  /createMainWindow\(hidden, !hidden\)/,
+  'launch must load the app window while the session check runs',
+);
+assert.match(main, /function confirmPendingMain\(\)/, 'launch must reveal the app when the session is live');
+assert.match(main, /function discardPendingMain\(\)/, 'launch must drop the app window if the session is missing');
+assert.match(
+  main,
+  /if \(mainPendingSession\) return;/,
+  'tray and second-instance clicks must not reveal a pending launch early',
+);
 assert.doesNotMatch(main, /displayBalloon/, 'closing to the tray must not show a balloon each time');
 const desktopImages = fs.existsSync(path.join(root, 'desktop/build/tray/midnight.png'));
 assert.ok(desktopImages, 'the Windows tray icon themes must be built');
@@ -145,6 +158,16 @@ assert.match(
   rustApp,
   /A staged update is already verified on disk/,
   'Rust must reveal a staged update before any network check',
+);
+assert.match(
+  rustApp,
+  /has_session \|\| started\.elapsed\(\) >= Duration::from_millis\(200\)/,
+  'Rust launch must read the session cookie as soon as it is ready',
+);
+assert.doesNotMatch(
+  rustApp,
+  /sleep\(Duration::from_millis\(200\)\)\.await;\s*let session =/,
+  'Rust launch must not wait a fixed 200 ms before the session check',
 );
 assert.match(
   rustApp,

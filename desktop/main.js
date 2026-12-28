@@ -88,6 +88,10 @@ let mainWindow = null;
 let loginWindow = null;
 let splashWindow = null;
 let tray = null;
+// The launch path can load the app window while /api/me is still in flight.
+// The window stays hidden until the session is confirmed live.
+let mainPendingSession = false;
+let mainReadyToShow = false;
 let splashOpenedAt = 0;
 let updater = null;
 let readyUpdate = null; // { version } once the update is downloaded and ready
@@ -407,8 +411,7 @@ async function storedSessionToken() {
  * sign-in. Tell apart a live session, a dead cookie and a network failure so
  * hidden startup can still load the app and reconnect when the line returns.
  */
-async function sessionState() {
-  const token = await storedSessionToken();
+async function sessionStateForToken(token) {
   if (!token) return 'missing';
   try {
     const reply = await requestJson('/api/me', { method: 'GET', token, timeout: 8000 });
@@ -423,6 +426,17 @@ async function sessionState() {
   } catch {
     return 'offline';
   }
+}
+
+async function sessionState() {
+  return sessionStateForToken(await storedSessionToken());
+}
+
+/** Reads the local cookie first, then starts the session check in the background. */
+async function startLaunchProbe() {
+  const token = await storedSessionToken();
+  if (!token) return { hasToken: false, state: Promise.resolve('missing') };
+  return { hasToken: true, state: sessionStateForToken(token) };
 }
 
 async function hasLiveSession() {
@@ -1318,11 +1332,13 @@ function createSplash() {
   });
 }
 
-function createMainWindow(hidden = false) {
+function createMainWindow(hidden = false, pendingSession = false) {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.focus();
     return;
   }
+  mainPendingSession = pendingSession;
+  mainReadyToShow = false;
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 832,
@@ -1398,17 +1414,16 @@ function createMainWindow(hidden = false) {
     console.error(`[cove] renderer stopped: ${details.reason}`);
   });
 
+  const readyWindow = mainWindow;
   mainWindow.once('ready-to-show', () => {
     const wait = Math.max(0, splashOpenedAt ? SPLASH_MIN_MS - (Date.now() - splashOpenedAt) : 0);
     setTimeout(() => {
-      if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
-      if (!SMOKE && !hidden && mainWindow) {
-        mainWindow.show();
-        mainWindow.focus();
+      if (!readyWindow || readyWindow.isDestroyed() || mainWindow !== readyWindow) return;
+      if (mainPendingSession) {
+        mainReadyToShow = true;
+        return;
       }
-      // The app is visible, so the sign-in window has done its job.
-      if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close();
-      switchingToApp = false;
+      revealMainWindow(!hidden);
     }, wait);
   });
 
@@ -1426,6 +1441,8 @@ function createMainWindow(hidden = false) {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+    mainPendingSession = false;
+    mainReadyToShow = false;
   });
 
   // Coming back to the app after an hour is a good moment to look for a build.
@@ -1442,12 +1459,40 @@ function createMainWindow(hidden = false) {
   // If the page never finishes loading, do not leave the user on the splash
   // forever: show the window so the browser error page is visible.
   setTimeout(() => {
+    if (mainWindow !== readyWindow || !readyWindow || readyWindow.isDestroyed()) return;
     if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
-    if (!SMOKE && !hidden && mainWindow && !mainWindow.isVisible()) {
-      mainWindow.show();
-      mainWindow.focus();
+    if (!SMOKE && !hidden && !mainPendingSession && !readyWindow.isVisible()) {
+      readyWindow.show();
+      readyWindow.focus();
     }
   }, 20_000);
+}
+
+/** Shows the main window and retires the splash and sign-in window. */
+function revealMainWindow(show = true) {
+  if (splashWindow && !splashWindow.isDestroyed()) splashWindow.close();
+  if (!SMOKE && show && !mainPendingSession && mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.show();
+    mainWindow.focus();
+  }
+  // The app is visible, so the sign-in window has done its job.
+  if (loginWindow && !loginWindow.isDestroyed()) loginWindow.close();
+  switchingToApp = false;
+}
+
+function confirmPendingMain() {
+  if (!mainPendingSession) return;
+  mainPendingSession = false;
+  if (mainReadyToShow) {
+    mainReadyToShow = false;
+    revealMainWindow(true);
+  }
+}
+
+function discardPendingMain() {
+  mainPendingSession = false;
+  mainReadyToShow = false;
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
 }
 
 // Microphone and notices for Cove, nothing else.
@@ -1628,6 +1673,9 @@ async function checkForUpdates(showWhenCurrent) {
 
 function showMainWindow() {
   if (mainWindow && !mainWindow.isDestroyed()) {
+    // While the session is checked, the launch path shows the window itself
+    // only if the session is live. A tray click or second launch waits.
+    if (mainPendingSession) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
     mainWindow.show();
     mainWindow.focus();
@@ -1752,11 +1800,24 @@ function buildMenu() {
 /**
  * Signed in already? Then the app. Otherwise the local sign-in page. A fresh
  * build machine has no cookie, so a smoke run still lands on the sign-in page.
+ * With a saved cookie, the app window loads while /api/me runs, then appears
+ * as soon as the session is confirmed live.
  */
-async function openFirstWindow(hidden = false) {
-  const state = await sessionState();
-  if (state === 'live' || (hidden && state === 'offline')) createMainWindow(hidden);
-  else if (!hidden) createLoginWindow();
+async function openFirstWindow(hidden = false, launch = null) {
+  const probe = await (launch ?? startLaunchProbe());
+  if (!probe.hasToken) {
+    if (!hidden) createLoginWindow();
+    return;
+  }
+  createMainWindow(hidden, !hidden);
+  const state = await probe.state;
+  if (state === 'live') {
+    confirmPendingMain();
+    return;
+  }
+  if (hidden && state === 'offline') return;
+  discardPendingMain();
+  if (!hidden) createLoginWindow();
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -1783,6 +1844,8 @@ if (!gotLock) {
       else await runCallPopupSmoke();
       return;
     }
+    // Start the session check at once so it overlaps tray and menu setup.
+    const launch = startLaunchProbe();
     if (!SMOKE) ensureDefaultStartup();
     buildMenu();
     await createTray();
@@ -1794,7 +1857,7 @@ if (!gotLock) {
     registerTrayBridge();
 
     if (!SMOKE && !START_HIDDEN) createSplash();
-    void openFirstWindow(START_HIDDEN);
+    void openFirstWindow(START_HIDDEN, launch);
 
     if (!SMOKE) {
       // Quiet check just after start, then every hour while the app stays open.

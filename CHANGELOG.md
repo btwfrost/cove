@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.44
+
+### Cove for Windows 1.0.44 and Cove Rust Preview 1.0.43
+
+- **Faster launch in both Windows apps:** Cove for Windows now starts the session check at once and loads the app window while that check runs, so a signed-in start does not wait for the network before the window starts loading. Cove Rust Preview no longer waits a fixed 200 ms before reading its session cookie; it checks as soon as WebView2 is ready. The web shell stays cache-first for hashed assets, and phones skip heavy blur and long transitions.
+- **One clear update flow:** A staged update shows one Restart bar in the app and on the local sign-in page. A manual **Check for updates** brings a dismissed bar back instead of opening a second native dialog. Background downloads stay silent, and no download button appears at the bottom.
+- **Tray icon follows Appearance:** The **App and tray icon** setting now changes the tray and taskbar icon live in both apps and remembers the choice for the next launch.
+- **Quiet close to tray:** Closing either app to the tray no longer shows a balloon or notification each time.
+- **Signed-out pages match the app:** The sign-in windows, landing page and public pages use the same carbon, amber and cyan style as the Vanguard app, with readable buttons and visible keyboard focus rings.
+- The web app and Cove for Windows are 1.0.44. Cove Rust Preview is 1.0.43.
+
 ## 1.0.43
 
 ### Cove for Windows 1.0.43 and Cove Rust Preview 1.0.42
