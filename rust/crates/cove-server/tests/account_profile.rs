@@ -495,7 +495,9 @@ async fn appearance_and_server_layout_validate_and_store() {
         .expect("stored appearance");
     assert_eq!(
         stored.as_deref(),
-        Some(r#"{"theme":"aurora","icon":null,"customUrl":"https://example.com/Backdrop?x=1","dim":39}"#)
+        Some(
+            r#"{"theme":"aurora","icon":null,"customUrl":"https://example.com/Backdrop?x=1","dim":39}"#
+        )
     );
 
     let media_url = format!("/api/media/{}", Uuid::new_v4());
