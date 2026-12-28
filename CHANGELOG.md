@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.43
+
+### Cove for Windows 1.0.43 and Cove Rust Preview 1.0.42
+
+- **App icon themes in Appearance:** A new **App icon** picker offers **Match theme** plus ten icon colour palettes (Vanguard, Deep space, Aurora, Sunset, Ocean, Ember, Forest, Candy, Mono and Glass). The picked colours repaint the Cove mark in the app and the browser-tab favicon at once, and the choice follows the account on the web, the Windows app and a phone. **Match theme** returns the mark to the selected theme colours. Older accounts start on **Match theme**.
+- **Drag to arrange channels, categories and servers:** Channel rows can be dragged above or below another channel of the same type in a category or loose group, and category headers can be dragged to reorder folders. A channel dropped on another type of channel in a different folder moves into that folder at the end of its own type group; same-type rows show the insert line. Both orders save on the server and stay after a refresh. Moving a channel into a category, dragging a server onto another server or folder, drag reordering inside a folder and rail slot moves keep working. The Node and Rust servers accept and return channel positions with the same integer-only validation. Cove Rust Preview now turns off the WebView2 native file-drop handler on its main window, so HTML5 drags reach the page on Windows; this fixes server rail, folder and channel dragging in Rust Preview.
+- **Refreshed site images and palette:** The landing page desktop, small and phone screenshots and the social card now show the Vanguard UI with a fuller channel list and four people online. The Node site and the Rust self-host site both use the Vanguard carbon, signal-amber and electric-cyan colours, with dark text on amber buttons; the landing page and public pages share the same palette. Landing image links use `?v=3` and social card links use `?v=2` so caches fetch the new pictures.
+- The web app and Cove for Windows are 1.0.43. Cove Rust Preview is 1.0.42.
+
 ## 1.0.42
 
 ### Cove for Windows 1.0.42 and Cove Rust Preview 1.0.41

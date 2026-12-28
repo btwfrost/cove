@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { DragEvent, ReactNode } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -12,10 +12,14 @@ import {
 } from 'lucide-react';
 import { openModal } from '../../lib/store';
 import { useContextMenu, longPress, type MenuEntry } from '../contextMenu';
-import type { Guild } from '../../lib/types';
+import type { Channel, Guild } from '../../lib/types';
 import {
+  endChannelDrag,
+  startCategoryDrag,
   startChannelDrag,
   useCategoryDrop,
+  useCategoryMoveDrop,
+  useChannelDrop,
   useCollapsedFolders,
 } from './channelState';
 import { ForumChannelItem, TextChannelItem, VoiceChannelItem } from './channelItems';
@@ -77,6 +81,7 @@ function CategoryBlock({
 }) {
   const menu = useContextMenu();
   const drop = useCategoryDrop(guildId, categoryId);
+  const moveDrop = useCategoryMoveDrop(guildId, categoryId);
   const entries: MenuEntry[] = canManage
     ? [
         {
@@ -128,11 +133,37 @@ function CategoryBlock({
   return (
     <div
       {...drop.dragProps}
-      className={`mb-3 rounded-[4px] transition ${drop.over ? 'bg-tide-500/10' : ''}`}
+      onDragOver={(event) => {
+        if (!moveDrop.dragProps.onDragOver(event)) drop.dragProps.onDragOver(event);
+      }}
+      onDragLeave={(event) => {
+        moveDrop.dragProps.onDragLeave(event);
+        drop.dragProps.onDragLeave(event);
+      }}
+      onDrop={(event) => {
+        if (!moveDrop.dragProps.onDrop(event)) drop.dragProps.onDrop(event);
+      }}
+      className={`relative mb-3 rounded-[4px] transition ${drop.over ? 'bg-tide-500/10' : ''}`}
     >
+      {moveDrop.edge ? (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-0 h-0.5 rounded-full bg-tide-400 ${
+            moveDrop.edge === 'before' ? '-top-1' : '-bottom-1'
+          }`}
+        />
+      ) : null}
       <div
         role="button"
         tabIndex={0}
+        data-category-id={categoryId}
+        {...(canManage
+          ? {
+              draggable: true,
+              onDragStart: (event: DragEvent) => startCategoryDrag(event, categoryId),
+              onDragEnd: () => moveDrop.clear(),
+            }
+          : {})}
         onClick={onToggle}
         onKeyDown={(event) => {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -179,15 +210,43 @@ function CategoryBlock({
   );
 }
 
-function draggableChannel(channel: { id: string }, content: ReactNode) {
+function DraggableChannel({
+  guildId,
+  channel,
+  canManage,
+  children,
+}: {
+  guildId: string;
+  channel: Channel;
+  canManage: boolean;
+  children: ReactNode;
+}) {
+  const drop = useChannelDrop(guildId, channel);
   return (
     <div
-      key={channel.id}
-      draggable
-      onDragStart={(event) => startChannelDrag(event, channel.id)}
-      className="cursor-grab active:cursor-grabbing"
+      data-channel-id={channel.id}
+      draggable={canManage}
+      onDragStart={canManage ? (event) => startChannelDrag(event, channel) : undefined}
+      onDragEnd={
+        canManage
+          ? () => {
+              endChannelDrag();
+              drop.clear();
+            }
+          : undefined
+      }
+      {...(canManage ? drop.dragProps : {})}
+      className={`relative ${canManage ? 'cursor-grab active:cursor-grabbing' : ''}`}
     >
-      {content}
+      {drop.over ? (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-tide-400 ${
+            drop.over === 'before' ? '-top-[2px]' : '-bottom-[2px]'
+          }`}
+        />
+      ) : null}
+      {children}
     </div>
   );
 }
@@ -196,7 +255,9 @@ function draggableChannel(channel: { id: string }, content: ReactNode) {
 export function ChannelList({ guild, canManage }: { guild: Guild; canManage: boolean }) {
   const { closed, toggle } = useCollapsedFolders(guild.id);
   const categories = [...(guild.categories ?? [])].sort((a, b) => a.position - b.position);
-  const loose = guild.channels.filter((channel) => !channel.categoryId);
+  const loose = guild.channels
+    .filter((channel) => !channel.categoryId)
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
   const looseText = loose.filter((channel) => channel.type === 'text');
   const looseForum = loose.filter((channel) => channel.type === 'forum');
   const looseVoice = loose.filter((channel) => channel.type === 'voice');
@@ -220,12 +281,16 @@ export function ChannelList({ guild, canManage }: { guild: Guild; canManage: boo
             }
             empty="No text channels yet."
           >
-            {looseText.map((channel) =>
-              draggableChannel(
-                channel,
-                <TextChannelItem guildId={guild.id} channelId={channel.id} />,
-              ),
-            )}
+            {looseText.map((channel) => (
+              <DraggableChannel
+                key={channel.id}
+                guildId={guild.id}
+                channel={channel}
+                canManage={canManage}
+              >
+                <TextChannelItem guildId={guild.id} channelId={channel.id} />
+              </DraggableChannel>
+            ))}
           </ChannelGroup>
 
           <ChannelGroup
@@ -235,12 +300,16 @@ export function ChannelList({ guild, canManage }: { guild: Guild; canManage: boo
             }
             empty="No forums yet."
           >
-            {looseForum.map((channel) =>
-              draggableChannel(
-                channel,
-                <ForumChannelItem guildId={guild.id} channelId={channel.id} />,
-              ),
-            )}
+            {looseForum.map((channel) => (
+              <DraggableChannel
+                key={channel.id}
+                guildId={guild.id}
+                channel={channel}
+                canManage={canManage}
+              >
+                <ForumChannelItem guildId={guild.id} channelId={channel.id} />
+              </DraggableChannel>
+            ))}
           </ChannelGroup>
 
           <ChannelGroup
@@ -250,12 +319,16 @@ export function ChannelList({ guild, canManage }: { guild: Guild; canManage: boo
             }
             empty="No voice channels yet."
           >
-            {looseVoice.map((channel) =>
-              draggableChannel(
-                channel,
-                <VoiceChannelItem guildId={guild.id} channelId={channel.id} />,
-              ),
-            )}
+            {looseVoice.map((channel) => (
+              <DraggableChannel
+                key={channel.id}
+                guildId={guild.id}
+                channel={channel}
+                canManage={canManage}
+              >
+                <VoiceChannelItem guildId={guild.id} channelId={channel.id} />
+              </DraggableChannel>
+            ))}
           </ChannelGroup>
 
           <ChannelGroup
@@ -265,12 +338,16 @@ export function ChannelList({ guild, canManage }: { guild: Guild; canManage: boo
             }
             empty="No stage channels yet."
           >
-            {looseStage.map((channel) =>
-              draggableChannel(
-                channel,
-                <VoiceChannelItem guildId={guild.id} channelId={channel.id} />,
-              ),
-            )}
+            {looseStage.map((channel) => (
+              <DraggableChannel
+                key={channel.id}
+                guildId={guild.id}
+                channel={channel}
+                canManage={canManage}
+              >
+                <VoiceChannelItem guildId={guild.id} channelId={channel.id} />
+              </DraggableChannel>
+            ))}
           </ChannelGroup>
         </div>
       ) : null}
@@ -279,7 +356,10 @@ export function ChannelList({ guild, canManage }: { guild: Guild; canManage: boo
         const order = (type: string) => (type === 'text' ? 0 : type === 'forum' ? 1 : 2);
         const inside = guild.channels
           .filter((channel) => channel.categoryId === category.id)
-          .sort((a, b) => (a.type === b.type ? 0 : order(a.type) - order(b.type)));
+          .sort(
+            (a, b) =>
+              order(a.type) - order(b.type) || (a.position ?? 0) - (b.position ?? 0),
+          );
         return (
           <CategoryBlock
             key={category.id}
@@ -291,18 +371,22 @@ export function ChannelList({ guild, canManage }: { guild: Guild; canManage: boo
             canManage={canManage}
             empty={inside.length === 0}
           >
-            {inside.map((channel) =>
-              draggableChannel(
-                channel,
-                channel.type === 'text' ? (
+            {inside.map((channel) => (
+              <DraggableChannel
+                key={channel.id}
+                guildId={guild.id}
+                channel={channel}
+                canManage={canManage}
+              >
+                {channel.type === 'text' ? (
                   <TextChannelItem guildId={guild.id} channelId={channel.id} />
                 ) : channel.type === 'forum' ? (
                   <ForumChannelItem guildId={guild.id} channelId={channel.id} />
                 ) : (
                   <VoiceChannelItem guildId={guild.id} channelId={channel.id} />
-                ),
-              ),
-            )}
+                )}
+              </DraggableChannel>
+            ))}
           </CategoryBlock>
         );
       })}

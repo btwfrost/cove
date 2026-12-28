@@ -1696,6 +1696,7 @@ async function compareProfileFlows(nodePort, rustPort, cleanupUsernames, stamp) 
   const appearanceBody = {
     appearance: {
       theme: 'ocean',
+      icon: 'space',
       customUrl: 'https://Example.COM/Backdrop?x=1',
       dim: 42.4,
     },
@@ -1708,6 +1709,7 @@ async function compareProfileFlows(nodePort, rustPort, cleanupUsernames, stamp) 
   assert.deepEqual(appearance.rust.body, {
     appearance: {
       theme: 'ocean',
+      icon: 'space',
       customUrl: 'https://example.com/Backdrop?x=1',
       dim: 42,
     },
@@ -9648,6 +9650,35 @@ async function compareChannelFlows(nodePort, rustPort, cleanupUsernames, stamp) 
   });
   await call('channel patch unknown category', 'PATCH', channelNewPath, {
     body: { categoryId: crypto.randomUUID() },
+  });
+  const channelPosition = await call('channel patch position', 'PATCH', channelNewPath, {
+    body: { position: 7 },
+  });
+  for (const [side, ws, body] of [
+    ['Node', nodeWs, channelPosition.node.body.channel],
+    ['Rust', rustWs, channelPosition.rust.body.channel],
+  ]) {
+    const row = await client.query('SELECT position FROM channels WHERE id = $1', [ws.chatId]);
+    assert.equal(row.rows[0]?.position, 7, `${side} channel position is saved`);
+    assert.equal(body.position, 7, `${side} channel payload has its position`);
+  }
+  await call('channel patch bad position', 'PATCH', channelNewPath, {
+    body: { position: -1 },
+  });
+  await call('channel patch fraction position', 'PATCH', channelNewPath, {
+    body: { position: 1.5 },
+  });
+  await call('channel patch huge position', 'PATCH', channelNewPath, {
+    body: { position: 2147483648 },
+  });
+  await call('channel patch string position', 'PATCH', channelNewPath, {
+    body: { position: '7' },
+  });
+  await call('channel patch null position', 'PATCH', channelNewPath, {
+    body: { position: null },
+  });
+  await call('channel patch bool position', 'PATCH', channelNewPath, {
+    body: { position: true },
   });
 
   const permissionsPath = channelSuffix('generalId', '/permissions');

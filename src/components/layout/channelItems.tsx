@@ -218,7 +218,7 @@ export function TextChannelItem({ guildId, channelId }: { guildId: string; chann
       {
         kind: 'submenu',
         label: 'Move to category',
-        entries: categoryChoices(guildId, channelId, channel.categoryId ?? null, guild.categories),
+        entries: categoryChoices(guildId, channelId, guild.categories),
       },
       {
         kind: 'item',
@@ -335,7 +335,7 @@ export function ForumChannelItem({ guildId, channelId }: { guildId: string; chan
       {
         kind: 'submenu',
         label: 'Move to category',
-        entries: categoryChoices(guildId, channelId, channel.categoryId ?? null, guild.categories),
+        entries: categoryChoices(guildId, channelId, guild.categories),
       },
       {
         kind: 'item',
@@ -460,7 +460,7 @@ export function VoiceChannelItem({ guildId, channelId }: { guildId: string; chan
       {
         kind: 'submenu',
         label: 'Move to category',
-        entries: categoryChoices(guildId, channelId, channel.categoryId ?? null, guild.categories),
+        entries: categoryChoices(guildId, channelId, guild.categories),
       },
       {
         kind: 'item',

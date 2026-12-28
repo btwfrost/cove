@@ -33,7 +33,9 @@ const LIMITS = {
   // 159.6 KB for the largest file; raised to 295 total and 160 for one file.
   // The Vanguard UI reskin measured 300.1 KB total and 161.0 KB for the
   // largest file; raised to 302 total and 163 for one file.
-  totalKb: 302,
+  // The App icon picker and drag channel/category order measured 302.4 KB
+  // total and 162.6 KB for the largest file; raised to 306 total.
+  totalKb: 306,
   fileKb: 163,
 };
 

@@ -178,6 +178,7 @@ type ChannelRow = (
     Option<String>,
     Option<String>,
     Vec<String>,
+    i32,
 );
 type RoleRow = (String, String, String, i32, i32, bool);
 
@@ -211,7 +212,7 @@ pub(crate) async fn guild_payload(
     };
 
     let channel_rows: Vec<ChannelRow> = sqlx::query_as(
-        "SELECT id, name, type, topic, category_id, forum_tags
+        "SELECT id, name, type, topic, category_id, forum_tags, position
            FROM channels WHERE guild_id = $1 ORDER BY position, created_at",
     )
     .bind(guild_id)
@@ -296,6 +297,7 @@ pub(crate) async fn guild_payload(
                 "name": row.1,
                 "type": row.2,
                 "topic": row.3.clone().unwrap_or_default(),
+                "position": row.6,
                 "categoryId": row.4,
                 "forumTags": row.5,
             })

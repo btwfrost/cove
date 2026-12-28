@@ -100,8 +100,8 @@ const STYLE = `
       * { box-sizing: border-box; }
       body {
         margin: 0;
-        background: #1e1f22;
-        color: #dbdee1;
+        background: #05080e;
+        color: #d7e2ee;
         font: 16px/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       }
       a { color: #00a8fc; text-decoration: none; }
@@ -113,45 +113,45 @@ const STYLE = `
       }
       header img { width: 30px; height: 30px; }
       header .name {
-        font-weight: 650; letter-spacing: -0.01em; color: #f8fafc;
+        font-weight: 650; letter-spacing: -0.01em; color: #f7fbff;
         font-size: 1.02rem; line-height: 1;
       }
       header nav { margin-left: auto; font-size: 0.9rem; display: flex; align-items: center; gap: 0.25rem; }
       header nav a {
-        color: #9fb0c6; text-decoration: none; padding: 0.5rem 0.7rem; border-radius: 999px;
+        color: #93a4ba; text-decoration: none; padding: 0.5rem 0.7rem; border-radius: 999px;
       }
-      header nav a:hover { color: #f8fafc; background: rgba(255,255,255,0.05); }
-      header nav a.app { color: #ffffff; background: #5865f2; font-weight: 600; padding: 0.55rem 1rem; }
-      header nav a.app:hover { background: #4752c4; color: #ffffff; }
+      header nav a:hover { color: #f7fbff; background: rgba(255,255,255,0.05); }
+      header nav a.app { color: #08111b; background: #ffb020; font-weight: 600; padding: 0.55rem 1rem; }
+      header nav a.app:hover { background: #ffd45c; color: #08111b; }
       main { padding: 2.5rem 0 3rem; }
       @media (max-width: 520px) {
         header nav { gap: 0; }
         header nav a.hide-phone { display: none; }
       }
-      h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); line-height: 1.15; margin: 0 0 1rem; color: #f8fafc; }
-      h2 { font-size: 1.2rem; margin: 2rem 0 0.5rem; color: #f8fafc; }
-      p, li { color: #b5bac1; }
-      .lede { font-size: 1.1rem; color: #b5bac1; }
+      h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); line-height: 1.15; margin: 0 0 1rem; color: #f7fbff; }
+      h2 { font-size: 1.2rem; margin: 2rem 0 0.5rem; color: #f7fbff; }
+      p, li { color: #93a4ba; }
+      .lede { font-size: 1.1rem; color: #93a4ba; }
       .card {
-        border: 1px solid #3f4147; border-radius: 8px; padding: 1rem 1.25rem;
-        background: #2b2d31; margin: 1.5rem 0;
+        border: 1px solid #253447; border-radius: 8px; padding: 1rem 1.25rem;
+        background: #111a27; margin: 1.5rem 0;
       }
       footer {
-        padding: 1.5rem 0 3rem; border-top: 1px solid #3f4147;
-        font-size: 0.9rem; color: #949ba4;
+        padding: 1.5rem 0 3rem; border-top: 1px solid #253447;
+        font-size: 0.9rem; color: #7d8ea5;
       }
-      footer a { color: #949ba4; text-decoration: none; }
-      footer a:hover { color: #c9cdfb; }
+      footer a { color: #7d8ea5; text-decoration: none; }
+      footer a:hover { color: #ffe0ad; }
       footer ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
       .skip-link {
         position: absolute; left: 1rem; top: -4rem; z-index: 100;
-        background: #5865f2; color: #ffffff; padding: 0.6rem 1rem; border-radius: 6px;
+        background: #ffb020; color: #08111b; padding: 0.6rem 1rem; border-radius: 6px;
         font-weight: 600;
       }
       .skip-link:focus { top: 1rem; color: #ffffff; }
       main:focus { outline: none; }
       a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
-        outline: 2px solid #8ea0ff; outline-offset: 2px;
+        outline: 2px solid #3ee6ff; outline-offset: 2px;
       }
     `;
 
@@ -304,7 +304,7 @@ export function page({
   canonical = path,
   body,
   jsonLd,
-  image = '/og.png',
+  image = '/og.png?v=2',
   imageAlt = 'Cove, a calm chat and voice app for small groups',
   imageWidth = 1200,
   imageHeight = 630,
@@ -349,7 +349,7 @@ export function page({
     <meta name="description" content="${safeDescription}" />
     <link rel="canonical" href="${url}" />
     <meta name="robots" content="${robots}" />
-    <meta name="theme-color" content="#1e1f22" />
+    <meta name="theme-color" content="#05080e" />
     <meta property="og:site_name" content="Cove" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="${url}" />
@@ -671,7 +671,7 @@ const GUIDE_JSON_LD = JSON.stringify(
         datePublished: '2026-12-12',
         dateModified: '2026-12-27',
         inLanguage: 'en',
-        image: `${ORIGIN}/og.png`,
+        image: `${ORIGIN}/og.png?v=2`,
         mainEntityOfPage: `${ORIGIN}/discord-alternative`,
         author: { '@type': 'Organization', name: 'Cove', url: `${ORIGIN}/` },
         publisher: {
@@ -749,7 +749,7 @@ function downloadJsonLd(build) {
             'The default Windows app for Cove, built with Rust and Tauri, for a free and open source chat and voice service.',
           softwareVersion: RUST_PREVIEW.version,
           downloadUrl: `${ORIGIN}/download/windows`,
-          screenshot: `${ORIGIN}/landing-app.webp?v=2`,
+          screenshot: `${ORIGIN}/landing-app.webp?v=3`,
           license: 'https://github.com/btwfrost/cove/blob/main/LICENSE',
           codeRepository: 'https://github.com/btwfrost/cove',
           offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
@@ -764,7 +764,7 @@ function downloadJsonLd(build) {
           softwareVersion: build.version,
           downloadUrl: `${ORIGIN}/download/standard`,
           fileSize: `${build.mb}MB`,
-          screenshot: `${ORIGIN}/landing-app.webp?v=2`,
+          screenshot: `${ORIGIN}/landing-app.webp?v=3`,
           license: 'https://github.com/btwfrost/cove/blob/main/LICENSE',
           codeRepository: 'https://github.com/btwfrost/cove',
           offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },

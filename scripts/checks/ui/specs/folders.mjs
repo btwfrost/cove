@@ -40,7 +40,7 @@ async function railDrag(page, source, target, payload) {
 }
 
 export async function checkRailFolders(ctx) {
-  const { browser, owner, guild, channelUrl, channelMarker } = ctx;
+  const { browser, owner, guild, channelUrl } = ctx;
   // A Discord-style folder from a drag, renamed in the folder panel, then the
   // folder is removed and the servers reordered from the menu.
   const secondGuildResult = await api(owner.context, 'POST', '/api/guilds', {
@@ -55,7 +55,7 @@ export async function checkRailFolders(ctx) {
   note(railThirdResult.status === 201 && Boolean(railThird), 'a third server exists for the rail');
   if (secondGuild && railThird) {
     await owner.page.goto(channelUrl, { waitUntil: 'domcontentloaded' });
-    await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
+    await owner.page.getByRole('heading', { name: 'general' }).first().waitFor({ timeout: 20000 });
     const firstButton = owner.page.locator(`[data-guild-id="${guild.id}"]`);
     const secondButton = owner.page.locator(`[data-guild-id="${secondGuild.id}"]`);
     const thirdButton = owner.page.locator(`[data-guild-id="${railThird.id}"]`);
@@ -115,7 +115,7 @@ export async function checkRailFolders(ctx) {
       await folderDialog.getByLabel('Folder name').press('Enter');
       note(Boolean((await renamePut.catch(() => null))?.ok()), 'the folder name is saved', folderName);
       await owner.page.reload({ waitUntil: 'domcontentloaded' });
-      await owner.page.getByText(channelMarker).first().waitFor({ timeout: 20000 });
+      await owner.page.getByRole('heading', { name: 'general' }).first().waitFor({ timeout: 20000 });
       const renamedFolder = owner.page.getByRole('button', { name: `${folderName} folder` });
       const renamedShown = await renamedFolder
         .waitFor({ timeout: 10000 })
@@ -446,5 +446,152 @@ export async function checkRailFolders(ctx) {
     }
   } else {
     skip('rail folder checks', 'the extra servers were not made');
+  }
+
+  // Drag channels inside a category, then drag the categories themselves.
+  const categoryA = await api(owner.context, 'POST', `/api/guilds/${guild.id}/categories`, {
+    name: `Drag A ${STAMP}`,
+  });
+  const categoryB = await api(owner.context, 'POST', `/api/guilds/${guild.id}/categories`, {
+    name: `Drag B ${STAMP}`,
+  });
+  const catA = categoryA.body?.category;
+  const catB = categoryB.body?.category;
+  const alpha = await api(owner.context, 'POST', `/api/guilds/${guild.id}/channels`, {
+    name: `drag-alpha-${STAMP}`,
+    type: 'text',
+    categoryId: catA?.id,
+  });
+  const beta = await api(owner.context, 'POST', `/api/guilds/${guild.id}/channels`, {
+    name: `drag-beta-${STAMP}`,
+    type: 'text',
+    categoryId: catA?.id,
+  });
+  const gamma = await api(owner.context, 'POST', `/api/guilds/${guild.id}/channels`, {
+    name: `drag-gamma-${STAMP}`,
+    type: 'text',
+    categoryId: catB?.id,
+  });
+  const forum = await api(owner.context, 'POST', `/api/guilds/${guild.id}/channels`, {
+    name: `drag-forum-${STAMP}`,
+    type: 'forum',
+    categoryId: catA?.id,
+  });
+  const alphaChannel = alpha.body?.channel;
+  const betaChannel = beta.body?.channel;
+  const gammaChannel = gamma.body?.channel;
+  const forumChannel = forum.body?.channel;
+  note(
+    categoryA.status === 201 &&
+      categoryB.status === 201 &&
+      alpha.status === 201 &&
+      beta.status === 201 &&
+      gamma.status === 201 &&
+      forum.status === 201,
+    'two categories and four channels exist for drag sorting',
+    `${categoryA.status} ${categoryB.status} ${alpha.status} ${beta.status} ${gamma.status} ${forum.status}`,
+  );
+  if (catA && catB && alphaChannel && betaChannel && gammaChannel && forumChannel) {
+    await owner.page.goto(channelUrl, { waitUntil: 'domcontentloaded' });
+    await owner.page.getByRole('heading', { name: 'general' }).first().waitFor({ timeout: 20000 });
+    const betaItem = owner.page.locator(`[data-channel-id="${betaChannel.id}"]`);
+    const alphaItem = owner.page.locator(`[data-channel-id="${alphaChannel.id}"]`);
+    const itemsShown = await betaItem
+      .waitFor({ timeout: 15000 })
+      .then(() => true)
+      .catch(() => false);
+    note(itemsShown, 'the category channels show in the sidebar');
+    if (itemsShown) {
+      await betaItem.dragTo(alphaItem, { targetPosition: { x: 30, y: 2 } });
+      const channelOrder = await until(async () => {
+        const boot = await api(owner.context, 'GET', '/api/bootstrap');
+        const sorted = boot.body?.guilds
+          ?.find((entry) => entry.id === guild.id)
+          ?.channels?.filter((entry) => entry.categoryId === catA.id && entry.type === 'text')
+          ?.sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+        return sorted?.length === 2 && sorted[0]?.id === betaChannel.id && sorted[1]?.id === alphaChannel.id;
+      }, 6000);
+      note(channelOrder, 'dragging a channel above another saves the new channel order');
+      const betaBox = await betaItem.boundingBox();
+      const alphaBox = await alphaItem.boundingBox();
+      note(
+        Boolean(betaBox && alphaBox && betaBox.y < alphaBox.y),
+        'the dragged channel shows above its neighbour',
+        JSON.stringify({ betaBox, alphaBox }),
+      );
+
+      // Drag a channel into another category and drop it before that
+      // category's channel.
+      const gammaItem = owner.page.locator(`[data-channel-id="${gammaChannel.id}"]`);
+      await gammaItem.waitFor({ timeout: 10000 });
+      await betaItem.dragTo(gammaItem, { targetPosition: { x: 30, y: 2 } });
+      const crossCategory = await until(async () => {
+        const boot = await api(owner.context, 'GET', '/api/bootstrap');
+        const channels = boot.body?.guilds?.find((entry) => entry.id === guild.id)?.channels ?? [];
+        const moved = channels.find((entry) => entry.id === betaChannel.id);
+        const sorted = channels
+          .filter((entry) => entry.categoryId === catB.id && entry.type === 'text')
+          .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+        return (
+          moved?.categoryId === catB.id &&
+          sorted.length === 2 &&
+          sorted[0]?.id === betaChannel.id &&
+          sorted[1]?.id === gammaChannel.id
+        );
+      }, 6000);
+      note(crossCategory, 'dragging a channel into another category moves and sorts it there');
+      const betaMovedBox = await betaItem.boundingBox();
+      const gammaBox = await gammaItem.boundingBox();
+      note(
+        Boolean(betaMovedBox && gammaBox && betaMovedBox.y < gammaBox.y),
+        'the channel moved into the other category above its neighbour',
+        JSON.stringify({ betaMovedBox, gammaBox }),
+      );
+
+      // A channel of another type drops through to the category block and
+      // lands at the end of its own type group.
+      const forumItem = owner.page.locator(`[data-channel-id="${forumChannel.id}"]`);
+      await forumItem.waitFor({ timeout: 10000 });
+      await forumItem.dragTo(gammaItem, { targetPosition: { x: 30, y: 2 } });
+      const mixedCategory = await until(async () => {
+        const boot = await api(owner.context, 'GET', '/api/bootstrap');
+        const moved = boot.body?.guilds
+          ?.find((entry) => entry.id === guild.id)
+          ?.channels?.find((entry) => entry.id === forumChannel.id);
+        return moved?.categoryId === catB.id;
+      }, 6000);
+      note(
+        mixedCategory,
+        'dropping a channel of another type on a category channel moves it into that category',
+      );
+    }
+
+    const headerA = owner.page.locator(`[data-category-id="${catA.id}"]`);
+    const headerB = owner.page.locator(`[data-category-id="${catB.id}"]`);
+    const headersShown = await headerA
+      .waitFor({ timeout: 10000 })
+      .then(() => true)
+      .catch(() => false);
+    note(headersShown, 'the category headers show for dragging');
+    if (headersShown) {
+      await headerB.dragTo(headerA, { targetPosition: { x: 24, y: 2 } });
+      const categoryOrder = await until(async () => {
+        const boot = await api(owner.context, 'GET', '/api/bootstrap');
+        const list = boot.body?.guilds
+          ?.find((entry) => entry.id === guild.id)
+          ?.categories?.slice()
+          .sort((a, b) => a.position - b.position);
+        const ids = (list ?? []).map((entry) => entry.id);
+        return ids.indexOf(catB.id) >= 0 && ids.indexOf(catB.id) < ids.indexOf(catA.id);
+      }, 6000);
+      note(categoryOrder, 'dragging a category above another saves the new category order');
+      const bBox = await headerB.boundingBox();
+      const aBox = await headerA.boundingBox();
+      note(
+        Boolean(bBox && aBox && bBox.y < aBox.y),
+        'the dragged category shows above its neighbour',
+        JSON.stringify({ bBox, aBox }),
+      );
+    }
   }
 }

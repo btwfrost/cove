@@ -545,6 +545,10 @@ fn create_main_window(
         .position(window_pos.0, window_pos.1)
         .visible(show)
         .background_color((0x05, 0x08, 0x0e, 0xff).into())
+        // WebView2 on Windows sends HTML5 drags to the native file-drop
+        // handler unless it is off. The app drags servers, channels and
+        // categories inside the page, so keep native file drop disabled.
+        .drag_drop_enabled(false)
         // A hidden tray window must still receive call events and timers.
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
         // Node leaves the main window's DevTools enabled; the login, splash

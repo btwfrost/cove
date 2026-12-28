@@ -8,8 +8,10 @@
 import { api } from './api';
 import {
   DEFAULT_APPEARANCE,
+  allowedIconTheme,
   allowedTheme,
   clampDim,
+  iconPalette,
   safeBackgroundUrl,
   type Appearance,
 } from './theme';
@@ -25,6 +27,7 @@ export function readAppearance(): Appearance {
     const parsed = JSON.parse(raw) as Partial<Appearance>;
     return {
       theme: allowedTheme(parsed.theme),
+      icon: allowedIconTheme(parsed.icon),
       customUrl: safeBackgroundUrl(String(parsed.customUrl ?? '')) ?? '',
       dim: clampDim(parsed.dim, DEFAULT_APPEARANCE.dim),
     };
@@ -41,6 +44,17 @@ export function applyAppearance(value: Appearance = readAppearance()) {
   if (!body || !root) return;
 
   body.dataset.coveTheme = value.theme;
+  const iconTheme = allowedIconTheme(value.icon) ?? value.theme;
+  const icon = iconPalette(value.theme, value.icon);
+  body.dataset.coveIcon = iconTheme;
+  root.style.setProperty('--cove-icon-from', icon.from);
+  root.style.setProperty('--cove-icon-mid', icon.mid);
+  root.style.setProperty('--cove-icon-to', icon.to);
+  root.style.setProperty('--cove-icon-ink', icon.ink);
+  root.style.setProperty('--cove-icon-tick', icon.tick);
+  for (const link of document.querySelectorAll<HTMLLinkElement>('link[rel="icon"][type="image/svg+xml"]')) {
+    link.href = `/icon-themes/${iconTheme}.svg?v=1`;
+  }
   const picture = safeBackgroundUrl(value.customUrl);
   if (picture) {
     root.style.setProperty('--cove-custom-bg', `url("${picture}")`);
@@ -69,7 +83,7 @@ export function applyAccountAppearance(appearance: Appearance | null | undefined
 /** Save locally, then send one serialized write per account appearance. */
 export function saveAccountAppearance(next: Appearance): Promise<void> {
   saveAppearance(next);
-  const snapshot = { ...next };
+  const snapshot = { ...next, icon: allowedIconTheme(next.icon) };
   const request = saveQueue
     .catch(() => undefined)
     .then(async () => {

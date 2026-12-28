@@ -298,7 +298,7 @@ fn guide_schema(origin: &str) -> String {
                 "datePublished": "2026-12-12",
                 "dateModified": "2026-12-27",
                 "inLanguage": "en",
-                "image": format!("{origin}/og.png"),
+                "image": format!("{origin}/og.png?v=2"),
                 "mainEntityOfPage": format!("{origin}/discord-alternative"),
                 "author": { "@type": "Organization", "name": "Cove", "url": format!("{origin}/") },
                 "publisher": {
@@ -357,7 +357,7 @@ fn landing_schema(origin: &str, build: &Installer, rust_version: &str) -> String
                 "applicationCategory": "CommunicationApplication",
                 "operatingSystem": "Web, Windows 10, Windows 11",
                 "softwareVersion": build.version,
-                "screenshot": format!("{origin}/landing-app.webp?v=2"),
+                "screenshot": format!("{origin}/landing-app.webp?v=3"),
                 "downloadUrl": format!("{origin}/download/standard"),
                 "fileSize": format!("{}MB", build.mb),
                 "license": "https://github.com/btwfrost/cove/blob/main/LICENSE",
@@ -799,8 +799,8 @@ const CONTENT_STYLE: &str = r##"
       * { box-sizing: border-box; }
       body {
         margin: 0;
-        background: #1e1f22;
-        color: #dbdee1;
+        background: #05080e;
+        color: #d7e2ee;
         font: 16px/1.65 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       }
       a { color: #00a8fc; text-decoration: none; }
@@ -812,45 +812,45 @@ const CONTENT_STYLE: &str = r##"
       }
       header img { width: 30px; height: 30px; }
       header .name {
-        font-weight: 650; letter-spacing: -0.01em; color: #f8fafc;
+        font-weight: 650; letter-spacing: -0.01em; color: #f7fbff;
         font-size: 1.02rem; line-height: 1;
       }
       header nav { margin-left: auto; font-size: 0.9rem; display: flex; align-items: center; gap: 0.25rem; }
       header nav a {
-        color: #9fb0c6; text-decoration: none; padding: 0.5rem 0.7rem; border-radius: 999px;
+        color: #93a4ba; text-decoration: none; padding: 0.5rem 0.7rem; border-radius: 999px;
       }
-      header nav a:hover { color: #f8fafc; background: rgba(255,255,255,0.05); }
-      header nav a.app { color: #ffffff; background: #5865f2; font-weight: 600; padding: 0.55rem 1rem; }
-      header nav a.app:hover { background: #4752c4; color: #ffffff; }
+      header nav a:hover { color: #f7fbff; background: rgba(255,255,255,0.05); }
+      header nav a.app { color: #08111b; background: #ffb020; font-weight: 600; padding: 0.55rem 1rem; }
+      header nav a.app:hover { background: #ffd45c; color: #08111b; }
       main { padding: 2.5rem 0 3rem; }
       @media (max-width: 520px) {
         header nav { gap: 0; }
         header nav a.hide-phone { display: none; }
       }
-      h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); line-height: 1.15; margin: 0 0 1rem; color: #f8fafc; }
-      h2 { font-size: 1.2rem; margin: 2rem 0 0.5rem; color: #f8fafc; }
-      p, li { color: #b5bac1; }
-      .lede { font-size: 1.1rem; color: #b5bac1; }
+      h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); line-height: 1.15; margin: 0 0 1rem; color: #f7fbff; }
+      h2 { font-size: 1.2rem; margin: 2rem 0 0.5rem; color: #f7fbff; }
+      p, li { color: #93a4ba; }
+      .lede { font-size: 1.1rem; color: #93a4ba; }
       .card {
-        border: 1px solid #3f4147; border-radius: 8px; padding: 1rem 1.25rem;
-        background: #2b2d31; margin: 1.5rem 0;
+        border: 1px solid #253447; border-radius: 8px; padding: 1rem 1.25rem;
+        background: #111a27; margin: 1.5rem 0;
       }
       footer {
-        padding: 1.5rem 0 3rem; border-top: 1px solid #3f4147;
-        font-size: 0.9rem; color: #949ba4;
+        padding: 1.5rem 0 3rem; border-top: 1px solid #253447;
+        font-size: 0.9rem; color: #7d8ea5;
       }
-      footer a { color: #949ba4; text-decoration: none; }
-      footer a:hover { color: #c9cdfb; }
+      footer a { color: #7d8ea5; text-decoration: none; }
+      footer a:hover { color: #ffe0ad; }
       footer ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
       .skip-link {
         position: absolute; left: 1rem; top: -4rem; z-index: 100;
-        background: #5865f2; color: #ffffff; padding: 0.6rem 1rem; border-radius: 6px;
+        background: #ffb020; color: #08111b; padding: 0.6rem 1rem; border-radius: 6px;
         font-weight: 600;
       }
-      .skip-link:focus { top: 1rem; color: #ffffff; }
+      .skip-link:focus { top: 1rem; color: #08111b; }
       main:focus { outline: none; }
       a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
-        outline: 2px solid #8ea0ff; outline-offset: 2px;
+        outline: 2px solid #3ee6ff; outline-offset: 2px;
       }
       .ml-auto { margin-left: auto; }
 "##;
@@ -930,14 +930,14 @@ fn public_document(
     <title>{title}</title>
     <meta name="description" content="{description}" />
     <link rel="canonical" href="{canonical}" />
-    <meta name="theme-color" content="#1e1f22" />
+    <meta name="theme-color" content="#05080e" />
     <meta property="og:site_name" content="Cove" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="{canonical}" />
     <meta property="og:title" content="{title}" />
     <meta property="og:description" content="{description}" />
-    <meta property="og:image" content="{origin}/og.png" />
-    <meta property="og:image:secure_url" content="{origin}/og.png" />
+    <meta property="og:image" content="{origin}/og.png?v=2" />
+    <meta property="og:image:secure_url" content="{origin}/og.png?v=2" />
     <meta property="og:image:alt" content="Cove, a calm chat and voice app for small groups" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
@@ -946,7 +946,7 @@ fn public_document(
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="{title}" />
     <meta name="twitter:description" content="{description}" />
-    <meta name="twitter:image" content="{origin}/og.png" />
+    <meta name="twitter:image" content="{origin}/og.png?v=2" />
     <meta name="twitter:image:alt" content="Cove, a calm chat and voice app for small groups" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg?v=2" />
     <link rel="stylesheet" href="/public-pages.css" />
@@ -1664,7 +1664,7 @@ fn legal_page(pathname: &str) -> Response {
     for key in ["/terms", "/privacy", "/rules"] {
         if let Some(item) = docs.get(key) {
             let style = if key == pathname {
-                " style=\"color:#f2f3f5\""
+                " style=\"color:#edf4fc\""
             } else {
                 ""
             };
@@ -1747,7 +1747,7 @@ fn directory_card(server: &Value) -> String {
                 && value.starts_with('#')
                 && value[1..].chars().all(|ch| ch.is_ascii_hexdigit())
         })
-        .unwrap_or("#5865f2");
+        .unwrap_or("#ffb020");
     let icon = match server.get("icon_media_id").and_then(Value::as_str) {
         Some(media) if !media.is_empty() => format!(
             "<img src=\"/api/media/{}\" alt=\"\" loading=\"lazy\" style=\"width:100%;height:100%;object-fit:cover\" />",
@@ -1767,7 +1767,7 @@ fn directory_card(server: &Value) -> String {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let official_badge = if official {
-        r##" <span style="display:inline-block;font-size:.68rem;letter-spacing:.04em;text-transform:uppercase;color:#fff;background:#5865f2;border-radius:999px;padding:.08rem .42rem">Official</span>"##
+        r##" <span style="display:inline-block;font-size:.68rem;letter-spacing:.04em;text-transform:uppercase;color:#fff;background:#ffb020;border-radius:999px;padding:.08rem .42rem">Official</span>"##
     } else {
         ""
     };
@@ -1781,7 +1781,7 @@ fn directory_card(server: &Value) -> String {
                 .filter(|tag| DIRECTORY_TAGS.contains(tag))
                 .map(|tag| {
                     format!(
-                        "<a href=\"/servers?tag={}\" style=\"font-size:.68rem;letter-spacing:.03em;text-transform:uppercase;color:#c9cdfb;border:1px solid #3c45a5;border-radius:999px;padding:.08rem .42rem;text-decoration:none\">{}</a>",
+                        "<a href=\"/servers?tag={}\" style=\"font-size:.68rem;letter-spacing:.03em;text-transform:uppercase;color:#ffe0ad;border:1px solid #3c45a5;border-radius:999px;padding:.08rem .42rem;text-decoration:none\">{}</a>",
                         escape_html(&crate::media::encode_uri_component(tag)),
                         escape_html(&format!("{}{}", tag[..1].to_ascii_uppercase(), &tag[1..]))
                     )
@@ -1801,7 +1801,7 @@ fn directory_card(server: &Value) -> String {
         r##"<article class="p-panel" style="margin:0;display:flex;gap:.85rem;align-items:flex-start">
             <a href="{join_href}" aria-hidden="true" tabindex="-1" style="width:46px;height:46px;border-radius:13px;flex:none;display:grid;place-items:center;overflow:hidden;font-weight:700;font-size:1.1rem;color:#fff;text-decoration:none;background:{color}">{icon}</a>
             <div style="min-width:0;flex:1">
-              <h2 class="p-card-title" style="margin:0"><a href="{href}" style="color:#f8fafc">{name}</a>{official_badge}</h2>
+              <h2 class="p-card-title" style="margin:0"><a href="{href}" style="color:#f7fbff">{name}</a>{official_badge}</h2>
               <p class="p-muted" style="margin:.15rem 0 0">{line}</p>
               <p class="p-small" style="margin:.3rem 0 0;color:#64748b">{count} {member}</p>
               {tags_line}
@@ -1838,9 +1838,9 @@ async fn servers_page(
     let mut filters = format!(
         "<a href=\"/servers\"{}{}>All</a>",
         if active_tag.is_none() {
-            " aria-current=\"page\" style=\"color:#fff;background:#5865f2;border-color:#5865f2\""
+            " aria-current=\"page\" style=\"color:#fff;background:#ffb020;border-color:#ffb020\""
         } else {
-            " style=\"color:#94a3b8;border:1px solid #3f4147;border-radius:999px;padding:.25rem .7rem;text-decoration:none;font-size:.82rem\""
+            " style=\"color:#94a3b8;border:1px solid #253447;border-radius:999px;padding:.25rem .7rem;text-decoration:none;font-size:.82rem\""
         },
         ""
     );
@@ -1850,9 +1850,9 @@ async fn servers_page(
             "<a href=\"/servers?tag={}\"{}>{}</a>",
             escape_html(tag),
             if active {
-                " aria-current=\"page\" style=\"color:#fff;background:#5865f2;border-color:#5865f2;border-radius:999px;padding:.25rem .7rem;text-decoration:none;font-size:.82rem\""
+                " aria-current=\"page\" style=\"color:#fff;background:#ffb020;border-color:#ffb020;border-radius:999px;padding:.25rem .7rem;text-decoration:none;font-size:.82rem\""
             } else {
-                " style=\"color:#94a3b8;border:1px solid #3f4147;border-radius:999px;padding:.25rem .7rem;text-decoration:none;font-size:.82rem\""
+                " style=\"color:#94a3b8;border:1px solid #253447;border-radius:999px;padding:.25rem .7rem;text-decoration:none;font-size:.82rem\""
             },
             escape_html(&format!("{}{}", tag[..1].to_ascii_uppercase(), &tag[1..]))
         ));
@@ -2083,7 +2083,7 @@ async fn bot_directory_page(State(state): State<AppState>) -> Response {
                         && value.starts_with('#')
                         && value[1..].chars().all(|ch| ch.is_ascii_hexdigit())
                 })
-                .unwrap_or_else(|| "#5865f2".to_string());
+                .unwrap_or_else(|| "#ffb020".to_string());
             let avatar_media: Option<String> = row.try_get("avatar_media_id").ok().flatten();
             let avatar = match avatar_media.filter(|value| !value.is_empty()) {
                 Some(media) => format!(
@@ -2299,14 +2299,14 @@ async fn landing_response(state: &AppState) -> Response {
     <title>{title}</title>
     <meta name="description" content="{description}" />
     <link rel="canonical" href="{canonical}" />
-    <meta name="theme-color" content="#1e1f22" />
+    <meta name="theme-color" content="#05080e" />
     <meta property="og:site_name" content="Cove" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="{canonical}" />
     <meta property="og:title" content="{title}" />
     <meta property="og:description" content="{description}" />
-    <meta property="og:image" content="{origin}/og.png" />
-    <meta property="og:image:secure_url" content="{origin}/og.png" />
+    <meta property="og:image" content="{origin}/og.png?v=2" />
+    <meta property="og:image:secure_url" content="{origin}/og.png?v=2" />
     <meta property="og:image:alt" content="Cove, a calm chat and voice app for small groups" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
@@ -2315,10 +2315,10 @@ async fn landing_response(state: &AppState) -> Response {
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="{title}" />
     <meta name="twitter:description" content="{description}" />
-    <meta name="twitter:image" content="{origin}/og.png" />
+    <meta name="twitter:image" content="{origin}/og.png?v=2" />
     <meta name="twitter:image:alt" content="Cove, a calm chat and voice app for small groups" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg?v=2" />
-    <link rel="preload" as="image" href="/landing-app.webp?v=2" fetchpriority="high" />
+    <link rel="preload" as="image" href="/landing-app.webp?v=3" fetchpriority="high" />
     <style>{css}</style>
     <script type="application/ld+json">
 {schema}
@@ -2358,20 +2358,20 @@ const STATUS_PAGE: &str = r##"<!doctype html>
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
-    body { margin: 0; background: #1e1f22; color: #dbdee1; font: 16px/1.65 ui-sans-serif, system-ui, sans-serif; }
+    body { margin: 0; background: #05080e; color: #d7e2ee; font: 16px/1.65 ui-sans-serif, system-ui, sans-serif; }
     a { color: #00a8fc; text-decoration: none; }
     a:hover { color: #6dcfff; }
     main, footer { width: min(64rem, 100% - 2.5rem); margin: 0 auto; }
     main { padding: 2.5rem 0 3rem; }
-    h1, h2 { color: #f8fafc; }
+    h1, h2 { color: #f7fbff; }
     h1 { font-size: clamp(1.9rem, 5vw, 2.6rem); line-height: 1.15; margin: 0 0 1rem; }
     h2 { font-size: 1.2rem; }
-    p, li { color: #b5bac1; }
-    footer { padding: 1.5rem 0 3rem; border-top: 1px solid #3f4147; font-size: .9rem; }
-    footer a { color: #949ba4; margin-right: 1rem; }
-    .skip-link { position: absolute; top: -4rem; left: 1rem; background: #5865f2; color: #fff; padding: .6rem 1rem; }
+    p, li { color: #93a4ba; }
+    footer { padding: 1.5rem 0 3rem; border-top: 1px solid #253447; font-size: .9rem; }
+    footer a { color: #7d8ea5; margin-right: 1rem; }
+    .skip-link { position: absolute; top: -4rem; left: 1rem; background: #ffb020; color: #08111b; padding: .6rem 1rem; }
     .skip-link:focus { top: 1rem; }
-    a:focus-visible { outline: 2px solid #8ea0ff; outline-offset: 2px; }
+    a:focus-visible { outline: 2px solid #3ee6ff; outline-offset: 2px; }
   </style>
   <link rel="stylesheet" href="/public-pages.css">
   <script type="module" src="/public-status.js"></script>

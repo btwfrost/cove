@@ -15,6 +15,7 @@ export const channelsApi = {
     body: {
       name?: string;
       topic?: string;
+      position?: number;
       categoryId?: string | null;
       forumTags?: string[];
     },

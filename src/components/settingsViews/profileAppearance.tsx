@@ -1,12 +1,18 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { CheckCircle2, ImagePlus, Palette, Trash2 } from 'lucide-react';
 import { api } from '../../lib/api';
 import { applyAccent, store, toast, useApp } from '../../lib/store';
 import type { PresenceStatus, User } from '../../lib/types';
-import { Avatar, Banner, Button, Field, STATUS_LABEL, StatusDot, inputClass } from '../ui';
+import { Avatar, Banner, Button, Field, Logo, STATUS_LABEL, StatusDot, inputClass } from '../ui';
 import { PicturePicker } from '../picture';
 import { readAppearance, saveAccountAppearance } from '../../lib/appearanceSync';
-import { THEMES, safeBackgroundUrl, type Appearance as AppearanceChoice } from '../../lib/theme';
+import {
+  THEMES,
+  iconPalette,
+  safeBackgroundUrl,
+  type Appearance as AppearanceChoice,
+  type IconPalette,
+} from '../../lib/theme';
 import { prepareImage } from '../../lib/image';
 
 export function Profile() {
@@ -287,6 +293,35 @@ export function Appearance() {
 
       <section className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
         <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
+          <Palette size={15} className="text-tide-300" /> App icon
+        </p>
+        <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+          Pick the colours of the Cove mark in the app and the browser tab. Match theme follows
+          your theme. It follows your account on the web, the Windows app and a phone.
+        </p>
+        <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6" role="group" aria-label="App icon theme">
+          <IconOption
+            id="auto"
+            label="Match theme"
+            palette={iconPalette(choice.theme, null)}
+            active={!choice.icon}
+            onPick={() => save({ ...choice, icon: null })}
+          />
+          {THEMES.map((theme) => (
+            <IconOption
+              key={theme.id}
+              id={theme.id}
+              label={theme.label}
+              palette={theme.icon}
+              active={choice.icon === theme.id}
+              onPick={() => save({ ...choice, icon: theme.id })}
+            />
+          ))}
+        </div>
+      </section>
+
+      <section className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
+        <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
           <ImagePlus size={15} className="text-tide-300" /> Your own background
         </p>
         <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
@@ -373,5 +408,50 @@ export function Appearance() {
         </p>
       </section>
     </div>
+  );
+}
+
+function IconOption({
+  id,
+  label,
+  palette,
+  active,
+  onPick,
+}: {
+  id: string;
+  label: string;
+  palette: IconPalette;
+  active: boolean;
+  onPick: () => void;
+}) {
+  const vars = {
+    '--cove-icon-from': palette.from,
+    '--cove-icon-mid': palette.mid,
+    '--cove-icon-to': palette.to,
+    '--cove-icon-ink': palette.ink,
+    '--cove-icon-tick': palette.tick,
+  } as CSSProperties;
+  return (
+    <button
+      type="button"
+      data-icon-theme={id}
+      aria-pressed={active}
+      aria-label={`App icon ${label}`}
+      onClick={onPick}
+      className={`flex min-w-0 flex-col items-center gap-1.5 rounded-lg border px-2 py-2.5 text-[11px] font-medium transition ${
+        active
+          ? 'border-tide-400 bg-tide-400/10 text-white'
+          : 'border-ink-700 bg-ink-900/40 text-slate-300 hover:border-ink-500 hover:text-white'
+      }`}
+    >
+      <span
+        className="flex h-10 w-10 items-center justify-center rounded-lg border border-white/10 bg-black/25"
+        style={vars}
+        aria-hidden="true"
+      >
+        <Logo size={30} />
+      </span>
+      <span className="w-full truncate text-center">{label}</span>
+    </button>
   );
 }

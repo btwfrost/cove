@@ -18,12 +18,13 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
     method: 'PUT',
     cookie: owner,
     body: {
-      appearance: { theme: 'not-a-theme', customUrl: 'javascript:alert(1)', dim: 999 },
+      appearance: { theme: 'not-a-theme', icon: 'not-an-icon', customUrl: 'javascript:alert(1)', dim: 999 },
     },
   });
   assert.equal(badAppearance.status, 200, 'appearance saves safe defaults');
   assert.deepEqual(badAppearance.data.appearance, {
     theme: 'midnight',
+    icon: null,
     customUrl: '',
     dim: 80,
   });
@@ -32,15 +33,16 @@ export async function runAppearanceLayoutAndPageChecks(ctx) {
     method: 'PUT',
     cookie: owner,
     body: {
-      appearance: { theme: 'aurora', customUrl: 'https://example.com/bg.jpg', dim: 55 },
+      appearance: { theme: 'aurora', icon: 'ocean', customUrl: 'https://example.com/bg.jpg', dim: 55 },
     },
   });
   assert.equal(savedAppearance.status, 200, 'a theme can be saved to the account');
   assert.equal(savedAppearance.data.appearance.theme, 'aurora');
+  assert.equal(savedAppearance.data.appearance.icon, 'ocean', 'an icon theme can be saved');
   const appearanceBoot = await apiFetch(base, '/api/bootstrap', { cookie: owner });
   assert.deepEqual(
     appearanceBoot.data.appearance,
-    { theme: 'aurora', customUrl: 'https://example.com/bg.jpg', dim: 55 },
+    { theme: 'aurora', icon: 'ocean', customUrl: 'https://example.com/bg.jpg', dim: 55 },
     'the saved appearance comes back on bootstrap',
   );
   const memberAppearanceBoot = await apiFetch(base, '/api/bootstrap', { cookie: member });

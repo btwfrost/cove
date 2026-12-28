@@ -30,6 +30,7 @@ const DEFAULT_FOLDER_COLOR: &str = "#5865f2";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(crate) struct Appearance {
     pub theme: String,
+    pub icon: Option<String>,
     #[serde(rename = "customUrl")]
     pub custom_url: String,
     pub dim: i64,
@@ -213,6 +214,10 @@ pub(crate) fn clean_appearance(value: Option<&Value>) -> Option<Appearance> {
         Some(Value::String(theme)) if THEMES.contains(&theme.as_str()) => theme.clone(),
         _ => DEFAULT_THEME.to_string(),
     };
+    let icon = match map.get("icon") {
+        Some(Value::String(icon)) if THEMES.contains(&icon.as_str()) => Some(icon.clone()),
+        _ => None,
+    };
     let custom_url = clean_background_url(map.get("customUrl"));
     let dim = match map.get("dim").map(js_number) {
         Some(Some(number)) if number.is_finite() => (number.round() as i64).clamp(0, MAX_DIM),
@@ -220,6 +225,7 @@ pub(crate) fn clean_appearance(value: Option<&Value>) -> Option<Appearance> {
     };
     Some(Appearance {
         theme,
+        icon,
         custom_url,
         dim,
     })
@@ -482,16 +488,23 @@ mod tests {
             cleaned,
             Appearance {
                 theme: "aurora".to_string(),
+                icon: None,
                 custom_url: "https://example.com/path".to_string(),
                 dim: 43,
             }
         );
+        let picked_icon = clean_appearance(Some(&json!({"theme": "aurora", "icon": "ocean"})))
+            .expect("appearance with icon");
+        assert_eq!(picked_icon.icon.as_deref(), Some("ocean"));
+        let bad_icon = clean_appearance(Some(&json!({"icon": "unknown"}))).expect("appearance");
+        assert_eq!(bad_icon.icon, None);
         assert_eq!(
             clean_appearance(Some(
                 &json!({"theme": "unknown", "customUrl": "http://x.test"})
             )),
             Some(Appearance {
                 theme: "midnight".to_string(),
+                icon: None,
                 custom_url: String::new(),
                 dim: 38,
             })

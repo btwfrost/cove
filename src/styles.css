@@ -8,6 +8,11 @@
   /* Signal amber accent. Users can change it in settings. */
   --accent: #ffb020;
   --accent-ink: #08111b;
+  --cove-icon-from: #ffd45c;
+  --cove-icon-mid: #ffb020;
+  --cove-icon-to: #ef730c;
+  --cove-icon-ink: #08111b;
+  --cove-icon-tick: #3ee6ff;
   --tide-100: 255 241 204;
   --tide-200: 255 224 160;
   --tide-300: 255 209 102;

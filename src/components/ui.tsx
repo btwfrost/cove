@@ -16,9 +16,9 @@ export function Logo({ size = 40, className = '' }: { size?: number; className?:
     >
       <defs>
         <linearGradient id={`g-${id}`} x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
-          <stop offset="0" stopColor="#ffd45c" />
-          <stop offset="0.5" stopColor="#ffb020" />
-          <stop offset="1" stopColor="#ef730c" />
+          <stop offset="0" stopColor="var(--cove-icon-from, #ffd45c)" />
+          <stop offset="0.5" stopColor="var(--cove-icon-mid, #ffb020)" />
+          <stop offset="1" stopColor="var(--cove-icon-to, #ef730c)" />
         </linearGradient>
         <linearGradient id={`s-${id}`} x1="10" y1="6" x2="54" y2="58" gradientUnits="userSpaceOnUse">
           <stop offset="0" stopColor="#ffffff" stopOpacity="0.34" />
@@ -27,7 +27,7 @@ export function Logo({ size = 40, className = '' }: { size?: number; className?:
       </defs>
       <rect x="2" y="2" width="60" height="60" rx="13" fill={`url(#g-${id})`} />
       <path d="M14 3 H52 L22 61 H13 Q3 61 3 51 V13 Q3 3 13 3 Z" fill={`url(#s-${id})`} />
-      <path d="M50 61 L61 50" stroke="#3ee6ff" strokeWidth="0" />
+      <path d="M50 61 L61 50" stroke="var(--cove-icon-tick, #3ee6ff)" strokeWidth="0" />
       <rect
         x="2"
         y="2"
@@ -35,18 +35,18 @@ export function Logo({ size = 40, className = '' }: { size?: number; className?:
         height="60"
         rx="13"
         fill="none"
-        stroke="#08111b"
+        stroke="var(--cove-icon-ink, #08111b)"
         strokeOpacity="0.55"
         strokeWidth="1.5"
       />
       <path d="M8.5 49.5 L49.5 8.5" stroke="#ffffff" strokeOpacity="0.16" strokeWidth="1.5" />
-      <g fill="#08111b" transform="translate(32 32) scale(0.072) translate(-256 -256)">
+      <g fill="var(--cove-icon-ink, #08111b)" transform="translate(32 32) scale(0.072) translate(-256 -256)">
         <rect x="84" y="171" width="56" height="170" rx="18" />
         <rect x="180" y="131" width="56" height="250" rx="18" />
         <rect x="276" y="106" width="56" height="300" rx="18" />
         <rect x="372" y="151" width="56" height="210" rx="18" />
       </g>
-      <path d="M12 12 H24" stroke="#3ee6ff" strokeWidth="2.5" strokeLinecap="square" />
+      <path d="M12 12 H24" stroke="var(--cove-icon-tick, #3ee6ff)" strokeWidth="2.5" strokeLinecap="square" />
     </svg>
   );
 }

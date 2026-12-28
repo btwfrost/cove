@@ -45,6 +45,7 @@ export function cleanAppearance(value) {
   const dim = Number(raw.dim);
   return {
     theme: THEMES.has(raw.theme) ? raw.theme : COVE_CONFIG.defaultTheme,
+    icon: THEMES.has(raw.icon) ? raw.icon : null,
     customUrl: cleanBackgroundUrl(raw.customUrl),
     dim: Number.isFinite(dim)
       ? Math.max(0, Math.min(COVE_CONFIG.maxDim, Math.round(dim)))

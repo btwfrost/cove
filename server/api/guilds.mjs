@@ -93,6 +93,7 @@ export async function guildPayload(guildId, userId) {
       name: c.name,
       type: c.type,
       topic: c.topic ?? '',
+      position: c.position ?? 0,
       categoryId: c.category_id ?? null,
       forumTags: Array.isArray(c.forum_tags) ? c.forum_tags : [],
     }));

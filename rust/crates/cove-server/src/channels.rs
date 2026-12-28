@@ -28,6 +28,7 @@ type ChannelUpdateRow = (
     Option<String>,
     Option<String>,
     Vec<String>,
+    i32,
 );
 
 fn is_voice_like(kind: &str) -> bool {
@@ -347,6 +348,7 @@ pub(crate) async fn create_channel(
                 "name": name,
                 "type": kind,
                 "topic": "",
+                "position": position,
                 "categoryId": category_id,
                 "forumTags": forum_tags,
             }
@@ -473,8 +475,27 @@ pub(crate) async fn update_channel(
             return error(StatusCode::BAD_REQUEST, "That category is not valid.");
         }
     }
+    if let Some(position) = map.get("position") {
+        let number = position.as_i64().or_else(|| {
+            position
+                .as_f64()
+                .filter(|value| value.fract() == 0.0)
+                .map(|value| value as i64)
+        });
+        let Some(number) = number.filter(|value| (0..=i32::MAX as i64).contains(value)) else {
+            return error(StatusCode::BAD_REQUEST, "That position is not valid.");
+        };
+        if let Err(db_error) = sqlx::query("UPDATE channels SET position = $1 WHERE id = $2")
+            .bind(number as i32)
+            .bind(&channel.id)
+            .execute(&pool)
+            .await
+        {
+            return db_fail(db_error, "channel position update");
+        }
+    }
     let updated: Option<ChannelUpdateRow> = match sqlx::query_as(
-        "SELECT id, name, type, topic, category_id, forum_tags FROM channels WHERE id = $1",
+        "SELECT id, name, type, topic, category_id, forum_tags, position FROM channels WHERE id = $1",
     )
     .bind(&channel.id)
     .fetch_optional(&pool)
@@ -483,7 +504,7 @@ pub(crate) async fn update_channel(
         Ok(value) => value,
         Err(db_error) => return db_fail(db_error, "channel reload"),
     };
-    let Some((id, name, kind, topic, category_id, forum_tags)) = updated else {
+    let Some((id, name, kind, topic, category_id, forum_tags, position)) = updated else {
         return error(StatusCode::NOT_FOUND, "Channel not found.");
     };
     Json(json!({
@@ -492,6 +513,7 @@ pub(crate) async fn update_channel(
             "name": name,
             "type": kind,
             "topic": topic.unwrap_or_default(),
+            "position": position,
             "categoryId": category_id,
             "forumTags": forum_tags,
         }

@@ -8,8 +8,18 @@ import COVE_CONFIG from '../../shared/coveConfig.json';
 
 export type ThemeId = keyof typeof COVE_CONFIG.themeDetails;
 
+export interface IconPalette {
+  from: string;
+  mid: string;
+  to: string;
+  ink: string;
+  tick: string;
+}
+
 export interface Appearance {
   theme: ThemeId;
+  /** App icon colours: null follows the selected theme. */
+  icon: ThemeId | null;
   customUrl: string;
   dim: number;
 }
@@ -22,13 +32,28 @@ export const THEMES: {
   hint: string;
   preview: string;
   accent: string;
+  icon: IconPalette;
 }[] = THEME_IDS.map((id) => ({ id, ...COVE_CONFIG.themeDetails[id] }));
+
+const ICONS = new Map<ThemeId, IconPalette>(THEMES.map((theme) => [theme.id, theme.icon]));
 
 export const DEFAULT_APPEARANCE: Appearance = {
   theme: COVE_CONFIG.defaultTheme as ThemeId,
+  icon: null,
   customUrl: '',
   dim: COVE_CONFIG.defaultDim,
 };
+
+export function allowedIconTheme(value: unknown): ThemeId | null {
+  return typeof value === 'string' && (THEME_IDS as string[]).includes(value)
+    ? (value as ThemeId)
+    : null;
+}
+
+/** Colours for the Cove mark; an explicit pick wins over the theme. */
+export function iconPalette(theme: ThemeId, icon: ThemeId | null | undefined): IconPalette {
+  return ICONS.get(allowedIconTheme(icon) ?? allowedTheme(theme)) ?? THEMES[0].icon;
+}
 
 export function allowedTheme(value: unknown): ThemeId {
   return typeof value === 'string' && (THEME_IDS as string[]).includes(value)

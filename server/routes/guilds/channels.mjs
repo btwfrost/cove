@@ -152,6 +152,7 @@ export function addGuildChannelRoutes(router, deps) {
       name,
       type,
       topic: '',
+      position: Number(position),
       categoryId,
       forumTags,
     };
@@ -211,6 +212,19 @@ export function addGuildChannelRoutes(router, deps) {
         return fail(res, 400, 'That category is not valid.');
       }
     }
+    // Dragging a channel in the list sets its sort number inside the group.
+    if (typeof req.body?.position !== 'undefined') {
+      const position = req.body.position;
+      if (
+        typeof position !== 'number' ||
+        !Number.isInteger(position) ||
+        position < 0 ||
+        position > 2147483647
+      ) {
+        return fail(res, 400, 'That position is not valid.');
+      }
+      await run('UPDATE channels SET position = $1 WHERE id = $2', [position, channel.id]);
+    }
 
     const updated = await one('SELECT * FROM channels WHERE id = $1', [channel.id]);
     const payload = {
@@ -218,6 +232,7 @@ export function addGuildChannelRoutes(router, deps) {
       name: updated.name,
       type: updated.type,
       topic: updated.topic ?? '',
+      position: updated.position ?? 0,
       categoryId: updated.category_id ?? null,
       forumTags: storedTags(updated.forum_tags),
     };

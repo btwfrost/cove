@@ -68,6 +68,8 @@ export type Channel = {
   name: string;
   type: 'text' | 'voice' | 'stage' | 'forum';
   topic: string;
+  /** Sort number inside its category and type group. */
+  position?: number;
   /** The category this channel sits in, or null for the top of the list. */
   categoryId?: string | null;
   /** Tag choices for forum posts. Empty lets authors add free tags. */
