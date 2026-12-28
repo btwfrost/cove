@@ -153,6 +153,50 @@ const STYLE = `
       a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
         outline: 2px solid #3ee6ff; outline-offset: 2px;
       }
+      /* Vanguard shell: the signed-out pages match the app and sign-in UI. */
+      body {
+        background-color: #05080e;
+        background-image:
+          radial-gradient(ellipse 72% 48% at 10% -6%, rgba(255,176,32,0.14), transparent 62%),
+          radial-gradient(ellipse 56% 44% at 96% 4%, rgba(62,230,255,0.10), transparent 64%),
+          repeating-linear-gradient(0deg, rgba(160,200,235,0.02) 0 1px, transparent 1px 46px),
+          repeating-linear-gradient(90deg, rgba(160,200,235,0.02) 0 1px, transparent 1px 46px),
+          linear-gradient(148deg, #05080e 0%, #09101a 46%, #101622 100%);
+        background-attachment: fixed;
+        color: #dbe5f1;
+        font-family: 'Inter', 'Segoe UI variable', 'Segoe UI', ui-sans-serif, system-ui, sans-serif;
+      }
+      h1, h2, header .name, .card h2, .card h3 {
+        font-family: 'Chakra Petch', 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', ui-sans-serif, sans-serif;
+        letter-spacing: 0.01em;
+      }
+      header { border-bottom-color: rgba(255,176,32,0.18); }
+      header .name { text-transform: uppercase; letter-spacing: 0.18em; font-size: 0.98rem; }
+      header nav a { border-radius: 3px; }
+      header nav a:hover { background: rgba(62,230,255,0.07); }
+      header nav a.app {
+        border-radius: 3px;
+        box-shadow: 0 12px 26px -16px rgba(255,176,32,0.9);
+      }
+      h1 { letter-spacing: -0.015em; }
+      .card {
+        border-radius: 4px;
+        border-color: rgba(148,180,215,0.16);
+        border-top: 2px solid rgba(255,176,32,0.45);
+        background: linear-gradient(165deg, rgba(21,31,47,0.94), rgba(11,17,27,0.98) 52%, rgba(8,13,21,0.99));
+        box-shadow: inset 0 1px 0 rgba(255,255,255,0.04), 0 18px 44px -30px rgba(0,0,0,0.95);
+      }
+      footer { border-top-color: rgba(255,176,32,0.16); background: transparent; }
+      footer a:hover { color: #ffb020; }
+      .skip-link { border-radius: 3px; }
+      @media (max-width: 767px), (pointer: coarse) {
+        body {
+          background-attachment: scroll;
+          background-image:
+            radial-gradient(ellipse 90% 40% at 10% -4%, rgba(255,176,32,0.13), transparent 62%),
+            linear-gradient(148deg, #05080e 0%, #09101a 46%, #101622 100%);
+        }
+      }
     `;
 
 const HEADER = `

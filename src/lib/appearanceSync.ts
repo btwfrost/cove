@@ -19,6 +19,32 @@ import {
 const STORAGE_KEY = 'cove-appearance-v1';
 
 let saveQueue: Promise<void> = Promise.resolve();
+let lastTrayIcon = '';
+
+type TrayBridge = { setTrayIcon?: (theme: string) => Promise<unknown> | unknown };
+
+/** Keep the Windows tray icon in step with the chosen Cove mark. */
+function syncTrayIcon(theme: string) {
+  if (typeof window === 'undefined') return;
+  const bridge = (window as Window & { coveDesktop?: TrayBridge }).coveDesktop;
+  if (!bridge || typeof bridge.setTrayIcon !== 'function') return;
+  if (lastTrayIcon === theme) return;
+  lastTrayIcon = theme;
+  try {
+    const pending = bridge.setTrayIcon(theme);
+    if (pending && typeof (pending as Promise<unknown>).then === 'function') {
+      (pending as Promise<unknown>)
+        .then((ok) => {
+          if (ok === false && lastTrayIcon === theme) lastTrayIcon = '';
+        })
+        .catch(() => {
+          if (lastTrayIcon === theme) lastTrayIcon = '';
+        });
+    }
+  } catch {
+    lastTrayIcon = '';
+  }
+}
 
 export function readAppearance(): Appearance {
   try {
@@ -47,6 +73,7 @@ export function applyAppearance(value: Appearance = readAppearance()) {
   const iconTheme = allowedIconTheme(value.icon) ?? value.theme;
   const icon = iconPalette(value.theme, value.icon);
   body.dataset.coveIcon = iconTheme;
+  syncTrayIcon(iconTheme);
   root.style.setProperty('--cove-icon-from', icon.from);
   root.style.setProperty('--cove-icon-mid', icon.mid);
   root.style.setProperty('--cove-icon-to', icon.to);

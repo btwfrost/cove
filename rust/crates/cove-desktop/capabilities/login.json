@@ -4,6 +4,8 @@
   "description": "Sign-in window commands only.",
   "windows": ["login"],
   "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "cove-login"
   ]
 }

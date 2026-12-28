@@ -293,13 +293,14 @@ export function Appearance() {
 
       <section className="rounded-lg border border-ink-700 bg-ink-900/50 p-3">
         <p className="flex items-center gap-2 text-sm font-medium text-slate-200">
-          <Palette size={15} className="text-tide-300" /> App icon
+          <Palette size={15} className="text-tide-300" /> App and tray icon
         </p>
         <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
-          Pick the colours of the Cove mark in the app and the browser tab. Match theme follows
-          your theme. It follows your account on the web, the Windows app and a phone.
+          Pick the colours of the Cove mark in the app, the browser tab and the Windows tray.
+          Match theme follows your theme. It follows your account on the web, the Windows app and
+          a phone.
         </p>
-        <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6" role="group" aria-label="App icon theme">
+        <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6" role="group" aria-label="App and tray icon theme">
           <IconOption
             id="auto"
             label="Match theme"
@@ -436,7 +437,7 @@ function IconOption({
       type="button"
       data-icon-theme={id}
       aria-pressed={active}
-      aria-label={`App icon ${label}`}
+      aria-label={`App and tray icon ${label}`}
       onClick={onPick}
       className={`flex min-w-0 flex-col items-center gap-1.5 rounded-lg border px-2 py-2.5 text-[11px] font-medium transition ${
         active

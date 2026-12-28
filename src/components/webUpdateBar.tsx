@@ -91,14 +91,14 @@ export function WebUpdateBar() {
     <div
       data-update-bar
       role="status"
-      className="relative z-[80] flex shrink-0 animate-update-in items-center gap-2 border-b border-white/10 bg-gradient-to-r from-[#4338ca] via-[#2563eb] to-[#0f766e] px-3 py-2 text-white shadow-[0_10px_30px_-12px_rgba(0,0,0,0.85)]"
+      className="relative z-[80] flex shrink-0 animate-update-in items-center gap-2 border-b border-tide-400/35 bg-ink-850/98 px-3 py-2 text-tide-100 shadow-[0_10px_30px_-18px_rgba(0,0,0,0.9)]"
     >
-      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white/15">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[3px] border border-tide-400/40 bg-tide-400/10 text-tide-300">
         <RefreshCw size={13} className={busy ? 'animate-spin' : ''} />
       </span>
       <p className="min-w-0 flex-1 text-center text-xs font-semibold sm:text-left sm:text-[13px]">
-        New update ready
-        <span className="hidden font-normal text-white/80 sm:inline">
+        New build ready
+        <span className="hidden font-normal text-tide-100/75 sm:inline">
           {' '}
           — restart to load it. No download needed.
         </span>
@@ -112,7 +112,7 @@ export function WebUpdateBar() {
           void restartToNewBuild();
         }}
         disabled={busy}
-        className="shrink-0 rounded-lg bg-white px-3 py-1 text-xs font-bold text-[#1e1b4b] shadow-sm transition hover:bg-white/90 disabled:opacity-70"
+        className="shrink-0 rounded-[3px] bg-tide-400 px-3 py-1 text-xs font-bold text-[#08111b] transition hover:bg-tide-300 disabled:opacity-70"
       >
         {busy ? 'Restarting…' : 'Restart'}
       </button>
@@ -121,7 +121,7 @@ export function WebUpdateBar() {
         aria-label="Later"
         title="Later"
         onClick={() => setDismissed(latest)}
-        className="shrink-0 rounded-md p-1 text-white/75 transition hover:bg-white/10 hover:text-white"
+        className="shrink-0 rounded-[3px] p-1 text-tide-100/70 transition hover:bg-white/10 hover:text-white"
       >
         <X size={14} />
       </button>

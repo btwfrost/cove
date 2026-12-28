@@ -51,7 +51,6 @@ pub struct DesktopState {
     main_show_pending: AtomicBool,
     login_show_pending: AtomicBool,
     smoke_scheduled: AtomicBool,
-    tray_hint_shown: AtomicBool,
     last_tray_show: Mutex<Option<Instant>>,
     last_update_check: AtomicU64,
     pending_notice_clicks: Mutex<Vec<String>>,
@@ -77,7 +76,6 @@ impl DesktopState {
             main_show_pending: AtomicBool::new(false),
             login_show_pending: AtomicBool::new(false),
             smoke_scheduled: AtomicBool::new(false),
-            tray_hint_shown: AtomicBool::new(false),
             last_tray_show: Mutex::new(None),
             last_update_check: AtomicU64::new(0),
             pending_notice_clicks: Mutex::new(Vec::new()),
@@ -162,6 +160,38 @@ fn desktop_bridge_script(version: &str) -> String {
       }},
       restartToUpdate: function () {{
         return invoke('cove_restart_update').then(function (ok) {{ return ok === true; }}).catch(function () {{ return false; }});
+      }},
+      setTrayIcon: function (theme) {{
+        return invoke('cove_set_tray_icon', {{ theme: clean(theme, 24) }}).then(function (ok) {{ return ok === true; }}).catch(function () {{ return false; }});
+      }},
+      onUpdateReady: function (callback) {{
+        if (typeof callback !== 'function') return function () {{}};
+        var api = tauri();
+        if (!api || typeof api.transformCallback !== 'function') return function () {{}};
+        var handler = api.transformCallback(function (event) {{
+          try {{ callback(String(event && event.payload !== undefined ? event.payload : '')); }}
+          catch (e) {{}}
+        }});
+        var pending = invoke('plugin:event|listen', {{ event: 'cove-update-ready', target: {{ kind: 'Any' }}, handler: handler }}).catch(function () {{ return null; }});
+        return function () {{
+          pending.then(function (id) {{
+            if (id !== null && id !== undefined) invoke('plugin:event|unlisten', {{ event: 'cove-update-ready', eventId: id }}).catch(function () {{}});
+          }});
+        }};
+      }},
+      onShowUpdate: function (callback) {{
+        if (typeof callback !== 'function') return function () {{}};
+        var api = tauri();
+        if (!api || typeof api.transformCallback !== 'function') return function () {{}};
+        var handler = api.transformCallback(function () {{
+          try {{ callback(); }} catch (e) {{}}
+        }});
+        var pending = invoke('plugin:event|listen', {{ event: 'cove-show-update', target: {{ kind: 'Any' }}, handler: handler }}).catch(function () {{ return null; }});
+        return function () {{
+          pending.then(function (id) {{
+            if (id !== null && id !== undefined) invoke('plugin:event|unlisten', {{ event: 'cove-show-update', eventId: id }}).catch(function () {{}});
+          }});
+        }};
       }},
       notify: function (notice) {{
         var payload = notice && typeof notice === 'object' ? notice : {{}};
@@ -288,7 +318,42 @@ fn login_bridge_script(config: &DesktopConfig) -> String {
         }} }});
       }},
       openBrowser: function () {{ return invoke('cove_open', {{ which: 'site' }}); }},
-      openCreate: function () {{ return invoke('cove_open', {{ which: 'create' }}); }}
+      openCreate: function () {{ return invoke('cove_open', {{ which: 'create' }}); }},
+      updateState: function () {{
+        return invoke('cove_update_state').catch(function () {{ return {{ ready: false, version: null }}; }});
+      }},
+      restartToUpdate: function () {{
+        return invoke('cove_restart_update').then(function (ok) {{ return ok === true; }}).catch(function () {{ return false; }});
+      }},
+      onUpdateReady: function (callback) {{
+        if (typeof callback !== 'function') return function () {{}};
+        var api = tauri();
+        if (!api || typeof api.transformCallback !== 'function') return function () {{}};
+        var handler = api.transformCallback(function (event) {{
+          try {{ callback(String(event && event.payload !== undefined ? event.payload : '')); }}
+          catch (e) {{}}
+        }});
+        var pending = invoke('plugin:event|listen', {{ event: 'cove-update-ready', target: {{ kind: 'Any' }}, handler: handler }}).catch(function () {{ return null; }});
+        return function () {{
+          pending.then(function (id) {{
+            if (id !== null && id !== undefined) invoke('plugin:event|unlisten', {{ event: 'cove-update-ready', eventId: id }}).catch(function () {{}});
+          }});
+        }};
+      }},
+      onShowUpdate: function (callback) {{
+        if (typeof callback !== 'function') return function () {{}};
+        var api = tauri();
+        if (!api || typeof api.transformCallback !== 'function') return function () {{}};
+        var handler = api.transformCallback(function () {{
+          try {{ callback(); }} catch (e) {{}}
+        }});
+        var pending = invoke('plugin:event|listen', {{ event: 'cove-show-update', target: {{ kind: 'Any' }}, handler: handler }}).catch(function () {{ return null; }});
+        return function () {{
+          pending.then(function (id) {{
+            if (id !== null && id !== undefined) invoke('plugin:event|unlisten', {{ event: 'cove-show-update', eventId: id }}).catch(function () {{}});
+          }});
+        }};
+      }}
     }}
   }});
 }})();"#
@@ -614,6 +679,9 @@ fn create_main_window(
     if let Ok(menu) = build_app_menu(app) {
         let _ = window.set_menu(menu);
     }
+    if let Ok(image) = tray_icon_image(saved_tray_icon_theme(app)) {
+        let _ = window.set_icon(image);
+    }
     if show {
         let _ = window.unminimize();
         let _ = window.show();
@@ -805,6 +873,9 @@ fn create_login_window(app: &tauri::AppHandle, config: &DesktopConfig) -> Result
             })
             .build()
             .map_err(|error| error.to_string())?;
+    if let Ok(image) = tray_icon_image(saved_tray_icon_theme(app)) {
+        let _ = window.set_icon(image);
+    }
     let handle = app.clone();
     let smoke = config.options.smoke;
     tauri::async_runtime::spawn(async move {
@@ -1021,8 +1092,65 @@ fn tray_show_allowed(last: Option<Instant>, now: Instant) -> bool {
     }
 }
 
+const TRAY_ICON_THEMES: [&str; 10] = [
+    "midnight", "space", "aurora", "sunset", "ocean", "ember", "forest", "candy", "mono", "glass",
+];
+const DEFAULT_TRAY_ICON: &str = "midnight";
+
+fn tray_icon_theme(value: &str) -> &'static str {
+    let clean = value.trim();
+    TRAY_ICON_THEMES
+        .iter()
+        .copied()
+        .find(|id| *id == clean)
+        .unwrap_or(DEFAULT_TRAY_ICON)
+}
+
+fn tray_icon_image(theme: &str) -> tauri::Result<tauri::image::Image<'static>> {
+    let bytes: &'static [u8] = match tray_icon_theme(theme) {
+        "space" => include_bytes!("../icons/tray/space.png"),
+        "aurora" => include_bytes!("../icons/tray/aurora.png"),
+        "sunset" => include_bytes!("../icons/tray/sunset.png"),
+        "ocean" => include_bytes!("../icons/tray/ocean.png"),
+        "ember" => include_bytes!("../icons/tray/ember.png"),
+        "forest" => include_bytes!("../icons/tray/forest.png"),
+        "candy" => include_bytes!("../icons/tray/candy.png"),
+        "mono" => include_bytes!("../icons/tray/mono.png"),
+        "glass" => include_bytes!("../icons/tray/glass.png"),
+        _ => include_bytes!("../icons/tray/midnight.png"),
+    };
+    tauri::image::Image::from_bytes(bytes)
+}
+
+fn saved_tray_icon_theme(app: &tauri::AppHandle) -> &'static str {
+    let raw = std::fs::read_to_string(user_data_dir(app).join("tray-icon.txt")).unwrap_or_default();
+    tray_icon_theme(&raw)
+}
+
+fn save_tray_icon_theme(app: &tauri::AppHandle, theme: &str) -> bool {
+    let dir = user_data_dir(app);
+    std::fs::create_dir_all(&dir).is_ok()
+        && std::fs::write(dir.join("tray-icon.txt"), theme).is_ok()
+}
+
+fn apply_tray_icon(app: &tauri::AppHandle, theme: &str) -> Result<(), String> {
+    let image = tray_icon_image(theme).map_err(|error| error.to_string())?;
+    if let Some(tray) = app.tray_by_id("cove-tray") {
+        tray.set_icon(Some(image.clone()))
+            .map_err(|error| error.to_string())?;
+    }
+    // The setting is "App and tray icon": taskbar buttons follow it too.
+    for label in ["main", "login"] {
+        if let Some(window) = app.get_webview_window(label) {
+            let _ = window.set_icon(image.clone());
+        }
+    }
+    Ok(())
+}
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
-    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/icon.png"))?;
+    let theme = saved_tray_icon_theme(app.handle());
+    let icon = tray_icon_image(theme)?;
     let menu = build_tray_menu(app.handle())?;
     TrayIconBuilder::with_id("cove-tray")
         .icon(icon)
@@ -1058,7 +1186,7 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
             show_main(handle);
         })
         .build(app)?;
-    log_event(app.handle(), "tray ready icon=file");
+    log_event(app.handle(), &format!("tray ready icon=theme:{theme}"));
     Ok(())
 }
 
@@ -1646,7 +1774,7 @@ fn cove_capture_picker(window: WebviewWindow, active: bool) -> bool {
 
 #[tauri::command]
 fn cove_update_state(app: tauri::AppHandle, window: WebviewWindow) -> Value {
-    if window.label() != "main" {
+    if window.label() != "main" && window.label() != "login" {
         return json!({ "ready": false, "version": null });
     }
     let version = app
@@ -1661,10 +1789,35 @@ fn cove_update_state(app: tauri::AppHandle, window: WebviewWindow) -> Value {
 
 #[tauri::command]
 fn cove_restart_update(app: tauri::AppHandle, window: WebviewWindow) -> bool {
-    if window.label() != "main" {
+    if window.label() != "main" && window.label() != "login" {
         return false;
     }
     restart_to_update(&app)
+}
+
+#[tauri::command]
+fn cove_set_tray_icon(app: tauri::AppHandle, window: WebviewWindow, theme: String) -> bool {
+    if window.label() != "main" {
+        return false;
+    }
+    let clean = tray_icon_theme(&theme);
+    if clean != theme.trim() || app.tray_by_id("cove-tray").is_none() {
+        return false;
+    }
+    if apply_tray_icon(&app, clean).is_err() {
+        return false;
+    }
+    save_tray_icon_theme(&app, clean);
+    true
+}
+
+/// Bring the app forward and ask the page to show its one update bar again.
+/// The local sign-in page has the same bar, so a signed-out manual check works.
+fn reveal_update_bar(app: &tauri::AppHandle) {
+    show_main(app);
+    for label in ["main", "login"] {
+        let _ = app.emit_to(EventTarget::webview_window(label), "cove-show-update", ());
+    }
 }
 
 /* -------------------------------------------------------------- call popups */
@@ -2467,7 +2620,7 @@ fn restart_to_update(app: &tauri::AppHandle) -> bool {
                 app,
                 MessageDialogKind::Warning,
                 "Cove update",
-                "Could not start the update installer. Try Restart now again, or install the downloaded update by hand.",
+                "Could not start the update installer. Try Restart again, or install the downloaded update by hand.",
                 MessageDialogButtons::Ok,
             );
             false
@@ -2589,6 +2742,21 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
     app.state::<DesktopState>()
         .last_update_check
         .store(unix_ms().max(0) as u64, Ordering::SeqCst);
+    // A staged update is already verified on disk. Reveal the bar and skip the
+    // network, so a manual check still works offline.
+    let staged_ready = app
+        .state::<DesktopState>()
+        .staged_update
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_some();
+    if staged_ready {
+        log_update(&user_data, "update already ready");
+        if manual {
+            reveal_update_bar(app);
+        }
+        return;
+    }
     log_update(&user_data, "checking");
     let feed_base = update_feed_base(std::env::var("COVE_UPDATE_FEED").ok().as_deref());
     let feed_url = format!("{feed_base}latest.yml");
@@ -2635,8 +2803,8 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
     };
     if already_staged {
         log_update(&user_data, "update already ready");
-        if manual && prompt_restart_update(app, &plan.version) {
-            let _ = restart_to_update(app);
+        if manual {
+            reveal_update_bar(app);
         }
         return;
     }
@@ -2687,27 +2855,24 @@ fn check_updates_blocking(app: &tauri::AppHandle, manual: bool) {
         });
     }
     refresh_menus(app);
-    if prompt_restart_update(app, &plan.version) {
-        let _ = restart_to_update(app);
+    // The page owns the one Restart bar. A background download must never pop
+    // a dialog over a call or a message. The local sign-in page has the same
+    // bar when the app is signed out.
+    for label in ["main", "login"] {
+        let _ = app.emit_to(
+            EventTarget::webview_window(label),
+            "cove-update-ready",
+            plan.version.clone(),
+        );
     }
-}
-
-fn prompt_restart_update(app: &tauri::AppHandle, version: &str) -> bool {
-    show_dialog(
-        app,
-        MessageDialogKind::Info,
-        "Cove update ready",
-        &format!(
-            "Cove Rust Preview {} is ready. Restart Cove to use it. Your account and messages stay on the server.",
-            version
-        ),
-        MessageDialogButtons::OkCancelCustom("Restart now".to_string(), "Later".to_string()),
-    )
+    if manual {
+        reveal_update_bar(app);
+    }
 }
 
 /// Checks, downloads, verifies the checksum and Tauri signature, and stages an
 /// update without showing a dialog. `apply` starts the staged silent installer
-/// like the Restart now path; used by the Windows smoke test.
+/// like the Restart path; used by the Windows smoke test.
 fn run_update_smoke(app: &tauri::AppHandle, current_version: &str, apply: bool) -> i32 {
     let user_data = user_data_dir(app);
     log_update(&user_data, "checking");
@@ -2793,6 +2958,7 @@ pub fn run() {
             cove_capture_picker,
             cove_update_state,
             cove_restart_update,
+            cove_set_tray_icon,
             cove_sign_in,
             cove_two_factor,
             cove_forgot_password,
@@ -2893,14 +3059,8 @@ pub fn run() {
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
                         let _ = window.hide();
-                        if !state.tray_hint_shown.swap(true, Ordering::SeqCst) {
-                            let _ = app
-                                .notification()
-                                .builder()
-                                .title("Cove is still running")
-                                .body("Cove sits in the notification area. Right-click the icon to quit.")
-                                .show();
-                        }
+                        // Close to the tray stays quiet. The tray icon and its
+                        // menu already show that Cove is still running.
                     }
                 }
                 tauri::WindowEvent::Focused(true) if label == "main" => {

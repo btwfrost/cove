@@ -7,4 +7,6 @@ commands.allow = [
   "cove_two_factor",
   "cove_forgot_password",
   "cove_reset_password",
+  "cove_update_state",
+  "cove_restart_update",
 ]

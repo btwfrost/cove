@@ -57,6 +57,53 @@ let turnstileOn = Boolean(siteOrigin);
 
 if (versionLabel && bridge?.version) versionLabel.textContent = bridge.version;
 
+// One Restart bar, shared with the shell's update flow. No download link.
+const updateBar = document.getElementById('update-bar');
+const updateText = document.getElementById('update-text');
+const updateRestart = document.getElementById('update-restart');
+
+function showUpdateBar(version) {
+  if (!updateBar) return;
+  if (updateText && version) {
+    updateText.textContent = `Cove ${version} is ready — restart to load it. No download needed.`;
+  } else if (updateText) {
+    updateText.textContent = 'Update ready — restart to load the new version. No download needed.';
+  }
+  updateBar.hidden = false;
+}
+
+async function syncUpdateBar() {
+  if (typeof bridge?.updateState !== 'function') return;
+  try {
+    const state = await bridge.updateState();
+    if (state?.ready) showUpdateBar(state.version);
+  } catch {
+    /* the shell will push the ready state when it arrives */
+  }
+}
+
+bridge?.onUpdateReady?.((version) => showUpdateBar(version));
+bridge?.onShowUpdate?.(() => {
+  showUpdateBar();
+  void syncUpdateBar();
+});
+updateRestart?.addEventListener('click', async () => {
+  if (busy || !bridge?.restartToUpdate) return;
+  updateRestart.disabled = true;
+  updateRestart.textContent = 'Restarting…';
+  try {
+    const ok = await bridge.restartToUpdate();
+    if (!ok) {
+      updateRestart.disabled = false;
+      updateRestart.textContent = 'Restart to update';
+    }
+  } catch {
+    updateRestart.disabled = false;
+    updateRestart.textContent = 'Restart to update';
+  }
+});
+void syncUpdateBar();
+
 function showBotError() {
   if (turnstileToken) return;
   turnstileOn = Boolean(siteOrigin);

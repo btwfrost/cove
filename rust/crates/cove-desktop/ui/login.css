@@ -181,6 +181,56 @@ body {
   text-transform: uppercase;
 }
 
+/* The one Restart bar, matching the app's update bar. */
+.update-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid rgba(255, 176, 32, 0.42);
+  border-left: 3px solid var(--amber);
+  border-radius: 3px;
+  background: linear-gradient(135deg, rgba(60, 40, 14, 0.78), rgba(10, 16, 25, 0.96));
+  color: var(--text-soft);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.update-bar span {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.update-restart {
+  border: 0;
+  border-radius: 3px;
+  padding: 7px 12px;
+  background: linear-gradient(180deg, #ffc247 0%, #ffb020 100%);
+  color: #08111b;
+  font: inherit;
+  font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', system-ui, sans-serif;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+}
+
+.update-restart:hover {
+  filter: brightness(1.07);
+}
+
+.update-restart:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.update-restart[disabled] {
+  opacity: 0.6;
+  cursor: default;
+}
+
 /* The sign-in card: a HUD access terminal with cut corners. */
 .card {
   position: relative;

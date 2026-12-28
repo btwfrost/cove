@@ -26,6 +26,7 @@ const {
   shell,
   ipcMain,
   desktopCapturer,
+  nativeImage,
   nativeTheme,
   Notification: NativeNotification,
 } = require('electron');
@@ -42,7 +43,7 @@ const SMOKE_CALL = process.argv.includes('--smoke-call');
 const SMOKE_TRAY = process.argv.includes('--smoke-tray');
 const SMOKE_ALERT = SMOKE_CALL || SMOKE_TRAY;
 const START_HIDDEN = process.argv.includes('--hidden');
-const SPLASH_MIN_MS = 600;
+const SPLASH_MIN_MS = 250;
 // The release assets are the update feed. electron-builder writes latest.yml
 // and the blockmap next to the installer, and the release workflow attaches
 // them to the newest GitHub Release. The latest download URL always follows it.
@@ -87,7 +88,6 @@ let mainWindow = null;
 let loginWindow = null;
 let splashWindow = null;
 let tray = null;
-let trayHintShown = false;
 let splashOpenedAt = 0;
 let updater = null;
 let readyUpdate = null; // { version } once the update is downloaded and ready
@@ -139,6 +139,66 @@ function writePrefs(next) {
   } catch {
     /* a read-only profile keeps the current setting only for this run */
   }
+}
+
+// One tray picture for each Cove icon theme. The page sends the chosen theme
+// through the appearance bridge, so the notification-area icon matches the
+// mark in the app and the browser tab.
+const TRAY_ICON_THEMES = new Set([
+  'midnight',
+  'space',
+  'aurora',
+  'sunset',
+  'ocean',
+  'ember',
+  'forest',
+  'candy',
+  'mono',
+  'glass',
+]);
+const DEFAULT_TRAY_ICON = 'midnight';
+
+function trayIconTheme(value) {
+  return typeof value === 'string' && TRAY_ICON_THEMES.has(value) ? value : DEFAULT_TRAY_ICON;
+}
+
+function trayIconImage(theme) {
+  const id = trayIconTheme(theme);
+  const candidates = [
+    path.join(process.resourcesPath ?? '', 'tray', `${id}.png`),
+    path.join(__dirname, 'build', 'tray', `${id}.png`),
+  ];
+  const found = candidates.find((candidate) => fs.existsSync(candidate));
+  if (!found) return null;
+  try {
+    const image = nativeImage.createFromPath(found);
+    return image.isEmpty() ? null : image;
+  } catch {
+    return null;
+  }
+}
+
+function applyWindowIcon(win, image = trayIconImage(readPrefs().trayIcon)) {
+  if (process.platform !== 'win32' || !win || win.isDestroyed() || !image) return;
+  try {
+    win.setIcon(image);
+  } catch {
+    /* keep the packaged window icon */
+  }
+}
+
+function applyTrayIcon(theme) {
+  if (!tray) return false;
+  const image = trayIconImage(theme);
+  if (!image) return false;
+  try {
+    tray.setImage(image);
+  } catch {
+    return false;
+  }
+  // The setting is "App and tray icon": taskbar buttons follow it too.
+  for (const win of [mainWindow, loginWindow]) applyWindowIcon(win, image);
+  return true;
 }
 
 function loginStartupEnabled() {
@@ -497,6 +557,11 @@ function isMainSender(event) {
   } catch {
     return false;
   }
+}
+
+// Both the app page and the local sign-in page show the one Restart bar.
+function isUpdateSender(event) {
+  return isMainSender(event) || isLoginSender(event);
 }
 
 function registerLoginBridge() {
@@ -1007,15 +1072,42 @@ async function runTrayAlertSmoke() {
   }
 }
 
+function sendToCoveWindows(channel, ...args) {
+  for (const win of [mainWindow, loginWindow]) {
+    if (!win || win.isDestroyed()) continue;
+    try {
+      win.webContents.send(channel, ...args);
+    } catch {
+      /* the page polls the ready state as a fallback */
+    }
+  }
+}
+
+function revealReadyUpdate() {
+  showMainWindow();
+  sendToCoveWindows('cove:show-update');
+}
+
+function registerTrayBridge() {
+  ipcMain.handle('cove:tray-icon', (event, theme) => {
+    if (!isMainSender(event) || typeof theme !== 'string' || !TRAY_ICON_THEMES.has(theme)) {
+      return false;
+    }
+    if (!applyTrayIcon(theme)) return false;
+    writePrefs({ ...readPrefs(), trayIcon: theme });
+    return true;
+  });
+}
+
 function registerUpdateBridge() {
   ipcMain.handle('cove:update-state', (event) => {
-    if (!isMainSender(event)) return { ready: false, version: null };
+    if (!isUpdateSender(event)) return { ready: false, version: null };
     return readyUpdate
       ? { ready: true, version: readyUpdate.version }
       : { ready: false, version: null };
   });
   ipcMain.handle('cove:restart-update', (event) => {
-    if (!isMainSender(event) || !updater || !readyUpdate) return false;
+    if (!isUpdateSender(event) || !updater || !readyUpdate) return false;
     // Clear the ready state so a double click cannot start two installers.
     const staged = readyUpdate;
     readyUpdate = null;
@@ -1133,6 +1225,7 @@ function createLoginWindow() {
       devTools: !app.isPackaged,
     },
   });
+  applyWindowIcon(loginWindow);
 
   loginWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//i.test(url)) openExternal(url);
@@ -1252,6 +1345,7 @@ function createMainWindow(hidden = false) {
       backgroundThrottling: false,
     },
   });
+  applyWindowIcon(mainWindow);
 
   // Keep the app on Cove and send every other link to the system browser.
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -1326,18 +1420,8 @@ function createMainWindow(hidden = false) {
     if (quitting || !tray) return;
     event.preventDefault();
     mainWindow.hide();
-    if (tray && !trayHintShown) {
-      trayHintShown = true;
-      try {
-        tray.displayBalloon({
-          title: 'Cove is still running',
-          content: 'Cove sits in the notification area. Right-click the icon to quit.',
-          iconType: 'info',
-        });
-      } catch {
-        /* older Windows versions do not show balloons */
-      }
-    }
+    // Close to the tray stays quiet. The tray icon and the app menu both say
+    // Cove is still running, so a balloon on every close is only noise.
   });
 
   mainWindow.on('closed', () => {
@@ -1488,22 +1572,11 @@ function setupUpdater() {
   autoUpdater.on('update-downloaded', (info) => {
     readyUpdate = { version: String(info?.version ?? '') };
     logUpdate(`downloaded ${info?.version}`);
-    const choice = dialog.showMessageBoxSync({
-      type: 'info',
-      buttons: ['Restart now', 'Later'],
-      defaultId: 0,
-      cancelId: 1,
-      title: 'Cove update ready',
-      message: `Cove for Windows ${info?.version} is ready.`,
-      detail: 'Restart Cove to use it. Your account and messages stay on the server.',
-    });
     manualCheck = false;
-    if (choice === 0) {
-      readyUpdate = null;
-      // Silent mode (/S) installs the update without the setup wizard, and
-      // force-run (--force-run) opens the new version after one Restart click.
-      autoUpdater.quitAndInstall(true, true);
-    }
+    // The page shows one Restart bar. No native dialog opens here, so a
+    // background download never interrupts a call or a message. The local
+    // sign-in page has the same bar when the app is signed out.
+    sendToCoveWindows('cove:update-ready', readyUpdate.version);
   });
 
   return autoUpdater;
@@ -1525,22 +1598,11 @@ async function checkForUpdates(showWhenCurrent) {
   manualCheck = Boolean(showWhenCurrent);
   lastUpdateCheck = Date.now();
   if (readyUpdate && updater) {
+    // The in-app bar is the only ready surface. Bring it back instead of
+    // stacking a second native dialog over it.
     if (showWhenCurrent) {
-      const info = readyUpdate;
-      const choice = dialog.showMessageBoxSync({
-        type: 'info',
-        buttons: ['Restart now', 'Later'],
-        defaultId: 0,
-        cancelId: 1,
-        title: 'Cove update ready',
-        message: `Cove for Windows ${info?.version} is ready.`,
-        detail: 'Restart Cove to use it. Your account and messages stay on the server.',
-      });
       manualCheck = false;
-      if (choice === 0) {
-        readyUpdate = null;
-        updater.quitAndInstall(true, true);
-      }
+      revealReadyUpdate();
     }
     return;
   }
@@ -1627,15 +1689,16 @@ async function createTray() {
       path.join(__dirname, 'build', 'icon.ico'),
     ];
     const found = localIcons.find((candidate) => fs.existsSync(candidate));
+    const themed = trayIconImage(readPrefs().trayIcon);
     // The packaged app's own icon is always present, even if the build folder
     // was left out. It is a reliable fallback for the notification area.
-    const image = found ?? (await app.getFileIcon(process.execPath, { size: 'small' }));
+    const image = themed ?? found ?? (await app.getFileIcon(process.execPath, { size: 'small' }));
     tray = new Tray(image);
     tray.setToolTip('Cove');
     tray.setContextMenu(buildTrayMenu());
     tray.on('click', showMainWindow);
     tray.on('double-click', showMainWindow);
-    logUpdate(`tray ready icon=${found ? 'file' : 'app'}`);
+    logUpdate(`tray ready icon=${themed ? 'theme' : found ? 'file' : 'app'}`);
   } catch (error) {
     logUpdate(`tray is unavailable: ${error.message}`);
   }
@@ -1728,6 +1791,7 @@ if (!gotLock) {
     registerLoginBridge();
     registerNotifyBridge();
     registerUpdateBridge();
+    registerTrayBridge();
 
     if (!SMOKE && !START_HIDDEN) createSplash();
     void openFirstWindow(START_HIDDEN);

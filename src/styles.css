@@ -631,13 +631,45 @@ body[data-cove-theme] *::-webkit-scrollbar-thumb:hover {
   }
 }
 
+/* Phones gain the most from skipping expensive paint work: no live blur
+   behind panels, shorter transitions and no endless drift animation. */
+@media (max-width: 767px), (pointer: coarse) {
+  [class*='backdrop-blur'] {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  .settings-pane {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+
+  .animate-call-drift {
+    animation: none !important;
+  }
+
+  .transition,
+  .transition-all,
+  .transition-colors,
+  .transition-opacity,
+  .transition-shadow,
+  .transition-transform {
+    transition-duration: 100ms !important;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   body[data-cove-theme] {
     background-attachment: scroll;
   }
 
-  .theme-card {
-    transition: none;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
   }
 
   .theme-card:hover {
@@ -645,11 +677,12 @@ body[data-cove-theme] *::-webkit-scrollbar-thumb:hover {
   }
 }
 
-/* Every primary button and badge on the accent gets white text. */
+/* Every primary button and badge on the accent uses dark ink, matching the
+   bright theme colours so labels stay readable on every theme. */
 body[data-cove-theme] .bg-tide-400,
 body[data-cove-theme] .bg-tide-500,
 body[data-cove-theme] .bg-tide-600 {
-  color: #ffffff;
+  color: var(--accent-ink, #08111b);
 }
 
 /* Vanguard settings keep the carbon surface readable and sharp. */

@@ -155,7 +155,7 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
   const registering = mode === 'register';
 
   return (
-    <div data-auth-screen className="relative flex min-h-[100dvh] w-full items-center justify-center overflow-x-hidden overflow-y-auto bg-[#05080e] px-4 py-8 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
+    <div data-auth-screen className="relative flex min-h-full w-full items-center justify-center overflow-x-hidden overflow-y-auto px-4 py-8 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
       <div aria-hidden="true" className="auth-backdrop pointer-events-none fixed inset-0 overflow-hidden" />
 
       <div className="auth-wrap relative z-10 grid w-full max-w-[1080px] items-center gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,460px)]">

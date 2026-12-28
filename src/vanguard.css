@@ -402,13 +402,15 @@ body[data-cove-theme='midnight'] [data-call-incoming] .rounded-xl {
 }
 
 /* ---------- desktop update bar ---------- */
-body[data-cove-theme='midnight'] [data-desktop-update-bar] {
+body[data-cove-theme='midnight'] [data-desktop-update-bar],
+body[data-cove-theme='midnight'] [data-update-bar] {
   background: linear-gradient(90deg, rgb(15 22 34 / 0.99), rgb(9 14 23 / 0.99));
-  border-top: 1px solid rgb(var(--tide-400) / 0.45);
-  box-shadow: 0 -18px 40px -26px rgb(0 0 0 / 0.95);
+  border-bottom: 1px solid rgb(var(--tide-400) / 0.45);
+  box-shadow: 0 14px 34px -26px rgb(0 0 0 / 0.95);
 }
 
-body[data-cove-theme='midnight'] [data-desktop-update-bar] [data-desktop-update-restart] {
+body[data-cove-theme='midnight'] [data-desktop-update-bar] [data-desktop-update-restart],
+body[data-cove-theme='midnight'] [data-update-bar] [data-update-restart] {
   border-radius: 3px;
   letter-spacing: 0.02em;
 }
@@ -488,18 +490,16 @@ body[data-cove-theme='midnight'] [data-splash] p {
 /* ======================================================================
    Auth screen — access terminal
    ====================================================================== */
-body[data-cove-theme='midnight'] [data-auth-screen] {
-  background-color: #05080e;
+body[data-cove-theme] [data-auth-screen] {
+  background-color: transparent;
 }
 
 .auth-backdrop {
   background:
-    radial-gradient(ellipse 58% 48% at 8% 8%, rgb(var(--tide-400) / 0.2), transparent 62%),
-    radial-gradient(ellipse 50% 44% at 96% 86%, rgb(62 230 255 / 0.14), transparent 64%),
-    radial-gradient(ellipse 44% 40% at 62% 4%, rgb(255 122 26 / 0.08), transparent 64%),
-    repeating-linear-gradient(0deg, rgb(150 195 230 / 0.035) 0 1px, transparent 1px 48px),
-    repeating-linear-gradient(90deg, rgb(150 195 230 / 0.035) 0 1px, transparent 1px 48px),
-    linear-gradient(145deg, #05080e 0%, #0a111c 50%, #060b13 100%);
+    radial-gradient(ellipse 58% 48% at 8% 8%, rgb(var(--tide-400) / 0.18), transparent 62%),
+    radial-gradient(ellipse 50% 44% at 96% 86%, rgb(62 230 255 / 0.1), transparent 64%),
+    radial-gradient(ellipse 44% 40% at 62% 4%, rgb(255 122 26 / 0.06), transparent 64%),
+    linear-gradient(145deg, rgb(5 8 14 / 0.34) 0%, rgb(5 8 14 / 0.08) 50%, rgb(5 10 18 / 0.42) 100%);
 }
 
 .auth-backdrop::before {
@@ -611,11 +611,11 @@ body[data-cove-theme='midnight'] [data-auth-screen] {
   border-top: 2px solid rgb(var(--tide-400));
   border-radius: 4px;
   background:
-    linear-gradient(165deg, rgb(21 31 47 / 0.97) 0%, rgb(12 18 29 / 0.98) 46%, rgb(8 13 21 / 0.99) 100%);
+    linear-gradient(165deg, rgb(var(--cove-panel-800, 18 25 36) / 0.98) 0%, rgb(var(--cove-panel-900, 9 13 20) / 0.98) 52%, rgb(var(--cove-panel-950, 5 8 13) / 0.99) 100%);
   box-shadow:
     0 34px 90px -36px rgb(0 0 0 / 1),
-    0 0 0 1px rgb(var(--tide-400) / 0.06),
-    0 0 60px -30px rgb(62 230 255 / 0.4);
+    0 0 0 1px rgb(var(--tide-400) / 0.08),
+    0 0 60px -30px rgb(var(--tide-400) / 0.35);
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%);
 }
 
@@ -688,7 +688,7 @@ body[data-cove-theme='midnight'] [data-auth-screen] {
 }
 
 .auth-wrap {
-  animation: auth-rise 520ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+  animation: auth-rise 260ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
 }
 
 @keyframes auth-rise {

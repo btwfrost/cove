@@ -35,6 +35,22 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Hashed Vite assets under /assets/ never change their contents, so a cached
+// copy is served at once on a repeat visit. The network branch fills the cache
+// on the first load and keeps it ready for offline use.
+async function assetFirst(request, cacheName) {
+  const cache = await caches.open(cacheName);
+  const hit = await cache.match(request);
+  if (hit) return hit;
+  try {
+    const response = await fetch(request);
+    if (response.ok) void cache.put(request, response.clone()).catch(() => undefined);
+    return response;
+  } catch {
+    return Response.error();
+  }
+}
+
 // The Rust client serves unhashed app.js and app.css. Use the network first so
 // a deploy reaches open tabs on the next load, and keep the cache for offline.
 async function assetFromNetwork(request, cacheName) {
@@ -44,8 +60,8 @@ async function assetFromNetwork(request, cacheName) {
     if (response.ok) void cache.put(request, response.clone()).catch(() => undefined);
     return response;
   } catch {
-    const hit = await cache.match(request);
-    return hit || Response.error();
+    const fallback = await cache.match(request);
+    return fallback || Response.error();
   }
 }
 
@@ -139,6 +155,13 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/') || url.pathname === '/ws') return;
 
   if (url.pathname.startsWith('/assets/')) {
+    // Every Vite asset name has a content hash, so cache first is safe. The
+    // shell is still fetched from the network; a new deploy gets new hashes.
+    event.respondWith(assetFirst(request, ASSET_CACHE));
+    return;
+  }
+
+  if (/\.(?:js|css|png|webp|svg|ico)$/.test(url.pathname)) {
     event.respondWith(assetFromNetwork(request, ASSET_CACHE));
     return;
   }

@@ -12,8 +12,8 @@ const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const main = read('desktop/main.js');
 assert.match(
   main,
-  /autoUpdater\.quitAndInstall\(true,\s*true\)/,
-  'Restart now must install silently and reopen Cove',
+  /\.quitAndInstall\(true,\s*true\)/,
+  'Restart must install silently and reopen Cove',
 );
 assert.doesNotMatch(
   main,
@@ -35,11 +35,37 @@ assert.match(
   /`Cove for Windows \$\{app\.getVersion\(\)\} is the newest version\.`/,
   'the Windows current-version dialog must name the Windows channel',
 );
+assert.doesNotMatch(
+  main,
+  /dialog\.showMessageBoxSync\(/,
+  'a downloaded update must not stack a native dialog over the in-app Restart bar',
+);
 assert.match(
   main,
-  /`Cove for Windows \$\{info\?\.version\} is ready\.`/,
-  'the Windows update-ready dialog must name the Windows channel',
+  /sendToCoveWindows\('cove:update-ready'/,
+  'the Windows shell must push the ready state to every Cove window',
 );
+assert.match(
+  main,
+  /function revealReadyUpdate\(\)/,
+  'a manual Windows check while ready must bring the in-app bar back',
+);
+assert.match(
+  main,
+  /sendToCoveWindows\('cove:show-update'\)/,
+  'a manual Windows check must reveal the bar on the app or sign-in page',
+);
+assert.match(
+  main,
+  /function isUpdateSender\(event\)/,
+  'the local sign-in page must be allowed to read and restart a staged update',
+);
+assert.match(main, /ipcMain\.handle\('cove:tray-icon'/, 'the Windows app must accept a tray icon theme');
+assert.match(main, /function trayIconImage\(theme\)/, 'the Windows tray icon must come from theme files');
+assert.match(main, /win\.setIcon\(image\)/, 'the Windows taskbar icon must follow the chosen icon theme');
+assert.doesNotMatch(main, /displayBalloon/, 'closing to the tray must not show a balloon each time');
+const desktopImages = fs.existsSync(path.join(root, 'desktop/build/tray/midnight.png'));
+assert.ok(desktopImages, 'the Windows tray icon themes must be built');
 assert.match(
   main,
   /if \(manualCheck\) return;/,
@@ -67,6 +93,21 @@ assert.match(
   /restartToUpdate: \(\) =>/,
   'the Windows preload must expose restart to update',
 );
+assert.match(preload, /setTrayIcon: \(theme\) =>/, 'the Windows preload must expose tray icon changes');
+assert.match(preload, /onUpdateReady: \(callback\) =>/, 'the Windows preload must push ready updates');
+assert.match(preload, /onShowUpdate: \(callback\) =>/, 'the Windows preload must reveal a dismissed bar');
+const loginPreload = read('desktop/login-preload.js');
+assert.match(loginPreload, /updateState: \(\) =>/, 'the sign-in preload must expose update state');
+assert.match(
+  loginPreload,
+  /restartToUpdate: \(\) =>/,
+  'the sign-in preload must expose restart to update',
+);
+assert.match(
+  read('desktop/login.html'),
+  /id="update-bar"/,
+  'the local sign-in page must show the same update bar',
+);
 assert.match(
   main,
   /nativeTheme\.themeSource = 'dark'/,
@@ -93,10 +134,43 @@ assert.match(
   /Cove Rust Preview \{\} is the newest version\./,
   'the Rust current-version dialog must name the Rust Preview channel',
 );
+assert.doesNotMatch(
+  rustApp,
+  /prompt_restart_update/,
+  'a staged Rust update must not open a native restart dialog over the in-app bar',
+);
+assert.match(rustApp, /"cove-update-ready"/, 'Rust must push a staged update to the page');
+assert.match(rustApp, /"cove-show-update"/, 'a manual Rust check while ready must reveal the in-app bar');
 assert.match(
   rustApp,
-  /Cove Rust Preview \{\} is ready\./,
-  'the Rust update-ready dialog must name the Rust Preview channel',
+  /A staged update is already verified on disk/,
+  'Rust must reveal a staged update before any network check',
+);
+assert.match(
+  rustApp,
+  /window\.label\(\) != "main" && window\.label\(\) != "login"/,
+  'Rust must let the sign-in window read and restart a staged update',
+);
+assert.match(
+  read('rust/crates/cove-desktop/ui/login.html'),
+  /id="update-bar"/,
+  'the Rust sign-in page must show the same update bar',
+);
+assert.match(rustApp, /fn cove_set_tray_icon\(/, 'Rust must accept a tray icon theme');
+assert.match(rustApp, /fn tray_icon_image\(/, 'Rust must load the themed tray icons');
+assert.match(
+  rustApp,
+  /window\.set_icon\(image\.clone\(\)\)/,
+  'the Rust taskbar icon must follow the chosen icon theme',
+);
+assert.doesNotMatch(
+  rustApp,
+  /\.body\("Cove sits in the notification area/,
+  'closing to the tray in Rust must stay quiet',
+);
+assert.ok(
+  fs.existsSync(path.join(root, 'rust/crates/cove-desktop/icons/tray/midnight.png')),
+  'the Rust tray icon themes must be built',
 );
 assert.match(
   rustApp,
@@ -133,6 +207,27 @@ assert.match(
   rustMainPermissions,
   /"cove_restart_update"/,
   'the Rust main window must be allowed to restart into the staged update',
+);
+assert.match(
+  rustMainPermissions,
+  /"cove_set_tray_icon"/,
+  'the Rust main window must be allowed to change the tray icon',
+);
+const rustLoginPermissions = read('rust/crates/cove-desktop/permissions/login.toml');
+assert.match(
+  rustLoginPermissions,
+  /"cove_update_state"/,
+  'the Rust sign-in window must be allowed to read update state',
+);
+assert.match(
+  rustLoginPermissions,
+  /"cove_restart_update"/,
+  'the Rust sign-in window must be allowed to restart into the staged update',
+);
+assert.match(
+  read('rust/crates/cove-desktop/capabilities/login.json'),
+  /"core:event:allow-listen"/,
+  'the Rust sign-in window must listen for update events',
 );
 const appTsx = read('src/App.tsx');
 assert.doesNotMatch(
@@ -173,6 +268,10 @@ const versions = readVersions();
 const version = versions.desktop;
 const pkg = JSON.parse(read('desktop/package.json'));
 assert.equal(pkg.build?.nsis?.include, 'build/installer.nsh', 'the NSIS hook must be configured');
+assert.ok(
+  pkg.build?.extraResources?.some((item) => item.from === 'build/tray' && item.to === 'tray'),
+  'the Windows package must ship the tray icon themes',
+);
 assert.equal(pkg.version, version, 'desktop/package.json must match version.json');
 const lock = JSON.parse(read('desktop/package-lock.json'));
 assert.equal(lock.version, version, 'desktop package-lock version must match version.json');

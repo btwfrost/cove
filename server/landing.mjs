@@ -484,6 +484,82 @@ const CSS = `
   .l-foot-bottom p { margin: 0; font-size: 0.81rem; color: #80848e; }
   .l-foot-made { color: #7d8ea5 !important; }
 
+  /* ------------------------------------------------------------- Vanguard */
+  /* The signed-out home page uses the same carbon HUD shell as the app and
+     the sign-in screens: sharp corners, amber actions and cyan marks. */
+  body {
+    background-color: #05080e;
+    background-image:
+      radial-gradient(ellipse 72% 48% at 10% -6%, rgba(255,176,32,0.15), transparent 62%),
+      radial-gradient(ellipse 56% 44% at 96% 4%, rgba(62,230,255,0.10), transparent 64%),
+      repeating-linear-gradient(0deg, rgba(160,200,235,0.022) 0 1px, transparent 1px 46px),
+      repeating-linear-gradient(90deg, rgba(160,200,235,0.022) 0 1px, transparent 1px 46px),
+      linear-gradient(148deg, #05080e 0%, #09101a 46%, #101622 100%);
+    background-attachment: fixed;
+  }
+  .l-brand, .l-btn, .l-h1, .l-h2, .l-strip b, .l-row h3, .l-free h2, .l-dl h2, .l-end h2,
+  .l-table thead th, .l-place em, .l-community-card em {
+    font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', ui-sans-serif, system-ui, sans-serif;
+  }
+  .l-brand { text-transform: uppercase; letter-spacing: 0.18em; font-size: 1rem; }
+  header.l-bar {
+    background: rgba(7, 11, 18, 0.93);
+    border-bottom: 1px solid rgba(255,176,32,0.2);
+    box-shadow: inset 0 -1px 0 rgba(62,230,255,0.08);
+  }
+  .l-nav a, .l-signin { border-radius: 3px; }
+  .l-nav a:hover, .l-signin:hover { background: rgba(62,230,255,0.07); }
+  .l-btn { border-radius: 3px; letter-spacing: 0.02em; }
+  .l-btn-primary { box-shadow: 0 14px 30px -18px rgba(255,176,32,0.9); }
+  .l-btn-ghost { background: rgba(8,13,21,0.66); border-color: rgba(148,180,215,0.24); }
+  .l-btn-ghost:hover { border-color: rgba(255,176,32,0.52); background: rgba(255,176,32,0.06); }
+  .l-h1 em { text-shadow: 0 0 30px rgba(255,176,32,0.24); }
+  .l-frame, .l-place, .l-community-card, .l-card, .l-table-wrap, .l-free, .l-rust-box, .l-end-in {
+    border-radius: 4px;
+    border-color: rgba(148,180,215,0.16);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.035), 0 18px 44px -30px rgba(0,0,0,0.95);
+  }
+  .l-frame { border: 1px solid rgba(255,176,32,0.34); background: #0b111b; }
+  .l-frame::after { border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.05); }
+  .l-shot-bar {
+    background: linear-gradient(180deg, #121b2a, #0a111c);
+    border-bottom: 1px solid rgba(255,176,32,0.18);
+  }
+  .l-place, .l-community-card, .l-free, .l-rust-box, .l-end-in {
+    background-image:
+      repeating-linear-gradient(0deg, rgba(150,190,225,0.018) 0 1px, transparent 1px 36px),
+      linear-gradient(160deg, rgba(17,26,39,0.94), rgba(8,13,21,0.96));
+  }
+  .l-community-card:hover { border-color: rgba(255,176,32,0.45); background-image: linear-gradient(160deg, rgba(255,176,32,0.07), rgba(8,13,21,0.96)); }
+  .l-place em, .l-community-card em {
+    border-radius: 2px; color: #9bf0ff;
+    border-color: rgba(62,230,255,0.32); background: rgba(62,230,255,0.08);
+  }
+  .l-card {
+    border-radius: 3px;
+    background: linear-gradient(160deg, rgba(17,26,39,0.9), rgba(9,14,23,0.94));
+    border-left: 2px solid rgba(255,176,32,0.38);
+  }
+  .l-grow { border-radius: 0 4px 4px 0; }
+  .l-rust-box { border-top: 2px solid rgba(62,230,255,0.4); }
+  .l-end-in { border-top: 2px solid rgba(255,176,32,0.45); }
+  .l-table-wrap { background: rgba(8,13,21,0.74); }
+  .l-table thead th {
+    background: rgba(10,16,26,0.95); color: #93a8c0;
+    font-size: 0.72rem; letter-spacing: 0.1em; text-transform: uppercase;
+  }
+  .l-table .is-cove { background: rgba(255,176,32,0.06); }
+  .l-tick, .l-trust li::before, .l-free li::before, .l-community-card .l-check { border-radius: 1px; }
+  footer.l-foot {
+    background: #070c14;
+    border-top: 1px solid rgba(255,176,32,0.16);
+  }
+  @media (max-width: 700px) {
+    body { background-attachment: scroll; }
+    header.l-bar { -webkit-backdrop-filter: none; backdrop-filter: none; }
+    .l-frame, .l-frame::after { border-radius: 6px; }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     * { scroll-behavior: auto !important; transition: none !important; }
   }

@@ -45,6 +45,17 @@ try {
         window.coveDesktop = { version: '1.0.40', platform: 'windows', ringsCalls: true };
         return;
       }
+      if (kind === 'ready') {
+        try {
+          localStorage.setItem(
+            'cove-appearance-v1',
+            JSON.stringify({ theme: 'aurora', icon: 'ocean', customUrl: '', dim: 42 }),
+          );
+        } catch {
+          /* a fresh context may not have storage yet */
+        }
+      }
+      window.__trayIcons = [];
       window.coveDesktop = {
         version: '1.0.40',
         platform: 'windows',
@@ -54,6 +65,22 @@ try {
         restartToUpdate: async () => {
           window.__restarted = true;
           return true;
+        },
+        setTrayIcon: async (theme) => {
+          window.__trayIcons.push(theme);
+          return true;
+        },
+        onUpdateReady: (callback) => {
+          window.__updateReady = callback;
+          return () => {
+            window.__updateReady = null;
+          };
+        },
+        onShowUpdate: (callback) => {
+          window.__showUpdate = callback;
+          return () => {
+            window.__showUpdate = null;
+          };
         },
       };
     }, mode);
@@ -96,6 +123,21 @@ try {
     assert.match(text, /This build is 1\.0\.40\. 1\.0\.41 is ready\./, 'bar names the right builds');
     assert.match(text, /Restart to use it\. No download needed\./, 'bar says no download is needed');
     assert.equal(await bar.locator('a').count(), 0, 'bar has no download link');
+    const trayIcons = await page.evaluate(() => window.__trayIcons);
+    assert.ok(trayIcons.includes('ocean'), 'the chosen app icon theme reaches the tray bridge');
+    // Dismissing Later hides the bar. A manual shell check brings it back with
+    // onShowUpdate instead of opening a second native dialog.
+    await page.getByRole('button', { name: 'Close update notice' }).click();
+    await bar.waitFor({ state: 'hidden' });
+    // A newly staged update pushes the bar back with the new version.
+    await page.evaluate(() => window.__updateReady?.('1.0.42'));
+    await bar.waitFor({ state: 'visible' });
+    assert.match(await bar.innerText(), /1\.0\.42/, 'a ready push updates the bar version');
+    await page.getByRole('button', { name: 'Close update notice' }).click();
+    await bar.waitFor({ state: 'hidden' });
+    // A manual shell check brings the dismissed bar back without a second dialog.
+    await page.evaluate(() => window.__showUpdate?.());
+    await bar.waitFor({ state: 'visible' });
     const restart = bar.getByRole('button', { name: 'Restart', exact: true });
     await restart.waitFor({ state: 'visible' });
     await restart.click();

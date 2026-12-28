@@ -34,6 +34,8 @@ type RawUpdateState = { ready?: unknown; version?: unknown } | null | undefined;
 type DesktopUpdateBridge = {
   updateState?: () => Promise<RawUpdateState> | RawUpdateState;
   restartToUpdate?: () => Promise<unknown> | unknown;
+  onUpdateReady?: (callback: (version: string) => void) => (() => void) | void;
+  onShowUpdate?: (callback: () => void) => (() => void) | void;
 };
 
 function desktopUpdateBridge(): DesktopUpdateBridge | null {
@@ -66,6 +68,18 @@ async function desktopUpdateState(): Promise<string | null> {
 }
 
 let restarting = false;
+
+/** The shell asks the page to show the ready bar again after a manual check. */
+export function onShowDesktopUpdate(callback: () => void): () => void {
+  const bridge = desktopUpdateBridge();
+  if (typeof bridge?.onShowUpdate !== 'function') return () => {};
+  try {
+    const off = bridge.onShowUpdate(callback);
+    return typeof off === 'function' ? off : () => {};
+  } catch {
+    return () => {};
+  }
+}
 
 /** Ask the shell to install its staged update and open the new build. */
 export async function restartDesktopToUpdate(): Promise<boolean> {
@@ -101,16 +115,28 @@ export function useDesktopUpdateReady(): DesktopUpdateNotice {
   useEffect(() => {
     if (!native) return;
     let stopped = false;
-    const check = async () => {
-      const version = await desktopUpdateState();
-      if (!stopped) setReady(version);
+    const apply = (version: string | null) => {
+      if (!stopped) setReady(validVersion(version) ?? null);
     };
+    const check = async () => {
+      if (document.visibilityState === 'hidden') return;
+      apply(await desktopUpdateState());
+    };
+    const bridge = desktopUpdateBridge();
+    let off: (() => void) | void;
+    try {
+      off = bridge?.onUpdateReady?.((version) => apply(version));
+    } catch {
+      off = undefined;
+    }
     void check();
-    const timer = window.setInterval(check, 3000);
+    // The shell pushes a ready event at once; the slow poll is only a fallback.
+    const timer = window.setInterval(check, 15_000);
     window.addEventListener('focus', check);
     document.addEventListener('visibilitychange', check);
     return () => {
       stopped = true;
+      if (typeof off === 'function') off();
       window.clearInterval(timer);
       window.removeEventListener('focus', check);
       document.removeEventListener('visibilitychange', check);

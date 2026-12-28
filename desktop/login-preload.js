@@ -28,4 +28,37 @@ contextBridge.exposeInMainWorld('coveLogin', {
   }),
   openBrowser: () => ipcRenderer.invoke('cove:open', 'site'),
   openCreate: () => ipcRenderer.invoke('cove:open', 'create'),
+  updateState: () =>
+    ipcRenderer
+      .invoke('cove:update-state')
+      .catch(() => ({ ready: false, version: null })),
+  restartToUpdate: () =>
+    ipcRenderer
+      .invoke('cove:restart-update')
+      .then((ok) => ok === true)
+      .catch(() => false),
+  onUpdateReady: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = (_event, version) => {
+      try {
+        callback(String(version ?? ''));
+      } catch {
+        /* a page error must not break the bridge */
+      }
+    };
+    ipcRenderer.on('cove:update-ready', listener);
+    return () => ipcRenderer.removeListener('cove:update-ready', listener);
+  },
+  onShowUpdate: (callback) => {
+    if (typeof callback !== 'function') return () => {};
+    const listener = () => {
+      try {
+        callback();
+      } catch {
+        /* a page error must not break the bridge */
+      }
+    };
+    ipcRenderer.on('cove:show-update', listener);
+    return () => ipcRenderer.removeListener('cove:show-update', listener);
+  },
 });

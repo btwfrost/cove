@@ -41,6 +41,7 @@ import { InstallHint } from './components/installHint';
 import { WebUpdateBar } from './components/webUpdateBar';
 import { Logo } from './components/ui';
 import {
+  onShowDesktopUpdate,
   restartDesktopToUpdate,
   useDesktopUpdateReady,
   type DesktopUpdateNotice,
@@ -68,6 +69,9 @@ export default function App() {
   const [closedUpdate, setClosedUpdate] = useState('');
   const updateNotice = desktopUpdate?.latest === closedUpdate ? null : desktopUpdate;
   const closeUpdate = () => setClosedUpdate(desktopUpdate?.latest ?? '');
+  // A manual "Check for updates" brings a dismissed ready bar back instead of
+  // opening a second native dialog.
+  useEffect(() => onShowDesktopUpdate(() => setClosedUpdate('')), []);
   const [paletteOpen, setPaletteOpen] = useState(false);
   // A background tab still needs its badge. An open channel or conversation is
   // only "read" while this window has focus.
@@ -220,10 +224,12 @@ export default function App() {
 
   if (phase === 'anon')
     return (
-      <>
-        <AuthScreen onDone={() => void boot()} />
+      <div className="flex h-[100dvh] w-full flex-col overflow-hidden">
         <DesktopNotice notice={updateNotice} onClose={closeUpdate} />
-      </>
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <AuthScreen onDone={() => void boot()} />
+        </div>
+      </div>
     );
   if (publicPage === 'bots') {
     return (
@@ -301,7 +307,7 @@ function NoConnection({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-/** A fixed reminder when the desktop updater has a new build ready on disk. */
+/** The one update bar when the desktop updater has a new build ready on disk. */
 function DesktopNotice({
   notice,
   onClose,
@@ -315,32 +321,32 @@ function DesktopNotice({
     <div
       role="status"
       data-desktop-update-bar
-      className="fixed bottom-0 left-0 right-0 z-[70] border-t border-amber-400/30 bg-ink-850/98 px-3 py-2 text-amber-100 shadow-panel backdrop-blur"
+      className="relative z-[80] flex shrink-0 items-center gap-2 border-b border-tide-400/35 bg-ink-850/98 px-3 py-2 text-tide-100 shadow-[0_10px_30px_-18px_rgba(0,0,0,0.9)]"
     >
-      <div className="mx-auto flex max-w-3xl items-center gap-2">
-        <RefreshCw size={15} className="shrink-0 text-amber-300" />
-        <p className="min-w-0 flex-1 text-xs leading-snug">
-          <span className="font-semibold">Update Cove.</span>{' '}
-          This build is {notice.current}. {notice.latest} is ready. Restart to use it. No download
-          needed.
-        </p>
-        <button
-          type="button"
-          data-desktop-update-restart
-          onClick={() => void restartDesktopToUpdate()}
-          className="shrink-0 rounded-lg bg-amber-300 px-2.5 py-1 text-xs font-semibold text-ink-900 hover:bg-amber-200"
-        >
-          Restart
-        </button>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close update notice"
-          className="shrink-0 rounded-md p-1 text-amber-200/70 hover:bg-white/10 hover:text-amber-100"
-        >
-          <X size={14} />
-        </button>
-      </div>
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-[3px] border border-tide-400/40 bg-tide-400/10 text-tide-300">
+        <RefreshCw size={13} className="shrink-0" />
+      </span>
+      <p className="min-w-0 flex-1 text-xs leading-snug">
+        <span className="font-semibold">Update Cove.</span>{' '}
+        This build is {notice.current}. {notice.latest} is ready. Restart to use it. No download
+        needed.
+      </p>
+      <button
+        type="button"
+        data-desktop-update-restart
+        onClick={() => void restartDesktopToUpdate()}
+        className="shrink-0 rounded-[3px] bg-tide-400 px-2.5 py-1 text-xs font-semibold text-[#08111b] hover:bg-tide-300"
+      >
+        Restart
+      </button>
+      <button
+        type="button"
+        onClick={onClose}
+        aria-label="Close update notice"
+        className="shrink-0 rounded-[3px] p-1 text-tide-100/70 hover:bg-white/10 hover:text-white"
+      >
+        <X size={14} />
+      </button>
     </div>
   );
 }
@@ -387,8 +393,12 @@ function Workspace({
   }, []);
 
   return (
-    <div data-workspace className={`fixed inset-0 flex w-full flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-slate-200 ${desktopUpdate ? 'pb-9' : ''}`}>
-      <WebUpdateBar />
+    <div data-workspace className="fixed inset-0 flex w-full flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-slate-200">
+      {desktopUpdate ? (
+        <DesktopNotice notice={desktopUpdate} onClose={onCloseUpdate} />
+      ) : (
+        <WebUpdateBar />
+      )}
       <div className="relative flex min-h-0 flex-1">
         <div
           onClick={() => store.set({ mobile: 'chat' })}
@@ -439,7 +449,6 @@ function Workspace({
         ) : null}
       </div>
       <MobileTabs />
-      <DesktopNotice notice={desktopUpdate} onClose={onCloseUpdate} />
     </div>
   );
 }

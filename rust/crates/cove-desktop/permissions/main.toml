@@ -7,4 +7,5 @@ commands.allow = [
   "cove_capture_picker",
   "cove_update_state",
   "cove_restart_update",
+  "cove_set_tray_icon",
 ]

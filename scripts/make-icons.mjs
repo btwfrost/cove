@@ -65,3 +65,43 @@ for (const [id, theme] of Object.entries(config.themeDetails)) {
   fs.writeFileSync(path.join(themeOut, `${id}.svg`), svg, 'utf8');
 }
 console.log(`wrote ${Object.keys(config.themeDetails).length} public/icon-themes/*.svg files`);
+
+// Tray icons: the same mark as a 32 px PNG for the Windows notification area.
+// Electron reads them from resources/tray; Rust Preview embeds them at compile
+// time so the tray icon follows the App icon choice in Settings.
+const trayDirs = [
+  path.join(root, 'desktop', 'build', 'tray'),
+  path.join(root, 'rust', 'crates', 'cove-desktop', 'icons', 'tray'),
+];
+for (const dir of trayDirs) fs.mkdirSync(dir, { recursive: true });
+for (const [id, theme] of Object.entries(config.themeDetails)) {
+  const c = theme.icon;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <linearGradient id="g" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="${c.from}"/>
+      <stop offset="0.5" stop-color="${c.mid}"/>
+      <stop offset="1" stop-color="${c.to}"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="13" fill="url(#g)"/>
+  <rect x="2" y="2" width="60" height="60" rx="13" fill="none" stroke="${c.ink}" stroke-opacity="0.55" stroke-width="1.5"/>
+  <path d="M8.5 49.5 L49.5 8.5" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1.5"/>
+  <g fill="${c.ink}" transform="translate(32 32) scale(0.072) translate(-256 -256)">
+    <rect x="84" y="171" width="56" height="170" rx="18"/>
+    <rect x="180" y="131" width="56" height="250" rx="18"/>
+    <rect x="276" y="106" width="56" height="300" rx="18"/>
+    <rect x="372" y="151" width="56" height="210" rx="18"/>
+  </g>
+  <path d="M12 12 H24" stroke="${c.tick}" stroke-width="2.5"/>
+</svg>
+`;
+  const png = await sharp(Buffer.from(svg), { density: 384 })
+    .resize(32, 32, { fit: 'fill' })
+    .png({ compressionLevel: 9 })
+    .toBuffer();
+  for (const dir of trayDirs) fs.writeFileSync(path.join(dir, `${id}.png`), png);
+}
+console.log(
+  `wrote ${Object.keys(config.themeDetails).length} tray icons for Electron and Rust Preview`,
+);
