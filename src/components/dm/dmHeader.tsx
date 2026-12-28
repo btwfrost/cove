@@ -66,7 +66,7 @@ export function DmHeader({ dm, status, lastSeen, stale, inCall, onToggleCall, hi
   const openSafety = () => openModal({ kind: 'group-safety', dmId: dm.id });
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-2 bg-ink-800 px-3 shadow-[0_1px_0_rgba(0,0,0,0.2)] sm:px-4">
+    <header data-dm-header className="flex h-12 shrink-0 items-center gap-2 bg-ink-800 px-3 shadow-[0_1px_0_rgba(0,0,0,0.2)] sm:px-4">
       <button
         type="button"
         onClick={() => store.set({ mobile: 'channels' })}

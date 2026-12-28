@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.42
+
+### Cove for Windows 1.0.42 and Cove Rust Preview 1.0.41
+
+- **Vanguard HUD redesign in both Windows apps:** Both Cove for Windows and Cove Rust Preview load the same new default **Vanguard** theme from the live web app: carbon panels with cut corners, signal-amber controls, electric cyan HUD marks, Chakra Petch headings and Inter body text. The server rail, channel sidebar, message rows and composer, member list, voice stage, call bars, incoming-call cards, dialogs, toasts, settings and the sign-in screen use the new look. Calls, themes, custom accents and existing features stay intact; other themes keep their own backgrounds and accents, and a custom accent now gets a readable dark or white label colour.
+- **Local shell screens and icons match:** Splash, login and the native call popup screens in both the Electron and Rust shells use the same carbon and amber style, and both apps ship the new amber app and tray icons.
+- The web app and Cove for Windows are 1.0.42. Cove Rust Preview is 1.0.41.
+
 ## 1.0.41
 
 ### Cove for Windows 1.0.41 and Cove Rust Preview 1.0.40

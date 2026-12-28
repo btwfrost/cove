@@ -1,0 +1,977 @@
+/* ======================================================================
+   Vanguard interface layer
+   Carbon panels, signal-amber controls, cyan HUD marks, sharp corners.
+   Scoped to the default midnight theme so other themes keep their look.
+   ====================================================================== */
+
+body[data-cove-theme='midnight'] .rounded-3xl {
+  border-radius: 8px;
+}
+body[data-cove-theme='midnight'] .rounded-2xl {
+  border-radius: 6px;
+}
+body[data-cove-theme='midnight'] .rounded-xl {
+  border-radius: 5px;
+}
+body[data-cove-theme='midnight'] .rounded-lg {
+  border-radius: 4px;
+}
+body[data-cove-theme='midnight'] .rounded-md {
+  border-radius: 3px;
+}
+
+/* Primary controls: dark ink on amber for a strong game-menu read. */
+body[data-cove-theme='midnight'] .bg-tide-400,
+body[data-cove-theme='midnight'] .bg-tide-500,
+body[data-cove-theme='midnight'] .bg-tide-600 {
+  color: var(--accent-ink);
+  text-shadow: none;
+}
+
+body[data-cove-theme='midnight'] .font-display,
+body[data-cove-theme='midnight'] .chat-header h1,
+body[data-cove-theme='midnight'] [data-dm-header] h1,
+body[data-cove-theme='midnight'] [data-channel-sidebar] > div:first-child button span:first-child,
+body[data-cove-theme='midnight'] [data-message-row] [data-author],
+body[data-cove-theme='midnight'] .auth-card h1,
+body[data-cove-theme='midnight'] [data-voice-stage-card] h2 {
+  font-family: 'Chakra Petch', 'Bahnschrift', 'Segoe UI variable', 'Segoe UI', ui-sans-serif, system-ui, sans-serif;
+  letter-spacing: 0.015em;
+}
+
+/* ---------- workspace frame ---------- */
+body[data-cove-theme='midnight'] [data-workspace] {
+  background: linear-gradient(180deg, rgb(5 8 13 / 0.28), transparent 120px);
+}
+
+body[data-cove-theme='midnight'] [data-workspace]::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  background:
+    linear-gradient(90deg, transparent 0 12px, rgb(var(--tide-400) / 0.35) 12px 44px, transparent 44px) 0 0 / 100% 1px no-repeat,
+    linear-gradient(90deg, rgb(62 230 255 / 0.3) 0 22px, transparent 22px) 0 100% / 100% 1px no-repeat;
+  opacity: 0.7;
+}
+
+/* ---------- server rail ---------- */
+body[data-cove-theme='midnight'] [data-guild-rail] {
+  background:
+    radial-gradient(circle at 50% 0%, rgb(var(--tide-400) / 0.16), transparent 60%),
+    linear-gradient(180deg, rgb(8 12 19 / 0.98), rgb(5 8 13 / 0.98));
+  border-right: 1px solid rgb(var(--tide-400) / 0.14);
+  box-shadow: inset -1px 0 0 rgb(62 230 255 / 0.06);
+}
+
+body[data-cove-theme='midnight'] [data-guild-icon] {
+  border-radius: 9px;
+  clip-path: polygon(18% 0, 100% 0, 100% 82%, 82% 100%, 0 100%, 0 18%);
+  transition:
+    border-radius 160ms ease,
+    filter 160ms ease,
+    transform 160ms ease;
+}
+
+body[data-cove-theme='midnight'] [data-guild-icon]:hover {
+  filter: brightness(1.12) drop-shadow(0 0 10px rgb(var(--tide-400) / 0.35));
+}
+
+/* ---------- channel sidebar ---------- */
+body[data-cove-theme='midnight'] [data-channel-sidebar] {
+  background:
+    repeating-linear-gradient(135deg, rgb(255 255 255 / 0.012) 0 2px, transparent 2px 10px),
+    linear-gradient(180deg, rgb(13 19 29 / 0.98), rgb(9 13 21 / 0.98));
+  border-right: 1px solid rgb(148 180 215 / 0.09);
+  box-shadow: inset 0 1px 0 rgb(var(--tide-400) / 0.12);
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] > div.relative:first-child > button {
+  height: 52px;
+  background: linear-gradient(90deg, rgb(var(--tide-400) / 0.1), transparent 72%);
+  border-bottom: 1px solid rgb(var(--tide-400) / 0.12);
+  box-shadow: inset 3px 0 0 rgb(var(--tide-400));
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] > div.relative:first-child > button span:first-child {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] > div.shrink-0.p-2 > button {
+  height: 40px;
+  border: 1px solid rgb(148 180 215 / 0.14);
+  border-left: 2px solid rgb(var(--tide-400));
+  border-radius: 3px;
+  background: rgb(4 8 14 / 0.72);
+  color: #8fa5be;
+  box-shadow: inset 0 1px 0 rgb(0 0 0 / 0.35);
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] > div.shrink-0.p-2 > button:hover {
+  border-color: rgb(var(--tide-400) / 0.45);
+  border-left-color: rgb(var(--tide-400));
+  background: rgb(6 11 19 / 0.9);
+  color: #e8f1fb;
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] > div.shrink-0.p-2 > button svg {
+  color: #3ee6ff;
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] .text-ink-400 {
+  color: #7f98b3;
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] .uppercase {
+  letter-spacing: 0.14em;
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] button.group.relative {
+  min-height: 35px;
+  border-left: 2px solid transparent;
+  border-radius: 3px;
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] button.group.relative:hover,
+body[data-cove-theme='midnight'] [data-channel-sidebar] > div > button.bg-ink-700:hover,
+body[data-cove-theme='midnight'] [data-channel-sidebar] button.w-full.bg-ink-700:hover {
+  background: rgb(62 230 255 / 0.055);
+  color: #eef6ff;
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] button.w-full.bg-ink-700 {
+  border-left: 2px solid rgb(var(--tide-400));
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgb(var(--tide-400) / 0.2), rgb(var(--tide-400) / 0.035) 72%, transparent);
+  box-shadow: inset 0 0 0 1px rgb(var(--tide-400) / 0.1);
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] button.w-full.bg-ink-700 > span.absolute.bg-white {
+  background: #3ee6ff;
+  box-shadow: 0 0 10px rgb(62 230 255 / 0.85);
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] button.group.relative.bg-ink-700 {
+  background: linear-gradient(90deg, rgb(var(--tide-400) / 0.2), rgb(var(--tide-400) / 0.035) 72%, transparent);
+  border-left-color: rgb(var(--tide-400));
+  box-shadow: inset 0 0 0 1px rgb(var(--tide-400) / 0.1);
+  color: #ffffff;
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] button.group.relative.bg-ink-700 svg {
+  color: rgb(var(--tide-200));
+  filter: drop-shadow(0 0 8px rgb(var(--tide-400) / 0.45));
+}
+
+body[data-cove-theme='midnight'] [data-channel-sidebar] button.group.relative > span.absolute.bg-white {
+  background: #3ee6ff;
+  box-shadow: 0 0 10px rgb(62 230 255 / 0.85);
+}
+
+body[data-cove-theme='midnight'] [data-user-panel] {
+  background: linear-gradient(180deg, rgb(11 16 25 / 0.96), rgb(7 11 18 / 0.99));
+  border-top: 1px solid rgb(var(--tide-400) / 0.16);
+  box-shadow: 0 -10px 28px -18px rgb(0 0 0 / 0.9);
+}
+
+body[data-cove-theme='midnight'] [data-user-panel]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: -1px;
+  width: 56px;
+  height: 1px;
+  background: linear-gradient(90deg, rgb(var(--tide-400)), transparent);
+}
+
+/* ---------- chat header ---------- */
+body[data-cove-theme='midnight'] [data-chat-view] {
+  background:
+    repeating-linear-gradient(0deg, rgb(150 190 225 / 0.016) 0 1px, transparent 1px 40px),
+    linear-gradient(180deg, #0c121c 0%, #0a0f18 44%, #080c14 100%);
+}
+
+body[data-cove-theme='midnight'] [data-chat-header],
+body[data-cove-theme='midnight'] [data-dm-header] {
+  position: relative;
+  height: 52px;
+  background: linear-gradient(180deg, rgb(15 22 34 / 0.97), rgb(10 15 24 / 0.97));
+  border-bottom: 1px solid rgb(148 180 215 / 0.11);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.035),
+    0 10px 24px -20px rgb(0 0 0 / 0.95);
+}
+
+body[data-cove-theme='midnight'] [data-chat-header]::after,
+body[data-cove-theme='midnight'] [data-dm-header]::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  width: 128px;
+  height: 2px;
+  background: linear-gradient(90deg, rgb(var(--tide-400)) 0 38px, transparent 38px 44px, #3ee6ff 44px 88px, transparent 88px);
+  opacity: 0.9;
+}
+
+body[data-cove-theme='midnight'] [data-chat-header] h1,
+body[data-cove-theme='midnight'] [data-dm-header] h1 {
+  font-size: 18px;
+  font-weight: 700;
+  color: #f4f8fd;
+}
+
+body[data-cove-theme='midnight'] [data-chat-header] > svg {
+  color: rgb(var(--tide-400));
+  filter: drop-shadow(0 0 10px rgb(var(--tide-400) / 0.35));
+}
+
+body[data-cove-theme='midnight'] [data-chat-header] button.rounded,
+body[data-cove-theme='midnight'] [data-chat-header] a.rounded {
+  border-radius: 3px;
+}
+
+body[data-cove-theme='midnight'] [data-chat-header] button.rounded:hover,
+body[data-cove-theme='midnight'] [data-chat-header] a.rounded:hover {
+  background: rgb(var(--tide-400) / 0.13);
+  color: rgb(var(--tide-200));
+}
+
+body[data-cove-theme='midnight'] [data-chat-header] .chat-search-hint {
+  background: rgb(4 8 14 / 0.72);
+  border: 1px solid rgb(148 180 215 / 0.12);
+  border-radius: 3px;
+  color: #8fa5be;
+}
+
+/* ---------- message area ---------- */
+body[data-cove-theme='midnight'] [data-message-list] {
+  background:
+    radial-gradient(ellipse 55% 42% at 0% 0%, rgb(var(--tide-400) / 0.06), transparent 65%),
+    radial-gradient(ellipse 46% 38% at 100% 100%, rgb(62 230 255 / 0.045), transparent 65%);
+}
+
+body[data-cove-theme='midnight'] [data-message-row] {
+  position: relative;
+  border-left: 2px solid transparent;
+  border-radius: 3px;
+  transition:
+    background 140ms ease,
+    border-color 140ms ease;
+}
+
+body[data-cove-theme='midnight'] [data-message-row]:hover {
+  background: linear-gradient(90deg, rgb(62 230 255 / 0.06), rgb(62 230 255 / 0.015) 60%, transparent);
+  border-left-color: rgb(62 230 255 / 0.65);
+}
+
+body[data-cove-theme='midnight'] [data-message-row] [data-author] {
+  font-size: 15.5px;
+  font-weight: 700;
+}
+
+body[data-cove-theme='midnight'] [data-message-list] .onboarding-grid {
+  border-top: 1px dashed rgb(148 180 215 / 0.14);
+}
+
+/* ---------- composer ---------- */
+body[data-cove-theme='midnight'] [data-composer] {
+  background: linear-gradient(180deg, transparent, rgb(5 8 13 / 0.45));
+}
+
+body[data-cove-theme='midnight'] [data-composer-bar] {
+  background: linear-gradient(180deg, rgb(18 26 39 / 0.98), rgb(13 19 29 / 0.98));
+  border: 1px solid rgb(148 180 215 / 0.14);
+  border-left: 2px solid rgb(var(--tide-400));
+  border-radius: 4px;
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.035),
+    0 16px 34px -24px rgb(0 0 0 / 0.95);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+body[data-cove-theme='midnight'] [data-composer-bar]:focus-within {
+  border-color: rgb(var(--tide-400) / 0.45);
+  border-left-color: rgb(var(--tide-400));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.04),
+    0 0 0 1px rgb(var(--tide-400) / 0.16),
+    0 18px 36px -24px rgb(0 0 0 / 0.95);
+}
+
+body[data-cove-theme='midnight'] [data-composer-bar] textarea {
+  color: #e8f0fa;
+}
+
+body[data-cove-theme='midnight'] [data-composer-bar] textarea::placeholder {
+  color: #7f93ab;
+}
+
+body[data-cove-theme='midnight'] [data-composer-bar] button[type='submit'] {
+  border-radius: 3px;
+  box-shadow: 0 0 18px -4px rgb(var(--tide-400) / 0.55);
+}
+
+/* ---------- member list ---------- */
+body[data-cove-theme='midnight'] [data-member-list] {
+  background: linear-gradient(180deg, rgb(11 17 26 / 0.98), rgb(8 12 19 / 0.99));
+  border-left: 1px solid rgb(148 180 215 / 0.09);
+}
+
+body[data-cove-theme='midnight'] [data-member-list] .uppercase {
+  letter-spacing: 0.13em;
+}
+
+body[data-cove-theme='midnight'] [data-member-list] button.group:hover {
+  background: linear-gradient(90deg, rgb(var(--tide-400) / 0.09), transparent);
+}
+
+/* ---------- voice dock + voice stage ---------- */
+body[data-cove-theme='midnight'] [data-voice-stage] {
+  background:
+    radial-gradient(ellipse 60% 50% at 50% 0%, rgb(var(--tide-400) / 0.11), transparent 62%),
+    radial-gradient(ellipse 42% 36% at 88% 90%, rgb(62 230 255 / 0.07), transparent 65%);
+}
+
+body[data-cove-theme='midnight'] [data-voice-stage-card] {
+  background:
+    repeating-linear-gradient(0deg, rgb(150 190 225 / 0.02) 0 1px, transparent 1px 34px),
+    linear-gradient(160deg, rgb(19 28 42 / 0.97), rgb(10 16 25 / 0.98));
+  border: 1px solid rgb(var(--tide-400) / 0.22);
+  box-shadow:
+    0 34px 80px -42px rgb(0 0 0 / 0.98),
+    inset 0 1px 0 rgb(255 255 255 / 0.05);
+}
+
+body[data-cove-theme='midnight'] [data-voice-stage-card]::before {
+  content: '';
+  position: absolute;
+  inset: 9px;
+  z-index: 3;
+  pointer-events: none;
+  background:
+    linear-gradient(rgb(var(--tide-400)), rgb(var(--tide-400))) left top / 20px 2px no-repeat,
+    linear-gradient(rgb(var(--tide-400)), rgb(var(--tide-400))) left top / 2px 20px no-repeat,
+    linear-gradient(#3ee6ff, #3ee6ff) right bottom / 20px 2px no-repeat,
+    linear-gradient(#3ee6ff, #3ee6ff) right bottom / 2px 20px no-repeat;
+  opacity: 0.8;
+}
+
+body[data-cove-theme='midnight'] [data-voice-stage-card] h2 {
+  font-size: 26px;
+  font-weight: 700;
+}
+
+/* ---------- call cards, dialogs and dock ---------- */
+body[data-cove-theme='midnight'] [data-call-bar],
+body[data-cove-theme='midnight'] [data-call-incoming],
+body[data-cove-theme='midnight'] [data-dm-call-dock] {
+  background:
+    repeating-linear-gradient(0deg, rgb(150 190 225 / 0.02) 0 1px, transparent 1px 30px),
+    linear-gradient(160deg, rgb(18 26 39 / 0.98), rgb(9 14 23 / 0.99));
+  border: 1px solid rgb(62 230 255 / 0.24);
+  box-shadow:
+    0 28px 70px -30px rgb(0 0 0 / 1),
+    0 0 0 1px rgb(var(--tide-400) / 0.08);
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming].fixed {
+  border: 0;
+  background: rgb(3 6 11 / 0.72);
+  box-shadow: none;
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming].fixed::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    repeating-linear-gradient(0deg, rgb(120 170 210 / 0.045) 0 1px, transparent 1px 44px),
+    repeating-linear-gradient(90deg, rgb(120 170 210 / 0.045) 0 1px, transparent 1px 44px);
+  mask-image: radial-gradient(circle at 50% 50%, black, transparent 78%);
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming] .rounded-xl {
+  border-radius: 4px;
+}
+
+/* ---------- desktop update bar ---------- */
+body[data-cove-theme='midnight'] [data-desktop-update-bar] {
+  background: linear-gradient(90deg, rgb(15 22 34 / 0.99), rgb(9 14 23 / 0.99));
+  border-top: 1px solid rgb(var(--tide-400) / 0.45);
+  box-shadow: 0 -18px 40px -26px rgb(0 0 0 / 0.95);
+}
+
+body[data-cove-theme='midnight'] [data-desktop-update-bar] [data-desktop-update-restart] {
+  border-radius: 3px;
+  letter-spacing: 0.02em;
+}
+
+/* ---------- mobile tabs ---------- */
+body[data-cove-theme='midnight'] [data-mobile-tabs] {
+  background: linear-gradient(180deg, rgb(11 17 26 / 0.98), rgb(6 10 16 / 1));
+  border-top: 1px solid rgb(var(--tide-400) / 0.22);
+  box-shadow: 0 -14px 32px -22px rgb(0 0 0 / 0.95);
+}
+
+/* ---------- menus, dialogs and settings ---------- */
+body[data-cove-theme='midnight'] [role='dialog']:not([data-call-incoming]) {
+  border-color: rgb(148 180 215 / 0.16);
+  background-image: repeating-linear-gradient(0deg, rgb(150 190 225 / 0.018) 0 1px, transparent 1px 36px);
+}
+
+body[data-cove-theme='midnight'] [data-rail-menu],
+body[data-cove-theme='midnight'] [data-cove-menu] {
+  background: rgb(11 17 27 / 0.99);
+  border-color: rgb(var(--tide-400) / 0.22);
+  box-shadow:
+    0 22px 50px -24px rgb(0 0 0 / 0.98),
+    0 0 0 1px rgb(62 230 255 / 0.05);
+}
+
+body[data-cove-theme='midnight'] .settings-pane {
+  background-image:
+    radial-gradient(ellipse 55% 40% at 0% 0%, rgb(var(--tide-400) / 0.07), transparent 65%),
+    repeating-linear-gradient(0deg, rgb(150 190 225 / 0.018) 0 1px, transparent 1px 40px);
+}
+
+body[data-cove-theme='midnight'] .theme-card {
+  border-radius: 4px;
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px));
+}
+
+body[data-cove-theme='midnight'] .theme-card.is-active {
+  box-shadow:
+    inset 3px 0 0 rgb(var(--tide-400)),
+    0 16px 34px -24px rgb(255 160 40 / 0.85);
+}
+
+/* ---------- chat & call micro details ---------- */
+body[data-cove-theme='midnight'] .chat-header .chat-topic {
+  color: #93a8c0;
+}
+
+body[data-cove-theme='midnight'] [role='log']::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, rgb(var(--tide-400) / 0.45), rgb(62 230 255 / 0.35));
+  background-clip: padding-box;
+}
+
+body[data-cove-theme='midnight'] [data-voice-stage-card] button.rounded-xl,
+body[data-cove-theme='midnight'] [data-dm-call-dock] button.rounded-xl,
+body[data-cove-theme='midnight'] [data-call-bar] button.rounded-xl {
+  border-radius: 4px;
+}
+
+/* ---------- splash and no-connection screens ---------- */
+body[data-cove-theme='midnight'] [data-splash] {
+  background:
+    radial-gradient(ellipse 46% 42% at 50% 44%, rgb(var(--tide-400) / 0.16), transparent 68%),
+    radial-gradient(ellipse 40% 34% at 84% 70%, rgb(62 230 255 / 0.1), transparent 68%),
+    repeating-linear-gradient(0deg, rgb(150 190 225 / 0.03) 0 1px, transparent 1px 44px),
+    repeating-linear-gradient(90deg, rgb(150 190 225 / 0.03) 0 1px, transparent 1px 44px),
+    #05080e;
+}
+
+body[data-cove-theme='midnight'] [data-splash] p {
+  color: rgb(var(--tide-200));
+  font-weight: 600;
+  letter-spacing: 0.42em;
+  text-shadow: 0 0 20px rgb(var(--tide-400) / 0.45);
+}
+
+/* ======================================================================
+   Auth screen — access terminal
+   ====================================================================== */
+body[data-cove-theme='midnight'] [data-auth-screen] {
+  background-color: #05080e;
+}
+
+.auth-backdrop {
+  background:
+    radial-gradient(ellipse 58% 48% at 8% 8%, rgb(var(--tide-400) / 0.2), transparent 62%),
+    radial-gradient(ellipse 50% 44% at 96% 86%, rgb(62 230 255 / 0.14), transparent 64%),
+    radial-gradient(ellipse 44% 40% at 62% 4%, rgb(255 122 26 / 0.08), transparent 64%),
+    repeating-linear-gradient(0deg, rgb(150 195 230 / 0.035) 0 1px, transparent 1px 48px),
+    repeating-linear-gradient(90deg, rgb(150 195 230 / 0.035) 0 1px, transparent 1px 48px),
+    linear-gradient(145deg, #05080e 0%, #0a111c 50%, #060b13 100%);
+}
+
+.auth-backdrop::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(115deg, transparent 0 62%, rgb(62 230 255 / 0.05) 62% 62.3%, transparent 62.3% 74%, rgb(var(--tide-400) / 0.07) 74% 74.3%, transparent 74.3%),
+    linear-gradient(295deg, transparent 0 72%, rgb(var(--tide-400) / 0.055) 72% 72.25%, transparent 72.25%);
+}
+
+.auth-backdrop::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, transparent 0 20px, rgb(var(--tide-400) / 0.5) 20px 84px, transparent 84px) left top / 100% 2px no-repeat,
+    linear-gradient(180deg, transparent 0 20px, rgb(var(--tide-400) / 0.5) 20px 84px, transparent 84px) left top / 2px 100% no-repeat,
+    linear-gradient(270deg, transparent 0 20px, rgb(62 230 255 / 0.45) 20px 84px, transparent 84px) right bottom / 100% 2px no-repeat,
+    linear-gradient(0deg, transparent 0 20px, rgb(62 230 255 / 0.45) 20px 84px, transparent 84px) right bottom / 2px 100% no-repeat;
+  opacity: 0.55;
+}
+
+.auth-hero {
+  position: relative;
+  padding: 8px 0;
+}
+
+.auth-kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 42px;
+  font-family: 'Chakra Petch', 'Bahnschrift', 'Segoe UI', ui-sans-serif, sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.28em;
+  text-transform: uppercase;
+  color: #3ee6ff;
+}
+
+.auth-kicker::before {
+  content: '';
+  width: 34px;
+  height: 2px;
+  background: rgb(var(--tide-400));
+  box-shadow: 0 0 12px rgb(var(--tide-400) / 0.7);
+}
+
+.auth-title {
+  margin-top: 16px;
+  font-family: 'Chakra Petch', 'Bahnschrift', 'Segoe UI variable', 'Segoe UI', ui-sans-serif, sans-serif;
+  font-size: clamp(54px, 6.2vw, 88px);
+  font-weight: 700;
+  line-height: 0.92;
+  letter-spacing: -0.01em;
+  color: #f2f7fd;
+  text-shadow: 0 20px 60px rgb(0 0 0 / 0.6);
+}
+
+.auth-title span {
+  color: transparent;
+  -webkit-text-stroke: 1.5px rgb(var(--tide-400));
+  filter: drop-shadow(0 0 22px rgb(var(--tide-400) / 0.28));
+}
+
+.auth-spec {
+  position: relative;
+  border: 1px solid rgb(148 180 215 / 0.14);
+  border-left: 2px solid rgb(var(--tide-400) / 0.75);
+  border-radius: 3px;
+  background: linear-gradient(160deg, rgb(16 24 37 / 0.78), rgb(8 13 21 / 0.6));
+  padding: 12px 13px 13px;
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+}
+
+.auth-spec b {
+  display: block;
+  font-family: 'Chakra Petch', 'Bahnschrift', 'Segoe UI', ui-sans-serif, sans-serif;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  color: #e8f1fb;
+}
+
+.auth-spec i {
+  display: block;
+  margin-bottom: 5px;
+  font-family: 'Chakra Petch', 'Bahnschrift', 'Segoe UI', ui-sans-serif, sans-serif;
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  color: #3ee6ff;
+  opacity: 0.85;
+}
+
+.auth-spec span {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #93a8c0;
+}
+
+.auth-card {
+  position: relative;
+  border: 1px solid rgb(148 180 215 / 0.18);
+  border-top: 2px solid rgb(var(--tide-400));
+  border-radius: 4px;
+  background:
+    linear-gradient(165deg, rgb(21 31 47 / 0.97) 0%, rgb(12 18 29 / 0.98) 46%, rgb(8 13 21 / 0.99) 100%);
+  box-shadow:
+    0 34px 90px -36px rgb(0 0 0 / 1),
+    0 0 0 1px rgb(var(--tide-400) / 0.06),
+    0 0 60px -30px rgb(62 230 255 / 0.4);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 18px), calc(100% - 18px) 100%, 0 100%);
+}
+
+.auth-card::before {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  pointer-events: none;
+  background:
+    linear-gradient(#3ee6ff, #3ee6ff) right 9px bottom 9px / 18px 2px no-repeat,
+    linear-gradient(#3ee6ff, #3ee6ff) right 9px bottom 9px / 2px 18px no-repeat;
+  opacity: 0.55;
+}
+
+.auth-card::after {
+  content: '';
+  position: absolute;
+  right: -1px;
+  top: -1px;
+  width: 78px;
+  height: 2px;
+  background: #3ee6ff;
+  box-shadow: 0 0 14px rgb(62 230 255 / 0.6);
+}
+
+.auth-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 22px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid rgb(148 180 215 / 0.12);
+  font-family: 'Chakra Petch', 'Bahnschrift', 'Segoe UI', ui-sans-serif, sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+}
+
+.auth-card h1 {
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.auth-card input {
+  border-radius: 3px;
+  border: 1px solid rgb(148 180 215 / 0.17);
+  background: rgb(4 8 14 / 0.72);
+  box-shadow: inset 0 1px 0 rgb(0 0 0 / 0.35);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    background 140ms ease;
+}
+
+.auth-card input:focus {
+  border-color: rgb(var(--tide-400) / 0.6);
+  background: rgb(5 10 17 / 0.9);
+  box-shadow:
+    0 0 0 1px rgb(var(--tide-400) / 0.25),
+    0 0 24px -10px rgb(var(--tide-400) / 0.45);
+}
+
+.auth-card button[type='submit'] {
+  border-radius: 3px;
+  letter-spacing: 0.03em;
+  box-shadow: 0 14px 30px -16px rgb(var(--tide-400) / 0.8);
+}
+
+.auth-wrap {
+  animation: auth-rise 520ms cubic-bezier(0.2, 0.75, 0.25, 1) both;
+}
+
+@keyframes auth-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 1023px) {
+  [data-auth-screen] {
+    align-items: flex-start;
+  }
+  .auth-card {
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .auth-wrap {
+    animation: none;
+  }
+}
+
+/* ---------- extra HUD details ---------- */
+body[data-cove-theme='midnight'] [data-guild-rail] button > span.absolute.bg-white {
+  background: linear-gradient(180deg, rgb(var(--tide-400)), #3ee6ff);
+  box-shadow: 0 0 12px rgb(var(--tide-400) / 0.55);
+}
+
+body[data-cove-theme='midnight'] [data-day-divider] > div {
+  background: linear-gradient(90deg, transparent, rgb(148 180 215 / 0.24));
+}
+
+body[data-cove-theme='midnight'] [data-day-divider] > div:last-child {
+  background: linear-gradient(90deg, rgb(148 180 215 / 0.24), transparent);
+}
+
+body[data-cove-theme='midnight'] [data-day-divider] > span {
+  font-family: 'Chakra Petch', 'Bahnschrift', 'Segoe UI', ui-sans-serif, sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  color: rgb(var(--tide-200));
+  text-shadow: 0 0 14px rgb(var(--tide-400) / 0.35);
+}
+
+body[data-cove-theme='midnight'] [data-settings-nav] {
+  background:
+    linear-gradient(180deg, rgb(11 17 26 / 0.98), rgb(7 11 18 / 0.99));
+  border-right: 1px solid rgb(148 180 215 / 0.09);
+}
+
+body[data-cove-theme='midnight'] [data-settings-nav] button[data-active='true'] {
+  background: linear-gradient(90deg, rgb(var(--tide-400) / 0.22), rgb(var(--tide-400) / 0.04) 80%, transparent);
+  box-shadow: inset 2px 0 0 rgb(var(--tide-400));
+  color: #ffffff;
+}
+
+body[data-cove-theme='midnight'] .settings-pane > header {
+  background: linear-gradient(180deg, rgb(15 22 34 / 0.98), rgb(10 15 24 / 0.98));
+  border-bottom: 1px solid rgb(var(--tide-400) / 0.16);
+}
+
+body[data-cove-theme='midnight'] .settings-pane > header p:first-child {
+  font-family: 'Chakra Petch', 'Bahnschrift', 'Segoe UI', ui-sans-serif, sans-serif;
+  letter-spacing: 0.14em;
+  color: rgb(var(--tide-200));
+}
+
+body[data-cove-theme='midnight'] .settings-pane > header p:last-child {
+  font-family: 'Chakra Petch', 'Bahnschrift', 'Segoe UI', ui-sans-serif, sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+body[data-cove-theme='midnight'] [data-voice-stage-card] button.from-tide-400,
+body[data-cove-theme='midnight'] [data-voice-stage-card] button.bg-gradient-to-b.from-tide-400 {
+  color: var(--accent-ink);
+  box-shadow: 0 12px 28px -14px rgb(var(--tide-400) / 0.9);
+}
+
+body[data-cove-theme='midnight'] [data-dm-view] {
+  background:
+    repeating-linear-gradient(0deg, rgb(150 190 225 / 0.016) 0 1px, transparent 1px 40px),
+    linear-gradient(180deg, #0c121c 0%, #0a0f18 44%, #080c14 100%);
+}
+
+body[data-cove-theme='midnight'] [data-dm-header] > button.rounded:hover,
+body[data-cove-theme='midnight'] [data-dm-header] button.rounded:hover {
+  background: rgb(var(--tide-400) / 0.13);
+  color: rgb(var(--tide-200));
+}
+
+body[data-cove-theme='midnight'] [data-missed-call] {
+  border: 1px solid rgb(148 180 215 / 0.14);
+  border-left: 2px solid var(--cove-hud-red);
+  border-radius: 4px;
+  background: linear-gradient(90deg, rgb(255 77 95 / 0.09), rgb(11 17 27 / 0.92) 46%);
+}
+
+body[data-cove-theme='midnight'] [data-missed-call] > span:first-child {
+  border-radius: 3px;
+  background: rgb(255 77 95 / 0.14);
+  color: #ff8a95;
+}
+
+body[data-cove-theme='midnight'] [data-call-back] {
+  border-radius: 3px;
+  background: linear-gradient(180deg, rgb(var(--tide-300)), rgb(var(--tide-400)));
+  color: var(--accent-ink);
+  box-shadow: 0 8px 18px -12px rgb(var(--tide-400) / 0.9);
+}
+
+body[data-cove-theme='midnight'] [data-call-back]:hover {
+  background: linear-gradient(180deg, rgb(var(--tide-100)), rgb(var(--tide-300)));
+}
+
+body[data-cove-theme='midnight'] [data-call-join] {
+  border-radius: 3px;
+  background: linear-gradient(180deg, #63f8c2, #2fd58f);
+  color: #04140d;
+  box-shadow: 0 10px 22px -14px rgb(56 245 164 / 0.9);
+}
+
+body[data-cove-theme='midnight'] [data-call-join]:hover {
+  background: linear-gradient(180deg, #89fbcf, #47e2a2);
+}
+
+body[data-cove-theme='midnight'] [data-toast] {
+  border-radius: 3px;
+  border-left-width: 2px;
+  background: rgb(10 16 26 / 0.97);
+  box-shadow:
+    0 20px 44px -22px rgb(0 0 0 / 0.95),
+    0 0 0 1px rgb(255 255 255 / 0.03);
+}
+
+body[data-cove-theme='midnight'] [data-toast][data-tone='success'] {
+  border-color: rgb(var(--tide-400) / 0.4);
+  border-left-color: rgb(var(--tide-400));
+  color: rgb(var(--tide-100));
+}
+
+body[data-cove-theme='midnight'] [data-toast][data-tone='error'] {
+  border-color: rgb(255 77 95 / 0.4);
+  border-left-color: #ff4d5f;
+  background: rgb(26 10 16 / 0.97);
+}
+
+/* ---------- call stages: carbon HUD instead of the old green-indigo wash ---------- */
+body[data-cove-theme='midnight'] [data-call-bar] > div[aria-hidden='true'],
+body[data-cove-theme='midnight'] [data-dm-call-dock] > div[aria-hidden='true'] {
+  background:
+    radial-gradient(ellipse 46% 90% at 4% 0%, rgb(var(--tide-400) / 0.16), transparent 62%),
+    radial-gradient(ellipse 44% 90% at 98% 100%, rgb(62 230 255 / 0.12), transparent 64%) !important;
+}
+
+body[data-cove-theme='midnight'] [data-call-bar] > div.animate-call-drift,
+body[data-cove-theme='midnight'] [data-dm-call-dock] > div.animate-call-drift,
+body[data-cove-theme='midnight'] [data-call-incoming] > div.animate-call-drift,
+body[data-cove-theme='midnight'] [data-call-incoming] [role='dialog'] > div.animate-call-drift {
+  display: none;
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming]:not(.fixed),
+body[data-cove-theme='midnight'] [data-call-incoming] [role='dialog'] {
+  position: relative;
+  border: 1px solid rgb(62 230 255 / 0.28);
+  border-left: 2px solid rgb(var(--tide-400));
+  border-radius: 6px;
+  background:
+    repeating-linear-gradient(0deg, rgb(150 190 225 / 0.02) 0 1px, transparent 1px 30px),
+    linear-gradient(160deg, rgb(19 28 42 / 0.98), rgb(9 14 23 / 0.99));
+  box-shadow:
+    0 28px 70px -30px rgb(0 0 0 / 0.95),
+    0 0 40px -24px rgb(62 230 255 / 0.35);
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming]:not(.fixed) > div[aria-hidden='true'],
+body[data-cove-theme='midnight'] [data-call-incoming] [role='dialog'] > div[aria-hidden='true'] {
+  background:
+    radial-gradient(ellipse 46% 90% at 4% 0%, rgb(var(--tide-400) / 0.16), transparent 62%),
+    radial-gradient(ellipse 44% 90% at 98% 100%, rgb(62 230 255 / 0.12), transparent 64%) !important;
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming] .text-emerald-300 {
+  color: rgb(var(--tide-200));
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming] .bg-emerald-300 {
+  background-color: rgb(var(--tide-200));
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming] .from-emerald-300 {
+  --tw-gradient-from: rgb(var(--tide-300)) var(--tw-gradient-from-position);
+  --tw-gradient-to: rgb(255 212 92 / 0) var(--tw-gradient-to-position);
+  --tw-gradient-stops: var(--tw-gradient-from), var(--tw-gradient-to);
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming] .via-teal-400 {
+  --tw-gradient-to: rgb(var(--tide-400) / 0) var(--tw-gradient-to-position);
+  --tw-gradient-stops: var(--tw-gradient-from), rgb(var(--tide-400)) var(--tw-gradient-via-position), var(--tw-gradient-to);
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming] .to-indigo-500 {
+  --tw-gradient-to: rgb(var(--tide-500)) var(--tw-gradient-to-position);
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming] .bg-emerald-400\/20 {
+  background-color: rgb(var(--tide-400) / 0.18);
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming] button[aria-label='Accept'] {
+  border-color: rgb(255 255 255 / 0.22) !important;
+  background: linear-gradient(180deg, rgb(var(--tide-300)) 0%, rgb(var(--tide-400)) 55%, rgb(var(--tide-500)) 100%) !important;
+  color: var(--accent-ink) !important;
+  box-shadow: 0 12px 26px -14px rgb(var(--tide-400) / 0.95) !important;
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming] button[aria-label='Accept']:hover {
+  filter: brightness(1.07) !important;
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming] button[aria-label='Decline'] {
+  border-color: rgb(255 255 255 / 0.16) !important;
+  background: linear-gradient(180deg, #ff5a6a 0%, #dc3a48 100%) !important;
+  box-shadow: 0 12px 26px -14px rgb(255 77 95 / 0.95) !important;
+}
+
+body[data-cove-theme='midnight'] [data-call-incoming] button[aria-label='Decline']:hover {
+  filter: brightness(1.08) !important;
+}
+
+body[data-cove-theme='midnight'] [data-call-bar] > div.relative.flex.items-center.justify-center > div {
+  border-radius: 4px;
+  border-color: rgb(148 180 215 / 0.16);
+  background: rgb(5 9 16 / 0.78);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.05),
+    0 10px 24px -16px rgb(0 0 0 / 0.9);
+}
+
+body[data-cove-theme='midnight'] [data-call-bar] p.truncate,
+body[data-cove-theme='midnight'] [data-dm-call-dock] span.block.truncate,
+body[data-cove-theme='midnight'] [data-call-incoming] p.truncate {
+  font-family: 'Chakra Petch', 'Bahnschrift', 'Segoe UI variable', 'Segoe UI', ui-sans-serif, sans-serif;
+  letter-spacing: 0.015em;
+}
+
+body[data-cove-theme='midnight'] [data-voice-stage-card] > div[aria-hidden='true']:first-of-type {
+  background:
+    radial-gradient(ellipse at top left, rgb(var(--tide-400) / 0.16), transparent 56%),
+    radial-gradient(ellipse at top right, rgb(62 230 255 / 0.12), transparent 56%) !important;
+}
+
+body[data-cove-theme='midnight'] [data-voice-stage-card] > div.animate-call-drift {
+  background: rgb(var(--tide-400) / 0.1);
+}
+
+body[data-cove-theme='midnight'] [data-voice-stage-card] > div.relative.flex.items-center.gap-3 > div:first-child {
+  border-radius: 4px;
+  border-color: rgb(var(--tide-400) / 0.38);
+  background: linear-gradient(155deg, rgb(var(--tide-400) / 0.26), rgb(var(--tide-400) / 0.06));
+  color: rgb(var(--tide-300));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+body[data-cove-theme='midnight'] .hover\:bg-tide-400:hover,
+body[data-cove-theme='midnight'] .hover\:bg-tide-500:hover {
+  color: var(--accent-ink);
+}
+
+body[data-cove-theme='midnight'] .hover\:bg-tide-400:hover svg,
+body[data-cove-theme='midnight'] .hover\:bg-tide-500:hover svg {
+  color: var(--accent-ink);
+}
+
+body[data-cove-theme='midnight'] .hover\:text-\[\#dbdee1\]:hover,
+body[data-cove-theme='midnight'] .hover\:text-slate-200:hover {
+  color: #edf4fc;
+}

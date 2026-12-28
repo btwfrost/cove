@@ -2,8 +2,8 @@
 
 // Panel surfaces follow the active theme through --cove-panel-* variables, so
 // one palette drives bg-ink-*, opacity modifiers, borders and hovers for every
-// theme. --cove-panel-alpha is 1 on the flat Discord Dark theme and below 1
-// where the glass themes should show their background through.
+// theme. --cove-panel-alpha is 1 on the default Vanguard theme and below 1
+// where the other themes should show their background through.
 const panel = (shade, fallback) =>
   `rgb(var(--cove-panel-${shade}, ${fallback}) / calc(var(--cove-panel-alpha, 1) * <alpha-value>))`;
 
@@ -12,38 +12,38 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Discord's dark surfaces by default: rail, sidebars, chat, inputs.
+        // Carbon panels by default: rail, sidebars, chat, inputs.
         ink: {
-          950: panel('950', '17 18 20'),
-          900: panel('900', '30 31 34'),
-          850: panel('850', '43 45 49'),
-          800: panel('800', '49 51 56'),
-          750: panel('750', '56 58 64'),
-          700: panel('700', '64 66 73'),
-          650: panel('650', '78 80 88'),
-          600: panel('600', '109 111 120'),
-          500: panel('500', '128 132 142'),
-          400: panel('400', '148 155 164'),
+          950: panel('950', '5 8 13'),
+          900: panel('900', '9 13 20'),
+          850: panel('850', '13 19 28'),
+          800: panel('800', '18 25 36'),
+          750: panel('750', '24 33 47'),
+          700: panel('700', '33 45 63'),
+          650: panel('650', '46 61 83'),
+          600: panel('600', '76 94 118'),
+          500: panel('500', '116 133 156'),
+          400: panel('400', '148 165 188'),
         },
-        // Blurple replaces the old mint accent. Theme and Account settings can
-        // still change these variables.
+        // Signal amber replaces blurple. Theme and Account settings can still
+        // change these variables.
         tide: {
-          100: 'rgb(var(--tide-100, 224 227 255) / <alpha-value>)',
-          200: 'rgb(var(--tide-200, 201 205 251) / <alpha-value>)',
-          300: 'rgb(var(--tide-300, 165 176 255) / <alpha-value>)',
-          400: 'rgb(var(--tide-400, 88 101 242) / <alpha-value>)',
-          500: 'rgb(var(--tide-500, 71 82 196) / <alpha-value>)',
-          600: 'rgb(var(--tide-600, 60 69 165) / <alpha-value>)',
+          100: 'rgb(var(--tide-100, 255 241 204) / <alpha-value>)',
+          200: 'rgb(var(--tide-200, 255 224 160) / <alpha-value>)',
+          300: 'rgb(var(--tide-300, 255 209 102) / <alpha-value>)',
+          400: 'rgb(var(--tide-400, 255 176 32) / <alpha-value>)',
+          500: 'rgb(var(--tide-500, 229 147 10) / <alpha-value>)',
+          600: 'rgb(var(--tide-600, 184 111 5) / <alpha-value>)',
         },
       },
       fontFamily: {
-        // Discord uses one family for both body text and headings.
-        sans: ['"gg sans"', '"Noto Sans"', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
-        display: ['"gg sans"', '"Noto Sans"', 'Inter', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        // Chakra Petch gives headings and controls a tactical HUD voice.
+        sans: ['Inter', '"Noto Sans"', '"Segoe UI variable"', '"Segoe UI"', 'ui-sans-serif', 'system-ui', 'sans-serif'],
+        display: ['"Chakra Petch"', 'Bahnschrift', '"Segoe UI variable"', '"Segoe UI"', 'ui-sans-serif', 'sans-serif'],
       },
       boxShadow: {
-        panel: '0 8px 16px rgb(0 0 0 / 0.24)',
-        glow: '0 0 0 1px rgb(88 101 242 / 0.35), 0 12px 40px -12px rgb(88 101 242 / 0.45)',
+        panel: '0 16px 40px -18px rgb(0 0 0 / 0.78)',
+        glow: '0 0 0 1px rgb(255 176 32 / 0.38), 0 12px 40px -12px rgb(255 160 40 / 0.5)',
       },
       keyframes: {
         'fade-up': {
@@ -55,9 +55,9 @@ export default {
           to: { opacity: '1', transform: 'scale(1) translateY(0)' },
         },
         'pulse-ring': {
-          '0%': { boxShadow: '0 0 0 0 rgb(88 101 242 / 0.55)' },
-          '70%': { boxShadow: '0 0 0 7px rgb(88 101 242 / 0)' },
-          '100%': { boxShadow: '0 0 0 0 rgb(88 101 242 / 0)' },
+          '0%': { boxShadow: '0 0 0 0 rgb(255 176 32 / 0.6)' },
+          '70%': { boxShadow: '0 0 0 7px rgb(255 176 32 / 0)' },
+          '100%': { boxShadow: '0 0 0 0 rgb(255 176 32 / 0)' },
         },
         'update-in': {
           from: { opacity: '0', transform: 'translateY(-100%)' },

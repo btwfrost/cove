@@ -125,6 +125,7 @@ export function MemberSidebar({ mobile = false }: { mobile?: boolean }) {
 
   return (
     <aside
+      data-member-list
       className={
         mobile
           ? 'flex h-full w-full flex-col overflow-y-auto bg-ink-850 px-2 py-4'

@@ -3,7 +3,7 @@
 // does the same job with a real script that the policy already allows.
 (function () {
   var href =
-    'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap';
+    'https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap';
   var link = document.createElement('link');
   link.rel = 'stylesheet';
   link.href = href;

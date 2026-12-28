@@ -169,6 +169,7 @@ export function MessageRow({
     <div
       tabIndex={0}
       role="group"
+      data-message-row
       aria-label={`Message from ${name}`}
       onPointerDown={(event) => {
         // A phone has no hover: the first tap shows the message actions.
@@ -209,6 +210,7 @@ export function MessageRow({
               {member && !webhook ? (
                 <button
                   type="button"
+                  data-author
                   onClick={showProfile}
                   onContextMenu={openPersonMenu}
                   className="text-left text-[1rem] font-medium leading-[1.375rem] text-white transition hover:underline"
@@ -218,6 +220,7 @@ export function MessageRow({
                 </button>
               ) : (
                 <span
+                  data-author
                   className="text-[1rem] font-medium leading-[1.375rem] text-white"
                   style={roleColor ? { color: roleColor } : undefined}
                 >

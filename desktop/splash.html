@@ -6,10 +6,12 @@
     <title>Cove</title>
     <style>
       :root {
-        --blurple: #5865f2;
-        --blurple-hi: #7983f5;
-        --text: #f2f3f5;
-        --muted: #949ba4;
+        --amber: #ffb020;
+        --gold: #ffd45c;
+        --cyan: #3ee6ff;
+        --text: #f2f7fd;
+        --muted: #8fa5be;
+        --ink: #05080e;
       }
 
       * {
@@ -22,7 +24,7 @@
         margin: 0;
         background: transparent;
         overflow: hidden;
-        font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+        font-family: 'Segoe UI variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
         -webkit-user-select: none;
         user-select: none;
         -webkit-app-region: drag;
@@ -31,21 +33,37 @@
       .card {
         position: relative;
         height: 100%;
-        border-radius: 16px;
+        border-radius: 0;
+        clip-path: polygon(16px 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%, 0 16px);
         background:
-          radial-gradient(120% 140% at 20% 0%, rgba(88, 101, 242, 0.22), transparent 55%),
-          radial-gradient(120% 140% at 90% 100%, rgba(121, 131, 245, 0.14), transparent 60%),
-          linear-gradient(160deg, #2b2d31 0%, #1e1f22 55%, #111214 100%);
-        border: 1px solid rgba(255, 255, 255, 0.07);
+          radial-gradient(120% 130% at 16% 0%, rgba(255, 176, 32, 0.22), transparent 56%),
+          radial-gradient(120% 130% at 92% 100%, rgba(62, 230, 255, 0.16), transparent 60%),
+          repeating-linear-gradient(0deg, rgba(150, 190, 225, 0.04) 0 1px, transparent 1px 28px),
+          repeating-linear-gradient(90deg, rgba(150, 190, 225, 0.04) 0 1px, transparent 1px 28px),
+          linear-gradient(160deg, #0c131f 0%, #070c15 56%, #05080e 100%);
+        border: 1px solid rgba(255, 176, 32, 0.34);
         box-shadow:
-          0 26px 70px rgba(0, 0, 0, 0.55),
-          inset 0 1px 0 rgba(255, 255, 255, 0.06);
+          0 26px 70px rgba(0, 0, 0, 0.65),
+          inset 0 1px 0 rgba(255, 255, 255, 0.07);
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        gap: 20px;
+        gap: 16px;
         overflow: hidden;
+      }
+
+      .card::before {
+        content: '';
+        position: absolute;
+        inset: 9px;
+        pointer-events: none;
+        background:
+          linear-gradient(var(--cyan), var(--cyan)) right top / 18px 2px no-repeat,
+          linear-gradient(var(--cyan), var(--cyan)) right top / 2px 18px no-repeat,
+          linear-gradient(var(--amber), var(--amber)) left bottom / 18px 2px no-repeat,
+          linear-gradient(var(--amber), var(--amber)) left bottom / 2px 18px no-repeat;
+        opacity: 0.65;
       }
 
       .card::after {
@@ -53,9 +71,10 @@
         position: absolute;
         inset: -40% -10% auto -10%;
         height: 60%;
-        background: linear-gradient(120deg, transparent, rgba(255, 255, 255, 0.05), transparent);
+        background: linear-gradient(120deg, transparent, rgba(255, 196, 86, 0.08), transparent);
         transform: translateY(-60%);
         animation: sheen 2.8s ease-in-out infinite;
+        pointer-events: none;
       }
 
       @keyframes sheen {
@@ -68,23 +87,34 @@
         }
       }
 
-      /* The blurple app mark: a rounded tile with four white bars. */
+      /* The app mark: an amber HUD tile with four dark signal bars. */
       .mark {
+        position: relative;
         display: flex;
         align-items: flex-end;
         gap: 4px;
         width: 78px;
         height: 78px;
         padding: 18px 17px;
-        border-radius: 20px;
-        background: linear-gradient(180deg, #6570f4, #4752c4);
-        box-shadow: 0 10px 26px rgba(0, 0, 0, 0.35);
+        clip-path: polygon(14px 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%, 0 14px);
+        background: linear-gradient(155deg, #ffd45c 0%, #ffb020 48%, #ef730c 100%);
+        box-shadow: 0 12px 30px rgba(255, 160, 40, 0.28);
+      }
+
+      .mark::before {
+        content: '';
+        position: absolute;
+        left: 10px;
+        top: 9px;
+        width: 16px;
+        height: 3px;
+        background: var(--cyan);
       }
 
       .bar {
         width: 8px;
-        border-radius: 4px;
-        background: #ffffff;
+        border-radius: 2px;
+        background: #08111b;
         transform-origin: bottom center;
         animation: tide 1.15s ease-in-out infinite;
       }
@@ -110,7 +140,7 @@
         0%,
         100% {
           transform: scaleY(0.55);
-          opacity: 0.75;
+          opacity: 0.8;
         }
         45% {
           transform: scaleY(1);
@@ -120,17 +150,32 @@
 
       h1 {
         margin: 0;
-        font-size: 28px;
-        letter-spacing: 0.12em;
+        font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', system-ui, sans-serif;
+        font-size: 30px;
+        letter-spacing: 0.28em;
+        padding-left: 0.28em;
         text-transform: uppercase;
         font-weight: 700;
         color: var(--text);
+        text-shadow: 0 0 22px rgba(255, 176, 32, 0.35);
+      }
+
+      .kicker,
+      .edition {
+        margin: -6px 0 0;
+        font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', system-ui, sans-serif;
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: 0.24em;
+        text-transform: uppercase;
+        color: var(--cyan);
+        opacity: 0.85;
       }
 
       p {
         margin: 0;
-        font-size: 12.5px;
-        letter-spacing: 0.04em;
+        font-size: 12px;
+        letter-spacing: 0.08em;
         color: var(--muted);
         animation: breathe 2s ease-in-out infinite;
       }
@@ -146,19 +191,18 @@
       }
 
       .track {
-        width: 132px;
-        height: 3px;
-        border-radius: 3px;
-        background: rgba(255, 255, 255, 0.08);
+        width: 148px;
+        height: 2px;
+        background: rgba(148, 180, 215, 0.16);
         overflow: hidden;
       }
 
       .track span {
         display: block;
-        width: 40%;
+        width: 42%;
         height: 100%;
-        border-radius: 3px;
-        background: linear-gradient(90deg, var(--blurple), var(--blurple-hi));
+        background: linear-gradient(90deg, var(--amber), var(--gold), var(--cyan));
+        box-shadow: 0 0 12px rgba(255, 176, 32, 0.65);
         animation: slide 1.5s ease-in-out infinite;
       }
 
@@ -190,6 +234,7 @@
         <span class="bar"></span>
       </div>
       <h1>Cove</h1>
+      <p class="kicker">Squad comms · Secure link</p>
       <div class="track" aria-hidden="true"><span></span></div>
       <p>Connecting…</p>
     </div>

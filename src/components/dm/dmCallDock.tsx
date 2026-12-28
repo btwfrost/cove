@@ -84,7 +84,7 @@ export function DmCallDock() {
     (!isGroup ? dm.peer?.displayName : null);
 
   return (
-    <div className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-[60] w-[min(330px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-white/10 bg-[#111318]/95 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.95)] backdrop-blur-xl md:bottom-4">
+    <div data-dm-call-dock className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] right-4 z-[60] w-[min(330px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-white/10 bg-[#111318]/95 shadow-[0_24px_60px_-24px_rgba(0,0,0,0.95)] backdrop-blur-xl md:bottom-4">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_10%_0%,rgba(16,185,129,0.2),transparent_45%),radial-gradient(circle_at_90%_100%,rgba(99,102,241,0.24),transparent_52%)]"

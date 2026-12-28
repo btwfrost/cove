@@ -288,6 +288,7 @@ export function Composer({
 
   return (
     <div
+      data-composer
       className="relative shrink-0 px-1.5 pb-3 pt-1 sm:px-4 sm:pb-6"
       {...dragHandlers}
     >
@@ -367,7 +368,7 @@ export function Composer({
         uploading={uploading}
         onRemove={(index) => setMedia((current) => current.filter((_, i) => i !== index))}
       />
-      <div className="flex items-end gap-1 rounded-lg bg-ink-750 px-2.5 py-1.5 sm:gap-2 sm:px-4">
+      <div data-composer-bar className="flex items-end gap-1 rounded-lg bg-ink-750 px-2.5 py-1.5 sm:gap-2 sm:px-4">
         <input
           ref={fileRef}
           type="file"

@@ -99,6 +99,7 @@ export function MobileTabs() {
 
   return (
     <nav
+      data-mobile-tabs
       aria-label="Mobile navigation"
       className="relative z-30 flex shrink-0 items-stretch border-t border-white/[0.06] bg-[#111214] pb-[env(safe-area-inset-bottom)] md:hidden"
     >

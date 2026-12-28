@@ -5,14 +5,21 @@
 :root {
   /* Native controls and scrollbars match the dark app shell. */
   color-scheme: dark;
-  /* Blurple accent used by buttons and highlights. Users can change it in settings. */
-  --accent: #5865f2;
-  --tide-100: 224 227 255;
-  --tide-200: 201 205 251;
-  --tide-300: 165 176 255;
-  --tide-400: 88 101 242;
-  --tide-500: 71 82 196;
-  --tide-600: 60 69 165;
+  /* Signal amber accent. Users can change it in settings. */
+  --accent: #ffb020;
+  --accent-ink: #08111b;
+  --tide-100: 255 241 204;
+  --tide-200: 255 224 160;
+  --tide-300: 255 209 102;
+  --tide-400: 255 176 32;
+  --tide-500: 229 147 10;
+  --tide-600: 184 111 5;
+  --cove-hud-amber: #ffb020;
+  --cove-hud-gold: #ffd45c;
+  --cove-hud-cyan: #3ee6ff;
+  --cove-hud-green: #38f5a4;
+  --cove-hud-red: #ff4d5f;
+  --cove-hud-ink: #05080d;
 }
 
 @layer base {
@@ -36,9 +43,9 @@
 
   body {
     margin: 0;
-    background-color: #313338;
-    color: #dbdee1;
-    font-family: 'gg sans', 'Noto Sans', 'Inter', ui-sans-serif, system-ui, sans-serif;
+    background-color: #05080e;
+    color: #dbe4ef;
+    font-family: 'Inter', 'Noto Sans', 'Segoe UI variable', 'Segoe UI', ui-sans-serif, system-ui, sans-serif;
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
     overscroll-behavior: none;
@@ -84,8 +91,8 @@
   }
 
   ::selection {
-    background: rgb(88 101 242 / 0.35);
-    color: #f8fafc;
+    background: rgb(255 176 32 / 0.36);
+    color: #fff7e6;
   }
 
   * {
@@ -195,32 +202,38 @@
    channel variables so every ink surface follows the theme without a long
    selector list. */
 body[data-cove-theme] {
-  --accent: #5865f2;
-  --tide-100: 224 227 255;
-  --tide-200: 201 205 251;
-  --tide-300: 165 176 255;
-  --tide-400: 88 101 242;
-  --tide-500: 71 82 196;
-  --tide-600: 60 69 165;
-  --cove-panel-950: 17 18 20;
-  --cove-panel-alpha: 0.84;
-  --cove-panel-900: 30 31 34;
-  --cove-panel-850: 43 45 49;
-  --cove-panel-800: 49 51 56;
-  --cove-panel-750: 56 58 64;
-  --cove-panel-700: 64 66 73;
-  --cove-panel-650: 78 80 88;
-  --cove-line: 120 130 150;
-  --cove-glow: 88 101 242;
+  --accent: #ffb020;
+  --tide-100: 255 241 204;
+  --tide-200: 255 224 160;
+  --tide-300: 255 209 102;
+  --tide-400: 255 176 32;
+  --tide-500: 229 147 10;
+  --tide-600: 184 111 5;
+  --cove-panel-950: 5 8 13;
+  --cove-panel-alpha: 0.94;
+  --cove-panel-900: 9 13 20;
+  --cove-panel-850: 13 19 28;
+  --cove-panel-800: 18 25 36;
+  --cove-panel-750: 24 33 47;
+  --cove-panel-700: 33 45 63;
+  --cove-panel-650: 46 61 83;
+  --cove-line: var(--tide-400);
+  --cove-glow: var(--tide-300);
 }
 
-/* Midnight is the default: Discord's flat dark greys and blurple accent. */
+/* Midnight is the default Vanguard shell: carbon glass, amber signal light and
+   electric cyan HUD marks. Other themes keep their own tint and gradients. */
 body[data-cove-theme='midnight'] {
-  /* Surfaces and accent come from the default palette above. */
-  --cove-panel-alpha: 1;
-  background-color: #313338;
-  background-image: none;
-  background-attachment: scroll;
+  --cove-panel-alpha: 0.96;
+  background-color: #05080e;
+  background-image:
+    radial-gradient(ellipse 70% 52% at 12% -4%, rgb(var(--tide-400) / 0.16), transparent 62%),
+    radial-gradient(ellipse 58% 48% at 96% 4%, rgb(62 230 255 / 0.11), transparent 64%),
+    linear-gradient(118deg, transparent 0 68%, rgb(62 230 255 / 0.035) 68% 68.35%, transparent 68.35% 76%, rgb(var(--tide-400) / 0.045) 76% 76.35%, transparent 76.35%),
+    repeating-linear-gradient(0deg, rgb(160 200 235 / 0.022) 0 1px, transparent 1px 46px),
+    repeating-linear-gradient(90deg, rgb(160 200 235 / 0.022) 0 1px, transparent 1px 46px),
+    linear-gradient(148deg, #05080e 0%, #09101a 46%, #101622 100%);
+  background-attachment: fixed;
 }
 
 body[data-cove-theme='space'] {
@@ -490,31 +503,52 @@ body[data-cove-theme][data-cove-bg='custom'] {
 /* Ink surfaces need no per-theme overrides: tailwind.config.js builds every
    ink colour from --cove-panel-* and --cove-panel-alpha. */
 
-/* Discord's text hierarchy reads well on every dark panel tint. */
+/* A cool, bright text hierarchy reads well on every dark panel tint. */
 body[data-cove-theme] .text-slate-100,
 body[data-cove-theme] .text-slate-200 {
-  color: #f2f3f5;
+  color: #edf4fc;
 }
 
 body[data-cove-theme] .text-slate-300 {
-  color: #dbdee1;
+  color: #d4deeb;
 }
 
 body[data-cove-theme] .text-slate-400 {
-  color: #b5bac1;
+  color: #a9b8cb;
 }
 
 body[data-cove-theme] .text-slate-500 {
-  color: #949ba4;
+  color: #8a9cb3;
 }
 
 body[data-cove-theme] .text-slate-600 {
-  color: #80848e;
+  color: #73859b;
 }
 
 body[data-cove-theme] .hover\:text-slate-200:hover,
 body[data-cove-theme] .hover\:text-slate-300:hover {
-  color: #dbdee1;
+  color: #d4deeb;
+}
+
+/* The older utility colours used by markup follow the same cool palette. */
+body[data-cove-theme] [class~='text-[#f2f3f5]'] {
+  color: #edf4fc;
+}
+body[data-cove-theme] [class~='text-[#dbdee1]'] {
+  color: #d4deeb;
+}
+body[data-cove-theme] [class~='text-[#b5bac1]'],
+body[data-cove-theme] [class~='text-[#949ba4]'] {
+  color: #a9b8cb;
+}
+body[data-cove-theme] [class~='text-[#80848e]'] {
+  color: #8193a8;
+}
+body[data-cove-theme] [class~='text-[#00a8fc]'] {
+  color: #52dcff;
+}
+body[data-cove-theme] .hover\:text-\[\#dbdee1\]:hover {
+  color: #edf4fc;
 }
 
 /* Settings is a full page, not a card. Keep its surface readable over a
@@ -613,9 +647,9 @@ body[data-cove-theme] .bg-tide-600 {
   color: #ffffff;
 }
 
-/* Discord Dark settings use the chat surface without blur. */
+/* Vanguard settings keep the carbon surface readable and sharp. */
 body[data-cove-theme='midnight'] .settings-pane {
-  background-color: #313338;
+  background-color: #0b111a;
   backdrop-filter: none;
 }
 
@@ -623,7 +657,3 @@ body[data-cove-theme='midnight'] .settings-pane {
 .rail-scroll {
   scrollbar-width: none;
 }
-.rail-scroll::-webkit-scrollbar {
-  display: none;
-}
-

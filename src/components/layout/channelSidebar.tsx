@@ -58,7 +58,7 @@ export function ChannelSidebar() {
 
   if (!guild || !guildId) {
     return (
-      <aside className="flex h-full min-w-0 flex-1 flex-col bg-ink-850 md:w-[240px] md:flex-none">
+      <aside data-channel-sidebar className="flex h-full min-w-0 flex-1 flex-col bg-ink-850 md:w-[240px] md:flex-none">
         <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
           <Logo size={38} />
           <p className="text-sm text-slate-400">Pick a server to start, or make your own.</p>
@@ -78,7 +78,7 @@ export function ChannelSidebar() {
   const canManage = canManageChannels(guild, userId);
 
   return (
-    <aside className="flex h-full min-w-0 flex-1 flex-col bg-ink-850 md:w-[240px] md:flex-none md:border-r md:border-white/[0.04]">
+    <aside data-channel-sidebar className="flex h-full min-w-0 flex-1 flex-col bg-ink-850 md:w-[240px] md:flex-none md:border-r md:border-white/[0.04]">
       <div className="relative">
         <button
           type="button"

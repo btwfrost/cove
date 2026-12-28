@@ -249,7 +249,7 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
     : Boolean(peer && voice.speaking[peer.id]);
 
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col bg-ink-800">
+    <div data-dm-view className="flex h-full min-w-0 flex-1 flex-col bg-ink-800">
       <DmHeader
         dm={dm}
         status={status}
@@ -345,6 +345,7 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
           </span>
           <button
             type="button"
+            data-call-join
             onClick={() => void joinVoice(`dm:${dmId}`)}
             className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#248046] px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-[#1a6334]"
           >
@@ -382,6 +383,7 @@ function DmThread({ dmId, dm }: { dmId: string; dm: DirectMessage }) {
               {!inCall && !dialing && !requestPending ? (
                 <button
                   type="button"
+                  data-call-back
                   onClick={() => {
                     void dismissMissed(entry.id);
                     toggleCall();

@@ -90,7 +90,7 @@ The browser works on a phone and a computer. The default [Windows app](https://c
 - A public `/import` page explains how to move a Discord server, with the six steps, the limits and what does not come over yet.
 - An installable phone app: manifest, home-screen icons, safe-area padding and a short iPhone hint.
 - Custom status: pick an emoji and write up to 128 characters in the status menu. It follows the account, updates live for other people, and shows under the name in the member list, profile card and user panel.
-- Discord-style layout and look: server icon rail, channel sidebar, member list, chat, friends and direct messages, plus the default flat grey and blurple **Discord Dark** theme. Other themes (Deep space, Aurora, Sunset, Ember, Forest, Candy, Noir and See-through) add a custom background picture or link and a dim control. The choice is kept on the device.
+- Vanguard HUD look and layout: server icon rail, channel sidebar, member list, chat, friends and direct messages, plus the default carbon **Vanguard** theme with signal-amber controls and cyan HUD marks. Other themes (Deep space, Aurora, Sunset, Ember, Forest, Candy, Noir and See-through) add a custom background picture or link and a dim control. The choice is kept on the device.
 - Donate, Plans and Support are separate pages. Account settings lists what Free, Plus and Pro include; the ? button opens help only.
 - First-week counters in the operator inbox: visits, accounts, active people, joins, first messages and invites, with no name, address or message stored.
 - Up to four official servers on the home page, each linked to its public page.

@@ -242,6 +242,7 @@ export function GuildRail() {
   return (
     <nav
       ref={railRef}
+      data-guild-rail
       aria-label="Servers"
       className="flex h-full w-[72px] shrink-0 flex-col items-center bg-ink-900"
     >

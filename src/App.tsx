@@ -268,11 +268,14 @@ export default function App() {
 
 function Splash() {
   return (
-    <div className="flex h-[100dvh] w-full flex-col items-center justify-center gap-5 bg-ink-900">
+    <div data-splash className="flex h-[100dvh] w-full flex-col items-center justify-center gap-5 bg-ink-900">
       <div className="animate-pulse">
         <Logo size={64} />
       </div>
       <p className="font-display text-sm tracking-[0.2em] text-slate-600">COVE</p>
+      <span className="font-display text-[10px] font-semibold uppercase tracking-[0.34em] text-cyan-300/70">
+        Secure link · Standby
+      </span>
     </div>
   );
 }
@@ -384,7 +387,7 @@ function Workspace({
   }, []);
 
   return (
-    <div className={`fixed inset-0 flex w-full flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-slate-200 ${desktopUpdate ? 'pb-9' : ''}`}>
+    <div data-workspace className={`fixed inset-0 flex w-full flex-col overflow-hidden pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] text-slate-200 ${desktopUpdate ? 'pb-9' : ''}`}>
       <WebUpdateBar />
       <div className="relative flex min-h-0 flex-1">
         <div

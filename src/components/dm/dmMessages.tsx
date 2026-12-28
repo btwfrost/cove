@@ -128,9 +128,10 @@ export function DmMessageList({ dmId, dm }: { dmId: string; dm: DirectMessage })
   }, [dmId]);
 
   return (
-    <div className="min-h-0 flex-1">
+    <div data-message-list className="min-h-0 flex-1">
       <div
         ref={scrollRef}
+        data-message-scroller
         onScroll={handleScroll}
         className="h-full overflow-y-auto overflow-x-hidden px-2 pb-4 pt-2"
       >

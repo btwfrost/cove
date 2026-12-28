@@ -148,8 +148,8 @@ export function ChatView() {
   }
 
   return (
-    <div className="flex h-full min-w-0 flex-1 flex-col bg-ink-800">
-      <header className="chat-header flex h-12 shrink-0 items-center gap-2 bg-ink-800 px-3 shadow-[0_1px_0_rgba(0,0,0,0.2)] sm:px-4">
+    <div data-chat-view className="flex h-full min-w-0 flex-1 flex-col bg-ink-800">
+      <header data-chat-header className="chat-header flex h-12 shrink-0 items-center gap-2 bg-ink-800 px-3 shadow-[0_1px_0_rgba(0,0,0,0.2)] sm:px-4">
         <button
           type="button"
           onClick={() => store.set({ mobile: 'channels' })}

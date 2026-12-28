@@ -119,9 +119,10 @@ export function MessageList({
   const channelName = guild?.channels.find((entry) => entry.id === channelId)?.name ?? 'channel';
 
   return (
-    <div className="relative min-h-0 flex-1">
+    <div data-message-list className="relative min-h-0 flex-1">
       <div
         ref={scrollRef}
+        data-message-scroller
         onScroll={handleScroll}
         className="h-full overflow-y-auto overflow-x-hidden px-2 pb-4 pt-2"
       >
@@ -135,7 +136,7 @@ export function MessageList({
             />
           ) : (
             <div className="flex h-full flex-col justify-end gap-2 px-3 pb-2 sm:px-4">
-              <div className="flex h-[68px] w-[68px] items-center justify-center rounded-full bg-[#41434a] text-white">
+              <div className="flex h-[68px] w-[68px] items-center justify-center rounded-full border border-tide-400/30 bg-ink-750 text-tide-300 shadow-[0_0_34px_-10px_rgba(255,176,32,0.5)]">
                 <Hash size={40} strokeWidth={2} />
               </div>
               <h2 className="mt-2 text-[28px] font-bold leading-9 text-white sm:text-[32px]">

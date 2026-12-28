@@ -1,10 +1,10 @@
 {
   "themeDetails": {
     "midnight": {
-      "label": "Discord Dark",
-      "hint": "Flat grey surfaces and blurple accents. The default.",
-      "preview": "linear-gradient(90deg, #1e1f22 0 22%, #2b2d31 22% 42%, #313338 42% 100%)",
-      "accent": "#5865f2"
+      "label": "Vanguard",
+      "hint": "Carbon HUD panels, signal amber and electric cyan. The default.",
+      "preview": "radial-gradient(circle at 24% 44%, #ffb020 0 9%, transparent 33%), radial-gradient(circle at 76% 56%, #3ee6ff 0 8%, transparent 32%), linear-gradient(90deg, #05080e 0 22%, #0b111b 22% 42%, #101722 42% 100%)",
+      "accent": "#ffb020"
     },
     "space": {
       "label": "Deep space",

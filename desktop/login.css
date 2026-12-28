@@ -1,21 +1,23 @@
 /* Cove desktop sign-in. No external fonts or images, so it works offline.
-   Discord Dark palette: grey surfaces, blurple actions, 4px controls. */
+   Vanguard palette: carbon panels, signal amber actions, cyan HUD marks. */
 
 :root {
-  --bg: #1e1f22;
-  --card: #313338;
-  --field: #1e1f22;
-  --field-border: #1e1f22;
-  --line: #3f4147;
-  --text: #f2f3f5;
-  --text-soft: #dbdee1;
-  --muted: #b5bac1;
-  --muted-2: #80848e;
-  --blurple: #5865f2;
-  --blurple-hover: #4752c4;
-  --blurple-active: #3c45a5;
-  --link: #00a8fc;
-  --danger: #fa777c;
+  --bg: #05080e;
+  --card: #101825;
+  --field: #070c14;
+  --field-border: rgba(148, 180, 215, 0.2);
+  --line: rgba(148, 180, 215, 0.16);
+  --text: #f2f7fd;
+  --text-soft: #dbe5f1;
+  --muted: #a9b8cb;
+  --muted-2: #8193a8;
+  --amber: #ffb020;
+  --amber-hover: #ffc247;
+  --amber-active: #e5930a;
+  --gold: #ffd45c;
+  --cyan: #3ee6ff;
+  --link: #52dcff;
+  --danger: #ff7a86;
 }
 
 * {
@@ -41,28 +43,32 @@ body {
   padding: 28px 20px;
   overflow: hidden auto;
   background:
-    radial-gradient(80% 55% at 50% -8%, rgba(88, 101, 242, 0.2), transparent 62%),
-    var(--bg);
+    radial-gradient(ellipse 70% 52% at 8% 0%, rgba(255, 176, 32, 0.18), transparent 62%),
+    radial-gradient(ellipse 60% 48% at 96% 100%, rgba(62, 230, 255, 0.12), transparent 64%),
+    repeating-linear-gradient(0deg, rgba(150, 190, 225, 0.035) 0 1px, transparent 1px 44px),
+    repeating-linear-gradient(90deg, rgba(150, 190, 225, 0.035) 0 1px, transparent 1px 44px),
+    linear-gradient(145deg, #05080e 0%, #0a111c 52%, #060b13 100%);
+  background-attachment: fixed;
   color: var(--text);
-  font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  font-family: 'Segoe UI variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
 .orb {
   position: fixed;
   border-radius: 50%;
-  filter: blur(100px);
-  opacity: 0.55;
+  filter: blur(110px);
+  opacity: 0.4;
   pointer-events: none;
   z-index: 0;
 }
 
 .orb-a {
-  width: 380px;
-  height: 380px;
+  width: 360px;
+  height: 360px;
   left: -150px;
   top: -130px;
-  background: rgba(88, 101, 242, 0.24);
+  background: rgba(255, 176, 32, 0.3);
 }
 
 .orb-b {
@@ -70,17 +76,17 @@ body {
   height: 420px;
   right: -170px;
   bottom: -190px;
-  background: rgba(121, 131, 245, 0.16);
+  background: rgba(62, 230, 255, 0.2);
 }
 
 .shell {
   position: relative;
   z-index: 1;
   width: 100%;
-  max-width: 420px;
+  max-width: 430px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 18px;
 }
 
 .brand {
@@ -90,23 +96,35 @@ body {
   gap: 11px;
 }
 
-/* The blurple app mark: a rounded tile with four white bars. */
+/* The app mark: an amber HUD tile with four dark signal bars. */
 .mark {
+  position: relative;
   display: flex;
   align-items: flex-end;
   gap: 3px;
   width: 42px;
   height: 42px;
   padding: 9px 7px;
-  border-radius: 12px;
-  background: linear-gradient(180deg, #6570f4, #4752c4);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  border-radius: 4px;
+  clip-path: polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  background: linear-gradient(155deg, #ffd45c 0%, #ffb020 48%, #ef730c 100%);
+  box-shadow: 0 8px 22px rgba(255, 160, 40, 0.26);
+}
+
+.mark::before {
+  content: '';
+  position: absolute;
+  left: 6px;
+  top: 5px;
+  width: 9px;
+  height: 2px;
+  background: var(--cyan);
 }
 
 .bar {
   width: 4px;
-  border-radius: 2px;
-  background: #ffffff;
+  border-radius: 1.5px;
+  background: #08111b;
   transform-origin: bottom center;
   animation: tide 2.4s ease-in-out infinite;
 }
@@ -132,7 +150,7 @@ body {
   0%,
   100% {
     transform: scaleY(0.6);
-    opacity: 0.8;
+    opacity: 0.82;
   }
   45% {
     transform: scaleY(1);
@@ -141,34 +159,114 @@ body {
 }
 
 .wordmark {
+  font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', system-ui, sans-serif;
   font-size: 23px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: 0.26em;
+  text-transform: uppercase;
   color: var(--text);
+  text-shadow: 0 0 18px rgba(255, 176, 32, 0.3);
 }
 
-/* The sign-in card, like the Discord login box. */
+.badge {
+  padding: 3px 7px;
+  border: 1px solid rgba(62, 230, 255, 0.35);
+  border-radius: 2px;
+  background: rgba(62, 230, 255, 0.1);
+  color: #9bf0ff;
+  font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', system-ui, sans-serif;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+/* The sign-in card: a HUD access terminal with cut corners. */
 .card {
-  border: 1px solid rgba(255, 255, 255, 0.04);
-  border-radius: 8px;
-  padding: 30px 28px 24px;
-  background: var(--card);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  position: relative;
+  border: 1px solid rgba(148, 180, 215, 0.2);
+  border-top: 2px solid var(--amber);
+  border-radius: 4px;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 16px), calc(100% - 16px) 100%, 0 100%);
+  padding: 24px 26px 22px;
+  background:
+    linear-gradient(165deg, rgba(22, 32, 49, 0.98) 0%, rgba(13, 20, 32, 0.99) 48%, rgba(8, 13, 21, 0.99) 100%);
+  box-shadow:
+    0 26px 70px -30px rgba(0, 0, 0, 0.95),
+    0 0 54px -28px rgba(62, 230, 255, 0.35);
+}
+
+.card::before {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  pointer-events: none;
+  background:
+    linear-gradient(var(--cyan), var(--cyan)) right 8px bottom 8px / 18px 2px no-repeat,
+    linear-gradient(var(--cyan), var(--cyan)) right 8px bottom 8px / 2px 18px no-repeat;
+  opacity: 0.55;
+}
+
+.card::after {
+  content: '';
+  position: absolute;
+  right: -1px;
+  top: -1px;
+  width: 70px;
+  height: 2px;
+  background: var(--cyan);
+  box-shadow: 0 0 14px rgba(62, 230, 255, 0.55);
+}
+
+.card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 18px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(148, 180, 215, 0.14);
+  font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', system-ui, sans-serif;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.card-top .accent {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--amber-hover);
+}
+
+.card-top .accent::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: var(--amber);
+  transform: rotate(45deg);
+  box-shadow: 0 0 8px rgba(255, 176, 32, 0.8);
+}
+
+.card-top .tag {
+  color: rgba(155, 240, 255, 0.8);
 }
 
 h1 {
   margin: 0;
   text-align: center;
-  font-size: 24px;
+  font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', system-ui, sans-serif;
+  font-size: 26px;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  letter-spacing: 0.015em;
   color: var(--text);
 }
 
 .sub {
-  margin: 7px 0 20px;
+  margin: 6px 0 18px;
   text-align: center;
-  font-size: 14px;
+  font-size: 13.5px;
   line-height: 1.5;
   color: var(--muted);
 }
@@ -176,34 +274,36 @@ h1 {
 form {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
 }
 
 .field {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
 }
 
 .label {
-  font-size: 12px;
+  font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', system-ui, sans-serif;
+  font-size: 11.5px;
   font-weight: 700;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--muted);
+  color: #b7c6d9;
 }
 
 input {
   height: 42px;
   padding: 0 12px;
-  border-radius: 4px;
+  border-radius: 3px;
   border: 1px solid var(--field-border);
   background: var(--field);
   color: var(--text-soft);
   font: inherit;
   font-size: 15px;
   outline: none;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.35);
+  transition: border-color 120ms ease, box-shadow 120ms ease, background 120ms ease;
 }
 
 input::placeholder {
@@ -211,12 +311,15 @@ input::placeholder {
 }
 
 input:hover {
-  border-color: #111214;
+  border-color: rgba(148, 180, 215, 0.34);
 }
 
 input:focus-visible {
-  border-color: var(--blurple);
-  box-shadow: 0 0 0 1px var(--blurple);
+  border-color: rgba(255, 176, 32, 0.7);
+  background: #060b13;
+  box-shadow:
+    0 0 0 1px rgba(255, 176, 32, 0.32),
+    0 0 22px -10px rgba(255, 176, 32, 0.5);
 }
 
 .bot-check {
@@ -230,7 +333,7 @@ input:focus-visible {
   width: 100%;
   height: 72px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 3px;
   background: transparent;
   color-scheme: dark;
 }
@@ -267,27 +370,29 @@ input:focus-visible {
   height: 44px;
   margin-top: 2px;
   border: 0;
-  border-radius: 4px;
-  background: var(--blurple);
-  color: #ffffff;
-  font: inherit;
-  font-size: 15px;
-  font-weight: 600;
+  border-radius: 3px;
+  background: linear-gradient(180deg, #ffc247 0%, #ffb020 52%, #f59d12 100%);
+  color: #08111b;
+  font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', system-ui, sans-serif;
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
   cursor: pointer;
-  transition: background 120ms ease, transform 120ms ease, opacity 120ms ease;
+  box-shadow: 0 14px 28px -16px rgba(255, 176, 32, 0.9);
+  transition: filter 120ms ease, transform 120ms ease, opacity 120ms ease;
 }
 
 .primary:hover {
-  background: var(--blurple-hover);
+  filter: brightness(1.07);
 }
 
 .primary:active {
-  background: var(--blurple-active);
   transform: translateY(1px);
+  filter: brightness(0.96);
 }
 
 .primary:focus-visible {
-  outline: 2px solid #a5b0ff;
+  outline: 2px solid var(--cyan);
   outline-offset: 2px;
 }
 
@@ -300,8 +405,8 @@ input:focus-visible {
   width: 15px;
   height: 15px;
   border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.35);
-  border-top-color: #ffffff;
+  border: 2px solid rgba(8, 17, 27, 0.3);
+  border-top-color: #08111b;
   animation: spin 0.7s linear infinite;
 }
 
@@ -314,10 +419,11 @@ input:focus-visible {
 .error {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 4px;
-  border: 1px solid rgba(250, 119, 124, 0.35);
-  background: rgba(218, 55, 60, 0.12);
-  color: var(--danger);
+  border-radius: 3px;
+  border: 1px solid rgba(255, 122, 134, 0.36);
+  border-left: 2px solid var(--danger);
+  background: rgba(255, 77, 95, 0.1);
+  color: #ffb3ba;
   font-size: 13px;
   line-height: 1.45;
 }
@@ -325,10 +431,11 @@ input:focus-visible {
 .notice {
   margin: 0;
   padding: 10px 12px;
-  border-radius: 4px;
-  border: 1px solid rgba(88, 101, 242, 0.35);
-  background: rgba(88, 101, 242, 0.12);
-  color: #c9cdfb;
+  border-radius: 3px;
+  border: 1px solid rgba(62, 230, 255, 0.3);
+  border-left: 2px solid var(--cyan);
+  background: rgba(62, 230, 255, 0.08);
+  color: #c8f6ff;
   font-size: 13px;
   line-height: 1.45;
 }
@@ -336,9 +443,10 @@ input:focus-visible {
 .hint {
   margin: 0 0 2px;
   padding: 11px 12px;
-  border-radius: 4px;
-  border: 1px solid #232428;
-  background: #2b2d31;
+  border-radius: 3px;
+  border: 1px solid rgba(148, 180, 215, 0.14);
+  border-left: 2px solid rgba(255, 176, 32, 0.7);
+  background: rgba(7, 12, 20, 0.7);
   color: var(--muted);
   font-size: 13px;
   line-height: 1.55;
@@ -346,8 +454,9 @@ input:focus-visible {
 
 .divider {
   height: 1px;
-  margin: 20px 0 14px;
-  background: var(--line);
+  margin: 18px 0 13px;
+  background: linear-gradient(90deg, rgba(255, 176, 32, 0.4), rgba(62, 230, 255, 0.28), transparent);
+  opacity: 0.65;
 }
 
 .alt {
@@ -365,19 +474,19 @@ input:focus-visible {
   color: var(--link);
   font: inherit;
   font-size: 13px;
-  font-weight: 500;
+  font-weight: 600;
   cursor: pointer;
-  border-radius: 4px;
+  border-radius: 3px;
   text-underline-offset: 3px;
 }
 
 .link:hover {
-  color: #33bdfd;
+  color: #9bf0ff;
   text-decoration: underline;
 }
 
 .link:focus-visible {
-  outline: 2px solid #a5b0ff;
+  outline: 2px solid var(--cyan);
   outline-offset: 2px;
 }
 
@@ -394,19 +503,26 @@ input:focus-visible {
 .footer {
   margin: 0;
   text-align: center;
-  font-size: 12px;
-  color: var(--muted-2);
+  font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', system-ui, sans-serif;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #7f98b3;
 }
 
 @media (max-height: 720px) {
   .shell {
-    gap: 16px;
+    gap: 13px;
   }
   .card {
-    padding: 24px 22px 20px;
+    padding: 18px 22px 16px;
+  }
+  .card-top {
+    margin-bottom: 12px;
   }
   .sub {
-    margin-bottom: 16px;
+    margin-bottom: 13px;
   }
 }
 
@@ -415,11 +531,11 @@ input:focus-visible {
     padding: 20px 14px;
   }
   .card {
-    padding: 24px 20px 20px;
-    border-radius: 8px;
+    padding: 22px 20px 20px;
+    border-radius: 4px;
   }
   h1 {
-    font-size: 22px;
+    font-size: 23px;
   }
 }
 

@@ -98,12 +98,13 @@ export function UserSettings({ initialTab }: { initialTab?: string }) {
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col sm:flex-row">
-        <nav className="grid shrink-0 grid-cols-2 gap-0.5 border-b border-ink-900 bg-ink-850 p-2 sm:flex sm:w-60 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:p-3">
+        <nav data-settings-nav className="grid shrink-0 grid-cols-2 gap-0.5 border-b border-ink-900 bg-ink-850 p-2 sm:flex sm:w-60 sm:flex-col sm:overflow-y-auto sm:border-b-0 sm:p-3">
           {TABS.map((entry) => (
             <button
               key={entry.id}
               type="button"
               onClick={() => changeTab(entry.id)}
+              data-active={tab === entry.id ? 'true' : undefined}
               className={`shrink-0 rounded-[4px] px-2.5 py-1.5 text-left text-[15px] font-medium transition ${
                 tab === entry.id
                   ? 'bg-ink-700 text-white'

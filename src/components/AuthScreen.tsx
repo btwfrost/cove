@@ -155,22 +155,71 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
   const registering = mode === 'register';
 
   return (
-    <div className="relative flex min-h-[100dvh] w-full items-center justify-center overflow-x-hidden overflow-y-auto bg-[#101116] px-4 py-8 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
-      {/* A soft, blurred colour field behind the card, like a blurple backdrop photo. */}
-      <div aria-hidden="true" className="pointer-events-none fixed inset-0 overflow-hidden bg-[#0f1017]">
-        <div className="absolute -left-32 -top-40 h-[70vmax] w-[70vmax] rounded-full bg-[#5865f2]/70 blur-[130px]" />
-        <div className="absolute -bottom-48 -right-32 h-[65vmax] w-[65vmax] rounded-full bg-[#7c3aed]/60 blur-[140px]" />
-        <div className="absolute left-1/2 top-1/4 h-[42vmax] w-[42vmax] -translate-x-1/2 rounded-full bg-[#1d9bd1]/40 blur-[120px]" />
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_0%,rgba(8,9,13,0.62)_100%)]" />
-      </div>
+    <div data-auth-screen className="relative flex min-h-[100dvh] w-full items-center justify-center overflow-x-hidden overflow-y-auto bg-[#05080e] px-4 py-8 pl-[max(1rem,env(safe-area-inset-left))] pr-[max(1rem,env(safe-area-inset-right))]">
+      <div aria-hidden="true" className="auth-backdrop pointer-events-none fixed inset-0 overflow-hidden" />
 
-      <div className="relative z-10 w-full max-w-[480px]">
-        <div className="mb-5 flex items-center justify-center gap-2.5">
-          <Logo size={36} />
-          <span className="text-2xl font-bold tracking-tight text-white">Cove</span>
+      <div className="auth-wrap relative z-10 grid w-full max-w-[1080px] items-center gap-10 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,460px)]">
+        <div aria-hidden="true" className="auth-hero hidden select-none lg:block">
+          <div className="flex items-center gap-3">
+            <Logo size={46} />
+            <span className="font-display text-[26px] font-bold uppercase tracking-[0.3em] text-white">
+              Cove
+            </span>
+            <span className="ml-1 rounded-[2px] border border-cyan-300/30 bg-cyan-300/10 px-2 py-0.5 font-display text-[9px] font-semibold uppercase tracking-[0.2em] text-cyan-200">
+              Net // Live
+            </span>
+          </div>
+          <p className="auth-kicker">Squad comms · zero drag</p>
+          <p className="auth-title">
+            Squad up.
+            <br />
+            <span>Drop in.</span>
+          </p>
+          <p className="mt-6 max-w-[30rem] text-[15px] leading-relaxed text-slate-300">
+            Crystal-clear voice, fast chat and shared screens in one sharp command deck. Free
+            to start, built to stay out of your way.
+          </p>
+          <div className="mt-9 grid max-w-[34rem] grid-cols-3 gap-3">
+            <div className="auth-spec">
+              <i>01 // Voice</i>
+              <b>LOW-LATENCY</b>
+              <span>Peer rooms with clear, direct audio.</span>
+            </div>
+            <div className="auth-spec">
+              <i>02 // Chat</i>
+              <b>FAST + SHARP</b>
+              <span>Threads, files and roles that keep up.</span>
+            </div>
+            <div className="auth-spec">
+              <i>03 // Share</i>
+              <b>SCREEN + CAM</b>
+              <span>Show the round, share the screen.</span>
+            </div>
+          </div>
+          <div className="mt-9 flex items-center gap-3 font-display text-[10px] font-semibold uppercase tracking-[0.26em] text-slate-400">
+            <span className="h-1.5 w-1.5 rotate-45 bg-emerald-400 shadow-[0_0_10px_rgba(56,245,164,0.8)]" />
+            <span className="text-emerald-300">System online</span>
+            <span className="h-px w-16 bg-gradient-to-r from-emerald-400/60 to-transparent" />
+            <span className="text-cyan-300/80">Secure channel</span>
+          </div>
         </div>
 
-        <div className="rounded-md bg-ink-800 p-6 shadow-[0_8px_32px_rgba(0,0,0,0.45)] sm:p-8">
+        <div className="w-full max-w-[480px] justify-self-center lg:justify-self-end">
+          <div className="mb-5 flex items-center justify-center gap-2.5 lg:hidden">
+            <Logo size={38} />
+            <span className="font-display text-2xl font-bold tracking-tight text-white">Cove</span>
+          </div>
+
+          <div className="auth-card rounded-md bg-ink-800 p-6 shadow-[0_8px_32px_rgba(0,0,0,0.45)] sm:p-8">
+            <div className="auth-card-top">
+              <span className="flex items-center gap-2 text-amber-300">
+                <span className="h-1.5 w-1.5 rotate-45 bg-amber-400 shadow-[0_0_8px_rgba(255,176,32,0.8)]" />
+                COVE // ACCESS
+              </span>
+              <span className="text-cyan-300/80">
+                {registering ? 'NEW OPERATOR' : 'RETURNING OPERATOR'}
+              </span>
+            </div>
           {challenge ? (
             <form onSubmit={submitCode} className="space-y-5">
               <div className="text-center">
@@ -430,11 +479,12 @@ export function AuthScreen({ onDone }: { onDone: () => void }) {
           </a>
           .
         </p>
-        <p className="mt-2 text-center text-[11px] text-white/40">
-          New accounts start with their own server, #welcome and #general channels, and a voice
-          lounge. <a href="/about" className="underline-offset-2 hover:underline">About Cove</a> ·{' '}
-          <a href="/faq" className="underline-offset-2 hover:underline">Questions</a>
-        </p>
+          <p className="mt-2 text-center text-[11px] text-white/40">
+            New accounts start with their own server, #welcome and #general channels, and a voice
+            lounge. <a href="/about" className="underline-offset-2 hover:underline">About Cove</a> ·{' '}
+            <a href="/faq" className="underline-offset-2 hover:underline">Questions</a>
+          </p>
+        </div>
       </div>
     </div>
   );

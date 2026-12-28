@@ -19,6 +19,8 @@ export function Toasts() {
         return (
           <div
             key={toast.id}
+            data-toast
+            data-tone={toast.tone ?? 'info'}
             className={`pointer-events-auto flex w-full animate-fade-up items-center gap-2.5 rounded-lg border px-4 py-3 text-sm shadow-panel ${tone}`}
           >
             <Icon size={16} className="shrink-0" />

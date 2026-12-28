@@ -635,7 +635,7 @@ function showCallPopup(payload) {
     skipTaskbar: true,
     alwaysOnTop: true,
     show: false,
-    backgroundColor: '#1e1f22',
+    backgroundColor: '#05080e',
     title: 'Cove call',
     webPreferences: {
       preload: localFile('call-popup-preload.js'),
@@ -1117,7 +1117,7 @@ function createLoginWindow() {
     minHeight: 560,
     show: false,
     title: 'Cove',
-    backgroundColor: '#1e1f22',
+    backgroundColor: '#05080e',
     autoHideMenuBar: false,
     webPreferences: {
       preload: localFile('login-preload.js'),
@@ -1237,7 +1237,7 @@ function createMainWindow(hidden = false) {
     minHeight: 640,
     show: false,
     title: 'Cove',
-    backgroundColor: '#1e1f22',
+    backgroundColor: '#05080e',
     autoHideMenuBar: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),

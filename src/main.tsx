@@ -4,6 +4,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { initSounds } from './lib/sounds';
 import { applyAppearance } from './lib/appearanceSync';
 import './styles.css';
+import './vanguard.css';
 
 // A restart after a web update adds a cache-busting query. Keep the address
 // clean once the new build has loaded.

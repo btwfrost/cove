@@ -102,7 +102,7 @@ export function VoiceDock() {
   if (voice.channelId?.startsWith('hangout:')) return null;
 
   return (
-    <div className="relative mx-2 mb-2 overflow-hidden rounded-xl border border-white/10 bg-[#111318]/90 p-2.5 shadow-[0_18px_40px_-26px_rgba(0,0,0,0.95)] backdrop-blur">
+    <div data-voice-dock className="relative mx-2 mb-2 overflow-hidden rounded-xl border border-white/10 bg-[#111318]/90 p-2.5 shadow-[0_18px_40px_-26px_rgba(0,0,0,0.95)] backdrop-blur">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_0%_0%,rgba(88,101,242,0.22),transparent_48%),radial-gradient(circle_at_100%_100%,rgba(16,185,129,0.16),transparent_52%)]"

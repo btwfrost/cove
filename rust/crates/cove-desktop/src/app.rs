@@ -544,7 +544,7 @@ fn create_main_window(
         .min_inner_size(MAIN_MIN_WIDTH, MAIN_MIN_HEIGHT)
         .position(window_pos.0, window_pos.1)
         .visible(show)
-        .background_color((0x1e, 0x1f, 0x22, 0xff).into())
+        .background_color((0x05, 0x08, 0x0e, 0xff).into())
         // A hidden tray window must still receive call events and timers.
         .background_throttling(BackgroundThrottlingPolicy::Disabled)
         // Node leaves the main window's DevTools enabled; the login, splash
@@ -764,7 +764,7 @@ fn create_login_window(app: &tauri::AppHandle, config: &DesktopConfig) -> Result
             // The smoke run must load a visible page: WebView2 can defer
             // page-load events for a window that never becomes visible.
             .visible(config.options.smoke)
-            .background_color((0x1e, 0x1f, 0x22, 0xff).into())
+            .background_color((0x05, 0x08, 0x0e, 0xff).into())
             .devtools(!packaged())
             .additional_browser_args(BROWSER_ARGS)
             .initialization_script(script)
@@ -1864,7 +1864,7 @@ fn show_call_popup(
             .visible(true)
             .focused(false)
             .devtools(false)
-            .background_color((0x1e, 0x1f, 0x22, 0xff).into())
+            .background_color((0x05, 0x08, 0x0e, 0xff).into())
             .additional_browser_args(BROWSER_ARGS)
             .initialization_script(script)
             .on_navigation(|url| is_tauri_local_url(url.as_str()))

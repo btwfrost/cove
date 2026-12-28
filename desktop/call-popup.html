@@ -7,7 +7,7 @@
       content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
     />
     <title>Cove call</title>
-    <style>
+        <style>
       * {
         box-sizing: border-box;
       }
@@ -16,24 +16,27 @@
         margin: 0;
         width: 100%;
         height: 100%;
-        background: #1e1f22;
-        color: #f2f3f5;
-        font-family: 'Segoe UI', system-ui, sans-serif;
+        background: #05080e;
+        color: #e8f1fb;
+        font-family: 'Segoe UI variable Text', 'Segoe UI', system-ui, sans-serif;
         overflow: hidden;
         user-select: none;
       }
       body {
-        border: 1px solid #3a3d45;
+        border: 1px solid rgba(62, 230, 255, 0.3);
+        border-top: 2px solid #ffb020;
       }
       .card {
         display: flex;
         flex-direction: column;
         height: 100%;
-        padding: 9px 11px 10px;
+        padding: 8px 11px 10px;
         gap: 3px;
         background:
-          radial-gradient(circle at 12% 42%, rgba(35, 165, 90, 0.2), transparent 42%),
-          #232428;
+          radial-gradient(120% 120% at 8% 0%, rgba(255, 176, 32, 0.18), transparent 56%),
+          radial-gradient(120% 120% at 100% 100%, rgba(62, 230, 255, 0.12), transparent 58%),
+          repeating-linear-gradient(0deg, rgba(150, 190, 225, 0.028) 0 1px, transparent 1px 22px),
+          linear-gradient(155deg, #101826 0%, #080d16 60%, #060a11 100%);
       }
       .top {
         display: flex;
@@ -45,32 +48,34 @@
         display: inline-flex;
         align-items: center;
         gap: 6px;
+        font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', system-ui, sans-serif;
         font-size: 9px;
         line-height: 1;
-        letter-spacing: 0.16em;
-        font-weight: 800;
-        color: #949ba4;
+        letter-spacing: 0.2em;
+        font-weight: 700;
+        color: #ffc247;
       }
       .dot {
         width: 6px;
         height: 6px;
-        border-radius: 50%;
-        background: #23a55a;
-        box-shadow: 0 0 0 3px rgba(35, 165, 90, 0.16);
+        border-radius: 1px;
+        background: #38f5a4;
+        box-shadow: 0 0 8px rgba(56, 245, 164, 0.8);
+        transform: rotate(45deg);
       }
       .close {
         border: 0;
         background: transparent;
-        color: #949ba4;
+        color: #8fa5be;
         font-size: 17px;
         line-height: 1;
         cursor: pointer;
         padding: 0 4px;
-        border-radius: 4px;
+        border-radius: 2px;
       }
       .close:hover {
-        color: #fff;
-        background: #35373d;
+        color: #ffd67a;
+        background: rgba(255, 176, 32, 0.14);
       }
       .main {
         display: flex;
@@ -84,19 +89,21 @@
         flex: 0 0 38px;
         width: 38px;
         height: 38px;
-        border-radius: 50%;
-        background: #5865f2;
+        border-radius: 6px;
+        clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px);
+        background: linear-gradient(155deg, #ffd45c 0%, #ffb020 52%, #ef730c 100%);
         display: flex;
         align-items: center;
         justify-content: center;
-        color: #fff;
+        color: #08111b;
+        box-shadow: 0 6px 16px -6px rgba(255, 176, 32, 0.7);
       }
       .avatar::before {
         content: '';
         position: absolute;
         inset: -4px;
-        border-radius: 50%;
-        border: 2px solid rgba(35, 165, 90, 0.7);
+        border-radius: 8px;
+        border: 2px solid rgba(255, 176, 32, 0.62);
         animation: ringPulse 1.6s ease-out infinite;
       }
       .avatar svg {
@@ -109,17 +116,20 @@
       }
       .title {
         margin: 0;
+        font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', system-ui, sans-serif;
         font-size: 14px;
         font-weight: 700;
+        letter-spacing: 0.015em;
         line-height: 1.2;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        color: #f4f8fd;
       }
       .body {
         margin: 2px 0 0;
         font-size: 12px;
-        color: #b5bac1;
+        color: #9db0c6;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
@@ -131,33 +141,49 @@
         gap: 6px;
       }
       .actions button {
-        border: 0;
-        border-radius: 999px;
-        color: #fff;
-        font: inherit;
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 3px;
+        color: #ffffff;
+        font-family: 'Bahnschrift', 'Segoe UI variable Display', 'Segoe UI', system-ui, sans-serif;
         font-size: 12px;
         font-weight: 700;
+        letter-spacing: 0.03em;
         padding: 6px 12px;
         cursor: pointer;
         display: inline-flex;
         align-items: center;
         gap: 5px;
+        transition: filter 120ms ease, transform 120ms ease;
+      }
+      .actions button:active {
+        transform: translateY(1px);
+      }
+      .actions button:focus-visible {
+        outline: 2px solid #3ee6ff;
+        outline-offset: 2px;
       }
       .actions button svg {
         width: 13px;
         height: 13px;
       }
       .decline {
-        background: #da373c;
+        background: linear-gradient(180deg, #ff5a6a, #d93646);
+        box-shadow: 0 8px 18px -10px rgba(255, 77, 95, 0.9);
       }
       .decline:hover {
-        background: #a12828;
+        filter: brightness(1.08);
       }
       .accept {
-        background: #248046;
+        background: linear-gradient(180deg, #ffd45c, #ffb020);
+        color: #08111b;
+        border-color: rgba(255, 255, 255, 0.2);
+        box-shadow: 0 8px 18px -10px rgba(255, 176, 32, 0.95);
       }
       .accept:hover {
-        background: #1a6334;
+        filter: brightness(1.06);
+      }
+      .accept:focus-visible {
+        outline-color: #ffffff;
       }
       @keyframes ringPulse {
         0% {

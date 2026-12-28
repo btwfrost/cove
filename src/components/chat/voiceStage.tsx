@@ -136,8 +136,8 @@ export function VoiceStage({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 overflow-y-auto bg-[radial-gradient(circle_at_50%_0%,rgba(88,101,242,0.10),transparent_55%)] px-5 py-8">
-      <div className="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-white/10 bg-[#12141b] p-6 shadow-[0_30px_80px_-40px_rgba(0,0,0,0.95)] sm:p-8">
+    <div data-voice-stage className="flex min-h-0 flex-1 flex-col items-center justify-center gap-6 overflow-y-auto bg-[radial-gradient(circle_at_50%_0%,rgba(88,101,242,0.10),transparent_55%)] px-5 py-8">
+      <div data-voice-stage-card className="relative w-full max-w-2xl overflow-hidden rounded-2xl border border-white/10 bg-[#12141b] p-6 shadow-[0_30px_80px_-40px_rgba(0,0,0,0.95)] sm:p-8">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 top-0 h-44 bg-[radial-gradient(ellipse_at_top_left,rgba(88,101,242,0.25),transparent_55%),radial-gradient(ellipse_at_top_right,rgba(16,185,129,0.18),transparent_55%)]"

@@ -145,7 +145,7 @@ export function DmSidebar() {
     'flex h-10 w-full items-center gap-3 rounded-[4px] px-2 text-left text-[15px] font-medium transition';
 
   return (
-    <aside className="flex h-full min-w-0 flex-1 flex-col bg-ink-850 md:w-[240px] md:flex-none">
+    <aside data-channel-sidebar className="flex h-full min-w-0 flex-1 flex-col bg-ink-850 md:w-[240px] md:flex-none">
       <div className="shrink-0 p-2">
         <button
           type="button"

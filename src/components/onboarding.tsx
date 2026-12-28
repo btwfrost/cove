@@ -83,9 +83,9 @@ export function Onboarding() {
   if (done === steps.length) return null;
 
   return (
-    <div className="mx-3 mt-3 shrink-0 rounded-lg border border-ink-650 bg-ink-750/80 px-3 py-2.5 sm:mx-5">
+    <div data-onboarding-card className="mx-3 mt-3 shrink-0 rounded-lg border border-ink-650 bg-ink-750/80 px-3 py-2.5 sm:mx-5">
       <div className="flex items-center gap-2">
-        <span className="text-sm font-semibold text-white">Get started</span>
+        <span className="font-display text-sm font-semibold tracking-wide text-white">Get started</span>
         <span className="text-[11px] text-slate-500">
           {done} of {steps.length} done
         </span>

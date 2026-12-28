@@ -75,6 +75,7 @@ export function GuildIcon({
         }`}
       />
       <span
+        data-guild-icon
         className={`flex h-12 w-12 items-center justify-center overflow-hidden text-[15px] font-semibold text-white transition-all duration-200 ${
           active ? 'rounded-[14px]' : 'rounded-[16px] group-hover:rounded-[14px]'
         } ${dropActive ? 'ring-2 ring-white/70' : ''}`}
@@ -160,6 +161,7 @@ export function FolderButton({
         }`}
       />
       <span
+        data-guild-icon
         className={`flex h-12 w-12 items-center justify-center rounded-[16px] transition-all duration-200 group-hover:rounded-[14px] ${
           dropActive ? 'ring-2 ring-white/70' : ''
         }`}
