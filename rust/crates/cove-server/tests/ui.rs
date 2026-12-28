@@ -431,7 +431,8 @@ async fn public_home_and_landing_assets_are_served() {
         "More servers will be added as more people join and interest in Cove grows.",
         "href=\"/download/rust\"",
         "href=\"/download/standard\"",
-        "src=\"/landing-app.webp?v=2\"",
+        "src=\"/landing-app.webp?v=3\"",
+        "property=\"og:image\" content=\"https://covevoice.com/og.png?v=2\"",
         "href=\"/app?mode=register\"",
         "href=\"/plans\"",
         "name=\"twitter:image\"",
@@ -470,7 +471,7 @@ async fn public_home_and_landing_assets_are_served() {
     );
     for (uri, content_type) in [
         ("/landing-app.webp", "image/webp"),
-        ("/landing-app.webp?v=2", "image/webp"),
+        ("/landing-app.webp?v=3", "image/webp"),
         ("/landing-app-small.webp", "image/webp"),
         ("/landing-app-phone.webp", "image/webp"),
         ("/og.png", "image/png"),
