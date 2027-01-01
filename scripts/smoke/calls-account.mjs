@@ -326,7 +326,7 @@ export async function runCallsAndAccount(ctx) {
     Array.from({ length: 5 }, () =>
       fetch(`${base}/api/auth/recovery`, {
         method: 'POST',
-        headers: { 'content-type': 'application/json' },
+        headers: { 'content-type': 'application/json', origin: base },
         body: JSON.stringify({
           identifier: 'alice',
           code: raceCode,

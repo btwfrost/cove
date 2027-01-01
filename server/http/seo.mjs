@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { all } from '../db.mjs';
-import { PUBLIC_ORIGIN } from '../instance.mjs';
+import { PUBLIC_ORIGIN, SUPPORT_EMAIL } from '../instance.mjs';
 
 // Public pages that search engines ask for. They come before the SPA catch-all
 // so they answer with their own content, never the app shell.
@@ -122,6 +122,24 @@ export function installSeoRoutes(app, { dist }) {
       }\n</urlset>\n`,
     );
   });
+
+  const sendSecurityTxt = (_req, res) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(
+      [
+        `Contact: mailto:${SUPPORT_EMAIL}`,
+        `Contact: ${PUBLIC_ORIGIN}/contact`,
+        'Expires: 2028-01-01T00:00:00.000Z',
+        'Preferred-Languages: en',
+        `Canonical: ${PUBLIC_ORIGIN}/.well-known/security.txt`,
+        'Policy: https://github.com/btwfrost/cove/blob/main/SECURITY.md',
+        '',
+      ].join('\n'),
+    );
+  };
+
+  app.get('/.well-known/security.txt', sendSecurityTxt);
 
   app.get('/robots.txt', (_req, res) => {
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');

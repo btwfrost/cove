@@ -166,7 +166,8 @@ What is on by default:
 - Sessions: 32 random bytes in an `HttpOnly`, `SameSite=Lax` cookie, `Secure` behind TLS, 30-day expiry enforced in SQL, expired rows purged hourly.
 - CSRF: state-changing API calls must come from the site's own origin; anything else gets `403`.
 - WebSocket handshake checks `Origin`, so another site cannot open a socket with your cookie.
-- CSP, HSTS (behind TLS), `X-Frame-Options: DENY`, `nosniff`, restrictive `Permissions-Policy` (microphone, camera and screen capture for this site only), no `X-Powered-By`.
+- CSP, HSTS with preload (behind TLS), `X-Frame-Options: DENY`, `nosniff`, `X-Permitted-Cross-Domain-Policies: none`, `Origin-Agent-Cluster: ?1`, restrictive `Permissions-Policy` (microphone, camera and screen capture for this site only), no `X-Powered-By`, and a security contact file at `/.well-known/security.txt`.
+- Every non-GET credential route (`/api/auth/*`: login, register, 2fa, logout, verify-email, resend-code, forgot-password, reset-password, recovery) requires a same-origin `Origin` header. A missing or foreign `Origin` gets `403`. Other state-changing `/api` routes refuse a foreign `Origin` and fall back to `Sec-Fetch-Site`.
 - Replies and threads: hover a message and press Reply, or click `N replies` to open a 340 px thread panel with its own composer.
 - Screen share in a voice room, a noise gate, browser noise suppression, per-person call volume, hold-to-talk, and a voice quality picker (24, 32 or 48 kbps).
 - Group direct messages hold up to 10 people, with per-group notice choices (all messages, mentions only, or muted), accept-or-decline invitations, a revocable invite link, open-call cards, 30-second group ring timeout, Do Not Disturb respect and dismissible missed-call entries.

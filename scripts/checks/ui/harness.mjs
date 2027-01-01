@@ -162,9 +162,11 @@ async function dialogFocusState(dialog) {
 }
 
 async function api(context, method, pathname, data) {
+  const write = method !== 'GET' && method !== 'HEAD';
   const response = await context.request.fetch(`${BASE}${pathname}`, {
     method,
     data,
+    ...(write ? { headers: { origin: BASE } } : {}),
     failOnStatusCode: false,
   });
   let body = null;

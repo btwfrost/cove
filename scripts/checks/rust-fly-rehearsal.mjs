@@ -182,8 +182,8 @@ async function main() {
     note('status API answers on localhost');
   }
 
-  const operator = await request.newContext({ baseURL: base });
-  const member = await request.newContext({ baseURL: base });
+  const operator = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
+  const member = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
   let operatorUser = null;
   let memberUser = null;
   let createdStarter = null;

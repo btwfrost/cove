@@ -566,6 +566,13 @@ async fn public_seo_pwa_invite_and_app_shell_routes_are_served() {
     assert!(robots.contains("Disallow: /api/"));
     assert!(robots.contains("Disallow: /download/standard"));
 
+    let (status, security_txt) = get(state.clone(), "/.well-known/security.txt").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(security_txt.contains("Contact: mailto:"));
+    assert!(security_txt.contains("Expires: "));
+    assert!(security_txt.contains("Canonical:"));
+    assert!(security_txt.contains("Policy: https://github.com/btwfrost/cove/blob/main/SECURITY.md"));
+
     let (status, sitemap) = get(state.clone(), "/sitemap.xml").await;
     assert_eq!(status, StatusCode::OK);
     assert!(sitemap.contains("<urlset"));

@@ -39,6 +39,7 @@ function makeClientClass(base, port) {
         headers: {
           ...(body ? { 'content-type': 'application/json' } : {}),
           ...(this.cookie ? { cookie: this.cookie } : {}),
+          ...(method !== 'GET' && method !== 'HEAD' ? { origin: base } : {}),
         },
         body: body ? JSON.stringify(body) : undefined,
       });

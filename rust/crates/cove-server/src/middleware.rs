@@ -216,6 +216,8 @@ pub(crate) async fn security_headers(request: Request, next: Next) -> Response {
     insert_if_missing(headers, "cross-origin-opener-policy", "same-origin");
     insert_if_missing(headers, "cross-origin-resource-policy", "same-origin");
     insert_if_missing(headers, "x-dns-prefetch-control", "off");
+    insert_if_missing(headers, "x-permitted-cross-domain-policies", "none");
+    insert_if_missing(headers, "origin-agent-cluster", "?1");
     insert_if_missing(
         headers,
         "permissions-policy",
@@ -235,7 +237,7 @@ pub(crate) async fn security_headers(request: Request, next: Next) -> Response {
         insert_if_missing(
             headers,
             "strict-transport-security",
-            "max-age=31536000; includeSubDomains",
+            "max-age=31536000; includeSubDomains; preload",
         );
     }
     normalize_json_content_type(headers);
@@ -431,6 +433,11 @@ pub(crate) async fn origin_guard(request: Request, next: Next) -> Response {
             return error(StatusCode::FORBIDDEN, "Cross-site request blocked.");
         }
         return next.run(request).await;
+    }
+    // Auth posts must always name this site as the Origin. A proxy that strips
+    // the header cannot reach sign-in, sign-up, two-factor or recovery routes.
+    if path == "/api/auth" || path.starts_with("/api/auth/") {
+        return error(StatusCode::FORBIDDEN, "Cross-site request blocked.");
     }
     let fetch_site = header_string(headers, "sec-fetch-site");
     if !fetch_site.is_empty() && fetch_site != "same-origin" && fetch_site != "none" {

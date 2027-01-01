@@ -146,9 +146,15 @@ export async function runVoiceAndSecurity(ctx) {
     'security headers are set',
     health.headers.get('x-frame-options') === 'DENY' &&
       (health.headers.get('content-security-policy') ?? '').includes("default-src 'self'") &&
-      health.headers.get('x-content-type-options') === 'nosniff',
+      health.headers.get('x-content-type-options') === 'nosniff' &&
+      health.headers.get('x-permitted-cross-domain-policies') === 'none' &&
+      health.headers.get('origin-agent-cluster') === '?1',
   );
-  check('hsts is sent behind a proxy', health.headers.get('strict-transport-security') !== null);
+  check(
+    'hsts is sent behind a proxy with preload',
+    (health.headers.get('strict-transport-security') ?? '').includes('includeSubDomains') &&
+      (health.headers.get('strict-transport-security') ?? '').includes('preload'),
+  );
   check(
     'tls responses ask for secure subresources',
     (health.headers.get('content-security-policy') ?? '').includes('upgrade-insecure-requests'),
@@ -163,9 +169,29 @@ export async function runVoiceAndSecurity(ctx) {
   );
   await plainHealth.text();
 
+  const noOriginLogin = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: 'application/json' },
+    body: JSON.stringify({ username: 'alice', password: 'cove-test-123' }),
+  });
+  check('sign-in requires an Origin header', noOriginLogin.status === 403);
+  await noOriginLogin.text();
+
+  const wrongOriginLogin = await fetch(`${base}/api/auth/login`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json',
+      origin: 'https://learnmath.top',
+    },
+    body: JSON.stringify({ username: 'alice', password: 'cove-test-123' }),
+  });
+  check('sign-in from another origin is blocked', wrongOriginLogin.status === 403);
+  await wrongOriginLogin.text();
+
   const noBotLogin = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({ username: 'alice', password: 'cove-test-123' }),
   });
   check('sign-in refuses a missing bot token', noBotLogin.status === 400);
@@ -173,7 +199,7 @@ export async function runVoiceAndSecurity(ctx) {
 
   const badBotLogin = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({
       username: 'alice',
       password: 'cove-test-123',
@@ -185,7 +211,7 @@ export async function runVoiceAndSecurity(ctx) {
 
   const secureLogin = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-forwarded-proto': 'https' },
+    headers: { 'content-type': 'application/json', 'x-forwarded-proto': 'https', origin: base },
     body: JSON.stringify({
       username: 'alice',
       password: 'cove-test-123',
@@ -200,7 +226,7 @@ export async function runVoiceAndSecurity(ctx) {
 
   const plainLogin = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({
       username: 'alice',
       password: 'cove-test-123',
@@ -215,7 +241,7 @@ export async function runVoiceAndSecurity(ctx) {
 
   const badJson = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', cookie: alice.cookie },
+    headers: { 'content-type': 'application/json', cookie: alice.cookie, origin: base },
     body: '{not json',
   });
   check('malformed JSON is rejected', badJson.status === 400);
@@ -223,7 +249,7 @@ export async function runVoiceAndSecurity(ctx) {
 
   const wrongPassword = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({
       username: 'alice',
       password: 'wrong-password',
@@ -235,7 +261,7 @@ export async function runVoiceAndSecurity(ctx) {
 
   const unknownUser = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({
       username: 'nobody-here',
       password: 'wrong-password',

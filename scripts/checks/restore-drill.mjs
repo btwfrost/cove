@@ -298,7 +298,7 @@ try {
   const base = `http://127.0.0.1:${port}`;
   const login = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({ username: testOperator, password: testPassword }),
     signal: AbortSignal.timeout(10_000),
   });

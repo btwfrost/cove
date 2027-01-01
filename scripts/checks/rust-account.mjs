@@ -127,9 +127,22 @@ async function stopServer(server) {
   if (server.child.exitCode === null) server.child.kill('SIGKILL');
 }
 
-function requestApi(port, pathname, { method = 'GET', headers = {}, body } = {}) {
+function addAuthOrigin(port, pathname, method, headers) {
+  const safeMethod = ['GET', 'HEAD', 'OPTIONS'].includes(String(method).toUpperCase());
+  const authRoute = pathname.toLowerCase() === '/api/auth' || pathname.toLowerCase().startsWith('/api/auth/');
+  if (
+    !safeMethod &&
+    authRoute &&
+    !Object.keys(headers).some((name) => name.toLowerCase() === 'origin')
+  ) {
+    headers.origin = `http://127.0.0.1:${port}`;
+  }
+}
+
+function requestApi(port, pathname, { method = 'GET', headers = {}, body, autoOrigin = true } = {}) {
   return new Promise((resolve, reject) => {
     const requestHeaders = { ...headers };
+    if (autoOrigin) addAuthOrigin(port, pathname, method, requestHeaders);
     if (body !== undefined) {
       const hasLength = Object.keys(requestHeaders).some(
         (name) => name.toLowerCase() === 'content-length',
@@ -180,10 +193,12 @@ function requestJson(port, pathname, headers = {}) {
   return requestApi(port, pathname, { headers });
 }
 
-function rawRequest(port, pathname, { method = 'GET', headers = {}, body } = {}) {
+function rawRequest(port, pathname, { method = 'GET', headers = {}, body, autoOrigin = true } = {}) {
   return new Promise((resolve, reject) => {
+    const requestHeaders = { ...headers };
+    if (autoOrigin) addAuthOrigin(port, pathname, method, requestHeaders);
     const request = http.request(
-      { host: '127.0.0.1', port, path: pathname, method, headers, timeout: 10_000, agent: false },
+      { host: '127.0.0.1', port, path: pathname, method, headers: requestHeaders, timeout: 10_000, agent: false },
       (response) => {
         const chunks = [];
         response.on('data', (chunk) => chunks.push(chunk));
@@ -212,6 +227,8 @@ const API_SECURITY_HEADERS = [
   'cross-origin-opener-policy',
   'cross-origin-resource-policy',
   'x-dns-prefetch-control',
+  'x-permitted-cross-domain-policies',
+  'origin-agent-cluster',
   'permissions-policy',
   'content-security-policy',
 ];
@@ -2723,8 +2740,14 @@ async function compareMiddlewareFlows(nodePort, rustPort, auth) {
   const blockedFetch = await call('cross-site Sec-Fetch-Site blocked', '/api/auth/logout', {
     method: 'POST',
     headers: { 'sec-fetch-site': 'cross-site' },
+    autoOrigin: false,
   });
   assert.equal(blockedFetch.node.status, 403);
+  const missingOrigin = await call('missing Origin blocked', '/api/auth/logout', {
+    method: 'POST',
+    autoOrigin: false,
+  });
+  assert.equal(missingOrigin.node.status, 403);
   await call('same-origin allowed', '/api/auth/logout', {
     method: 'POST',
     headers: { host: 'chat.example.test', origin: 'http://chat.example.test' },

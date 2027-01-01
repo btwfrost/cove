@@ -100,6 +100,7 @@ pub(crate) fn routes() -> Router<AppState> {
         .route("/servers/{guild_id}", get(server_detail_page))
         .route("/invite/{code}", get(invite_landing))
         .route("/robots.txt", get(robots_txt))
+        .route("/.well-known/security.txt", get(security_txt))
         .route("/sitemap.xml", get(sitemap_xml))
         .route("/manifest.webmanifest", get(manifest))
         .route("/site.webmanifest", get(manifest))
@@ -569,6 +570,28 @@ async fn robots_txt() -> Response {
     let origin = site_origin();
     let body = format!(
         "User-agent: *\nAllow: /\nDisallow: /api/\nDisallow: /ws\nDisallow: /invite/\nDisallow: /g/\nDisallow: /dm/\nDisallow: /dm-invite/\nDisallow: /turnstile-embed\nDisallow: /download/windows\nDisallow: /download/exe\nDisallow: /download/standard\nDisallow: /download/electron\nDisallow: /download/rust\n\nSitemap: {origin}/sitemap.xml\n"
+    );
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("text/plain; charset=utf-8"),
+            ),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("public, max-age=3600"),
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn security_txt() -> Response {
+    let origin = site_origin();
+    let body = format!(
+        "Contact: mailto:{}\nContact: {origin}/contact\nExpires: 2028-01-01T00:00:00.000Z\nPreferred-Languages: en\nCanonical: {origin}/.well-known/security.txt\nPolicy: https://github.com/btwfrost/cove/blob/main/SECURITY.md\n",
+        support_email()
     );
     (
         [

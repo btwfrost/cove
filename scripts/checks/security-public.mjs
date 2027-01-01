@@ -9,9 +9,53 @@ export async function checkPublicPages({ base, check, outsider }) {
     'content-security-policy',
     'cross-origin-opener-policy',
     'cross-origin-resource-policy',
+    'x-permitted-cross-domain-policies',
+    'origin-agent-cluster',
   ];
   const present = wanted.filter((name) => home.headers.get(name));
   check(`security headers on / (${present.length}/${wanted.length})`, present.length === wanted.length, wanted.filter((name) => !home.headers.get(name)).join(', '));
+  check(
+    'browser isolation headers are set',
+    home.headers.get('x-permitted-cross-domain-policies') === 'none' &&
+      home.headers.get('origin-agent-cluster') === '?1',
+    `x-permitted-cross-domain-policies=${home.headers.get('x-permitted-cross-domain-policies')} origin-agent-cluster=${home.headers.get('origin-agent-cluster')}`,
+  );
+
+  const credentialPaths = [
+    '/api/auth/login',
+    '/api/auth/register',
+    '/api/auth/2fa',
+    '/api/auth/logout',
+    '/api/auth/verify-email',
+    '/api/auth/resend-code',
+    '/api/auth/forgot-password',
+    '/api/auth/reset-password',
+    '/api/auth/recovery',
+    '/api/Auth/Login',
+  ];
+  const credentialFailures = [];
+  for (const route of credentialPaths) {
+    const missing = await fetch(`${base}${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    await missing.arrayBuffer();
+    const foreign = await fetch(`${base}${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: 'https://learnmath.top' },
+      body: '{}',
+    });
+    await foreign.arrayBuffer();
+    if (missing.status !== 403 || foreign.status !== 403) {
+      credentialFailures.push(`${route}:${missing.status}/${foreign.status}`);
+    }
+  }
+  check(
+    `credential routes require a same-origin Origin header (${credentialPaths.length} routes)`,
+    credentialFailures.length === 0,
+    credentialFailures.join(' '),
+  );
 
   // Public page helpers and shared modules must revalidate, and a public page
   // must not leak signed-in details into a shared cache.
@@ -72,6 +116,20 @@ export async function checkPublicPages({ base, check, outsider }) {
   const publicHeaderNames = wanted.filter((name) => guestPlans.headers.get(name));
   const publicCache = guestPlans.headers.get('cache-control') ?? '';
   const privateCache = signedPlans.headers.get('cache-control') ?? '';
+  const securityTxt = await fetch(`${base}/.well-known/security.txt`);
+  const securityTxtBody = await securityTxt.text();
+  const expires = /^Expires: (.+)$/m.exec(securityTxtBody)?.[1] ?? '';
+  check(
+    'security.txt lists the contact, future expiry and policy',
+    securityTxt.status === 200 &&
+      /text\/plain/.test(securityTxt.headers.get('content-type') ?? '') &&
+      securityTxtBody.includes(`Contact: mailto:`) &&
+      Date.parse(expires) > Date.now() &&
+      securityTxtBody.includes(`Canonical: ${base}/.well-known/security.txt`) &&
+      securityTxtBody.includes('Policy: https://github.com/btwfrost/cove/blob/main/SECURITY.md'),
+    securityTxtBody.slice(0, 200),
+  );
+
   check(
     'public pages keep security headers and split guest from signed-in caches',
     publicHeaderNames.length === wanted.length &&

@@ -108,6 +108,8 @@ export function installBaseMiddleware(app) {
     res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+    res.setHeader('Origin-Agent-Cluster', '?1');
     res.setHeader(
       'Permissions-Policy',
       'microphone=(self), display-capture=(self), camera=(self), geolocation=(), payment=(), usb=()',
@@ -123,7 +125,7 @@ export function installBaseMiddleware(app) {
       secure ? `${responseCsp}; upgrade-insecure-requests` : responseCsp,
     );
     if (secure) {
-      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+      res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
     }
     next();
   });
@@ -197,11 +199,17 @@ export function installApiMiddleware(app) {
 
   // Cross-site request guard: a state-changing call must come from this origin.
   // Browsers send Origin on every non-GET fetch, so a hostile page is refused
-  // even though the session cookie is sent automatically. This runs before any
-  // body parser, so a cross-site large post is rejected without reading it.
+  // even though the session cookie is sent automatically. Sign-in, sign-up,
+  // two-factor, password reset and recovery routes must always send Origin,
+  // so a proxy that strips it cannot reach them. This runs before any body
+  // parser, so a cross-site large post is rejected without reading it.
   app.use('/api', (req, res, next) => {
     if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
 
+    // Express routes match without case sensitivity, so lower-case the path
+    // before the guard decides which paths are credential routes.
+    const path = req.path.toLowerCase();
+    const authRoute = path === '/auth' || path.startsWith('/auth/');
     const origin = req.headers.origin;
     if (origin) {
       let allowed = false;
@@ -216,6 +224,11 @@ export function installApiMiddleware(app) {
         return;
       }
       return next();
+    }
+
+    if (authRoute) {
+      res.status(403).json({ error: 'Cross-site request blocked.' });
+      return;
     }
 
     const fetchSite = req.headers['sec-fetch-site'];

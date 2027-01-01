@@ -28,7 +28,7 @@ const note = (message) => {
 };
 
 async function login(name, secret) {
-  const context = await request.newContext({ baseURL: base });
+  const context = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
   const response = await context.post('/api/auth/login', { data: { username: name, password: secret } });
   assert.ok(response.ok(), `Node login for ${name}: ${response.status()}`);
   return context;

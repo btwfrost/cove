@@ -174,7 +174,7 @@ export async function runSocial(ctx) {
 
   const challengeLogin = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({
       username: 'alice',
       password: 'cove-test-123',
@@ -192,7 +192,7 @@ export async function runSocial(ctx) {
 
   const badSecond = await fetch(`${base}/api/auth/2fa`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({ challenge: challengeBody.challenge, code: '000000' }),
   });
   check('a wrong second factor is refused', badSecond.status === 401);
@@ -200,7 +200,7 @@ export async function runSocial(ctx) {
 
   const goodSecond = await fetch(`${base}/api/auth/2fa`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({
       challenge: challengeBody.challenge,
       code: codeFor(setup.data.secret, totpAt + totpStep),
@@ -215,7 +215,7 @@ export async function runSocial(ctx) {
 
   const recoveryLogin = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({
       username: 'alice',
       password: 'cove-test-123',
@@ -226,7 +226,7 @@ export async function runSocial(ctx) {
 
   const recoveryUse = await fetch(`${base}/api/auth/2fa`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({
       challenge: recoveryChallenge.challenge,
       code: setup.data.recoveryCodes[0],
@@ -237,7 +237,7 @@ export async function runSocial(ctx) {
 
   const reuseLogin = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({
       username: 'alice',
       password: 'cove-test-123',
@@ -247,7 +247,7 @@ export async function runSocial(ctx) {
   const reuseChallenge = await reuseLogin.json();
   const reuse = await fetch(`${base}/api/auth/2fa`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({
       challenge: reuseChallenge.challenge,
       code: setup.data.recoveryCodes[0],

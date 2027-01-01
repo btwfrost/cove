@@ -5,7 +5,12 @@ import { startSelfContainedServer } from './ui/selfContained.mjs';
 const server = await startSelfContainedServer();
 try {
   const call = async (path, options = {}) => {
-    const response = await fetch(`${server.base}${path}`, options);
+    const method = String(options.method ?? 'GET').toUpperCase();
+    const headers = {
+      ...(options.headers ?? {}),
+      ...(method !== 'GET' && method !== 'HEAD' ? { origin: server.base } : {}),
+    };
+    const response = await fetch(`${server.base}${path}`, { ...options, headers });
     let data = null;
     try { data = await response.json(); } catch { /* no JSON */ }
     return { response, data, cookie: (response.headers.getSetCookie?.() ?? []).map((v) => v.split(';')[0]).join('; ') };

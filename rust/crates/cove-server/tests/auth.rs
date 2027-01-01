@@ -117,6 +117,17 @@ async fn post_json_from(
     if body.is_some() {
         builder = builder.header(header::CONTENT_TYPE, "application/json");
     }
+    let has_header = |wanted: &str| {
+        headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case(wanted))
+    };
+    if !has_header("host") {
+        builder = builder.header(header::HOST, "chat.example.test");
+    }
+    if !has_header("origin") {
+        builder = builder.header(header::ORIGIN, "http://chat.example.test");
+    }
     for (name, value) in headers {
         builder = builder.header(*name, *value);
     }

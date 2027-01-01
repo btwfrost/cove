@@ -44,7 +44,7 @@ async function until(fn, timeout = 45000, step = 150) {
 }
 
 async function registerUser(base, username, displayName) {
-  const api = await request.newContext({ baseURL: base });
+  const api = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
   const email = `${username}@example.test`;
   let response = await api.post('/api/auth/register', {
     data: { username, displayName, email, password: PASSWORD },
@@ -67,7 +67,7 @@ async function registerUser(base, username, displayName) {
 }
 
 async function loginUser(base, username, password) {
-  const api = await request.newContext({ baseURL: base });
+  const api = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
   const response = await api.post('/api/auth/login', { data: { username, password } });
   const body = await response.json().catch(() => ({}));
   if (!response.ok()) {
@@ -617,8 +617,8 @@ async function main() {
       await card.getByRole('button', { name: 'Delete message' }).click();
       await adminPage.locator('[data-admin-alert]').filter({ hasText: 'The reported message was deleted for everyone.' }).waitFor({ state: 'visible', timeout: 30000 });
       await card.locator('.admin-muted').filter({ hasText: 'Message removed' }).waitFor({ state: 'visible', timeout: 30000 });
-      const ownerApi = await request.newContext({ baseURL: base, storageState: ownerUser.state });
-      const operatorApi = await request.newContext({ baseURL: base, storageState: operatorUser.state });
+      const ownerApi = await request.newContext({ baseURL: base, storageState: ownerUser.state, extraHTTPHeaders: { origin: base } });
+      const operatorApi = await request.newContext({ baseURL: base, storageState: operatorUser.state, extraHTTPHeaders: { origin: base } });
       try {
         const response = await operatorApi.get('/api/admin/users.csv');
         assert.equal(response.status(), 200, 'operator can download the people CSV');

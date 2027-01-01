@@ -60,6 +60,11 @@ async fn security_headers_and_json_headers_match_node() {
     );
     assert_eq!(header_str(&headers, "x-dns-prefetch-control"), Some("off"));
     assert_eq!(
+        header_str(&headers, "x-permitted-cross-domain-policies"),
+        Some("none")
+    );
+    assert_eq!(header_str(&headers, "origin-agent-cluster"), Some("?1"));
+    assert_eq!(
         header_str(&headers, "permissions-policy"),
         Some("microphone=(self), display-capture=(self), camera=(self), geolocation=(), payment=(), usb=()")
     );
@@ -156,9 +161,68 @@ async fn origin_guard_blocks_cross_site_posts_before_no_store() {
 }
 
 #[tokio::test]
+async fn auth_posts_require_a_same_origin_header() {
+    for path in [
+        "/api/auth/login",
+        "/api/auth/register",
+        "/api/auth/verify-email",
+        "/api/auth/resend-code",
+        "/api/auth/forgot-password",
+        "/api/auth/reset-password",
+        "/api/auth/recovery",
+        "/api/auth/2fa",
+        "/api/auth/logout",
+    ] {
+        let (status, _, body) = send(
+            request("POST", path)
+                .header(header::HOST, "chat.example.test")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("sec-fetch-site", "same-origin")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path} without Origin");
+        let json: Value = serde_json::from_slice(&body).expect("blocked json");
+        assert_eq!(json["error"], "Cross-site request blocked.");
+    }
+
+    let (status, _, _) = send(
+        request("POST", "/api/auth/login")
+            .header(header::HOST, "chat.example.test")
+            .header(header::ORIGIN, "https://learnmath.top")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (status, _, _) = send(
+        request("POST", "/api/auth/login")
+            .header(header::HOST, "chat.example.test")
+            .header(header::ORIGIN, "http://chat.example.test")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_ne!(status, StatusCode::FORBIDDEN);
+
+    let (status, _, _) = send(
+        request("POST", "/api/not-a-route")
+            .header(header::HOST, "chat.example.test")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn json_body_rules_match_express_errors() {
     let (status, headers, body) = send(
         request("POST", "/api/auth/login")
+            .header(header::HOST, "chat.example.test")
+            .header(header::ORIGIN, "http://chat.example.test")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from("{"))
             .unwrap(),
@@ -173,6 +237,8 @@ async fn json_body_rules_match_express_errors() {
 
     let (status, _, body) = send(
         request("POST", "/api/auth/login")
+            .header(header::HOST, "chat.example.test")
+            .header(header::ORIGIN, "http://chat.example.test")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from("\"hello\""))
             .unwrap(),
@@ -187,6 +253,8 @@ async fn json_body_rules_match_express_errors() {
     let big = format!("{{\"username\":\"{}\"}}", "a".repeat(100 * 1024));
     let (status, headers, body) = send(
         request("POST", "/api/auth/login")
+            .header(header::HOST, "chat.example.test")
+            .header(header::ORIGIN, "http://chat.example.test")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(big))
             .unwrap(),
@@ -201,6 +269,8 @@ async fn json_body_rules_match_express_errors() {
 
     let (status, _, body) = send(
         request("POST", "/api/auth/login")
+            .header(header::HOST, "chat.example.test")
+            .header(header::ORIGIN, "http://chat.example.test")
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::CONTENT_ENCODING, "br")
             .body(Body::from("{}"))

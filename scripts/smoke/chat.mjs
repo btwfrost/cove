@@ -11,7 +11,7 @@ export async function runChat(ctx) {
 
   const noBot = await fetch(`${base}/api/auth/register`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({ username: 'botless', displayName: 'Bot', password: 'cove-test-123' }),
   });
   check('sign-up without the bot check is refused', noBot.status === 400);
@@ -19,7 +19,7 @@ export async function runChat(ctx) {
 
   const badBot = await fetch(`${base}/api/auth/register`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', origin: base },
     body: JSON.stringify({
       username: 'badbot',
       displayName: 'Bot',
@@ -58,7 +58,7 @@ export async function runChat(ctx) {
   // answer it can never fix.
   const oldDesktop = await fetch(`${base}/api/auth/login`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'user-agent': 'CoveDesktop/1.0.9' },
+    headers: { 'content-type': 'application/json', 'user-agent': 'CoveDesktop/1.0.9', origin: base },
     body: JSON.stringify({
       username: 'alice',
       password: 'cove-test-123',

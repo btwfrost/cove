@@ -231,7 +231,7 @@ async function stopAll(server, database) {
 }
 
 async function registerUser(base, username, displayName, mailMock = null) {
-  const api = await request.newContext({ baseURL: base });
+  const api = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
   const email = `${username}@example.test`;
   let response = await api.post('/api/auth/register', {
     data: { username, displayName, email, password: PASSWORD },
@@ -3022,7 +3022,7 @@ async function main() {
     } finally {
       await dirOwnerApi.dispose();
     }
-    const guestApi = await request.newContext({ baseURL: base });
+    const guestApi = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
     try {
       const gaming = await guestApi.get('/servers?tag=gaming');
       assert.ok(gaming.ok(), 'tag filter page loads for a guest');
@@ -3064,7 +3064,7 @@ async function main() {
     note('public directory filters by tag and the Join link joins a listed server');
 
     // Public pages for a guest, then the same root for a signed-in visitor.
-    const publicApi = await request.newContext({ baseURL: base });
+    const publicApi = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
     try {
       const publicPages = [
         ['/', 'Chat and voice, <em>without the weight</em>.'],
@@ -3269,7 +3269,7 @@ async function main() {
 
       await accountSettings.locator('[data-close-settings]').click();
       await accountSettings.waitFor({ state: 'hidden', timeout: 10000 });
-      const secondDevice = await request.newContext({ baseURL: base });
+      const secondDevice = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
       try {
         const login = await secondDevice.post('/api/auth/login', {
           data: { username: accountUser.username, password: PASSWORD },
@@ -3404,7 +3404,7 @@ async function main() {
     } finally {
       await targetApi.dispose();
     }
-    const adminGuestApi = await request.newContext({ baseURL: base });
+    const adminGuestApi = await request.newContext({ baseURL: base, extraHTTPHeaders: { origin: base } });
     try {
       const anonymous = await adminGuestApi.get('/api/admin/audit');
       assert.equal(anonymous.status(), 401, 'anonymous visitor cannot read the operator audit log');

@@ -27,9 +27,11 @@ function adminClient(url) {
 }
 
 async function apiFetch(base, pathname, { method = 'GET', body, cookie } = {}) {
+  const write = method !== 'GET' && method !== 'HEAD';
   const response = await fetch(`${base}${pathname}`, {
     method,
     headers: {
+      ...(write ? { origin: base } : {}),
       ...(body ? { 'content-type': 'application/json' } : {}),
       ...(cookie ? { cookie } : {}),
     },
